@@ -56,8 +56,7 @@ public machine post_allocation_execute_optimizations_into(
     executions_out: @mutable [|opt|::FlatRuleExecution],
     actions_out: @mutable [|opt|::PostAllocationAction]
 ) -> |opt|::FlatOptimizationRun
-    requires function_count <= functions.length && effect_function_count <= effect_functions.length && rule_count <= rules.length
-{
+    requires function_count <= functions.length && effect_function_count <= effect_functions.length && rule_count <= rules.length {
     |opt|::execute_post_allocation_machine_optimizations_into(
         target_architecture,
         functions,

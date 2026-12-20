@@ -10,17 +10,17 @@ public trait ReferenceCompletionTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
     }
+
     machine ok() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -37,8 +37,7 @@ machine completion_status(
 
 public machine test_completion_graph_and_cleanup_disposal()
     satisfies ReferenceCompletionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Occurrences:
     // 0: caller storage root (id 10)
     // 1: intermediate disposed parent (id 20, parent=10)
@@ -165,8 +164,7 @@ public machine test_completion_graph_and_cleanup_disposal()
 
 public machine test_return_disposal_reuses_scratch_across_parallel_edges()
     satisfies ReferenceCompletionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Both branches reach the join. Its backedge and the parallel branch
     // must leave room for the return even with one pending slot.
     mutable blocks: [|rc|::BlockDisposalRow; 3];
@@ -202,8 +200,7 @@ public machine test_return_disposal_reuses_scratch_across_parallel_edges()
 
 public machine test_return_disposal_and_call_lifetime_helpers()
     satisfies ReferenceCompletionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // CFG: block 0 -> edge 0 (closes on edge to block 1), edge 1 (goes to block 2 where ended_at_return = true).
     let blocks: [|rc|::BlockDisposalRow; 3] = [
         |rc|::BlockDisposalRow { ended_at_terminator: false, edge_start: 0u64, edge_len: 2u64 },
@@ -309,8 +306,7 @@ public machine test_return_disposal_and_call_lifetime_helpers()
 
 public machine test_flat_occurrence_index_and_surviving_child()
     satisfies ReferenceCompletionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let zidx: |fci|::OccurrenceIndexRow = |fci|::OccurrenceIndexRow { identity: 0u64, position: 0u64 };
 
     // Positive: strictly ascending occurrences take the O(N) fast path.
@@ -440,8 +436,7 @@ public machine test_flat_occurrence_index_and_surviving_child()
 
 public machine test_completion_entrypoints_wiring()
     satisfies ReferenceCompletionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let occs: [|rc|::OccurrenceRow; 1] = [|rc|::OccurrenceRow { identity: 7u64, parent_start: 0u64, parent_len: 0u64, returned: false, in_caller_storage: false, disposed: true }];
     mutable idx: [|fci|::OccurrenceIndexRow; 2];
     let built: |fci|::IndexBuildResult = |entry|::build_occurrence_index(@occs[..], @mutable idx[..]);
@@ -461,8 +456,7 @@ public machine test_completion_entrypoints_wiring()
 
 public machine test_flat_occurrence_index_heapsort_48()
     satisfies ReferenceCompletionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable occs: [|rc|::OccurrenceRow; 48];
     mutable idx_buf: [|fci|::OccurrenceIndexRow; 48];
     mutable parents: [u64; 48];
@@ -504,8 +498,7 @@ public machine test_flat_occurrence_index_heapsort_48()
         i: u64
     )
         requires occs.length == 48u64 && parents.length == 48u64 && closing.length == 48u64 && i <= 48u64
-        terminates by 48u64 - i
-    {
+        terminates by 48u64 - i {
         transition i < 48u64 {
             false -> {},
             true -> {
@@ -538,8 +531,7 @@ public machine test_flat_occurrence_index_heapsort_48()
     )
         requires idx.length == 48u64 && occs.length == 48u64 && i <= 48u64
         crashes? Trap
-        terminates by 48u64 - i
-    {
+        terminates by 48u64 - i {
         transition i < 48u64 {
             false -> {},
             true -> {
@@ -562,8 +554,7 @@ public machine test_flat_occurrence_index_heapsort_48()
         i: u64
     )
         requires occs.length == 48u64 && i <= 48u64
-        terminates by 48u64 - i
-    {
+        terminates by 48u64 - i {
         transition i < 48u64 {
             false -> {},
             true -> {

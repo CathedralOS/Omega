@@ -74,8 +74,7 @@ machine zero_visited_prefix(
     expr_index: u64
 )
     requires count <= visited.length && expr_index <= count
-    terminates by count - expr_index
-{
+    terminates by count - expr_index {
     transition expr_index < count {
         false -> {},
         true -> {
@@ -118,8 +117,7 @@ public machine is_pure_literal_initializer_with_scratch(
         requires child_start <= children.length && child_len <= children.length - child_start && child_offset <= child_len
         requires stack_depth <= stack.length
         ensures result.next_depth <= stack.length
-        terminates by child_len - child_offset
-    {
+        terminates by child_len - child_offset {
         transition child_offset < child_len {
             false -> PushChildrenResult { ok: true, next_depth: stack_depth },
             true -> {
@@ -153,8 +151,7 @@ public machine is_pure_literal_initializer_with_scratch(
         remaining_nodes: u64
     ) -> bool
         requires exprs.length <= visited.length && stack_depth <= stack.length
-        terminates by remaining_nodes
-    {
+        terminates by remaining_nodes {
         transition stack_depth > 0u64 {
             false -> true,
             true ->

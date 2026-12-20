@@ -91,8 +91,7 @@ machine chunk_len(
     cap: u64
 ) -> u64
     requires rem > 0u64, cap > 0u64
-    ensures result > 0u64, result <= rem, result <= cap
-{
+    ensures result > 0u64, result <= rem, result <= cap {
     transition rem > cap {
         true -> cap,
         false -> rem
@@ -107,8 +106,7 @@ machine write_file_chunks(
     reaches |fsauth|::FilesystemContentWrite
     blocks?
     terminates?
-    requires offset <= data.length
-{
+    requires offset <= data.length {
     transition offset == data.length {
         true -> true,
         false -> {
@@ -133,8 +131,7 @@ machine open_and_write_new_file(
     reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
     terminates?
-    requires |bytes|::no_nul(path)
-{
+    requires |bytes|::no_nul(path) {
     match blocks? |fs|::Filesystem::create_new(path as + |fshost|::Path) {
         |fs|::OpenResult::Error { kind } ->
             match kind {
@@ -162,8 +159,7 @@ machine write_new_file(
 ) -> FileCreateOutcome
     reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
-    terminates?
-{
+    terminates? {
     transition |bytes|::no_nul(path) {
         false -> FileCreateOutcome::InvalidPath,
         true -> blocks? open_and_write_new_file(path, data)
@@ -177,8 +173,7 @@ machine open_and_write_output_file(
     reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
     terminates?
-    requires |bytes|::no_nul(path)
-{
+    requires |bytes|::no_nul(path) {
     match blocks? |fs|::Filesystem::create(path as + |fshost|::Path) {
         |fs|::OpenResult::Error { kind as _ } -> FileCreateOutcome::OpenFailed,
         |fs|::OpenResult::Ok { file } -> {
@@ -202,8 +197,7 @@ machine write_output_file(
 ) -> FileCreateOutcome
     reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
-    terminates?
-{
+    terminates? {
     transition |bytes|::no_nul(path) {
         false -> FileCreateOutcome::InvalidPath,
         true -> blocks? open_and_write_output_file(path, data)
@@ -242,8 +236,7 @@ machine handle_profile_action(
     reaches |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
     terminates?
-    requires sem_start <= artifact.length, sem_len <= artifact.length - sem_start
-{
+    requires sem_start <= artifact.length, sem_len <= artifact.length - sem_start {
     match profile {
         ProfileRequest::None -> true,
         ProfileRequest::Emit { arg_index } -> {
@@ -375,8 +368,7 @@ machine write_stdout_chunks(
 )
     reaches |process|::StandardOutput
     requires offset <= text.length
-    terminates by text.length - offset
-{
+    terminates by text.length - offset {
     transition offset < text.length {
         false -> {},
         true -> {
@@ -403,8 +395,7 @@ machine inspect_in_scratch(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     transition blocks? |saved|::snapshot(path, has_max_bytes, max_bytes) {
         |saved|::Snapshot::Failed { reason } -> {
             |err|::ErrorConsole::write("cannot read Psi artifact: ");
@@ -445,8 +436,7 @@ machine inspect_indexed(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     mutable active: |index_pages|::Index = move index;
     let index_slots: @mutable [|prefix|::IdentitySlot] = |run|::Run::as_mut_slice::<|prefix|::IdentitySlot in |index_pages|::IndexMemory, |prefix|::IdentitySlot>(@mutable active.storage);
     let accepted: bool = blocks? inspect_bytes(artifact, index_slots, selected_machine, has_max_bytes, max_bytes, profile, scratch);
@@ -465,8 +455,7 @@ machine inspect_bytes(
 ) -> bool
     reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
-    terminates?
-{
+    terminates? {
     let length: u64 = artifact.length;
     let base_limits: |closed|::PsiLoadLimits = |closed|::default_load_limits();
     let limits: |closed|::PsiLoadLimits = match has_max_bytes {
@@ -550,8 +539,7 @@ machine inspect_in_scratch_slots(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     transition slots.length > 0u64 {
         false -> {
             |err|::ErrorConsole::write_line("cannot inspect Psi artifact: inspection workspace initialization failed");
@@ -571,8 +559,7 @@ public machine run_artifact(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let failure_exit: i32 = |inspection_error|::refusal_exit_status(
         false,
         |report_metrics|::saved_program_outcome_exit_status(|report_metrics|::saved_program_error_outcome(|report_metrics|::SavedProgramErrorKind::Output))
@@ -640,8 +627,7 @@ machine resolve_inspect_target(
     target_arg_index: u64,
     verbose: bool
 ) -> u8
-    reaches |process|::ProcessArguments + |process|::StandardError
-{
+    reaches |process|::ProcessArguments + |process|::StandardError {
     transition !has_target {
         true -> |hosted|::HostTarget::profile(),
         false -> {
@@ -685,8 +671,7 @@ machine symbol_in_product(
     current: u32,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0u64 || current == 0u32 || current == |resolved_table|::ROOT_SYMBOL -> true,
         current > resolved.symbol_count -> false,
@@ -727,8 +712,7 @@ machine select_inspected_machine(
         found_symbol: u32
     ) -> SelectedMachine
         requires slot <= count && count <= program.machines.length
-        terminates by count - slot
-    {
+        terminates by count - slot {
         transition slot == count {
             true ->
                 match found_machine_id == 0u32 {
@@ -766,8 +750,7 @@ machine report_check_refusal(
     workspace: @|frontend|::Stage06Workspace,
     verbose: bool
 )
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     let fallback: @[u8] = "could not check the selected source";
     match check {
         |project|::SourceCheck::Finished { outcome, position } ->
@@ -811,8 +794,7 @@ machine write_inspected_output_argument(
 ) -> bool
     reaches |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
-    terminates?
-{
+    terminates? {
     mutable output_path: [u8; 4096];
     match |argv|::ProcessArgumentReader::read_argument(output_arg_index, @mutable output_path[..]) {
         |argv|::ArgumentRead::Ok { length } -> {
@@ -875,8 +857,7 @@ machine inspect_build_with_slabs(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     transition blocks? |project|::retain_build(
             command,
             display_path,
@@ -960,8 +941,7 @@ machine publish_and_inspect_checked(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     mutable message: [u8; 4608];
     match select_inspected_machine(@workspace.resolved, @workspace.lowered, machine_name) {
         SelectedMachine::NotFound -> {
@@ -1054,8 +1034,7 @@ machine compile_and_inspect_source(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let command: |project|::SourceCommand = |project|::SourceCommand::Build { verbose: request.verbose };
     |bound|::begin(@mutable scratch.bound);
     transition !|project|::parse_source(command, display_path, source, @mutable scratch.frontend_workspace.parsed, @mutable scratch.roots) {
@@ -1159,8 +1138,7 @@ machine inspect_source_in_slots(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let target: u8 = resolve_inspect_target(request.has_target, request.target_arg_index, request.verbose);
     transition target == |targets|::PROFILE_NONE || slots.length == 0u64 {
         true -> false,
@@ -1277,8 +1255,7 @@ public machine run_source(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let failure_exit: i32 = |inspection_error|::refusal_exit_status(
         false,
         |report_metrics|::saved_program_outcome_exit_status(|report_metrics|::saved_program_error_outcome(|report_metrics|::SavedProgramErrorKind::Output))

@@ -35,7 +35,6 @@ public machine bridges_plan_foreign_call_frame(
     snapshots_scratch: @mutable [u32],
     ops_out: @mutable [|bv|::AdapterOpRow]
 ) -> |nf|::PlannedForeignCallResult
-    requires args.length <= snapshots_scratch.length
-{
+    requires args.length <= snapshots_scratch.length {
     |nf|::plan_foreign_call_frame(req, args, pieces, homes, snapshots_scratch, ops_out)
 }

@@ -60,8 +60,7 @@ public data ExecutionDeclarationsHeader [copy] {
 public machine execution_declarations_consistent(
     h: ExecutionDeclarationsHeader
 ) -> bool
-    reaches none
-{
+    reaches none {
     h.suspension_call_plan_count == h.suspension_call_plans_len
 }
 
@@ -85,8 +84,7 @@ machine cmp_u32(
     a: u32,
     b: u32
 ) -> i8
-    reaches none
-{
+    reaches none {
     match a < b {
         true -> -1i8,
         _ ->
@@ -101,8 +99,7 @@ machine cmp_u64(
     a: u64,
     b: u64
 ) -> i8
-    reaches none
-{
+    reaches none {
     match a < b {
         true -> -1i8,
         _ ->
@@ -117,8 +114,7 @@ machine cmp_u8(
     a: u8,
     b: u8
 ) -> i8
-    reaches none
-{
+    reaches none {
     match a < b {
         true -> -1i8,
         _ ->
@@ -133,8 +129,7 @@ public machine dynamic_origin_cmp(
     a: TerminalDynamicReferenceOrigin,
     b: TerminalDynamicReferenceOrigin
 ) -> i8
-    reaches none
-{
+    reaches none {
     let kc: i8 = cmp_u8(a.kind, b.kind);
     match kc != 0i8 {
         true -> kc,
@@ -202,8 +197,7 @@ public machine static_reach_param_cmp(
     a: StaticReachParameter,
     b: StaticReachParameter
 ) -> i8
-    reaches none
-{
+    reaches none {
     let oc: i8 = cmp_u64(a.owner, b.owner);
     match oc != 0i8 {
         true -> oc,
@@ -252,8 +246,7 @@ public data StaticReachSummaryMergeSlicesResult [copy] {
 
 public machine sorted_set_empty(
 ) -> SortedU64Set16
-    reaches none
-{
+    reaches none {
     mutable items: [u64; 16];
     SortedU64Set16 { items: items, len: 0u32, overflowed: false }
 }
@@ -268,8 +261,7 @@ machine sorted_u64_lower_bound_loop(
     requires upper_bound <= items.length && low_index <= upper_bound && remaining_span <= upper_bound - low_index
     ensures result <= upper_bound
     reaches none
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> low_index,
         false -> {
@@ -302,8 +294,7 @@ machine sorted_set_shift_right_slice_loop(
 )
     requires insert_position <= cursor_index && cursor_index < items.length
     reaches none
-    terminates by cursor_index - insert_position
-{
+    terminates by cursor_index - insert_position {
     transition cursor_index <= insert_position {
         true -> {},
         false -> {
@@ -321,8 +312,7 @@ public machine sorted_set_insert_slice(
     value: u64
 ) -> SortedU64SetSliceInsertResult
     ensures result.length <= items.length
-    reaches none
-{
+    reaches none {
     transition current_length > items.length {
         true -> SortedU64SetSliceInsertResult { length: items.length, inserted: false, overflowed: true },
         false -> {
@@ -368,8 +358,7 @@ machine sorted_set_merge_slices_loop(
     requires output_length <= output_items.length
     ensures result.length <= output_items.length
     reaches none
-    terminates by left_length - left_index + right_length - right_index
-{
+    terminates by left_length - left_index + right_length - right_index {
     let has_left: bool = left_index < left_length;
     let has_right: bool = right_index < right_length;
     transition !has_left && !has_right {
@@ -481,8 +470,7 @@ public machine sorted_set_union_slices(
     output_items: @mutable [u64]
 ) -> SortedU64SetSliceUnionResult
     ensures result.length <= output_items.length
-    reaches none
-{
+    reaches none {
     let bounded_left_length: u64 = match left_length <= left_items.length {
         true -> left_length,
         false -> left_items.length
@@ -509,8 +497,7 @@ machine copy_u64_prefix_loop(
     requires count <= destination_items.length
     requires cursor_index <= count
     reaches none
-    terminates by count - cursor_index
-{
+    terminates by count - cursor_index {
     transition cursor_index < count {
         false -> {},
         true -> {
@@ -538,8 +525,7 @@ public machine static_reach_term_union_slices(
 ) -> StaticReachTermUnionSlicesResult
     ensures result.services_length <= output_services.length
     ensures result.parameters_length <= output_parameters.length
-    reaches none
-{
+    reaches none {
     let services_union: SortedU64SetSliceUnionResult = sorted_set_union_slices(
         left_services,
         left_services_length,
@@ -574,8 +560,7 @@ public machine static_operational_term_normalize_slices(
     output_parameters: @mutable [u64]
 ) -> StaticOperationalTermSlicesResult
     ensures result.parameters_length <= output_parameters.length
-    reaches none
-{
+    reaches none {
     transition concrete || parameters_overflowed || parameters_length > parameters.length || parameters_length > output_parameters.length {
         true -> StaticOperationalTermSlicesResult { concrete: true, parameters_length: 0u64 },
         false -> {
@@ -597,8 +582,7 @@ public machine static_operational_term_union_slices(
     output_parameters: @mutable [u64]
 ) -> StaticOperationalTermSlicesResult
     ensures result.parameters_length <= output_parameters.length
-    reaches none
-{
+    reaches none {
     transition left_concrete || right_concrete {
         true -> StaticOperationalTermSlicesResult { concrete: true, parameters_length: 0u64 },
         false -> {
@@ -688,8 +672,7 @@ public machine static_reach_summary_merge_slices(
     ensures result.crash_trap.parameters_length <= output_crash_trap_parameters.length
     ensures result.crash_abort.parameters_length <= output_crash_abort_parameters.length
     ensures result.termination.parameters_length <= output_termination_parameters.length
-    reaches none
-{
+    reaches none {
     let merged_term: StaticReachTermUnionSlicesResult = static_reach_term_union_slices(
         left_services,
         left_services_length,
@@ -776,8 +759,7 @@ public machine sorted_set_insert(
     s: @mutable SortedU64Set16,
     val: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     let outcome: SortedU64SetSliceInsertResult = sorted_set_insert_slice(@mutable s.items[..], s.len as u64, val);
     s.len = outcome.length as u32;
     match outcome.overflowed {
@@ -793,8 +775,7 @@ public machine sorted_set_union(
     a: SortedU64Set16,
     b: SortedU64Set16
 ) -> SortedU64Set16
-    reaches none
-{
+    reaches none {
     mutable out: SortedU64Set16;
     let outcome: SortedU64SetSliceUnionResult = sorted_set_union_slices(
         @a.items[..],
@@ -814,8 +795,7 @@ public machine static_reach_term_union(
     a: StaticReachTerm,
     b: StaticReachTerm
 ) -> StaticReachTerm
-    reaches none
-{
+    reaches none {
     StaticReachTerm {
         services: sorted_set_union(a.services, b.services),
         parameters: sorted_set_union(a.parameters, b.parameters)
@@ -825,8 +805,7 @@ public machine static_reach_term_union(
 public machine static_operational_term_normalize(
     t: StaticOperationalTerm
 ) -> StaticOperationalTerm
-    reaches none
-{
+    reaches none {
     match t.concrete || t.parameters.overflowed || t.parameters.len > 16u32 {
         true -> StaticOperationalTerm { concrete: true, parameters: sorted_set_empty() },
         _ -> t
@@ -837,8 +816,7 @@ public machine static_operational_term_union(
     a: StaticOperationalTerm,
     b: StaticOperationalTerm
 ) -> StaticOperationalTerm
-    reaches none
-{
+    reaches none {
     match a.concrete || b.concrete {
         true -> StaticOperationalTerm { concrete: true, parameters: sorted_set_empty() },
         _ -> {
@@ -855,8 +833,7 @@ public machine static_reach_summary_merge(
     a: StaticReachSummary,
     b: StaticReachSummary
 ) -> StaticReachSummary
-    reaches none
-{
+    reaches none {
     StaticReachSummary {
         machine_id: a.machine_id,
         term: static_reach_term_union(a.term, b.term),
@@ -919,8 +896,7 @@ public data TerminalTaskActivationDemandHeader [copy] {
 public machine activation_origin_storage(
     origin: TerminalActivationOrigin
 ) -> u8
-    reaches none
-{
+    reaches none {
     match origin.kind {
         0u8 -> origin.task_runtime.storage,
         _ -> origin.caller.storage
@@ -930,8 +906,7 @@ public machine activation_origin_storage(
 public machine task_activation_demand_storage(
     demand: TerminalTaskActivationDemandHeader
 ) -> u8
-    reaches none
-{
+    reaches none {
     activation_origin_storage(demand.origin)
 }
 
@@ -940,8 +915,7 @@ public machine prepared_activation_selected_body_ok(
     entry: TerminalPreparedActivationEntry,
     desc: BoundaryPrepareDescriptor
 ) -> bool
-    reaches none
-{
+    reaches none {
     desc.boundary_id == entry.preparation && desc.has_declaration && desc.execution_kind == 1u8 && desc.arg_count == 4u32 && desc.arg0_kind == 0u8
         && desc.arg1_kind == 0u8 && desc.arg2_kind == 1u8 && desc.arg3_kind == 2u8 && desc.arg3_storage_valid && (entry.storage == STORAGE_FIXED
         || entry.storage == STORAGE_SPLIT) && desc.arg3_storage == entry.storage && desc.arg2_machine == entry.entry_machine

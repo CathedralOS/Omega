@@ -48,8 +48,7 @@ machine clear_quotient_seen_loop(
 )
     requires count <= seen.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> {},
         false -> {
@@ -76,8 +75,7 @@ machine enqueue_quotient_children_loop(
     requires offset <= child_len
     requires tail <= node_count
     ensures result.tail >= tail && result.tail <= node_count
-    terminates by child_len - offset
-{
+    terminates by child_len - offset {
     transition offset == child_len {
         true -> QuotientEnqueueRes { fail_closed: false, tail: tail },
         false -> {
@@ -130,8 +128,7 @@ machine contains_quotient_bfs_csr_loop(
     requires node_count == worklist.length
     requires node_count == seen.length
     requires head <= tail && tail <= node_count
-    terminates by node_count - head
-{
+    terminates by node_count - head {
     transition head == tail {
         true -> false,
         false -> {
@@ -208,8 +205,7 @@ machine legacy_quotient_nodes_to_csr_loop(
     requires len <= out_nodes.length
     requires out_children.length == 32u64
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx == len {
         true -> {},
         false -> {
@@ -253,8 +249,7 @@ public machine contains_quotient_storage(
     root_id: u64
 ) -> bool
     requires len <= nodes.length
-    requires len <= 16u64
-{
+    requires len <= 16u64 {
     mutable csr_nodes: [QuotientTypeNodeSpan; 16];
     mutable csr_children: [u64; 32];
     legacy_quotient_nodes_to_csr_loop(nodes, len, 0u64, @mutable csr_nodes[..], @mutable csr_children[..]);

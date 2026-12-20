@@ -67,8 +67,7 @@ public machine expand_wasi_p2_closure(
 public machine wit_prim_size(
     kind: u8
 ) -> u32
-    ensures result >= 1u32 && result <= 8u32
-{
+    ensures result >= 1u32 && result <= 8u32 {
     match kind {
         0u8 -> 1u32,
         1u8 -> 1u32,
@@ -85,8 +84,7 @@ public machine wit_prim_size(
 public machine wit_prim_align(
     kind: u8
 ) -> u32
-    ensures result >= 1u32 && result <= 8u32
-{
+    ensures result >= 1u32 && result <= 8u32 {
     match kind {
         0u8 -> 1u32,
         1u8 -> 1u32,
@@ -103,8 +101,7 @@ public machine wit_prim_align(
 public machine wit_prim_flat_len(
     kind: u8
 ) -> u32
-    ensures result >= 1u32 && result <= 2u32
-{
+    ensures result >= 1u32 && result <= 2u32 {
     match kind == WIT_STRING || kind == WIT_LIST_U8 {
         true -> 2u32,
         _ -> 1u32
@@ -121,8 +118,7 @@ machine align_up_u32(
     align: u32
 ) -> u32
     requires align >= 1u32 && align <= 8u32 && val <= MAX_WIT_RECORD_BYTES
-    ensures result >= val && result <= val + align
-{
+    ensures result >= val && result <= val + align {
     let rem: u32 = val % align;
     match rem == 0u32 {
         true -> val,
@@ -140,8 +136,7 @@ machine record_cabi_loop(
     requires field_kinds.length <= MAX_WIT_RECORD_FIELDS && i <= field_kinds.length
     requires max_align >= 1u32 && max_align <= 8u32
     requires off <= MAX_WIT_RECORD_BYTES && flat_total <= MAX_WIT_RECORD_FLAT
-    terminates by field_kinds.length - i
-{
+    terminates by field_kinds.length - i {
     transition i < field_kinds.length {
         false -> {
             let final_size: u32 = match field_kinds.length == 0u64 {
@@ -182,8 +177,7 @@ machine record_cabi_loop(
 public machine compute_record_cabi_layout(
     field_kinds: @[u8]
 ) -> CabiLayout
-    requires field_kinds.length <= MAX_WIT_RECORD_FIELDS
-{
+    requires field_kinds.length <= MAX_WIT_RECORD_FIELDS {
     record_cabi_loop(field_kinds, 0u64, 0u32, 1u32, 0u32)
 }
 
@@ -195,8 +189,7 @@ machine find_ready_record(
 ) -> u64
     requires record_count <= 64u64 && record_count <= dep_masks.length && i <= record_count
     ensures result <= record_count
-    terminates by record_count - i
-{
+    terminates by record_count - i {
     transition i < record_count {
         false -> record_count,
         _ -> {
@@ -220,8 +213,7 @@ machine order_records_loop(
 ) -> TopoRecordResult
     requires record_count <= 64u64 && record_count <= dep_masks.length && record_count <= out_order.length
     requires emitted_count <= record_count
-    terminates by record_count - emitted_count
-{
+    terminates by record_count - emitted_count {
     transition emitted_count < record_count {
         false -> TopoRecordResult { ok: true, emitted_count: emitted_count },
         _ -> {
@@ -243,8 +235,7 @@ public machine order_wit_records_topo(
     dep_masks: @[u64],
     out_order: @mutable [u64]
 ) -> TopoRecordResult
-    requires record_count <= 64u64 && record_count <= dep_masks.length && record_count <= out_order.length
-{
+    requires record_count <= 64u64 && record_count <= dep_masks.length && record_count <= out_order.length {
     order_records_loop(record_count, dep_masks, out_order, 0u64, 0u64)
 }
 
@@ -266,8 +257,7 @@ public machine order_wit_records_topo_csr(
     requires rev_offsets.length >= record_count + 1u64
     requires rev_dependents.length >= dep_targets.length
     requires in_degree.length >= record_count
-    requires ready_heap.length >= record_count
-{
+    requires ready_heap.length >= record_count {
     match validate_dep_csr(dep_offsets, dep_targets, record_count) {
         false -> TopoRecordResult { ok: false, emitted_count: 0u64 },
         true -> {
@@ -291,8 +281,7 @@ public machine order_wit_records_topo_csr(
         n: u64
     ) -> bool
         requires n <= MAX_WIT_RECORDS
-        requires offsets.length == n + 1u64
-    {
+        requires offsets.length == n + 1u64 {
         match offsets[0u64] == 0u64 && offsets[n] == targets.length {
             false -> false,
             true -> check_offsets(offsets, n, 0u64) && check_targets(targets, n, 0u64)
@@ -306,8 +295,7 @@ public machine order_wit_records_topo_csr(
             requires n <= MAX_WIT_RECORDS
             requires offsets.length == n + 1u64
             requires idx <= n
-            terminates by n - idx
-        {
+            terminates by n - idx {
             transition idx < n {
                 false -> true,
                 true ->
@@ -324,8 +312,7 @@ public machine order_wit_records_topo_csr(
             idx: u64
         ) -> bool
             requires idx <= targets.length
-            terminates by targets.length - idx
-        {
+            terminates by targets.length - idx {
             transition idx < targets.length {
                 false -> true,
                 true ->
@@ -344,8 +331,7 @@ public machine order_wit_records_topo_csr(
     )
         requires limit <= buf.length
         requires idx <= limit
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         transition idx < limit {
             false -> {},
             true -> {
@@ -365,8 +351,7 @@ public machine order_wit_records_topo_csr(
         requires n <= MAX_WIT_RECORDS
         requires rev_offsets.length >= n + 1u64
         requires e_idx <= e_end && e_end <= targets.length
-        terminates by e_end - e_idx
-    {
+        terminates by e_end - e_idx {
         transition e_idx < e_end {
             false -> {},
             true -> {
@@ -405,8 +390,7 @@ public machine order_wit_records_topo_csr(
         requires rev_offsets.length >= n + 1u64
         requires in_degree.length >= n
         requires rec <= n
-        terminates by n - rec
-    {
+        terminates by n - rec {
         transition rec < n {
             false -> {},
             true -> {
@@ -438,8 +422,7 @@ public machine order_wit_records_topo_csr(
         requires rev_offsets.length >= n + 1u64
         requires idx <= n
         requires running <= cap
-        terminates by n - idx
-    {
+        terminates by n - idx {
         transition idx < n {
             false -> {
                 rev_offsets[n] = running;
@@ -470,8 +453,7 @@ public machine order_wit_records_topo_csr(
         requires n <= MAX_WIT_RECORDS
         requires rev_cursors.length >= n + 1u64
         requires e_idx <= e_end && e_end <= targets.length
-        terminates by e_end - e_idx
-    {
+        terminates by e_end - e_idx {
         transition e_idx < e_end {
             false -> {},
             true -> {
@@ -506,8 +488,7 @@ public machine order_wit_records_topo_csr(
         requires dep_offsets.length == n + 1u64
         requires rev_cursors.length >= n + 1u64
         requires rec <= n
-        terminates by n - rec
-    {
+        terminates by n - rec {
         transition rec < n {
             false -> {},
             true -> {
@@ -529,8 +510,7 @@ public machine order_wit_records_topo_csr(
         cursor: u64
     )
         requires cursor < rev_offsets.length
-        terminates by cursor
-    {
+        terminates by cursor {
         transition cursor > 0u64 {
             false -> {
                 rev_offsets[0u64] = 0u64;
@@ -554,8 +534,7 @@ public machine order_wit_records_topo_csr(
         requires rec <= n
         requires heap_len <= rec
         ensures result <= n
-        terminates by n - rec
-    {
+        terminates by n - rec {
         transition rec < n {
             false -> heap_len,
             true ->
@@ -574,8 +553,7 @@ public machine order_wit_records_topo_csr(
         pos: u64
     )
         requires pos < heap.length
-        terminates by pos
-    {
+        terminates by pos {
         transition pos == 0u64 {
             true -> {},
             false -> {
@@ -600,8 +578,7 @@ public machine order_wit_records_topo_csr(
     )
         requires heap_size <= heap.length
         requires root_index < heap_size
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let tail_count: u64 = heap_size - root_index;
         transition tail_count > root_index + 1u64 {
             true -> {
@@ -645,8 +622,7 @@ public machine order_wit_records_topo_csr(
         requires n <= heap.length
         requires heap_len <= n
         ensures result <= n
-        terminates by e_end - e_idx
-    {
+        terminates by e_end - e_idx {
         transition e_idx < e_end {
             false -> heap_len,
             true -> {
@@ -693,8 +669,7 @@ public machine order_wit_records_topo_csr(
         requires out_order.length >= n
         requires heap_len <= n
         requires emitted_count <= n
-        terminates by n - emitted_count
-    {
+        terminates by n - emitted_count {
         transition emitted_count < n {
             false -> TopoRecordResult { ok: true, emitted_count: emitted_count },
             true -> {

@@ -17,8 +17,7 @@ public machine finish_reads(
     count: u64
 ) -> u64
     requires count <= rows.length
-    ensures result <= count
-{
+    ensures result <= count {
     |ops|::finish_reads(rows, count)
 }
 
@@ -29,8 +28,7 @@ public machine contains_read(
     expression_id: u64,
     occurrence: u64
 ) -> bool
-    requires count <= rows.length
-{
+    requires count <= rows.length {
     |ops|::contains_read(rows, count, owner_id, expression_id, occurrence)
 }
 
@@ -40,7 +38,6 @@ public machine is_vacuous(
     owner_id: u64,
     expression_id: u64
 ) -> bool
-    requires count <= rows.length
-{
+    requires count <= rows.length {
     |ops|::is_vacuous(rows, count, owner_id, expression_id)
 }

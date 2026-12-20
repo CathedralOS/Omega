@@ -81,8 +81,7 @@ machine binary_search_declaration_loop(
     requires count <= sorted_entries.length
     requires low_index <= count
     requires span <= count - low_index
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> DeclarationLookupResult {
                 source_kind: DECLARATION_SOURCE_MISSING,
@@ -126,8 +125,7 @@ machine lookup_sorted_declaration_entry(
     target_id: u64,
     source_kind: u8
 ) -> DeclarationLookupResult
-    requires count <= sorted_entries.length
-{
+    requires count <= sorted_entries.length {
     let missing: DeclarationLookupResult = DeclarationLookupResult {
         source_kind: DECLARATION_SOURCE_MISSING,
         entry_index: 0u64,
@@ -216,8 +214,7 @@ public machine lookup_program_declaration(
     target_id: u64
 ) -> DeclarationLookupResult
     requires base_count <= base_declarations.length
-    requires replacement_count <= replacement_declarations.length
-{
+    requires replacement_count <= replacement_declarations.length {
     match replacement_count == 0u64 {
         true -> lookup_sorted_declaration_entry(base_declarations, base_count, target_id, DECLARATION_SOURCE_BASE),
         false -> {
@@ -516,8 +513,7 @@ machine find_structural_array_type_lower_bound(
     remaining_span: u64,
     target_type_id: u64
 ) -> u64
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     match remaining_span == 0u64 {
         true -> low_index,
         false -> {
@@ -554,8 +550,7 @@ machine probe_structural_array_type_at(
     empty_entry: StructuralArrayTypeEntry
 ) -> StructuralArrayTypeLookup
     requires count <= entries.length
-    requires probe_index < count
-{
+    requires probe_index < count {
     let entry: StructuralArrayTypeEntry = entries[probe_index];
     match entry.type_id == target_type_id {
         true -> StructuralArrayTypeLookup { found: true, entry: entry },
@@ -575,8 +570,7 @@ machine lookup_sorted_structural_array_type(
     target_type_id: u64,
     empty_entry: StructuralArrayTypeEntry
 ) -> StructuralArrayTypeLookup
-    requires count <= entries.length
-{
+    requires count <= entries.length {
     let missing: StructuralArrayTypeLookup = StructuralArrayTypeLookup { found: false, entry: empty_entry };
     match count == 0u64 {
         true -> missing,
@@ -654,8 +648,7 @@ machine walk_scalar_array_leaf_shape(
     saw_empty_dimension: bool,
     remaining_steps: u64
 ) -> ScalarArrayLeafShapeResult
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     match remaining_steps == 0u64 {
         true -> ScalarArrayLeafShapeResult { found: false, scalar_type_id: 0u32, total_leaf_count: 0u64 },
         false -> {
@@ -759,8 +752,7 @@ machine advance_replacement_cursor(
     requires replacement_index <= replacement_count
     ensures result >= replacement_index
     ensures result <= replacement_count
-    terminates by replacement_count - replacement_index
-{
+    terminates by replacement_count - replacement_index {
     match replacement_index >= replacement_count {
         true -> replacement_index,
         false -> {
@@ -787,8 +779,7 @@ machine collect_declaration_values_lockstep_step(
     requires replacement_count <= replacement_declarations.length
     requires base_index <= base_count
     requires replacement_index <= replacement_count
-    terminates by base_count - base_index
-{
+    terminates by base_count - base_index {
     match base_index >= base_count {
         true -> base_count,
         false -> {
@@ -857,8 +848,7 @@ public machine collect_declaration_values_lockstep(
 ) -> u64
     requires base_count <= base_declarations.length
     requires base_count <= output_entries.length
-    requires replacement_count <= replacement_declarations.length
-{
+    requires replacement_count <= replacement_declarations.length {
     collect_declaration_values_lockstep_step(base_declarations, base_count, replacement_declarations, replacement_count, 0u64, 0u64, output_entries)
 }
 

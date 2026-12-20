@@ -44,8 +44,7 @@ public trait DataflowAndCellsVerifierTests {
 machine assert_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -205,8 +204,7 @@ machine valid_spin_request(
 
 public machine test_descriptor_dataflow_positive_and_negative_twins()
     satisfies DataflowAndCellsVerifierTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let base_request: |dataflow_verifier|::DescriptorDataflowRequest = valid_dataflow_request();
     let admitted_verdict: |dataflow_verifier|::DescriptorDataflowVerdict = |dataflow_verifier|::verify_descriptor_dataflow(@base_request);
     assert_true(admitted_verdict.admitted);
@@ -305,8 +303,7 @@ public machine test_descriptor_dataflow_positive_and_negative_twins()
 
 public machine test_private_cells_positive_and_negative_twins()
     satisfies DataflowAndCellsVerifierTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let base_request: |cells_verifier|::PrivateCellsRequest = valid_private_cells_request();
     let admitted_verdict: |cells_verifier|::PrivateCellsVerdict = |cells_verifier|::verify_private_cells_and_storage(@base_request);
     assert_true(admitted_verdict.admitted);
@@ -402,8 +399,7 @@ public machine test_private_cells_positive_and_negative_twins()
 
 public machine test_spin_conditions_observation_and_orbits_twins()
     satisfies DataflowAndCellsVerifierTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let base_request: |spin_verifier|::SpinTerminationRequest = valid_spin_request();
     let admitted_verdict: |spin_verifier|::SpinTerminationVerdict = |spin_verifier|::verify_spin_termination_and_custody(@base_request);
     assert_true(admitted_verdict.admitted);
@@ -436,8 +432,7 @@ public machine test_spin_conditions_observation_and_orbits_twins()
 
 public machine test_spin_predicates_custody_and_cycles_twins()
     satisfies DataflowAndCellsVerifierTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let base_request: |spin_verifier|::SpinTerminationRequest = valid_spin_request();
 
     // Negative twin 4: unproved observation predicate DAG fails closed.
@@ -473,8 +468,7 @@ public machine test_spin_predicates_custody_and_cycles_twins()
 
 public machine test_combined_dataflow_private_cells_and_spin_gate_twins()
     satisfies DataflowAndCellsVerifierTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let base_request: |combined_verifier|::DataflowCellsSpinRequest = |combined_verifier|::DataflowCellsSpinRequest {
         dataflow: valid_dataflow_request(),
         private_cells: valid_private_cells_request(),
@@ -513,8 +507,7 @@ public machine test_combined_dataflow_private_cells_and_spin_gate_twins()
 
 public machine test_wired_dataflow_and_cells_verifier_entrypoints()
     satisfies DataflowAndCellsVerifierTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let df_req: |dataflow_verifier|::DescriptorDataflowRequest = valid_dataflow_request();
     let cells_req: |cells_verifier|::PrivateCellsRequest = valid_private_cells_request();
     let spin_req: |spin_verifier|::SpinTerminationRequest = valid_spin_request();
@@ -554,8 +547,7 @@ machine init_sorted_sites(
 )
     requires sites.length <= 1024u64
     requires idx <= sites.length
-    terminates by sites.length - idx
-{
+    terminates by sites.length - idx {
     transition idx == sites.length {
         true -> {},
         false -> {
@@ -575,8 +567,7 @@ machine init_distinct_writes(
 )
     requires locs.length <= 1024u64
     requires idx <= locs.length
-    terminates by locs.length - idx
-{
+    terminates by locs.length - idx {
     transition idx == locs.length {
         true -> {},
         false -> {
@@ -592,8 +583,7 @@ machine init_cleanup_calls(
     idx: u64
 )
     requires idx <= calls.length
-    terminates by calls.length - idx
-{
+    terminates by calls.length - idx {
     transition idx == calls.length {
         true -> {},
         false -> {
@@ -617,8 +607,7 @@ machine init_loan_grounding_chain(
     requires count <= nodes.length
     requires count - 1u64 <= arrivals.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> {},
         false -> {
@@ -657,8 +646,7 @@ machine init_csr_escape_chain(
     requires count <= counts.length
     requires count - 1u64 <= targets.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> {},
         false -> {
@@ -680,8 +668,7 @@ machine init_csr_escape_chain(
 
 public machine test_descriptor_dataflow_stage1_4_unbounded_slices()
     satisfies DataflowAndCellsVerifierTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 12 origins (> 4), 8 return observations (> 4), 12 path steps (> 8), 10 sorted sites (> 2).
     let origins: [u64; 12] = [
         10u64,
@@ -817,8 +804,7 @@ public machine test_descriptor_dataflow_stage1_4_unbounded_slices()
 
 public machine test_descriptor_dataflow_stage5_8_unbounded_slices()
     satisfies DataflowAndCellsVerifierTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 10 storage expansion equations (> 2), 10 disjoint writes (> 2), 4 cleanup calls (> 1),
     // and 16 known cases (> 8 legacy CaseSet8 cap) with queried case 15.
     mutable equations: [u64; 10] = [
@@ -958,8 +944,7 @@ public machine test_descriptor_dataflow_stage5_8_unbounded_slices()
 
 public machine test_descriptor_dataflow_stage9_12_unbounded_slices()
     satisfies DataflowAndCellsVerifierTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 12 CSR escape nodes, 12 inductively grounded loan nodes, 10 predecessor candidates,
     // 10 boundary selection rows, and 6 call argument consume specs.
     let empty_occ_key: u64 = |live_positions|::OCCURRENCE_EMPTY_KEY;
@@ -1203,8 +1188,7 @@ machine init_private_candidates(
 )
     requires candidates.length <= 1024u64
     requires idx <= candidates.length
-    terminates by candidates.length - idx
-{
+    terminates by candidates.length - idx {
     transition idx == candidates.length {
         true -> {},
         false -> {
@@ -1220,8 +1204,7 @@ machine init_call_restoration_records(
 )
     requires records.length <= 1024u64
     requires idx <= records.length
-    terminates by records.length - idx
-{
+    terminates by records.length - idx {
     transition idx == records.length {
         true -> {},
         false -> {
@@ -1240,8 +1223,7 @@ machine init_dirty_u64_slice(
     idx: u64
 )
     requires idx <= buf.length
-    terminates by buf.length - idx
-{
+    terminates by buf.length - idx {
     transition idx == buf.length {
         true -> {},
         false -> {
@@ -1257,8 +1239,7 @@ machine init_distinct_witness_guards(
 )
     requires guards.length <= 24u64
     requires idx <= guards.length
-    terminates by guards.length - idx
-{
+    terminates by guards.length - idx {
     transition idx == guards.length {
         true -> {},
         false -> {
@@ -1270,8 +1251,7 @@ machine init_distinct_witness_guards(
 
 public machine test_private_cells_stage1_4_unbounded_slices()
     satisfies DataflowAndCellsVerifierTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 12 active machines (> 1), 4 bound clauses tightening upper bound to 64 (> 1),
     // 12 scalar & 12 place bound flags (> 8 legacy fixed array), and 6 structural params.
     let active_machines: [u64; 12] = [
@@ -1426,8 +1406,7 @@ public machine test_private_cells_stage1_4_unbounded_slices()
 
 public machine test_private_cells_stage5_7_unbounded_slices()
     satisfies DataflowAndCellsVerifierTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 6 cell homes (> 2), 6 path segments (> 2), 8 active guards (> 1),
     // 10 branch outcomes (> 4), and 10 ctor struct accesses (> 4).
     let priv_alloc: |cell_location|::AllocationSpec = |cell_location|::AllocationSpec { kind: |cell_location|::ALLOC_PRIVATE, id: 77u64 };
@@ -1700,8 +1679,7 @@ public machine test_private_cells_stage5_7_unbounded_slices()
 
 public machine test_private_cells_stage8_10_unbounded_slices()
     satisfies DataflowAndCellsVerifierTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 12 sorted candidates (> 2), 12 restoration rows (> 8 inline limit -> open-addressing promotion
     // in dirty non-power-of-two slots), and 20 distinct witness clauses (> 16 legacy ActiveCondSet cap).
     mutable candidates: [|private_params|::CandidateSlot; 12];
@@ -1852,8 +1830,7 @@ machine init_retry_obs_dag_chain(
     requires idx <=
     blocks.length
     terminates by
-    blocks.length - idx
-{
+    blocks.length - idx {
     transition idx == blocks.length {
         true -> {},
         false -> {
@@ -1909,8 +1886,7 @@ machine init_dirty_bool_slice(
     idx: u64
 )
     requires idx <= buf.length
-    terminates by buf.length - idx
-{
+    terminates by buf.length - idx {
     transition idx == buf.length {
         true -> {},
         false -> {
@@ -1927,8 +1903,7 @@ machine init_expr_add_chain(
 )
     requires steps.length >= 2u64
     requires idx <= steps.length
-    terminates by steps.length - idx
-{
+    terminates by steps.length - idx {
     transition idx == steps.length {
         true -> {},
         false -> {
@@ -1968,8 +1943,7 @@ machine init_pred_dag_and_chain(
     requires nodes.length >= 3u64
     requires nodes.length <= 1024u64
     requires idx <= nodes.length
-    terminates by nodes.length - idx
-{
+    terminates by nodes.length - idx {
     transition idx == nodes.length {
         true -> {},
         false -> {
@@ -2017,8 +1991,7 @@ machine init_resident_entries_tail_match(
     requires entries.length >= 1u64
     requires entries.length <= 1024u64
     requires idx <= entries.length
-    terminates by entries.length - idx
-{
+    terminates by entries.length - idx {
     transition idx == entries.length {
         true -> {},
         false -> {
@@ -2053,8 +2026,7 @@ machine init_cycle_block_ring(
     requires idx <=
     blocks.length
     terminates by
-    blocks.length - idx
-{
+    blocks.length - idx {
     transition idx == blocks.length {
         true -> {},
         false -> {
@@ -2089,8 +2061,7 @@ machine init_cycle_block_ring(
 
 public machine test_spin_stage1_3_unbounded_slices()
     satisfies DataflowAndCellsVerifierTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 20-block retry DAG (18 active retry blocks, > 16 legacy cap), 20-step expression chain
     // (> 16 legacy cap), and 10 cell readings (> 8 legacy cap) with dirty scratch buffers.
     mutable obs_blocks: [|retry_region|::ObsBlockRow; 20];
@@ -2227,8 +2198,7 @@ public machine test_spin_stage1_3_unbounded_slices()
 
 public machine test_spin_stage4_6_unbounded_slices()
     satisfies DataflowAndCellsVerifierTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 20-node predicate DAG (> 15 legacy stack cap), 8 resident entries (> 1 legacy cap),
     // and 12-block cycle graph (> 2 legacy cap) with dirty scratch buffers.
     mutable pred_nodes: [|pred_dag|::PredNode; 20];

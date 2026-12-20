@@ -30,8 +30,7 @@ public trait IngestTests {
 machine check(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> {},
         false -> {
@@ -44,8 +43,7 @@ machine lex(
     source: @[u8],
     stream: @mutable |tokens|::CompactTokenStream
 ) -> |input|::ParserCursor
-    crashes? Trap
-{
+    crashes? Trap {
     let result: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, stream);
     check(result.status == |lexer|::OK && stream.finished);
     |input|::cursor_new(stream, 1u32)
@@ -56,8 +54,7 @@ machine advance(
     cursor: |input|::ParserCursor,
     count: u64
 ) -> |input|::ParserCursor
-    terminates by count
-{
+    terminates by count {
     transition count == 0u64 {
         true -> cursor,
         false -> advance(stream, |input|::cursor_advance(stream, cursor), count - 1u64)
@@ -65,12 +62,11 @@ machine advance(
 }
 
 machine word<'text>(
-    source: @'text[u8],
+    source: @'text [u8],
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor
-) -> @'text[u8]
-    crashes? Trap
-{
+) -> @'text [u8]
+    crashes? Trap {
     let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
     transition span.start < span.end && (span.end as u64) <= source.length {
         true -> @source[(span.start as u64)..(span.end as u64)],
@@ -82,8 +78,7 @@ machine word<'text>(
 
 public machine test_compact_decimal_and_operator_boundaries()
     satisfies IngestTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable stream: |tokens|::CompactTokenStream;
     let source: @[u8] = "0->12::345==9u8&&0x20||2.5<=3e2>=4 abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz";
     let result: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, @mutable stream);
@@ -100,8 +95,7 @@ public machine test_compact_decimal_and_operator_boundaries()
 
 public machine test_compact_keyword_vocabulary()
     satisfies IngestTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Keep a full lookahead window beyond the last keyword. The last
     // examples include near matches with the same length and leading pair.
     let source: @[u8] = "as calling_convention capability contains data else false foreign host if let library loop machine match owns platform public return self state struct target transition true use when while matcx sele whez machinX callinx_convention abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789";
@@ -146,8 +140,7 @@ public machine test_compact_keyword_vocabulary()
 
 public machine test_compact_runs_cross_simd_windows()
     satisfies IngestTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable stream: |tokens|::CompactTokenStream;
     // The identifier and following whitespace each extend one byte past
     // a full window. The comment must hide its internal run boundaries.
@@ -171,8 +164,7 @@ public machine test_compact_runs_cross_simd_windows()
 
 public machine test_declaration_with_nested_comment_and_literals()
     satisfies IngestTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "public machine foo(x: u64) -> u64 /* nested /* c */ */ { \"hi\\n\"; 0x10u64 }";
     mutable stream: |tokens|::CompactTokenStream;
     let first: |input|::ParserCursor = lex(source, @mutable stream);
@@ -186,8 +178,7 @@ public machine test_declaration_with_nested_comment_and_literals()
 
 public machine test_comment_and_escape_refusals()
     satisfies IngestTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable stream: |tokens|::CompactTokenStream;
     let comment: |lexer|::LexResult = |lexer|::lex_unit_reusing("/* outer /* in */", @mutable stream);
     check(comment.status == |lexer|::UNTERMINATED_BLOCK_COMMENT && comment.span_start == 0 && comment.span_end == 17);
@@ -200,8 +191,7 @@ machine parse_import(
     source: @[u8],
     stream: @mutable |tokens|::CompactTokenStream
 ) -> |imports|::ImportResult
-    crashes? Trap
-{
+    crashes? Trap {
     let first: |input|::ParserCursor = lex(source, stream);
     mutable members: [|ids|::Identifier; 1];
     |imports|::parse_use_item(source, stream, |input|::cursor_advance(stream, first), @mutable members[..], 0u32, 1u32)
@@ -209,8 +199,7 @@ machine parse_import(
 
 public machine test_expected_token_describes_compact_kinds()
     satisfies IngestTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable stream: |tokens|::CompactTokenStream;
     describe(@mutable stream, "0xFFu8", "expected identifier, found numeric literal `0xFFu8`");
     describe(@mutable stream, "1.25e2f64", "expected identifier, found numeric literal `1.25e2f64`");
@@ -224,8 +213,7 @@ public machine test_expected_token_describes_compact_kinds()
         source: @[u8],
         message: @[u8]
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         _ = lex(source, stream);
         check(stream.token_len == 1);
         // Inspect the raw token before the semantic cursor skips trivia.
@@ -239,8 +227,7 @@ public machine test_expected_token_describes_compact_kinds()
 
 public machine test_missing_import_component()
     satisfies IngestTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable text: |syntax|::ParsedText;
     check(|syntax|::parse_text("use foo.omg;", @mutable text) in |syntax|::ParseResult::Complete);
     check(text.roots.count == 1 && text.roots.import_count == 1);
@@ -256,8 +243,7 @@ public machine test_missing_import_component()
 
 public machine test_declaration_heads_after_import()
     satisfies IngestTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "use foo.omg; public data Pair [copy] { a: u64; } public machine add(x: u64) -> u64 requires x > 0 crashes? Trap { x }";
     mutable stream: |tokens|::CompactTokenStream;
     let result: |imports|::ImportResult = parse_import(source, @mutable stream);
@@ -280,8 +266,7 @@ public machine test_declaration_heads_after_import()
 
 public machine test_retired_words_and_conflicting_properties()
     satisfies IngestTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable stream: |tokens|::CompactTokenStream;
     let retired: @[u8] = "module legacy";
     let first: |input|::ParserCursor = lex(retired, @mutable stream);
@@ -302,8 +287,7 @@ public machine test_retired_words_and_conflicting_properties()
 // diagnostic for a misplaced closer depends on the grammar at that token.
 public machine test_import_delimiter_diagnostics()
     satisfies IngestTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable text: |syntax|::ParsedText;
     check(|syntax|::parse_text("use {pkg}/x.omg;", @mutable text) in |syntax|::ParseResult::Complete);
     check_parse_diagnostic(@mutable text, "use {pkg]/x.omg;", 8, 9, "expected `}`, found punctuation `]`");
@@ -313,8 +297,7 @@ public machine test_import_delimiter_diagnostics()
 
 public machine test_declaration_prefix_diagnostics()
     satisfies IngestTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable text: |syntax|::ParsedText;
     let missing: @[u8] = "expected one of `use`, `data`, `domain`, `abi`, `machine`, `capability`, `let`, `library`, `measure`, `host`, `package`, `platform`, `public`, `trait`, `boundary let`, `boundary requirement`, `boundary data`, `boundary trait`, found EOF";
     let dup_public: @[u8] = "duplicate `public` visibility modifier";
@@ -339,8 +322,7 @@ machine check_parse_diagnostic(
     end: u64,
     message: @[u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match |syntax|::parse_text(source, text) {
         |syntax|::ParseResult::Parse { error } -> {
             check(error.start == start && error.end == end);
@@ -357,8 +339,7 @@ machine check_parse_diagnostic(
 
 public machine test_unterminated_literals_follow_the_lexer()
     satisfies IngestTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable text: |syntax|::ParsedText;
     check(
         match |syntax|::parse_text("const S = \"oops\n", @mutable text) {
@@ -382,8 +363,7 @@ public machine test_unterminated_literals_follow_the_lexer()
 
 public machine test_parse_text_refuses_retired_and_public_roots()
     satisfies IngestTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable text: |syntax|::ParsedText;
     let mod_res: |syntax|::ParseResult = |syntax|::parse_text("module legacy", @mutable text);
     check(
@@ -422,8 +402,7 @@ public machine test_parse_text_refuses_retired_and_public_roots()
 
 public machine test_data_members_fill_across_declarations()
     satisfies IngestTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     // Eight payload-free cases per declaration isolate the member page
     // from the type and payload pages. A field needs the same next slot.
@@ -454,8 +433,7 @@ public machine test_data_members_fill_across_declarations()
     ) -> u64
         requires start <= output.length
         ensures result <= output.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0 {
             true -> start,
             false -> {
@@ -470,8 +448,7 @@ public machine test_data_members_fill_across_declarations()
 
 public machine test_parse_text_trait_and_capability_roots()
     satisfies IngestTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable text: |syntax|::ParsedText;
     check(|syntax|::parse_text("trait Empty {} public trait Pub {} boundary trait Sys {} public boundary trait PubSys {} capability Cap {}", @mutable text) in |syntax|::ParseResult::Complete);
     check(text.roots.count == 5);
@@ -505,8 +482,7 @@ public machine test_parse_text_trait_and_capability_roots()
 
 public machine test_capability_field_spans_and_qualified_types()
     satisfies IngestTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "capability A { entry /* gap */ : bool; dataBytes: [u8; 4] item: |p|::I } capability B {} capability C { value: u32 } use p.omg;";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -544,8 +520,7 @@ public machine test_capability_field_spans_and_qualified_types()
 
 public machine test_capability_field_errors_rewind_the_file()
     satisfies IngestTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     refused(@mutable file, "capability A { ok: u8; entry old }", 23, 28);
     refused(@mutable file, "capability A { ok: u8; bad bool }", 27, 31);
@@ -561,8 +536,7 @@ public machine test_capability_field_errors_rewind_the_file()
         start: u64,
         end: u64
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         match |syntax|::parse_text(source, file) {
             |syntax|::ParseResult::Parse { error } -> check(error.start == start && error.end == end),
             _ -> check(false)
@@ -573,8 +547,7 @@ public machine test_capability_field_errors_rewind_the_file()
 
 public machine test_capability_state_member_boundaries()
     satisfies IngestTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     states(@mutable file, "capability Current { state read() { requires true; ensures true } state write() requires true; entry: bool; }");
     states(@mutable file, "capability Current { state read() requires true /* gap */ ensures true state write() requires true; entry: bool; }");
@@ -589,8 +562,7 @@ public machine test_capability_state_member_boundaries()
         file: @mutable |syntax|::ParsedText,
         source: @[u8]
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         check(|syntax|::parse_text(source, file) in |syntax|::ParseResult::Complete);
         check(file.roots.tables.capability_member_count == 3 && file.roots.clauses.used == 3 && file.roots.clauses.fact_count == 3);
         match file.roots.tables.capability_members[0] {
@@ -612,8 +584,7 @@ public machine test_capability_state_member_boundaries()
 
 public machine test_capability_signatures_and_contract_facts()
     satisfies IngestTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "capability C { entry: bool; state read(x: |p|::T) -> bool requires x in Ready & Valid ensures x ready state reset {} value: u8 } use p.omg;";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -635,8 +606,7 @@ public machine test_capability_signatures_and_contract_facts()
 
 public machine test_capability_state_contract_errors()
     satisfies IngestTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let boundary: @[u8] = "trailing `boundary host` and `boundary Name` clauses were removed; declare `boundary trait` or `boundary machine` and bind native targets with `Build::bind_native` in `build.omg`";
     refused(@mutable file, "capability C { state read() { requires true; state write()", 45, 50, "expected capability contract");
@@ -656,8 +626,7 @@ public machine test_capability_state_contract_errors()
         end: u64,
         message: @[u8]
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         match |syntax|::parse_text(source, file) {
             |syntax|::ParseResult::Parse { error } -> {
                 check(error.start == start && error.end == end);
@@ -675,8 +644,7 @@ public machine test_capability_state_contract_errors()
 
 public machine test_root_constants_fill_the_file_and_rewind()
     satisfies IngestTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     mutable source: [u8; 12288];
     let capacity: u64 = file.roots.items.length;
@@ -695,8 +663,7 @@ public machine test_root_constants_fill_the_file_and_rewind()
     ) -> u64
         requires start <= output.length
         ensures result <= output.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0 {
             true -> start,
             false -> {
@@ -711,8 +678,7 @@ public machine test_root_constants_fill_the_file_and_rewind()
 
 public machine test_parameters_fill_across_machine_bodies()
     satisfies IngestTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     mutable source: [u8; |types|::TYPE_NODE_CAPACITY * 8];
     let capacity: u64 = file.roots.parameters.items.length;
@@ -737,8 +703,7 @@ public machine test_parameters_fill_across_machine_bodies()
     ) -> u64
         requires start <= output.length
         ensures result <= output.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0 {
             true -> start,
             false -> {
@@ -757,8 +722,7 @@ public machine test_parameters_fill_across_machine_bodies()
 
 public machine test_policy_signature_pages_across_declarations()
     satisfies IngestTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let constraints: u64 = file.roots.tables.type_references.constraints.length;
     let parameters: u64 = file.roots.tables.generics.types.length;
@@ -792,8 +756,7 @@ public machine test_policy_signature_pages_across_declarations()
         facts: u64
     ) -> |machines|::MachineResult
         requires parameters <= 4294967295, clauses <= 4294967295, facts <= 4294967295
-        crashes? Trap
-    {
+        crashes? Trap {
         let source: @[u8] = "machine f<T>(x: T in D) -> T in D requires true ensures true;";
         |parser|::clear(@mutable file.roots);
         mutable cursor: |input|::ParserCursor = lex(source, @mutable file.tokens);
@@ -808,8 +771,7 @@ public machine test_policy_signature_pages_across_declarations()
 
 public machine test_requirement_realizations_share_the_file_page()
     satisfies IngestTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let capacity: u64 = file.roots.clauses.realizations.length;
     // resolve_pipeline_test.omg has 132 machines satisfying the same requirement.
@@ -829,8 +791,7 @@ public machine test_requirement_realizations_share_the_file_page()
         used: u64
     ) -> |machines|::MachineResult
         requires used <= 4294967295
-        crashes? Trap
-    {
+        crashes? Trap {
         let source: @[u8] = "machine f() satisfies Tests::run {}";
         |parser|::clear(@mutable file.roots);
         mutable cursor: |input|::ParserCursor = lex(source, @mutable file.tokens);
@@ -845,8 +806,7 @@ machine parse_signature_at_cursor(
     file: @mutable |syntax|::ParsedText,
     cursor: |input|::ParserCursor
 ) -> |machines|::MachineResult
-    crashes? Trap
-{
+    crashes? Trap {
     mutable reference_stack: |refs|::Stack;
     mutable sequence_stack: |body|::SequenceStack;
     |machines|::parse_machine_prefix(
@@ -870,8 +830,7 @@ machine parse_signature_at_cursor(
 
 public machine test_domain_carriers_and_indices()
     satisfies IngestTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "public domain C /* gap */ :: Point; domain<X, T> T::Selected<X>; domain<const T: u64> T::Bound;";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -904,8 +863,7 @@ public machine test_domain_carriers_and_indices()
 
 public machine test_domain_refusal_rewinds_the_file()
     satisfies IngestTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     refused(@mutable file, "domain C::Point; domain C::;", 27, 28);
     refused(@mutable file, "domain Point;", 12, 13);
@@ -930,8 +888,7 @@ public machine test_domain_refusal_rewinds_the_file()
         start: u64,
         end: u64
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         match |syntax|::parse_text(source, file) {
             |syntax|::ParseResult::Parse { error } -> check(error.start == start && error.end == end),
             _ -> check(false)
@@ -943,8 +900,7 @@ public machine test_domain_refusal_rewinds_the_file()
 
 public machine test_import_components_fill_independently_of_root_count()
     satisfies IngestTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     mutable source: [u8; 8192];
     let import_count: u64 = file.roots.members.length / 8;
@@ -963,8 +919,7 @@ public machine test_import_components_fill_independently_of_root_count()
     ) -> u64
         requires offset <= out.length
         ensures result <= out.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0 {
             true -> offset,
             false -> {
@@ -978,8 +933,7 @@ public machine test_import_components_fill_independently_of_root_count()
 
 public machine test_provider_calls_share_file_storage_across_bodies()
     satisfies IngestTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     mutable source: [u8; 20000];
     let first: u64 = |src|::append_bytes(@mutable source[..], 0, "use p.omg; machine a() {");
@@ -999,8 +953,7 @@ public machine test_provider_calls_share_file_storage_across_bodies()
     ) -> u64
         requires offset <= out.length
         ensures result <= out.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0 {
             true -> offset,
             false -> {
@@ -1013,8 +966,7 @@ public machine test_provider_calls_share_file_storage_across_bodies()
 
 public machine test_computed_measure_keeps_signature_and_expression()
     satisfies IngestTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "measure Counter::Rank(value: u64) -> u64 { next(value, 1) }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -1043,8 +995,7 @@ public machine test_computed_measure_keeps_signature_and_expression()
 
 public machine test_lexicographic_measure_publishes_only_its_components()
     satisfies IngestTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "use metrics.omg; measure |metrics|::Counter::Rank lexicographic { remaining, distance(lower, upper), size(items), } measure Empty lexicographic {} measure Depth lexicographic { depth, limit }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -1083,8 +1034,7 @@ public machine test_lexicographic_measure_publishes_only_its_components()
 
 public machine test_measure_errors_rewind_the_file()
     satisfies IngestTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check_parse_diagnostic(@mutable file, "measure Order lexicographic { remaining limit }", 40, 45, "expected `}`, found identifier `limit`");
     check_parse_diagnostic(@mutable file, "measure Rank() -> u64 { 1, }", 25, 26, "expected `}`, found punctuation `,`");

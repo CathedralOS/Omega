@@ -30,8 +30,7 @@ public trait PairMemoryTests {
 public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap;
 
 public machine with_bufs<const Test: TestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: TestBufs;
     Test(@mutable bufs);
 }
@@ -39,8 +38,7 @@ public machine with_bufs<const Test: TestFn>()
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         _ -> {
@@ -272,8 +270,7 @@ machine clear_u8_slice(
     elem_index: u64
 ) -> u64
     requires elem_index <= buf.length
-    terminates by buf.length - elem_index
-{
+    terminates by buf.length - elem_index {
     transition elem_index >= buf.length {
         true -> 0u64,
         false -> {
@@ -288,8 +285,7 @@ machine clear_u32_slice(
     elem_index: u64
 ) -> u64
     requires elem_index <= buf.length
-    terminates by buf.length - elem_index
-{
+    terminates by buf.length - elem_index {
     transition elem_index >= buf.length {
         true -> 0u64,
         false -> {
@@ -314,8 +310,7 @@ public machine test_pair_ascending_and_descending_with_remaps(
     bufs: @mutable TestBufs
 )
     satisfies PairMemoryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     _ = clear_bufs(bufs);
     bufs.insts[0u64] = mk_load64(10u32, 1u32, 2u32, 0u32);
     bufs.insts[1u64] = mk_alu_def(11u32, 9u32, 10u32);
@@ -384,8 +379,7 @@ public machine test_pair_across_disjoint_local_and_outgoing_slots(
     bufs: @mutable TestBufs
 )
     satisfies PairMemoryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     _ = clear_bufs(bufs);
     bufs.non_escaping_locals[0u64] = 1u8;
     bufs.non_escaping_locals[1u64] = 1u8;
@@ -437,8 +431,7 @@ public machine test_pair_safety_guards_reject_hazards(
     bufs: @mutable TestBufs
 )
     satisfies PairMemoryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     _ = clear_bufs(bufs);
     bufs.insts[0u64] = mk_load64(40u32, 1u32, 1u32, 0u32);
     bufs.insts[1u64] = mk_load64(41u32, 1u32, 2u32, 8u32);
@@ -479,8 +472,7 @@ public machine test_global_local_ptr_worklist_deep_chain(
     bufs: @mutable TestBufs
 )
     satisfies PairMemoryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     _ = clear_bufs(bufs);
     bufs.non_escaping_locals[2u64] = 1u8;
     bufs.multi_def[7u64] = 1u8;
@@ -655,8 +647,7 @@ public machine test_pair_memory_aliasing_and_bounds_fail_closed(
     bufs: @mutable TestBufs
 )
     satisfies PairMemoryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. intervals_disjoint rejects zero-width (unknown-width) accesses even at equal/adjacent offsets.
     require_true(!|pm|::intervals_disjoint(8u32, 0u32, 8u32, 8u32));
     require_true(!|pm|::intervals_disjoint(8u32, 8u32, 16u32, 0u32));
@@ -690,8 +681,7 @@ public machine test_global_local_ptr_with_scratch_above_64_dirty_scratch_and_fai
     bufs: @mutable TestBufs
 )
     satisfies PairMemoryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     _ = clear_bufs(bufs);
     // 72 vregs (> 64) and 70 reverse-ordered insts (> 64):
     // insts[69] seeds v0 = (local slot 1, offset 8); insts[0..69] derive v69 <- ... <- v0 (+8 each => v69 offset 560).
@@ -772,8 +762,7 @@ public machine test_global_local_ptr_with_scratch_above_64_dirty_scratch_and_fai
         i: u64
     )
         requires buf.length == 70u64 && i <= 69u64
-        terminates by 69u64 - i
-    {
+        terminates by 69u64 - i {
         transition i < 69u64 {
             false -> {},
             true -> {
@@ -806,8 +795,7 @@ public machine test_pair_memory_op2_writes_outgoing_escapes_and_remap_capacity(
     bufs: @mutable TestBufs
 )
     satisfies PairMemoryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Unknown pair kinds and unknown instruction kinds fail closed.
     require_true(|pm|::pair_kind_stride(0u8) == 0u32 && |pm|::pair_kind_stride(99u8) == 0u32);
     require_true(|pm|::pair_kind_pair_width(99u8) == 0u32);
@@ -1002,8 +990,7 @@ public machine test_pair_block_loads_and_stores_settlement_guard(
     bufs: @mutable TestBufs
 )
     satisfies PairMemoryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     _ = clear_bufs(bufs);
     bufs.insts[0u64] = |pm|::InstRec {
         id: 10u32,
@@ -1095,8 +1082,7 @@ public machine test_pair_memory_deep_copy_chain_escape_fixpoint_and_terminator_d
     bufs: @mutable TestBufs
 )
     satisfies PairMemoryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     _ = clear_bufs(bufs);
     // 1. 6-hop reverse-ordered copy chain from local slot 0 (v0 -> v1 -> ... -> v6)
     //    where v6 is multi-def: a 4-hop cap would miss escaping local 0!
@@ -1167,8 +1153,7 @@ public machine test_pair_memory_entrypoints_wiring(
     bufs: @mutable TestBufs
 )
     satisfies PairMemoryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|ep|::pair_memory_kind_is_load(|pm|::PAIR_LOAD64));
     require_true(!|ep|::pair_memory_kind_is_load(|pm|::PAIR_STORE64));
     require_true(|ep|::pair_memory_kind_stride(|pm|::PAIR_LOAD64) == 8u32);

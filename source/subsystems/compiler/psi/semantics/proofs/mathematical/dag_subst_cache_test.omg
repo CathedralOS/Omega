@@ -19,8 +19,7 @@ machine require_true(
     ok: bool
 )
     ensures ok
-    crashes? Trap
-{
+    crashes? Trap {
     match ok {
         true -> {},
         false -> {
@@ -33,8 +32,7 @@ machine read_node(
     nodes: @[|tw|::TermNode],
     handle: u32
 ) -> |tw|::TermNode
-    crashes? Trap
-{
+    crashes? Trap {
     let idx: u64 = handle as u64;
     match idx < nodes.length {
         true -> nodes[idx],
@@ -46,8 +44,7 @@ machine read_node(
 
 public machine test_term_summaries_req_bind_and_has_lparam()
     satisfies DagSubstCacheTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable storage: |dsc|::DagSubstCache;
     |dsc|::dag_cache_init(@mutable storage);
     let cache: @mutable |dsc|::DagSubstCache = @mutable storage;
@@ -127,8 +124,7 @@ public machine test_term_summaries_req_bind_and_has_lparam()
 
 public machine test_dag_cache_dirty_reset_and_spill_growth()
     satisfies DagSubstCacheTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable storage: |dsc|::DagSubstCache;
     |dsc|::dag_cache_init(@mutable storage);
     let cache: @mutable |dsc|::DagSubstCache = @mutable storage;
@@ -166,8 +162,7 @@ public machine test_dag_cache_dirty_reset_and_spill_growth()
         offset: u64
     )
         requires base_slot < |dsc|::DAG_CACHE_INLINE_CAP && offset <= |dsc|::DAG_PROBE_LIMIT
-        terminates by |dsc|::DAG_PROBE_LIMIT - offset
-    {
+        terminates by |dsc|::DAG_PROBE_LIMIT - offset {
         transition offset < |dsc|::DAG_PROBE_LIMIT {
             true -> {
                 let slot: u64 = (base_slot +% offset) & |dsc|::DAG_CACHE_INLINE_MASK;
@@ -187,8 +182,7 @@ public machine test_dag_cache_dirty_reset_and_spill_growth()
 
 public machine test_term_shift_cached_skips_closed_and_memoizes_diamonds()
     satisfies DagSubstCacheTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable storage: |dsc|::DagSubstCache;
     |dsc|::dag_cache_init(@mutable storage);
     let cache: @mutable |dsc|::DagSubstCache = @mutable storage;
@@ -271,8 +265,7 @@ public machine test_term_shift_cached_skips_closed_and_memoizes_diamonds()
 
 public machine test_batch_proof_evidence_prefix_cache_and_invalidation()
     satisfies DagSubstCacheTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable storage: |dsc|::DagSubstCache;
     |dsc|::dag_cache_init(@mutable storage);
     let cache: @mutable |dsc|::DagSubstCache = @mutable storage;
@@ -442,8 +435,7 @@ public machine test_batch_proof_evidence_prefix_cache_and_invalidation()
 
 public machine test_has_constants_summary_and_relocate_constants_dag()
     satisfies DagSubstCacheTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable storage: |dsc|::DagSubstCache;
     |dsc|::dag_cache_init(@mutable storage);
     let cache: @mutable |dsc|::DagSubstCache = @mutable storage;
@@ -568,8 +560,7 @@ public machine test_has_constants_summary_and_relocate_constants_dag()
 
 public machine test_signature_prefix_trie_and_inductive_block_boundaries()
     satisfies DagSubstCacheTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable storage: |dsc|::DagSubstCache;
     |dsc|::dag_cache_init(@mutable storage);
     let cache: @mutable |dsc|::DagSubstCache = @mutable storage;
@@ -688,8 +679,7 @@ public machine test_signature_prefix_trie_and_inductive_block_boundaries()
 
 public machine test_unbounded_dag_shift_and_relocate_slices()
     satisfies DagSubstCacheTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable storage: |dsc|::DagSubstCache;
     |dsc|::dag_cache_init(@mutable storage);
     let cache: @mutable |dsc|::DagSubstCache = @mutable storage;
@@ -920,8 +910,7 @@ public machine test_unbounded_dag_shift_and_relocate_slices()
         idx: u64
     )
         requires idx <= buf.length
-        terminates by buf.length - idx
-    {
+        terminates by buf.length - idx {
         transition idx < buf.length {
             true -> {
                 buf[idx] = val;
@@ -937,8 +926,7 @@ public machine test_unbounded_dag_shift_and_relocate_slices()
         idx: u64
     )
         requires idx <= buf.length
-        terminates by buf.length - idx
-    {
+        terminates by buf.length - idx {
         transition idx < buf.length {
             true -> {
                 buf[idx] = val;
@@ -954,8 +942,7 @@ public machine test_unbounded_dag_shift_and_relocate_slices()
         cur: u32,
         rem: u64
     ) -> |tw|::TermOpResult
-        terminates by rem
-    {
+        terminates by rem {
         transition rem > 0u64 {
             false -> |tw|::TermOpResult {
                     status: |tw|::KERNEL_OK,
@@ -990,8 +977,7 @@ public machine test_unbounded_dag_shift_and_relocate_slices()
         cur: u32,
         rem: u64
     ) -> u32
-        terminates by rem
-    {
+        terminates by rem {
         transition rem > 0u64 {
             false -> cur,
             true -> {

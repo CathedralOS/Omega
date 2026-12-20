@@ -51,8 +51,7 @@ machine binary_search_u64_loop(
     lo: u64,
     span: u64
 ) -> bool
-    terminates by span
-{
+    terminates by span {
     transition span > 0u64 {
         true -> {
             let half: u64 = span / 2u64;
@@ -95,8 +94,7 @@ machine machine_has_opening_witness_loop(
     witness: u64
 ) -> bool
     requires idx <= openings.length
-    terminates by openings.length - idx
-{
+    terminates by openings.length - idx {
     transition idx < openings.length {
         true -> {
             let row: OpeningWitnessRow = openings[idx];
@@ -121,8 +119,7 @@ machine check_witnesses_loop(
     requires witnesses.length == witness_resolved.length
     requires idx <= witnesses.length
     requires repacked_count <= idx
-    terminates by witnesses.length - idx
-{
+    terminates by witnesses.length - idx {
     transition idx < witnesses.length {
         true -> {
             transition witness_resolved[idx] {
@@ -155,8 +152,7 @@ machine is_non_decreasing_u64(
     idx: u64
 ) -> bool
     requires idx <= values.length
-    terminates by values.length - idx
-{
+    terminates by values.length - idx {
     transition idx < values.length {
         false -> true,
         true -> {
@@ -182,8 +178,7 @@ public machine validate_witness_tuple(
     openings: @[OpeningWitnessRow],
     machine_id: u64
 ) -> WitnessCheckResult
-    requires witnesses.length == witness_resolved.length
-{
+    requires witnesses.length == witness_resolved.length {
     transition witnesses.length != schema_witness_count {
         true -> WitnessCheckResult { status: CONS_ERR_WITNESS_TUPLE, repacked_count: 0u64 },
         false -> {
@@ -204,8 +199,7 @@ machine next_non_erased_decl_loop(
 ) -> u64
     requires idx <= decls.length
     ensures result <= decls.length
-    terminates by decls.length - idx
-{
+    terminates by decls.length - idx {
     transition idx < decls.length {
         true -> {
             transition decls[idx].is_erased {
@@ -254,8 +248,7 @@ machine check_construction_fields_loop(
 ) -> u8
     requires decl_idx <= decls.length
     requires sup_idx <= supplied.length
-    terminates by supplied.length - sup_idx
-{
+    terminates by supplied.length - sup_idx {
     let next_decl: u64 = next_non_erased_decl_loop(decls, decl_idx);
     transition sup_idx < supplied.length {
         false -> {

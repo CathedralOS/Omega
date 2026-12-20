@@ -201,8 +201,7 @@ public machine derive_record_layout_properties(
         record_size: u64
     ) -> u8
         requires field_index <= items.length
-        terminates by items.length - field_index
-    {
+        terminates by items.length - field_index {
         transition field_index < items.length {
             false -> {
                 let final_no_pad: bool = no_pad && sum_bytes == record_size;
@@ -319,8 +318,7 @@ public machine slice_range(
 public machine is_power_of_two_u64(
     value: u64
 ) -> bool
-    ensures !result || value > 0u64
-{
+    ensures !result || value > 0u64 {
     match value == 0u64 {
         true -> false,
         _ -> (value & (value - 1u64)) == 0u64
@@ -331,8 +329,7 @@ public machine is_aligned_pow2(
     value: u64,
     alignment: u64
 ) -> bool
-    ensures !result || alignment > 0u64
-{
+    ensures !result || alignment > 0u64 {
     match is_power_of_two_u64(alignment) {
         true -> (value & (alignment - 1u64)) == 0u64,
         _ -> false
@@ -386,8 +383,7 @@ public machine checked_mul_u64(
         left: u64,
         right: u64
     ) -> CheckedU64
-        requires left > 0u64, right > 0u64
-    {
+        requires left > 0u64, right > 0u64 {
         match left <= U64_MAX / right {
             true -> {
                 let left_wrapping: u64 in |numeric_policy|::Wrapping = left as + |numeric_policy|::Wrapping;
@@ -404,8 +400,7 @@ public machine tag_fits_width(
     tag: u64,
     tag_bytes: u64
 ) -> bool
-    requires tag_bytes >= 1u64, tag_bytes <= 8u64
-{
+    requires tag_bytes >= 1u64, tag_bytes <= 8u64 {
     tag_bytes == 8u64 || tag <= |bit_ranges|::bit_width_mask_u64(tag_bytes * 8u64)
 }
 
@@ -441,8 +436,7 @@ public machine case_for_tag(
         tag_index: u64
     ) -> TagLookupResult
         requires tag_index <= case_tag_values.length
-        terminates by case_tag_values.length - tag_index
-    {
+        terminates by case_tag_values.length - tag_index {
         transition tag_index < case_count && tag_index < case_tag_values.length {
             false -> TagLookupResult { found: false, value: 0u64 },
             true ->
@@ -460,8 +454,7 @@ machine tag_byte_shift(
     byte_index: u64
 ) -> u64
     requires width <= 8u64, byte_index < width
-    ensures result <= 56u64
-{
+    ensures result <= 56u64 {
     match little_endian {
         true -> byte_index * 8u64,
         _ -> (width - 1u64 - byte_index) * 8u64
@@ -497,8 +490,7 @@ public machine read_tag(
         accumulator: u64
     ) -> u64
         requires width <= 8u64, offset <= image.length, width <= image.length - offset, byte_index <= width
-        terminates by width - byte_index
-    {
+        terminates by width - byte_index {
         transition byte_index < width {
             true -> {
                 let byte_value: u64 = image[offset + byte_index] as u64;
@@ -543,8 +535,7 @@ public machine write_tag(
         byte_index: u64
     )
         requires width <= 8u64, offset <= image.length, width <= image.length - offset, byte_index <= width
-        terminates by width - byte_index
-    {
+        terminates by width - byte_index {
         transition byte_index < width {
             true -> {
                 let shift_bits: u64 = tag_byte_shift(little_endian, width, byte_index);

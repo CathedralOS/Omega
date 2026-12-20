@@ -8,25 +8,24 @@ public trait ActivationDemandTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
     }
+
     machine ok() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_caller_demand_projection_and_uniqueness()
     satisfies ActivationDemandTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Machine 0 (root, frame 300) calls Machine 1 directly and dynamic contract 7 (Machine 2).
     // Machine 1 (frame 100) has crossing 20 and calls OwnedActivation boundary.
     // Machine 2 (frame 200) has crossing 10.
@@ -210,8 +209,7 @@ public machine test_caller_demand_projection_and_uniqueness()
 
 public machine test_preparation_result_shape_and_retained_backing()
     satisfies ActivationDemandTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Cases in reversed order (Rejected then Ready) to exercise single-pass matching.
     let cases: [|ad|::PrepCaseRow; 2] = [
         |ad|::PrepCaseRow {
@@ -322,8 +320,7 @@ data LargeDemandScratch {
 
 public machine test_unbounded_4200_machines_caller_demand_and_heapsort()
     satisfies ActivationDemandTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable scratch: LargeDemandScratch;
     fill_4200_demand(@mutable scratch.machines[..], @mutable scratch.calls[..], 0u64);
     scratch.crossings[0u64] = |ad|::CrossingRow { crossing_id: 99u64, has_plan: true };
@@ -388,8 +385,7 @@ public machine test_unbounded_4200_machines_caller_demand_and_heapsort()
         idx: u64
     )
         requires machines.length == 4200u64 && calls.length == 4200u64 && idx <= 4200u64
-        terminates by 4200u64 - idx
-    {
+        terminates by 4200u64 - idx {
         transition idx < 4200u64 {
             false -> {},
             true -> {

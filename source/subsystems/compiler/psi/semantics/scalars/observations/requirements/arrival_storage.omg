@@ -45,8 +45,7 @@ machine find_unique_arr_type_step(
 ) -> UniqueTypeHit
     requires idx <= len
     requires len <= types.length
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx == len {
         true -> UniqueTypeHit { unique: count == 1u64, index: first_idx },
         false -> {
@@ -145,8 +144,7 @@ public machine descriptor_parameter_access(
     types: @[ArrivalTypeRow],
     types_len: u64
 ) -> u8
-    requires types_len <= types.length
-{
+    requires types_len <= types.length {
     let hit: UniqueTypeHit = find_unique_arr_type_step(types, 0u64, types_len, param.structural_type_id, 0u64, 0u64);
     transition hit.unique && hit.index < types_len {
         false -> ARR_ACCESS_NONE,
@@ -218,8 +216,7 @@ machine seen_next_slot(
     slot_count: u64
 ) -> u64
     requires slot_index < slot_count
-    ensures result < slot_count
-{
+    ensures result < slot_count {
     let next: u64 = slot_index + 1u64;
     match next == slot_count {
         true -> 0u64,
@@ -249,8 +246,7 @@ public machine seen_block_roots_insert_slices(
         remaining: u64
     ) -> SeenBlockRootsInsertSliceResult
         requires slot_index < seen_slots.length && cur_occupied <= seen_slots.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             false -> SeenBlockRootsInsertSliceResult { ok: false, inserted: false, occupied: cur_occupied },
             true -> {
@@ -306,8 +302,7 @@ public machine finalize_sorted_block_roots(
     entries: @mutable [BlockRootPair],
     entry_count: u64
 )
-    requires entry_count <= entries.length
-{
+    requires entry_count <= entries.length {
     transition entry_count > 1u64 {
         false -> {},
         true ->
@@ -326,8 +321,7 @@ public machine finalize_sorted_block_roots(
         row_index: u64
     ) -> bool
         requires row_index >= 1u64 && row_index <= limit && limit <= rows.length
-        terminates by limit - row_index
-    {
+        terminates by limit - row_index {
         transition row_index < limit {
             true ->
                 match block_root_gt(rows[row_index - 1u64], rows[row_index]) {
@@ -344,8 +338,7 @@ public machine finalize_sorted_block_roots(
         root: u64
     )
         requires root < heap_len && heap_len <= rows.length
-        terminates by heap_len - root
-    {
+        terminates by heap_len - root {
         let tail_count: u64 = heap_len - root;
         transition tail_count > root + 1u64 {
             true -> {
@@ -381,8 +374,7 @@ public machine finalize_sorted_block_roots(
         remaining: u64
     )
         requires remaining <= heap_len && heap_len <= rows.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> {},
             false -> {
@@ -398,8 +390,7 @@ public machine finalize_sorted_block_roots(
         heap_len: u64
     )
         requires heap_len <= rows.length
-        terminates by heap_len
-    {
+        terminates by heap_len {
         transition heap_len <= 1u64 {
             true -> {},
             false -> {

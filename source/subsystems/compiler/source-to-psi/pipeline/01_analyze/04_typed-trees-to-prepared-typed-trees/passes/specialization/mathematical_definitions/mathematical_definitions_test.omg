@@ -13,8 +13,7 @@ public trait Stage04MathematicalDefinitionsTests {
 machine assert_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -25,8 +24,7 @@ machine assert_true(
 
 public machine test_generated_definitions_key_dedup_and_defer_take_once()
     satisfies Stage04MathematicalDefinitionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable entries: [|math_defs|::GeneratedDefinitionEntry; 16];
     mutable actual_pool: [|math_defs|::SymbolKey; 32];
     mutable by_key: [u64; 16];
@@ -141,8 +139,7 @@ public machine test_generated_definitions_key_dedup_and_defer_take_once()
 
 public machine test_validate_binder_application_cases()
     satisfies Stage04MathematicalDefinitionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable checks: [|math_defs|::BinderArgumentCheckRow; 4];
     checks[0u64] = |math_defs|::BinderArgumentCheckRow {
         is_type_binder: true,
@@ -191,8 +188,7 @@ public machine test_validate_binder_application_cases()
 
 public machine test_format_specialized_definition_name()
     satisfies Stage04MathematicalDefinitionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable pool: [u8; 32];
     // "Eq" at [0..2], "u8" at [2..4], "i32" at [4..7]
     pool[0u64] = 69u8;
@@ -221,8 +217,7 @@ public machine test_format_specialized_definition_name()
 
 public machine test_monotonic_instance_index_insert_fast_path_and_fallback()
     satisfies Stage04MathematicalDefinitionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable by_instance: [|math_defs|::InstanceIndexRow; 8];
     let k10: |math_defs|::SymbolKey = |math_defs|::SymbolKey { arena_index: 10u64, generation: 1u64 };
     let k20: |math_defs|::SymbolKey = |math_defs|::SymbolKey { arena_index: 20u64, generation: 1u64 };
@@ -244,8 +239,7 @@ public machine test_monotonic_instance_index_insert_fast_path_and_fallback()
 
 public machine test_two_phase_definition_selection_skips_name_format_on_hit()
     satisfies Stage04MathematicalDefinitionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable entries: [|math_defs|::GeneratedDefinitionEntry; 8];
     mutable actual_pool: [|math_defs|::SymbolKey; 16];
     mutable by_key: [u64; 8];
@@ -313,8 +307,7 @@ public machine test_two_phase_definition_selection_skips_name_format_on_hit()
 
 public machine test_open_addressed_definition_key_lookup_and_insert()
     satisfies Stage04MathematicalDefinitionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_key: |math_defs|::SymbolKey = |math_defs|::SymbolKey { arena_index: 0u64, generation: 0u64 };
     let empty_entry: |math_defs|::GeneratedDefinitionEntry = |math_defs|::GeneratedDefinitionEntry {
         template: empty_key,
@@ -418,8 +411,7 @@ public machine test_open_addressed_definition_key_lookup_and_insert()
 
 public machine test_open_addressed_instance_slot_defer()
     satisfies Stage04MathematicalDefinitionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_key: |math_defs|::SymbolKey = |math_defs|::SymbolKey { arena_index: 0u64, generation: 0u64 };
     let empty_entry: |math_defs|::GeneratedDefinitionEntry = |math_defs|::GeneratedDefinitionEntry {
         template: empty_key,

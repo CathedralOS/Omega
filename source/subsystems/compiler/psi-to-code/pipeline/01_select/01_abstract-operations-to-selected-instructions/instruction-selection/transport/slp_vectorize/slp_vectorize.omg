@@ -270,8 +270,7 @@ public machine slp_trees_match_lane_with_scratch(
     worklist: @mutable [MatchPair],
     checkpoints: @mutable [CommutativeCheckpoint]
 ) -> bool
-    requires worklist.length >= 1u64
-{
+    requires worklist.length >= 1u64 {
     worklist[0u64] = MatchPair { pattern_node: pattern_root, candidate_node: candidate_root };
     run_match(pool, displacement, worklist, 1u64, checkpoints, 0u64, false, step_budget)
 
@@ -287,8 +286,7 @@ public machine slp_trees_match_lane_with_scratch(
     ) -> bool
         requires work_len <= worklist.length
         requires cp_len <= checkpoints.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition backtracking {
             true -> {
                 transition cp_len > 0u64 && remaining > 0u64 {
@@ -414,8 +412,7 @@ machine find_defining_row_before(
     target_register: u32
 ) -> u64
     requires before <= rows.length
-    terminates by before
-{
+    terminates by before {
     transition before > 0u64 {
         false -> rows.length,
         true -> {
@@ -469,8 +466,7 @@ public machine trace_lane_tree_with_scratch(
     requires window_rows.length <= used.length
     requires initial_node_count <= tree_pool.length
     requires initial_pack_count <= packs.length
-    requires frames.length >= 1u64
-{
+    requires frames.length >= 1u64 {
     frames[0u64] = TraceFrame {
         stage: FRAME_ENTER,
         value_register: root_value_register,
@@ -526,8 +522,7 @@ public machine trace_lane_tree_with_scratch(
         requires node_count <= tree_pool.length
         requires pack_count <= packs.length
         requires frame_count <= frames.length
-        terminates by step_budget
-    {
+        terminates by step_budget {
         let fail: SlpTraceResult = SlpTraceResult {
             ok: false,
             root_node: 0u64,
@@ -988,8 +983,7 @@ machine trace_lane_tree(
     requires initial_before <= window_rows.length
     requires window_rows.length <= used.length
     requires initial_node_count <= tree_pool.length
-    requires initial_pack_count <= packs.length
-{
+    requires initial_pack_count <= packs.length {
     mutable frames: [TraceFrame; 16];
     trace_lane_tree_with_scratch(
         window_rows,
@@ -1026,8 +1020,7 @@ machine verify_store_run(
     requires lane_count <= rows.length - store_index
     requires lane_index <= lane_count
     requires lane_count <= 8u64 && lane_width <= 8u32
-    terminates by lane_count - lane_index
-{
+    terminates by lane_count - lane_index {
     transition lane_index < lane_count {
         false -> true,
         true -> {
@@ -1049,8 +1042,7 @@ machine first_used_slot(
     slot_index: u64
 ) -> u64
     requires limit <= used.length && slot_index <= limit
-    terminates by limit - slot_index
-{
+    terminates by limit - slot_index {
     transition slot_index < limit {
         false -> limit,
         true ->
@@ -1067,8 +1059,7 @@ machine all_used_from(
     slot_index: u64
 ) -> bool
     requires limit <= used.length && slot_index <= limit
-    terminates by limit - slot_index
-{
+    terminates by limit - slot_index {
     transition slot_index < limit {
         false -> true,
         true ->
@@ -1085,8 +1076,7 @@ machine range_has_barrier(
     end_index: u64
 ) -> bool
     requires end_index <= rows.length && row_index <= end_index
-    terminates by end_index - row_index
-{
+    terminates by end_index - row_index {
     transition row_index < end_index {
         false -> false,
         true -> {
@@ -1107,8 +1097,7 @@ machine address_defined_in_range(
     store_base: u32
 ) -> bool
     requires end_index <= rows.length && row_index <= end_index
-    terminates by end_index - row_index
-{
+    terminates by end_index - row_index {
     transition row_index < end_index {
         false -> false,
         true -> {
@@ -1132,8 +1121,7 @@ machine check_pack_addresses(
 ) -> bool
     requires window_start <= store_index && store_index <= rows.length
     requires pack_count <= packs.length && pack_index <= pack_count
-    terminates by pack_count - pack_index
-{
+    terminates by pack_count - pack_index {
     transition pack_index < pack_count {
         false -> true,
         true -> {
@@ -1156,8 +1144,7 @@ machine clear_used_flags(
     slot_index: u64
 )
     requires limit <= used.length && slot_index <= limit
-    terminates by limit - slot_index
-{
+    terminates by limit - slot_index {
     transition slot_index < limit {
         false -> {},
         true -> {
@@ -1174,8 +1161,7 @@ machine shift_pack_indices(
     pack_index: u64
 )
     requires pack_count <= packs.length && pack_index <= pack_count
-    terminates by pack_count - pack_index
-{
+    terminates by pack_count - pack_index {
     transition pack_index < pack_count {
         false -> {},
         true -> {
@@ -1208,8 +1194,7 @@ public machine find_slp_candidate(
     tree_pool: @mutable [SlpTreeNode],
     packs: @mutable [SlpPackStep]
 ) -> SlpCandidateResult
-    requires used.length >= MAX_WINDOW_LEN
-{
+    requires used.length >= MAX_WINDOW_LEN {
     let none: SlpCandidateResult = SlpCandidateResult {
         matched: false,
         window_start: 0u64,
@@ -1297,8 +1282,7 @@ public machine find_slp_candidate(
         requires lane_count <= rows.length - store_index && lane_index <= lane_count
         requires lane_count <= 8u64 && lane_width <= 8u32
         requires node_count <= tree_pool.length && pack_count <= packs.length
-        terminates by lane_count - lane_index
-    {
+        terminates by lane_count - lane_index {
         let none: SlpCandidateResult = SlpCandidateResult {
             matched: false,
             window_start: 0u64,
@@ -1423,8 +1407,7 @@ public machine find_slp_candidate(
 
 public machine slp_implicit_unit_set_empty(
 ) -> SlpImplicitUnitSet
-    ensures result.overflow_count <= MAX_IMPLICIT_UNIT_OVERFLOW
-{
+    ensures result.overflow_count <= MAX_IMPLICIT_UNIT_OVERFLOW {
     SlpImplicitUnitSet {
         low_units_0: 0u64,
         low_units_1: 0u64,
@@ -1458,8 +1441,7 @@ machine slp_sorted_u32_lower_bound(
 ) -> u64
     requires low_index <= sorted_values.length && span_length <= sorted_values.length - low_index
     ensures result <= sorted_values.length
-    terminates by span_length
-{
+    terminates by span_length {
     transition span_length == 0u64 {
         true -> low_index,
         false -> {
@@ -1491,8 +1473,7 @@ machine slp_u32_strictly_ascending(
     idx: u64
 ) -> bool
     requires idx <= values.length
-    terminates by values.length - idx
-{
+    terminates by values.length - idx {
     transition idx < values.length {
         false -> true,
         true ->
@@ -1512,8 +1493,7 @@ machine slp_u32_non_decreasing(
     idx: u64
 ) -> bool
     requires idx <= values.length
-    terminates by values.length - idx
-{
+    terminates by values.length - idx {
     transition idx < values.length {
         false -> true,
         true ->
@@ -1530,8 +1510,7 @@ machine slp_u32_non_decreasing(
 
 public machine slp_implicit_unit_set_header_empty(
 ) -> SlpImplicitUnitSetHeader
-    ensures result.overflow_count == 0u64
-{
+    ensures result.overflow_count == 0u64 {
     SlpImplicitUnitSetHeader { low_units_0: 0u64, low_units_1: 0u64, overflow_count: 0u64 }
 }
 
@@ -1587,8 +1566,7 @@ public machine slp_implicit_unit_set_insert_slice(
     register_unit: u32
 ) -> bool
     requires header.overflow_count <= overflow_units.length
-    ensures header.overflow_count <= overflow_units.length
-{
+    ensures header.overflow_count <= overflow_units.length {
     transition register_unit < 64u32 {
         true -> {
             header.low_units_0 = header.low_units_0 | (1u64 << (register_unit as u64));
@@ -1633,8 +1611,7 @@ public machine slp_implicit_unit_set_insert_slice(
         cursor: u64
     )
         requires insert_index <= cursor && cursor < overflow_units.length
-        terminates by cursor - insert_index
-    {
+        terminates by cursor - insert_index {
         transition cursor > insert_index {
             false -> {},
             true -> {
@@ -1652,8 +1629,7 @@ public machine slp_implicit_unit_set_insert(
     register_unit: u32
 ) -> bool
     requires unit_set.overflow_count <= MAX_IMPLICIT_UNIT_OVERFLOW
-    ensures unit_set.overflow_count <= MAX_IMPLICIT_UNIT_OVERFLOW
-{
+    ensures unit_set.overflow_count <= MAX_IMPLICIT_UNIT_OVERFLOW {
     mutable header: SlpImplicitUnitSetHeader = SlpImplicitUnitSetHeader {
         low_units_0: unit_set.low_units_0,
         low_units_1: unit_set.low_units_1,
@@ -1728,8 +1704,7 @@ public machine slp_collect_vreg_occurrences(
         index: u64
     )
         requires index <= buf.length
-        terminates by buf.length - index
-    {
+        terminates by buf.length - index {
         transition index < buf.length {
             false -> {},
             true -> {
@@ -1758,8 +1733,7 @@ public machine slp_collect_vreg_occurrences(
         index: u64
     )
         requires index <= rows.length
-        terminates by rows.length - index
-    {
+        terminates by rows.length - index {
         transition index < rows.length {
             false -> {},
             true -> {
@@ -1786,8 +1760,7 @@ public machine slp_collect_vreg_occurrences(
         index: u64
     )
         requires index <= ops.length
-        terminates by ops.length - index
-    {
+        terminates by ops.length - index {
         transition index < ops.length {
             false -> {},
             true -> {
@@ -1803,8 +1776,7 @@ public machine slp_collect_vreg_occurrences(
         index: u64
     )
         requires index <= edges.length
-        terminates by edges.length - index
-    {
+        terminates by edges.length - index {
         transition index < edges.length {
             false -> {},
             true -> {

@@ -27,8 +27,7 @@ public machine prepare_const_scope(
     has_declared_result: bool,
     out: @mutable [|cs|::ConstBindingOut]
 ) -> |cs|::ConstPrepareResult
-    ensures result.binding_count <= out.length
-{
+    ensures result.binding_count <= out.length {
     |cs|::prepare_const_scope(formals, binders, record_binder_count, extra_scalar_binders, has_declared_result, out)
 }
 
@@ -37,8 +36,7 @@ public machine assume_type_equations(
     dep_pool: @[u64],
     order: @mutable [u64]
 ) -> |cs|::TopoResult
-    ensures result.order_count <= order.length
-{
+    ensures result.order_count <= order.length {
     |cs|::assume_type_equations(eqs, dep_pool, order)
 }
 
@@ -58,8 +56,6 @@ public machine assume_type_equations_with_scratch(
     stack_fin: @mutable [bool],
     order: @mutable [u64]
 ) -> |cs|::TopoResult
-    ensures result.order_count <= order.length
-{
+    ensures result.order_count <= order.length {
     |cs|::assume_type_equations_with_scratch(eqs, dep_pool, rigid_indices, states, stack_node, stack_fin, order)
 }
-

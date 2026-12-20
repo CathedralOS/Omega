@@ -71,8 +71,7 @@ machine bytes_match_loop(
     byte_index: u64
 ) -> bool
     requires byte_index <= left.length && left.length == right.length
-    terminates by left.length - byte_index
-{
+    terminates by left.length - byte_index {
     match byte_index < left.length {
         false -> true,
         true ->
@@ -99,8 +98,7 @@ machine digest_equals_loop(
     byte_index: u64
 ) -> bool
     requires byte_index <= 32u64
-    terminates by 32u64 - byte_index
-{
+    terminates by 32u64 - byte_index {
     match byte_index < 32u64 {
         false -> true,
         true ->
@@ -116,8 +114,7 @@ machine digest_is_all_zero_loop(
     byte_index: u64
 ) -> bool
     requires byte_index <= 32u64
-    terminates by 32u64 - byte_index
-{
+    terminates by 32u64 - byte_index {
     match byte_index < 32u64 {
         false -> true,
         true ->
@@ -327,8 +324,7 @@ machine validate_code_regions_loop(
     region_index: u64
 ) -> bool
     requires region_index <= regions.length
-    terminates by regions.length - region_index
-{
+    terminates by regions.length - region_index {
     match region_index < regions.length {
         false -> true,
         true -> {

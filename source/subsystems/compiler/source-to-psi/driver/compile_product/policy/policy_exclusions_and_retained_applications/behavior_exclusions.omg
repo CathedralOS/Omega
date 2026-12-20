@@ -95,8 +95,7 @@ public machine enum_exclusion_occurrence_key_equal(
     left: EnumExclusionOccurrenceKey,
     right: EnumExclusionOccurrenceKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     left.author_symbol_id == right.author_symbol_id && left.source_id == right.source_id && left.span_start == right.span_start && left.span_end == right.span_end
         && left.vocabulary_tag == right.vocabulary_tag
 }
@@ -105,8 +104,7 @@ public machine enum_exclusion_occurrence_key_less(
     left: EnumExclusionOccurrenceKey,
     right: EnumExclusionOccurrenceKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     match left.author_symbol_id != right.author_symbol_id {
         true -> left.author_symbol_id < right.author_symbol_id,
         false ->
@@ -129,8 +127,7 @@ public machine has_enum_exclusion_occurrence(
     sorted_occurrences: @[EnumExclusionOccurrenceKey],
     target_key: EnumExclusionOccurrenceKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     search(sorted_occurrences, 0u64, sorted_occurrences.length, target_key)
 
     machine search(
@@ -142,8 +139,7 @@ public machine has_enum_exclusion_occurrence(
         reaches none
         requires high_index <= sorted_occurrences.length
         requires low_index <= high_index
-        terminates by high_index - low_index
-    {
+        terminates by high_index - low_index {
         match low_index == high_index {
             true -> false,
             false -> {
@@ -170,8 +166,7 @@ public machine has_enum_exclusion_occurrence(
 public machine vocabulary_case_count(
     vocabulary_tag: u8
 ) -> u64
-    reaches none
-{
+    reaches none {
     match vocabulary_tag {
         0u8 -> CRASH_CAUSE_CASE_COUNT,
         1u8 -> PHYSICAL_AUTHORITY_CLASS_CASE_COUNT,
@@ -182,8 +177,7 @@ public machine vocabulary_case_count(
 public machine validate_evaluated_case(
     event: ExecutedEnumExclusionEvent
 ) -> u8
-    reaches none
-{
+    reaches none {
     let allowed_cases: u64 = vocabulary_case_count(event.vocabulary_tag);
     match event.case_code < allowed_cases && event.exact_toolchain_enum_count == 1u64 && event.exact_variant_count == 1u64 && event.variant_parent_matches
             && event.variant_payload_field_count == 0u64 {
@@ -195,8 +189,7 @@ public machine validate_evaluated_case(
 public machine validate_service_exclusion_candidate(
     candidate: ServiceExclusionCandidate
 ) -> u8
-    reaches none
-{
+    reaches none {
     match candidate.shape_valid && candidate.operand_count == 1u64 && !candidate.has_application_argument && candidate.resolved_visible_trait
             && candidate.is_boundary_trait && candidate.lifetime_parameter_count == 0u64 && candidate.type_parameter_count == 0u64 && candidate.has_complete_portable_identity {
         true -> ADMISSION_OK,
@@ -208,8 +201,7 @@ public machine admitted_exclusion_equal(
     left: AdmittedBehaviorExclusion,
     right: AdmittedBehaviorExclusion
 ) -> bool
-    reaches none
-{
+    reaches none {
     left.kind == right.kind && left.value_code == right.value_code && left.subject_symbol_id == right.subject_symbol_id && left.selecting_machine_id == right.selecting_machine_id
         && left.source_id == right.source_id && left.span_start == right.span_start && left.span_end == right.span_end
 }
@@ -219,8 +211,7 @@ machine contains_admitted_exclusion_in_slice(
     count: u64,
     target_entry: AdmittedBehaviorExclusion
 ) -> bool
-    reaches none
-{
+    reaches none {
     let bounded_count: u64 = match count <= entries.length {
         true -> count,
         false -> entries.length
@@ -236,8 +227,7 @@ machine contains_admitted_exclusion_in_slice(
         reaches none
         requires bounded_count <= entries.length
         requires entry_index <= bounded_count
-        terminates by bounded_count - entry_index
-    {
+        terminates by bounded_count - entry_index {
         match entry_index == bounded_count {
             true -> false,
             false ->
@@ -259,8 +249,7 @@ public machine append_unique_exclusion_into(
     current_count: u64,
     entry: AdmittedBehaviorExclusion
 ) -> BehaviorExclusionOutcome
-    reaches none
-{
+    reaches none {
     let bounded_count: u64 = match current_count <= entries.length {
         true -> current_count,
         false -> entries.length
@@ -282,8 +271,7 @@ public machine append_unique_exclusion(
     result_set: @mutable BehaviorExclusionSet,
     entry: AdmittedBehaviorExclusion
 ) -> u8
-    reaches none
-{
+    reaches none {
     let outcome: BehaviorExclusionOutcome = append_unique_exclusion_into(@mutable result_set.entries[..], result_set.count, entry);
     result_set.count = outcome.count;
     outcome.status
@@ -295,8 +283,7 @@ public machine admit_service_exclusions_into(
     out_entries: @mutable [AdmittedBehaviorExclusion],
     initial_count: u64
 ) -> BehaviorExclusionOutcome
-    reaches none
-{
+    reaches none {
     let validation_status: u8 = validate_all_candidates(declared_candidates, 0u64);
     match validation_status != ADMISSION_OK {
         true -> BehaviorExclusionOutcome { status: validation_status, count: initial_count },
@@ -309,8 +296,7 @@ public machine admit_service_exclusions_into(
     ) -> u8
         reaches none
         requires candidate_index <= declared_candidates.length
-        terminates by declared_candidates.length - candidate_index
-    {
+        terminates by declared_candidates.length - candidate_index {
         match candidate_index == declared_candidates.length {
             true -> ADMISSION_OK,
             false -> {
@@ -332,8 +318,7 @@ public machine admit_service_exclusions_into(
     ) -> BehaviorExclusionOutcome
         reaches none
         requires event_index <= executed_events.length
-        terminates by executed_events.length - event_index
-    {
+        terminates by executed_events.length - event_index {
         match event_index == executed_events.length {
             true -> BehaviorExclusionOutcome { status: ADMISSION_OK, count: count },
             false -> {
@@ -381,8 +366,7 @@ public machine admit_service_exclusions(
     executed_events: @[ExecutedServiceExclusionEvent],
     result_set: @mutable BehaviorExclusionSet
 ) -> u8
-    reaches none
-{
+    reaches none {
     let outcome: BehaviorExclusionOutcome = admit_service_exclusions_into(
         declared_candidates,
         executed_events,
@@ -400,8 +384,7 @@ public machine admit_enum_exclusions_into(
     out_entries: @mutable [AdmittedBehaviorExclusion],
     initial_count: u64
 ) -> BehaviorExclusionOutcome
-    reaches none
-{
+    reaches none {
     match executed_enum_events.length == 0u64 {
         true -> BehaviorExclusionOutcome { status: ADMISSION_OK, count: initial_count },
         false ->
@@ -420,8 +403,7 @@ public machine admit_enum_exclusions_into(
     ) -> BehaviorExclusionOutcome
         reaches none
         requires event_index <= executed_enum_events.length
-        terminates by executed_enum_events.length - event_index
-    {
+        terminates by executed_enum_events.length - event_index {
         match event_index == executed_enum_events.length {
             true -> BehaviorExclusionOutcome { status: ADMISSION_OK, count: count },
             false -> {
@@ -479,8 +461,7 @@ public machine admit_enum_exclusions(
     executed_enum_events: @[ExecutedEnumExclusionEvent],
     result_set: @mutable BehaviorExclusionSet
 ) -> u8
-    reaches none
-{
+    reaches none {
     let outcome: BehaviorExclusionOutcome = admit_enum_exclusions_into(
         has_valid_build_activation,
         sorted_occurrences,

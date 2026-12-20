@@ -12,8 +12,7 @@ machine assert_eq_u32(
     actual: u32,
     expected: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match actual == expected {
         true -> {},
         false -> {
@@ -26,8 +25,7 @@ machine assert_eq_u64(
     actual: u64,
     expected: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match actual == expected {
         true -> {},
         false -> {
@@ -38,8 +36,7 @@ machine assert_eq_u64(
 
 public machine test_structural_declaration_header()
     satisfies StructuralTypeWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Rust record with a requires wrapper, starting at a nonzero offset.
     let record: @[u8] = "\xff\0\x13\0\0\0\0\0\0\0\x41\0\0\0\xec\0\0\0\0\x01\x01\0\x01\0\x11\x01\x0e";
     mutable header: |stw|::DeclarationHeader;
@@ -61,8 +58,7 @@ public machine test_structural_declaration_header()
 
 public machine test_structural_header_selections_and_refusals()
     satisfies StructuralTypeWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Both optional selections are present. A cleanup declaration at
     // identity index zero is different from an absent cleanup machine.
     mutable buf: [u8; 44] = [
@@ -156,8 +152,7 @@ public machine test_structural_header_selections_and_refusals()
     )
         requires remaining <= bytes.length
         terminates by remaining
-        crashes? Trap
-    {
+        crashes? Trap {
         match remaining == 0 {
             true -> {},
             false -> {
@@ -171,8 +166,7 @@ public machine test_structural_header_selections_and_refusals()
 
 public machine test_shape_headers_requires_wrappers_and_prechecks()
     satisfies StructuralTypeWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_eq_u32(|stw|::validate_multiplicity_tag(1u8), |stw|::OK);
     assert_eq_u32(|stw|::validate_multiplicity_tag(3u8), |stw|::OK);
     assert_eq_u32(|stw|::validate_multiplicity_tag(0u8), |stw|::ERR_INVALID_MULTIPLICITY_TAG);
@@ -215,8 +209,7 @@ public machine test_shape_headers_requires_wrappers_and_prechecks()
 
 public machine test_authored_field_storage_wire_round_trip()
     satisfies StructuralTypeWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buf: [u8; 128];
     let empty_frags: [|stw|::BitFragmentRec; 0] = [];
 
@@ -280,8 +273,7 @@ public machine test_authored_field_storage_wire_round_trip()
 
 public machine test_stored_integer_consumes_its_whole_descriptor()
     satisfies StructuralTypeWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Rust Scalar::Integer follows the offset with tag, sign and u16 width.
     // Leave a direct storage record immediately after it.
     let bytes: @[u8] = "\x02\x07\0\0\0\0\0\0\0\x02\x03\x40\0\x04\x09\0\0\0\0\0\0\0";
@@ -319,8 +311,7 @@ public machine test_stored_integer_consumes_its_whole_descriptor()
 
 public machine test_stored_scalar_failure_keeps_the_entry_offset()
     satisfies StructuralTypeWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let valid: @[u8] = "\xaa\x02\x08\0\0\0\0\0\0\0\x03\x01";
     let stored: |stw|::FieldStorageDecoded = |stw|::decode_authored_field_storage(valid, 1);
     assert_eq_u32(stored.status as u32, |codec|::CODEC_OK as u32);
@@ -336,8 +327,7 @@ public machine test_stored_scalar_failure_keeps_the_entry_offset()
 
 public machine test_encode_declaration_header_and_shapes()
     satisfies StructuralTypeWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buf: [u8; 128];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
 

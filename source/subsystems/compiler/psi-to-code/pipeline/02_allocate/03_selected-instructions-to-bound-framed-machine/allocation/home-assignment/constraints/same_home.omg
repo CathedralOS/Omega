@@ -34,8 +34,7 @@ machine collect_endpoints_loop(
 ) -> u64
     requires idx <= rels.length && out_len <= out_regs.length
     ensures result <= out_regs.length
-    terminates by rels.length - idx
-{
+    terminates by rels.length - idx {
     transition idx < rels.length {
         true -> {
             let rel: SameHomeRelation = rels[idx];
@@ -58,8 +57,7 @@ machine sift_down_u32(
     heap_count: u64
 )
     requires heap_count <= values.length && root_index < heap_count
-    terminates by heap_count - root_index
-{
+    terminates by heap_count - root_index {
     let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -95,8 +93,7 @@ machine build_u32_heap(
     value_count: u64
 )
     requires value_count <= values.length && remaining_roots <= value_count
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -112,8 +109,7 @@ machine drain_u32_heap(
     heap_count: u64
 )
     requires heap_count <= values.length
-    terminates by heap_count
-{
+    terminates by heap_count {
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -131,8 +127,7 @@ machine sort_u32_heapsort(
     values: @mutable [u32],
     value_count: u64
 )
-    requires value_count <= values.length
-{
+    requires value_count <= values.length {
     match value_count <= 1u64 {
         true -> {},
         false -> {
@@ -150,8 +145,7 @@ machine dedup_sorted_u32_loop(
 ) -> u64
     requires read_idx <= len && len <= arr.length && write_len <= read_idx
     ensures result <= len
-    terminates by len - read_idx
-{
+    terminates by len - read_idx {
     transition read_idx < len {
         true -> {
             let v: u32 = arr[read_idx];
@@ -179,8 +173,7 @@ machine init_fill_u32_loop(
     idx: u64
 )
     requires idx <= len && len <= arr.length
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         true -> {
             arr[idx] = val;
@@ -196,8 +189,7 @@ machine init_identity_parents_loop(
     idx: u64
 )
     requires idx <= len && len <= parents.length
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         true -> {
             match idx <= 4294967294u64 {
@@ -219,8 +211,7 @@ machine populate_pos_by_id_loop(
     pos_by_id: @mutable [u32]
 )
     requires idx <= reg_count && reg_count <= regs.length
-    terminates by reg_count - idx
-{
+    terminates by reg_count - idx {
     transition idx < reg_count {
         true -> {
             let rid: u64 = regs[idx] as u64;
@@ -245,8 +236,7 @@ machine find_root_halving(
 ) -> u64
     requires pos < reg_count && reg_count <= parents.length
     ensures result < reg_count
-    terminates by budget
-{
+    terminates by budget {
     transition budget > 0u64 {
         true -> {
             let p: u64 = parents[pos] as u64;
@@ -275,8 +265,7 @@ machine union_relations_loop(
     reg_count: u64
 )
     requires idx <= rels.length && reg_count <= parents.length
-    terminates by rels.length - idx
-{
+    terminates by rels.length - idx {
     transition idx < rels.length {
         true -> {
             let rel: SameHomeRelation = rels[idx];
@@ -329,8 +318,7 @@ machine maybe_inc_u32_slot(
     arr: @mutable [u32],
     slot: u64
 )
-    requires slot < arr.length
-{
+    requires slot < arr.length {
     let cur: u32 = arr[slot];
     transition cur < 4294967295u32 {
         true -> {
@@ -349,8 +337,7 @@ machine flatten_roots_and_count_loop(
     member_offsets: @mutable [u32]
 )
     requires idx <= reg_count && reg_count <= regs.length && reg_count <= parents.length && member_offsets.length > reg_count
-    terminates by reg_count - idx
-{
+    terminates by reg_count - idx {
     transition idx < reg_count {
         true -> {
             let r: u64 = find_root_halving(parents, reg_count, idx, reg_count);
@@ -374,8 +361,7 @@ machine maybe_add_u32_slot(
     idx: u64,
     prev: u32
 )
-    requires idx < offsets.length
-{
+    requires idx < offsets.length {
     let cur: u32 = offsets[idx];
     transition cur <= 4294967295u32 - prev {
         true -> {
@@ -391,8 +377,7 @@ machine prefix_sum_offsets_loop(
     idx: u64
 )
     requires idx <= reg_count && offsets.length > reg_count
-    terminates by reg_count - idx
-{
+    terminates by reg_count - idx {
     transition idx < reg_count {
         true -> {
             let prev: u32 = offsets[idx];
@@ -409,8 +394,7 @@ machine maybe_scatter_member(
     r: u64,
     reg: u32
 )
-    requires r < offsets.length
-{
+    requires r < offsets.length {
     let wpos: u32 = offsets[r];
     let wpos64: u64 = wpos as u64;
     transition wpos64 < member_targets.length && wpos < 4294967295u32 {
@@ -431,8 +415,7 @@ machine scatter_members_loop(
     member_targets: @mutable [u32]
 )
     requires idx <= reg_count && reg_count <= regs.length && reg_count <= parents.length && offsets.length > reg_count
-    terminates by reg_count - idx
-{
+    terminates by reg_count - idx {
     transition idx < reg_count {
         true -> {
             let r: u64 = parents[idx] as u64;
@@ -453,8 +436,7 @@ machine shift_offsets_right_loop(
     pos: u64
 )
     requires pos < offsets.length
-    terminates by pos
-{
+    terminates by pos {
     transition pos > 0u64 {
         true -> {
             offsets[pos] = offsets[pos - 1u64];
@@ -475,8 +457,7 @@ machine maybe_sort_u32(
     arr: @mutable [u32],
     len: u64
 )
-    requires len <= arr.length
-{
+    requires len <= arr.length {
     transition len > 1u64 {
         true -> {
             sort_u32_heapsort(arr, len);
@@ -491,8 +472,7 @@ machine relations_fit_buffers(
     idx: u64
 ) -> bool
     requires idx <= rels.length
-    terminates by rels.length - idx
-{
+    terminates by rels.length - idx {
     transition idx < rels.length {
         false -> true,
         true -> {
@@ -519,8 +499,7 @@ public machine build_same_home_components(
     registers.length <= parents.length && member_offsets.length >
     registers.length
     ensures result.register_count <=
-    registers.length
-{
+    registers.length {
     let rbi_len: u64 = root_by_id.length;
     init_fill_u32_loop(root_by_id, rbi_len, ROOT_UNASSIGNED, 0u64);
     let max_rels: u64 = registers.length / 2u64;
@@ -565,8 +544,7 @@ public machine same_home_leader(
     vreg: u32
 ) -> u32
     requires reg_count <=
-    registers.length
-{
+    registers.length {
     let id64: u64 = vreg as u64;
     match id64 < root_by_id.length {
         false -> vreg,
@@ -587,8 +565,7 @@ public machine same_home_has_multiple_members(
     member_offsets: @[u32],
     vreg: u32
 ) -> bool
-    requires member_offsets.length > reg_count
-{
+    requires member_offsets.length > reg_count {
     let id64: u64 = vreg as u64;
     match id64 < root_by_id.length {
         false -> false,
@@ -619,8 +596,7 @@ public machine same_home_member_range(
     member_offsets: @[u32],
     vreg: u32
 ) -> MemberRange
-    requires member_offsets.length > reg_count
-{
+    requires member_offsets.length > reg_count {
     let id64: u64 = vreg as u64;
     match id64 < root_by_id.length {
         false -> MemberRange { in_component: false, start: 0u64, end: 0u64 },

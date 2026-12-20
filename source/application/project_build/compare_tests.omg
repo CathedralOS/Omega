@@ -129,8 +129,7 @@ machine emit_and_execute_native(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     transition |input|::allocate(image_size) {
         |input|::Allocation::Failed -> NativeRunResult::EmissionFailed,
         |input|::Allocation::Ready { buffer as owned } -> {
@@ -187,8 +186,7 @@ machine stage_and_run_native(
 ) -> NativeRunResult
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     blocks?
-    terminates?
-{
+    terminates? {
     mutable staged_storage: [u8; 16896];
     let staged: |names|::WriteNameResult = blocks? |output|::stage_test_executable(directory, target, image, @mutable staged_storage[..]);
     transition staged.ok && staged.len > 0 && staged.len <= staged_storage.length {
@@ -312,8 +310,7 @@ public machine compare_page_groups(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     mutable rows: [|policy|::AdmittedTestGroupRow; 512];
     mutable discovered: [|test_entry|::Entry; |parser|::ROOT_ITEM_CAPACITY];
     transition |test_entries|::admit_and_discover(
@@ -394,8 +391,7 @@ machine allocate_and_compare_groups(
     requires rows.length <= 512
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let size: u64 = size_of::<StreamBuffers>();
     let capacity: u64 = |vm|::page_round_up_4k(size);
     transition capacity >= size && capacity > 0u64 {
@@ -464,8 +460,7 @@ machine compare_groups_loop(
     requires group_index <= rows.length && rows.length <= totals.unmatched.length
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     transition {
         slots.length == 0u64 -> CompareGroupResult::DiscoveryFailed,
         group_index == rows.length -> CompareGroupResult::Completed {
@@ -580,8 +575,7 @@ machine compare_group_entries(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     transition {
         root_index >= root_count || root_index >= discovered.length -> CompareStep {
                 executed: executed,
@@ -692,8 +686,7 @@ machine compare_single_entry(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let published: |frontend|::ApplicationPublication = |frontend|::publish_checked_test(
         source,
         binding,

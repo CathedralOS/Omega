@@ -14,8 +14,7 @@ public trait InterpreterMemoryMaterializationTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -26,8 +25,7 @@ machine assert_true(
 
 public machine test_fragment_writes_roundtrip_le_and_be()
     satisfies InterpreterMemoryMaterializationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|fw|::low_mask(0u64) == 0u64);
     assert_true(|fw|::low_mask(1u64) == 1u64);
     assert_true(|fw|::low_mask(3u64) == 7u64);
@@ -84,8 +82,7 @@ public machine test_fragment_writes_roundtrip_le_and_be()
 
 public machine test_stage_and_decode_aggregate_and_scalar_layouts()
     satisfies InterpreterMemoryMaterializationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Stage repeated aligned elements (offsets 0, 4, 8; elem size 2, align 2, count 3) into 10-byte image.
     mutable offsets: [u64; 3] = [8u64, 0u64, 4u64];
     |mat|::sort_offsets_loop(@mutable offsets[..], 3u64, 1u64);
@@ -182,8 +179,7 @@ public machine test_stage_and_decode_aggregate_and_scalar_layouts()
 
 public machine test_field_codec_stage_scalar_and_decode_aggregate()
     satisfies InterpreterMemoryMaterializationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Mirrors `scalar_staging_preserves_neighbours_and_padding` + repeated gather.
     let e_small: |fw|::LayoutEntry = |fw|::LayoutEntry {
         field_key: 1u64,
@@ -333,8 +329,7 @@ public machine test_field_codec_stage_scalar_and_decode_aggregate()
 
 public machine test_wired_memory_materialization_entrypoints()
     satisfies InterpreterMemoryMaterializationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_entries: [|fw|::LayoutEntry; 0] = [];
     mutable dst: [u8; 4] = [9u8, 9u8, 9u8, 9u8];
     let st_miss: u8 = |entrypoints|::stage_scalar_field(@empty_entries[..], 0u64, 4u64, 1u64, 32u64, 42u64, |fw|::BYTE_ORDER_LITTLE, @mutable dst[..]);

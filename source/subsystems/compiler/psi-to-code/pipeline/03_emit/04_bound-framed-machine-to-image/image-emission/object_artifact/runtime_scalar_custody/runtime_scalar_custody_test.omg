@@ -8,16 +8,14 @@ public trait RuntimeScalarCustodyTests {
 }
 
 public machine run_runtime_scalar_custody_test<const Test: RuntimeScalarCustodyTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -97,8 +95,7 @@ machine make_process_exit_settlement(
 
 public machine test_selected_byte_output_custody_positive_and_negative_twins()
     satisfies RuntimeScalarCustodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let linux_x64: |rsc|::RuntimeScalarSettlement = make_write_byte_settlement(40u64, 16u64, 7u32);
     let decoded_ok: |rsc|::DecodedByteOutput = |rsc|::DecodedByteOutput { valid: true, register_id: 7u32, scratch_byte_offset: 16u32 };
     assert_true(|rsc|::selected_byte_output_bytes_are_exact(|rsc|::TARGET_LINUX_X64, linux_x64, 128u64, false, 0u64, decoded_ok));
@@ -123,8 +120,7 @@ public machine test_selected_byte_output_custody_positive_and_negative_twins()
 
 public machine test_process_exit_custody_positive_and_negative_twins()
     satisfies RuntimeScalarCustodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let x64_exit: |rsc|::RuntimeScalarSettlement = make_process_exit_settlement(12u64, 5u32);
     let decoded_x64: |rsc|::DecodedProcessExit = |rsc|::DecodedProcessExit { valid: true, register_id: 5u32 };
     assert_true(|rsc|::process_exit_bytes_are_exact(|rsc|::TARGET_LINUX_X64, x64_exit, 64u64, decoded_x64));

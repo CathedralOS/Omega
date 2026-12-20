@@ -99,8 +99,7 @@ machine collect_reg_mask_loop(
 ) -> u64
     requires count <= out.length && reg <= 32u8
     ensures result <= out.length
-    terminates by 32u8 - reg
-{
+    terminates by 32u8 - reg {
     transition reg >= 32u8 {
         true -> count,
         _ -> {
@@ -119,8 +118,7 @@ machine push_reg_if_set(
     count: u64
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     transition (mask & bit) != 0u32 && count < out.length {
         true -> {
             out[count] = reg;
@@ -134,8 +132,7 @@ public machine rv_collect_reg_mask_into(
     mask: u32,
     out: @mutable [u8]
 ) -> u64
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     collect_reg_mask_loop(mask, 0u8, out, 0u64)
 }
 
@@ -154,8 +151,7 @@ public machine rv_emit_bound_into(
     inst: RvBoundInst
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     transition rv_is_noop_bound(inst) || count >= out.length {
         true -> count,
         _ -> {
@@ -172,8 +168,7 @@ public machine rv_bind_address_into(
     offset: i64
 ) -> RvAddressResult
     requires count <= out.length
-    ensures result.emitted_count <= out.length
-{
+    ensures result.emitted_count <= out.length {
     transition offset >= -2048i64 && offset < 2048i64 {
         true -> RvAddressResult { offset: offset, emitted_count: count, base: base },
         _ -> {
@@ -220,8 +215,7 @@ public machine rv_bind_adjust_into(
     offset: i64
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     let addr: RvAddressResult = rv_bind_address_into(out, count, base, offset);
     rv_emit_bound_into(
         out,
@@ -249,8 +243,7 @@ public machine rv_bind_stack_int_into(
     offset: i64
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     let addr: RvAddressResult = rv_bind_address_into(out, count, base, offset);
     transition is_load {
         true ->
@@ -297,8 +290,7 @@ public machine rv_bind_stack_float_into(
     offset: i64
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     let addr: RvAddressResult = rv_bind_address_into(out, count, base, offset);
     transition is_load {
         true ->
@@ -343,8 +335,7 @@ machine home_bsearch_loop(
     value_id: u64
 ) -> RvHomeLookup
     requires low_index <= homes.length && remaining_span <= homes.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> RvHomeLookup {
                 location: RvLocation { slot_index: 0u64, kind: LOC_INT_REG, reg_num: 0u8 },
@@ -390,8 +381,7 @@ public machine rv_lookup_home(
     home_count: u64,
     reg: RvRegSpec
 ) -> RvHomeLookup
-    requires home_count <= homes.length
-{
+    requires home_count <= homes.length {
     transition reg.kind == REG_FIXED_INT {
         true -> RvHomeLookup {
                 location: RvLocation { slot_index: 0u64, kind: LOC_INT_REG, reg_num: reg.reg_num },
@@ -418,8 +408,7 @@ machine emit_saved_int_loop(
 ) -> u64
     requires count <= out.length && idx <= saved.length
     ensures result <= out.length
-    terminates by saved.length - idx
-{
+    terminates by saved.length - idx {
     transition idx >= saved.length {
         true -> count,
         _ -> {
@@ -439,8 +428,7 @@ machine emit_saved_float_loop(
 ) -> u64
     requires count <= out.length && idx <= saved.length
     ensures result <= out.length
-    terminates by saved.length - idx
-{
+    terminates by saved.length - idx {
     transition idx >= saved.length {
         true -> count,
         _ -> {
@@ -460,8 +448,7 @@ public machine rv_bind_enter_leave_into(
     saved_float: @[RvSavedSlot]
 ) -> u64
     requires count <= out.length && frame_size >= 0i64 && frame_size <= 1073741824i64
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     let c0: u64 = match entering {
         true -> rv_bind_adjust_into(out, count, |enc|::RV_SP, |enc|::RV_SP, 0i64 - frame_size),
         false -> count

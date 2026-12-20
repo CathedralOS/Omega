@@ -9,8 +9,7 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    ensures cond
-{
+    ensures cond {
     match cond {
         true -> {},
         false -> {
@@ -21,8 +20,7 @@ machine require_true(
 
 public machine test_primitive_and_scalar_field_stores()
     satisfies StructuralFieldsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|sf|::validate_structural_case_membership(true, true, true) == |sf|::ERR_OK);
     require_true(|sf|::validate_structural_case_membership(true, true, false) == |sf|::ERR_CASE_MEMBERSHIP_RESULT);
 
@@ -72,8 +70,7 @@ public machine test_primitive_and_scalar_field_stores()
 
 public machine test_move_store_and_observe_structural_fields()
     satisfies StructuralFieldsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|sf|::validate_move_structural_field(true, true, 10u64, 10u64, false, 0u64) == |sf|::ERR_OK);
     require_true(|sf|::validate_move_structural_field(true, true, 20u64, 10u64, true, 20u64) == |sf|::ERR_OK);
     require_true(|sf|::validate_move_structural_field(true, true, 30u64, 10u64, true, 20u64) == |sf|::ERR_MOVE_FIELD_TYPE);

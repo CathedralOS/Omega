@@ -8,8 +8,7 @@ public trait PrivateParametersTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -19,16 +18,14 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_private_locations_and_tag_exposure()
     satisfies PrivateParametersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Replicates Rust test `a_payload_loan_keeps_its_tag_private_until_an_alias_can_reach_the_whole_sum`:
     //   tag = (root=1, path=[])
     //   payload = (root=1, path=[Case(1), Field(1)])
@@ -84,8 +81,7 @@ public machine test_private_locations_and_tag_exposure()
 
 public machine test_boundary_privacy_candidates_and_provider_coverage()
     satisfies PrivateParametersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let closed_obs: |pp|::BoundaryHeaderFlags = |pp|::BoundaryHeaderFlags {
         empty_service_ceiling: true,
         empty_fixed_reach: true,
@@ -167,8 +163,7 @@ machine fill_call_restoration_loop(
 )
     requires step <= limit && limit <= 64u64
     terminates by limit - step
-    crashes? Trap
-{
+    crashes? Trap {
     transition step == limit {
         true -> {},
         false -> {
@@ -181,8 +176,7 @@ machine fill_call_restoration_loop(
 
 public machine test_call_restoration_table_promotes_past_inline_threshold()
     satisfies PrivateParametersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable table: |pp|::CallRestorationTable = |pp|::call_restoration_table_new();
     fill_call_restoration_loop(@mutable table, 0u64, 16u64);
     require_true(!table.promoted && table.entry_count == 16u64);
@@ -199,8 +193,7 @@ public machine test_call_restoration_table_promotes_past_inline_threshold()
 
 public machine test_fail_closed_privacy_and_restoration_invariants()
     satisfies PrivateParametersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Unsorted candidates fail closed by exposing all entries and returning 0.
     mutable unsorted_cands: [|pp|::CandidateSlot; 2] = [
         |pp|::CandidateSlot { place: 30u64, is_private: true },
@@ -260,8 +253,7 @@ public machine test_fail_closed_privacy_and_restoration_invariants()
 
 public machine test_call_restoration_table_unbounded_slices()
     satisfies PrivateParametersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable state: |pp|::CallRestorationSliceState = |pp|::call_restoration_slice_state_new();
     mutable entries: [|pp|::CallRestorationRow; 80] = zero_value::<[|pp|::CallRestorationRow; 80]>();
     mutable slots: [u64; 163] = zero_value::<[u64; 163]>();
@@ -310,8 +302,7 @@ public machine test_call_restoration_table_unbounded_slices()
     )
         requires step <= limit && limit <= 80u64
         terminates by limit - step
-        crashes? Trap
-    {
+        crashes? Trap {
         transition step == limit {
             true -> {},
             false -> {

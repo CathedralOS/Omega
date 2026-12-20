@@ -76,8 +76,7 @@ machine sift_down_attributions(
     group_sites: bool
 )
     requires heap_count <= rows.length && root_index < heap_count
-    terminates by heap_count - root_index
-{
+    terminates by heap_count - root_index {
     let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
     match root_index < remaining_after_root {
         false -> {},
@@ -114,8 +113,7 @@ machine build_attributions_heap(
     group_sites: bool
 )
     requires row_count <= rows.length && remaining_roots <= row_count
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -132,8 +130,7 @@ machine drain_attributions_heap(
     group_sites: bool
 )
     requires heap_count <= rows.length
-    terminates by heap_count
-{
+    terminates by heap_count {
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -152,8 +149,7 @@ machine sort_attributions_heapsort(
     row_count: u64,
     group_sites: bool
 )
-    requires row_count <= rows.length
-{
+    requires row_count <= rows.length {
     match row_count <= 1u64 {
         true -> {},
         false -> {
@@ -177,8 +173,7 @@ machine coalesce_sorted_loop(
 ) -> CoalesceResult
     requires len <= rows.length && idx <= len && written <= idx
     ensures result.count <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         true -> {
             let cur: SemanticAttributionRow = rows[idx];
@@ -252,8 +247,7 @@ machine attributions_sorted_loop(
     group_sites: bool
 ) -> bool
     requires len <= rows.length && idx >= 1u64 && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         true ->
             match attribution_row_lt(rows[idx], rows[idx - 1u64], group_sites) {
@@ -269,8 +263,7 @@ public machine coalesce_semantic_attributions(
     len: u64
 ) -> CoalesceResult
     requires len <= rows.length
-    ensures result.count <= len
-{
+    ensures result.count <= len {
     match len == 0u64 {
         true -> CoalesceResult { status: 0u32, count: 0u64 },
         false ->
@@ -313,8 +306,7 @@ machine prior_same_site_conflicts(
     scan: u64
 ) -> bool
     requires limit <= rows.length && scan <= limit
-    terminates by limit - scan
-{
+    terminates by limit - scan {
     transition scan < limit {
         true -> {
             let prev: SemanticAttributionRow = rows[scan];
@@ -344,8 +336,7 @@ machine validate_attributions_loop(
     idx: u64
 ) -> bool
     requires len <= rows.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         true -> {
             let cur: SemanticAttributionRow = rows[idx];
@@ -369,8 +360,7 @@ public machine validate_attributions_canonical(
     rows: @[SemanticAttributionRow],
     len: u64
 ) -> bool
-    requires len <= rows.length
-{
+    requires len <= rows.length {
     validate_attributions_loop(rows, len, 0u64)
 }
 
@@ -395,8 +385,7 @@ machine sources_strictly_sorted_canonical(
     idx: u64
 ) -> bool
     requires idx <= sources.length
-    terminates by sources.length - idx
-{
+    terminates by sources.length - idx {
     transition idx < sources.length {
         true -> {
             let cur: ClaimSource = sources[idx];
@@ -420,8 +409,7 @@ machine receipt_claim_seen_earlier(
     scan: u64
 ) -> bool
     requires limit <= receipts.length && scan <= limit
-    terminates by limit - scan
-{
+    terminates by limit - scan {
     transition scan < limit {
         true -> {
             match receipts[scan].claim_id == claim_id {
@@ -438,8 +426,7 @@ machine receipts_strictly_sorted_unique(
     idx: u64
 ) -> bool
     requires idx <= receipts.length
-    terminates by receipts.length - idx
-{
+    terminates by receipts.length - idx {
     transition idx < receipts.length {
         true -> {
             let cur: CompletionReceiptRow = receipts[idx];
@@ -480,8 +467,7 @@ machine receipts_contains_pair_binary(
     span: u64
 ) -> bool
     requires lo <= receipts.length && span <= receipts.length - lo
-    terminates by span
-{
+    terminates by span {
     let half: u64 = span >> 1u64;
     match half < span && half < receipts.length - lo {
         false -> false,
@@ -522,8 +508,7 @@ machine check_arg_sources_loop(
     matched: u64
 ) -> MatchCheck
     requires s_idx <= sources.length
-    terminates by sources.length - s_idx
-{
+    terminates by sources.length - s_idx {
     transition s_idx < sources.length {
         true -> {
             let src: ClaimSource = sources[s_idx];
@@ -554,8 +539,7 @@ machine check_all_args_loop(
     total_expected: u64
 ) -> MatchCheck
     requires a_idx <= args.length
-    terminates by args.length - a_idx
-{
+    terminates by args.length - a_idx {
     transition a_idx < args.length {
         true -> {
             match a_idx <= 4294967295u64 {
@@ -599,8 +583,7 @@ machine bytes_equal_range(
     end: u64
 ) -> bool
     requires a.length == b.length && start <= end && end <= a.length
-    terminates by end - start
-{
+    terminates by end - start {
     transition start < end {
         true -> {
             match a[start] == b[start] {
@@ -616,8 +599,7 @@ machine read_u32_le(
     buf: @[u8],
     offset: u64
 ) -> u32
-    requires buf.length >= 4u64 && offset <= buf.length - 4u64
-{
+    requires buf.length >= 4u64 && offset <= buf.length - 4u64 {
     let b0: u32 = buf[offset] as u32;
     let b1: u32 = buf[offset + 1u64] as u32;
     let b2: u32 = buf[offset + 2u64] as u32;
@@ -657,8 +639,7 @@ machine verify_stack_switch_fixups_loop(
     cursor: u64
 ) -> bool
     requires expected.length == actual.length && idx <= fixup_offsets.length && cursor <= actual.length
-    terminates by fixup_offsets.length - idx
-{
+    terminates by fixup_offsets.length - idx {
     transition idx < fixup_offsets.length {
         true -> {
             let field: u64 = fixup_offsets[idx];

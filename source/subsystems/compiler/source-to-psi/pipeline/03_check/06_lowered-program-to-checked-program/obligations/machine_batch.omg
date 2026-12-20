@@ -148,8 +148,7 @@ machine jobs_already_lpt_loop(
 ) -> bool
     requires limit < jobs.length
     requires pos <= limit
-    terminates by limit - pos
-{
+    terminates by limit - pos {
     match pos >= limit {
         true -> true,
         false -> {
@@ -170,8 +169,7 @@ machine sift_down_jobs_lpt(
 )
     requires heap_length <= jobs.length
     requires root_index < heap_length
-    terminates by heap_length - root_index
-{
+    terminates by heap_length - root_index {
     let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -208,8 +206,7 @@ machine build_jobs_lpt_heap(
 )
     requires heap_length <= jobs.length
     requires next_root <= heap_length
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -225,8 +222,7 @@ machine extract_jobs_lpt_heap(
     heap_length: u64
 )
     requires heap_length <= jobs.length
-    terminates by heap_length
-{
+    terminates by heap_length {
     match heap_length <= 1u64 {
         true -> {},
         false -> {
@@ -244,8 +240,7 @@ machine sort_jobs_lpt_heapsort(
     jobs: @mutable [BatchJob],
     job_count: u64
 )
-    requires job_count <= jobs.length
-{
+    requires job_count <= jobs.length {
     match job_count <= 1u64 {
         true -> {},
         false -> {
@@ -260,8 +255,7 @@ public machine sort_jobs_lpt(
     jobs: @mutable [BatchJob],
     count: u64
 )
-    requires count <= jobs.length
-{
+    requires count <= jobs.length {
     match count <= 1u64 {
         true -> {},
         false -> {
@@ -284,8 +278,7 @@ machine find_failure_code(
 ) -> u64
     requires spec_count <= specs.length
     requires pos <= spec_count
-    terminates by spec_count - pos
-{
+    terminates by spec_count - pos {
     match pos >= spec_count {
         true -> 0u64,
         false -> {
@@ -304,8 +297,7 @@ machine execute_one_job(
     spec_count: u64,
     first_failure: u64
 ) -> BatchOutcome
-    requires spec_count <= specs.length
-{
+    requires spec_count <= specs.length {
     match job.machine_id > first_failure {
         true -> BatchOutcome {
                 machine_id: job.machine_id,
@@ -361,8 +353,7 @@ machine execute_scheduled_loop(
     outcomes.length
     requires spec_count <= specs.length
     requires pos <= count
-    terminates by count - pos
-{
+    terminates by count - pos {
     match pos >= count {
         true -> first_failure,
         false -> {
@@ -387,8 +378,7 @@ public machine execute_scheduled_batch(
     requires count <= scheduled.length
     requires count <=
     outcomes.length
-    requires spec_count <= specs.length
-{
+    requires spec_count <= specs.length {
     execute_scheduled_loop(scheduled, count, specs, spec_count, 0u64, 18446744073709551615u64, outcomes)
 }
 
@@ -399,8 +389,7 @@ machine clear_seen_loop(
 ) -> u64
     requires count <= seen.length
     requires pos <= count
-    terminates by count - pos
-{
+    terminates by count - pos {
     match pos >= count {
         true -> count,
         false -> {
@@ -422,8 +411,7 @@ machine scatter_dense_loop(
     requires count <= seen.length
     requires count <= ordered.length
     requires pos <= count
-    terminates by count - pos
-{
+    terminates by count - pos {
     match pos >= count {
         true -> true,
         false -> {
@@ -462,8 +450,7 @@ public machine restore_identity_order_dense(
     requires count <=
     outcomes.length
     requires count <= seen.length
-    requires count <= ordered.length
-{
+    requires count <= ordered.length {
     let _cleared: u64 = clear_seen_loop(seen, count, 0u64);
     scatter_dense_loop(outcomes, count, 0u64, seen, ordered)
 }
@@ -476,8 +463,7 @@ machine sum_activity_loop(
 ) -> u64
     requires count <= ordered.length
     requires pos <= count
-    terminates by count - pos
-{
+    terminates by count - pos {
     match pos >= count {
         true -> acc,
         false -> {
@@ -495,8 +481,7 @@ machine count_canceled_loop(
 ) -> u64
     requires count <= ordered.length
     requires pos <= count
-    terminates by count - pos
-{
+    terminates by count - pos {
     match pos >= count {
         true -> acc,
         false -> {
@@ -519,8 +504,7 @@ machine select_verdict_loop(
 ) -> BatchSummary
     requires count <= ordered.length
     requires pos <= count
-    terminates by count - pos
-{
+    terminates by count - pos {
     match pos >= count {
         true ->
             BatchSummary {
@@ -580,8 +564,7 @@ public machine collect_batch_summary(
     ordered: @[BatchOutcome],
     count: u64
 ) -> BatchSummary
-    requires count <= ordered.length
-{
+    requires count <= ordered.length {
     let total_activity: u64 = sum_activity_loop(ordered, count, 0u64, 0u64);
     let canceled_count: u64 = count_canceled_loop(ordered, count, 0u64, 0u64);
     select_verdict_loop(ordered, count, 0u64, total_activity, canceled_count, 0u64)

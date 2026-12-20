@@ -13,8 +13,7 @@ public machine sync_adapter_check_lock_order_acyclic(
     edges: @[|kr|::LockEdge],
     edge_count: u64
 ) -> u32
-    requires node_count <= |mc|::MAX_BLOCKS && node_count <= conflict_masks.length && edge_count <= edges.length
-{
+    requires node_count <= |mc|::MAX_BLOCKS && node_count <= conflict_masks.length && edge_count <= edges.length {
     |kr|::check_lock_order_acyclic(node_count, conflict_masks, edges, edge_count)
 }
 
@@ -27,8 +26,7 @@ public machine sync_adapter_bit_u64(
 public machine sync_adapter_word_mask(
     width: u64
 ) -> u64
-    requires width >= 1u64 && width <= 64u64
-{
+    requires width >= 1u64 && width <= 64u64 {
     |orb|::word_mask(width)
 }
 

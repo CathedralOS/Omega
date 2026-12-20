@@ -9,25 +9,24 @@ public trait RepresentationGeometryTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
     }
+
     machine ok() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_view_sources_targets_and_bit_totality()
     satisfies RepresentationGeometryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Source ingress width and root validation.
     require_true(|rg|::validate_reference_view_source(true, |rg|::ACCESS_SHARED_BORROW, true, false, 0u64, 8u64, |rg|::PLACE_OTHER) == |rg|::ERR_NO_FIXED_WIDTH);
     require_true(|rg|::validate_reference_view_source(true, |rg|::ACCESS_SHARED_BORROW, true, true, 4u64, 8u64, |rg|::PLACE_OTHER) == |rg|::ERR_WIDTH_CHANGED);
@@ -151,8 +150,7 @@ public machine test_view_sources_targets_and_bit_totality()
 
 public machine test_repeated_fields_schedule_one_child_and_check_each_qualification()
     satisfies RepresentationGeometryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable types: [|rg|::TypeRow; 3];
     types[0].shape = |rg|::SHAPE_RECORD;
     types[0].field_len = 130;
@@ -190,8 +188,7 @@ public machine test_repeated_fields_schedule_one_child_and_check_each_qualificat
         index: u64
     )
         requires index <= fields.length
-        terminates by fields.length - index
-    {
+        terminates by fields.length - index {
         match index < fields.length {
             true -> {
                 fields[index].id = index + 1u64;
@@ -212,8 +209,7 @@ public machine test_repeated_fields_schedule_one_child_and_check_each_qualificat
         total: bool
     )
         requires pending.length > 0u64
-        crashes? Trap
-    {
+        crashes? Trap {
         let result: |rg|::TotalCheckResult = |rg|::all_bit_patterns_are_valid(types, fields, 0, pending, visited, types.length);
         require_true(result.status == status && result.is_total == total);
     }
@@ -221,8 +217,7 @@ public machine test_repeated_fields_schedule_one_child_and_check_each_qualificat
 
 public machine test_repeated_fields_do_not_hide_an_incompatible_layout()
     satisfies RepresentationGeometryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable types: [|rg|::TypeRow; 3];
     types[0].shape = |rg|::SHAPE_RECORD;
     types[0].field_len = 4;
@@ -283,8 +278,7 @@ public machine test_repeated_fields_do_not_hide_an_incompatible_layout()
 
 public machine test_layout_scan_rejects_incomplete_work()
     satisfies RepresentationGeometryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable types: [|rg|::TypeRow; 4];
     types[0].shape = |rg|::SHAPE_RECORD;
     types[0].field_len = 3;
@@ -319,8 +313,7 @@ public machine test_layout_scan_rejects_incomplete_work()
         fields: @[|rg|::FieldRow],
         expected: u64
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         mutable pending: [u64; 2];
         mutable outer: [bool; 2];
         mutable visited_outer: [bool; 4];
@@ -342,8 +335,7 @@ public machine test_layout_scan_rejects_incomplete_work()
 
 public machine test_view_layouts()
     satisfies RepresentationGeometryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Outer layouts agree on hash 777; nested child layout has different hash 888 (allowed when inner).
     let types: [|rg|::TypeRow; 3] = [
         |rg|::TypeRow {
@@ -420,8 +412,7 @@ public machine test_view_layouts()
 
 public machine test_pass1_structural_layout_properties_positive_and_negative_twins()
     satisfies RepresentationGeometryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_type: |lp|::LayoutTypeDecl = |lp|::LayoutTypeDecl {
         shape: |lp|::LPROP_SHAPE_OTHER,
         owns_linear_claim: false,

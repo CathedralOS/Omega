@@ -70,8 +70,7 @@ public machine propagate_immutable_byte_sequences(
     written_places: @[u32],
     is_immutable_sequence: @mutable [bool]
 ) -> bool
-    requires derived_edges.length <= MAX_DERIVATION_EDGES
-{
+    requires derived_edges.length <= MAX_DERIVATION_EDGES {
     match all_edges_in_bounds(derived_edges, is_immutable_sequence.length, 0u64) && all_writes_in_bounds(written_places, is_immutable_sequence.length, 0u64) {
         false -> false,
         true -> {
@@ -86,8 +85,7 @@ public machine propagate_immutable_byte_sequences(
         edge_index: u64
     ) -> bool
         requires edge_index <= derived_edges.length
-        terminates by derived_edges.length - edge_index
-    {
+        terminates by derived_edges.length - edge_index {
         transition edge_index < derived_edges.length {
             false -> true,
             true -> {
@@ -106,8 +104,7 @@ public machine propagate_immutable_byte_sequences(
         write_index: u64
     ) -> bool
         requires write_index <= written_places.length
-        terminates by written_places.length - write_index
-    {
+        terminates by written_places.length - write_index {
         transition write_index < written_places.length {
             false -> true,
             true ->
@@ -125,8 +122,7 @@ public machine propagate_immutable_byte_sequences(
         any_added: bool
     ) -> bool
         requires edge_index <= derived_edges.length
-        terminates by derived_edges.length - edge_index
-    {
+        terminates by derived_edges.length - edge_index {
         transition edge_index < derived_edges.length {
             false -> any_added,
             true -> {
@@ -161,8 +157,7 @@ public machine propagate_immutable_byte_sequences(
         is_immutable_sequence: @mutable [bool],
         remaining_rounds: u64
     )
-        terminates by remaining_rounds
-    {
+        terminates by remaining_rounds {
         transition remaining_rounds > 0u64 {
             false -> {},
             true -> {
@@ -181,8 +176,7 @@ public machine propagate_immutable_byte_sequences(
         write_index: u64
     ) -> bool
         requires write_index <= written_places.length
-        terminates by written_places.length - write_index
-    {
+        terminates by written_places.length - write_index {
         transition write_index < written_places.length {
             false -> false,
             true -> {
@@ -231,8 +225,7 @@ public machine propagate_immutable_byte_sequences_csr(
         node_count: u64
     ) -> bool
         requires node_count <= 0xfffffffeu64
-        requires offsets.length == node_count + 1u64
-    {
+        requires offsets.length == node_count + 1u64 {
         match offsets[0u64] == 0u32 && (offsets[node_count] as u64) == edge_count {
             false -> false,
             true -> check_non_decreasing(offsets, 0u64, node_count)
@@ -246,8 +239,7 @@ public machine propagate_immutable_byte_sequences_csr(
             requires node_count <= 0xfffffffeu64
             requires offsets.length == node_count + 1u64
             requires idx <= node_count
-            terminates by node_count - idx
-        {
+            terminates by node_count - idx {
             transition idx < node_count {
                 false -> true,
                 true ->
@@ -265,8 +257,7 @@ public machine propagate_immutable_byte_sequences_csr(
         idx: u64
     ) -> bool
         requires idx <= items.length
-        terminates by items.length - idx
-    {
+        terminates by items.length - idx {
         transition idx < items.length {
             false -> true,
             true ->
@@ -288,8 +279,7 @@ public machine propagate_immutable_byte_sequences_csr(
         requires place_idx <= is_immutable_sequence.length
         requires tail <= place_idx
         ensures result <= is_immutable_sequence.length
-        terminates by is_immutable_sequence.length - place_idx
-    {
+        terminates by is_immutable_sequence.length - place_idx {
         transition place_idx < is_immutable_sequence.length {
             false -> tail,
             true ->
@@ -316,8 +306,7 @@ public machine propagate_immutable_byte_sequences_csr(
         requires is_immutable_sequence.length <= worklist.length
         requires tail <= is_immutable_sequence.length
         ensures result <= is_immutable_sequence.length
-        terminates by edge_end - edge_idx
-    {
+        terminates by edge_end - edge_idx {
         transition edge_idx < edge_end {
             false -> tail,
             true -> {
@@ -358,8 +347,7 @@ public machine propagate_immutable_byte_sequences_csr(
         requires head <= tail
         requires tail <= is_immutable_sequence.length
         ensures result <= is_immutable_sequence.length
-        terminates by is_immutable_sequence.length - head
-    {
+        terminates by is_immutable_sequence.length - head {
         transition head < tail {
             false -> tail,
             true -> {
@@ -390,8 +378,7 @@ public machine propagate_immutable_byte_sequences_csr(
         write_index: u64
     ) -> bool
         requires write_index <= written_places.length
-        terminates by written_places.length - write_index
-    {
+        terminates by written_places.length - write_index {
         transition write_index < written_places.length {
             false -> false,
             true -> {
@@ -417,8 +404,7 @@ public machine match_consecutive_byte_reads(
     matched_read_operations_out: @mutable [u32]
 ) -> ByteSliceAliasMatch
     requires element_values.length <= MAX_SCALAR_ARRAY_ELEMENTS
-    requires matched_read_operations_out.length >= element_values.length
-{
+    requires matched_read_operations_out.length >= element_values.length {
     transition element_values.length == 0u64 {
         true -> ByteSliceAliasMatch { matched: false, sequence_place_id: 0u32, base_offset: 0u32 },
         false -> {
@@ -440,8 +426,7 @@ public machine match_consecutive_byte_reads(
         found_so_far: ReadLookup
     ) -> ReadLookup
         requires read_index <= block_reads.length
-        terminates by block_reads.length - read_index
-    {
+        terminates by block_reads.length - read_index {
         transition read_index < block_reads.length {
             false -> found_so_far,
             true -> {
@@ -492,8 +477,7 @@ public machine match_consecutive_byte_reads(
         requires element_values.length <= MAX_SCALAR_ARRAY_ELEMENTS
         requires ordinal <= element_values.length
         requires base_offset <= 4294967295u64
-        terminates by element_values.length - ordinal
-    {
+        terminates by element_values.length - ordinal {
         transition ordinal < element_values.length {
             false ->
                 match has_base {
@@ -539,8 +523,7 @@ public machine match_consecutive_byte_reads(
     )
         requires matched_read_operations_out.length >= element_values.length
         requires ordinal <= element_values.length
-        terminates by element_values.length - ordinal
-    {
+        terminates by element_values.length - ordinal {
         transition ordinal < element_values.length {
             false -> {},
             true -> {
@@ -572,8 +555,7 @@ public machine match_consecutive_byte_reads_sorted(
 ) -> ByteSliceAliasMatch
     requires element_values.length <= MAX_SCALAR_ARRAY_ELEMENTS
     requires sorted_block_reads.length <= 1048576u64
-    requires matched_read_operations_out.length >= element_values.length
-{
+    requires matched_read_operations_out.length >= element_values.length {
     transition element_values.length == 0u64 || !is_strictly_ascending_reads(sorted_block_reads) {
         true -> ByteSliceAliasMatch { matched: false, sequence_place_id: 0u32, base_offset: 0u32 },
         false -> {
@@ -601,8 +583,7 @@ public machine match_consecutive_byte_reads_sorted(
             idx: u64
         ) -> bool
             requires idx >= 1u64 && idx <= reads.length
-            terminates by reads.length - idx
-        {
+            terminates by reads.length - idx {
             transition idx < reads.length {
                 false -> true,
                 true ->
@@ -623,8 +604,7 @@ public machine match_consecutive_byte_reads_sorted(
         requires sorted_block_reads.length <= 1048576u64
         requires low_index <= sorted_block_reads.length
         requires remaining_length <= sorted_block_reads.length
-        terminates by remaining_length
-    {
+        terminates by remaining_length {
         transition remaining_length > 0u64 {
             false -> ReadLookup {
                     found: false,
@@ -689,8 +669,7 @@ public machine match_consecutive_byte_reads_sorted(
         requires sorted_block_reads.length <= 1048576u64
         requires ordinal <= element_values.length
         requires base_offset <= 4294967295u64
-        terminates by element_values.length - ordinal
-    {
+        terminates by element_values.length - ordinal {
         transition ordinal < element_values.length {
             false ->
                 match has_base {
@@ -746,8 +725,7 @@ public machine match_consecutive_byte_reads_sorted(
         requires sorted_block_reads.length <= 1048576u64
         requires matched_read_operations_out.length >= element_values.length
         requires ordinal <= element_values.length
-        terminates by element_values.length - ordinal
-    {
+        terminates by element_values.length - ordinal {
         transition ordinal < element_values.length {
             false -> {},
             true -> {
@@ -813,8 +791,7 @@ public machine compute_required_values_bitset(
 ) -> u64
     requires initial_roots.length <= MAX_REQUIRED_VALUE_ROOTS
     requires dependency_edges.length <= MAX_REQUIRED_VALUE_EDGES
-    requires worklist.length >= initial_roots.length + dependency_edges.length
-{
+    requires worklist.length >= initial_roots.length + dependency_edges.length {
     clear_words(words, 0u64);
     let seeded_length: u64 = copy_roots(initial_roots, worklist, 0u64);
     let step_budget: u64 = initial_roots.length + dependency_edges.length + 1u64;
@@ -832,8 +809,7 @@ public machine compute_required_values_bitset(
         word_index: u64
     )
         requires word_index <= words.length
-        terminates by words.length - word_index
-    {
+        terminates by words.length - word_index {
         transition word_index < words.length {
             false -> {},
             true -> {
@@ -851,8 +827,7 @@ public machine compute_required_values_bitset(
         requires roots.length <= worklist.length
         requires root_index <= roots.length
         ensures result <= worklist.length
-        terminates by roots.length - root_index
-    {
+        terminates by roots.length - root_index {
         transition root_index < roots.length {
             false -> roots.length,
             true -> {
@@ -872,8 +847,7 @@ public machine compute_required_values_bitset(
         requires edge_index <= edges.length
         requires worklist_length <= worklist.length
         ensures result.length <= worklist.length
-        terminates by edges.length - edge_index
-    {
+        terminates by edges.length - edge_index {
         transition edge_index < edges.length {
             false -> PushDepsResult { ok: true, length: worklist_length },
             true -> {
@@ -906,8 +880,7 @@ public machine compute_required_values_bitset(
         requires marked_count <= MAX_REQUIRED_VALUE_BUDGET
         requires remaining_steps <= MAX_REQUIRED_VALUE_BUDGET
         requires marked_count + remaining_steps <= MAX_REQUIRED_VALUE_BUDGET
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition worklist_length > 0u64 {
             false -> DrainResult { ok: true, marked_count: marked_count },
             true -> {
@@ -956,8 +929,7 @@ public machine compute_required_values_bitset_csr(
 ) -> u64
     requires initial_roots.length <= MAX_REQUIRED_VALUE_ROOTS
     requires csr_arguments.length <= MAX_REQUIRED_VALUE_EDGES
-    requires worklist.length >= initial_roots.length + csr_arguments.length
-{
+    requires worklist.length >= initial_roots.length + csr_arguments.length {
     clear_words_csr(words, 0u64);
     match csr_offsets.length > 0u64 && csr_offsets_non_decreasing(csr_offsets, csr_arguments.length) {
         false -> 0u64,
@@ -980,8 +952,7 @@ public machine compute_required_values_bitset_csr(
         word_index: u64
     )
         requires word_index <= words.length
-        terminates by words.length - word_index
-    {
+        terminates by words.length - word_index {
         transition word_index < words.length {
             false -> {},
             true -> {
@@ -995,8 +966,7 @@ public machine compute_required_values_bitset_csr(
         offsets: @[u32],
         arg_count: u64
     ) -> bool
-        requires offsets.length > 0u64
-    {
+        requires offsets.length > 0u64 {
         let last_idx: u64 = offsets.length - 1u64;
         match offsets[0u64] == 0u32 && (offsets[last_idx] as u64) == arg_count {
             false -> false,
@@ -1010,8 +980,7 @@ public machine compute_required_values_bitset_csr(
         ) -> bool
             requires last_idx < offsets.length
             requires idx <= last_idx
-            terminates by last_idx - idx
-        {
+            terminates by last_idx - idx {
             transition idx < last_idx {
                 false -> true,
                 true ->
@@ -1031,8 +1000,7 @@ public machine compute_required_values_bitset_csr(
         requires roots.length <= worklist.length
         requires root_index <= roots.length
         ensures result <= worklist.length
-        terminates by roots.length - root_index
-    {
+        terminates by roots.length - root_index {
         transition root_index < roots.length {
             false -> roots.length,
             true -> {
@@ -1053,8 +1021,7 @@ public machine compute_required_values_bitset_csr(
         requires edge_end <= csr_arguments.length
         requires worklist_length <= worklist.length
         ensures result.length <= worklist.length
-        terminates by edge_end - edge_idx
-    {
+        terminates by edge_end - edge_idx {
         transition edge_idx < edge_end {
             false -> PushDepsResult { ok: true, length: worklist_length },
             true -> {
@@ -1083,8 +1050,7 @@ public machine compute_required_values_bitset_csr(
         requires marked_count <= MAX_REQUIRED_VALUE_BUDGET
         requires remaining_steps <= MAX_REQUIRED_VALUE_BUDGET
         requires marked_count + remaining_steps <= MAX_REQUIRED_VALUE_BUDGET
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition worklist_length > 0u64 {
             false -> DrainResult { ok: true, marked_count: marked_count },
             true -> {

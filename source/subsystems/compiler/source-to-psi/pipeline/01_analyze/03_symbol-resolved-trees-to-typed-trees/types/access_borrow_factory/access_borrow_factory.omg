@@ -100,8 +100,7 @@ machine find_extent_domains_loop(
     resident_symbol: SymbolKey
 ) -> ExtentDomainPair
     requires domain_index <= domains.length, granted_count <= domain_index, resident_count <= domain_index
-    terminates by (domains.length - domain_index)
-{
+    terminates by (domains.length - domain_index) {
     transition domain_index < domains.length {
         false ->
             ExtentDomainPair {

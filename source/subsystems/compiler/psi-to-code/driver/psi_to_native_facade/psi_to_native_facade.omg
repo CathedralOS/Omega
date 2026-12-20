@@ -35,8 +35,7 @@ public machine execute_callbacks_and_body_stage(
     body_observation: @mutable |compile_body_and_observations|::NativeObservationRecord,
     install_observation: @mutable |installation_inputs|::PipelineObservation
 ) -> |callbacks_and_body|::CallbackAndBodyStageResult
-    reaches none
-{
+    reaches none {
     |callbacks_and_body|::execute_callbacks_and_body_stage(
         config,
         ack_entries,
@@ -65,8 +64,7 @@ public machine verify_and_settle_components_stage(
     call_specs: @[|components|::ComponentCallSettlementSpec],
     receiver_identities: @[u32]
 ) -> |components|::DriverComponentsStageResult
-    reaches none
-{
+    reaches none {
     |components|::verify_and_settle_components_stage(
         supplier_roots,
         supplier_catalog,
@@ -90,8 +88,7 @@ public machine prepare_driver_inputs_stage(
     private_entry_ram_initializers: @[|installation_inputs|::PrivateEntryRamInitRow],
     anchor_candidates: @[|inputs_and_suppliers|::AnchorMachineCandidate]
 ) -> |inputs|::DriverInputsStageResult
-    reaches none
-{
+    reaches none {
     |inputs|::prepare_driver_inputs_stage(
         config,
         callback_entries,
@@ -106,8 +103,7 @@ public machine prepare_driver_inputs_stage(
 public machine check_target(
     program: |facade|::NativeProgram
 ) -> u64
-    reaches none
-{
+    reaches none {
     |facade|::check_target(program)
 }
 
@@ -128,8 +124,7 @@ public machine prepare_driver_inputs_stage_with_scratch(
     env_delivery_keys: @mutable [|installation_inputs|::KeyPair],
     matched_view_ids: @mutable [u32]
 ) -> |inputs|::DriverInputsStageResult
-    reaches none
-{
+    reaches none {
     |inputs|::prepare_driver_inputs_stage_with_scratch(
         config,
         callback_entries,
@@ -174,8 +169,7 @@ public machine execute_callbacks_and_body_stage_with_scratch(
     body_observation: @mutable |compile_body_and_observations|::NativeObservationRecord,
     install_observation: @mutable |installation_inputs|::PipelineObservation
 ) -> |callbacks_and_body|::CallbackAndBodyStageResult
-    reaches none
-{
+    reaches none {
     |callbacks_and_body|::execute_callbacks_and_body_stage_with_scratch(
         config,
         ack_entries,
@@ -232,8 +226,7 @@ public machine verify_and_settle_components_stage_csr(
     bound_call_indices: @mutable [u32],
     emitted_products: @mutable [|component_settlement|::ComponentProductRow]
 ) -> |components|::DriverComponentsStageResult
-    reaches none
-{
+    reaches none {
     |components|::verify_and_settle_components_stage_csr(
         supplier_roots,
         supplier_catalog,
@@ -271,8 +264,7 @@ public machine collect_component_descriptions_slice(
     output: @mutable [|facade|::ComponentDescriptionEntry]
 ) -> u64
     reaches none
-    ensures result <= output.length && result <= supplier_package_ids.length && result <= supplier_component_ids.length
-{
+    ensures result <= output.length && result <= supplier_package_ids.length && result <= supplier_component_ids.length {
     |facade|::collect_component_descriptions_slice(supplier_package_ids, supplier_component_ids, output)
 }
 
@@ -341,8 +333,7 @@ public machine orchestrate_native_driver_csr(
     demand_queued: @mutable [bool],
     demand_pending: @mutable [u64]
 ) -> |facade|::CanonicalDriverOutcome
-    reaches none
-{
+    reaches none {
     |facade|::orchestrate_native_driver_csr(
         program,
         config,
@@ -416,8 +407,7 @@ public machine review_side_table_providers_with_scratch(
     independent_packages_out: @mutable [u64]
 ) -> |inputs_and_suppliers|::SideTableProviderReviewSummary
     reaches none
-    ensures result.independent_package_count <= independent_packages_out.length
-{
+    ensures result.independent_package_count <= independent_packages_out.length {
     |facade|::review_side_table_providers_with_scratch(spec, closed_providers, independent_packages_out)
 }
 
@@ -433,8 +423,7 @@ public machine prepare_side_table_source_cohort_program_csr(
     verified_suppliers_out: @mutable [u64]
 ) -> |facade|::SideTableCohortPrepareSummary
     reaches none
-    ensures result.verified_supplier_count <= verified_suppliers_out.length
-{
+    ensures result.verified_supplier_count <= verified_suppliers_out.length {
     |facade|::prepare_side_table_source_cohort_program_csr(
         config,
         closed_providers,

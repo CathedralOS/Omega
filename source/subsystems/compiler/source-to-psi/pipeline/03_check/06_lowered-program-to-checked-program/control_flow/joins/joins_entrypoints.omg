@@ -21,8 +21,7 @@ public machine joins_solve_forwarded_view_roots_worklist(
     requires place_count + 1u64 <= edge_offsets.length
     requires place_count <= roots.length
     requires place_count <= in_worklist.length
-    requires place_count <= worklist.length
-{
+    requires place_count <= worklist.length {
     |inf|::solve_forwarded_view_roots_worklist(place_count, edge_offsets, edge_targets, edge_exacts, roots, in_worklist, worklist)
 }
 
@@ -39,8 +38,7 @@ public machine joins_solve_monotone_bound_drops_worklist(
     requires value_count + 1u64 <= dep_offsets.length
     requires value_count <= bound_masks.length
     requires value_count <= in_worklist.length
-    requires value_count <= worklist.length
-{
+    requires value_count <= worklist.length {
     |inf|::solve_monotone_bound_drops_worklist(value_count, dep_offsets, dep_targets, dep_preserve_masks, bound_masks, in_worklist, worklist)
 }
 
@@ -58,8 +56,7 @@ public machine joins_collect_dominating_rows_intrusive_csr(
     edge_target_row_entries: @[u32],
     out_rows: @mutable [u32]
 ) -> |inf|::DominanceCollectResult
-    ensures result.count <= out_rows.length
-{
+    ensures result.count <= out_rows.length {
     |inf|::collect_dominating_rows_intrusive_csr(
         used_block,
         used_position,
@@ -106,8 +103,7 @@ public machine joins_normalize_connective_into(
     flat_out: @mutable [u64],
     stack: @mutable [u64]
 ) -> |sc|::ConnectiveResult
-    ensures result.child_count <= flat_out.length
-{
+    ensures result.child_count <= flat_out.length {
     |sc|::normalize_connective_into(nodes, children, parts, conjunction, flat_out, stack)
 }
 
@@ -121,7 +117,6 @@ public machine joins_factor_joined_predicate_into(
     leaves: @mutable [u64]
 ) -> |sc|::JoinedPredicateResult
     ensures result.arm_count <= arms_out.length
-    ensures result.common_count <= common_out.length
-{
+    ensures result.common_count <= common_out.length {
     |sc|::factor_joined_predicate_into(nodes, children, arrivals, arms_out, common_out, stack, leaves)
 }

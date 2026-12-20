@@ -11,17 +11,17 @@ public trait InterpreterActivationFundingTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
     }
+
     machine ok() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -59,8 +59,7 @@ machine make_val(
 
 public machine test_fixed_and_split_path_bounds()
     satisfies InterpreterActivationFundingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable visit_states: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable bounds: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable pending_slot: [u64; 16] = [
@@ -358,8 +357,7 @@ public machine test_fixed_and_split_path_bounds()
 
 public machine test_frame_bytes_and_value_sizes()
     satisfies InterpreterActivationFundingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let s_unit: |af|::SizeOption = |af|::task_value_size(make_val(|af|::VALUE_UNIT, 0u64, true, false));
     require_true(s_unit.valid && s_unit.bytes == 0u64);
     let s_struct: |af|::SizeOption = |af|::task_value_size(make_val(|af|::VALUE_STRUCTURAL, 24u64, true, false));
@@ -436,8 +434,7 @@ public machine test_frame_bytes_and_value_sizes()
 
 public machine test_step_control_and_scalar_spills()
     satisfies InterpreterActivationFundingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // StepControl plain park -> reject wrong slot -> answer -> reject duplicate answer.
     let s0: |scs|::StepControlState = |scs|::step_control_running();
     let p1: |scs|::StepTransitionResult = |scs|::step_control_park(s0, 10u64, 20u64, 30u64, |scs|::LEASE_MODE_NONE, 0u64);
@@ -507,8 +504,7 @@ public machine test_step_control_and_scalar_spills()
 
 public machine test_activation_driver_lease_lookup_and_output_preflight()
     satisfies InterpreterActivationFundingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|dar|::owned_activation_token_access_admitted(|dar|::DRIVER_ACCESS_OWNED, true));
     require_true(!|dar|::owned_activation_token_access_admitted(|dar|::DRIVER_ACCESS_SHARED_BORROW, true));
     require_true(|dar|::borrowed_activation_token_access_admitted(|dar|::DRIVER_ACCESS_SHARED_BORROW, true));
@@ -695,8 +691,7 @@ public machine test_activation_driver_lease_lookup_and_output_preflight()
 
 public machine test_unified_activation_funding_entrypoints()
     satisfies InterpreterActivationFundingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // activation_funding: frame slot lookup positive + fail-closed missing target.
     let frames: [|af|::TaskFrameRow; 2] = [
         make_frame(10u64, false, 0u64, 0u64),
@@ -723,8 +718,7 @@ public machine test_unified_activation_funding_entrypoints()
 
 public machine test_flat_claim_spans_csr_joined_and_multiset_match()
     satisfies InterpreterActivationFundingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let prefix: [|dar|::ActivationPathSegment; 2] = [
         |dar|::ActivationPathSegment { kind: 1u8, value: 10u64 },
         |dar|::ActivationPathSegment { kind: 2u8, value: 0u64 }

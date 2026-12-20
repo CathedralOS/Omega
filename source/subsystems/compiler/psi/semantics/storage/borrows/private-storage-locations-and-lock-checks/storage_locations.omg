@@ -45,8 +45,7 @@ machine bit_get(
     mask: u64,
     slot: u64
 ) -> bool
-    requires slot < 32u64
-{
+    requires slot < 32u64 {
     ((mask >> slot) & 1u64) != 0u64
 }
 

@@ -24,8 +24,7 @@ public trait DependencyGraphReconcileTests {
 public data TestFn = machine(bufs: @mutable ReconcileTestBufs) crashes? Trap;
 
 public machine with_reconcile_bufs<const Test: TestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: ReconcileTestBufs;
     Test(@mutable bufs);
 }
@@ -33,8 +32,7 @@ public machine with_reconcile_bufs<const Test: TestFn>()
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         _ -> {
@@ -57,8 +55,7 @@ public machine test_alias_uniqueness_validation(
     bufs: @mutable ReconcileTestBufs
 )
     satisfies DependencyGraphReconcileTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Count mismatch rejected
     let mm: |rec|::AliasValidationResult = |rec|::validate_alias_uniqueness(@bufs.alias_inputs[..], 2u64, @bufs.selected_names[..], 1u64);
     require_true(mm.status == |rec|::ALIAS_ERR_COUNT_MISMATCH);
@@ -84,8 +81,7 @@ public machine test_shared_diamond_custody_and_scope_order(
     bufs: @mutable ReconcileTestBufs
 )
     satisfies DependencyGraphReconcileTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Custody 0: root (key 1) -> Product(shared=1), Build(shared=1)
     // Custody 1: shared (key 2) -> Product(leaf=2)
     // Custody 2: leaf (key 3) -> empty
@@ -152,8 +148,7 @@ public machine test_reconcile_limits_roles_conflicts_and_cycles(
     bufs: @mutable ReconcileTestBufs
 )
     satisfies DependencyGraphReconcileTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.dep_edges[0u64] = |rec|::DependencyEdgeInput {
         purpose: |rec|::PURPOSE_PRODUCT,
         has_explicit_alias: false,
@@ -320,8 +315,7 @@ public machine test_bfs_shortest_explanation_paths(
     bufs: @mutable ReconcileTestBufs
 )
     satisfies DependencyGraphReconcileTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Diamond: root(1) -> [a(2), b(3)], a(2) -> target(4), b(3) -> target(4), a(2) -> c(5), c(5) -> deep(6)
     // Shortest path to target(4) must break tie in authored edge order: root -> a -> target!
     bufs.dep_edges[0u64] = |rec|::DependencyEdgeInput {
@@ -524,8 +518,7 @@ public machine test_sorted_package_order_and_kahn_queue_reconciliation(
     bufs: @mutable ReconcileTestBufs
 )
     satisfies DependencyGraphReconcileTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Non-monotonic key discovery order: root(50) -> [left(10), right(30)]; both -> leaf(20).
     bufs.dep_edges[0u64] = |rec|::DependencyEdgeInput {
         purpose: |rec|::PURPOSE_PRODUCT,
@@ -748,8 +741,7 @@ machine fill_large_dag_loop(
 )
     requires pkg_count <= nodes.length && pkg_count <= edges.length && pkg_count > 1u64 && pkg_count <= 4294967295u64
     requires idx <= pkg_count
-    terminates by pkg_count - idx
-{
+    terminates by pkg_count - idx {
     transition idx >= pkg_count {
         true -> {},
         false -> {
@@ -789,8 +781,7 @@ public machine test_unbounded_csr_cycle_detection(
     bufs: @mutable ReconcileTestBufs
 )
     satisfies DependencyGraphReconcileTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Touch fixture buffer cleanly while exercising an independent 40-package / 40-edge graph.
     require_true(bufs.nodes.length == |rec|::MAX_RECONCILED_PACKAGES);
 
@@ -888,8 +879,7 @@ public machine test_unbounded_csr_dependency_paths(
     bufs: @mutable ReconcileTestBufs
 )
     satisfies DependencyGraphReconcileTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(bufs.nodes.length == |rec|::MAX_RECONCILED_PACKAGES);
 
     // Build a 40-package chain 0 -> 1 -> ... -> 39, plus a shortcut 0 -> 20
@@ -1086,8 +1076,7 @@ public machine test_reconcile_long_chain(
     bufs: @mutable ReconcileTestBufs
 )
     satisfies DependencyGraphReconcileTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     fill(bufs, 0);
     let limits: |rec|::ClosureLimits = |rec|::ClosureLimits { max_packages: 66, max_dependency_requests: 65, max_depth: 66 };
     let accepted: |rec|::ReconcileResult = |rec|::reconcile_source_closure(
@@ -1115,8 +1104,7 @@ public machine test_reconcile_long_chain(
         index: u64
     )
         requires index <= 65
-        terminates by 65 - index
-    {
+        terminates by 65 - index {
         let key: u32 = (index + 1) as u32;
         bufs.custodies[index] = |rec|::PackageCustodyInput {
             key_id: key,
@@ -1146,8 +1134,7 @@ public machine test_reconcile_unbounded_slices(
     bufs: @mutable ReconcileTestBufs
 )
     satisfies DependencyGraphReconcileTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Exercise 2100 packages (> MAX_RECONCILED_PACKAGES = 2048) via caller-owned slices.
     mutable custodies: [|rec|::PackageCustodyInput; 2101];
     mutable dep_edges: [|rec|::DependencyEdgeInput; 2101];
@@ -1269,8 +1256,7 @@ public machine test_reconcile_unbounded_slices(
         package_index: u64
     )
         requires custodies.length >= 2100u64 && dep_edges.length >= 2100u64 && package_index <= 2100u64
-        terminates by 2100u64 - package_index
-    {
+        terminates by 2100u64 - package_index {
         transition package_index < 2100u64 {
             false -> {},
             true -> {

@@ -80,8 +80,7 @@ public machine observation_reset(
     record: @mutable NativeObservationRecord,
     unit_kind: u64
 )
-    reaches none
-{
+    reaches none {
     record.unit_kind = unit_kind;
     record.completed = false;
     zero_stage_counts(record, 0u64);
@@ -92,8 +91,7 @@ public machine observation_reset(
     )
         reaches none
         requires stage_index <= NATIVE_STAGE_COUNT
-        terminates by NATIVE_STAGE_COUNT - stage_index
-    {
+        terminates by NATIVE_STAGE_COUNT - stage_index {
         match stage_index < NATIVE_STAGE_COUNT {
             false -> {},
             true -> {
@@ -108,8 +106,7 @@ public machine observation_enter(
     record: @mutable NativeObservationRecord,
     stage_index: u64
 )
-    reaches none
-{
+    reaches none {
     match stage_index < NATIVE_STAGE_COUNT {
         true -> {
             let current: u64 = record.stage_counts[stage_index];
@@ -127,8 +124,7 @@ public machine observation_enter(
 public machine observation_complete(
     record: @mutable NativeObservationRecord
 )
-    reaches none
-{
+    reaches none {
     record.completed = true;
 }
 
@@ -137,8 +133,7 @@ public machine validate_target_replay_custody(
     has_target_replay: bool,
     replay_belongs_to_facts: bool
 ) -> u64
-    reaches none
-{
+    reaches none {
     match retains_stage_inputs != has_target_replay {
         true -> CUSTODY_REFUSE_MISMATCH,
         false ->
@@ -159,8 +154,7 @@ public machine validate_physical_originals_custody_all(
     has_machine_replay: bool,
     has_allocation_replay: bool
 ) -> u64
-    reaches none
-{
+    reaches none {
     match has_target_replay && has_selection_replay && has_machine_replay && has_allocation_replay {
         true -> CUSTODY_OK_RETAINED,
         false ->
@@ -176,8 +170,7 @@ public machine validate_physical_originals_custody(
     has_machine_replay: bool,
     has_allocation_replay: bool
 ) -> u64
-    reaches none
-{
+    reaches none {
     validate_physical_originals_custody_all(has_target_replay, has_target_replay, has_machine_replay, has_allocation_replay)
 }
 
@@ -187,8 +180,7 @@ public machine validate_layout_replay_custody(
     has_relaxed_layout: bool,
     originals_belong_to_relaxed_layout: bool
 ) -> u64
-    reaches none
-{
+    reaches none {
     match has_originals != has_baseline_layout {
         true -> CUSTODY_REFUSE_MISMATCH,
         false ->
@@ -207,8 +199,7 @@ public machine physical_error_carries_unimplemented_optimization(
     physical_error_kind: u64,
     inner_has_unimplemented_optimization: bool
 ) -> bool
-    reaches none
-{
+    reaches none {
     let is_optimization_stage: bool = physical_error_kind == PHYSICAL_ERROR_SELECTED_OPTIMIZATION || physical_error_kind == PHYSICAL_ERROR_REGISTER_ALLOCATION
         || physical_error_kind == PHYSICAL_ERROR_LAYOUT;
     is_optimization_stage && inner_has_unimplemented_optimization
@@ -217,8 +208,7 @@ public machine physical_error_carries_unimplemented_optimization(
 public machine route_selection_error(
     selection_error_kind: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     match selection_error_kind == SELECTION_ERR_INSTALLATION {
         true -> BODY_EMISSION_INSTALLATION,
         false ->
@@ -232,8 +222,7 @@ public machine route_selection_error(
 public machine route_allocation_error(
     allocation_error_kind: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     let _is_frame: bool = allocation_error_kind == ALLOCATION_ERR_FRAME;
     BODY_EMISSION_PHYSICAL
 }
@@ -241,8 +230,7 @@ public machine route_allocation_error(
 public machine route_encoding_error(
     encoding_error_kind: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     match encoding_error_kind == ENCODING_ERR_BODY_CONTRACT || encoding_error_kind == ENCODING_ERR_WINDOWS_INTERNET || encoding_error_kind == ENCODING_ERR_FIXED_ACTIVATION {
         true -> BODY_EMISSION_OBJECT,
         false -> BODY_EMISSION_PHYSICAL
@@ -252,8 +240,7 @@ public machine route_encoding_error(
 public machine route_layout_error(
     layout_error_kind: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     match layout_error_kind == LAYOUT_ERR_LAYOUT || layout_error_kind == LAYOUT_ERR_REALIZATION {
         true -> BODY_EMISSION_PHYSICAL,
         false -> BODY_EMISSION_OBJECT

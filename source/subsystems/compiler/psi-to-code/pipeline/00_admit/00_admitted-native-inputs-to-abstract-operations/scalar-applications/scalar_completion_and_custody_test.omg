@@ -8,16 +8,14 @@ public trait AdmitScalarCompletionAndCustodyTests {
 public data AdmitScalarCompletionAndCustodyTestFn = machine() crashes? Trap;
 
 public machine run_admit_scalar_completion_and_custody_test<const Test: AdmitScalarCompletionAndCustodyTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition condition {
         true -> {},
         false -> {
@@ -28,8 +26,7 @@ machine assert_true(
 
 public machine test_product_scalar_extend_custody()
     satisfies AdmitScalarCompletionAndCustodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let prev_one: |scalar_completion_and_custody|::ProviderProposalCustody = |scalar_completion_and_custody|::ProviderProposalCustody {
         target_identifier: 1u64,
         terminal_psi_digest: 100u64,
@@ -125,8 +122,7 @@ public machine test_product_scalar_extend_custody()
 
 public machine test_native_scalar_closure_binding()
     satisfies AdmitScalarCompletionAndCustodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let machines: [|scalar_completion_and_custody|::ExecutionMachineRecord; 2] = [
         |scalar_completion_and_custody|::ExecutionMachineRecord {
             machine_identifier: 1u64,
@@ -173,8 +169,7 @@ public machine test_native_scalar_closure_binding()
 
 public machine test_program_entry_calling_plan_single_pass_rules()
     satisfies AdmitScalarCompletionAndCustodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let methods: [u64; 3] = [10u64, 20u64, 30u64];
     let paired_ok: |scalar_completion_and_custody|::EntryPlanValidationSummary = |scalar_completion_and_custody|::validate_program_entry_calling_plan_rules(
         @methods[..],

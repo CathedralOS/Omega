@@ -52,8 +52,7 @@ machine inspect_key_order_loop(
     has_adjacent_dup: bool
 ) -> PendingKeyRun
     requires index <= keys.length
-    terminates by keys.length - index
-{
+    terminates by keys.length - index {
     match index < keys.length {
         false -> PendingKeyRun { is_sorted: is_sorted, has_duplicates: has_adjacent_dup },
         true ->
@@ -110,8 +109,7 @@ machine partition_by_mask_loop(
     remaining: u32
 ) -> PartitionCounts
     requires index <= body_ordinals.length
-    terminates by body_ordinals.length - index
-{
+    terminates by body_ordinals.length - index {
     match index < body_ordinals.length {
         false -> PartitionCounts {
                 taken_count: taken,
@@ -156,8 +154,7 @@ machine contains_u32_loop(
     index: u64
 ) -> bool
     requires index <= haystack.length
-    terminates by haystack.length - index
-{
+    terminates by haystack.length - index {
     match index < haystack.length {
         false -> false,
         true ->
@@ -181,8 +178,7 @@ machine partition_by_slot_order_loop(
     fallback_checks: u32
 ) -> PartitionCounts
     requires index <= body_symbols.length
-    terminates by body_symbols.length - index
-{
+    terminates by body_symbols.length - index {
     match index < body_symbols.length {
         false -> PartitionCounts {
                 taken_count: taken,
@@ -275,8 +271,7 @@ machine scan_new_flags_loop(
     hits: u32
 ) -> u32
     requires cursor <= flags.length
-    terminates by flags.length - cursor
-{
+    terminates by flags.length - cursor {
     match cursor < flags.length {
         false -> hits,
         true -> {

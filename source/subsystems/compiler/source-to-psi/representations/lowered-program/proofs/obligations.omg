@@ -120,8 +120,7 @@ public machine obligation_slice_push(
     len: u64,
     row: ObligationRow
 ) -> ObligationPushSliceResult
-    ensures result.next_len <= rows.length || result.id == 0u64
-{
+    ensures result.next_len <= rows.length || result.id == 0u64 {
     match row.kind < OBL_KIND_COUNT && len < rows.length && len < 18446744073709551615u64 {
         false -> ObligationPushSliceResult { id: 0u64, next_len: len },
         true -> {
@@ -156,8 +155,7 @@ machine obligation_slice_count_conserved_loop(
 ) -> u64
     requires i <= lim && lim <= rows.length && acc <= i
     ensures result <= lim
-    terminates by lim - i
-{
+    terminates by lim - i {
     match i < lim {
         true -> {
             let row: ObligationRow = rows[i];
@@ -190,8 +188,7 @@ machine obligation_slice_count_preceding_loop(
 ) -> u64
     requires i <= lim && lim <= rows.length && acc <= i
     ensures result <= lim
-    terminates by lim - i
-{
+    terminates by lim - i {
     match i < lim {
         true -> {
             let row: ObligationRow = rows[i];

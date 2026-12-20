@@ -76,8 +76,7 @@ machine scan_scope_plan_step(
     requires limit <= arg_is_const_expr.length
     requires idx <= limit
     requires const_count <= idx
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     match idx >= limit {
         true ->
             match const_count == 0u64 {

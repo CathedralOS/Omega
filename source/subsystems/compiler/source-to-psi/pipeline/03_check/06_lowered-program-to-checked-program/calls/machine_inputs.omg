@@ -35,8 +35,7 @@ machine init_machine_inputs(
     requires i <= count
     requires count <= out_inputs.length
     requires source_count <= sources.length
-    terminates by count - i
-{
+    terminates by count - i {
     match i >= count {
         true -> {},
         false -> {
@@ -70,8 +69,7 @@ machine apply_requirements(
     requires i <= req_count
     requires req_count <= requirements.length
     requires machine_count <= out_inputs.length
-    terminates by req_count - i
-{
+    terminates by req_count - i {
     match i >= req_count {
         true -> {},
         false -> {
@@ -110,8 +108,7 @@ machine apply_carried_offers(
     requires i <= carried_count
     requires carried_count <= carried_specializations.length
     requires machine_count <= out_inputs.length
-    terminates by carried_count - i
-{
+    terminates by carried_count - i {
     match i >= carried_count {
         true -> {},
         false -> {
@@ -159,8 +156,7 @@ public machine prepare_machine_inputs(
     requires machine_count <= out_inputs.length
     requires source_count <= sources.length
     requires req_count <= requirements.length
-    requires carried_count <= carried_specializations.length
-{
+    requires carried_count <= carried_specializations.length {
     init_machine_inputs(0u64, machine_count, sources, source_count, out_inputs);
     apply_requirements(0u64, req_count, machine_count, requirements, out_inputs);
     apply_carried_offers(0u64, carried_count, machine_count, carried_specializations, out_inputs);
@@ -184,8 +180,7 @@ public machine lookup_machine_input(
     machine_count: u64,
     inputs: @[MachineInputRow]
 ) -> MachineInputLookup
-    requires machine_count <= inputs.length
-{
+    requires machine_count <= inputs.length {
     match machine_id == 0u32 {
         true ->
             MachineInputLookup {

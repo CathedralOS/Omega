@@ -64,8 +64,7 @@ machine u64_cmp(
     a: u64,
     b: u64
 ) -> i8
-    reaches none
-{
+    reaches none {
     transition a < b {
         true -> -1i8,
         _ -> {
@@ -81,8 +80,7 @@ public machine cast_cmp(
     a: CastEntry,
     b: CastEntry
 ) -> i8
-    reaches none
-{
+    reaches none {
     let c0: i8 = u64_cmp(a.edge, b.edge);
     transition c0 != 0i8 {
         true -> c0,
@@ -100,8 +98,7 @@ public machine arrival_cmp(
     a: ArrivalKey,
     b: ArrivalKey
 ) -> i8
-    reaches none
-{
+    reaches none {
     let c0: i8 = u64_cmp(a.edge, b.edge);
     transition c0 != 0i8 {
         true -> c0,
@@ -113,8 +110,7 @@ public machine order_pair_cmp(
     a: OrderPair,
     b: OrderPair
 ) -> i8
-    reaches none
-{
+    reaches none {
     let c0: i8 = u64_cmp(a.lower, b.lower);
     transition c0 != 0i8 {
         true -> c0,
@@ -125,16 +121,14 @@ public machine order_pair_cmp(
 public machine casts_reset(
     casts: @mutable FlatCasts
 )
-    reaches none
-{
+    reaches none {
     casts.len = 0u64;
 }
 
 public machine lost_reset(
     lost: @mutable FlatLostArrivals
 )
-    reaches none
-{
+    reaches none {
     lost.len = 0u64;
     lost.overflowed = false;
 }
@@ -146,8 +140,7 @@ machine casts_is_strictly_sorted(
 ) -> bool
     requires len <= rows.length && idx <= len
     reaches none
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx < len {
         false -> true,
         true ->
@@ -169,8 +162,7 @@ machine lost_is_strictly_sorted(
 ) -> bool
     requires len <= rows.length && idx <= len
     reaches none
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx < len {
         false -> true,
         true ->
@@ -193,8 +185,7 @@ machine casts_lower_bound(
 ) -> u64
     requires lo <= rows.length && span <= rows.length - lo
     reaches none
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> lo,
         false -> {
@@ -221,8 +212,7 @@ machine casts_shift_right(
 )
     requires pos <= cur && cur < PC_MAX_CASTS
     reaches none
-    terminates by cur - pos
-{
+    terminates by cur - pos {
     transition cur > pos {
         true -> {
             casts.rows[cur] = casts.rows[cur - 1u64];
@@ -237,8 +227,7 @@ public machine casts_contains(
     casts: @FlatCasts,
     item: CastEntry
 ) -> bool
-    reaches none
-{
+    reaches none {
     let len: u64 = casts.len;
     transition len > 0u64 && len <= PC_MAX_CASTS {
         true ->
@@ -261,8 +250,7 @@ public machine casts_insert(
     casts: @mutable FlatCasts,
     item: CastEntry
 ) -> bool
-    reaches none
-{
+    reaches none {
     let len: u64 = casts.len;
     transition len <= PC_MAX_CASTS {
         true -> {
@@ -332,8 +320,7 @@ machine casts_copy_slice(
     requires read_cursor <= source_len
     requires write_cursor <= PC_MAX_CASTS
     reaches none
-    terminates by source_len - read_cursor
-{
+    terminates by source_len - read_cursor {
     match read_cursor < source_len {
         false -> {
             output.len = write_cursor;
@@ -363,8 +350,7 @@ machine casts_merge_fits_loop(
     requires left_cursor <= left_len && right_cursor <= right_len
     requires count <= PC_MAX_CASTS
     reaches none
-    terminates by PC_MAX_CASTS - count
-{
+    terminates by PC_MAX_CASTS - count {
     match left_cursor < left_len {
         false -> (right_len - right_cursor) <= PC_MAX_CASTS - count,
         true ->
@@ -403,8 +389,7 @@ machine casts_merge_two_pointer(
     requires left_cursor <= left_len && right_cursor <= right_len
     requires write_cursor <= PC_MAX_CASTS
     reaches none
-    terminates by PC_MAX_CASTS - write_cursor
-{
+    terminates by PC_MAX_CASTS - write_cursor {
     match left_cursor < left_len {
         false -> casts_copy_slice(right, right_len, right_cursor, output, write_cursor),
         true ->
@@ -464,8 +449,7 @@ public machine casts_merge(
     right: @FlatCasts,
     output: @mutable FlatCasts
 ) -> bool
-    reaches none
-{
+    reaches none {
     let left_len: u64 = left.len;
     let right_len: u64 = right.len;
     match left_len <= PC_MAX_CASTS && right_len <= PC_MAX_CASTS {
@@ -514,8 +498,7 @@ machine lost_lower_bound(
 ) -> u64
     requires lo <= rows.length && span <= rows.length - lo
     reaches none
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> lo,
         false -> {
@@ -542,8 +525,7 @@ machine lost_shift_right(
 )
     requires pos <= cur && cur < PC_MAX_ARRIVALS
     reaches none
-    terminates by cur - pos
-{
+    terminates by cur - pos {
     transition cur > pos {
         true -> {
             lost.rows[cur] = lost.rows[cur - 1u64];
@@ -557,8 +539,7 @@ public machine lost_contains(
     lost: @FlatLostArrivals,
     key: ArrivalKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     let len: u64 = lost.len;
     transition len > 0u64 && len <= PC_MAX_ARRIVALS {
         true ->
@@ -580,8 +561,7 @@ public machine lost_insert(
     lost: @mutable FlatLostArrivals,
     key: ArrivalKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     let len: u64 = lost.len;
     transition len <= PC_MAX_ARRIVALS {
         true -> {
@@ -664,8 +644,7 @@ machine find_origin_domain(
 ) -> OriginDomainLookup
     requires idx <= origins.length
     reaches none
-    terminates by origins.length - idx
-{
+    terminates by origins.length - idx {
     transition idx < origins.length {
         true -> {
             let row: OriginDomainRow = origins[idx];
@@ -687,8 +666,7 @@ machine classify_arrivals_loop(
 )
     requires idx <= arrivals.length
     reaches none
-    terminates by arrivals.length - idx
-{
+    terminates by arrivals.length - idx {
     transition idx < arrivals.length {
         true -> {
             let row: ArrivalOriginRow = arrivals[idx];
@@ -715,8 +693,7 @@ public machine classify_return_arrivals(
     retained: @mutable FlatCasts,
     lost: @mutable FlatLostArrivals
 )
-    reaches none
-{
+    reaches none {
     classify_arrivals_loop(arrivals, origins, 0u64, retained, lost);
 }
 
@@ -730,8 +707,7 @@ machine filter_lost_loop(
     requires len <= PC_MAX_CASTS && read_idx <= len && write_idx <= len
     ensures result <= len
     reaches none
-    terminates by len - read_idx
-{
+    terminates by len - read_idx {
     match read_idx >= len || write_idx >= len {
         true -> write_idx,
         false -> {
@@ -754,8 +730,7 @@ public machine finalize_retained_casts(
     retained: @mutable FlatCasts,
     lost: @FlatLostArrivals
 )
-    reaches none
-{
+    reaches none {
     let len: u64 = retained.len;
     let lost_len: u64 = lost.len;
     let valid_inputs: bool = !lost.overflowed && len <= PC_MAX_CASTS && lost_len <= PC_MAX_ARRIVALS;
@@ -779,8 +754,7 @@ public machine finalize_retained_casts(
 public machine bounds_reset(
     b: @mutable FlatIntervalBounds
 )
-    reaches none
-{
+    reaches none {
     b.order_len = 0u64;
     b.equal_len = 0u64;
 }
@@ -793,8 +767,7 @@ machine order_lower_bound(
 ) -> u64
     requires lo <= rows.length && span <= rows.length - lo
     reaches none
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> lo,
         false -> {
@@ -821,8 +794,7 @@ machine order_shift_right(
 )
     requires pos <= cur && cur < PC_MAX_ORDERS
     reaches none
-    terminates by cur - pos
-{
+    terminates by cur - pos {
     transition cur > pos {
         true -> {
             b.orders[cur] = b.orders[cur - 1u64];
@@ -840,8 +812,7 @@ machine equal_lower_bound(
 ) -> u64
     requires lo <= rows.length && span <= rows.length - lo
     reaches none
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> lo,
         false -> {
@@ -868,8 +839,7 @@ machine equal_shift_right(
 )
     requires pos <= cur && cur < PC_MAX_EQUAL
     reaches none
-    terminates by cur - pos
-{
+    terminates by cur - pos {
     transition cur > pos {
         true -> {
             b.equal[cur] = b.equal[cur - 1u64];
@@ -887,8 +857,7 @@ machine bounds_rep_loop(
 ) -> u64
     requires len <= PC_MAX_EQUAL
     reaches none
-    terminates by steps
-{
+    terminates by steps {
     transition steps == 0u64 || len == 0u64 {
         true -> cur,
         _ -> {
@@ -911,8 +880,7 @@ public machine bounds_representative(
     b: @FlatIntervalBounds,
     atom: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     let len: u64 = b.equal_len;
     transition len <= PC_MAX_EQUAL {
         true -> bounds_rep_loop(b, atom, len, PC_MAX_EQUAL),
@@ -927,8 +895,7 @@ machine bounds_insert_equal_at(
     alias: u64,
     rep: u64
 )
-    reaches none
-{
+    reaches none {
     transition len < PC_MAX_EQUAL && pos <= len {
         true -> {
             equal_shift_right(b, pos, len);
@@ -944,8 +911,7 @@ machine bounds_set_equal(
     alias: u64,
     rep: u64
 )
-    reaches none
-{
+    reaches none {
     let len: u64 = b.equal_len;
     transition len <= PC_MAX_EQUAL {
         true -> {
@@ -973,8 +939,7 @@ public machine bounds_order(
     lower: u64,
     upper: u64
 )
-    reaches none
-{
+    reaches none {
     transition lower == upper {
         true -> {},
         _ -> {

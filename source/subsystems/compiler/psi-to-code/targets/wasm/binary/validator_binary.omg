@@ -198,8 +198,7 @@ public machine scan_wasm_sections(
         code_off: u64
     ) -> SectionScanResult
         requires end_limit == buf.length
-        terminates by budget
-    {
+        terminates by budget {
         transition (cursor >= end_limit) || (budget == 0u64) {
             true ->
                 match cursor == end_limit {
@@ -748,8 +747,7 @@ public machine stack_step_branch_table(
         index: u64
     ) -> bool
         requires index > 0 && index <= targets.length
-        terminates by targets.length - index
-    {
+        terminates by targets.length - index {
         transition {
             index == targets.length -> true,
             label(targets[index]) != label(targets[0]) -> false,

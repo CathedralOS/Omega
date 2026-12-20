@@ -47,8 +47,7 @@ public data GrantTargetCollectOutcome [copy] {
 public machine classify_root_grant_subject(
     input: RootGrantSubjectInput
 ) -> u8
-    reaches none
-{
+    reaches none {
     match input.kind {
         0u8 ->
             match !input.has_application && input.has_generic_parameters {
@@ -75,8 +74,7 @@ machine lower_bound_u64(
     reaches none
     requires lo <= items.length && span <= items.length - lo
     ensures result <= items.length
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> lo,
         false -> {
@@ -104,8 +102,7 @@ machine shift_right_u64(
     reaches none
     requires write_index < items.length
     requires stop_index <= write_index
-    terminates by write_index - stop_index
-{
+    terminates by write_index - stop_index {
     match write_index == stop_index {
         true -> {},
         false -> {
@@ -123,8 +120,7 @@ machine sift_down_u64(
 )
     reaches none
     requires heap_size <= items.length && root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -161,8 +157,7 @@ machine build_heap_u64(
 )
     reaches none
     requires heap_size <= items.length && next_root_plus_one <= heap_size
-    terminates by next_root_plus_one
-{
+    terminates by next_root_plus_one {
     transition next_root_plus_one == 0u64 {
         true -> {},
         false -> {
@@ -179,8 +174,7 @@ machine extract_heap_u64(
 )
     reaches none
     requires end_index <= items.length
-    terminates by end_index
-{
+    terminates by end_index {
     transition end_index <= 1u64 {
         true -> {},
         false -> {
@@ -203,8 +197,7 @@ machine dedup_sorted_u64(
     reaches none
     requires count <= items.length && read_idx <= count && write_idx <= read_idx
     ensures result <= count
-    terminates by count - read_idx
-{
+    terminates by count - read_idx {
     transition read_idx < count {
         false -> write_idx,
         true -> {
@@ -226,8 +219,7 @@ machine sort_and_dedup_u64(
 ) -> u64
     reaches none
     requires count <= items.length
-    ensures result <= count
-{
+    ensures result <= count {
     match count <= 1u64 {
         true -> count,
         false -> {
@@ -245,8 +237,7 @@ public machine collect_grant_selected_targets_into(
     out_target_ids: @mutable [u64]
 ) -> GrantTargetCollectOutcome
     reaches none
-    ensures result.count <= out_target_ids.length
-{
+    ensures result.count <= out_target_ids.length {
     match grant_subject_kind != GRANT_SUBJECT_PROVIDER {
         true -> GrantTargetCollectOutcome { count: 0u64, overflowed: false },
         false -> walk(provider_declaration_id, selections, 0u64, out_target_ids, 0u64, true)
@@ -264,8 +255,7 @@ public machine collect_grant_selected_targets_into(
         requires selection_index <= selections.length
         requires count <= out_ids.length
         ensures result.count <= out_ids.length
-        terminates by selections.length - selection_index
-    {
+        terminates by selections.length - selection_index {
         match selection_index == selections.length {
             true -> {
                 let final_count: u64 = match strictly_sorted {
@@ -348,8 +338,7 @@ public machine collect_grant_selected_targets(
     selections: @[ProviderSelectionTargetRow],
     output: @mutable GrantSelectedTargets
 ) -> u64
-    reaches none
-{
+    reaches none {
     let outcome: GrantTargetCollectOutcome = collect_grant_selected_targets_into(
         grant_subject_kind,
         provider_declaration_id,

@@ -8,16 +8,14 @@ public trait PrimitiveLocalAndCaseEdgeTransfersTests {
 public data PrimitiveLocalAndCaseEdgeTransfersTestFn = machine() crashes? Trap;
 
 public machine run_primitive_local_and_case_edge_transfers_test<const Test: PrimitiveLocalAndCaseEdgeTransfersTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -28,8 +26,7 @@ machine assert_true(
 
 public machine test_primitive_local_inputs()
     satisfies PrimitiveLocalAndCaseEdgeTransfersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|plce|::validate_primitive_local_result(1u64, false, true, false, true, true));
     assert_true(!|plce|::validate_primitive_local_result(2u64, false, true, false, true, true));
     assert_true(!|plce|::validate_primitive_local_result(1u64, true, true, false, true, true));
@@ -70,8 +67,7 @@ public machine test_primitive_local_inputs()
 
 public machine test_case_payload_and_scalar_ref_edge_snapshots()
     satisfies PrimitiveLocalAndCaseEdgeTransfersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let p_ok: |plce|::CasePayloadPlan = |plce|::plan_case_payload_snapshot(8u64, 4u64, 24u64, true, true, 32u64);
     assert_true(p_ok.valid && p_ok.displacement == 8u64 && !p_ok.needs_address_offset && p_ok.needs_sign_extension);
 

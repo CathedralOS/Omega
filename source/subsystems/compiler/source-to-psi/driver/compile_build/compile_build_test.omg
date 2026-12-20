@@ -14,8 +14,7 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     match condition {
         true -> {},
         _ -> {
@@ -41,8 +40,7 @@ machine source_file(
 
 public machine test_build_subject_files_provider_conformances_and_frontier()
     satisfies CompilerDriverCompileBuildTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
     let bytes: @[u8] = "build.omg<build-prelude>";
     mutable selected: [|custody|::SourceFile; 4] = [
@@ -83,8 +81,7 @@ public machine test_build_subject_files_provider_conformances_and_frontier()
 
 public machine test_subjects_follow_explicit_selection_and_virtual_paths()
     satisfies CompilerDriverCompileBuildTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let bytes: @[u8] = "build.omg<build-prelude><build-prelude>/Build/mod.omg<build-prelude>/RequiredOutput/mod.omg<build-prelude>/ProductTypeSchema/mod.omg<build-prelude>/ProductProviderRef/mod.omg<build-prelude>/TestGroup/mod.omg<build-prelude>/BuildLog/mod.omg<build-prelude>/BuildDeclarations/mod.omg<build-prelude>/Optimizations/mod.omg";
     mutable files: [|custody|::SourceFile; 10] = [
         source_file(0, |custody|::SOURCE_ORIGIN_USER, 0, 9),
@@ -139,8 +136,7 @@ public machine test_subjects_follow_explicit_selection_and_virtual_paths()
 
 public machine test_build_invocation_roots_and_provider_production_guards()
     satisfies CompilerDriverCompileBuildTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let overrides: [u64; 1] = [50u64];
     let defaults: [u64; 2] = [60u64, 61u64];
     mutable roots: |build_mod|::BuildIdList;
@@ -158,8 +154,7 @@ public machine test_build_invocation_roots_and_provider_production_guards()
 
 public machine test_build_lists_refuse_overflow_after_filtering()
     satisfies CompilerDriverCompileBuildTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ids: [u64; 16] = [
         1u64,
         2u64,
@@ -210,8 +205,7 @@ public machine test_build_lists_refuse_overflow_after_filtering()
     )
         requires files.length == choices.length
         requires index <= files.length
-        terminates by files.length - index
-    {
+        terminates by files.length - index {
         match index < files.length {
             false -> {},
             true -> {
@@ -225,8 +219,7 @@ public machine test_build_lists_refuse_overflow_after_filtering()
 
 public machine test_side_table_build_receiver_validation_enforces_toolchain_build_plan()
     satisfies CompilerDriverCompileBuildTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Source table:
     //  id 1: user "build.omg"
     //  id 2: toolchain "<build-prelude>"
@@ -302,8 +295,7 @@ public machine test_side_table_build_receiver_validation_enforces_toolchain_buil
 
 public machine test_collect_evaluated_constant_reads_filters_toolchain_and_tracks_values()
     satisfies CompilerDriverCompileBuildTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let files: [|custody|::SourceFile; 4] = [
         source_file(1u64, |custody|::SOURCE_ORIGIN_USER, 0u64, 9u64),
         source_file(2u64, |custody|::SOURCE_ORIGIN_TOOLCHAIN, 9u64, 15u64),
@@ -433,8 +425,7 @@ public machine test_collect_evaluated_constant_reads_filters_toolchain_and_track
 
 public machine test_wired_build_imports_and_source_activation()
     satisfies CompilerDriverCompileBuildTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|cbe|::cb_span_key_less(1u64, 0u64, 10u64, 1u64, 5u64, 10u64));
     require_true(!|cbe|::cb_span_key_less(2u64, 0u64, 10u64, 1u64, 5u64, 10u64));
 
@@ -491,8 +482,7 @@ public machine test_wired_build_imports_and_source_activation()
 
 public machine test_compile_build_into_exceed_legacy_16_item_cap()
     satisfies CompilerDriverCompileBuildTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. collect_build_subject_files_into with 20 matching Build files (> MAX_BUILD_ITEMS = 16).
     let path_bytes: @[u8] = "build.omg<build-prelude>";
     mutable files_20: [|custody|::SourceFile; 20];
@@ -585,8 +575,7 @@ public machine test_compile_build_into_exceed_legacy_16_item_cap()
         reaches none
         requires idx <= dst.length
         requires dst.length <= 20u64
-        terminates by dst.length - idx
-    {
+        terminates by dst.length - idx {
         match idx == dst.length {
             true -> {},
             false -> {
@@ -609,8 +598,7 @@ public machine test_compile_build_into_exceed_legacy_16_item_cap()
         requires idx <= dst.length
         requires dst.length <= 16u64
         requires base_subject <= 100u64 && base_provider <= 1000u64
-        terminates by dst.length - idx
-    {
+        terminates by dst.length - idx {
         match idx == dst.length {
             true -> {},
             false -> {
@@ -630,8 +618,7 @@ public machine test_compile_build_into_exceed_legacy_16_item_cap()
         reaches none
         requires idx <= 20u64
         requires dst.length == 24u64
-        terminates by 20u64 - idx
-    {
+        terminates by 20u64 - idx {
         match idx == 20u64 {
             true -> {},
             false -> {

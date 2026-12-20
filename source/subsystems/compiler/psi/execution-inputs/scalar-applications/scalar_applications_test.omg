@@ -17,25 +17,24 @@ public trait PsiScalarApplicationsTests {
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_condition_selection_and_sorted_merge()
     satisfies PsiScalarApplicationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let rows: [|cond|::ScalarConditionRowView; 5] = [
         |cond|::ScalarConditionRowView {
             subject_kind: |cond|::SUBJECT_MODULE,
@@ -131,8 +130,7 @@ public machine test_condition_selection_and_sorted_merge()
 
 public machine test_native_value_identity_encoding_and_discharge()
     satisfies PsiScalarApplicationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buf: [u8; 128];
     let r0: |idb|::EncodeIdentityResult = |idb|::encode_boolean_observation(@mutable buf[..], 0u64, 1u64, true);
     require_true(r0.ok && r0.next_offset == 10u64 && buf[8u64] == |idb|::SCALAR_VAL_BOOLEAN && buf[9u64] == 1u8);
@@ -194,8 +192,7 @@ public machine test_native_value_identity_encoding_and_discharge()
 
 public machine test_abi_storage_demand_and_completed_conditions()
     satisfies PsiScalarApplicationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let sigs: [|abi|::CallingAbiSignatureRow; 2] = [
         |abi|::CallingAbiSignatureRow {
             id: 10u64,
@@ -249,8 +246,7 @@ public machine test_abi_storage_demand_and_completed_conditions()
 
 public machine test_entry_prerequisites_admit_and_discharge()
     satisfies PsiScalarApplicationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Prepare prerequisites filtering by declaration, self-application, evaluate owner, and layout owner.
     let metas: [|ec|::PrereqConditionMeta; 5] = [
         |ec|::PrereqConditionMeta {
@@ -399,8 +395,7 @@ public machine test_entry_prerequisites_admit_and_discharge()
 
 public machine test_observations_recording_layout_and_extension()
     satisfies PsiScalarApplicationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable st: |obs|::ScalarObservationsState;
     // Target/layout mismatch refused.
     require_true(|obs|::init_observations(10u64, 20u64, true, 10u64, 30u64, 20u64, false, 0u64, false, 0u64, false, 3u64, @mutable st) == |obs|::OBS_ERR_LAYOUT_DISAGREE);
@@ -436,8 +431,7 @@ public machine test_observations_recording_layout_and_extension()
 
 public machine test_closure_debt_verification_and_restore_scope()
     satisfies PsiScalarApplicationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable st: |obs|::ScalarObservationsState;
     require_true(|obs|::init_observations(10u64, 20u64, true, 10u64, 30u64, 20u64, false, 0u64, false, 0u64, true, 2u64, @mutable st) == |obs|::OBS_OK);
     require_true(|obs|::record_application_value(@mutable st, 0u64, |sa|::SCALAR_TYPE_UNSIGNED_INT, |sa|::SCALAR_TYPE_UNSIGNED_INT, 8i64, 0i64, 100i64) == |obs|::OBS_OK);
@@ -473,8 +467,7 @@ public machine test_closure_debt_verification_and_restore_scope()
 
 public machine test_adaptive_sorted_lookup_and_extend_unique()
     satisfies PsiScalarApplicationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let sorted_members: [u64; 20] = [
         2u64,
         4u64,
@@ -664,8 +657,7 @@ machine push_unique_sequence(
     source_index: u64
 )
     requires source_index <= source.length
-    terminates by source.length - source_index
-{
+    terminates by source.length - source_index {
     match source_index < source.length {
         false -> {},
         true -> {
@@ -677,8 +669,7 @@ machine push_unique_sequence(
 
 public machine test_wired_all_scalar_applications_entrypoints()
     satisfies PsiScalarApplicationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_sigs: [|abi|::CallingAbiSignatureRow; 0] = [];
     let empty_ext: [u64; 0] = [];
     mutable demand: |abi|::CallingAbiStorageDemand;
@@ -890,8 +881,7 @@ machine fill_descending_u64(
     idx: u64
 )
     requires dst.length == 40u64 && base <= 1000u64 && idx <= 40u64
-    terminates by 40u64 - idx
-{
+    terminates by 40u64 - idx {
     transition idx < 40u64 {
         true -> {
             dst[idx] = base + (40u64 - idx);
@@ -906,8 +896,7 @@ machine fill_roots_with_dups(
     idx: u64
 )
     requires dst.length == 24u64 && idx <= 24u64
-    terminates by 24u64 - idx
-{
+    terminates by 24u64 - idx {
     transition idx < 24u64 {
         true -> {
             dst[idx] = match idx < 20u64 {
@@ -930,8 +919,7 @@ machine record_twelve_results(
     idx: u64
 ) -> u8
     requires idx <= 12u64
-    terminates by 12u64 - idx
-{
+    terminates by 12u64 - idx {
     transition idx < 12u64 {
         true -> {
             let rc: u8 = |obs|::record_entry_result_value_slices(
@@ -957,8 +945,7 @@ machine record_twelve_results(
 
 public machine test_unbounded_abi_storage_completed_conditions_and_observations_slices()
     satisfies PsiScalarApplicationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. CallingAbiStorageDemand past MAX_ABI_APPLICATIONS = 32 (40 extents).
     mutable pool40: [u64; 40];
     fill_descending_u64(@mutable pool40[..], 100u64, 0u64);
@@ -1167,8 +1154,7 @@ machine fill_sequential_u64(
     idx: u64
 )
     requires dst.length == 40u64 && base <= 10000u64 && idx <= 40u64
-    terminates by 40u64 - idx
-{
+    terminates by 40u64 - idx {
     transition idx < 40u64 {
         true -> {
             dst[idx] = base + idx;
@@ -1183,8 +1169,7 @@ machine fill_catalog40(
     idx: u64
 )
     requires dst.length == 40u64 && idx <= 40u64
-    terminates by 40u64 - idx
-{
+    terminates by 40u64 - idx {
     transition idx < 40u64 {
         true -> {
             dst[idx] = |comp|::CatalogConditionRef {
@@ -1206,8 +1191,7 @@ machine fill_extra_targets11(
     idx: u64
 )
     requires dst.length == 11u64 && idx <= 11u64
-    terminates by 11u64 - idx
-{
+    terminates by 11u64 - idx {
     transition idx < 11u64 {
         true -> {
             dst[idx] = 200u64 + idx;
@@ -1233,8 +1217,7 @@ machine close_eleven_supplemental_scopes(
     idx: u64
 ) -> u8
     requires idx <= 11u64
-    terminates by 11u64 - idx
-{
+    terminates by 11u64 - idx {
     transition idx < 11u64 {
         true -> {
             let supp_obs: |obs|::ScalarObservationsHeader = |obs|::ScalarObservationsHeader {
@@ -1283,8 +1266,7 @@ machine fill_unbounded_entry_specs(
     known: @mutable [|ec|::KnownObservation],
     observed: @mutable [|sa|::EntryResult]
 )
-    requires specs.length == 41u64 && spec_inputs.length == 46u64 && known.length == 5u64 && observed.length == 20u64
-{
+    requires specs.length == 41u64 && spec_inputs.length == 46u64 && known.length == 5u64 && observed.length == 20u64 {
     // 5 known non-local observations on apps 100..104.
     fill_known5(known, 0u64);
     // 20 local observed EntryResults with result_value_id 300..319.
@@ -1327,8 +1309,7 @@ machine fill_unbounded_entry_specs(
         idx: u64
     )
         requires known.length == 5u64 && idx <= 5u64
-        terminates by 5u64 - idx
-    {
+        terminates by 5u64 - idx {
         transition idx < 5u64 {
             true -> {
                 known[idx] = |ec|::KnownObservation {
@@ -1353,8 +1334,7 @@ machine fill_unbounded_entry_specs(
         idx: u64
     )
         requires observed.length == 20u64 && idx <= 20u64
-        terminates by 20u64 - idx
-    {
+        terminates by 20u64 - idx {
         transition idx < 20u64 {
             true -> {
                 observed[idx] = |sa|::EntryResult {
@@ -1374,8 +1354,7 @@ machine fill_unbounded_entry_specs(
         idx: u64
     )
         requires spec_inputs.length == 46u64 && idx <= 6u64
-        terminates by 6u64 - idx
-    {
+        terminates by 6u64 - idx {
         transition idx < 6u64 {
             true -> {
                 spec_inputs[idx] = match idx < 5u64 {
@@ -1408,8 +1387,7 @@ machine fill_unbounded_entry_specs(
         idx: u64
     )
         requires specs.length == 41u64 && spec_inputs.length == 46u64 && idx >= 1u64 && idx <= 40u64
-        terminates by 40u64 - idx
-    {
+        terminates by 40u64 - idx {
         transition idx < 40u64 {
             true -> {
                 let slot: u64 = 5u64 + idx;
@@ -1440,8 +1418,7 @@ machine fill_unbounded_entry_specs(
 
 public machine test_unbounded_completion_and_entry_checks_slices()
     satisfies PsiScalarApplicationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. ScalarClosure past MAX_CLOSURE_SCOPES = 8 (12 scopes) and MAX_CATALOG_CONDITIONS = 32 (40 conditions),
     // operating against a 24-application ScalarObservationsHeader (past MAX_APPLICATIONS = 16).
     mutable cl_hdr: |comp|::ScalarClosureHeader;

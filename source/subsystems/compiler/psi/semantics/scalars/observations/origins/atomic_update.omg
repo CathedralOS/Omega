@@ -55,8 +55,7 @@ public machine wrapping_add_masked(
     mask: u64
 ) -> u64
     requires left <= mask
-    requires right <= mask
-{
+    requires right <= mask {
     let space: u64 = mask - left;
     transition (right <= space) {
         true -> {
@@ -81,8 +80,7 @@ public machine wrapping_sub_masked(
     mask: u64
 ) -> u64
     requires left <= mask
-    requires right <= mask
-{
+    requires right <= mask {
     transition (left >= right) {
         true -> {
             left - right

@@ -41,8 +41,7 @@ public machine reaching_local_store_value(
         local_id: u32
     ) -> u32
         requires cursor < |lpir|::MAX_LOWERED_INSTS && start <= cursor
-        terminates by cursor - start
-    {
+        terminates by cursor - start {
         let cand: |lpir|::LoweredInst = program.insts[cursor];
         transition {
             cand.op == |lpir|::OP_STORE_LOCAL && cand.arg_a == local_id -> cand.arg_b,
@@ -90,8 +89,7 @@ public machine resolve_immutable_local_init(
         fallback: u32
     ) -> u32
         requires start <= cursor && cursor <= program.insts.length
-        terminates by cursor - start
-    {
+        terminates by cursor - start {
         transition cursor == start {
             true -> fallback,
             false -> {

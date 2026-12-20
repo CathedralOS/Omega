@@ -35,8 +35,7 @@ public machine parse_carrier(
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Result
-    crashes? Trap
-{
+    crashes? Trap {
     let next: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
     let code: u8 = |input|::cursor_code(stream, next);
     let first: u32 = $used;
@@ -93,8 +92,7 @@ machine parse_signature_clauses(
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Result
-    crashes? Trap
-{
+    crashes? Trap {
     transition |clauses|::parse_machine_clauses(source, stream, cursor, initial, |clauses|::Owner::Signature, page, table, stack) {
         |clauses|::Result::Expected { site, code } -> Result::Refused { error: |expected|::token(stream, site, code) },
         |clauses|::Result::Type { error, site } -> Result::Refused { error: |expected|::type_error(stream, site, error) },

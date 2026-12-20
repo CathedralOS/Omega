@@ -154,8 +154,7 @@ public machine validate_build_entry_receiver(
     has_entry_state: bool,
     entry_parameters: @[|compile_build|::BuildReceiverParameterFact]
 ) -> |compile_build|::BuildReceiverValidationResult
-    reaches none
-{
+    reaches none {
     |compile_build_entry|::validate_side_table_build_receiver(
         files,
         path_bytes,
@@ -173,8 +172,7 @@ public machine collect_build_evaluated_constants(
     items: @[|compile_build|::RootConstItemFact],
     output: @mutable [|compile_build|::EvaluatedBuildConstantRead]
 ) -> |compile_build|::EvaluatedConstantsCollectionResult
-    reaches none
-{
+    reaches none {
     |compile_build_entry|::collect_evaluated_constant_reads(files, items, output)
 }
 
@@ -190,8 +188,7 @@ public machine evaluate_lowered_source_judgment(
     prior_closure_instructions: u64,
     total_closure_instructions: u64
 ) -> LoweredSourceJudgmentOutcome
-    reaches none
-{
+    reaches none {
     let eval_specialized: bool = |judge_lowered_entry|::should_evaluate_specialized_demand(specialized_demand_gate);
     let frozen_plan: |judge_lowered|::FrozenJudgmentPlan = |judge_lowered_entry|::plan_frozen_judgment_providers(frozen_override_count, frozen_default_count);
     mutable witness_decision: |judge_lowered|::WitnessRetryDecision;
@@ -216,8 +213,7 @@ machine failure_outcome(
     status: u64,
     detail_code: u64
 ) -> CompileHandoffOutcome
-    reaches none
-{
+    reaches none {
     CompileHandoffOutcome { status: status, detail_code: detail_code, .. }
 }
 
@@ -236,8 +232,7 @@ public machine orchestrate_build_compilation(
     handoff_defaults: @[|package_handoff|::RetainedProviderEntry],
     sorted_build_paths: @[u64]
 ) -> BuildOrchestrationOutcome
-    reaches none
-{
+    reaches none {
     let provider_inputs_status: u8 = |compile_build_entry|::validate_build_provider_production_inputs(
         input.has_subject_package,
         calling_targets,
@@ -392,8 +387,7 @@ public machine orchestrate_compile_judge_and_handoff(
     sorted_handoff_build_paths: @[u64]
 ) -> CompileHandoffOutcome
     requires 8u64 <= rewrite_effect_nodes.length
-    reaches none
-{
+    reaches none {
     mutable resolved_edges: [|compile_product|::ResolvedDependencyEdge; 16];
     mutable u64_scratch: [u64; 32];
     mutable effect_nodes_scratch: [|rewrite_analysis|::MachineEffectNode; 8];
@@ -492,8 +486,7 @@ public machine orchestrate_compile_judge_and_handoff_into(
     effect_nodes_scratch: @mutable [|rewrite_analysis|::MachineEffectNode],
     advisory_entries: @mutable [|advisories|::AdvisoryEntry]
 ) -> CompileHandoffOutcome
-    reaches none
-{
+    reaches none {
     let build_provider_status: u8 = |compile_build_entry|::validate_build_provider_production_inputs(
         summary.has_build_subject_package,
         build_calling_targets,
@@ -648,8 +641,7 @@ machine copy_deferred_spans(
 )
     reaches none
     requires copy_index <= source_spans.length && source_spans.length <= destination.length
-    terminates by source_spans.length - copy_index
-{
+    terminates by source_spans.length - copy_index {
     transition copy_index < source_spans.length {
         true -> {
             destination[copy_index] = source_spans[copy_index];
@@ -666,8 +658,7 @@ machine copy_effect_nodes(
 )
     reaches none
     requires copy_index <= source_nodes.length && source_nodes.length <= destination.length
-    terminates by source_nodes.length - copy_index
-{
+    terminates by source_nodes.length - copy_index {
     transition copy_index < source_nodes.length {
         true -> {
             destination[copy_index] = source_nodes[copy_index];
@@ -714,8 +705,7 @@ machine orchestrate_resolve_judge_and_handoff_tail(
     effect_nodes_scratch: @mutable [|rewrite_analysis|::MachineEffectNode],
     advisory_entries: @mutable [|advisories|::AdvisoryEntry]
 ) -> CompileHandoffOutcome
-    reaches none
-{
+    reaches none {
     let body_scope: u64 = |resolve_and_type|::eager_body_scope(summary.resolve_purpose_kind);
     let can_finalize: bool = |resolve_and_type|::can_finalize_without_frontier(
         summary.will_retain_core,

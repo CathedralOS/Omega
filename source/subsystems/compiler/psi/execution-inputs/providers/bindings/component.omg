@@ -76,8 +76,7 @@ public machine component_input_membership_slice(
     input_index: u32,
     domain: u32
 ) -> OptDomainId
-    requires count <= memberships.length
-{
+    requires count <= memberships.length {
     scan(memberships, count, input_index, domain, 0u64)
 
     machine scan(
@@ -88,8 +87,7 @@ public machine component_input_membership_slice(
         i: u64
     ) -> OptDomainId
         requires count <= memberships.length && i <= count
-        terminates by count - i
-    {
+        terminates by count - i {
         transition i < count {
             true -> {
                 let entry: MembershipMapEntry = memberships[i];
@@ -119,8 +117,7 @@ public machine component_result_membership_slice(
     count: u64,
     domain: u32
 ) -> OptDomainId
-    requires count <= memberships.length
-{
+    requires count <= memberships.length {
     scan(memberships, count, domain, 0u64)
 
     machine scan(
@@ -130,8 +127,7 @@ public machine component_result_membership_slice(
         i: u64
     ) -> OptDomainId
         requires count <= memberships.length && i <= count
-        terminates by count - i
-    {
+        terminates by count - i {
         transition i < count {
             true -> {
                 let entry: MembershipMapEntry = memberships[i];

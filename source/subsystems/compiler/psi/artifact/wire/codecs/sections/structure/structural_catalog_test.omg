@@ -32,8 +32,7 @@ machine decode_catalog(
 machine require_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -44,8 +43,7 @@ machine require_true(
 
 public machine test_structural_catalog_boundaries()
     satisfies StructuralCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // One wrapped packed record with Truth followed by an address scalar.
     let bytes: @[u8] = "\xff\x02\0\0\0\0\x01\0\0\0\0\0\0\0\x02\0\0\0\0\0\0\0\0\x01\0\0\x01\0\x11\x01\0\0\0\0\x01\0\0\0\x01\0\0\0\x01\0\x02\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0\x01\0\0\x01\0\x06\x02\x03\x40\0\xaa";
     mutable rows: [|catalog|::StructuralRow; 2];
@@ -65,8 +63,7 @@ public machine test_structural_catalog_boundaries()
 
 public machine test_structural_type_id_order()
     satisfies StructuralCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Three opaque declarations with gaps in their type IDs. Names are
     // interned independently and need not be in type order.
     mutable bytes: [u8; 77];
@@ -96,8 +93,7 @@ public machine test_structural_type_id_order()
         input: @[u8],
         expected: u8
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         mutable rows: [|catalog|::StructuralRow; 3];
         mutable scratch: CatalogScratch;
         let result: |catalog|::CatalogResult = decode_catalog(input, 1, @mutable rows[..], @mutable scratch);
@@ -111,8 +107,7 @@ public machine test_structural_type_id_order()
 
 public machine test_structural_member_id_order()
     satisfies StructuralCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Mixed declaration with two direct fields and two cases. Field
     // numbering is local to each list and can start over in each case.
     mutable bytes: [u8; 176];
@@ -172,8 +167,7 @@ public machine test_structural_member_id_order()
         field: @mutable [u8],
         id: u8
     )
-        requires field.length == 20
-    {
+        requires field.length == 20 {
         field[0] = id;
         field[8] = id;
         field[16] = 1;
@@ -184,8 +178,7 @@ public machine test_structural_member_id_order()
 
 public machine test_structural_field_targets()
     satisfies StructuralCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Type 1 has a field of type 3. The declarations have sparse IDs.
     mutable bytes: [u8; 83];
     single_header(@mutable bytes[..], 1);
@@ -222,8 +215,7 @@ public machine test_structural_field_targets()
 
 public machine test_returned_case_uses_only_its_own_payload()
     satisfies StructuralCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Two non-contiguous case IDs. Each has a payload field numbered 1,
     // with distinct identities. Text lives outside the structural list.
     mutable bytes: [u8; 121];
@@ -282,8 +274,7 @@ public machine test_returned_case_uses_only_its_own_payload()
 
 public machine test_nested_case_fields_and_requirements()
     satisfies StructuralCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Target sum, one direct bool, one case containing a structural
     // field, and one trailing requirement. Check each boundary in turn.
     mutable bytes: [u8; 116];
@@ -358,8 +349,7 @@ public machine test_nested_case_fields_and_requirements()
 
 public machine test_erased_fields_require_opaque_types()
     satisfies StructuralCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bytes: [u8; 61];
     single_header(@mutable bytes[..], 1);
     bytes[28] = 1; // one field
@@ -405,8 +395,7 @@ public machine test_erased_fields_require_opaque_types()
 
 public machine test_erased_field_type_identity()
     satisfies StructuralCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bytes: [u8; 56];
     single_header(@mutable bytes[..], 1); // packed record
     bytes[28] = 1; // field count
@@ -431,8 +420,7 @@ public machine test_erased_field_type_identity()
 
 public machine test_sum_requires_a_case_even_when_the_payload_is_empty()
     satisfies StructuralCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bytes: [u8; 52];
     single_header(@mutable bytes[..], 3); // sum
     check_status(@bytes[0..31], |codec|::CODEC_ERR_UNEXPECTED_END);
@@ -463,8 +451,7 @@ public machine test_sum_requires_a_case_even_when_the_payload_is_empty()
 
 public machine test_structural_shape_payload_boundaries()
     satisfies StructuralCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Reuse a single header to distinguish a literal zero array extent
     // from an invalid zero application ID and the two access encodings.
     mutable bytes: [u8; 45];
@@ -509,8 +496,7 @@ machine single_header(
     bytes: @mutable [u8],
     shape: u8
 )
-    requires bytes.length >= 28
-{
+    requires bytes.length >= 28 {
     bytes[0] = 1; // type count
     bytes[5] = 1; // type ID
     bytes[13] = 2; // identity
@@ -521,8 +507,7 @@ machine single_header(
 
 public machine test_finite_family_requires_live_callable_fields()
     satisfies StructuralCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Rust finite_family_const_roster has two distinct callable contracts.
     mutable bytes: [u8; 88];
     single_header(@mutable bytes[..], 24);
@@ -558,8 +543,7 @@ public machine test_finite_family_requires_live_callable_fields()
 
 public machine test_shared_byte_parameter_layout_and_access()
     satisfies StructuralCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bytes: [u8; 47];
     single_header(@mutable bytes[..], 4);
     bytes[23] = 1; // descriptor cleanup
@@ -601,8 +585,7 @@ public machine test_shared_byte_parameter_layout_and_access()
 
 public machine test_structural_custody_flags()
     satisfies StructuralCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bytes: [u8; 32];
     single_header(@mutable bytes[..], 1); // packed record
     bytes[21] = 1; // intrinsic claim
@@ -632,8 +615,7 @@ public machine test_structural_custody_flags()
 
 public machine test_atomic_resident_contract()
     satisfies StructuralCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bytes: [u8; 33];
     single_header(@mutable bytes[..], 16);
     bytes[28] = 8; // atomic scalar
@@ -662,8 +644,7 @@ public machine test_atomic_resident_contract()
 
 public machine test_atomic_fields_in_records_and_cases()
     satisfies StructuralCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable packed: [u8; 55];
     single_header(@mutable packed[..], 1);
     packed[28] = 1; // one field
@@ -704,8 +685,7 @@ public machine test_atomic_fields_in_records_and_cases()
 
 public machine test_atomic_bounded_resident()
     satisfies StructuralCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bytes: [u8; 66];
     single_header(@mutable bytes[..], 16);
     bytes[28] = 10; // atomic bounded unsigned integer
@@ -724,8 +704,7 @@ public machine test_atomic_bounded_resident()
 
 public machine test_restricted_primitive_payload()
     satisfies StructuralCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bytes: [u8; 70];
     single_header(@mutable bytes[..], 12);
     bytes[28] = 2; // unsigned byte carrier
@@ -752,8 +731,7 @@ machine check_status(
     bytes: @[u8],
     expected: u8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     check_catalog_status(bytes, expected, 1)
 }
 
@@ -762,8 +740,7 @@ machine check_catalog_status(
     expected: u8,
     type_count: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     mutable rows: [|catalog|::StructuralRow; 2];
     mutable scratch: CatalogScratch;
     let read: |catalog|::CatalogResult = decode_catalog(bytes, 0, @mutable rows[..], @mutable scratch);
@@ -776,8 +753,7 @@ machine check_catalog_status(
 
 public machine test_authored_record_storage_limits()
     satisfies StructuralCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bytes: [u8; 85];
     single_header(@mutable bytes[..], 10);
     bytes[28] = 16; // record size
@@ -808,8 +784,7 @@ public machine test_authored_record_storage_limits()
 
 public machine test_authored_scalar_extents()
     satisfies StructuralCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bytes: [u8; 88];
     single_header(@mutable bytes[..], 10);
     bytes[28] = 16;
@@ -871,8 +846,7 @@ public machine test_authored_scalar_extents()
 
 public machine test_authored_storage_follows_relevance_in_field_order()
     satisfies StructuralCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bytes: [u8; 109];
     single_header(@mutable bytes[..], 10);
     bytes[28] = 1;
@@ -901,8 +875,7 @@ public machine test_authored_storage_follows_relevance_in_field_order()
 
 public machine test_authored_record_storage_precedes_requirements()
     satisfies StructuralCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bytes: [u8; 158];
     single_header(@mutable bytes[..], 17); // record with requires
     bytes[24] = 1; // wrapped records can carry erased lifetimes
@@ -1007,8 +980,7 @@ public machine test_authored_record_storage_precedes_requirements()
 // Neither is the physical position (zero) or the inline carrier type (8).
 public machine test_selected_record_layout_and_projected_carrier()
     satisfies StructuralCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bytes: [u8; 164];
     single_header(@mutable bytes[..], 1);
     bytes[0] = 2;
@@ -1103,8 +1075,7 @@ public machine test_selected_record_layout_and_projected_carrier()
 // primitive type. Keep the field ID and signedness separate as well.
 public machine test_integer_projection_without_inline_carrier()
     satisfies StructuralCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     check_field(2, 8);
     check_field(1, 16);
     check_field(2, 32);
@@ -1114,8 +1085,7 @@ public machine test_integer_projection_without_inline_carrier()
         sign: u8,
         width: u8
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         mutable bytes: [u8; 84];
         single_header(@mutable bytes[..], 1);
         bytes[5] = 2;
@@ -1158,8 +1128,7 @@ public machine test_integer_projection_without_inline_carrier()
 // The field identity still names the projection, independently of its ID.
 public machine test_boolean_field_projection_without_inline_carrier()
     satisfies StructuralCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bytes: [u8; 81];
     single_header(@mutable bytes[..], 1);
     bytes[5] = 2;

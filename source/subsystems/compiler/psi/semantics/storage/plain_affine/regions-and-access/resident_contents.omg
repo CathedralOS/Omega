@@ -50,8 +50,7 @@ machine bool_cmp(
     a: bool,
     b: bool
 ) -> i8
-    reaches none
-{
+    reaches none {
     match a == b {
         true -> 0i8,
         false ->
@@ -66,8 +65,7 @@ machine u64_cmp(
     a: u64,
     b: u64
 ) -> i8
-    reaches none
-{
+    reaches none {
     transition a < b {
         true -> -1i8,
         _ -> {
@@ -83,8 +81,7 @@ public machine slot_cmp(
     a: ResidentSlot,
     b: ResidentSlot
 ) -> i8
-    reaches none
-{
+    reaches none {
     let c0: i8 = u64_cmp(a.owner_place, b.owner_place);
     transition c0 != 0i8 {
         true -> c0,
@@ -126,8 +123,7 @@ public machine slot_same_location(
     a: ResidentSlot,
     b: ResidentSlot
 ) -> bool
-    reaches none
-{
+    reaches none {
     slot_cmp(a, b) == 0i8
 }
 
@@ -137,8 +133,7 @@ public machine slot_intersects(
     a: ResidentSlot,
     b: ResidentSlot
 ) -> bool
-    reaches none
-{
+    reaches none {
     let owner_overlap: bool = (!a.has_owner_seg) || (!b.has_owner_seg) || (a.owner_seg == b.owner_seg);
     let field_overlap: bool = (a.field_seg == b.field_seg) && ((!a.has_elem_seg) || (!b.has_elem_seg) || (a.elem_seg == b.elem_seg));
     a.owner_place == b.owner_place && owner_overlap && ((a.carrier != b.carrier) || field_overlap)
@@ -148,8 +143,7 @@ machine valid_claim_span(
     entry: ResidentEntry,
     claim_length: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition {
         entry.field_kind == RC_FIELD_VACANT -> entry.claim_count == 0u64,
         entry.field_kind != RC_FIELD_INSTALLED -> false,
@@ -162,8 +156,7 @@ machine field_eq(
     right: ResidentEntry,
     claims: @[u64]
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition {
         left.field_kind != right.field_kind || left.claim_count != right.claim_count -> false,
         !valid_claim_span(left, claims.length) || !valid_claim_span(right, claims.length) -> false,
@@ -178,8 +171,7 @@ machine field_eq(
         remaining: u64
     ) -> bool
         reaches none
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0u64 -> true,
             left >= claims.length || right >= claims.length -> false,
@@ -192,8 +184,7 @@ machine field_eq(
 public machine rc_reset(
     contents: @mutable ResidentContents
 )
-    reaches none
-{
+    reaches none {
     contents.len = 0u64;
 }
 
@@ -205,8 +196,7 @@ machine rc_lower_bound(
 ) -> u64
     requires lo <= entries.length && span <= entries.length - lo
     reaches none
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> lo,
         false -> {
@@ -233,8 +223,7 @@ machine rc_shift_right_slice(
 )
     requires pos <= cur && cur < entries.length
     reaches none
-    terminates by cur - pos
-{
+    terminates by cur - pos {
     transition cur > pos {
         true -> {
             entries[cur] = entries[cur - 1u64];
@@ -251,8 +240,7 @@ machine rc_shift_left_slice(
 )
     requires last < entries.length && idx <= last
     reaches none
-    terminates by last - idx
-{
+    terminates by last - idx {
     transition idx < last {
         true -> {
             entries[idx] = entries[idx + 1u64];
@@ -270,8 +258,7 @@ public machine rc_get_slice(
     slot: ResidentSlot
 ) -> u64
     reaches none
-    ensures result <= entries.length
-{
+    ensures result <= entries.length {
     transition len > 0u64 && len <= entries.length {
         false -> 0u64,
         true -> {
@@ -290,8 +277,7 @@ public machine rc_get(
     slot: ResidentSlot
 ) -> u64
     reaches none
-    ensures result <= RC_MAX_SLOTS
-{
+    ensures result <= RC_MAX_SLOTS {
     rc_get_slice(@contents.entries[..], contents.len, slot)
 }
 
@@ -303,8 +289,7 @@ public machine rc_insert_slice(
     len: @mutable u64,
     entry: ResidentEntry
 ) -> bool
-    reaches none
-{
+    reaches none {
     let cur_len: u64 = $len;
     transition cur_len <= entries.length {
         true -> {
@@ -340,8 +325,7 @@ public machine rc_insert(
     contents: @mutable ResidentContents,
     entry: ResidentEntry
 ) -> bool
-    reaches none
-{
+    reaches none {
     mutable len: u64 = contents.len;
     let ok: bool = rc_insert_slice(@mutable contents.entries[..], @mutable len, entry);
     contents.len = len;
@@ -356,8 +340,7 @@ public machine rc_remove_slice(
     len: @mutable u64,
     slot: ResidentSlot
 ) -> bool
-    reaches none
-{
+    reaches none {
     let cur_len: u64 = $len;
     transition cur_len > 0u64 && cur_len <= entries.length {
         true -> {
@@ -386,8 +369,7 @@ public machine rc_remove(
     contents: @mutable ResidentContents,
     slot: ResidentSlot
 ) -> bool
-    reaches none
-{
+    reaches none {
     mutable len: u64 = contents.len;
     let ok: bool = rc_remove_slice(@mutable contents.entries[..], @mutable len, slot);
     contents.len = len;
@@ -401,8 +383,7 @@ machine rc_vacant_owner_slice_loop(
 ) -> VacantOwnerResult
     requires len <= entries.length && idx <= len
     reaches none
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         true -> {
             let e: ResidentEntry = entries[idx];
@@ -420,8 +401,7 @@ public machine rc_vacant_owner_slice(
     entries: @[ResidentEntry],
     len: u64
 ) -> VacantOwnerResult
-    reaches none
-{
+    reaches none {
     transition len <= entries.length {
         true -> rc_vacant_owner_slice_loop(entries, 0u64, len),
         _ -> VacantOwnerResult { found: false, place: 0u64 }
@@ -431,8 +411,7 @@ public machine rc_vacant_owner_slice(
 public machine rc_vacant_owner(
     contents: @ResidentContents
 ) -> VacantOwnerResult
-    reaches none
-{
+    reaches none {
     rc_vacant_owner_slice(@contents.entries[..], contents.len)
 }
 
@@ -447,8 +426,7 @@ machine claim_slot(
     roster: @[ClaimSlot],
     identity: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     transition {
         identity == 0u64 -> 0u64,
         identity <= roster.length && roster[identity - 1u64].identity == identity -> identity,
@@ -463,8 +441,7 @@ machine claim_slot(
     ) -> u64
         requires start <= roster.length, count <= roster.length - start
         reaches none
-        terminates by count
-    {
+        terminates by count {
         transition count == 0u64 {
             true -> 0u64,
             false -> {
@@ -491,8 +468,7 @@ machine prepare_claim_words(
     words: @mutable [u64],
     slot_count: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     let needed: u64 = match slot_count == 0u64 {
         true -> 0u64,
         false -> ((slot_count - 1u64) >> 6u64) + 1u64
@@ -512,8 +488,7 @@ machine clear_claim_words(
 )
     reaches none
     requires remaining <= words.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true -> {},
         false -> {
@@ -532,8 +507,7 @@ machine check_installed_claims(
 ) -> u8
     reaches none
     requires index <= claims.length
-    terminates by claims.length - index
-{
+    terminates by claims.length - index {
     transition index < claims.length {
         false -> status,
         true -> {
@@ -571,8 +545,7 @@ public machine rc_check_claims(
     roster: @[ClaimSlot],
     words: @mutable [u64]
 ) -> u8
-    reaches none
-{
+    reaches none {
     walk(entries, 0u64, claims, roster, words, false, RC_OK)
 
     machine walk(
@@ -586,8 +559,7 @@ public machine rc_check_claims(
     ) -> u8
         reaches none
         requires index <= entries.length
-        terminates by entries.length - index
-    {
+        terminates by entries.length - index {
         transition index < entries.length {
             false -> status,
             true -> {
@@ -621,8 +593,7 @@ machine rc_meet_slice_loop(
 ) -> bool
     requires len <= a.length && len <= b.length && idx <= len
     reaches none
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         true -> {
             let ea: ResidentEntry = a[idx];
@@ -644,8 +615,7 @@ public machine rc_meet_agrees_slice(
     b_len: u64,
     claims: @[u64]
 ) -> u8
-    reaches none
-{
+    reaches none {
     transition a_len != b_len || a_len > a.length || b_len > b.length {
         true -> RC_ERR_MEET_MISMATCH,
         _ -> {
@@ -663,8 +633,7 @@ public machine rc_meet_agrees(
     b: @ResidentContents,
     claims: @[u64]
 ) -> u8
-    reaches none
-{
+    reaches none {
     rc_meet_agrees_slice(@a.entries[..], a.len, @b.entries[..], b.len, claims)
 }
 
@@ -674,8 +643,7 @@ machine rc_owner_aliases(
     has_seg: bool,
     seg: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     slot.owner_place == place && ((!slot.has_owner_seg) || (!has_seg) || (slot.owner_seg == seg))
 }
 
@@ -689,8 +657,7 @@ machine rc_has_aliased_vacancy_slice(
 ) -> bool
     requires len <= entries.length && idx <= len
     reaches none
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         true -> {
             let e: ResidentEntry = entries[idx];
@@ -715,8 +682,7 @@ machine rc_retain_unaliased_slice(
     requires len <= entries.length && read_idx <= len && write_idx <= len
     ensures result <= len
     reaches none
-    terminates by len - read_idx
-{
+    terminates by len - read_idx {
     match read_idx >= len || write_idx >= len {
         true -> write_idx,
         false -> {
@@ -741,8 +707,7 @@ public machine rc_expose_owner_slice(
     has_seg: bool,
     seg: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     let cur_len: u64 = $len;
     transition cur_len == 0u64 {
         true -> RC_OK,
@@ -779,8 +744,7 @@ public machine rc_expose_owner(
     has_seg: bool,
     seg: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     mutable len: u64 = contents.len;
     let status: u8 = rc_expose_owner_slice(@mutable contents.entries[..], @mutable len, may_replace, place, has_seg, seg);
     contents.len = len;

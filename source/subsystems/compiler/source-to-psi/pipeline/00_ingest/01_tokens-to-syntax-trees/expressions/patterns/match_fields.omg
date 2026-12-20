@@ -56,8 +56,7 @@ machine fields(
     after_field: bool,
     remaining: u64
 ) -> Result
-    terminates by remaining
-{
+    terminates by remaining {
     let code: u8 = |input|::cursor_code(stream, cursor);
     transition {
         code == |input|::PUNCT_RIGHT_BRACE -> Result::Parsed { rest: |input|::cursor_advance(stream, cursor) },
@@ -223,8 +222,7 @@ machine copy_fields(
     items: @[|values|::TableMatchField]
 ) -> bool
     requires items.length <= output.length
-    terminates by items.length
-{
+    terminates by items.length {
     transition {
         items.length == 0 -> true,
         base == 4294967295u32 -> false,
@@ -274,8 +272,7 @@ machine bind_row_fields(
     first: u64,
     count: u64
 ) -> bool
-    terminates by count
-{
+    terminates by count {
     transition {
         count == 0 -> true,
         first == 0 || first > fields.length || first > 4294967295 -> false,
@@ -294,8 +291,7 @@ public machine bind_row(
     offset: u64
 ) -> bool
     requires offset <= |values|::MATCH_ARM_CAPACITY
-    terminates by |values|::MATCH_ARM_CAPACITY - offset
-{
+    terminates by |values|::MATCH_ARM_CAPACITY - offset {
     let first: u64 = frame.row_start as u64;
     let subject: u64 = frame.subjects.start.arena_index as u64;
     transition {
@@ -419,8 +415,7 @@ machine first_binding(
     name: |tokens|::TokenSpan,
     prior: @[|bindings|::BoundFieldDescriptor]
 ) -> |tokens|::TokenSpan
-    terminates by prior.length
-{
+    terminates by prior.length {
     transition prior.length == 0 {
         true -> |tokens|::TokenSpan { .. },
         false -> {

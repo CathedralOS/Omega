@@ -118,8 +118,7 @@ public machine pm_encode_omega_lock_v4(
     limits: |lock_wire|::LockWireLimits,
     output: @mutable [u8]
 ) -> |lock_wire|::LockWireEncodeResult
-    ensures result.written <= output.length
-{
+    ensures result.written <= output.length {
     |lock_core|::lockfile_encode_omega_lock_v4(targets, target_count, occurrences, payload_pool, limits, output)
 }
 
@@ -130,8 +129,7 @@ public machine pm_recover_omega_lock_v4(
     occurrences_out: @mutable [|lock_wire|::LockOccurrenceWireRecord]
 ) -> |lock_wire|::LockWireRecoveryResult
     ensures result.target_count <= targets_out.length
-    ensures result.occurrence_count <= occurrences_out.length
-{
+    ensures result.occurrence_count <= occurrences_out.length {
     |lock_core|::lockfile_recover_omega_lock_v4(text, limits, targets_out, occurrences_out)
 }
 
@@ -380,8 +378,7 @@ public machine pm_resolve_transaction_targets_with_scratch(
     accepted_ids_scratch: @mutable [u64],
     out_targets: @mutable [u64]
 ) -> |txdrv|::TargetListOutcome
-    ensures result.count <= out_targets.length
-{
+    ensures result.count <= out_targets.length {
     |txdrv|::resolve_transaction_targets_with_scratch(requested_ids, has_lock, lock_bytes, has_host_target, host_target_id, accepted_ids_scratch, out_targets)
 }
 
@@ -395,8 +392,7 @@ public machine pm_encode_published_lock_v4_with_scratch(
     occs_scratch: @mutable [|lock_wire|::LockOccurrenceWireRecord],
     output: @mutable [u8]
 ) -> |txdrv|::LockEncodeOutcome
-    ensures result.written <= output.length
-{
+    ensures result.written <= output.length {
     |txdrv|::encode_published_lock_v4_with_scratch(
         target_ids,
         proposed_build,
@@ -430,8 +426,7 @@ public machine pm_plan_and_encode_publication_from_outcomes_with_slices(
     receipts_scratch: @mutable [|tx_life|::CompletionReviewReceipt],
     journal_out: @mutable [u8]
 ) -> |txdrv|::JournalPrepareOutcome
-    ensures result.journal_written <= journal_out.length
-{
+    ensures result.journal_written <= journal_out.length {
     |txdrv|::plan_and_encode_publication_from_outcomes_with_slices(
         command_kind,
         target_ids,
@@ -473,8 +468,7 @@ public machine pm_plan_and_encode_publication_journal_with_slices(
     receipts_scratch: @mutable [|tx_life|::CompletionReviewReceipt],
     journal_out: @mutable [u8]
 ) -> |txdrv|::JournalPrepareOutcome
-    ensures result.journal_written <= journal_out.length
-{
+    ensures result.journal_written <= journal_out.length {
     |txdrv|::plan_and_encode_publication_journal_with_slices(
         command_kind,
         target_ids,

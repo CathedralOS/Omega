@@ -22,8 +22,7 @@ public trait RefinementScopeTests {
 public data RefinementScopeTestFn = machine(bufs: @mutable RefinementScopeTestBufs) crashes? Trap;
 
 public machine with_refinement_scope_bufs<const Test: RefinementScopeTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: RefinementScopeTestBufs;
     Test(@mutable bufs);
 }
@@ -32,8 +31,7 @@ machine assert_check(
     cond: bool
 )
     ensures cond
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         _ -> {
@@ -46,8 +44,7 @@ public machine test_machine_parameter_scope_shadowing_and_cycles(
     bufs: @mutable RefinementScopeTestBufs
 )
     satisfies RefinementScopeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Inner scope (sym=10, parent=20) declares param (sym=100, name=1, machine contract=77)
     // and shadowing type param (sym=101, name=2, non-machine).
     // Outer scope (sym=20, parent=INVALID) declares param (sym=200, name=2, machine contract=88 -> shadowed!)
@@ -189,8 +186,7 @@ public machine test_refinement_service_ceilings_subset_and_refusals(
     bufs: @mutable RefinementScopeTestBufs
 )
     satisfies RefinementScopeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Wider base ceiling contains boundary services {10, 20, 30} (unsorted + duplicated + non-boundary ignored).
     bufs.wider_events[0u64] = |rc|::ServiceKeyEvent { is_boundary: true, identity_id: 30u32 };
     bufs.wider_events[1u64] = |rc|::ServiceKeyEvent { is_boundary: false, identity_id: |rc|::RC_INVALID_ID };
@@ -222,8 +218,7 @@ public machine test_refinement_service_ceilings_unbounded_slices_and_heapsort(
     _bufs: @mutable RefinementScopeTestBufs
 )
     satisfies RefinementScopeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 160 duplicated descending boundary events (> legacy 64 cap) collected into an exact 80-slot buffer:
     // triggers compact-on-full heapsort dedup and produces sorted [2, 4, ..., 160].
     mutable wider_events: [|rc|::ServiceKeyEvent; 162];
@@ -262,8 +257,7 @@ public machine test_refinement_service_ceilings_unbounded_slices_and_heapsort(
         idx: u64
     )
         requires dst.length == 162u64 && idx <= 80u64
-        terminates by 80u64 - idx
-    {
+        terminates by 80u64 - idx {
         transition idx < 80u64 {
             false -> {},
             true -> {
@@ -282,8 +276,7 @@ public machine test_refinement_service_ceilings_unbounded_slices_and_heapsort(
     )
         requires vals.length == 80u64 && idx <= 80u64
         terminates by 80u64 - idx
-        crashes? Trap
-    {
+        crashes? Trap {
         transition idx < 80u64 {
             false -> {},
             true -> {
@@ -300,8 +293,7 @@ public machine test_refinement_service_ceilings_unbounded_slices_and_heapsort(
     )
         requires dst.length == 81u64 && idx <= 40u64
         terminates by 40u64 - idx
-        crashes? Trap
-    {
+        crashes? Trap {
         transition idx < 40u64 {
             false -> {},
             true -> {

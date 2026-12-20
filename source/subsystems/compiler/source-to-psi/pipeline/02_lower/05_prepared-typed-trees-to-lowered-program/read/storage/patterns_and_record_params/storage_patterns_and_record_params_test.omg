@@ -11,8 +11,7 @@ machine assert_true(
     cond: bool
 )
     crashes? Trap
-    ensures cond
-{
+    ensures cond {
     match cond {
         true -> {},
         false -> {
@@ -23,8 +22,7 @@ machine assert_true(
 
 public machine test_record_and_case_pattern_lowering()
     satisfies Stage05StoragePatternsAndRecordParamsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable f_syms: [u64; 4];
     f_syms[0] = 10u64;
     f_syms[1] = 11u64;
@@ -89,8 +87,7 @@ public machine test_record_and_case_pattern_lowering()
 
 public machine test_record_literal_fast_paths_and_omissions()
     satisfies Stage05StoragePatternsAndRecordParamsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable f_syms: [u64; 4];
     f_syms[0] = 10u64;
     f_syms[1] = 11u64;
@@ -158,8 +155,7 @@ public machine test_record_literal_fast_paths_and_omissions()
 
 public machine test_scalar_domain_arm_validation()
     satisfies Stage05StoragePatternsAndRecordParamsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ok_in: |pat|::ScalarDomainArmInput = |pat|::ScalarDomainArmInput {
         has_proof_selectors: false,
         has_destructure_fields: false,
@@ -179,8 +175,7 @@ public machine test_scalar_domain_arm_validation()
 
 public machine test_static_record_parameters_and_dedup()
     satisfies Stage05StoragePatternsAndRecordParamsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Lexical parent chain: 3 -> 2 -> 1 (owner). 4 -> 5 (unrelated).
     mutable nodes: [|rp|::ScopeParentNode; 8];
     nodes[1] = |rp|::ScopeParentNode { valid: true, parent: 0u64 };
@@ -250,8 +245,7 @@ public machine test_static_record_parameters_and_dedup()
 
 public machine test_wired_all_patterns_and_record_params_entrypoints()
     satisfies Stage05StoragePatternsAndRecordParamsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // patterns.omg through facade
     let ok_arm: |pat|::ScalarDomainArmInput = |pat|::ScalarDomainArmInput {
         has_proof_selectors: false,

@@ -149,8 +149,7 @@ machine find_machine_index(
     idx: u64
 ) -> LookupIndex
     requires idx <= machines.length
-    terminates by machines.length - idx
-{
+    terminates by machines.length - idx {
     transition idx < machines.length {
         false -> LookupIndex { found: false, index: 0u64 },
         true ->
@@ -167,8 +166,7 @@ machine find_boundary_index(
     idx: u64
 ) -> LookupIndex
     requires idx <= boundaries.length
-    terminates by boundaries.length - idx
-{
+    terminates by boundaries.length - idx {
     transition idx < boundaries.length {
         false -> LookupIndex { found: false, index: 0u64 },
         true ->
@@ -185,8 +183,7 @@ machine find_service_index(
     idx: u64
 ) -> LookupIndex
     requires idx <= services.length
-    terminates by services.length - idx
-{
+    terminates by services.length - idx {
     transition idx < services.length {
         false -> LookupIndex { found: false, index: 0u64 },
         true ->
@@ -203,8 +200,7 @@ machine lookup_value_type_loop(
     idx: u64
 ) -> ScalarLookup
     requires idx <= ws.val_count && ws.val_count <= MAX_MACHINE_VALUES
-    terminates by ws.val_count - idx
-{
+    terminates by ws.val_count - idx {
     let zero_ty: |places|::ScalarTypeWire = |places|::ScalarTypeWire { tag: 0u8, sub_tag: 0u8, width_bits: 0u16, contract_id: 0u64 };
     transition idx < ws.val_count {
         false -> ScalarLookup { found: false, ty: zero_ty },
@@ -306,8 +302,7 @@ machine copy_strictly_increasing_quals(
     has_prev: bool,
     prev: u64
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> PROFILE_OK,
         false -> {
@@ -441,8 +436,7 @@ machine encode_inputs_loop(
     remaining_scalars: u64,
     remaining_structs: u64
 ) -> u8
-    terminates by remaining_order
-{
+    terminates by remaining_order {
     match remaining_order == 0u64 {
         true ->
             match remaining_scalars == 0u64 && remaining_structs == 0u64 {
@@ -639,8 +633,7 @@ machine collect_value_decls_loop(
     ws: @mutable ObservationProfileWorkspace,
     remaining: u64
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> PROFILE_OK,
         false -> {
@@ -689,8 +682,7 @@ machine collect_ops_values_loop(
     ws: @mutable ObservationProfileWorkspace,
     remaining_ops: u64
 ) -> u8
-    terminates by remaining_ops
-{
+    terminates by remaining_ops {
     match remaining_ops == 0u64 {
         true -> PROFILE_OK,
         false -> {
@@ -758,8 +750,7 @@ machine collect_blocks_values_loop(
     ws: @mutable ObservationProfileWorkspace,
     remaining_blocks: u64
 ) -> u8
-    terminates by remaining_blocks
-{
+    terminates by remaining_blocks {
     match remaining_blocks == 0u64 {
         true -> PROFILE_OK,
         false -> {
@@ -856,8 +847,7 @@ machine emit_boundary_crash_routes_loop(
     remaining_routes: u64,
     ws: @mutable ObservationProfileWorkspace
 ) -> u8
-    terminates by remaining_routes
-{
+    terminates by remaining_routes {
     match remaining_routes == 0u64 {
         true -> PROFILE_OK,
         false -> {
@@ -1472,8 +1462,7 @@ machine skip_value_decls_only_loop(
     semantic: @[u8],
     remaining: u64
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -1509,8 +1498,7 @@ machine emit_ops_loop(
     ws: @mutable ObservationProfileWorkspace,
     remaining_ops: u64
 ) -> u8
-    terminates by remaining_ops
-{
+    terminates by remaining_ops {
     let zero_ty: |places|::ScalarTypeWire = |places|::ScalarTypeWire { tag: 0u8, sub_tag: 0u8, width_bits: 0u16, contract_id: 0u64 };
     match remaining_ops == 0u64 {
         true -> PROFILE_OK,
@@ -1743,8 +1731,7 @@ machine emit_blocks_loop(
     ws: @mutable ObservationProfileWorkspace,
     remaining_blocks: u64
 ) -> u8
-    terminates by remaining_blocks
-{
+    terminates by remaining_blocks {
     match remaining_blocks == 0u64 {
         true -> PROFILE_OK,
         false -> {
@@ -1916,8 +1903,7 @@ machine scan_machines_loop(
     idx: u64
 ) -> u8
     requires idx <= machines.length
-    terminates by machines.length - idx
-{
+    terminates by machines.length - idx {
     transition idx < machines.length {
         false -> PROFILE_OK,
         true -> {
@@ -2114,8 +2100,7 @@ machine bytes_equal_loop(
 ) -> bool
     requires a.length == b.length
     requires idx <= a.length
-    terminates by a.length - idx
-{
+    terminates by a.length - idx {
     transition idx < a.length {
         false -> true,
         true ->

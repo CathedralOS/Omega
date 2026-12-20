@@ -191,8 +191,7 @@ machine written_decl_loop(
     kind: u8
 ) -> WrittenDeclResult
     requires (symbol_index as u64) < nodes.length
-    terminates by symbol_index as u64
-{
+    terminates by symbol_index as u64 {
     let cur: u64 = symbol_index as u64;
     let node: SymbolOriginNode = nodes[cur];
     match !node.valid {
@@ -241,8 +240,7 @@ machine bsearch_span(
 ) -> SpanLookupResult
     requires low_index <= sources.length
     requires remaining_span <= sources.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> SpanLookupResult { found: false, span_start: 0u64, span_len: 0u64 },
         _ -> {
@@ -319,8 +317,7 @@ machine dedup_requirements_loop(
     write: u64
 ) -> ReqValidateResult
     requires len <= entries.length && read >= 1u64 && read <= len && write >= 1u64 && write <= read
-    terminates by len - read
-{
+    terminates by len - read {
     transition read < len {
         true -> {
             let prev: RequirementSelectionEntry = entries[write - 1u64];
@@ -378,8 +375,7 @@ machine any_selection_matches_req(
     idx: u64
 ) -> bool
     requires idx <= selections.length
-    terminates by selections.length - idx
-{
+    terminates by selections.length - idx {
     transition idx < selections.length {
         true -> {
             let s: BuildSelectionKey = selections[idx];
@@ -400,8 +396,7 @@ machine contains_u64(
     idx: u64
 ) -> bool
     requires count <= arr.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true ->
             match arr[idx] == needle {
@@ -422,8 +417,7 @@ machine explicit_build_loop(
     out_count: u64
 ) -> ExplicitBuildResult
     requires idx <= declared.length && out_count <= out.length
-    terminates by declared.length - idx
-{
+    terminates by declared.length - idx {
     transition idx < declared.length {
         true -> {
             let req: ReachedBoundaryRow = declared[idx];

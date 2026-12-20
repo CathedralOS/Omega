@@ -68,8 +68,7 @@ machine publish_invokes(
     index: u64
 )
     requires source.length == destination.length, index <= source.length
-    terminates by source.length - index
-{
+    terminates by source.length - index {
     transition index < source.length {
         false -> {},
         true -> {
@@ -166,8 +165,7 @@ machine members(
     clause: Clause,
     remaining: u64
 ) -> Result
-    terminates by remaining
-{
+    terminates by remaining {
     let head: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
     let replacement: u32 = |checks|::classify_retired_operational_reach(|text|::spelling(source, head));
     transition {

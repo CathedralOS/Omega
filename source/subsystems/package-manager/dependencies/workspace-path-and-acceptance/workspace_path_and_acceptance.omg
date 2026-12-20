@@ -127,8 +127,7 @@ machine segment_all_portable_slice_loop(
     end: u64
 ) -> bool
     requires end <= buf.length && pos <= end
-    terminates by end - pos
-{
+    terminates by end - pos {
     transition (pos >= end) {
         true -> true,
         false -> {
@@ -148,8 +147,7 @@ machine surviving_segments_portable_slice_loop(
     idx: u64
 ) -> bool
     requires seg_count <= segments.length && idx <= seg_count
-    terminates by seg_count - idx
-{
+    terminates by seg_count - idx {
     transition (idx >= seg_count) {
         true -> true,
         false -> {
@@ -181,8 +179,7 @@ machine has_bad_location_bytes_slice_loop(
     pos: u64
 ) -> bool
     requires pos <= buf.length
-    terminates by buf.length - pos
-{
+    terminates by buf.length - pos {
     transition (pos >= buf.length) {
         true -> false,
         false -> {
@@ -200,8 +197,7 @@ machine find_slash_slice(
 ) -> u64
     requires pos <= buf.length
     ensures result >= pos && result <= buf.length
-    terminates by buf.length - pos
-{
+    terminates by buf.length - pos {
     transition (pos >= buf.length) {
         true -> buf.length,
         false -> {
@@ -243,8 +239,7 @@ machine seed_requester_into_loop(
 ) -> PathStep
     requires pos <= req.length && seg_count <= segments_out.length
     ensures result.seg_count <= segments_out.length
-    terminates by req.length - pos
-{
+    terminates by req.length - pos {
     transition (pos >= req.length) {
         true -> PathStep { err: PATH_OK, seg_count: seg_count },
         false -> {
@@ -289,8 +284,7 @@ machine maybe_seed_requester_into(
     requester: @[u8],
     segments_out: @mutable [PathSegment]
 ) -> PathStep
-    ensures result.seg_count <= segments_out.length
-{
+    ensures result.seg_count <= segments_out.length {
     transition (!has_requester) {
         true -> PathStep { err: PATH_OK, seg_count: 0u64 },
         false -> {
@@ -317,8 +311,7 @@ machine apply_location_into_loop(
 ) -> PathStep
     requires pos <= loc.length && seg_count <= segments_out.length
     ensures result.seg_count <= segments_out.length
-    terminates by loc.length - pos
-{
+    terminates by loc.length - pos {
     transition (pos >= loc.length) {
         true -> PathStep { err: PATH_OK, seg_count: seg_count },
         false -> {
@@ -396,8 +389,7 @@ public machine normalize_member_path_into(
     location: @[u8],
     segments_out: @mutable [PathSegment]
 ) -> MemberPathHeader
-    ensures result.seg_count <= segments_out.length
-{
+    ensures result.seg_count <= segments_out.length {
     transition (location.length == 0u64) {
         true -> MemberPathHeader {
                 err: PATH_NOT_PORTABLE,
@@ -470,8 +462,7 @@ machine copy_segments_to_legacy_loop(
     dst: @mutable MemberPathResult
 )
     requires count <= 8u64 && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx >= count) {
         true -> {},
         false -> {
@@ -543,8 +534,7 @@ machine is_strictly_ascending_keys_loop(
     idx: u64
 ) -> bool
     requires count <= packages.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx >= count) {
         true -> true,
         false -> {
@@ -568,8 +558,7 @@ machine find_package_linear_slice(
     idx: u64
 ) -> u64
     requires count <= packages.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx >= count) {
         true -> count,
         false -> {
@@ -589,8 +578,7 @@ machine find_package_bsearch_slice(
     remaining_span: u64
 ) -> u64
     requires count <= packages.length && low_index <= count && remaining_span <= count - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> count,
         false -> {
@@ -628,8 +616,7 @@ machine has_duplicate_package_key_slice_loop(
     idx: u64
 ) -> bool
     requires count <= packages.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx >= count) {
         true -> false,
         false -> {
@@ -654,8 +641,7 @@ machine check_packages_slice_loop(
     linear_fallbacks: u64
 ) -> AcceptanceResult
     requires cur_count <= current.length && acc_count <= accepted.length && idx <= cur_count && aligned_hits <= idx && linear_fallbacks <= idx
-    terminates by cur_count - idx
-{
+    terminates by cur_count - idx {
     transition (idx >= cur_count) {
         true -> AcceptanceResult {
                 err: ACCEPT_OK,
@@ -895,8 +881,7 @@ machine decode_hex_pin_slice_loop(
     pair_idx: u64
 ) -> bool
     requires src.length == 64u64 && pair_idx <= 32u64
-    terminates by 32u64 - pair_idx
-{
+    terminates by 32u64 - pair_idx {
     transition (pair_idx >= 32u64) {
         true -> true,
         false -> {

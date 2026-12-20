@@ -245,8 +245,7 @@ machine push_token_loop(
     len: u64
 )
     requires idx <= len, len <= 8u64
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx < len) {
         true -> {
             push_byte(buf, tok.bytes[idx]);

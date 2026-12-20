@@ -8,16 +8,14 @@ public trait BoundaryResultAndBytesTests {
 }
 
 public machine run_boundary_result_and_bytes_test<const Test: BoundaryResultAndBytesTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition condition {
         true -> {},
         false -> {
@@ -31,8 +29,7 @@ machine write_u32_le(
     offset: u64,
     word: u32
 )
-    requires buf.length >= 4u64 && offset <= buf.length - 4u64
-{
+    requires buf.length >= 4u64 && offset <= buf.length - 4u64 {
     buf[offset] = (word & 255u32) as u8;
     buf[offset + 1u64] = ((word >> 8u32) & 255u32) as u8;
     buf[offset + 2u64] = ((word >> 16u32) & 255u32) as u8;
@@ -41,8 +38,7 @@ machine write_u32_le(
 
 public machine test_linux_write_line_custody_x86_64_and_aarch64()
     satisfies BoundaryResultAndBytesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Layout boundary checks matching target_x86_64 and target_aarch64 tests.
     let x86_overflow: |brb|::WriteLineLayoutResult = |brb|::x86_64_write_line_layout(|brb|::I32_MAX_U64 - 2u64);
     require_true(!x86_overflow.valid);
@@ -260,8 +256,7 @@ public machine test_linux_write_line_custody_x86_64_and_aarch64()
 
 public machine test_block_attribution_range_soa()
     satisfies BoundaryResultAndBytesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let machines: [u64; 5] = [1u64, 1u64, 1u64, 2u64, 2u64];
     let offsets: [u64; 5] = [0u64, 4u64, 12u64, 0u64, 8u64];
     require_true(|brb|::attribution_offsets_sorted_soa(@machines[..], @offsets[..]));

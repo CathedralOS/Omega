@@ -193,8 +193,7 @@ machine match_unique_field_loop(
 ) -> FieldSlotMatch
     requires idx <= count
     requires hits <= idx
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false ->
             match hits == 1u64 {
@@ -244,8 +243,7 @@ machine check_required_fields_loop(
     requires req_count <= required_names.length
     requires req_count <= required_types.length
     requires idx <= req_count
-    terminates by req_count - idx
-{
+    terminates by req_count - idx {
     match idx < req_count {
         false -> REF_OK,
         true -> {
@@ -409,8 +407,7 @@ machine find_unique_case_loop(
 ) -> FieldSlotMatch
     requires idx <= cases.length
     requires hits <= idx
-    terminates by cases.length - idx
-{
+    terminates by cases.length - idx {
     match idx < cases.length {
         false ->
             match hits == 1u64 {

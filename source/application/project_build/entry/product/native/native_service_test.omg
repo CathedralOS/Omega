@@ -14,8 +14,7 @@ machine check(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     transition ok {
         true -> {},
         false -> {
@@ -26,8 +25,7 @@ machine check(
 
 public machine test_service_contract_tracks_both_declared_and_callable_types()
     satisfies NativeServiceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let pool: @[u8] = "io::Consoleconsole-appconsole-writewritenamed(name(3:i32))i32:qualifiedio::Logio::Trace";
     mutable schema: |service|::Schema;
     schema.package[0] = 11u8;

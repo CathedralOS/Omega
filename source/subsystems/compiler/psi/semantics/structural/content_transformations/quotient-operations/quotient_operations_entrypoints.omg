@@ -6,8 +6,7 @@ use quotient_operations_and_catalog.omg as qops;
 
 public machine quotient_empty_active_set(
 ) -> |origins|::ActiveSet
-    ensures result.len <= 16u64
-{
+    ensures result.len <= 16u64 {
     |origins|::empty_active_set()
 }
 
@@ -15,8 +14,7 @@ public machine quotient_active_contains(
     active: |origins|::ActiveSet,
     target: u64
 ) -> bool
-    requires active.len <= 16u64
-{
+    requires active.len <= 16u64 {
     |origins|::active_contains(active, target)
 }
 

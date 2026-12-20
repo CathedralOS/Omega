@@ -53,8 +53,7 @@ machine push_children_loop(
     requires end <= edges.length
     requires sp <= stack.length
     ensures result.sp <= stack.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx < end {
         false -> PushChildrenResult { ok: true, sp: sp },
         true -> {
@@ -81,8 +80,7 @@ machine contains_quotient_dfs_loop(
     requires visited.length == nodes.length
     requires sp <= stack.length
     requires steps <= max_steps
-    terminates by max_steps - steps
-{
+    terminates by max_steps - steps {
     transition sp == 0u64 {
         true -> false,
         false ->
@@ -144,8 +142,7 @@ machine clear_visited_loop(
     idx: u64
 )
     requires idx <= visited.length
-    terminates by visited.length - idx
-{
+    terminates by visited.length - idx {
     transition idx < visited.length {
         false -> {},
         true -> {
@@ -165,8 +162,7 @@ public machine contains_quotient_storage(
     fuel: u64
 ) -> bool
     requires visited.length == nodes.length
-    requires stack.length >= 1u64
-{
+    requires stack.length >= 1u64 {
     clear_visited_loop(visited, 0u64);
     stack[0u64] = root;
     contains_quotient_dfs_loop(nodes, edges, visited, stack, 1u64, 0u64, fuel)
@@ -185,8 +181,7 @@ public machine quotient_projection_segment_allowed(
     fuel: u64
 ) -> bool
     requires visited.length == nodes.length
-    requires stack.length >= 1u64
-{
+    requires stack.length >= 1u64 {
     let source_invalid_or_opaque: bool = match has_source {
         false -> false,
         true ->

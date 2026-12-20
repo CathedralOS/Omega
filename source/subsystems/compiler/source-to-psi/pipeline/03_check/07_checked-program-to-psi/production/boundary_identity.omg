@@ -97,8 +97,7 @@ public machine format_service_identity(
         index: u64
     )
         requires index <= source.length && destination.length == source.length
-        terminates by source.length - index
-    {
+        terminates by source.length - index {
         transition index < source.length {
             true -> {
                 destination[index] = source[index];

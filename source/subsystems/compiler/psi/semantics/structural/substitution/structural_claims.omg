@@ -61,8 +61,7 @@ machine path_relation(
         index: u64
     ) -> PathRelation
         requires index <= left.length && index <= right.length
-        terminates by left.length - index
-    {
+        terminates by left.length - index {
         transition index < left.length && index < right.length {
             true -> {
                 let first: ClaimPathSeg = left[index];
@@ -123,8 +122,7 @@ public machine catalogue_has_overlap(
         ordered: bool
     ) -> bool
         requires 0u64 < index && index <= paths.length
-        terminates by paths.length - index
-    {
+        terminates by paths.length - index {
         transition index < paths.length {
             true -> {
                 let previous: PathRelation = path_relation(segments, paths[index - 1u64], paths[index]);
@@ -146,8 +144,7 @@ public machine catalogue_has_overlap(
         index: u64
     ) -> bool
         requires index <= earlier.length
-        terminates by earlier.length - index
-    {
+        terminates by earlier.length - index {
         transition {
             index == earlier.length -> false,
             paths_may_overlap(segments, earlier[index], current) -> true,
@@ -161,8 +158,7 @@ machine strictly_increasing_u32_step(
     idx: u64
 ) -> bool
     requires idx < ids.length
-    terminates by ids.length - idx
-{
+    terminates by ids.length - idx {
     transition idx + 1u64 == ids.length {
         true -> true,
         false -> {
@@ -198,8 +194,7 @@ public machine path_is_unconditional(
         index: u64
     ) -> bool
         requires index <= segments.length
-        terminates by segments.length - index
-    {
+        terminates by segments.length - index {
         transition {
             index == segments.length -> true,
             segments[index].kind == SEG_CASE -> false,
@@ -219,8 +214,7 @@ machine find_catalogue_path(
     path_cursor: u64
 ) -> u64
     requires path_cursor <= catalogue.length
-    terminates by catalogue.length - path_cursor
-{
+    terminates by catalogue.length - path_cursor {
     transition {
         path_cursor == catalogue.length -> catalogue.length,
         path_equals(segments, catalogue[path_cursor], target) -> path_cursor,
@@ -245,8 +239,7 @@ machine setup_claim_marks(
     requires path_cursor <= catalogue.length
     requires catalogue.length <= claim_marks.length
     requires required_count <= path_cursor
-    terminates by catalogue.length - path_cursor
-{
+    terminates by catalogue.length - path_cursor {
     transition path_cursor < catalogue.length {
         true -> {
             let path: PathSlice = catalogue[path_cursor];
@@ -284,8 +277,7 @@ machine clear_seen_claim_bits(
 )
     requires mark_cursor <= catalogue_len
     requires catalogue_len <= claim_marks.length
-    terminates by catalogue_len - mark_cursor
-{
+    terminates by catalogue_len - mark_cursor {
     transition mark_cursor == catalogue_len {
         true -> {},
         false -> {
@@ -307,8 +299,7 @@ machine return_matches_with_marks(
     requires catalogue.length <= claim_marks.length
     requires binding_cursor <= bindings.length
     requires seen_required <= binding_cursor
-    terminates by bindings.length - binding_cursor
-{
+    terminates by bindings.length - binding_cursor {
     transition binding_cursor < bindings.length {
         true -> {
             let binding: ReturnClaimBinding = bindings[binding_cursor];
@@ -362,8 +353,7 @@ machine check_returns_with_marks(
 ) -> bool
     requires catalogue.length <= claim_marks.length
     requires return_cursor <= returns.length
-    terminates by returns.length - return_cursor
-{
+    terminates by returns.length - return_cursor {
     transition return_cursor < returns.length {
         true -> {
             let span: ReturnSlice = returns[return_cursor];

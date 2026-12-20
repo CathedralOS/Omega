@@ -8,8 +8,7 @@ public trait LockOrderExecutionTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         false -> {
@@ -20,8 +19,7 @@ machine assert_true(
 
 public machine test_execution_order_and_worker_gating()
     satisfies LockOrderExecutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Unsummarized entry fails closed.
     assert_true(|loe|::gate_execution_order_entry(false, false, false, false, false, false, false, false, false, false, false) == |loe|::CHECK_UNPROVED);
     // Open interface allows cycle_wait_formals when strict mode is active without other failures.
@@ -38,8 +36,7 @@ public machine test_execution_order_and_worker_gating()
 
 public machine test_interrupt_wait_discharge()
     satisfies LockOrderExecutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Diverging handler can never discharge an interrupt wait.
     assert_true(!|loe|::handler_enables_interrupt_wait(true, false, true, true, true, true));
     // Predicate mode requires all predicates implied regardless of fallback writes.
@@ -54,8 +51,7 @@ public machine test_interrupt_wait_discharge()
 
 public machine test_context_swap_and_preemption_checks()
     satisfies LockOrderExecutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Swapping parameter 2 <-> 0 preserves distinct non-zero parameters.
     assert_true(|loe|::swap_context_param(2u64, 2u64) == 0u64);
     assert_true(|loe|::swap_context_param(0u64, 2u64) == 2u64);

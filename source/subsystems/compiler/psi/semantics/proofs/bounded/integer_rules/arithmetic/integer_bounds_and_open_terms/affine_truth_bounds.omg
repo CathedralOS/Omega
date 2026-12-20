@@ -112,8 +112,7 @@ machine eval_truth_bounds_step(
     saw_total_image: bool
 ) -> TruthBoundsResult
     requires index <= bound
-    terminates by bound - index
-{
+    terminates by bound - index {
     match index >= bound || index >= steps.length {
         true ->
             match !saw_total_image {

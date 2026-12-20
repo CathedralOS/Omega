@@ -204,8 +204,7 @@ machine find_binder(
     index: u64
 ) -> LookupU64
     requires index <= binders.length
-    terminates by binders.length - index
-{
+    terminates by binders.length - index {
     transition {
         index >= binders.length -> LookupU64 { .. },
         binders[index].position == position -> LookupU64 { found: true, value: index },
@@ -221,8 +220,7 @@ machine find_forwarded_call_loop(
     idx: u64
 ) -> LookupU64
     requires idx <= forwarded.length
-    terminates by forwarded.length - idx
-{
+    terminates by forwarded.length - idx {
     match idx >= forwarded.length {
         true -> LookupU64 { found: false, value: 0u64 },
         false -> {
@@ -241,8 +239,7 @@ machine find_forwarded_binding(
     index: u64
 ) -> LookupU64
     requires index <= bindings.length
-    terminates by bindings.length - index
-{
+    terminates by bindings.length - index {
     transition {
         index >= bindings.length -> LookupU64 { .. },
         bindings[index].callee_binder == callee_binder -> LookupU64 { found: true, value: bindings[index].caller_binder },
@@ -266,8 +263,7 @@ machine binder_slot(
 ) -> u64
     requires start <= parameters.length && span <= parameters.length - start
     ensures result <= parameters.length
-    terminates by span
-{
+    terminates by span {
     transition span == 0u64 {
         true -> start,
         false -> {
@@ -293,8 +289,7 @@ machine open_binder_slot(
     end: u64
 )
     requires slot <= end && end < parameters.length
-    terminates by end - slot
-{
+    terminates by end - slot {
     transition end > slot {
         true -> {
             parameters[end] = parameters[end - 1u64];
@@ -342,8 +337,7 @@ machine normalize_binders(
     position: u64
 )
     requires position <= parameters.length
-    terminates by parameters.length - position
-{
+    terminates by parameters.length - position {
     transition position < parameters.length {
         true -> {
             let binder: u64 = parameters[position];
@@ -384,8 +378,7 @@ machine join_forwarded_binders(
     output: @mutable [u64]
 ) -> u64
     requires position <= parameters.length
-    terminates by parameters.length - position
-{
+    terminates by parameters.length - position {
     transition position >= parameters.length {
         true -> STATUS_OK,
         false -> {
@@ -431,8 +424,7 @@ machine covers_required_binders(
     published_index: u64
 ) -> bool
     requires required_index <= required.length && published_index <= published.length
-    terminates by published.length - published_index
-{
+    terminates by published.length - published_index {
     transition {
         required_index == required.length -> true,
         published_index == published.length -> false,
@@ -534,8 +526,7 @@ machine direct_calls_axis_loop(
     output: @mutable [u64]
 ) -> u64
     requires position <= calls.length
-    terminates by calls.length - position
-{
+    terminates by calls.length - position {
     transition position >= calls.length {
         true -> STATUS_OK,
         false -> {
@@ -612,8 +603,7 @@ machine boundary_calls_axis_loop(
     dependency: @mutable AxisDependency
 ) -> u64
     requires position <= boundaries.length
-    terminates by boundaries.length - position
-{
+    terminates by boundaries.length - position {
     transition position >= boundaries.length {
         true -> STATUS_OK,
         false -> {
@@ -636,8 +626,7 @@ machine callable_contributes(
     position: u64
 ) -> bool
     requires position <= callables.length
-    terminates by callables.length - position
-{
+    terminates by callables.length - position {
     transition {
         position >= callables.length -> false,
         axis_flag(callables[position], axis) -> true,
@@ -800,8 +789,7 @@ machine find_unique_type_by_identity_loop(
     found_idx: u64
 ) -> LookupU64
     requires idx <= types.length
-    terminates by types.length - idx
-{
+    terminates by types.length - idx {
     match idx >= types.length {
         true -> LookupU64 { found: found, value: found_idx },
         false ->
@@ -822,8 +810,7 @@ machine find_type_by_id_loop(
     idx: u64
 ) -> LookupU64
     requires idx <= types.length
-    terminates by types.length - idx
-{
+    terminates by types.length - idx {
     match idx >= types.length {
         true -> LookupU64 { found: false, value: 0u64 },
         false ->
@@ -849,8 +836,7 @@ machine push_array_elements_loop(
 ) -> bool
     requires off <= len
     requires stack.length <= finish_flags.length
-    terminates by len - off
-{
+    terminates by len - off {
     match off < len {
         false -> true,
         true ->
@@ -886,8 +872,7 @@ machine check_record_fields_loop(
 ) -> bool
     requires offset <= field_len
     requires stack.length <= finish_flags.length
-    terminates by field_len - offset
-{
+    terminates by field_len - offset {
     match offset >= field_len {
         true -> true,
         false ->
@@ -970,8 +955,7 @@ machine work_pair_contains_loop(
 ) -> bool
     requires item_count <= items.length
     requires item_cursor <= item_count
-    terminates by item_count - item_cursor
-{
+    terminates by item_count - item_cursor {
     match item_cursor < item_count {
         false -> false,
         true ->
@@ -1009,8 +993,7 @@ machine aggregate_proof_dfs(
     requires active_len <= active_pairs.length
     requires done_len <= done_pairs.length
     requires remaining_pairs <= MAX_UNBOUNDED_AGGREGATE_PAIRS
-    terminates by stack_stride * remaining_pairs + queue_length
-{
+    terminates by stack_stride * remaining_pairs + queue_length {
     match stack_len.length == 0u64 {
         true -> false,
         false ->

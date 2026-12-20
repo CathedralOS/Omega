@@ -14,8 +14,7 @@ public trait TypedTreesToPreparedTypedTreesTests {
 machine require_ok(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition condition {
         true -> {},
         false -> {
@@ -26,8 +25,7 @@ machine require_ok(
 
 public machine test_stage04_preparation_envelope()
     satisfies TypedTreesToPreparedTypedTreesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let accepted: |stage|::StageEnvelopeResult = |stage|::validate_stage_envelope(1u64, 0u64);
     require_ok(accepted.status == |stage|::STAGE_OK);
     require_ok(accepted.gate_active);
@@ -42,8 +40,7 @@ public machine test_stage04_preparation_envelope()
 
 public machine test_stage04_preparation_closure_phases()
     satisfies TypedTreesToPreparedTypedTreesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let base: |stage|::Stage04PreparationSpec = |stage|::default_stage04_preparation_spec(1u64, 0u64);
     let ok: |stage|::StageEnvelopeResult = |stage|::admit_stage04_preparation_closure(base);
     require_ok(ok.status == |stage|::STAGE_OK);
@@ -85,8 +82,7 @@ public machine test_stage04_preparation_closure_phases()
 
 public machine test_stage04_wired_pass_entrypoints()
     satisfies TypedTreesToPreparedTypedTreesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Integer family settlement positive and negative twins.
     require_ok(|stage|::stage04_closed_integer_family_scalar(|pass_ifam|::INT_FAMILY_UNSIGNED, 32u64) == |pass_ifam|::SCALAR_U32);
     require_ok(|stage|::stage04_closed_integer_family_scalar(|pass_ifam|::INT_FAMILY_UNSIGNED, 48u64) == |pass_ifam|::SCALAR_UNSIGNED_WIDTH);

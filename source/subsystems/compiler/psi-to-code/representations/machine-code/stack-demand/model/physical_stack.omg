@@ -58,29 +58,25 @@ public data PrivateDemandEntry [copy] {
 public machine local_finite(
     bytes: u64
 ) -> LocalStackExtent
-    reaches none
-{
+    reaches none {
     LocalStackExtent { kind: LOCAL_FINITE, bytes: bytes }
 }
 
 public machine local_hosted_instruction(
     known_bytes: u64
 ) -> LocalStackExtent
-    reaches none
-{
+    reaches none {
     LocalStackExtent { kind: LOCAL_HOSTED_INSTRUCTION, bytes: known_bytes }
 }
 
 public machine local_conflicting(
 ) -> LocalStackExtent
-    reaches none
-{
+    reaches none {
     LocalStackExtent { kind: LOCAL_CONFLICTING, bytes: 0u64 }
 }
 
 public machine local_unaccounted(
 ) -> LocalStackExtent
-    reaches none
-{
+    reaches none {
     LocalStackExtent { kind: LOCAL_UNACCOUNTED, bytes: 0u64 }
 }

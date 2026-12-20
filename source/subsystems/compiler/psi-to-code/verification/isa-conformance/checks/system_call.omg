@@ -61,8 +61,7 @@ public data MachineEffectCatalog {
 public machine representative_syscall_number(
     case_index: u64
 ) -> i64
-    reaches none
-{
+    reaches none {
     match case_index == 0u64 {
         true -> 0i64,
         false ->
@@ -80,8 +79,7 @@ public machine representative_syscall_number(
 public machine perturbed_representative_syscall_number(
     case_index: u64
 ) -> i64
-    reaches none
-{
+    reaches none {
     // Exact `number ^ 1` for each representative syscall number.
     match case_index == 0u64 {
         true -> 1i64,
@@ -99,8 +97,7 @@ public machine perturbed_representative_syscall_number(
 
 public machine system_call_encoding_invalid(
 ) -> SystemCallEncoding
-    reaches none
-{
+    reaches none {
     SystemCallEncoding {
         ok: false,
         stream: |harness|::byte_stream_empty(),
@@ -118,8 +115,7 @@ public machine system_call_encodings_equal(
     left: SystemCallEncoding,
     right: SystemCallEncoding
 ) -> bool
-    reaches none
-{
+    reaches none {
     left.ok == right.ok && |harness|::byte_streams_equal(left.stream, right.stream) && |harness|::encoded_effects_equal(left.effects, right.effects)
 }
 
@@ -129,8 +125,7 @@ public machine expected_linux_syscall_view(
     architecture: u8,
     operand_index: u64
 ) -> u16
-    reaches none
-{
+    reaches none {
     match architecture == |harness|::ARCH_X86_64 {
         true ->
             // rax(0), rdi(7), rsi(6), rdx(2), r10(10), r8(8), r9(9)
@@ -202,8 +197,7 @@ public machine expected_linux_syscall_view(
 public machine canonical_linux_syscall_clobbers(
     architecture: u8
 ) -> |harness|::RegisterViewList
-    reaches none
-{
+    reaches none {
     match architecture == |harness|::ARCH_X86_64 {
         true -> |harness|::register_view_list_two(1u16, 11u16), // rcx, r11
         false ->
@@ -218,8 +212,7 @@ public machine build_linux_syscall_row(
     architecture: u8,
     arity: u64
 ) -> SystemCallConstraintRow
-    reaches none
-{
+    reaches none {
     mutable row: SystemCallConstraintRow;
     match (architecture == |harness|::ARCH_X86_64 || architecture == |harness|::ARCH_AARCH64) && arity <= 6u64 {
         false -> {
@@ -247,8 +240,7 @@ public machine build_linux_syscall_row(
     )
         reaches none
         requires operand_index <= total_operands && total_operands <= 7u64
-        terminates by total_operands - operand_index
-    {
+        terminates by total_operands - operand_index {
         match operand_index < total_operands {
             false -> {},
             true -> {
@@ -272,8 +264,7 @@ public machine encode_system_call(
     accesses: @[u8],
     syscall_number: i64
 ) -> SystemCallEncoding
-    reaches none
-{
+    reaches none {
     let architecture: u8 = |harness|::target_architecture(target_profile);
     let basic_valid: bool = |harness|::target_supports_linux_system_call(target_profile) && (architecture == |harness|::ARCH_X86_64 || architecture == |harness|::ARCH_AARCH64)
         && syscall_number >= 0i64 && views.count >= 1u64 && views.count <= 7u64 && accesses.length == views.count;
@@ -329,8 +320,7 @@ public machine encode_system_call(
     ) -> bool
         reaches none
         requires operand_index <= total_operands && total_operands <= 7u64 && total_operands <= operand_accesses.length
-        terminates by total_operands - operand_index
-    {
+        terminates by total_operands - operand_index {
         match operand_index < total_operands {
             false -> true,
             true -> {
@@ -353,8 +343,7 @@ public machine encode_system_call(
         destination: @mutable |harness|::ByteStream
     )
         reaches none
-        requires offset <= 28u64
-    {
+        requires offset <= 28u64 {
         destination.bytes[offset] = (word & 255u32) as u8;
         destination.bytes[offset + 1u64] = ((word / 256u32) & 255u32) as u8;
         destination.bytes[offset + 2u64] = ((word / 65536u32) & 255u32) as u8;
@@ -367,8 +356,7 @@ public machine encode_system_call(
         destination: @mutable |harness|::ByteStream
     )
         reaches none
-        requires offset <= 24u64
-    {
+        requires offset <= 24u64 {
         let low_word: u32 = (value & 4294967295u64) as u32;
         let high_word: u32 = (value / 4294967296u64) as u32;
         write_u32_le(low_word, offset, destination);
@@ -383,8 +371,7 @@ public machine validate_system_call(
     syscall_number: i64,
     stream: |harness|::ByteStream
 ) -> SystemCallEncoding
-    reaches none
-{
+    reaches none {
     let expected: SystemCallEncoding = encode_system_call(target_profile, views, accesses, syscall_number);
     match expected.ok && |harness|::byte_streams_equal(expected.stream, stream) {
         true -> expected,
@@ -399,8 +386,7 @@ public machine run_system_call_conformance(
     rows: @[SystemCallConstraintRow],
     forged_view: u16
 ) -> |harness|::ConformanceVerdict
-    reaches none
-{
+    reaches none {
     check_rows(target_profile, other_target_profile, rows, forged_view, 0u64, 0u64, 0u64)
 
     machine check_rows(
@@ -414,8 +400,7 @@ public machine run_system_call_conformance(
     ) -> |harness|::ConformanceVerdict
         reaches none
         requires row_index <= entries.length
-        terminates by entries.length - row_index
-    {
+        terminates by entries.length - row_index {
         match row_index < entries.length {
             false -> |harness|::verdict_pass(checked_cases, checked_mutations),
             true -> {
@@ -502,8 +487,7 @@ public machine run_system_call_conformance(
         reaches none
         requires row.operand_count <= 7u64
         requires number_index <= REPRESENTATIVE_SYSCALL_COUNT
-        terminates by REPRESENTATIVE_SYSCALL_COUNT - number_index
-    {
+        terminates by REPRESENTATIVE_SYSCALL_COUNT - number_index {
         match number_index < REPRESENTATIVE_SYSCALL_COUNT {
             false -> |harness|::verdict_pass(checked_cases, checked_mutations),
             true -> {
@@ -668,8 +652,7 @@ public machine run_system_call_conformance(
         reaches none
         requires row.operand_count <= 7u64
         requires byte_index <= stream_length && stream_length <= |harness|::MAX_STREAM_BYTES
-        terminates by stream_length - byte_index
-    {
+        terminates by stream_length - byte_index {
         match byte_index < stream_length {
             false -> |harness|::verdict_pass(checked_cases, checked_mutations),
             true -> {
@@ -720,8 +703,7 @@ public machine run_system_call_conformance(
         reaches none
         requires row.operand_count <= 7u64
         requires bit_index <= 8u8
-        terminates by 8u8 - bit_index
-    {
+        terminates by 8u8 - bit_index {
         match bit_index < 8u8 {
             false -> |harness|::verdict_pass(checked_cases, checked_mutations),
             true -> {
@@ -751,8 +733,7 @@ public machine run_system_call_conformance(
 public machine validate_machine_effect_declaration(
     row: MachineEffectDeclaration
 ) -> bool
-    reaches none
-{
+    reaches none {
     match row.constraint_family == |harness|::CONSTRAINT_FAMILY_SYSTEM_CALL {
         false -> true,
         true ->
@@ -770,8 +751,7 @@ public machine validate_machine_effect_declaration(
 public machine validate_machine_effect_catalog_slice(
     declarations: @[MachineEffectDeclaration]
 ) -> bool
-    reaches none
-{
+    reaches none {
     check_declarations(declarations, 0u64)
 
     machine check_declarations(
@@ -780,8 +760,7 @@ public machine validate_machine_effect_catalog_slice(
     ) -> bool
         reaches none
         requires declaration_index <= rows.length
-        terminates by rows.length - declaration_index
-    {
+        terminates by rows.length - declaration_index {
         match declaration_index < rows.length {
             false -> true,
             true ->
@@ -797,8 +776,7 @@ public machine validate_machine_effect_catalog_slice(
 public machine validate_machine_effect_catalog(
     catalog: @MachineEffectCatalog
 ) -> bool
-    reaches none
-{
+    reaches none {
     let count: u64 = catalog.declaration_count;
     match count <= MAX_CATALOG_DECLARATIONS {
         false -> false,
@@ -816,8 +794,7 @@ public machine run_system_call_effects_conformance_slice(
     stack_pointer: u16,
     other_normalized_foreign_families: @[u8]
 ) -> |harness|::ConformanceVerdict
-    reaches none
-{
+    reaches none {
     let keys_verdict: |harness|::ConformanceVerdict = check_keys(declarations, key_variants, stack_pointer, 0u64, 0u64, 0u64);
     match keys_verdict.passed {
         false -> keys_verdict,
@@ -837,8 +814,7 @@ public machine run_system_call_effects_conformance_slice(
         reaches none
         requires declaration_index <= rows.length
         ensures result <= rows.length
-        terminates by rows.length - declaration_index
-    {
+        terminates by rows.length - declaration_index {
         match declaration_index < rows.length {
             false -> rows.length,
             true -> {
@@ -860,8 +836,7 @@ public machine run_system_call_effects_conformance_slice(
         reaches none
         requires override_slot < rows.length
         requires declaration_index <= rows.length
-        terminates by rows.length - declaration_index
-    {
+        terminates by rows.length - declaration_index {
         match declaration_index < rows.length {
             false -> true,
             true -> {
@@ -889,8 +864,7 @@ public machine run_system_call_effects_conformance_slice(
         reaches none
         requires slot < rows.length
         requires corruption_kind <= 4u64
-        terminates by 4u64 - corruption_kind
-    {
+        terminates by 4u64 - corruption_kind {
         match corruption_kind < 4u64 {
             false -> |harness|::verdict_pass(checked_cases, checked_mutations),
             true -> {
@@ -943,8 +917,7 @@ public machine run_system_call_effects_conformance_slice(
     ) -> |harness|::ConformanceVerdict
         reaches none
         requires key_index <= variants.length
-        terminates by variants.length - key_index
-    {
+        terminates by variants.length - key_index {
         match key_index < variants.length {
             false -> |harness|::verdict_pass(checked_cases, checked_mutations),
             true -> {
@@ -1010,8 +983,7 @@ public machine run_system_call_effects_conformance_slice(
     ) -> bool
         reaches none
         requires key_index <= families.length
-        terminates by families.length - key_index
-    {
+        terminates by families.length - key_index {
         match key_index < families.length {
             false -> true,
             true ->
@@ -1031,8 +1003,7 @@ public machine run_system_call_effects_conformance(
     stack_pointer: u16,
     other_catalog: @MachineEffectCatalog
 ) -> |harness|::ConformanceVerdict
-    reaches none
-{
+    reaches none {
     let count: u64 = catalog.declaration_count;
     let other_count: u64 = other_catalog.normalized_foreign_count;
     match count <= MAX_CATALOG_DECLARATIONS {

@@ -307,8 +307,7 @@ public machine extent_interpretation_read(
         byte_index: u64
     ) -> bool
         requires byte_index <= 32u64
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             true -> {
                 let b: |rr|::ReadU8Res = |rr|::rr_read_u8(reader, src);
@@ -348,8 +347,7 @@ public machine extent_rights_is_canonical(
         idx: u64
     ) -> bool
         requires s.count <= EXTENT_RIGHTS_MAX, idx <= s.count
-        terminates by s.count - idx
-    {
+        terminates by s.count - idx {
         transition idx < s.count {
             false -> true,
             true -> {
@@ -414,8 +412,7 @@ public machine extent_rights_insert(
         span: u64
     ) -> u64
         requires lo <= rs.length && span <= rs.length - lo
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             true -> {
                 let half: u64 = span / 2u64;
@@ -446,8 +443,7 @@ public machine extent_rights_insert(
         stop: u64
     )
         requires stop <= i && i < 64u64
-        terminates by i - stop
-    {
+        terminates by i - stop {
         transition i > stop {
             true -> {
                 s.rights[i] = s.rights[i - 1u64];
@@ -499,8 +495,7 @@ public machine extent_rights_contains(
         span: u64
     ) -> bool
         requires lo <= rs.length && span <= rs.length - lo
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             true -> {
                 let half: u64 = span / 2u64;
@@ -550,8 +545,7 @@ public machine extent_rights_contains_all(
         ri: u64
     ) -> bool
         requires sup.count <= 64u64 && req.count <= 64u64 && si <= sup.count && ri <= req.count
-        terminates by 128u64 - si - ri
-    {
+        terminates by 128u64 - si - ri {
         transition ri < req.count {
             true ->
                 match sup.count - si < req.count - ri {
@@ -601,8 +595,7 @@ public machine extent_rights_intersect(
         out_len: u64
     ) -> u64
         requires x.count <= 64u64 && y.count <= 64u64 && xi <= x.count && yi <= y.count && out_len <= 64u64
-        terminates by 128u64 - xi - yi
-    {
+        terminates by 128u64 - xi - yi {
         transition xi < x.count && yi < y.count {
             true -> {
                 let xv: u64 = x.rights[xi];

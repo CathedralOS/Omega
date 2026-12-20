@@ -34,8 +34,7 @@ public machine parse_statements(
     requires_result: bool,
     table: @mutable |trees|::SyntaxTreeTables
 ) -> |sequence|::Result
-    crashes? Trap
-{
+    crashes? Trap {
     |sequence|::parse_statements(source, stream, cursor, generation, requires_result, table)
 }
 
@@ -62,8 +61,7 @@ public machine parse_assembly_machine_body(
     generation: u32,
     table: @mutable |trees|::SyntaxTreeTables
 ) -> |asm|::Result
-    crashes? Trap
-{
+    crashes? Trap {
     mutable stack: |refs|::Stack;
     |asm|::parse_machine_body(source, stream, cursor, generation, table, @mutable stack)
 }
@@ -126,7 +124,6 @@ public machine parse_transition_block(
     pending: @mutable |tblocks|::Pending,
     parser: @mutable |refs|::Stack
 ) -> |tblocks|::Result
-    crashes? Trap
-{
+    crashes? Trap {
     |tblocks|::parse_transition_block(source, stream, cursor, generation, tables, pending, parser)
 }

@@ -13,8 +13,7 @@ machine assert_true(
     cond: bool
 )
     ensures cond
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -26,8 +25,7 @@ machine assert_true(
 // 1. Mirrors Rust `a_value_without_a_row_reads_as_a_fresh_dense_row` over namespace 1..=100_000.
 public machine test_sparse_value_rows_and_overflow()
     satisfies KnownTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let raw: [u64; 3] = [7u64, 3u64, 7u64];
     mutable members: [u64; 8];
     let fam: |vr|::ValueFamilyMeta = |vr|::build_value_family(1u64, 100001u64, @raw[..], 3u64, @mutable members[..]);
@@ -108,8 +106,7 @@ public machine test_sparse_value_rows_and_overflow()
 // 2. Contiguous O(1) family fast path + empty namespace (`an_empty_namespace_has_no_values`).
 public machine test_contiguous_family_and_empty_namespace()
     satisfies KnownTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let raw: [u64; 4] = [12u64, 10u64, 11u64, 11u64];
     mutable members: [u64; 8];
     let fam: |vr|::ValueFamilyMeta = |vr|::build_value_family(1u64, 100u64, @raw[..], 4u64, @mutable members[..]);
@@ -135,8 +132,7 @@ public machine test_contiguous_family_and_empty_namespace()
 // 3. BranchPreparation parent_declaration mapping and declared proof cache inheritance.
 public machine test_branch_declaration_mapping_and_cache_inheritance()
     satisfies KnownTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Parent has 2 assumptions (indices 0, 1) and 2 axioms (indices 2, 3) => declared = 4.
     // Child appends 1 assumption with 2 conjuncts (indices 2, 3), shifting axioms to (4, 5) => declared = 6.
     let parent_meta: |norm|::NormalizedPremisesMeta = |norm|::NormalizedPremisesMeta {
@@ -182,8 +178,7 @@ public machine test_branch_declaration_mapping_and_cache_inheritance()
 // 4. BranchPreparation record & check_inherited (Unchanged, Derived shared/unshared, mismatch).
 public machine test_normalization_inheritance_reuse()
     satisfies KnownTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Parent: 1 assumption (index 0), 2 axioms (indices 1, 2), plus derived fact at index 3.
     mutable parent_rows: [|norm|::ResultRow; 4];
     mutable parent_eq_facts: [u64; 8];
@@ -325,8 +320,7 @@ machine write_reverse_overflow_step(
     ensures result.meta.family.member_count <= rows.length
     ensures result.meta.overflow_count <= overflow_keys.length
     ensures result.meta.overflow_count <= overflow_vals.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true -> |vr|::SetRowResult { ok: true, meta: meta },
         false -> {
@@ -363,8 +357,7 @@ machine verify_overflow_range_step(
     requires meta.family.member_count <= rows.length
     requires meta.overflow_count <= overflow_keys.length
     requires meta.overflow_count <= overflow_vals.length
-    terminates by count - offset
-{
+    terminates by count - offset {
     transition offset == count {
         true -> true,
         false -> {
@@ -398,8 +391,7 @@ machine verify_overflow_range_step(
 
 public machine test_value_rows_overflow_inline_and_open_spill()
     satisfies KnownTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let raw: [u64; 2] = [1u64, 2u64];
     mutable members: [u64; 4];
     let fam: |vr|::ValueFamilyMeta = |vr|::build_value_family(1u64, 10001u64, @raw[..], 2u64, @mutable members[..]);
@@ -495,8 +487,7 @@ public machine test_value_rows_overflow_inline_and_open_spill()
 
 public machine test_known_fail_closed_on_overflow_and_truncation()
     satisfies KnownTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Undersized overflow_slots (16 slots for 17 overflow entries) must fall back to inline scan without losing the 17th entry.
     let raw: [u64; 1] = [1u64];
     mutable members: [u64; 2];
@@ -567,8 +558,7 @@ public machine test_known_fail_closed_on_overflow_and_truncation()
 
 public machine test_wired_known_entrypoints()
     satisfies KnownTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let parent: |norm|::NormalizedPremisesMeta = |norm|::NormalizedPremisesMeta {
         assumption_count: 2u64,
         declared_count: 5u64,
@@ -598,8 +588,7 @@ machine fill_reverse_raw_values_step(
 )
     requires idx <= raw.length
     requires raw.length <= 64u64
-    terminates by raw.length - idx
-{
+    terminates by raw.length - idx {
     transition idx < raw.length {
         false -> {},
         true -> {
@@ -618,8 +607,7 @@ machine verify_sorted_members_step(
     requires idx <= count
     requires count <= members.length
     requires count <= 64u64
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> true,
         true ->
@@ -632,8 +620,7 @@ machine verify_sorted_members_step(
 
 public machine test_build_value_family_reverse_heapsort_and_sorted_fast_path()
     satisfies KnownTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 48 reverse-ordered value IDs with 2x duplicates -> 24 sorted unique even members (2, 4, ..., 48).
     mutable raw: [u64; 48];
     fill_reverse_raw_values_step(@mutable raw[..], 0u64);

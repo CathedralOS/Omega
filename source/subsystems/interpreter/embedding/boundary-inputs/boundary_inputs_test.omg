@@ -17,8 +17,7 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     match condition {
         true -> {},
         false -> {
@@ -29,8 +28,7 @@ machine require_true(
 
 public machine test_access_view_establishments_and_aliasing()
     satisfies InterpreterEmbeddingBoundaryInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|avi|::access_view_source_covers_target(|avi|::STRUCTURAL_ACCESS_MUTABLE_BORROW, |avi|::STRUCTURAL_ACCESS_SHARED_BORROW));
     require_true(|avi|::access_view_source_covers_target(|avi|::STRUCTURAL_ACCESS_MUTABLE_BORROW, |avi|::STRUCTURAL_ACCESS_WRITE_ONLY_BORROW));
     require_true(!|avi|::access_view_source_covers_target(|avi|::STRUCTURAL_ACCESS_SHARED_BORROW, |avi|::STRUCTURAL_ACCESS_MUTABLE_BORROW));
@@ -127,8 +125,7 @@ public machine test_access_view_establishments_and_aliasing()
 
 public machine test_initialization_overlap_and_contents_leaf_partition()
     satisfies InterpreterEmbeddingBoundaryInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let segments: [u32; 3] = [1u32, 2u32, 3u32];
     let arguments: [|avi|::PathSliceRange; 2] = [
         |avi|::PathSliceRange {
@@ -213,8 +210,7 @@ public machine test_initialization_overlap_and_contents_leaf_partition()
 
 public machine test_byte_array_prefix_cursor_retains_siblings_and_skips_gaps()
     satisfies InterpreterEmbeddingBoundaryInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ranges: [|avi|::ByteArrayPathRange; 3] = [
         |avi|::ByteArrayPathRange { first_key: 1u64, last_key: 2u64 },
         |avi|::ByteArrayPathRange { first_key: 5u64, last_key: 6u64 },
@@ -237,8 +233,7 @@ public machine test_byte_array_prefix_cursor_retains_siblings_and_skips_gaps()
 
 public machine test_sequence_element_groups_preserve_empty_indices()
     satisfies InterpreterEmbeddingBoundaryInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let indices: [u64; 10] = [1u64, 3u64, 3u64, 4u64, 4u64, 4u64, 4u64, 4u64, 5u64, 5u64];
     let leading: u64 = |avi|::sequence_element_end(@indices[..], 0u64, 0u64);
     require_true(leading == 0u64);
@@ -258,8 +253,7 @@ public machine test_sequence_element_groups_preserve_empty_indices()
 
 public machine test_visible_contents_order_ignores_deferred_arrays()
     satisfies InterpreterEmbeddingBoundaryInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let kinds: [u8; 6] = [
         |avi|::LEAF_KIND_SCALAR,
         |avi|::LEAF_KIND_OPAQUE,
@@ -278,8 +272,7 @@ public machine test_visible_contents_order_ignores_deferred_arrays()
 
 public machine test_entry_byte_array_spans_keep_adjacent_rows_separate()
     satisfies InterpreterEmbeddingBoundaryInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let values: [|sfbc|::SortedLeafByteValue; 4] = [
         |sfbc|::SortedLeafByteValue {
             parent_path_key: 1u64,
@@ -319,8 +312,7 @@ public machine test_entry_byte_array_spans_keep_adjacent_rows_separate()
 
 public machine test_scalar_fields_borrowed_completion_and_ref_result()
     satisfies InterpreterEmbeddingBoundaryInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let type_table: [|sfbc|::TypeRequirementEntry; 3] = [
         |sfbc|::TypeRequirementEntry { structural_type_id: 10u64, requires_contents: false },
         |sfbc|::TypeRequirementEntry { structural_type_id: 11u64, requires_contents: false },
@@ -529,8 +521,7 @@ public machine test_scalar_fields_borrowed_completion_and_ref_result()
 
 public machine test_byte_views_and_structural_buffer_custody()
     satisfies InterpreterEmbeddingBoundaryInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Byte-view capture eligibility.
     let valid_mutable_capture: |bvsb|::ByteViewCaptureSpec = |bvsb|::ByteViewCaptureSpec {
         parameter_type_matches_referent: true,
@@ -606,8 +597,7 @@ public machine test_byte_views_and_structural_buffer_custody()
 
 public machine test_reference_output_staging_and_storage_buffer_selection()
     satisfies InterpreterEmbeddingBoundaryInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Storage-buffer reference selection guards.
     require_true(|rosb|::validate_storage_buffer_reference_selection(
         |rosb|::STORAGE_BUFFER_BYTE_VIEW,
@@ -687,8 +677,7 @@ public machine test_reference_output_staging_and_storage_buffer_selection()
 
 public machine test_case_membership_projections_and_host_atom_overlap()
     satisfies InterpreterEmbeddingBoundaryInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Case discriminator evaluation (active, inactive, missing, undeclared).
     let active_checks: [|cmha|::CaseDiscriminatorCheck; 2] = [
         |cmha|::CaseDiscriminatorCheck {
@@ -785,8 +774,7 @@ public machine test_case_membership_projections_and_host_atom_overlap()
 
 public machine test_byte_arrays_admission_and_frame_window_bounds()
     satisfies InterpreterEmbeddingBoundaryInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Byte-array shape length resolution.
     let bounded_shape: |bas|::ByteArrayShapeSummary = |bas|::ByteArrayShapeSummary {
         shape_kind: |bas|::BYTE_SHAPE_BOUNDED_VIEW,
@@ -869,8 +857,7 @@ public machine test_byte_arrays_admission_and_frame_window_bounds()
 
 public machine test_original_residence_capture_roots_and_graph_edges()
     satisfies InterpreterEmbeddingBoundaryInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Byte-view array-window & raw byte-view capture validation.
     let valid_window: |orig|::ByteViewArrayWindowSpec = |orig|::ByteViewArrayWindowSpec {
         is_whole_u8_array: true,
@@ -988,8 +975,7 @@ public machine test_original_residence_capture_roots_and_graph_edges()
 
 public machine test_borrowed_completion_visible_leaves()
     satisfies InterpreterEmbeddingBoundaryInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let first: |sfbc|::SortedStorageLeafSummary = |sfbc|::SortedStorageLeafSummary {
         path_key: 1u64,
         leaf_kind: |sfbc|::STORAGE_LEAF_KIND_CASE,
@@ -1042,8 +1028,7 @@ public machine test_borrowed_completion_visible_leaves()
 
 public machine test_type_contents_requirements_bitset_and_union()
     satisfies InterpreterEmbeddingBoundaryInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable reqs: |sfbc|::TypeContentsRequirements = |sfbc|::type_contents_requirements_empty();
     require_true(!|sfbc|::type_contents_lookup(@reqs, 1u64).known);
     |sfbc|::type_contents_record(@mutable reqs, 1u64, true);
@@ -1066,8 +1051,7 @@ public machine test_type_contents_requirements_bitset_and_union()
 
 public machine test_type_contents_discards_unproven_visits_after_a_required_leaf()
     satisfies InterpreterEmbeddingBoundaryInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable requirements: |sfbc|::TypeContentsRequirements = |sfbc|::type_contents_requirements_empty();
     |sfbc|::type_contents_begin_walk(@mutable requirements);
     require_true(|sfbc|::type_contents_visit(@mutable requirements, 1u64));
@@ -1088,8 +1072,7 @@ public machine test_type_contents_discards_unproven_visits_after_a_required_leaf
 
 public machine test_case_tags_use_the_full_nonzero_identity()
     satisfies InterpreterEmbeddingBoundaryInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let checks: [|cmha|::CaseDiscriminatorCheck; 3] = [
         |cmha|::CaseDiscriminatorCheck {
             expected_case_id: 4294967297u64,
@@ -1114,8 +1097,7 @@ public machine test_case_tags_use_the_full_nonzero_identity()
 
 public machine test_byte_array_establishment_and_view_argument_rules()
     satisfies InterpreterEmbeddingBoundaryInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. loaned_byte_array_frame positive and negative twins.
     let loan_ok: |bas|::LoanedByteArrayFrameSpec = |bas|::LoanedByteArrayFrameSpec {
         has_element_view_loan: true,
@@ -1407,8 +1389,7 @@ public machine test_byte_array_establishment_and_view_argument_rules()
 
 public machine test_reference_output_uniqueness_buffers_and_case_prefix_lookup()
     satisfies InterpreterEmbeddingBoundaryInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Destination parameter uniqueness across bindings.
     let out_dests: [u64; 2] = [0u64, 2u64];
     let unique_bindings: [u64; 3] = [0u64, 1u64, 2u64];
@@ -1532,8 +1513,7 @@ public machine test_reference_output_uniqueness_buffers_and_case_prefix_lookup()
 
 public machine test_reference_output_dependencies_memberships_and_opaque_leaf()
     satisfies InterpreterEmbeddingBoundaryInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Dependency validation & anchor matching (including fail-closed on later invalid dependency).
     let captures: [|rosb|::CapturedReferenceEntry; 2] = [
         |rosb|::CapturedReferenceEntry {
@@ -1735,8 +1715,7 @@ public machine test_reference_output_dependencies_memberships_and_opaque_leaf()
 
 public machine test_original_residence_owner_request_scalar_response_and_graph_node()
     satisfies InterpreterEmbeddingBoundaryInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. original_byte_array_owner home checks.
     require_true(|orig|::validate_original_byte_array_owner(|orig|::ARRAY_HOME_COMPONENT, true, true, true, true) == |orig|::RESIDENCE_ERR_COMPONENT_LOAN_DENIED);
     require_true(|orig|::validate_original_byte_array_owner(|orig|::ARRAY_HOME_FRAME, true, true, false, false) == |orig|::RESIDENCE_OK);
@@ -1912,8 +1891,7 @@ public machine test_original_residence_owner_request_scalar_response_and_graph_n
 
 public machine test_original_residence_batch_responses_roots_and_loan_attachments()
     satisfies InterpreterEmbeddingBoundaryInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. prepare_original_storage batch response & raw-cell consistency.
     let ok_resps: [|orig|::PrepareOriginalResponseEntry; 2] = [
         |orig|::PrepareOriginalResponseEntry {
@@ -2011,8 +1989,7 @@ public machine test_original_residence_batch_responses_roots_and_loan_attachment
 
 public machine test_case_membership_active_qualifications_and_storage_owners()
     satisfies InterpreterEmbeddingBoundaryInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Mirrors Rust test `reference_qualifications_keep_active_paths_in_order_and_reject_missing_cases`.
     let discs: [|cmha|::CaseDiscriminatorCheck; 4] = [
         |cmha|::CaseDiscriminatorCheck {
@@ -2145,8 +2122,7 @@ public machine test_case_membership_active_qualifications_and_storage_owners()
 
 public machine test_case_payload_projection_active_fields_and_observe_case()
     satisfies InterpreterEmbeddingBoundaryInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. case_payload_projection: Referent -> Case -> Field -> FixedIndex passes.
     let valid_steps: [|cmha|::CasePayloadPathStep; 4] = [
         |cmha|::CasePayloadPathStep {
@@ -2250,8 +2226,7 @@ machine fill_sequence_width_fields(
     requires paths.length <= 128u64
     requires segs.length >= 160u64
     ensures result <= paths.length
-    terminates by width - field_index
-{
+    terminates by width - field_index {
     match field_index < width && write_pos < paths.length && write_pos < 80u64 {
         false -> write_pos,
         true -> {
@@ -2276,8 +2251,7 @@ machine fill_sequence_group_values(
     requires paths.length <= 128u64
     requires segs.length >= 160u64
     ensures result <= paths.length
-    terminates by widths.length - width_index
-{
+    terminates by widths.length - width_index {
     match width_index < widths.length {
         false -> write_pos,
         true -> {
@@ -2299,8 +2273,7 @@ machine check_sequence_groups_loop(
     requires width_index <= widths.length
     requires cursor <= total_count
     crashes? Trap
-    terminates by widths.length - width_index
-{
+    terminates by widths.length - width_index {
     match width_index < widths.length {
         false -> cursor,
         true -> {
@@ -2326,8 +2299,7 @@ machine check_prefix_cursor_row(
     requires state.cursor <= state.count
     requires col <= 2u64
     crashes? Trap
-    terminates by 2u64 - col
-{
+    terminates by 2u64 - col {
     transition col < 2u64 {
         false -> {},
         true -> {
@@ -2363,8 +2335,7 @@ machine check_prefix_cursor_grid(
     requires state.cursor <= state.count
     requires row <= 5u64
     crashes? Trap
-    terminates by 5u64 - row
-{
+    terminates by 5u64 - row {
     transition row < 5u64 {
         false -> {},
         true -> {
@@ -2377,8 +2348,7 @@ machine check_prefix_cursor_grid(
 
 public machine test_structural_contents_sequence_grouping_leaf_ordering_and_prefix_cursor()
     satisfies InterpreterEmbeddingBoundaryInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Sequence element grouping preserves gaps, singletons, and nested paths (`contents.rs:652`).
     let widths: [u64; 11] = [
         0u64,
@@ -2533,8 +2503,7 @@ public machine test_structural_contents_sequence_grouping_leaf_ordering_and_pref
 
 public machine test_structural_contents_admission_zeroed_sequences_and_immutable_staging()
     satisfies InterpreterEmbeddingBoundaryInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let val_segs: [|sc|::ContentsPathSegment; 2] = [
         |sc|::ContentsPathSegment { kind: |sc|::CONTENTS_PATH_FIELD, value: 1u64 },
         |sc|::ContentsPathSegment { kind: |sc|::CONTENTS_PATH_FIELD, value: 2u64 }
@@ -2647,8 +2616,7 @@ public machine test_structural_contents_admission_zeroed_sequences_and_immutable
 
 public machine test_scalar_fields_requirements_dfs_entry_validation_and_overrides()
     satisfies InterpreterEmbeddingBoundaryInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Mirrors `a_required_leaf_does_not_leak_pending_or_visited_types_into_the_next_walk` (`scalar_fields.rs:288`).
     let req_fields: [|sfbc|::ScalarReqFieldDecl; 2] = [
         |sfbc|::ScalarReqFieldDecl {
@@ -2897,8 +2865,7 @@ public machine test_scalar_fields_requirements_dfs_entry_validation_and_override
 
 public machine test_wired_all_boundary_inputs_entrypoints()
     satisfies InterpreterEmbeddingBoundaryInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|bie|::bi_access_view_source_covers_target(|avi|::STRUCTURAL_ACCESS_MUTABLE_BORROW, |avi|::STRUCTURAL_ACCESS_SHARED_BORROW));
     require_true(!|bie|::bi_access_view_source_covers_target(|avi|::STRUCTURAL_ACCESS_SHARED_BORROW, |avi|::STRUCTURAL_ACCESS_MUTABLE_BORROW));
 
@@ -2951,8 +2918,7 @@ public machine test_wired_all_boundary_inputs_entrypoints()
 
 public machine test_lazy_zeroed_runtime_byte_array_and_residence_capture()
     satisfies InterpreterEmbeddingBoundaryInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Runtime byte-array length resolves materialized, then zeroed, then initialized-empty, else rejects.
     let len_zeroed: |bas|::ByteArrayLengthResult = |bas|::resolve_runtime_byte_array_length(false, 0u64, true, 64u64, false);
     require_true(len_zeroed.status == |bas|::BYTE_ARRAY_OK && len_zeroed.byte_length == 64u64);
@@ -2994,8 +2960,7 @@ machine fill_reverse_byte_array_leaves_loop(
     requires count <= segs.length
     requires count <= 1024u64
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     transition index < count {
         false -> {},
         true -> {
@@ -3019,8 +2984,7 @@ machine fill_deep_scalar_path_loop(
     requires count <= segs.length
     requires count <= 1024u64
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     transition index < count {
         false -> {},
         true -> {
@@ -3032,8 +2996,7 @@ machine fill_deep_scalar_path_loop(
 
 public machine test_boundary_inputs_unbounded_cursor_heapsort_80_and_scalar_fields_300()
     satisfies InterpreterEmbeddingBoundaryInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 80 reverse-ordered byte-array leaves (> legacy 64 cap) sorted via O(N log N) heapsort.
     mutable leaves: [|sc|::ContentsLeafDescriptor; 80] = zero_value::<[|sc|::ContentsLeafDescriptor; 80]>();
     mutable leaf_segs: [|sc|::ContentsPathSegment; 80] = zero_value::<[|sc|::ContentsPathSegment; 80]>();
@@ -3255,8 +3218,7 @@ public machine test_boundary_inputs_unbounded_cursor_heapsort_80_and_scalar_fiel
 
 public machine test_wired_type_contents_bitset_slice_entrypoints()
     satisfies InterpreterEmbeddingBoundaryInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 3 words = 192 type-id bits (> legacy 64/128 caps).
     mutable known_words: [u64; 3] = zero_value::<[u64; 3]>();
     mutable requiring_words: [u64; 3] = zero_value::<[u64; 3]>();
@@ -3295,8 +3257,7 @@ public machine test_wired_type_contents_bitset_slice_entrypoints()
 
 public machine test_out_of_range_field_primitive_and_byte_array_indices_rejected()
     satisfies InterpreterEmbeddingBoundaryInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_fields: [|avi|::ArgumentFieldRef; 0] = [];
     let empty_indices: [u64; 0] = [];
     let segments: [u32; 1] = [1u32];
@@ -3390,8 +3351,7 @@ public machine test_out_of_range_field_primitive_and_byte_array_indices_rejected
 
 public machine test_entry_scratch_retains_capacity_without_leaves_or_establishments()
     satisfies InterpreterEmbeddingBoundaryInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let leaf_bytes: u64 = 64u64;
     let max_idle: u64 = |sc|::entry_scratch_max_idle_leaves(leaf_bytes);
     require_true(max_idle == 131072u64);

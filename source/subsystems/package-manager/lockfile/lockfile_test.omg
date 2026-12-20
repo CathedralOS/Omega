@@ -23,8 +23,7 @@ machine require_true(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         _ -> {
@@ -35,8 +34,7 @@ machine require_true(
 
 public machine test_hex_codec_and_canonical_u64_parsing()
     satisfies LockfilePrimitivesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Round-trip a 32-byte digest through encode_hex -> decode_hex_digest
     mutable digest: [u8; 32] = zero_value::<[u8; 32]>();
     digest[0u64] = 0x0au8;
@@ -130,8 +128,7 @@ public machine test_hex_codec_and_canonical_u64_parsing()
 
 public machine test_policy_source_membership_and_owner_validation()
     satisfies LockfilePrimitivesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let pkgs: [u64; 3] = [10u64, 20u64, 30u64];
     let valid_baselines: [|pm|::PolicyBaselineRow; 3] = [
         |pm|::PolicyBaselineRow {
@@ -310,8 +307,7 @@ public machine test_policy_source_membership_and_owner_validation()
 
 public machine test_occurrence_roster_derivation_and_lock_target_validation()
     satisfies LockfilePrimitivesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Sorted packages: 10 (root), 20 (shared via Product + Build), 30 (Product dep of 20 -> inherits Product|Build), 40 (Build dep of 20 -> Build only)
     let package_keys: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
     let package_identities: [u64; 4] = [100u64, 200u64, 300u64, 400u64];
@@ -653,8 +649,7 @@ public machine test_occurrence_roster_derivation_and_lock_target_validation()
 
 public machine test_wired_lockfile_recovery_and_publication_end_to_end()
     satisfies LockfilePrimitivesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Positive end-to-end lockfile recovery across all 5 sub-packages + policy_membership.
     mutable target_summaries: [|ltv|::LockTargetSummary; 16] = zero_value::<[|ltv|::LockTargetSummary; 16]>();
     target_summaries[0u64] = |ltv|::LockTargetSummary {
@@ -927,8 +922,7 @@ public machine test_wired_lockfile_recovery_and_publication_end_to_end()
 
 public machine test_canonical_policy_decisions_text_wire_roundtrip()
     satisfies LockfilePrimitivesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable src_digest: [u8; 32] = zero_value::<[u8; 32]>();
     src_digest[0u64] = 0x10u8;
     src_digest[31u64] = 0xefu8;
@@ -991,8 +985,7 @@ public machine test_canonical_policy_decisions_text_wire_roundtrip()
 
 public machine test_canonical_compilation_section_wire_roundtrip()
     satisfies LockfilePrimitivesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable compiler_id: [u8; 32] = zero_value::<[u8; 32]>();
     compiler_id[0u64] = 0x09u8;
     mutable pkg_id: [u8; 32] = zero_value::<[u8; 32]>();
@@ -1078,8 +1071,7 @@ public machine test_canonical_compilation_section_wire_roundtrip()
 
 public machine test_canonical_acceptance_section_wire_roundtrip()
     satisfies LockfilePrimitivesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable key_a: [u8; 32] = zero_value::<[u8; 32]>();
     key_a[0u64] = 0x11u8;
     mutable key_b: [u8; 32] = zero_value::<[u8; 32]>();
@@ -1135,8 +1127,7 @@ machine copy_into_pool_loop(
     requires offset <= pool.length
     requires src.length <= pool.length - offset
     requires idx <= src.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     transition idx < src.length {
         false -> {},
         true -> {
@@ -1148,8 +1139,7 @@ machine copy_into_pool_loop(
 
 public machine test_omega_lock_v4_full_envelope_encode_recover_and_verify()
     satisfies LockfilePrimitivesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable compiler_id: [u8; 32] = zero_value::<[u8; 32]>();
     compiler_id[0u64] = 0x09u8;
     mutable pkg_id: [u8; 32] = zero_value::<[u8; 32]>();
@@ -1385,8 +1375,7 @@ public machine test_omega_lock_v4_full_envelope_encode_recover_and_verify()
 
 public machine test_canonical_omega_lock_v4_all_four_child_sections_roundtrip()
     satisfies LockfilePrimitivesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable compiler_id: [u8; 32] = zero_value::<[u8; 32]>();
     compiler_id[0u64] = 0x09u8;
     mutable pkg_id: [u8; 32] = zero_value::<[u8; 32]>();
@@ -1693,8 +1682,7 @@ public machine test_canonical_omega_lock_v4_all_four_child_sections_roundtrip()
 
 public machine test_omega_lock_v4_multi_target_same_source_graph_and_catalog_roundtrip()
     satisfies LockfilePrimitivesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable src_subject: [u8; 32] = zero_value::<[u8; 32]>();
     src_subject[0u64] = 0x11u8;
     mutable pkg_id: [u8; 32] = zero_value::<[u8; 32]>();
@@ -2016,8 +2004,7 @@ machine init_pkg_keys_step(
     keys: @mutable [u64]
 )
     requires count <= keys.length && idx <= count && count <= 1000u64
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> {},
         false -> {
@@ -2033,8 +2020,7 @@ machine init_chain_requests_step(
     requests: @mutable [|oros|::DependencyRequestEdge]
 )
     requires limit <= requests.length && idx <= limit && limit <= 1000u64
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx == limit {
         true -> {},
         false -> {
@@ -2056,8 +2042,7 @@ machine check_masks_range_step(
     expected: u8
 ) -> bool
     requires end <= masks.length && idx <= end
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx == end {
         true -> true,
         false ->
@@ -2070,8 +2055,7 @@ machine check_masks_range_step(
 
 public machine test_occurrence_roster_unbounded_u32_csr_and_fail_closed()
     satisfies LockfilePrimitivesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 40 packages (exceeding MAX_LOCK_PACKAGES=16) and 40 requests (exceeding MAX_LOCK_REQUESTS=32):
     // - Packages 0..38 form a Product chain: 0 -> 1 -> ... -> 38.
     // - Package 0 also has a Build edge to package 20, so packages 20..38 become Product | Build
@@ -2195,8 +2179,7 @@ public machine test_occurrence_roster_unbounded_u32_csr_and_fail_closed()
 
 public machine test_wired_lockfile_entrypoints()
     satisfies LockfilePrimitivesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|lf|::lockfile_decode_lower_hex_nibble(97u8) == 10u8);
     require_true(|lf|::lockfile_decode_lower_hex_nibble(65u8) > 15u8);
 
@@ -2245,8 +2228,7 @@ machine fill_lock_u64_range(
     base: u64
 )
     requires count <= out.length && count <= 64u64 && base <= 100000u64 && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             out[idx] = base + idx;
@@ -2265,8 +2247,7 @@ machine fill_lock_occurrences_product_only(
     exec_profile: u64
 )
     requires count <= out.length && count <= 64u64 && base_ident <= 100000u64 && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             out[idx] = |oros|::LockOccurrenceRow {
@@ -2286,8 +2267,7 @@ machine fill_lock_occurrences_product_only(
 
 public machine test_unbounded_lock_target_occurrences_csr_and_fail_closed_validation()
     satisfies LockfilePrimitivesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 24 packages (> MAX_LOCK_PACKAGES = 16) in a chain 100..123 with a build edge 100 -> 120,
     // so packages 0..20 have Product (20 rows) and packages 20..24 have Product+Build (8 rows) = 28 occurrences.
     mutable pkg_keys: [u64; 24];
@@ -2533,8 +2513,7 @@ machine fill_lock_recovery_24_loop(
 )
     requires target_summaries.length == 24u64 && reader_targets.length == 24u64 && reader_occurrences.length == 24u64
     requires acc_rows.length == 24u64 && dec_rows.length == 24u64 && idx <= 24u64
-    terminates by 24u64 - idx
-{
+    terminates by 24u64 - idx {
     transition (idx >= 24u64) {
         true -> {},
         false -> {
@@ -2578,8 +2557,7 @@ machine fill_lock_recovery_24_loop(
 
 public machine test_admit_package_lock_recovery_slice_24()
     satisfies LockfilePrimitivesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 24 targets, 24 acceptance rows, 24 policy decisions (> legacy 16-entry cap on every table)
     mutable target_summaries: [|ltv|::LockTargetSummary; 24] = zero_value::<[|ltv|::LockTargetSummary; 24]>();
     mutable reader_targets: [|lfr|::LockTargetSectionInput; 24] = zero_value::<[|lfr|::LockTargetSectionInput; 24]>();
@@ -2715,8 +2693,7 @@ machine init_256_policy_membership_loop(
     idx: u64
 )
     requires pkgs.length == 256u64 && baselines.length == 256u64 && idx <= 256u64
-    terminates by 256u64 - idx
-{
+    terminates by 256u64 - idx {
     transition idx < 256u64 {
         false -> {},
         true -> {
@@ -2738,8 +2715,7 @@ machine init_256_policy_membership_loop(
 
 public machine test_policy_membership_heapsort_256_packages_and_baselines()
     satisfies LockfilePrimitivesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable pkgs: [u64; 256];
     mutable baselines: [|pm|::PolicyBaselineRow; 256];
     init_256_policy_membership_loop(@mutable pkgs[..], @mutable baselines[..], 0u64);

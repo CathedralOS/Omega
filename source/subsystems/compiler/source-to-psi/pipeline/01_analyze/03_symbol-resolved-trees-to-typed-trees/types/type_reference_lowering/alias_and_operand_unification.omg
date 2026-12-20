@@ -68,8 +68,7 @@ public machine validate_type_alias_application_arguments(
         argument_index: u64
     ) -> u32
         requires argument_index <= argument_rows.length
-        terminates by argument_rows.length - argument_index
-    {
+        terminates by argument_rows.length - argument_index {
         transition argument_index >= argument_rows.length {
             true -> ALIAS_CHECK_VALID,
             false -> {
@@ -112,8 +111,7 @@ public machine match_unique_constrained_domain_arguments(
         matches_found: u32
     ) -> u32
         requires domain_index <= domains.length
-        terminates by domains.length - domain_index
-    {
+        terminates by domains.length - domain_index {
         transition domain_index >= domains.length {
             true -> matches_found,
             false -> {
@@ -138,8 +136,7 @@ public machine match_unique_constrained_domain_arguments(
         matched_slot: u32
     ) -> u32
         requires domain_index <= actual_domains.length
-        terminates by actual_domains.length - domain_index
-    {
+        terminates by actual_domains.length - domain_index {
         transition domain_index >= actual_domains.length {
             true -> matched_slot,
             false -> {
@@ -165,8 +162,7 @@ public machine match_unique_constrained_domain_arguments(
         output_pairs: @mutable [UnificationPair],
         output_count: u64
     ) -> u64
-        terminates by remaining_count
-    {
+        terminates by remaining_count {
         transition remaining_count == 0u64 || formal_offset >= formal_arguments.length || actual_offset >= actual_arguments.length || output_count >= output_pairs.length {
             true -> output_count,
             false -> {
@@ -197,8 +193,7 @@ public machine match_unique_constrained_domain_arguments(
         output_count: u64
     ) -> u64
         requires formal_index <= formal_domains.length
-        terminates by formal_domains.length - formal_index
-    {
+        terminates by formal_domains.length - formal_index {
         transition formal_index >= formal_domains.length {
             true -> output_count,
             false -> {
@@ -286,8 +281,7 @@ public machine bind_inferred_type_argument(
         slot_index: u64
     ) -> u32
         requires slot_index <= slots.length
-        terminates by slots.length - slot_index
-    {
+        terminates by slots.length - slot_index {
         transition slot_index >= slots.length {
             true -> BIND_RESULT_NOT_A_PARAMETER,
             false -> {

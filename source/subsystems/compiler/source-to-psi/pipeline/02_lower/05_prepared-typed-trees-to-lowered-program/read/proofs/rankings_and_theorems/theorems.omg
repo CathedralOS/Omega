@@ -178,8 +178,7 @@ machine find_formal_count_loop(
     first_pos: u64
 ) -> TheoremSourceResult
     requires idx <= formals.length
-    terminates by formals.length - idx
-{
+    terminates by formals.length - idx {
     match idx < formals.length {
         false ->
             match found_one {
@@ -305,8 +304,7 @@ machine visited_contains_loop(
 ) -> bool
     requires count <= visited.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> false,
         true ->
@@ -324,8 +322,7 @@ machine find_binding_loop(
 ) -> u64
     requires idx <= bindings.length
     ensures result <= bindings.length
-    terminates by bindings.length - idx
-{
+    terminates by bindings.length - idx {
     match idx < bindings.length {
         false -> bindings.length,
         true ->
@@ -346,8 +343,7 @@ machine find_unique_field_loop(
 ) -> UniqueFieldMatch
     requires end_idx <= fields.length
     requires idx <= end_idx
-    terminates by end_idx - idx
-{
+    terminates by end_idx - idx {
     match idx < end_idx {
         false ->
             match found_one {
@@ -387,8 +383,7 @@ machine resolve_stored_loop(
     requires msp <= member_stack.length
     requires rem_visited <= MAX_THEOREM_NODES
     requires rem_exprs <= MAX_THEOREM_NODES
-    terminates by rem_visited + rem_exprs
-{
+    terminates by rem_visited + rem_exprs {
     match cur_is_sym {
         true ->
             match visited_contains_loop(@visited[..], visited_len, cur_id, 0u64) {
@@ -546,8 +541,7 @@ machine zero_seen_exprs_loop(
     idx: u64
 )
     requires limit <= seen_exprs.length && idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx < limit {
         false -> {},
         true -> {
@@ -568,8 +562,7 @@ public machine resolve_stored_theorem_into(
     seen_exprs: @mutable [bool]
 ) -> TheoremSourceResult
     requires visited.length > 0u64
-    requires member_stack.length > 0u64
-{
+    requires member_stack.length > 0u64 {
     match exprs.length > seen_exprs.length || exprs.length > MAX_THEOREM_NODES {
         true -> thm_err(THM_FOREIGN),
         false -> {
@@ -594,8 +587,7 @@ public machine resolve_stored_theorem(
     member_stack: @mutable [u64]
 ) -> TheoremSourceResult
     requires visited.length > 0u64
-    requires member_stack.length > 0u64
-{
+    requires member_stack.length > 0u64 {
     mutable seen_exprs: [bool; 128];
     let init_vis: u64 = match visited.length <= 1024u64 {
         true -> visited.length,
@@ -620,8 +612,7 @@ machine validate_sum_fields_loop(
 ) -> u64
     requires end_idx <= fields.length
     requires idx <= end_idx
-    terminates by end_idx - idx
-{
+    terminates by end_idx - idx {
     match idx < end_idx {
         false -> THM_OK,
         true -> {
@@ -673,8 +664,7 @@ machine flatten_inputs_loop(
     requires param_shapes.length <= out_subjects.length
     requires idx <= param_shapes.length
     requires structural_count <= idx
-    terminates by param_shapes.length - idx
-{
+    terminates by param_shapes.length - idx {
     match idx < param_shapes.length {
         false -> FlattenInputsResult {
                 status: THM_OK,
@@ -717,8 +707,7 @@ public machine flatten_theorem_inputs(
     out_subjects: @mutable [InputSubjectRow]
 ) -> FlattenInputsResult
     requires param_shapes.length == param_types.length
-    requires param_shapes.length <= out_subjects.length
-{
+    requires param_shapes.length <= out_subjects.length {
     flatten_inputs_loop(param_shapes, param_types, out_subjects, 0u64, 0u64)
 }
 
@@ -733,8 +722,7 @@ machine copy_prefix_loop(
     requires prefix_len <= prefix.length
     requires idx <= prefix_len
     requires dst <= arena.length
-    terminates by prefix_len - idx
-{
+    terminates by prefix_len - idx {
     match idx < prefix_len {
         false -> true,
         true ->
@@ -764,8 +752,7 @@ machine emit_record_invariants_loop(
     requires prefix_len <= prefix.length
     requires arena_len <= path_arena.length
     requires inv_len <= out_invariants.length
-    terminates by end_idx - idx
-{
+    terminates by end_idx - idx {
     match idx < end_idx {
         false -> FlattenRecordResult {
                 status: THM_OK,
@@ -837,8 +824,7 @@ machine scan_record_fields_work(
     requires records.length <= state.length
     requires f_off <= rec.fields_len
     requires acc <= 1000000000u64
-    terminates by rec.fields_len - f_off
-{
+    terminates by rec.fields_len - f_off {
     match f_off < rec.fields_len {
         false -> RecordWorkScan { kind: 0u64, next_off: f_off, acc: acc, child_rec: 0u64 },
         true ->
@@ -906,8 +892,7 @@ machine compute_record_work_loop(
     requires records.length <= work.length
     requires records.length <= state.length
     requires w_sp <= records.length
-    terminates by step_budget
-{
+    terminates by step_budget {
     match w_sp == 0u64 {
         true -> true,
         false ->
@@ -1003,8 +988,7 @@ machine flatten_record_loop(
     requires arena_len <= path_arena.length
     requires leaf_len <= out_leaves.length
     requires inv_len <= out_invariants.length
-    terminates by rem_work
-{
+    terminates by rem_work {
     match sp == 0u64 {
         true -> FlattenRecordResult {
                 status: THM_OK,
@@ -1245,8 +1229,7 @@ machine zero_record_work_scratch_loop(
     idx: u64
 )
     requires limit <= work.length && limit <= state.length && idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx < limit {
         false -> {},
         true -> {
@@ -1277,8 +1260,7 @@ public machine flatten_record_subject_into(
 ) -> FlattenRecordResult
     requires frame_rec.length > 0u64
     requires frame_rec.length == frame_next_field.length
-    requires frame_rec.length == frame_inv_done.length
-{
+    requires frame_rec.length == frame_inv_done.length {
     let n: u64 = records.length;
     match root_rec_idx < n && n <= MAX_THEOREM_NODES && n <= w_rec.length && n <= w_off.length && n <= w_acc.length && n <= work.length && n <= state.length {
         false -> FlattenRecordResult {
@@ -1345,8 +1327,7 @@ public machine flatten_record_subject(
 ) -> FlattenRecordResult
     requires frame_rec.length > 0u64
     requires frame_rec.length == frame_next_field.length
-    requires frame_rec.length == frame_inv_done.length
-{
+    requires frame_rec.length == frame_inv_done.length {
     mutable w_rec: [u64; 64];
     mutable w_off: [u64; 64];
     mutable w_acc: [u64; 64];
@@ -1389,8 +1370,7 @@ machine peel_arrows_loop(
     requires step <= max_steps
     requires scalar_count <= step
     requires structural_count <= step
-    terminates by max_steps - step
-{
+    terminates by max_steps - step {
     match step == max_steps || current >= nodes.length {
         true ->
             EvidencePeelResult {
@@ -1525,8 +1505,7 @@ public machine peel_evidence_field_arrows(
 machine nibble_to_hex(
     nibble: u8
 ) -> u8
-    requires nibble < 16u8
-{
+    requires nibble < 16u8 {
     match nibble < 10u8 {
         true -> 48u8 + nibble,
         false -> 87u8 + nibble
@@ -1541,8 +1520,7 @@ machine encode_hex_loop(
 ) -> u64
     requires idx <= key.length
     requires pos <= out.length
-    terminates by key.length - idx
-{
+    terminates by key.length - idx {
     match idx < key.length {
         false -> pos,
         true ->
@@ -1569,8 +1547,7 @@ public machine encode_carrier_key_hex(
     out: @mutable [u8],
     prefix_len: u64
 ) -> u64
-    requires prefix_len <= out.length
-{
+    requires prefix_len <= out.length {
     encode_hex_loop(key, 0u64, out, prefix_len)
 }
 

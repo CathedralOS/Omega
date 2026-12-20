@@ -56,8 +56,7 @@ public data FixedLayoutsPipelineOutcome [copy] {
 machine empty_layouts_outcome(
     refusal: |ref|::CtiRefusal
 ) -> FixedLayoutsPipelineOutcome
-    reaches none
-{
+    reaches none {
     FixedLayoutsPipelineOutcome {
         refusal: refusal,
         requests_geometry: false,
@@ -76,8 +75,7 @@ public machine is_power_of_two_u64(
     alignment: u64
 ) -> bool
     ensures !result || alignment > 0u64
-    reaches none
-{
+    reaches none {
     transition alignment == 0u64 {
         true -> false,
         false -> (alignment & (alignment - 1u64)) == 0u64
@@ -88,8 +86,7 @@ machine tag_width_capacity_sufficient(
     tag_width_bytes: u64,
     case_count: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition tag_width_bytes {
         1u64 -> case_count <= 256u64,
         2u64 -> case_count <= 65536u64,
@@ -102,8 +99,7 @@ machine tag_width_capacity_sufficient(
 machine validate_geometry_contract(
     contract: FixedLayoutGeometryContract
 ) -> |ref|::CtiRefusal
-    reaches none
-{
+    reaches none {
     // 1. Reflection depth bound (must not exceed configured cap or canonical DEPTH_LIMIT = 64).
     transition contract.reflection_depth > contract.max_reflection_depth || contract.max_reflection_depth > MAX_REFLECTION_DEPTH_CAP {
         true -> |ref|::refusal_with_detail(|ref|::CTI_ERR_LAYOUT_REFLECTION_DEPTH_EXCEEDED, 0u8, contract.reflection_depth),
@@ -151,8 +147,7 @@ machine check_schema_field_alignments(
 ) -> |ref|::CtiRefusal
     requires field_index <= field_count && field_count <= fields.length
     terminates by field_count - field_index
-    reaches none
-{
+    reaches none {
     transition field_index < field_count {
         false -> |ref|::refusal_ok(),
         true -> {
@@ -173,8 +168,7 @@ machine copy_bit_spans(
 )
     requires span_index <= span_count && span_count <= source_spans.length && span_count <= destination_spans.length
     terminates by span_count - span_index
-    reaches none
-{
+    reaches none {
     transition span_index < span_count {
         false -> {},
         true -> {
@@ -227,8 +221,7 @@ public machine orchestrate_fixed_layouts(
     walker_pending: @mutable [u32],
     walker_storage: @mutable [u32]
 ) -> FixedLayoutsPipelineOutcome
-    reaches none
-{
+    reaches none {
     // 1. Validate alignment, tagged-sum tag, and reflection depth contracts.
     let geom_refusal: |ref|::CtiRefusal = validate_geometry_contract(geometry_contract);
     transition |ref|::refusal_is_ok(geom_refusal) {
@@ -358,8 +351,7 @@ machine orchestrate_placements_and_recasts_with_scratch(
     walker_pending: @mutable [u32],
     walker_storage: @mutable [u32]
 ) -> FixedLayoutsPipelineOutcome
-    reaches none
-{
+    reaches none {
     // 4. Match placement sites, decode field plan, group & close receipts, and verify bit-container & disjointness.
     let match_outcome: |layout_place_pkg|::MatchSitesOutcome = |layout_place_pkg|::match_executed_sites(emitted_calls, source_calls, matched_sites);
     transition match_outcome.error == |layout_place_pkg|::CALLBACK_OK {
@@ -498,8 +490,7 @@ public data FixedLayoutPlanValidationOutcome [copy] {
 machine empty_plan_validation_outcome(
     refusal: |ref|::CtiRefusal
 ) -> FixedLayoutPlanValidationOutcome
-    reaches none
-{
+    reaches none {
     FixedLayoutPlanValidationOutcome {
         refusal: refusal,
         reflected_size: 0u64,
@@ -555,8 +546,7 @@ public machine orchestrate_fixed_layout_reflection_and_plans(
     tagged_out_cases: @mutable [|tagged_geom|::CaseLayoutSlice],
     tagged_out_payloads: @mutable [|tagged_geom|::FieldRegion]
 ) -> FixedLayoutPlanValidationOutcome
-    reaches none
-{
+    reaches none {
     // 1. Reflection: resolve field geometry, normalize retired identities, and check canonical order.
     let geometry_res: |layout_reflect_pkg|::FieldGeometryOutcome = |layout_reflect_pkg|::resolve_field_geometry(
         reflected_types,

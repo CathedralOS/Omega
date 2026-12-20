@@ -12,8 +12,7 @@ public trait StorageOperationsTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -24,8 +23,7 @@ machine assert_true(
 
 public machine test_store_opcodes()
     satisfies StorageOperationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // StoreStructuralField opcode selection: Vacant+streaming rejected.
     let s_vac: |so|::OpcodeSelection = |so|::select_store_structural_field_opcode(|so|::DISPOSITION_VACANT, false);
     assert_true(s_vac.code == |so|::OK && s_vac.opcode == 78u8);
@@ -44,8 +42,7 @@ public machine test_store_opcodes()
 
 public machine test_storage_operations_entrypoints_wiring()
     satisfies StorageOperationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|entry|::select_write_only_primitive_store_opcode(false, 0u32) == 43u8);
     assert_true(|entry|::select_optional_step_opcode(81u8, 92u8, 1u32) == 92u8);
 

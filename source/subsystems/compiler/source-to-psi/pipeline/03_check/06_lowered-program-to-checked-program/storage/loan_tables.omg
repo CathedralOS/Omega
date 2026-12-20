@@ -41,8 +41,7 @@ machine insert_stable_action_row(
     rows: @mutable [ActionCohortRow]
 )
     requires pos < rows.length
-    terminates by pos
-{
+    terminates by pos {
     match pos == 0u64 {
         true -> {
             rows[0u64] = value;
@@ -68,8 +67,7 @@ machine sort_action_rows_stable(
     rows: @mutable [ActionCohortRow]
 )
     requires row_index <= row_count && row_count <= rows.length
-    terminates by row_count - row_index
-{
+    terminates by row_count - row_index {
     match row_index >= row_count {
         true -> {},
         false -> {
@@ -92,8 +90,7 @@ machine compress_action_csr(
     requires key_count <= action_keys.length
     requires key_count < action_offsets.length
     ensures result <= action_keys.length && result < action_offsets.length
-    terminates by row_count - row_index
-{
+    terminates by row_count - row_index {
     match row_index >= row_count {
         true -> {
             action_offsets[key_count] = row_count;
@@ -131,8 +128,7 @@ public machine build_action_cohort_csr(
 ) -> u64
     requires row_count <= rows.length
     requires action_offsets.length >= 1u64
-    ensures result <= action_keys.length && result < action_offsets.length
-{
+    ensures result <= action_keys.length && result < action_offsets.length {
     match row_count == 0u64 {
         true -> {
             action_offsets[0u64] = 0u64;
@@ -160,8 +156,7 @@ machine action_rows_are_sorted_loop(
 ) -> bool
     requires row_count <= rows.length
     requires idx > 0u64 && idx <= row_count
-    terminates by row_count - idx
-{
+    terminates by row_count - idx {
     match idx < row_count {
         false -> true,
         true -> {
@@ -208,8 +203,7 @@ machine init_action_scratch_loop(
     requires row_count <= order_scratch.length
     requires row_count <= copy_scratch.length
     requires idx <= row_count
-    terminates by row_count - idx
-{
+    terminates by row_count - idx {
     match idx < row_count {
         false -> {},
         true -> {
@@ -228,8 +222,7 @@ machine sift_down_action_order(
 )
     requires heap_len <= order_scratch.length
     requires root < heap_len
-    terminates by heap_len - root
-{
+    terminates by heap_len - root {
     let remaining_after_root: u64 = (heap_len - root) - 1u64;
     match root < remaining_after_root {
         false -> {},
@@ -271,8 +264,7 @@ machine build_action_order_heap(
 )
     requires heap_len <= order_scratch.length
     requires next_root <= heap_len
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -289,8 +281,7 @@ machine extract_action_order_heap(
     heap_len: u64
 )
     requires heap_len <= order_scratch.length
-    terminates by heap_len
-{
+    terminates by heap_len {
     match heap_len <= 1u64 {
         true -> {},
         false -> {
@@ -315,8 +306,7 @@ machine scatter_action_rows_loop(
     requires row_count <= order_scratch.length
     requires row_count <= copy_scratch.length
     requires idx <= row_count
-    terminates by row_count - idx
-{
+    terminates by row_count - idx {
     match idx < row_count {
         false -> true,
         true -> {
@@ -344,8 +334,7 @@ machine compress_action_csr_checked(
     requires key_count <= action_keys.length
     requires key_count < action_offsets.length
     ensures result.key_count <= action_keys.length && result.key_count < action_offsets.length
-    terminates by row_count - row_index
-{
+    terminates by row_count - row_index {
     match row_index >= row_count {
         true -> {
             action_offsets[key_count] = row_count;
@@ -387,8 +376,7 @@ public machine build_action_cohort_csr_with_scratch(
 ) -> ActionCohortCsrResult
     requires row_count <= rows.length
     requires action_offsets.length >= 1u64
-    ensures result.key_count <= action_keys.length && result.key_count < action_offsets.length
-{
+    ensures result.key_count <= action_keys.length && result.key_count < action_offsets.length {
     match order_scratch.length < row_count || copy_scratch.length < row_count {
         true -> ActionCohortCsrResult { ok: false, key_count: 0u64 },
         false ->
@@ -432,8 +420,7 @@ machine bsearch_action_key(
     requires low_index <= upper_bound
     requires remaining_span <= upper_bound - low_index
     ensures result >= low_index && result <= upper_bound
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> low_index,
         false -> {
@@ -469,8 +456,7 @@ public machine lookup_action_cohort_range(
     target_ord: u32
 ) -> SliceRange
     requires key_count <= action_keys.length
-    requires key_count < action_offsets.length
-{
+    requires key_count < action_offsets.length {
     let pos: u64 = bsearch_action_key(action_keys, target_edge, target_ord, 0u64, key_count, key_count);
     match pos < key_count && action_keys[pos].edge_id == target_edge && action_keys[pos].action_ordinal == target_ord {
         true -> SliceRange { start: action_offsets[pos], end: action_offsets[pos + 1u64] },
@@ -504,8 +490,7 @@ machine sift_down_call_arg_rows(
 )
     requires heap_length <= rows.length
     requires root_index < heap_length
-    terminates by heap_length - root_index
-{
+    terminates by heap_length - root_index {
     let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
     match root_index < remaining_after_root {
         false -> {},
@@ -546,8 +531,7 @@ machine build_call_arg_rows_heap(
 )
     requires heap_length <= rows.length
     requires next_root <= heap_length
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -563,8 +547,7 @@ machine extract_call_arg_rows_heap(
     heap_length: u64
 )
     requires heap_length <= rows.length
-    terminates by heap_length
-{
+    terminates by heap_length {
     match heap_length <= 1u64 {
         true -> {},
         false -> {
@@ -582,8 +565,7 @@ machine sort_call_arg_rows_heapsort(
     rows: @mutable [CallArgLoanRow],
     row_count: u64
 )
-    requires row_count <= rows.length
-{
+    requires row_count <= rows.length {
     match row_count <= 1u64 {
         true -> {},
         false -> {
@@ -597,8 +579,7 @@ public machine sort_call_arg_loans(
     rows: @mutable [CallArgLoanRow],
     row_count: u64
 )
-    requires row_count <= rows.length
-{
+    requires row_count <= rows.length {
     match row_count > 1u64 {
         true -> sort_call_arg_rows_heapsort(rows, row_count),
         false -> {}
@@ -618,8 +599,7 @@ machine bsearch_call_arg_start(
     requires low_index <= upper_bound
     requires remaining_span <= upper_bound - low_index
     ensures result >= low_index && result <= upper_bound
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> low_index,
         false -> {
@@ -656,8 +636,7 @@ machine scan_call_arg_end(
 ) -> u64
     requires pos <= row_count && row_count <= sorted_rows.length
     ensures result >= pos && result <= row_count
-    terminates by row_count - pos
-{
+    terminates by row_count - pos {
     match pos >= row_count {
         true -> pos,
         false -> {
@@ -678,8 +657,7 @@ public machine lookup_call_arg_loan_range(
     target_op: u32,
     target_arg: u64
 ) -> SliceRange
-    requires row_count <= sorted_rows.length
-{
+    requires row_count <= sorted_rows.length {
     let start: u64 = bsearch_call_arg_start(sorted_rows, target_block, target_op, target_arg, 0u64, row_count, row_count);
     let end: u64 = scan_call_arg_end(sorted_rows, row_count, start, target_block, target_op, target_arg);
     SliceRange { start: start, end: end }
@@ -711,8 +689,7 @@ machine sift_down_exposed_seeds(
 )
     requires heap_length <= seeds.length
     requires root_index < heap_length
-    terminates by heap_length - root_index
-{
+    terminates by heap_length - root_index {
     let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
     match root_index < remaining_after_root {
         false -> {},
@@ -753,8 +730,7 @@ machine build_exposed_seeds_heap(
 )
     requires heap_length <= seeds.length
     requires next_root <= heap_length
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -770,8 +746,7 @@ machine extract_exposed_seeds_heap(
     heap_length: u64
 )
     requires heap_length <= seeds.length
-    terminates by heap_length
-{
+    terminates by heap_length {
     match heap_length <= 1u64 {
         true -> {},
         false -> {
@@ -789,8 +764,7 @@ machine sort_exposed_seeds_heapsort(
     seeds: @mutable [ExposedRegionSeed],
     seed_count: u64
 )
-    requires seed_count <= seeds.length
-{
+    requires seed_count <= seeds.length {
     match seed_count <= 1u64 {
         true -> {},
         false -> {
@@ -808,8 +782,7 @@ machine find_seed_group_end(
 ) -> u64
     requires pos <= seed_count && seed_count <= sorted_seeds.length
     ensures result >= pos && result <= seed_count
-    terminates by seed_count - pos
-{
+    terminates by seed_count - pos {
     match pos >= seed_count {
         true -> pos,
         false ->
@@ -841,8 +814,7 @@ machine push_group_seeds(
     requires pos <= end_pos && end_pos <= sorted_seeds.length
     requires stack_len <= stack.length
     ensures result.stack_len <= stack.length
-    terminates by end_pos - pos
-{
+    terminates by end_pos - pos {
     match pos >= end_pos {
         true -> SeedPushResult { stack_len: stack_len, overflow: false },
         false -> {
@@ -873,8 +845,7 @@ machine push_csr_successors(
     requires flow_count <= relevant.length && flow_count <= visited_stamp.length
     requires stack_len <= stack.length
     ensures result.stack_len <= stack.length
-    terminates by edge_end - edge_pos
-{
+    terminates by edge_end - edge_pos {
     match edge_pos >= edge_end {
         true -> SeedPushResult { stack_len: stack_len, overflow: false },
         false -> {
@@ -928,8 +899,7 @@ machine propagate_one_region_dfs(
     requires stack_len <= stack.length
     requires emitted <= out_emissions.length
     ensures result.emitted <= out_emissions.length
-    terminates by remaining_budget
-{
+    terminates by remaining_budget {
     match stack_len == 0u64 {
         true -> ExposedRegionPropagationResult { emitted: emitted, overflow: false },
         false ->
@@ -1049,8 +1019,7 @@ machine propagate_region_groups_loop(
     requires flow_count <= visited_stamp.length && flow_count < succ_offsets.length
     requires emitted <= out_emissions.length
     ensures result.emitted <= out_emissions.length
-    terminates by remaining_groups
-{
+    terminates by remaining_groups {
     match group_start >= seed_count {
         true -> ExposedRegionPropagationResult { emitted: emitted, overflow: false },
         false ->
@@ -1116,8 +1085,7 @@ machine zero_visited_stamp_loop(
     idx: u64
 )
     requires idx <= flow_count && flow_count <= visited_stamp.length
-    terminates by flow_count - idx
-{
+    terminates by flow_count - idx {
     match idx >= flow_count {
         true -> {},
         false -> {
@@ -1145,8 +1113,7 @@ public machine propagate_exposed_regions_csr(
     requires seed_count <= seeds.length
     requires flow_count <= relevant.length && flow_count <= target_slot.length
     requires flow_count <= visited_stamp.length && flow_count < succ_offsets.length
-    ensures result.emitted <= out_emissions.length
-{
+    ensures result.emitted <= out_emissions.length {
     match seed_count == 0u64 {
         true -> ExposedRegionPropagationResult { emitted: 0u64, overflow: false },
         false -> {
@@ -1202,8 +1169,7 @@ machine sift_down_block_writes(
 )
     requires heap_length <= rows.length
     requires root_index < heap_length
-    terminates by heap_length - root_index
-{
+    terminates by heap_length - root_index {
     let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
     match root_index < remaining_after_root {
         false -> {},
@@ -1244,8 +1210,7 @@ machine build_block_writes_heap(
 )
     requires heap_length <= rows.length
     requires next_root <= heap_length
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -1261,8 +1226,7 @@ machine extract_block_writes_heap(
     heap_length: u64
 )
     requires heap_length <= rows.length
-    terminates by heap_length
-{
+    terminates by heap_length {
     match heap_length <= 1u64 {
         true -> {},
         false -> {
@@ -1280,8 +1244,7 @@ machine sort_block_writes_heapsort(
     rows: @mutable [BlockWriteRow],
     row_count: u64
 )
-    requires row_count <= rows.length
-{
+    requires row_count <= rows.length {
     match row_count <= 1u64 {
         true -> {},
         false -> {
@@ -1310,8 +1273,7 @@ machine emit_block_root_writes(
     requires write_count <= writes.length
     ensures result.cursor >= entry_cursor && result.cursor <= row_count
     ensures result.write_count <= writes.length
-    terminates by row_count - entry_cursor
-{
+    terminates by row_count - entry_cursor {
     match entry_cursor >= row_count {
         true -> BlockWriteEmitResult {
                 cursor: entry_cursor,
@@ -1380,8 +1342,7 @@ machine compress_one_block_roots(
     ensures result.entry_cursor <= row_count
     ensures result.root_count <= roots.length && result.root_count < root_write_offsets.length
     ensures result.write_count <= writes.length
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     match entry_cursor >= row_count {
         true -> BlockCompressStep {
                 entry_cursor: entry_cursor,
@@ -1476,8 +1437,7 @@ machine compress_all_blocks_loop(
     requires write_count <= writes.length
     ensures result.root_count <= roots.length && result.root_count < root_write_offsets.length
     ensures result.write_count <= writes.length
-    terminates by block_count - block_slot
-{
+    terminates by block_count - block_slot {
     match block_slot >= block_count {
         true -> {
             block_root_offsets[block_count] = root_count;
@@ -1547,8 +1507,7 @@ public machine build_block_write_csr(
     requires block_count < block_root_offsets.length
     requires root_write_offsets.length >= 1u64
     ensures result.root_count <= roots.length && result.root_count < root_write_offsets.length
-    ensures result.write_count <= writes.length
-{
+    ensures result.write_count <= writes.length {
     match row_count > 1u64 {
         true -> sort_block_writes_heapsort(rows, row_count),
         false -> {}
@@ -1567,8 +1526,7 @@ machine bsearch_root_place(
     requires low_index <= upper_bound
     requires remaining_span <= upper_bound - low_index
     ensures result >= low_index && result <= upper_bound
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> low_index,
         false -> {
@@ -1603,8 +1561,7 @@ public machine lookup_block_write_range(
     roots: @[u64],
     root_write_offsets: @[u64]
 ) -> SliceRange
-    requires block_count < block_root_offsets.length
-{
+    requires block_count < block_root_offsets.length {
     match block_slot >= block_count {
         true -> SliceRange { start: 0u64, end: 0u64 },
         false -> {
@@ -1650,8 +1607,7 @@ machine shift_entry_obs_down(
     rows: @mutable [BlockEntryObservation]
 )
     requires idx < rows.length
-    terminates by idx
-{
+    terminates by idx {
     match idx == 0u64 {
         true -> {
             rows[0u64] = key;
@@ -1675,8 +1631,7 @@ machine sort_entry_obs_loop(
     rows: @mutable [BlockEntryObservation]
 )
     requires i <= count && count <= rows.length
-    terminates by count - i
-{
+    terminates by count - i {
     match i >= count {
         true -> {},
         false -> {
@@ -1696,8 +1651,7 @@ machine dedup_entry_obs_loop(
     requires write_idx <= read_idx && read_idx <= count && count <= rows.length
     requires write_idx > 0u64
     ensures result <= count
-    terminates by count - read_idx
-{
+    terminates by count - read_idx {
     match read_idx >= count {
         true -> write_idx,
         false -> {
@@ -1719,8 +1673,7 @@ public machine finalize_block_entry_observations(
     count: u64
 ) -> u64
     requires count <= rows.length
-    ensures result <= count
-{
+    ensures result <= count {
     match count <= 1u64 {
         true -> count,
         false -> {
@@ -1742,8 +1695,7 @@ machine entry_obs_are_sorted_loop(
 ) -> bool
     requires count <= rows.length
     requires idx > 0u64 && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> true,
         true ->
@@ -1787,8 +1739,7 @@ machine init_entry_obs_scratch_loop(
     requires count <= order_scratch.length
     requires count <= copy_scratch.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> {},
         true -> {
@@ -1807,8 +1758,7 @@ machine sift_down_entry_obs_order(
 )
     requires heap_len <= order_scratch.length
     requires root < heap_len
-    terminates by heap_len - root
-{
+    terminates by heap_len - root {
     let remaining_after_root: u64 = (heap_len - root) - 1u64;
     match root < remaining_after_root {
         false -> {},
@@ -1850,8 +1800,7 @@ machine build_entry_obs_order_heap(
 )
     requires heap_len <= order_scratch.length
     requires next_root <= heap_len
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -1868,8 +1817,7 @@ machine extract_entry_obs_order_heap(
     heap_len: u64
 )
     requires heap_len <= order_scratch.length
-    terminates by heap_len
-{
+    terminates by heap_len {
     match heap_len <= 1u64 {
         true -> {},
         false -> {
@@ -1894,8 +1842,7 @@ machine scatter_entry_obs_loop(
     requires count <= order_scratch.length
     requires count <= copy_scratch.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> true,
         true -> {
@@ -1919,8 +1866,7 @@ public machine finalize_block_entry_observations_with_scratch(
     copy_scratch: @mutable [BlockEntryObservation]
 ) -> FinalizeEntryObservationsResult
     requires count <= rows.length
-    ensures result.count <= count
-{
+    ensures result.count <= count {
     match order_scratch.length < count || copy_scratch.length < count {
         true -> FinalizeEntryObservationsResult { ok: false, count: 0u64 },
         false ->
@@ -1955,8 +1901,7 @@ machine shift_read_obs_down(
     rows: @mutable [BlockReadObservationRow]
 )
     requires idx < rows.length
-    terminates by idx
-{
+    terminates by idx {
     match idx == 0u64 {
         true -> {
             rows[0u64] = key;
@@ -1980,8 +1925,7 @@ machine sort_read_obs_loop(
     rows: @mutable [BlockReadObservationRow]
 )
     requires i <= count && count <= rows.length
-    terminates by count - i
-{
+    terminates by count - i {
     match i >= count {
         true -> {},
         false -> {
@@ -2004,8 +1948,7 @@ machine pack_read_obs_csr_loop(
     requires cell_count <= row_idx
     requires count <= out_cells.length && count < out_offsets.length
     ensures result <= count
-    terminates by count - row_idx
-{
+    terminates by count - row_idx {
     match row_idx >= count {
         true -> {
             out_offsets[cell_count] = count;
@@ -2039,8 +1982,7 @@ public machine build_block_read_observations_csr(
     requires count <= rows.length
     requires count <= out_cells.length && count < out_offsets.length
     ensures result.cell_count <= count
-    ensures result.read_count == count
-{
+    ensures result.read_count == count {
     match count == 0u64 {
         true -> {
             out_offsets[0u64] = 0u64;
@@ -2070,8 +2012,7 @@ machine read_obs_are_sorted_loop(
 ) -> bool
     requires count <= rows.length
     requires idx > 0u64 && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> true,
         true ->
@@ -2115,8 +2056,7 @@ machine init_read_obs_scratch_loop(
     requires count <= order_scratch.length
     requires count <= copy_scratch.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> {},
         true -> {
@@ -2135,8 +2075,7 @@ machine sift_down_read_obs_order(
 )
     requires heap_len <= order_scratch.length
     requires root < heap_len
-    terminates by heap_len - root
-{
+    terminates by heap_len - root {
     let remaining_after_root: u64 = (heap_len - root) - 1u64;
     match root < remaining_after_root {
         false -> {},
@@ -2178,8 +2117,7 @@ machine build_read_obs_order_heap(
 )
     requires heap_len <= order_scratch.length
     requires next_root <= heap_len
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -2196,8 +2134,7 @@ machine extract_read_obs_order_heap(
     heap_len: u64
 )
     requires heap_len <= order_scratch.length
-    terminates by heap_len
-{
+    terminates by heap_len {
     match heap_len <= 1u64 {
         true -> {},
         false -> {
@@ -2222,8 +2159,7 @@ machine scatter_read_obs_loop(
     requires count <= order_scratch.length
     requires count <= copy_scratch.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> true,
         true -> {
@@ -2250,8 +2186,7 @@ public machine build_block_read_observations_csr_with_scratch(
 ) -> BlockReadObservationCheckedMeta
     requires count <= rows.length
     requires count <= out_cells.length && count < out_offsets.length
-    ensures result.cell_count <= count
-{
+    ensures result.cell_count <= count {
     match order_scratch.length < count || copy_scratch.length < count {
         true -> BlockReadObservationCheckedMeta { ok: false, cell_count: 0u64, read_count: 0u64 },
         false ->
@@ -2294,8 +2229,7 @@ public machine lookup_block_read_observations_range(
     target_cell: u64
 ) -> SliceRange
     requires cell_count <= cells.length
-    requires cell_count < offsets.length
-{
+    requires cell_count < offsets.length {
     match cell_count == 0u64 {
         true -> SliceRange { start: 0u64, end: 0u64 },
         false -> {
@@ -2368,8 +2302,7 @@ machine probe_reaching_key_lookup_loop(
     requires table_len <= slot_keys.length
     requires table_len <= slot_addresses.length
     requires slot_index < table_len
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     match remaining_probes == 0u64 {
         true -> ReachingKeyLookup { found: false, equation_address: 0u64 },
         false ->
@@ -2401,8 +2334,7 @@ public machine lookup_reaching_equation_open(
     requires table_len > 0u64
     requires table_len <= slot_occupied.length
     requires table_len <= slot_keys.length
-    requires table_len <= slot_addresses.length
-{
+    requires table_len <= slot_addresses.length {
     let start_slot: u64 = reaching_key_summary_hash(target_key) % table_len;
     probe_reaching_key_lookup_loop(slot_occupied, slot_keys, slot_addresses, table_len, start_slot, target_key, table_len)
 }
@@ -2422,8 +2354,7 @@ machine insert_reaching_key_open_loop(
     requires table_len <= slot_keys.length
     requires table_len <= slot_addresses.length
     requires slot_index < table_len
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     match remaining_probes == 0u64 {
         true -> false,
         false ->
@@ -2466,8 +2397,7 @@ public machine insert_reaching_equation_open(
     requires table_len > 0u64
     requires table_len <= slot_occupied.length
     requires table_len <= slot_keys.length
-    requires table_len <= slot_addresses.length
-{
+    requires table_len <= slot_addresses.length {
     let start_slot: u64 = reaching_key_summary_hash(key) % table_len;
     insert_reaching_key_open_loop(slot_occupied, slot_keys, slot_addresses, table_len, start_slot, key, equation_address, table_len)
 }
@@ -2521,8 +2451,7 @@ machine sift_down_position_pairs(
 )
     requires heap_length <= pairs.length
     requires root_index < heap_length
-    terminates by heap_length - root_index
-{
+    terminates by heap_length - root_index {
     let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
     match root_index < remaining_after_root {
         false -> {},
@@ -2563,8 +2492,7 @@ machine build_position_pairs_heap(
 )
     requires heap_length <= pairs.length
     requires next_root <= heap_length
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -2580,8 +2508,7 @@ machine extract_position_pairs_heap(
     heap_length: u64
 )
     requires heap_length <= pairs.length
-    terminates by heap_length
-{
+    terminates by heap_length {
     match heap_length <= 1u64 {
         true -> {},
         false -> {
@@ -2599,8 +2526,7 @@ machine sort_position_pairs_heapsort(
     pairs: @mutable [PositionBucketPair],
     pair_count: u64
 )
-    requires pair_count <= pairs.length
-{
+    requires pair_count <= pairs.length {
     match pair_count <= 1u64 {
         true -> {},
         false -> {
@@ -2624,8 +2550,7 @@ machine pack_position_bucket_csr_loop(
     requires pos_count <= read_idx && idx_count <= read_idx
     requires count <= out_positions.length && count < out_offsets.length && count <= out_indices.length
     ensures result.position_count <= count && result.index_count <= count
-    terminates by count - read_idx
-{
+    terminates by count - read_idx {
     match read_idx >= count {
         true -> {
             out_offsets[pos_count] = idx_count;
@@ -2679,8 +2604,7 @@ public machine build_position_bucket_csr(
 ) -> PositionBucketMeta
     requires pair_count <= pairs.length
     requires pair_count <= out_positions.length && pair_count < out_offsets.length && pair_count <= out_indices.length
-    ensures result.position_count <= pair_count && result.index_count <= pair_count
-{
+    ensures result.position_count <= pair_count && result.index_count <= pair_count {
     match pair_count == 0u64 {
         true -> {
             out_offsets[0u64] = 0u64;
@@ -2708,8 +2632,7 @@ machine bsearch_position_bucket(
     requires low_index <= upper_bound
     requires remaining_span <= upper_bound - low_index
     ensures result >= low_index && result <= upper_bound
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     match remaining_span == 0u64 {
         true -> low_index,
         false -> {
@@ -2744,8 +2667,7 @@ public machine lookup_position_bucket_range(
     target_block: u64,
     target_ord: u32
 ) -> SliceRange
-    requires position_count <= positions.length && position_count < offsets.length
-{
+    requires position_count <= positions.length && position_count < offsets.length {
     match position_count == 0u64 {
         true -> SliceRange { start: 0u64, end: 0u64 },
         false -> {
@@ -2879,8 +2801,7 @@ machine find_inline_lineage_loop(
     entry_index: u64
 ) -> bool
     requires count <= hashes.length && count <= keys.length && entry_index <= count
-    terminates by count - entry_index
-{
+    terminates by count - entry_index {
     match entry_index < count {
         false -> false,
         true ->
@@ -2903,8 +2824,7 @@ machine insert_open_lineage_slot_loop(
     remaining_probes: u64
 ) -> u8
     requires slots.length > 0u64 && slot_index < slots.length
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     match remaining_probes == 0u64 {
         true -> LINEAGE_INSERT_FULL,
         false -> {
@@ -2935,8 +2855,7 @@ machine insert_open_lineage_slot(
     key_hash: u64,
     key: ArrivalLineageKey
 ) -> u8
-    requires slots.length > 0u64
-{
+    requires slots.length > 0u64 {
     let slot_count: u64 = slots.length;
     let start_slot: u64 = key_hash % slot_count;
     insert_open_lineage_slot_loop(slots, key_hash, key, start_slot, slot_count)
@@ -2950,8 +2869,7 @@ machine spill_inline_lineages_loop(
     entry_index: u64
 ) -> bool
     requires slots.length > 0u64 && count <= hashes.length && count <= keys.length && entry_index <= count
-    terminates by count - entry_index
-{
+    terminates by count - entry_index {
     match entry_index < count {
         false -> true,
         true -> {
@@ -2969,8 +2887,7 @@ public machine seen_lineage_table_insert(
     overflow_slots: @mutable [ArrivalLineageSlot],
     key: ArrivalLineageKey
 ) -> u8
-    requires overflow_slots.length > 0u64
-{
+    requires overflow_slots.length > 0u64 {
     let key_hash: u64 = arrival_lineage_hash(key);
     match table.spilled {
         false -> {

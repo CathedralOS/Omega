@@ -241,8 +241,7 @@ machine has_method_requirement_prefix(
     idx: u64
 ) -> bool
     requires limit <= methods.length && idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx < limit {
         true ->
             match methods[idx].requirement_id == req_id {
@@ -260,8 +259,7 @@ machine has_row_requirement_prefix(
     idx: u64
 ) -> bool
     requires limit <= rows.length && idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx < limit {
         true ->
             match rows[idx].requirement_id == req_id {
@@ -281,8 +279,7 @@ public machine binary_search_method(
     requirement_id: u64
 ) -> u64
     requires count <= MAX_METHODS && count <= methods.length
-    ensures result <= MAX_METHODS
-{
+    ensures result <= MAX_METHODS {
     binary_search_method_range(methods, 0, count, name_id, requirement_id)
 }
 
@@ -295,8 +292,7 @@ machine binary_search_method_range(
 ) -> u64
     requires lo <= hi && hi <= MAX_METHODS && hi <= methods.length
     ensures result <= MAX_METHODS
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     transition lo < hi {
         true -> {
             let mid: u64 = lo + (hi - lo) / 2;
@@ -327,8 +323,7 @@ machine validate_entry_claims(
     idx: u64
 ) -> u64
     requires total <= claims.length && start <= idx && idx <= end && end <= total
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx < end {
         true -> {
             let cur: EntryClaim = claims[idx];
@@ -359,8 +354,7 @@ machine validate_result_claims(
     idx: u64
 ) -> u64
     requires total <= claims.length && start <= idx && idx <= end && end <= total
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx < end {
         true -> {
             let cur: ResultClaim = claims[idx];
@@ -408,8 +402,7 @@ machine validate_memberships(
     idx: u64
 ) -> u64
     requires total <= memberships.length && start <= idx && idx <= end && end <= total
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx < end {
         true -> {
             let cur: DomainMembership = memberships[idx];
@@ -450,8 +443,7 @@ machine validate_invocations(
     idx: u64
 ) -> u64
     requires total <= invocations.length && start <= idx && idx <= end && end <= total
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx < end {
         true -> {
             let cur: SyncInvocation = invocations[idx];
@@ -503,8 +495,7 @@ machine validate_premises(
     idx: u64
 ) -> u64
     requires total <= premises.length && start <= idx && idx <= end && end <= total
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx < end {
         true -> {
             let cur: ProgressPremise = premises[idx];
@@ -536,8 +527,7 @@ machine validate_calling_apps(
     idx: u64
 ) -> u64
     requires total <= apps.length && start <= idx && idx <= end && end <= total
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx < end {
         true -> {
             let cur: CallingApplication = apps[idx];
@@ -588,8 +578,7 @@ machine validate_single_method_subtables(
         && membership_total <= memberships.length
         && invocation_total <= invocations.length
         && premise_total <= premises.length
-        && calling_app_total <= calling_apps.length
-{
+        && calling_app_total <= calling_apps.length {
     match m.claim_start <= entry_claim_total && m.claim_count <= entry_claim_total - m.claim_start {
         true -> {
             let c_rc: u64 = validate_entry_claims(entry_claims, entry_claim_total, m.claim_start, m.claim_start + m.claim_count, m.claim_start);
@@ -706,8 +695,7 @@ machine validate_methods_loop(
         && premise_total <= premises.length
         && calling_app_total <= calling_apps.length
         && idx <= method_count
-    terminates by method_count - idx
-{
+    terminates by method_count - idx {
     transition idx < method_count {
         true -> {
             let m: MethodSchema = methods[idx];
@@ -813,8 +801,7 @@ machine validate_rows_loop(
         && row_count <= out_rows.length
         && idx <= row_count
         && covered_count <= idx
-    terminates by row_count - idx
-{
+    terminates by row_count - idx {
     transition idx < row_count {
         true -> {
             let r: RawProviderRow = raw_rows[idx];
@@ -943,8 +930,7 @@ public machine read_provider_plan_input(
         && premise_total <= premises.length
         && calling_app_total <= calling_apps.length
         && row_count <= MAX_PLAN_ROWS
-        && row_count <= raw_rows.length
-{
+        && row_count <= raw_rows.length {
     match header.bytes_len > MAX_BYTES || header.actual_commitment != header.expected_commitment {
         true -> fail_plan(ERR_COMMITMENT_OR_BOUNDS),
         _ ->
@@ -1037,8 +1023,7 @@ public machine binary_search_method_unbounded(
     requirement_id: u64
 ) -> u64
     requires count <= methods.length
-    ensures result <= count
-{
+    ensures result <= count {
     rp_bsearch_method_range(methods, 0, count, count, name_id, requirement_id)
 }
 
@@ -1052,8 +1037,7 @@ machine rp_bsearch_method_range(
 ) -> u64
     requires lo <= hi && hi <= count && count <= methods.length
     ensures result <= count
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     transition lo < hi {
         true -> {
             let mid: u64 = lo + (hi - lo) / 2;
@@ -1082,8 +1066,7 @@ machine rp_zero_u64(
     idx: u64
 )
     requires limit <= arr.length && idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx < limit {
         true -> {
             arr[idx] = 0;
@@ -1099,8 +1082,7 @@ machine rp_zero_u8(
     idx: u64
 )
     requires limit <= arr.length && idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx < limit {
         true -> {
             arr[idx] = 0u8;
@@ -1118,8 +1100,7 @@ machine rp_req_table_probe_insert(
     req_id: u64
 ) -> bool
     requires cap > 0 && cap <= slots.length && pos < cap && steps <= cap && req_id != 0
-    terminates by cap - steps
-{
+    terminates by cap - steps {
     transition steps < cap {
         true -> {
             let existing: u64 = slots[pos];
@@ -1150,8 +1131,7 @@ machine rp_req_table_insert(
     cap: u64,
     req_id: u64
 ) -> bool
-    requires cap > 0 && cap < 9223372036854775807 && cap <= slots.length && req_id != 0
-{
+    requires cap > 0 && cap < 9223372036854775807 && cap <= slots.length && req_id != 0 {
     let low: u64 = req_id % cap;
     let high: u64 = (req_id / cap) % cap;
     let mixed: u64 = (low + high) % cap;
@@ -1187,8 +1167,7 @@ machine rp_validate_methods_unbounded(
         && premise_total <= premises.length
         && calling_app_total <= calling_apps.length
         && idx <= method_count
-    terminates by method_count - idx
-{
+    terminates by method_count - idx {
     transition idx < method_count {
         true -> {
             let m: MethodSchema = methods[idx];
@@ -1274,8 +1253,7 @@ machine rp_validate_rows_unbounded(
         && (!use_req_table || (req_cap > 0 && req_cap < 9223372036854775807 && req_cap <= req_slots.length))
         && idx <= row_count
         && covered_count <= idx
-    terminates by row_count - idx
-{
+    terminates by row_count - idx {
     transition idx < row_count {
         true -> {
             let r: RawProviderRow = raw_rows[idx];
@@ -1412,8 +1390,7 @@ public machine read_provider_plan_input_unbounded(
         && invocation_total <= invocations.length
         && premise_total <= premises.length
         && calling_app_total <= calling_apps.length
-        && row_count <= raw_rows.length
-{
+        && row_count <= raw_rows.length {
     match header.bytes_len > MAX_BYTES || header.actual_commitment != header.expected_commitment {
         true -> fail_plan_summary(ERR_COMMITMENT_OR_BOUNDS),
         _ ->

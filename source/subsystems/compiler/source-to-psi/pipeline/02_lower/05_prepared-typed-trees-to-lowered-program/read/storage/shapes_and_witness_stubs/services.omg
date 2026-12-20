@@ -22,8 +22,7 @@ machine active_contains(
     idx: u64
 ) -> bool
     requires idx <= active.length
-    terminates by active.length - idx
-{
+    terminates by active.length - idx {
     match (idx < len) && (idx < active.length) {
         false -> false,
         true ->
@@ -43,8 +42,7 @@ machine finite_reach_loop(
     steps: u64
 ) -> FiniteReachResult
     requires steps <= 16u64
-    terminates by 16u64 - steps
-{
+    terminates by 16u64 - steps {
     match steps < 16u64 {
         false -> FiniteReachResult {
                 error_code: 2u64,
@@ -142,8 +140,7 @@ machine count_relevant_before(
     acc: u64
 ) -> u64
     requires idx <= params.length
-    terminates by params.length - idx
-{
+    terminates by params.length - idx {
     match (idx < limit) && (idx < params.length) {
         false -> acc,
         true -> {
@@ -162,8 +159,7 @@ machine insert_target_down(
     pos: u64
 ) -> bool
     requires arr.length > 0u64
-    terminates by pos
-{
+    terminates by pos {
     match (pos > 0u64) && (pos < arr.length) {
         false -> {
             arr[0u64] = key;
@@ -193,8 +189,7 @@ machine sort_targets_8(
 ) -> bool
     requires arr.length > 0u64
     requires i <= arr.length
-    terminates by arr.length - i
-{
+    terminates by arr.length - i {
     match (i < len) && (i < arr.length) {
         false -> true,
         true -> {
@@ -212,8 +207,7 @@ machine dedup_targets_8(
     w: u64
 ) -> u64
     requires r <= arr.length
-    terminates by arr.length - r
-{
+    terminates by arr.length - r {
     match (r < len) && (r < arr.length) && (w > 0u64) && (w <= arr.length) {
         false -> w,
         true -> {
@@ -239,8 +233,7 @@ machine lower_invocations_loop(
     idx: u64
 ) -> u64
     requires idx <= authored.length
-    terminates by authored.length - idx
-{
+    terminates by authored.length - idx {
     match (idx < authored_len) && (idx < authored.length) {
         false -> 0u64,
         true -> {
@@ -363,8 +356,7 @@ machine scan_crash_causes_loop(
     terminates: bool
 ) -> CallbackBoundsResult
     requires idx <= causes.length
-    terminates by causes.length - idx
-{
+    terminates by causes.length - idx {
     // Early break once both Trap and Abort are already witnessed.
     match (idx < len) && (idx < causes.length) && (!(trap && abort)) {
         false -> CallbackBoundsResult {

@@ -67,8 +67,7 @@ public machine binary_search_u64(
 ) -> bool
     requires low <= high
     requires high <= sorted_values.length
-    terminates by high - low
-{
+    terminates by high - low {
     transition low == high {
         true -> false,
         false -> {
@@ -105,8 +104,7 @@ machine u64_non_decreasing_loop(
 ) -> bool
     requires count <= values.length
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     transition index < count {
         false -> true,
         true -> {
@@ -125,8 +123,7 @@ machine sift_down_u64_loop(
 )
     requires heap_size <= values.length
     requires root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -163,8 +160,7 @@ machine build_u64_heap_loop(
 )
     requires count <= values.length
     requires next_start <= count
-    terminates by next_start
-{
+    terminates by next_start {
     transition next_start == 0u64 {
         true -> {},
         false -> {
@@ -180,8 +176,7 @@ machine drain_u64_heap_loop(
     heap_size: u64
 )
     requires heap_size <= values.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     transition heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -201,8 +196,7 @@ machine sort_u64_slice(
     count: u64
 )
     requires count <= values.length
-    requires cursor <= count
-{
+    requires cursor <= count {
     let _unused_cursor: u64 = cursor;
     transition count > 1u64 && !u64_non_decreasing_loop(@values[..], count, 1u64) {
         true -> {
@@ -234,8 +228,7 @@ machine transfers_non_decreasing_loop(
 ) -> bool
     requires count <= edges.length
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     transition index < count {
         false -> true,
         true -> {
@@ -254,8 +247,7 @@ machine sift_down_transfer_loop(
 )
     requires heap_size <= edges.length
     requires root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -292,8 +284,7 @@ machine build_transfer_heap_loop(
 )
     requires count <= edges.length
     requires next_start <= count
-    terminates by next_start
-{
+    terminates by next_start {
     transition next_start == 0u64 {
         true -> {},
         false -> {
@@ -309,8 +300,7 @@ machine drain_transfer_heap_loop(
     heap_size: u64
 )
     requires heap_size <= edges.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     transition heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -330,8 +320,7 @@ public machine sort_transfers_by_result(
     count: u64
 )
     requires count <= edges.length
-    requires cursor <= count
-{
+    requires cursor <= count {
     let _unused_cursor: u64 = cursor;
     transition count > 1u64 && !transfers_non_decreasing_loop(@edges[..], count, 1u64) {
         true -> {
@@ -351,8 +340,7 @@ public machine transfer_partition_point(
     requires low <= high
     requires high <= edges.length
     ensures result <= high
-    terminates by high - low
-{
+    terminates by high - low {
     transition low == high {
         true -> low,
         false -> {
@@ -387,8 +375,7 @@ machine collect_unit_constants(
     requires cursor <= op_count
     requires unit_count <= units_out.length
     ensures result <= units_out.length
-    terminates by op_count - cursor
-{
+    terminates by op_count - cursor {
     transition cursor == op_count || unit_count >= units_out.length {
         true -> unit_count,
         false -> {
@@ -418,8 +405,7 @@ machine collect_unit_step_edges(
     requires unit_count <= units.length
     requires edge_count <= edges_out.length
     ensures result <= edges_out.length
-    terminates by op_count - cursor
-{
+    terminates by op_count - cursor {
     transition cursor == op_count || edge_count >= edges_out.length {
         true -> edge_count,
         false -> {
@@ -454,8 +440,7 @@ machine collect_forwarding_edges(
     requires cycle_block_count <= sorted_cycle_blocks.length
     requires edge_count <= edges_out.length
     ensures result <= edges_out.length
-    terminates by forward_count - cursor
-{
+    terminates by forward_count - cursor {
     transition cursor == forward_count || edge_count >= edges_out.length {
         true -> edge_count,
         false -> {
@@ -488,8 +473,7 @@ public machine collect_transfers(
 ) -> CollectTransfersOutcome
     requires op_count <= ops.length
     requires forward_count <= forwards.length
-    requires cycle_block_count <= sorted_cycle_blocks.length
-{
+    requires cycle_block_count <= sorted_cycle_blocks.length {
     let unit_count: u64 = collect_unit_constants(ops, 0u64, op_count, units_scratch, 0u64);
     sort_u64_slice(units_scratch, 0u64, unit_count);
     let after_steps: u64 = collect_unit_step_edges(ops, 0u64, op_count, @units_scratch[..], unit_count, edges_out, 0u64);
@@ -506,8 +490,7 @@ machine clear_seen_pairs(
 )
     requires count <= seen.length
     requires cursor <= count
-    terminates by count - cursor
-{
+    terminates by count - cursor {
     transition cursor == count {
         true -> {},
         false -> {
@@ -535,8 +518,7 @@ machine expand_value_edges(
     requires edge_count <= edges.length
     requires cursor <= edge_count
     requires pending_count <= pending.length
-    terminates by edge_count - cursor
-{
+    terminates by edge_count - cursor {
     transition cursor == edge_count {
         true -> ExpandEdgesOutcome { found: false, pending_count: pending_count },
         false -> {
@@ -605,8 +587,7 @@ machine search_induction_loop(
     requires edge_count <= edges.length
     requires edge_count <= seen.length
     requires pending_count <= pending.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     let updated_peak: u64 = max_u64(peak_pending, pending_count);
     transition pending_count == 0u64 || remaining_steps == 0u64 {
         true -> SearchLoopOutcome { found: false, peak_pending: updated_peak },
@@ -686,8 +667,7 @@ public machine transfers_steps(
     initial_peak_bytes: u64
 ) -> StepsOutcome
     requires edge_count <= edges.length
-    requires edge_count <= seen_scratch.length
-{
+    requires edge_count <= seen_scratch.length {
     transition pending_scratch.length == 0u64 {
         true -> StepsOutcome { found: false, peak_scratch_bytes: initial_peak_bytes },
         false -> {

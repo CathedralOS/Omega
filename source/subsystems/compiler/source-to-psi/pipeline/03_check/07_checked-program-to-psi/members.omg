@@ -45,8 +45,7 @@ public machine case_destination(
         last: u64,
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 || remaining > program.blocks.length -> false,
             _ -> {
@@ -65,8 +64,7 @@ public machine case_destination(
         first: u64,
         end: u64
     ) -> bool
-        terminates by end
-    {
+        terminates by end {
         transition {
             end <= first -> true,
             end > program.insts.length -> false,
@@ -118,8 +116,7 @@ public machine roster(
         at: u64,
         remaining: u64
     ) -> Roster
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 || index >= program.cases.length || at >= input.structural_case_count || at >= input.structural_cases.length -> Roster { .. },
             (program.cases[index].symbol as u64) != symbol -> select_case(program, input, symbol, index + 1, at + 1, remaining - 1),

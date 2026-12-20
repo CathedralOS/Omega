@@ -94,8 +94,7 @@ public machine own_stack_bytes_ok(
 public machine own_stack_bytes(
     req: InstalledStackRequirement
 ) -> u64
-    requires req.body_bytes <= 18446744073709551615u64 - req.bridge_bytes && req.body_bytes + req.bridge_bytes <= 18446744073709551615u64 - req.call_stack_bias
-{
+    requires req.body_bytes <= 18446744073709551615u64 - req.bridge_bytes && req.body_bytes + req.bridge_bytes <= 18446744073709551615u64 - req.call_stack_bias {
     req.body_bytes + req.bridge_bytes + req.call_stack_bias
 }
 
@@ -142,8 +141,7 @@ machine heapsort_placement_entries(
     entries: @mutable [PlacementKey],
     count: u64
 )
-    requires count <= entries.length
-{
+    requires count <= entries.length {
     transition count <= 1u64 {
         true -> {},
         false -> {
@@ -158,8 +156,7 @@ machine heapsort_placement_entries(
         root_index: u64
     )
         requires heap_size <= heap_entries.length && root_index < heap_size
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         transition root_index < remaining_after_root {
             false -> {},
@@ -198,8 +195,7 @@ machine heapsort_placement_entries(
         remaining: u64
     )
         requires heap_size <= heap_entries.length && remaining <= heap_size
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> {},
             false -> {
@@ -215,8 +211,7 @@ machine heapsort_placement_entries(
         heap_size: u64
     )
         requires heap_size <= heap_entries.length
-        terminates by heap_size
-    {
+        terminates by heap_size {
         transition heap_size <= 1u64 {
             true -> {},
             false -> {
@@ -235,8 +230,7 @@ machine heapsort_stack_requirements(
     requirements: @mutable [InstalledStackRequirement],
     count: u64
 )
-    requires count <= requirements.length
-{
+    requires count <= requirements.length {
     transition count <= 1u64 {
         true -> {},
         false -> {
@@ -251,8 +245,7 @@ machine heapsort_stack_requirements(
         root_index: u64
     )
         requires heap_size <= heap_reqs.length && root_index < heap_size
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         transition root_index < remaining_after_root {
             false -> {},
@@ -291,8 +284,7 @@ machine heapsort_stack_requirements(
         remaining: u64
     )
         requires heap_size <= heap_reqs.length && remaining <= heap_size
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> {},
             false -> {
@@ -308,8 +300,7 @@ machine heapsort_stack_requirements(
         heap_size: u64
     )
         requires heap_size <= heap_reqs.length
-        terminates by heap_size
-    {
+        terminates by heap_size {
         transition heap_size <= 1u64 {
             true -> {},
             false -> {
@@ -330,8 +321,7 @@ machine has_dup_entries_iter(
     idx: u64
 ) -> bool
     requires len <= buf.length && idx >= 1u64 && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx >= len) {
         true -> false,
         false -> {
@@ -349,8 +339,7 @@ machine has_dup_reqs_iter(
     idx: u64
 ) -> bool
     requires len <= buf.length && idx >= 1u64 && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx >= len) {
         true -> false,
         false -> {
@@ -369,8 +358,7 @@ machine contains_entry_bsearch(
     hi: u64
 ) -> bool
     requires lo <= hi && hi <= entries.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     transition (lo < hi) {
         true -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
@@ -403,8 +391,7 @@ machine check_each_req_iter(
     idx: u64
 ) -> u32
     requires entries_len <= entries.length && reqs_len <= reqs.length && idx <= reqs_len
-    terminates by reqs_len - idx
-{
+    terminates by reqs_len - idx {
     transition (idx >= reqs_len) {
         true -> GUARD_OK,
         false -> {
@@ -428,8 +415,7 @@ machine maybe_sort_entries(
     buf: @mutable [PlacementKey],
     len: u64
 )
-    requires len <= buf.length
-{
+    requires len <= buf.length {
     heapsort_placement_entries(buf, len);
 }
 
@@ -437,8 +423,7 @@ machine maybe_sort_reqs(
     buf: @mutable [InstalledStackRequirement],
     len: u64
 )
-    requires len <= buf.length
-{
+    requires len <= buf.length {
     heapsort_stack_requirements(buf, len);
 }
 
@@ -446,8 +431,7 @@ machine has_dup_entries(
     buf: @[PlacementKey],
     len: u64
 ) -> bool
-    requires len <= buf.length
-{
+    requires len <= buf.length {
     transition (len <= 1u64) {
         true -> false,
         false -> has_dup_entries_iter(buf, len, 1u64)
@@ -458,8 +442,7 @@ machine has_dup_reqs(
     buf: @[InstalledStackRequirement],
     len: u64
 ) -> bool
-    requires len <= buf.length
-{
+    requires len <= buf.length {
     transition (len <= 1u64) {
         true -> false,
         false -> has_dup_reqs_iter(buf, len, 1u64)
@@ -473,8 +456,7 @@ public machine validate_stack_requirements(
     requirements: @mutable [InstalledStackRequirement],
     requirements_len: u64
 ) -> u32
-    requires entries_len <= entries.length && requirements_len <= requirements.length
-{
+    requires entries_len <= entries.length && requirements_len <= requirements.length {
     maybe_sort_entries(entries, entries_len);
     maybe_sort_reqs(requirements, requirements_len);
     let dup_e: bool = has_dup_entries(entries, entries_len);
@@ -495,8 +477,7 @@ machine active_ops_canonical_iter(
     idx: u64
 ) -> bool
     requires idx >= 1u64 && idx <= ops.length
-    terminates by ops.length - idx
-{
+    terminates by ops.length - idx {
     transition (idx >= ops.length) {
         true -> true,
         false -> {
@@ -524,8 +505,7 @@ machine contains_op_bsearch(
     remaining_span: u64
 ) -> bool
     requires low_index <= ops.length && remaining_span <= ops.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span > 0u64 {
         false -> false,
         true -> {
@@ -566,8 +546,7 @@ machine check_surviving_placements_iter(
     r_idx: u64
 ) -> bool
     requires entries_len <= entries.length && reqs_len <= reqs.length && e_idx <= entries_len && r_idx <= reqs_len
-    terminates by entries_len - e_idx
-{
+    terminates by entries_len - e_idx {
     transition (e_idx >= entries_len) {
         true -> {
             r_idx == reqs_len
@@ -606,8 +585,7 @@ public machine admit_planned_guards(
     requirements_len: u64,
     active_operations: @[OperationKey]
 ) -> PlannedGuardsOutcome
-    requires entries_len <= entries.length && requirements_len <= requirements.length
-{
+    requires entries_len <= entries.length && requirements_len <= requirements.length {
     transition (cohort_psi != program.psi || callbacks_psi != program.psi) {
         true -> PlannedGuardsOutcome {
                 status: GUARD_ERR_FOREIGN_PROGRAM,

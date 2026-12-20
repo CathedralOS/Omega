@@ -85,8 +85,7 @@ public machine term_table_begin(
     input: @[u8],
     minimum_row_bytes: u64
 ) -> TermTableBeginResult
-    requires minimum_row_bytes >= 1u64
-{
+    requires minimum_row_bytes >= 1u64 {
     mutable st: TermTableStack;
     st.row_count = 0u32;
     st.current_row = 0u32;
@@ -142,8 +141,7 @@ public machine term_table_take_n(
         n: u64
     ) -> u8
         requires pos <= n
-        terminates by n - pos
-    {
+        terminates by n - pos {
         match pos == n {
             true -> |err|::CODEC_OK,
             false -> {
@@ -731,8 +729,7 @@ public machine validate_capacity_scalar_wire(
         buf: @[u8],
         rem: u64
     ) -> u8
-        terminates by rem
-    {
+        terminates by rem {
         match rem == 0u64 {
             true -> |err|::CODEC_OK,
             false -> {
@@ -751,8 +748,7 @@ public machine validate_capacity_scalar_wire(
         buf: @[u8],
         rem: u64
     ) -> u8
-        terminates by rem
-    {
+        terminates by rem {
         match rem == 0u64 {
             true -> |err|::CODEC_OK,
             false -> {

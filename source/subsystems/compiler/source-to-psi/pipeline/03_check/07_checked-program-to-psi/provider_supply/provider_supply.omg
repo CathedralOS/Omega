@@ -14,8 +14,7 @@ public machine choose_supply(
     supplies: @[|res|::ProviderSupplyEntry],
     supply_count: u64
 ) -> |res|::SupplyChoiceOutcome
-    requires supply_count <= supplies.length
-{
+    requires supply_count <= supplies.length {
     |res|::choose_supply(supplies, supply_count)
 }
 
@@ -23,8 +22,7 @@ public machine sort_demanded_requirements(
     rows: @mutable [|res|::DemandedRequirementRow],
     row_count: u64
 )
-    requires row_count <= rows.length
-{
+    requires row_count <= rows.length {
     |res|::sort_demanded_requirements(rows, row_count);
 }
 

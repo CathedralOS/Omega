@@ -80,8 +80,7 @@ machine symbol_key_less_than(
     left: |roots_mod|::EntrySymbolKey,
     right: |roots_mod|::EntrySymbolKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     left.arena_index < right.arena_index || (left.arena_index == right.arena_index && left.generation < right.generation)
 }
 
@@ -92,8 +91,7 @@ machine frontier_contains_in_slice(
 ) -> bool
     reaches none
     requires remaining <= selected.length
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> false,
         false -> {
@@ -113,8 +111,7 @@ machine policy_list_contains_in_slice(
 ) -> bool
     reaches none
     requires remaining <= policies.length
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> false,
         false -> {
@@ -132,8 +129,7 @@ public machine program_roots_with_scratch(
     sorted_scratch: @mutable [|roots_mod|::EntrySymbolKey],
     out_roots: @mutable [|roots_mod|::EntrySymbolKey]
 ) -> ProgramRootsOutcome
-    reaches none
-{
+    reaches none {
     match bindings.length == 0u64 {
         true -> ProgramRootsOutcome { status: ROSTER_POLICY_OK, count: 0u64 },
         false ->
@@ -164,8 +160,7 @@ public machine program_roots_with_scratch(
     )
         reaches none
         requires insert_index < sorted.length
-        terminates by insert_index
-    {
+        terminates by insert_index {
         match insert_index == 0u64 {
             true -> {
                 sorted[0u64] = candidate;
@@ -193,8 +188,7 @@ public machine program_roots_with_scratch(
         reaches none
         requires bindings.length <= sorted.length
         requires binding_index <= bindings.length
-        terminates by bindings.length - binding_index
-    {
+        terminates by bindings.length - binding_index {
         match binding_index == bindings.length {
             true -> {},
             false -> {
@@ -215,8 +209,7 @@ public machine program_roots_with_scratch(
         requires total_count <= sorted.length
         requires read_index <= total_count
         requires dedup_count <= deduped.length
-        terminates by total_count - read_index
-    {
+        terminates by total_count - read_index {
         match read_index == total_count {
             true -> ProgramRootsOutcome { status: ROSTER_POLICY_OK, count: dedup_count },
             false -> {
@@ -246,8 +239,7 @@ public machine program_roots(
     output: @mutable ProgramRootsResult
 )
     reaches none
-    requires bindings.length <= |roots_mod|::MAX_ROOT_SLOTS
-{
+    requires bindings.length <= |roots_mod|::MAX_ROOT_SLOTS {
     mutable sorted_scratch: [|roots_mod|::EntrySymbolKey; 8];
     let outcome: ProgramRootsOutcome = program_roots_with_scratch(bindings, @mutable sorted_scratch[..], @mutable output.roots[..]);
     output.count = outcome.count;
@@ -257,8 +249,7 @@ public machine collect_target_policies_and_address_model_into(
     profiles: @[TargetPolicyProfile],
     out_policies: @mutable [u64]
 ) -> TargetPolicyOutcome
-    reaches none
-{
+    reaches none {
     walk_profiles(profiles, 0u64, false, 0u64, out_policies, 0u64)
 
     machine walk_profiles(
@@ -272,8 +263,7 @@ public machine collect_target_policies_and_address_model_into(
         reaches none
         requires profile_index <= profiles.length
         requires policy_count <= out_policies.length
-        terminates by profiles.length - profile_index
-    {
+        terminates by profiles.length - profile_index {
         match profile_index == profiles.length {
             true ->
                 TargetPolicyOutcome {
@@ -331,8 +321,7 @@ public machine collect_target_policies_and_address_model(
     profiles: @[TargetPolicyProfile],
     summary: @mutable TargetPolicySummary
 ) -> u8
-    reaches none
-{
+    reaches none {
     let outcome: TargetPolicyOutcome = collect_target_policies_and_address_model_into(profiles, @mutable summary.cpu_feature_policies[..]);
     summary.status = outcome.status;
     summary.has_address_model = outcome.has_address_model;
@@ -348,8 +337,7 @@ public machine collect_selected_with_exports_into(
     inspection_root: |roots_mod|::EntrySymbolKey,
     out_selected: @mutable [|roots_mod|::EntrySymbolKey]
 ) -> SelectedFrontierOutcome
-    reaches none
-{
+    reaches none {
     let after_base: SelectedFrontierOutcome = copy_base(base_selected, 0u64, out_selected, 0u64);
     match after_base.status != ROSTER_POLICY_OK {
         true -> after_base,
@@ -399,8 +387,7 @@ public machine collect_selected_with_exports_into(
         reaches none
         requires base_index <= base_selected.length
         requires count <= out_selected.length
-        terminates by base_selected.length - base_index
-    {
+        terminates by base_selected.length - base_index {
         match base_index == base_selected.length {
             true -> SelectedFrontierOutcome { status: ROSTER_POLICY_OK, count: count },
             false ->
@@ -423,8 +410,7 @@ public machine collect_selected_with_exports_into(
         reaches none
         requires export_index <= exported_machines.length
         requires count <= out_selected.length
-        terminates by exported_machines.length - export_index
-    {
+        terminates by exported_machines.length - export_index {
         match export_index == exported_machines.length {
             true -> SelectedFrontierOutcome { status: ROSTER_POLICY_OK, count: count },
             false -> {
@@ -452,8 +438,7 @@ public machine collect_selected_with_exports(
     inspection_root: |roots_mod|::EntrySymbolKey,
     output: @mutable SelectedFrontierResult
 )
-    reaches none
-{
+    reaches none {
     let outcome: SelectedFrontierOutcome = collect_selected_with_exports_into(
         base_selected,
         exported_machines,
@@ -469,8 +454,7 @@ public machine resolve_inspection_root(
     target_leaf_name_id: u64,
     target_full_path_id: u64
 ) -> InspectionRootResult
-    reaches none
-{
+    reaches none {
     scan_machines(machines, 0u64, target_leaf_name_id, target_full_path_id, false, |roots_mod|::empty_entry_symbol())
 
     machine scan_machines(
@@ -483,8 +467,7 @@ public machine resolve_inspection_root(
     ) -> InspectionRootResult
         reaches none
         requires machine_index <= machines.length
-        terminates by machines.length - machine_index
-    {
+        terminates by machines.length - machine_index {
         match machine_index == machines.length {
             true ->
                 match has_match {

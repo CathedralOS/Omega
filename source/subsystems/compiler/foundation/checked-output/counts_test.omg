@@ -9,8 +9,7 @@ public trait CheckedOutputTests {
 
 public machine test_exact_short_and_unrepresentable_counts()
     satisfies CheckedOutputTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty: |output|::OutputCounts = |output|::OutputCounts { .. };
     let exact: |output|::OutputCounts = |output|::include_row(empty, 1u64);
     let short: |output|::OutputCounts = |output|::include_row(exact, 1u64);

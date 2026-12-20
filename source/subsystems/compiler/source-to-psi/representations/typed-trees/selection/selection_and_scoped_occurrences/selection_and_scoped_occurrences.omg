@@ -31,8 +31,7 @@ public machine selection_contains(
     len: u64,
     target: |ds|::SymbolKey
 ) -> bool
-    requires len <= symbols.length
-{
+    requires len <= symbols.length {
     |ds|::selection_contains(excluded, symbols, len, target)
 }
 
@@ -44,8 +43,7 @@ public machine sorted_symbol_union(
     out: @mutable [|ds|::SymbolKey]
 ) -> u64
     requires left_len <= left.length && left_len <= 4294967295u64 && right_len <= right.length && right_len <= 4294967295u64
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     |ds|::sorted_symbol_union(left, left_len, right, right_len, out)
 }
 
@@ -57,8 +55,7 @@ public machine sorted_symbol_intersection(
     out: @mutable [|ds|::SymbolKey]
 ) -> u64
     requires left_len <= left.length && left_len <= 4294967295u64 && right_len <= right.length && right_len <= 4294967295u64
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     |ds|::sorted_symbol_intersection(left, left_len, right, right_len, out)
 }
 
@@ -70,8 +67,7 @@ public machine sorted_symbol_difference(
     out: @mutable [|ds|::SymbolKey]
 ) -> u64
     requires left_len <= left.length && left_len <= 4294967295u64 && right_len <= right.length && right_len <= 4294967295u64
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     |ds|::sorted_symbol_difference(left, left_len, right, right_len, out)
 }
 
@@ -84,8 +80,7 @@ public machine selection_intersect(
     right_len: u64,
     out: @mutable [|ds|::SymbolKey]
 ) -> |ds|::SelectionResult
-    requires left_len <= left.length && left_len <= 4294967295u64 && right_len <= right.length && right_len <= 4294967295u64
-{
+    requires left_len <= left.length && left_len <= 4294967295u64 && right_len <= right.length && right_len <= 4294967295u64 {
     |ds|::selection_intersect(left_excluded, left, left_len, right_excluded, right, right_len, out)
 }
 
@@ -98,8 +93,7 @@ public machine selection_excluding(
     right_len: u64,
     out: @mutable [|ds|::SymbolKey]
 ) -> |ds|::SelectionResult
-    requires left_len <= left.length && left_len <= 4294967295u64 && right_len <= right.length && right_len <= 4294967295u64
-{
+    requires left_len <= left.length && left_len <= 4294967295u64 && right_len <= right.length && right_len <= 4294967295u64 {
     |ds|::selection_excluding(left_excluded, left, left_len, right_excluded, right, right_len, out)
 }
 
@@ -115,8 +109,7 @@ public machine scoped_insert(
     ref_gen: u32
 ) -> |so|::InsertOutcome
     requires rows_len <= rows.length && rows.length <= 4294967294u64
-    ensures result.rows_len <= rows.length
-{
+    ensures result.rows_len <= rows.length {
     |so|::scoped_insert(heads, rows, rows_len, owner_index, owner_gen, ref_index, ref_gen)
 }
 
@@ -127,8 +120,7 @@ public machine scoped_count_owners(
     ref_index: u32,
     ref_gen: u32
 ) -> u64
-    requires rows_len <= rows.length && rows_len <= 4294967294u64
-{
+    requires rows_len <= rows.length && rows_len <= 4294967294u64 {
     |so|::scoped_count_owners(heads, rows, rows_len, ref_index, ref_gen)
 }
 
@@ -137,7 +129,6 @@ public machine scoped_clear_heads(
     rows: @[|so|::ScopedOccurrenceRow],
     rows_len: u64
 )
-    requires rows_len <= rows.length
-{
+    requires rows_len <= rows.length {
     |so|::scoped_clear_heads(heads, rows, rows_len);
 }

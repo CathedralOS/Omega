@@ -10,8 +10,7 @@ public data SelectedExpressionsTestFn = machine() crashes? Trap reaches none;
 
 public machine run_selected_expressions_test<const Test: SelectedExpressionsTestFn>()
     crashes? Trap
-    reaches none
-{
+    reaches none {
     Test();
 }
 
@@ -19,20 +18,19 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    reaches none
-{
+    reaches none {
     transition cond {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass()
-        reaches none
-    {
+        reaches none {
     }
+
     machine fail()
         crashes? Trap
-        reaches none
-    {
+        reaches none {
         crash Trap;
     }
 }
@@ -40,8 +38,7 @@ machine require_true(
 public machine test_expression_folding_canonicalization_and_identities()
     satisfies SelectedExpressionsTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     mutable arena: |se|::ExprArena;
 
     // Constant folding: 10 + 32 = 42.
@@ -82,8 +79,7 @@ public machine test_expression_folding_canonicalization_and_identities()
 public machine test_provenance_insensitive_eq_and_unique_operand()
     satisfies SelectedExpressionsTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     mutable arena: |se|::ExprArena;
 
     // Two RootBoundary nodes with different instruction provenance compare equal.
@@ -160,8 +156,7 @@ machine build_load_chain_slice(
     prov_base: u64
 ) -> |se|::ExprRef
     requires remaining <= 64u64 && prov_base <= 1000u64
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true -> |se|::ExprRef { status: |se|::EXPR_OK, node_id: cur_id },
         _ -> {
@@ -179,8 +174,7 @@ machine init_unbounded_operands(
     i: u64
 )
     requires ops.length == 20u64 && i <= 20u64
-    terminates by 20u64 - i
-{
+    terminates by 20u64 - i {
     transition i < 20u64 {
         true -> {
             ops[i] = |se|::InstrOperand { operand_index: i, virtual_register: 100u64 + i };
@@ -193,8 +187,7 @@ machine init_unbounded_operands(
 public machine test_unbounded_selected_expressions_slices()
     satisfies SelectedExpressionsTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     // Caller-owned 96-node arena (> MAX_NODES=32) with depth-24 load chains (> MAX_EQ_DEPTH=16).
     mutable nodes: [|se|::ExprNode; 96];
     mutable count: u64 = 0u64;
@@ -300,8 +293,7 @@ machine verify_pow2_mul_shifts_loop(
     requires shift >= 1u64 && shift <= 64u64
     terminates by 64u64 - shift
     crashes? Trap
-    reaches none
-{
+    reaches none {
     transition shift < 64u64 {
         false -> {},
         true -> {
@@ -321,7 +313,6 @@ machine verify_pow2_mul_shifts_loop(
 public machine test_selected_expressions_pow2_mul_all_63_shifts()
     satisfies SelectedExpressionsTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     verify_pow2_mul_shifts_loop(1u64);
 }

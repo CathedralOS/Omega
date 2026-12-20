@@ -48,7 +48,6 @@ public machine run_strip_worker(
     slot: @mutable StripWorkerSlot
 )
     reaches none
-    terminates?
-{
+    terminates? {
     StripWorkerTask::run(slot);
 }

@@ -66,8 +66,7 @@ machine domains_sorted_by_id_loop(
     idx: u64
 ) -> bool
     requires idx <= domains.length
-    terminates by domains.length - idx
-{
+    terminates by domains.length - idx {
     transition idx < domains.length {
         false -> true,
         true ->
@@ -83,8 +82,7 @@ machine domain_id_unique_at(
     idx: u64,
     domains_id_sorted: bool
 ) -> bool
-    requires idx < domains.length
-{
+    requires idx < domains.length {
     let target_id: u64 = domains[idx].domain_id;
     match domains_id_sorted {
         true -> {
@@ -109,8 +107,7 @@ machine count_domain_id_loop(
     hits: u64
 ) -> u64
     requires idx <= domains.length && hits <= idx
-    terminates by domains.length - idx
-{
+    terminates by domains.length - idx {
     transition idx < domains.length {
         false -> hits,
         true -> {
@@ -148,8 +145,7 @@ machine collect_entailing_restrictions_loop(
 ) -> CollectEntailResult
     requires idx <= restrictions.length && entail_len <= entail_out.length
     ensures result.entail_len <= entail_out.length
-    terminates by restrictions.length - idx
-{
+    terminates by restrictions.length - idx {
     transition idx < restrictions.length {
         false -> CollectEntailResult { entail_len: entail_len, overflow: false },
         true -> {
@@ -182,8 +178,7 @@ machine prepare_intrinsic_loop(
 ) -> PrepareResult
     requires idx <= domains.length && plan_len <= plan_out.length && entail_len <= entail_out.length
     ensures result.plan_len <= plan_out.length
-    terminates by domains.length - idx
-{
+    terminates by domains.length - idx {
     transition idx < domains.length {
         false -> PrepareResult { plan_len: plan_len, entail_len: entail_len, overflow: false },
         true -> {
@@ -247,8 +242,7 @@ public machine prepare_intrinsic_memberships(
     plan_out: @mutable [IntrinsicPlanRow],
     entail_out: @mutable [u64]
 ) -> PrepareResult
-    ensures result.plan_len <= plan_out.length
-{
+    ensures result.plan_len <= plan_out.length {
     let domains_id_sorted: bool = domains_sorted_by_id_loop(domains, 0u64);
     prepare_intrinsic_loop(domains, restrictions, domains_id_sorted, 0u64, plan_out, 0u64, entail_out, 0u64)
 }
@@ -260,8 +254,7 @@ machine u64_range_contains(
     target: u64
 ) -> bool
     requires idx <= end && end <= buf.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx < end {
         false -> false,
         true ->
@@ -279,8 +272,7 @@ machine find_plan_row_loop(
     domain_id: u64
 ) -> u64
     requires idx <= plan_len && plan_len <= plan.length
-    terminates by plan_len - idx
-{
+    terminates by plan_len - idx {
     match idx < plan_len {
         false -> plan_len,
         true ->
@@ -299,8 +291,7 @@ public machine intrinsic_entails(
     restriction_id: u64,
     membership_id: u64
 ) -> bool
-    requires plan_len <= plan.length
-{
+    requires plan_len <= plan.length {
     let pos: u64 = find_plan_row_loop(plan, plan_len, 0u64, membership_id);
     match pos < plan_len {
         false -> false,
@@ -370,8 +361,7 @@ machine clear_u64_loop(
     idx: u64
 )
     requires idx <= buf.length
-    terminates by buf.length - idx
-{
+    terminates by buf.length - idx {
     match idx < buf.length {
         false -> {},
         true -> {
@@ -386,8 +376,7 @@ machine domains_sorted_by_carrier_semantic_loop(
     idx: u64
 ) -> bool
     requires idx <= domains.length
-    terminates by domains.length - idx
-{
+    terminates by domains.length - idx {
     transition idx < domains.length {
         false -> true,
         true ->
@@ -413,8 +402,7 @@ machine bsearch_unique_domain_by_semantic_loop(
     len: u64
 ) -> u64
     requires lo <= domains.length && len <= domains.length - lo
-    terminates by len
-{
+    terminates by len {
     transition len == 0u64 {
         true -> domains.length,
         false -> {
@@ -471,8 +459,7 @@ machine find_unique_domain_by_semantic_loop(
     found_slot: u64
 ) -> u64
     requires idx <= domains.length && hits <= idx
-    terminates by domains.length - idx
-{
+    terminates by domains.length - idx {
     transition idx < domains.length {
         false ->
             match hits == 1u64 {
@@ -497,8 +484,7 @@ machine prereqs_strictly_sorted_loop(
     prev: u64
 ) -> bool
     requires idx <= end && end <= prereqs.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx < end {
         false -> true,
         true -> {
@@ -526,8 +512,7 @@ machine push_prereqs_rev_loop(
 ) -> PushPrereqsResult
     requires start <= end && end <= prereqs.length && pending_sem.length == pending_done.length && stack_len <= pending_sem.length
     ensures result.stack_len <= pending_sem.length
-    terminates by end - start
-{
+    terminates by end - start {
     transition start < end {
         false -> PushPrereqsResult { ok: true, stack_len: stack_len },
         true ->
@@ -559,8 +544,7 @@ machine required_domains_dfs_loop(
     max_steps: u64
 ) -> ClosureResult
     requires pending_sem.length == pending_done.length && stack_len <= pending_sem.length && out_len <= out_slots.length && steps <= max_steps
-    terminates by max_steps - steps
-{
+    terminates by max_steps - steps {
     transition stack_len == 0u64 {
         true -> ClosureResult { ok: true, count: out_len },
         false ->
@@ -686,8 +670,7 @@ public machine required_domains_closure(
     out_slots: @mutable [u64],
     fuel: u64
 ) -> ClosureResult
-    requires pending_sem.length == pending_done.length
-{
+    requires pending_sem.length == pending_done.length {
     match root_slot < domains.length && pending_sem.length > 0u64 && out_slots.length > 0u64 {
         false -> ClosureResult { ok: false, count: 0u64 },
         true -> {

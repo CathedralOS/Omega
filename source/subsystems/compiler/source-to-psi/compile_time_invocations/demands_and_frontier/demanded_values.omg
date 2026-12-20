@@ -172,8 +172,7 @@ public data SettlementExecutionLog {
 
 public machine settlement_log_header_empty(
 ) -> SettlementLogHeader
-    reaches none
-{
+    reaches none {
     SettlementLogHeader {
         status: SETTLE_STATUS_OK,
         rounds_executed: 0u64,
@@ -204,32 +203,28 @@ public machine settlement_log_header_empty(
 
 public machine settlement_log_empty(
 ) -> SettlementExecutionLog
-    reaches none
-{
+    reaches none {
     SettlementExecutionLog { status: SETTLE_STATUS_OK, .. }
 }
 
 public machine value_kind_waits_for_itself(
     kind: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     kind != VALUE_KIND_ACCESS_PLAN
 }
 
 public machine value_kind_serves_recorded_requests(
     kind: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     kind == VALUE_KIND_LAYOUT || kind == VALUE_KIND_CONST_ARGUMENT
 }
 
 public machine value_kind_call_program(
     kind: u8
 ) -> u8
-    reaches none
-{
+    reaches none {
     match kind == VALUE_KIND_LAYOUT {
         true -> CALL_PROGRAM_LAYOUT_POLICIES,
         false -> CALL_PROGRAM_GENERAL
@@ -240,8 +235,7 @@ public machine planned_call_equals(
     left: PlannedCallKey,
     right: PlannedCallKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     left.program_kind == right.program_kind && |demand_types|::symbol_key_equals(left.requester_symbol, right.requester_symbol) && |demand_types|::symbol_key_equals(
         left.target_symbol,
         right.target_symbol
@@ -253,8 +247,7 @@ public machine round_program_create(
     calls_generation: u64,
     shared_layouts_enabled: bool
 ) -> RoundProgramState
-    reaches none
-{
+    reaches none {
     RoundProgramState {
         round_number: round_number,
         calls_generation: calls_generation,
@@ -269,8 +262,7 @@ public machine round_program_share_calls(
     round_program: @mutable RoundProgramState,
     planned_call_count: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     match planned_call_count > 1u64 {
         false -> false,
         true -> {
@@ -285,8 +277,7 @@ public machine round_program_generation_for_kind(
     round_program: @RoundProgramState,
     program_kind: u8
 ) -> u64
-    reaches none
-{
+    reaches none {
     match program_kind == CALL_PROGRAM_LAYOUT_POLICIES {
         true -> round_program.layout_policies_generation,
         false -> round_program.calls_generation
@@ -300,8 +291,7 @@ public machine demand_entry_matches_judgment(
     requested_plan: PlannedCallKey,
     judged: JudgedCallRecord
 ) -> bool
-    reaches none
-{
+    reaches none {
     judged.has_judgment && judged.program_generation == current_program_generation && judged.program_kind == current_program_kind && planned_call_equals(
         judged.planned_call,
         requested_plan
@@ -321,8 +311,7 @@ public machine judge_round_batch(
     requires batch_start <= batch_demands.length
     requires batch_count <= batch_demands.length - batch_start
     requires batch_count <= batch_judgments.length
-    ensures result <= batch_count
-{
+    ensures result <= batch_count {
     let empty_record: JudgedCallRecord = JudgedCallRecord {
         has_judgment: false,
         program_generation: 0u64,
@@ -361,8 +350,7 @@ public machine judge_round_batch(
         requires item_offset <= batch_count
         requires judged_count <= item_offset
         ensures result <= batch_count
-        terminates by batch_count - item_offset
-    {
+        terminates by batch_count - item_offset {
         transition item_offset < batch_count {
             false -> judged_count,
             true -> {
@@ -411,8 +399,7 @@ machine find_dependency_row(
     dependency_slots: @[|demand_types|::DependencySlotRow],
     owner_symbol: |demand_types|::SymbolKey
 ) -> DependencyLookup
-    reaches none
-{
+    reaches none {
     scan(dependency_slots, 0u64, owner_symbol)
 
     machine scan(
@@ -422,8 +409,7 @@ machine find_dependency_row(
     ) -> DependencyLookup
         reaches none
         requires entry_index <= dependency_slots.length
-        terminates by dependency_slots.length - entry_index
-    {
+        terminates by dependency_slots.length - entry_index {
         transition entry_index < dependency_slots.length {
             false -> DependencyLookup { found: false, slot_index: 0u64 },
             true ->
@@ -441,8 +427,7 @@ machine sorted_subslice_contains(
     range_count: u64,
     target_symbol: |demand_types|::SymbolKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     match range_start <= symbols.length && range_count <= symbols.length - range_start {
         false -> false,
         true -> search_range(symbols, range_start, range_count, target_symbol)
@@ -457,8 +442,7 @@ machine sorted_subslice_contains(
         reaches none
         requires low_index <= symbols.length
         requires remaining_span <= symbols.length - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span == 0u64 {
             true -> false,
             false -> {
@@ -515,8 +499,7 @@ public machine compute_computation_reach_with_scratch(
     requires start_root_start <= start_roots.length
     requires start_root_count <= start_roots.length - start_root_start
     ensures result.source_count <= source_output.length
-    ensures result.executed_count <= executed_output.length
-{
+    ensures result.executed_count <= executed_output.length {
     let seeded_pending: EdgeExpandOutcome = copy_start_roots(start_roots, start_root_start, start_root_count, 0u64, pending_stack_scratch, 0u64);
     match seeded_pending.overflowed {
         true -> ComputationReachResult { source_count: 0u64, executed_count: 0u64, overflowed: true },
@@ -556,8 +539,7 @@ public machine compute_computation_reach_with_scratch(
         requires root_offset <= start_root_count
         requires pending_count <= pending_stack.length
         ensures result.pending_count <= pending_stack.length
-        terminates by start_root_count - root_offset
-    {
+        terminates by start_root_count - root_offset {
         transition root_offset < start_root_count {
             false -> EdgeExpandOutcome {
                     pending_count: pending_count,
@@ -599,8 +581,7 @@ public machine compute_computation_reach_with_scratch(
         requires described_count <= described_stack.length
         ensures result.pending_count <= pending_stack.length
         ensures result.described_count <= described_stack.length
-        terminates by edge_count - edge_offset
-    {
+        terminates by edge_count - edge_offset {
         transition edge_offset < edge_count {
             false -> EdgeExpandOutcome {
                     pending_count: pending_count,
@@ -702,8 +683,7 @@ public machine compute_computation_reach_with_scratch(
         requires executed_count <= executed_output.length
         ensures result.source_count <= source_output.length
         ensures result.executed_count <= executed_output.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition (pending_count > 0u64 || described_count > 0u64) && remaining_steps > 0u64 {
             false ->
                 ComputationReachResult {
@@ -781,8 +761,7 @@ public machine compute_computation_reach_with_scratch(
         requires executed_count <= executed_output.length
         ensures result.source_count <= source_output.length
         ensures result.executed_count <= executed_output.length
-        terminates by next_remaining_steps
-    {
+        terminates by next_remaining_steps {
         match |demand_types|::symbol_key_is_valid(popped_symbol) {
             false ->
                 drain_worklists(
@@ -907,8 +886,7 @@ public machine compute_computation_reach_with_scratch(
         requires next_executed_count <= executed_output.length
         ensures result.source_count <= source_output.length
         ensures result.executed_count <= executed_output.length
-        terminates by next_remaining_steps
-    {
+        terminates by next_remaining_steps {
         let found_row: DependencyLookup = find_dependency_row(dependency_slots, normalized_symbol);
         match found_row.found && found_row.slot_index < dependency_slots.length {
             false ->
@@ -987,8 +965,7 @@ public machine compute_computation_reach(
     requires start_root_start <= start_roots.length
     requires start_root_count <= start_roots.length - start_root_start
     ensures result.source_count <= source_output.length
-    ensures result.executed_count <= executed_output.length
-{
+    ensures result.executed_count <= executed_output.length {
     mutable worklists: ReachWorklistScratch = ReachWorklistScratch { .. };
     compute_computation_reach_with_scratch(
         dependency_slots,
@@ -1013,8 +990,7 @@ public machine build_no_first_step_diagnostic(
     notes_output: @mutable [CycleDiagnosticNote]
 ) -> CycleDiagnosticHeader
     reaches none
-    requires cycle_length <= cycle_positions.length
-{
+    requires cycle_length <= cycle_positions.length {
     match cycle_length == 0u64 {
         true ->
             CycleDiagnosticHeader {
@@ -1089,8 +1065,7 @@ public machine build_no_first_step_diagnostic(
         requires cycle_length <= cycle_positions.length
         requires cycle_index <= cycle_length
         requires written_count <= notes_output.length
-        terminates by cycle_length - cycle_index
-    {
+        terminates by cycle_length - cycle_index {
         transition cycle_index < cycle_length {
             false -> written_count,
             true ->
@@ -1218,8 +1193,7 @@ public machine settle_in_demand_order_slices(
     round_demands_scratch: @mutable [RoundDemandRow],
     batch_judgments_scratch: @mutable [JudgedCallRecord]
 ) -> u8
-    reaches none
-{
+    reaches none {
     log.status = SETTLE_STATUS_OK;
     log.rounds_executed = 0u64;
     log.programs_prepared = 0u64;
@@ -1367,8 +1341,7 @@ public machine settle_in_demand_order_slices(
         requires holder_end <= holder_symbols.length
         requires written_count <= flat_holders.length
         ensures result.read_count <= flat_holders.length
-        terminates by holder_end - holder_offset
-    {
+        terminates by holder_end - holder_offset {
         transition holder_offset < holder_end {
             false -> BuildInputsOutcome { status: SETTLE_STATUS_OK, read_count: written_count },
             true ->
@@ -1397,8 +1370,7 @@ public machine settle_in_demand_order_slices(
         requires executed_index <= executed_count
         requires written_count <= flat_reads.length
         ensures result.read_count <= flat_reads.length
-        terminates by executed_count - executed_index
-    {
+        terminates by executed_count - executed_index {
         transition executed_index < executed_count {
             false -> BuildInputsOutcome { status: SETTLE_STATUS_OK, read_count: written_count },
             true ->
@@ -1428,8 +1400,7 @@ public machine settle_in_demand_order_slices(
         reaches none
         requires source_count <= source_symbols.length
         requires source_index <= source_count
-        terminates by source_count - source_index
-    {
+        terminates by source_count - source_index {
         transition source_index < source_count {
             false -> {},
             true -> {
@@ -1491,8 +1462,7 @@ public machine settle_in_demand_order_slices(
         requires holder_count <= flat_holders.length
         requires read_count <= flat_reads.length
         ensures result.read_count <= flat_reads.length
-        terminates by descriptors.length - value_index
-    {
+        terminates by descriptors.length - value_index {
         transition value_index < descriptors.length {
             false ->
                 match holder_count > 4294967295u64 || read_count > 4294967295u64 {
@@ -1626,8 +1596,7 @@ public machine settle_in_demand_order_slices(
         requires round_length <= round_demands.length
         requires entry_index <= round_length
         requires planned_count <= entry_index
-        terminates by round_length - entry_index
-    {
+        terminates by round_length - entry_index {
         transition entry_index < round_length {
             false -> planned_count,
             true -> {
@@ -1678,8 +1647,7 @@ public machine settle_in_demand_order_slices(
         requires round_length <= round_demands.length
         requires entry_index <= round_length
         requires chunk_count <= entry_index
-        terminates by round_length - entry_index
-    {
+        terminates by round_length - entry_index {
         transition entry_index < round_length {
             false -> chunk_count,
             true -> {
@@ -1724,8 +1692,7 @@ public machine settle_in_demand_order_slices(
         requires batch_count <= round_demands.length - batch_start
         requires batch_count <= batch_judgments.length
         requires item_offset <= batch_count
-        terminates by batch_count - item_offset
-    {
+        terminates by batch_count - item_offset {
         transition item_offset < batch_count {
             false -> BatchEvalOutcome { status: SETTLE_STATUS_OK, served: served_so_far },
             true -> {
@@ -1837,8 +1804,7 @@ public machine settle_in_demand_order_slices(
         requires batch_judgments.length >= 1u64
         requires batch_start <= round_length
         requires effective_workers >= 1u64
-        terminates by remaining_batches
-    {
+        terminates by remaining_batches {
         transition batch_start < round_length && remaining_batches > 0u64 {
             false -> BatchEvalOutcome { status: SETTLE_STATUS_OK, served: served_so_far },
             true -> {
@@ -1938,8 +1904,7 @@ public machine settle_in_demand_order_slices(
         reaches none
         requires effective_workers >= 1u64
         requires batch_judgments.length >= 1u64
-        terminates by remaining_rounds
-    {
+        terminates by remaining_rounds {
         transition remaining_rounds > 0u64 {
             false -> SETTLE_STATUS_ORDER_FAILED,
             true -> {
@@ -2131,8 +2096,7 @@ public machine settle_in_demand_order(
     fail_refresh_round_number: u64,
     log: @mutable SettlementExecutionLog
 ) -> u8
-    reaches none
-{
+    reaches none {
     mutable log_hdr: SettlementLogHeader = settlement_log_header_empty();
     mutable inputs_scratch: SettleInputsScratch = SettleInputsScratch { .. };
     mutable reach_scratch: ReachOutputScratch = ReachOutputScratch { .. };

@@ -22,8 +22,7 @@ public machine scan_top_level(
     delimiter: u8,
     scope: ScanScope
 ) -> u64
-    ensures result <= kinds.length
-{
+    ensures result <= kinds.length {
     scan(kinds, 0u64, delimiter, scope, 0u64, 0u64, 0u64)
 
     machine scan(
@@ -37,8 +36,7 @@ public machine scan_top_level(
     ) -> u64
         requires index <= kinds.length
         ensures result <= kinds.length
-        terminates by kinds.length - index
-    {
+        terminates by kinds.length - index {
         transition index < kinds.length {
             false -> kinds.length,
             true -> {

@@ -67,6 +67,7 @@ public machine is_core(
                 expected
             )
     }
+
     machine relative(
         path: @[u8],
         root: @[u8],
@@ -84,6 +85,7 @@ public machine is_core(
             _ -> false
         }
     }
+
     machine exact(
         relative: @[u8],
         source: @[u8],

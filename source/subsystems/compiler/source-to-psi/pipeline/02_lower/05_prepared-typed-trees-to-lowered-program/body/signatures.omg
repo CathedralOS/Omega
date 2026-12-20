@@ -77,8 +77,7 @@ machine runtime_position_step(
     requires index <= source
     requires runtime <= index
     ensures result <= source
-    terminates by source - index
-{
+    terminates by source - index {
     transition index == source {
         true -> runtime,
         false ->
@@ -97,8 +96,7 @@ public machine runtime_parameter_position(
     source: u64
 ) -> u64
     requires count <= formals.length
-    ensures result <= count
-{
+    ensures result <= count {
     transition {
         source >= count -> count,
         formals[source].is_erased -> count,
@@ -115,8 +113,7 @@ machine source_position_step(
     requires count <= formals.length
     requires index <= count
     ensures result <= count
-    terminates by count - index
-{
+    terminates by count - index {
     transition {
         index == count -> count,
         formals[index].is_erased -> source_position_step(formals, count, remaining, index + 1u64),
@@ -133,8 +130,7 @@ public machine source_parameter_position(
     runtime: u64
 ) -> u64
     requires count <= formals.length
-    ensures result <= count
-{
+    ensures result <= count {
     match runtime >= count {
         true -> count,
         false -> source_position_step(formals, count, runtime, 0u64)
@@ -152,8 +148,7 @@ machine count_places_step(
     requires count < 18446744073709551615u64
     requires places <= index
     ensures result <= count
-    terminates by count - index
-{
+    terminates by count - index {
     transition index == count {
         true -> places,
         false ->
@@ -172,8 +167,7 @@ public machine structural_result_place(
     result_is_record: bool
 ) -> u64
     requires count <= formals.length
-    requires count < 18446744073709551615u64
-{
+    requires count < 18446744073709551615u64 {
     match result_is_record {
         false -> 0u64,
         true -> count_places_step(formals, count, 0u64, 0u64) + 1u64
@@ -186,8 +180,7 @@ public machine structural_result_place(
 machine formal_width(
     formal: FormalDescriptor
 ) -> u64
-    ensures result <= 4294967295u64
-{
+    ensures result <= 4294967295u64 {
     match formal.is_borrowed {
         true -> formal.proof_field_count as u64,
         false ->
@@ -212,8 +205,7 @@ machine formal_positions_step(
     requires count <= 4294967295u64
     requires index <= count
     requires start <= index * 4294967295u64
-    terminates by count - index
-{
+    terminates by count - index {
     transition index == count {
         true -> start,
         false -> {
@@ -243,8 +235,7 @@ public machine compute_formal_positions(
     requires count <= formals.length
     requires count <= out_starts.length
     requires count <= out_ends.length
-    requires count <= 4294967295u64
-{
+    requires count <= 4294967295u64 {
     formal_positions_step(formals, count, 0u64, 0u64, out_starts, out_ends)
 }
 
@@ -264,8 +255,7 @@ machine number_erased_values(
     requires index <= count
     requires erased_base <= 4294967296u64
     requires offset <= index * 4294967295u64
-    terminates by count - index
-{
+    terminates by count - index {
     transition index == count {
         true -> {
             erased_base + offset
@@ -302,8 +292,7 @@ machine number_runtime_values(
     requires index <= count
     requires assigned <= index
     requires first_erased <= count
-    terminates by count - index
-{
+    terminates by count - index {
     transition index == count {
         true -> {
             match result_is_declared {
@@ -343,8 +332,7 @@ public machine compute_formal_value_columns(
 ) -> u64
     requires count <= formals.length
     requires count <= out_value_ids.length
-    requires count <= 4294967295u64
-{
+    requires count <= 4294967295u64 {
     number_runtime_values(formals, count, 0u64, 0u64, count, result_is_declared, out_value_ids)
 }
 

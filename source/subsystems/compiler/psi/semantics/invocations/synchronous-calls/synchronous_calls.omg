@@ -25,6 +25,7 @@ public const SUBJ_APPLICATION: u8 = 2u8;
 
 public data BoundaryBinding [copy] {
     boundary: u64;
+
     machine: u64;
 }
 
@@ -91,8 +92,7 @@ machine bit_for(
 machine popcount16(
     mask: u64
 ) -> u64
-    ensures result <= 16u64
-{
+    ensures result <= 16u64 {
     let x0: u64 = mask & 65535u64;
     let x1: u64 = (x0 & 21845u64) + ((x0 >> 1u64) & 21845u64);
     let x2: u64 = (x1 & 13107u64) + ((x1 >> 2u64) & 13107u64);
@@ -107,8 +107,7 @@ machine popcount16(
 machine popcount64(
     mask: u64
 ) -> u64
-    ensures result <= 64u64
-{
+    ensures result <= 64u64 {
     let lo: u64 = popcount16(mask & 65535u64) + popcount16((mask >> 16u64) & 65535u64);
     let hi: u64 = popcount16((mask >> 32u64) & 65535u64) + popcount16((mask >> 48u64) & 65535u64);
     lo + hi
@@ -121,8 +120,7 @@ machine bsearch_u64(
     hi: u64
 ) -> bool
     requires lo <= hi, hi <= sorted.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     match lo >= hi {
         true -> false,
         false -> {
@@ -156,8 +154,7 @@ machine bsearch_binding(
     hi: u64
 ) -> LookupU64
     requires lo <= hi, hi <= bindings.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     match lo >= hi {
         true -> LookupU64 { found: false, value: 0u64 },
         false -> {
@@ -190,8 +187,7 @@ machine find_machine_loop(
     idx: u64
 ) -> LookupU64
     requires idx <= machines.length
-    terminates by machines.length - idx
-{
+    terminates by machines.length - idx {
     match idx < machines.length {
         false -> LookupU64 { found: false, value: 0u64 },
         true ->
@@ -208,8 +204,7 @@ machine find_boundary_loop(
     idx: u64
 ) -> LookupU64
     requires idx <= boundaries.length
-    terminates by boundaries.length - idx
-{
+    terminates by boundaries.length - idx {
     match idx < boundaries.length {
         false -> LookupU64 { found: false, value: 0u64 },
         true ->
@@ -226,8 +221,7 @@ machine find_service_loop(
     idx: u64
 ) -> LookupU64
     requires idx <= services.length
-    terminates by services.length - idx
-{
+    terminates by services.length - idx {
     match idx < services.length {
         false -> LookupU64 { found: false, value: 0u64 },
         true ->
@@ -266,8 +260,7 @@ machine push_machine_edges_loop(
 ) -> PushEdgesResult
     requires off <= len, pending_len <= pending.length
     ensures result.pending_len <= pending.length
-    terminates by len - off
-{
+    terminates by len - off {
     match off < len {
         false -> PushEdgesResult { ok: true, pending_len: pending_len },
         true ->
@@ -287,8 +280,7 @@ machine clear_bools_loop(
     idx: u64
 )
     requires idx <= buf.length
-    terminates by buf.length - idx
-{
+    terminates by buf.length - idx {
     match idx < buf.length {
         false -> {},
         true -> {
@@ -318,8 +310,7 @@ machine closure_dfs(
     unvisited: u64
 ) -> ClosureResult
     requires pending.length <= 1000000u64, pending_len <= pending.length, unvisited <= 2000000u64
-    terminates by 1000001u64 * unvisited + pending_len
-{
+    terminates by 1000001u64 * unvisited + pending_len {
     match pending_len == 0u64 {
         true -> ClosureResult {
                 status: REACH_OK,
@@ -586,8 +577,7 @@ machine collect_instr_services_loop(
     acc_mask: u64
 ) -> LookupU64
     requires off <= len
-    terminates by len - off
-{
+    terminates by len - off {
     match off < len {
         false -> LookupU64 { found: true, value: acc_mask },
         true ->
@@ -619,8 +609,7 @@ machine collect_machines_services_loop(
     acc_mask: u64
 ) -> LookupU64
     requires idx <= m_len
-    terminates by m_len - idx
-{
+    terminates by m_len - idx {
     match idx < m_len {
         false -> LookupU64 { found: true, value: acc_mask },
         true ->
@@ -659,8 +648,7 @@ machine has_identity_loop(
     idx: u64
 ) -> bool
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx < len && idx < ids.length {
         false -> false,
         true ->
@@ -686,8 +674,7 @@ machine collect_boundaries_reach_loop(
     deps_len: u64
 ) -> ServiceReachResult
     requires idx <= b_len
-    terminates by b_len - idx
-{
+    terminates by b_len - idx {
     match idx < b_len {
         false -> ServiceReachResult {
                 status: REACH_OK,
@@ -878,8 +865,7 @@ machine gather_dep_services_loop(
     acc: u64
 ) -> u64
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count && idx < resolved_masks.length {
         false -> acc,
         true -> {
@@ -901,8 +887,7 @@ machine resolve_ready_row_loop(
     idx: u64
 ) -> u64
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count && idx < fixed_masks.length && idx < deps_masks.length && idx < resolved_services.length {
         false -> resolved_mask,
         true -> {
@@ -931,8 +916,7 @@ machine resolve_rows_fixed_point(
     unresolved: u64
 ) -> u64
     requires unresolved <= 64u64
-    terminates by unresolved
-{
+    terminates by unresolved {
     let next_mask: u64 = resolve_ready_row_loop(fixed_masks, deps_masks, count, resolved_mask, resolved_services, 0u64);
     match next_mask == resolved_mask {
         true -> resolved_mask,
@@ -952,8 +936,7 @@ machine all_bits_set_loop(
     idx: u64
 ) -> bool
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> true,
         true ->
@@ -971,8 +954,7 @@ machine check_ceilings_loop(
     idx: u64
 ) -> bool
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count && idx < resolved_services.length && idx < ceilings.length {
         false -> true,
         true ->
@@ -1031,8 +1013,7 @@ machine lower_bound_condition(
     hi: u64
 ) -> u64
     requires lo <= hi, hi <= rows.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     match lo >= hi {
         true -> lo,
         false -> {
@@ -1063,8 +1044,7 @@ machine include_subject_loop(
     acc_apps_mask: u64
 ) -> u64
     requires idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     match idx < rows.length {
         false -> acc_apps_mask,
         true -> {

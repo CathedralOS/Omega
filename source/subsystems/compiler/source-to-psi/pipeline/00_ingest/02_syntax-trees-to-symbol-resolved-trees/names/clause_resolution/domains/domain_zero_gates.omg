@@ -85,8 +85,7 @@ machine field_symbol_belongs_to_data(
     field_index: u64
 ) -> bool
     requires field_index <= field_symbols.length
-    terminates by field_symbols.length - field_index
-{
+    terminates by field_symbols.length - field_index {
     transition field_index >= field_symbols.length {
         true -> false,
         false ->
@@ -238,8 +237,7 @@ public machine zero_fold_expression_with_scratch(
         value_depth: u64,
         remaining_steps: u32
     ) -> ZeroFoldValue
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition work_depth == 0u64 {
             true ->
                 match value_depth == 1u64 && value_stack.length > 0u64 {
@@ -450,8 +448,7 @@ machine any_expression_gates_zero(
     value_stack: @mutable [ZeroFoldValue],
     step_budget: u32
 ) -> bool
-    terminates by remaining_count
-{
+    terminates by remaining_count {
     transition remaining_count == 0u64 {
         true -> false,
         false ->
@@ -491,8 +488,7 @@ machine any_variant_fact_is_constant_false(
     fact_offset: u64,
     remaining_count: u64
 ) -> bool
-    terminates by remaining_count
-{
+    terminates by remaining_count {
     transition remaining_count == 0u64 {
         true -> false,
         false ->
@@ -600,8 +596,7 @@ public machine resolve_guarded_case_member(
         chosen_variant: u32
     ) -> u32
         requires selection_index <= selections.length
-        terminates by selections.length - selection_index
-    {
+        terminates by selections.length - selection_index {
         transition selection_index >= selections.length {
             true -> chosen_variant,
             false -> {
@@ -626,8 +621,7 @@ public machine resolve_guarded_case_member(
         matched_field: u32
     ) -> u32
         requires field_index <= variant_fields.length
-        terminates by variant_fields.length - field_index
-    {
+        terminates by variant_fields.length - field_index {
         transition field_index >= variant_fields.length {
             true -> matched_field,
             false -> {
@@ -661,8 +655,7 @@ public machine resolve_lexical_subject_binding(
         first_match: u32
     ) -> LexicalSubjectResult
         requires local_index <= local_symbols.length
-        terminates by local_symbols.length - local_index
-    {
+        terminates by local_symbols.length - local_index {
         transition local_index >= local_symbols.length {
             true ->
                 match first_match == CLAUSE_ABSENT {

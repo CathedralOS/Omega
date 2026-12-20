@@ -11,8 +11,7 @@ public data PlacementAlphaBufs {
 public data PlacementAlphaFn = machine(bufs: @mutable PlacementAlphaBufs) crashes? Trap;
 
 public machine with_placement_alpha_bufs<const Test: PlacementAlphaFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: PlacementAlphaBufs;
     Test(@mutable bufs);
 }
@@ -27,8 +26,7 @@ public trait PlacementAlphaTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -41,8 +39,7 @@ public machine test_placement_alpha_cost_and_scheduling(
     bufs: @mutable PlacementAlphaBufs
 )
     satisfies PlacementAlphaTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Alpha plan_cost minimizes saves (bytes == copies), matching Rust Architecture::Alpha.
     mutable sample_plan: |pl|::PlacementPlan;
     sample_plan.pending = |pl|::SlotMask128 { lo: 0u64, hi: 0u64 };

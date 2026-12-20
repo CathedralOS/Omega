@@ -167,8 +167,7 @@ machine u64_slice_contains_loop(
 ) -> bool
     requires limit <= items.length
     requires idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     match idx < limit {
         false -> false,
         true ->
@@ -187,8 +186,7 @@ machine check_lifetime_args_loop(
 ) -> bool
     requires count <= owner_lifetimes.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> true,
         true -> {
@@ -453,8 +451,7 @@ machine find_body_field_loop(
 ) -> BodyFieldLookup
     requires idx <= fields.length
     requires found_count <= idx
-    terminates by fields.length - idx
-{
+    terminates by fields.length - idx {
     match idx < fields.length {
         false ->
             match found_count == 1u64 {

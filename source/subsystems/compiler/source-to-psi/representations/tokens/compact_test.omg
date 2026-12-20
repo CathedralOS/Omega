@@ -18,8 +18,7 @@ public trait CompactTests {
 public data CompactTestFn = machine(bufs: @mutable CompactTestBufs) crashes? Trap;
 
 public machine with_compact_bufs<const Test: CompactTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CompactTestBufs;
     Test(@mutable bufs);
 }
@@ -27,17 +26,17 @@ public machine with_compact_bufs<const Test: CompactTestFn>()
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -46,8 +45,7 @@ public machine test_all_120_compact_codes_round_trip_and_classify(
     bufs: @mutable CompactTestBufs
 )
     satisfies CompactTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |cm|::stream_init(@mutable bufs.stream, 0u32);
     check_all(0u8);
 
@@ -67,8 +65,7 @@ public machine test_all_120_compact_codes_round_trip_and_classify(
     )
         requires code <= |cm|::COMPACT_KIND_COUNT
         crashes? Trap
-        terminates by |cm|::COMPACT_KIND_COUNT - code
-    {
+        terminates by |cm|::COMPACT_KIND_COUNT - code {
         transition code < |cm|::COMPACT_KIND_COUNT {
             true -> {
                 let decoded: |cm|::TokenKind = |cm|::compact_decode(code);
@@ -112,8 +109,7 @@ public machine test_compact_stream_spans_and_literal_lookup(
     bufs: @mutable CompactTestBufs
 )
     satisfies CompactTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Simulates: let s = "hi"; (length 13)
     |cm|::stream_init(@mutable bufs.stream, 13u32);
     require_true(|cm|::stream_push_raw(@mutable bufs.stream, |cm|::compact_encode_keyword(|keywords|::KW_LET), 0u32));
@@ -150,8 +146,7 @@ public machine test_packed_literal_capacity_and_lookup(
     bufs: @mutable CompactTestBufs
 )
     satisfies CompactTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |cm|::stream_init(@mutable bufs.stream, 72u32);
     fill(@mutable bufs.stream, 0u64);
     check_all(@bufs.stream, 0u64);
@@ -170,8 +165,7 @@ public machine test_packed_literal_capacity_and_lookup(
     )
         requires index <= 24u64
         crashes? Trap
-        terminates by 24u64 - index
-    {
+        terminates by 24u64 - index {
         transition index < 24u64 {
             true -> {
                 stream.decoded_bytes[index] = index as u8;
@@ -188,8 +182,7 @@ public machine test_packed_literal_capacity_and_lookup(
     )
         requires index <= 24u64
         crashes? Trap
-        terminates by 24u64 - index
-    {
+        terminates by 24u64 - index {
         transition index < 24u64 {
             true -> {
                 let slice: |cm|::LiteralBytesSlice = |cm|::stream_literal_bytes(stream, index);
@@ -207,8 +200,7 @@ public machine test_last_token_and_literal_slots(
     bufs: @mutable CompactTestBufs
 )
     satisfies CompactTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let n: u64 = |cm|::COMPACT_MAX_TOKENS;
     |cm|::stream_init(@mutable bufs.stream, n as u32);
     bufs.stream.token_len = n - 1;
@@ -239,8 +231,7 @@ public machine test_literal_payload_offsets_across_large_strings(
     bufs: @mutable CompactTestBufs
 )
     satisfies CompactTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |cm|::stream_init(@mutable bufs.stream, 210008u32);
     require_true(|cm|::stream_finish_string_literal(@mutable bufs.stream, 0u32, 70000u64));
     require_true(|cm|::stream_finish_string_literal(@mutable bufs.stream, 70002u32, 70000u64));

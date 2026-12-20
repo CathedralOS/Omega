@@ -22,8 +22,7 @@ public machine append_entry_identities(
     requires used <= reserved.length
     requires roots.length <= reserved.length - used
     ensures used <= reserved.length && roots.length <= reserved.length - used && result == used + roots.length
-    ensures result <= reserved.length
-{
+    ensures result <= reserved.length {
     copy_root_identities(reserved, used, roots, 0u64);
     used + roots.length
 }
@@ -37,8 +36,7 @@ machine copy_root_identities(
     requires start <= reserved.length
     requires roots.length <= reserved.length - start
     requires index <= roots.length
-    terminates by roots.length - index
-{
+    terminates by roots.length - index {
     transition index < roots.length {
         false -> {},
         true -> {
@@ -58,8 +56,7 @@ machine sorted_contains_inner(
     requires hi <= reserved.length
     requires lo <= hi
     requires span <= hi - lo
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> false,
         false -> {
@@ -90,8 +87,7 @@ public machine sorted_contains_loop(
     hi: u64,
     target: u64
 ) -> bool
-    requires lo <= hi && hi <= reserved.length
-{
+    requires lo <= hi && hi <= reserved.length {
     sorted_contains_inner(reserved, hi, lo, hi - lo, target)
 }
 
@@ -103,8 +99,7 @@ public machine owns_allocated(
     next: u64,
     identity: u64
 ) -> bool
-    requires reserved_len <= reserved.length
-{
+    requires reserved_len <= reserved.length {
     (!has_next || identity < next) && !sorted_contains_loop(reserved, 0u64, reserved_len, identity)
 }
 
@@ -128,8 +123,7 @@ public machine allocate_staged_loop(
     fuel: u64
 ) -> AllocIdentityResult
     requires reserved_len <= reserved.length
-    terminates by fuel
-{
+    terminates by fuel {
     transition (!has_cursor || fuel == 0u64) {
         true -> AllocIdentityResult { ok: false, identity: 0u64, has_next: false, next: 0u64 },
         false -> {
@@ -158,8 +152,7 @@ public machine validate_reserve_host_at_cursor(
     staged_next: u64,
     host_identity: u64
 ) -> u8
-    requires reserved_len <= reserved.length
-{
+    requires reserved_len <= reserved.length {
     let cursor_regressed: bool = (cur_has_next && staged_has_next && staged_next < cur_next) || (!cur_has_next && staged_has_next);
     transition (cursor_regressed) {
         true -> RESERVE_MALFORMED,

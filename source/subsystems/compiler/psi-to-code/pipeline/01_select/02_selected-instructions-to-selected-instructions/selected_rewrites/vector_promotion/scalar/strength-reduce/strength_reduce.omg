@@ -69,8 +69,7 @@ public machine sr_propagate_single_def_copy_consts_csr(
     requires copy_offsets.length >= vreg_count + 1u64
     requires copy_targets.length >= copy_edges.length
     requires worklist.length >= vreg_count
-    ensures result <= vreg_count
-{
+    ensures result <= vreg_count {
     |rs|::propagate_single_def_copy_consts_csr(vreg_count, def_counts, copy_edges, has_const, const_values, copy_offsets, copy_targets, worklist)
 }
 

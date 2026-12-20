@@ -60,23 +60,20 @@ public machine tree_objects_cmp_git_path_slice(
     a: @[u8],
     b: @[u8]
 ) -> u64
-    reaches none
-{
+    reaches none {
     |gp|::cmp_git_path_slice(a, b)
 }
 
 public machine tree_objects_hash_git_path_slice(
     bytes: @[u8]
 ) -> u64
-    reaches none
-{
+    reaches none {
     |gp|::hash_git_path_slice(bytes)
 }
 
 public machine tree_objects_unique_path_slice_header_empty(
 ) -> |gp|::UniquePathSliceHeader
-    reaches none
-{
+    reaches none {
     |gp|::unique_path_slice_header_empty()
 }
 
@@ -84,8 +81,7 @@ public machine tree_objects_unique_path_slice_reset(
     header: @mutable |gp|::UniquePathSliceHeader,
     slots: @mutable [u64]
 )
-    reaches none
-{
+    reaches none {
     |gp|::unique_path_slice_reset(header, slots);
 }
 
@@ -96,8 +92,7 @@ public machine tree_objects_unique_path_slice_contains(
     path_pool: @[u8],
     target: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     |gp|::unique_path_slice_contains(header, entries, slots, path_pool, target)
 }
 
@@ -109,8 +104,7 @@ public machine tree_objects_unique_path_slice_insert(
     path_offset: u64,
     path_len: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     |gp|::unique_path_slice_insert(header, entries, slots, path_pool, path_offset, path_len)
 }
 

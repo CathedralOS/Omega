@@ -98,8 +98,7 @@ machine failure_outcome(
     status: u64,
     detail_code: u64
 ) -> RequestStagingOutcome
-    reaches none
-{
+    reaches none {
     RequestStagingOutcome { status: status, detail_code: detail_code, .. }
 }
 
@@ -137,8 +136,7 @@ public machine admit_request_and_stage_sources(
     layout_checked_targets: @[u64],
     core_header_bytes: @[u8]
 ) -> RequestStagingOutcome
-    reaches none
-{
+    reaches none {
     mutable u64_scratch_a: [u64; 16];
     mutable u64_scratch_b: [u64; 16];
     mutable reach_seen: [bool; 16];
@@ -224,8 +222,7 @@ public machine admit_request_and_stage_sources_into(
     reach_seen: @mutable [bool],
     admitted_groups: @mutable [|product_declarations|::AdmittedTestGroupRow]
 ) -> RequestStagingOutcome
-    reaches none
-{
+    reaches none {
     let paging_fits: bool = |batch_paging|::page_directory_fits(summary.first_page, summary.page_count);
     match !paging_fits || summary.worker_count == 0u64 || batch_retained_flags.length > u64_scratch_a.length {
         true -> failure_outcome(REQUEST_STAGE_ERR_PAGING, 1u64),
@@ -346,8 +343,7 @@ machine admit_targets_and_roster(
     reach_seen: @mutable [bool],
     admitted_groups: @mutable [|product_declarations|::AdmittedTestGroupRow]
 ) -> RequestStagingOutcome
-    reaches none
-{
+    reaches none {
     let target_lookup: |source_targets|::TargetLookupResult = |source_targets|::find_target_by_name(all_targets, summary.selected_target_name_id);
     match !target_lookup.found || target_lookup.target_index >= all_targets.length {
         true -> failure_outcome(REQUEST_STAGE_ERR_ENTRY_TARGET, 1u64),
@@ -488,8 +484,7 @@ machine admit_roster_and_declarations(
     reach_seen: @mutable [bool],
     admitted_groups: @mutable [|product_declarations|::AdmittedTestGroupRow]
 ) -> RequestStagingOutcome
-    reaches none
-{
+    reaches none {
     let roots_bounded: bool = summary.product_roots.direct_count <= |entry_roots|::MAX_ROOT_SLOTS && summary.product_roots.cohort_count <= |entry_roots|::MAX_ROOT_SLOTS;
     match !roots_bounded {
         true -> failure_outcome(REQUEST_STAGE_ERR_ROSTER_POLICY, 1u64),
@@ -658,8 +653,7 @@ machine admit_declarations_and_stage(
     reach_seen: @mutable [bool],
     admitted_groups: @mutable [|product_declarations|::AdmittedTestGroupRow]
 ) -> RequestStagingOutcome
-    reaches none
-{
+    reaches none {
     let alignment_status: u8 = |product_declarations|::check_declaration_request_alignment(declared_operations, executed_operations, authored_formations);
     match alignment_status != |product_declarations|::DECL_OK {
         true -> failure_outcome(REQUEST_STAGE_ERR_PRODUCT_DECLARATION, alignment_status as u64),
@@ -791,8 +785,7 @@ machine stage_imports_files_layouts_and_core(
     u64_scratch_a: @mutable [u64],
     u64_scratch_b: @mutable [u64]
 ) -> RequestStagingOutcome
-    reaches none
-{
+    reaches none {
     let pending_status: u8 = |compile_build_entry|::check_pending_imports_have_declarations(pending_import_decl_counts);
     mutable missing_imports: |deferred_imports|::MissingImportReport;
     let deferred_status: u8 = |compile_build_entry|::require_deferred_build_imports(deferred_import_links, required_import_decls, @mutable missing_imports);

@@ -8,16 +8,14 @@ public trait RowValidationTests {
 public data RowValidationTestFn = machine() crashes? Trap;
 
 public machine run_row_validation_test<const Test: RowValidationTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -28,8 +26,7 @@ machine assert_true(
 
 public machine test_decoded_parts_admission_and_address_matching()
     satisfies RowValidationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let slots: [|rv|::MachineOperandSlot; 2] = [
         |rv|::MachineOperandSlot { operand_id: 0u64, view_id: 10u64 },
         |rv|::MachineOperandSlot { operand_id: 1u64, view_id: 20u64 }
@@ -124,8 +121,7 @@ public machine test_decoded_parts_admission_and_address_matching()
 
 public machine test_row_state_counts_and_integrity_roots()
     satisfies RowValidationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let states: [u64; 6] = [
         |rv|::STATE_ENCODED,
         |rv|::STATE_ENCODED,

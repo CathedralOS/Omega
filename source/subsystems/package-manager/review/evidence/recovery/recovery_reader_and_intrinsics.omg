@@ -133,8 +133,7 @@ machine min_u64(
     a: u64,
     b: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     match a < b {
         true -> a,
         false -> b
@@ -143,8 +142,7 @@ machine min_u64(
 
 public machine recovery_limits_default(
 ) -> PackagePolicyRecoveryLimits
-    reaches none
-{
+    reaches none {
     PackagePolicyRecoveryLimits {
         maximum_bytes: DEFAULT_MAX_RECOVERY_BYTES,
         maximum_field_bytes: DEFAULT_MAX_RECOVERY_FIELD_BYTES,
@@ -157,8 +155,7 @@ public machine recovery_limits_default(
 public machine recovery_limits_bounded(
     raw: PackagePolicyRecoveryLimits
 ) -> PackagePolicyRecoveryLimits
-    reaches none
-{
+    reaches none {
     PackagePolicyRecoveryLimits {
         maximum_bytes: min_u64(raw.maximum_bytes, DEFAULT_MAX_RECOVERY_BYTES),
         maximum_field_bytes: min_u64(raw.maximum_field_bytes, DEFAULT_MAX_RECOVERY_FIELD_BYTES),
@@ -172,8 +169,7 @@ public machine reader_init(
     input_len: u64,
     raw_limits: PackagePolicyRecoveryLimits
 ) -> ReaderInitResult
-    reaches none
-{
+    reaches none {
     let lim: PackagePolicyRecoveryLimits = recovery_limits_bounded(raw_limits);
     match input_len > lim.maximum_bytes {
         true ->
@@ -206,8 +202,7 @@ public machine reader_init(
 public machine reader_usage(
     r: @PolicyRecoveryReader
 ) -> PackagePolicyRecoveryUsage
-    reaches none
-{
+    reaches none {
     let owned: u64 = match r.remaining_owned_bytes <= r.limits.maximum_owned_bytes {
         true -> r.limits.maximum_owned_bytes - r.remaining_owned_bytes,
         false -> 0u64
@@ -222,8 +217,7 @@ public machine reader_usage(
 public machine reader_finish(
     r: @PolicyRecoveryReader
 ) -> u8
-    reaches none
-{
+    reaches none {
     match r.offset == r.input_len {
         true -> REC_OK,
         false -> REC_ERR_TRAILING_BYTES
@@ -234,8 +228,7 @@ machine reader_charge_owned(
     r: @mutable PolicyRecoveryReader,
     bytes: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     match bytes > r.remaining_owned_bytes {
         true -> REC_ERR_ALLOCATION_LIMIT_EXCEEDED,
         false -> {
@@ -249,8 +242,7 @@ public machine reader_charge_elements(
     r: @mutable PolicyRecoveryReader,
     count: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     match count > r.remaining_elements {
         true -> REC_ERR_ELEMENT_LIMIT_EXCEEDED,
         false -> {
@@ -264,16 +256,14 @@ public machine reader_canonical_scratch(
     r: @mutable PolicyRecoveryReader,
     bytes: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     reader_charge_owned(r, bytes)
 }
 
 public machine reader_enter_nested(
     r: @mutable PolicyRecoveryReader
 ) -> u8
-    reaches none
-{
+    reaches none {
     match r.depth >= r.limits.maximum_depth {
         true -> REC_ERR_NESTING_LIMIT_EXCEEDED,
         false -> {
@@ -292,8 +282,7 @@ public machine reader_enter_nested(
 public machine reader_exit_nested(
     r: @mutable PolicyRecoveryReader
 )
-    reaches none
-{
+    reaches none {
     match r.depth > 0u64 {
         true -> {
             r.depth = r.depth - 1u64;
@@ -307,8 +296,7 @@ public machine reader_take(
     input: @[u8],
     len: u64
 ) -> ReadSpanResult
-    reaches none
-{
+    reaches none {
     let off: u64 = r.offset;
     let bound: u64 = min_u64(r.input_len, input.length);
     match off > bound || len > bound - off {
@@ -324,8 +312,7 @@ public machine reader_u8(
     r: @mutable PolicyRecoveryReader,
     input: @[u8]
 ) -> ReadU8Result
-    reaches none
-{
+    reaches none {
     let sp: ReadSpanResult = reader_take(r, input, 1u64);
     match sp.status != REC_OK {
         true -> ReadU8Result { status: sp.status, value: 0u8 },
@@ -341,8 +328,7 @@ machine read_u16_le_win(
     w: @[u8]
 ) -> u16
     requires w.length >= 2u64
-    reaches none
-{
+    reaches none {
     (w[0u64] as u16) | ((w[1u64] as u16) << 8u16)
 }
 
@@ -350,8 +336,7 @@ machine read_u32_le_win(
     w: @[u8]
 ) -> u32
     requires w.length >= 4u64
-    reaches none
-{
+    reaches none {
     (w[0u64] as u32) | ((w[1u64] as u32) << 8u32) | ((w[2u64] as u32) << 16u32) | ((w[3u64] as u32) << 24u32)
 }
 
@@ -359,8 +344,7 @@ machine read_u64_le_win(
     w: @[u8]
 ) -> u64
     requires w.length >= 8u64
-    reaches none
-{
+    reaches none {
     (w[0u64] as u64) | ((w[1u64] as u64) << 8u64) | ((w[2u64] as u64) << 16u64) | ((w[3u64] as u64) << 24u64) | ((w[4u64] as u64) << 32u64) | ((w[5u64] as u64) << 40u64) | ((w[6u64] as u64) << 48u64) | ((w[7u64] as u64) << 56u64)
 }
 
@@ -368,8 +352,7 @@ public machine reader_u16(
     r: @mutable PolicyRecoveryReader,
     input: @[u8]
 ) -> ReadU16Result
-    reaches none
-{
+    reaches none {
     let sp: ReadSpanResult = reader_take(r, input, 2u64);
     match sp.status != REC_OK {
         true -> ReadU16Result { status: sp.status, value: 0u16 },
@@ -388,8 +371,7 @@ public machine reader_u32(
     r: @mutable PolicyRecoveryReader,
     input: @[u8]
 ) -> ReadU32Result
-    reaches none
-{
+    reaches none {
     let sp: ReadSpanResult = reader_take(r, input, 4u64);
     match sp.status != REC_OK {
         true -> ReadU32Result { status: sp.status, value: 0u32 },
@@ -408,8 +390,7 @@ public machine reader_u64(
     r: @mutable PolicyRecoveryReader,
     input: @[u8]
 ) -> ReadU64Result
-    reaches none
-{
+    reaches none {
     let sp: ReadSpanResult = reader_take(r, input, 8u64);
     match sp.status != REC_OK {
         true -> ReadU64Result { status: sp.status, value: 0u64 },
@@ -428,8 +409,7 @@ public machine reader_boolean(
     r: @mutable PolicyRecoveryReader,
     input: @[u8]
 ) -> ReadBoolResult
-    reaches none
-{
+    reaches none {
     let b: ReadU8Result = reader_u8(r, input);
     match b.status != REC_OK {
         true -> ReadBoolResult { status: b.status, value: false },
@@ -446,8 +426,7 @@ public machine reader_digest(
     r: @mutable PolicyRecoveryReader,
     input: @[u8]
 ) -> ReadDigestResult
-    reaches none
-{
+    reaches none {
     mutable out: [u8; 32];
     let sp: ReadSpanResult = reader_take(r, input, 32u64);
     match sp.status != REC_OK {
@@ -468,8 +447,7 @@ public machine reader_digest(
         i: u64
     )
         requires src.length == 32u64 && dst.length == 32u64 && i <= 32u64
-        terminates by 32u64 - i
-    {
+        terminates by 32u64 - i {
         match i == 32u64 {
             true -> {},
             false -> {
@@ -484,8 +462,7 @@ machine bytes_eq(
     a: @[u8],
     b: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     match a.length != b.length {
         true -> false,
         false -> step(a, b, 0u64)
@@ -497,8 +474,7 @@ machine bytes_eq(
         i: u64
     ) -> bool
         requires x.length == y.length && i <= x.length
-        terminates by x.length - i
-    {
+        terminates by x.length - i {
         match i == x.length {
             true -> true,
             false ->
@@ -515,8 +491,7 @@ public machine reader_literal(
     input: @[u8],
     expected: @[u8]
 ) -> u8
-    reaches none
-{
+    reaches none {
     let sp: ReadSpanResult = reader_take(r, input, expected.length);
     match sp.status != REC_OK {
         true -> sp.status,
@@ -536,8 +511,7 @@ public machine reader_literal(
 machine is_valid_utf8(
     bytes: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     scan(bytes, 0u64)
 
     machine scan(
@@ -545,8 +519,7 @@ machine is_valid_utf8(
         i: u64
     ) -> bool
         requires i <= s.length
-        terminates by s.length - i
-    {
+        terminates by s.length - i {
         match i == s.length {
             true -> true,
             false -> {
@@ -643,8 +616,7 @@ public machine reader_bytes(
     r: @mutable PolicyRecoveryReader,
     input: @[u8]
 ) -> ReadSpanResult
-    reaches none
-{
+    reaches none {
     let len_res: ReadU64Result = reader_u64(r, input);
     match len_res.status != REC_OK {
         true -> ReadSpanResult { status: len_res.status, start: 0u64, len: 0u64 },
@@ -673,8 +645,7 @@ public machine reader_utf8_string(
     r: @mutable PolicyRecoveryReader,
     input: @[u8]
 ) -> ReadSpanResult
-    reaches none
-{
+    reaches none {
     let len_res: ReadU64Result = reader_u64(r, input);
     match len_res.status != REC_OK {
         true -> ReadSpanResult { status: len_res.status, start: 0u64, len: 0u64 },
@@ -710,8 +681,7 @@ machine checked_mul_u64(
     a: u64,
     b: u64
 ) -> ReadU64Result
-    reaches none
-{
+    reaches none {
     step(a, b, 0u64, 64u64)
 
     machine step(
@@ -720,8 +690,7 @@ machine checked_mul_u64(
         acc: u64,
         rem_bits: u64
     ) -> ReadU64Result
-        terminates by rem_bits
-    {
+        terminates by rem_bits {
         match y == 0u64 || rem_bits == 0u64 {
             true -> ReadU64Result { status: REC_OK, value: acc },
             false -> {
@@ -756,8 +725,7 @@ public machine reader_sequence_begin(
     minimum_encoded_bytes: u64,
     elem_owned_bytes: u64
 ) -> ReadU64Result
-    reaches none
-{
+    reaches none {
     let cnt_res: ReadU64Result = reader_u64(r, input);
     match cnt_res.status != REC_OK {
         true -> cnt_res,
@@ -811,8 +779,7 @@ machine all_zero_9(
     w: @[u8]
 ) -> bool
     requires w.length >= 10u64
-    reaches none
-{
+    reaches none {
     w[1u64] == 0u8 && w[2u64] == 0u8 && w[3u64] == 0u8 && w[4u64] == 0u8 && w[5u64] == 0u8 && w[6u64] == 0u8 && w[7u64] == 0u8 && w[8u64] == 0u8
         && w[9u64] == 0u8
 }
@@ -821,8 +788,7 @@ public machine decode_numeric_type(
     r: @mutable PolicyRecoveryReader,
     input: @[u8]
 ) -> ReadNumericTypeResult
-    reaches none
-{
+    reaches none {
     let empty: CompilerNumericType = CompilerNumericType { kind: 0u8, is_signed: false, width: 0u64 };
     let sp: ReadSpanResult = reader_take(r, input, 10u64);
     match sp.status != REC_OK {
@@ -892,8 +858,7 @@ public data ReadIntrinsicResult [copy] {
 
 machine empty_intrinsic(
 ) -> IntrinsicExecution
-    reaches none
-{
+    reaches none {
     mutable z32: [u8; 32];
     let znum: CompilerNumericType = CompilerNumericType { kind: 0u8, is_signed: false, width: 0u64 };
     IntrinsicExecution {
@@ -915,8 +880,7 @@ public machine decode_intrinsic_execution(
     input: @[u8],
     builtin_count: u16
 ) -> ReadIntrinsicResult
-    reaches none
-{
+    reaches none {
     mutable out: IntrinsicExecution = empty_intrinsic();
     let tag_res: ReadU8Result = reader_u8(r, input);
     match tag_res.status != REC_OK {

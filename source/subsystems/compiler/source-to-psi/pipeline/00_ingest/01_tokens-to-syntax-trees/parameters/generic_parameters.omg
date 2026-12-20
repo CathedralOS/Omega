@@ -67,8 +67,7 @@ public machine parse_generic_parameters(
     syntax: Syntax,
     tables: @mutable |trees|::SyntaxTreeTables
 ) -> Result
-    crashes? Trap
-{
+    crashes? Trap {
     transition |input|::cursor_code(stream, cursor) == LESS {
         false -> Result::Parsed {
                 binders: |decl|::GenericParameters { .. },
@@ -90,8 +89,7 @@ public machine parse_generic_parameters_with_stack(
     tables: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Result
-    crashes? Trap
-{
+    crashes? Trap {
     transition |input|::cursor_code(stream, cursor) == LESS {
         false -> Result::Parsed {
                 binders: |decl|::GenericParameters { .. },
@@ -135,8 +133,7 @@ machine parse_list(
     remaining: u64
 ) -> Result
     terminates by remaining
-    crashes? Trap
-{
+    crashes? Trap {
     transition remaining == 0 {
         true -> Result::Incomplete,
         false -> {
@@ -197,8 +194,7 @@ machine duplicate(
     offset: u32
 ) -> bool
     terminates by 4294967295u32 - offset
-    crashes? Trap
-{
+    crashes? Trap {
     let lifetime: u64 = (lifetimes as u64) + (offset as u64);
     let index: u64 = (types as u64) + (offset as u64);
     let named_lifetime: bool = lifetime < (page.lifetime_count as u64) && lifetime < page.lifetimes.length;
@@ -216,8 +212,7 @@ machine same_name(
     left: |spans|::SyntaxSpan,
     right: |spans|::SyntaxSpan
 ) -> bool
-    crashes? Trap
-{
+    crashes? Trap {
     left.start <= left.end && left.end <= source.length && right.start <= right.end && right.end <= source.length && |keywords|::lexeme_equals(
         @source[left.start..left.end],
         @source[right.start..right.end]
@@ -246,8 +241,7 @@ machine parse_binder(
     tables: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Binder
-    crashes? Trap
-{
+    crashes? Trap {
     let code: u8 = |input|::cursor_code(stream, cursor);
     let next: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
     let is_some: bool = word(source, stream, cursor, "some") && |tokens|::compact_is_identifier_for_parser(|input|::cursor_code(stream, next));
@@ -321,8 +315,7 @@ machine relation(
     tables: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Binder
-    crashes? Trap
-{
+    crashes? Trap {
     transition |annotations|::annotation_with_stack(source, stream, cursor, generation, tables, stack) {
         |annotations|::Read::Incomplete -> Binder::Incomplete,
         |annotations|::Read::Refused { error, site } -> Binder::Refused { error: Error::Annotation { issue: error }, site: site },
@@ -350,8 +343,7 @@ machine annotated(
     tables: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Binder
-    crashes? Trap
-{
+    crashes? Trap {
     transition is_const && |input|::cursor_code(stream, cursor) == MACHINE {
         true -> {
             let next: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);

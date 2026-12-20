@@ -27,8 +27,7 @@ public machine structural_window_origins(
         index: u64
     ) -> bool
         requires index <= origins.length
-        terminates by origins.length - index
-    {
+        terminates by origins.length - index {
         transition {
             index == origins.length -> true,
             origins[index].place == 0u64 -> false,
@@ -44,8 +43,7 @@ public machine structural_window_origins(
         index: u64
     ) -> bool
         requires index <= parameters.length
-        terminates by parameters.length - index
-    {
+        terminates by parameters.length - index {
         transition {
             index == parameters.length -> false,
             parameters[index].place == place && |capabilities|::access_admits_referent(required_access, parameters[index].access) && |capabilities|::is_nonlinear_multiplicity(parameters[index].multiplicity) ->
@@ -66,8 +64,7 @@ public machine structural_window_selects_child(
         remaining: u64
     ) -> bool
         requires remaining <= path.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> false,
             false -> {

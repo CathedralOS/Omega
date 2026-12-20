@@ -9,8 +9,7 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     match condition {
         true -> {},
         _ -> {
@@ -21,8 +20,7 @@ machine require_true(
 
 public machine test_sorted_upsert_and_merge()
     satisfies CompilerDriverAdvisoriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_entry: |advisories|::AdvisoryEntry = |advisories|::AdvisoryEntry {
         key: |advisories|::AdvisoryKey { path_rank: 0u64, byte_offset: 0u64, source_rank: 0u64 },
         alias_id: 0u64,
@@ -71,8 +69,7 @@ public machine test_sorted_upsert_and_merge()
 
 public machine test_merge_checks_capacity_before_marking_existing_entries()
     satisfies CompilerDriverAdvisoriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let a: |advisories|::AdvisoryKey = |advisories|::AdvisoryKey { path_rank: 1, .. };
     let b: |advisories|::AdvisoryKey = |advisories|::AdvisoryKey { path_rank: 2, .. };
     mutable rows: [|advisories|::AdvisoryEntry; 2];
@@ -96,8 +93,7 @@ public machine test_merge_checks_capacity_before_marking_existing_entries()
 
 public machine test_declaration_role_classification_and_deferred_span_filtering()
     satisfies CompilerDriverAdvisoriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Public or conformance declarations become roots; private top-level non-provider-defaults become candidates.
     require_true(|advisories|::classify_declaration_usage_role(true, true, true, true, false, true, false, true) == |advisories|::DECLARATION_ROLE_ROOT);
     require_true(|advisories|::classify_declaration_usage_role(true, true, false, false, true, true, false, false) == |advisories|::DECLARATION_ROLE_ROOT);

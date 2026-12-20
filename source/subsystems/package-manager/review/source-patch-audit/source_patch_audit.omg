@@ -71,8 +71,7 @@ machine copy_slice_bytes_loop(
     idx: u64
 )
     requires dst.length == src.length, idx <= dst.length
-    terminates by dst.length - idx
-{
+    terminates by dst.length - idx {
     transition idx < dst.length {
         true -> {
             dst[idx] = src[idx];
@@ -91,8 +90,7 @@ public machine bounded_slice_push_range(
     count: u64
 ) -> BoundedSliceResult
     requires src_off <= src.length, count <= src.length - src_off
-    ensures result.len <= dst.length || result.err != AUDIT_OK
-{
+    ensures result.len <= dst.length || result.err != AUDIT_OK {
     transition cur_len <= max_bytes && max_bytes <= dst.length && count <= max_bytes - cur_len {
         true -> {
             let end_dst: u64 = cur_len + count;
@@ -110,8 +108,7 @@ public machine bounded_out_push_range(
     src_off: u64,
     count: u64
 ) -> u8
-    requires src_off <= src.length, count <= src.length - src_off
-{
+    requires src_off <= src.length, count <= src.length - src_off {
     let res: BoundedSliceResult = bounded_slice_push_range(@mutable out.buf[..], out.len, out.max_bytes, src, src_off, count);
     out.len = res.len;
     res.err
@@ -130,8 +127,7 @@ machine format_u64_rev_loop(
     pos: u64
 ) -> u64
     requires pos <= 20u64, pos > 0u64
-    terminates by pos
-{
+    terminates by pos {
     let next_pos: u64 = pos - 1u64;
     let rem: u64 = v % 10u64;
     digits[next_pos] = 48u8 + (rem as u8);
@@ -172,8 +168,7 @@ machine is_clean_printable(
 machine hex_digit(
     n: u8
 ) -> u8
-    requires n < 16u8
-{
+    requires n < 16u8 {
     transition n < 10u8 {
         true -> {
             48u8 + n
@@ -194,8 +189,7 @@ machine push_escaped_slice_loop(
     run_start: u64
 ) -> BoundedSliceResult
     requires idx <= bytes.length, run_start <= idx
-    terminates by bytes.length - idx
-{
+    terminates by bytes.length - idx {
     transition idx < bytes.length {
         false -> {
             transition run_start < bytes.length {
@@ -244,8 +238,7 @@ machine escaped_fits_loop(
     rem: u64
 ) -> bool
     requires idx <= bytes.length
-    terminates by bytes.length - idx
-{
+    terminates by bytes.length - idx {
     transition idx < bytes.length {
         false -> true,
         true -> {
@@ -303,8 +296,7 @@ machine count_lf_loop(
     acc: u64
 ) -> u64
     requires idx <= bytes.length, acc <= idx
-    terminates by bytes.length - idx
-{
+    terminates by bytes.length - idx {
     transition idx < bytes.length {
         true -> {
             let next_acc: u64 = match bytes[idx] == 10u8 {
@@ -345,8 +337,7 @@ machine split_lines_slice_loop(
 ) -> SplitLinesResult
     requires idx <= bytes.length, start <= idx, count <= out.length
     ensures result.count <= out.length
-    terminates by bytes.length - idx
-{
+    terminates by bytes.length - idx {
     transition idx < bytes.length {
         false -> {
             transition start < bytes.length {
@@ -383,8 +374,7 @@ public machine split_lines_into(
     bytes: @[u8],
     out: @mutable [SourceLineSpan]
 ) -> SplitLinesResult
-    ensures result.count <= out.length
-{
+    ensures result.count <= out.length {
     split_lines_slice_loop(bytes, 0u64, 0u64, 0u64, out)
 }
 
@@ -411,8 +401,7 @@ machine has_nul_loop(
     idx: u64
 ) -> bool
     requires idx <= bytes.length
-    terminates by bytes.length - idx
-{
+    terminates by bytes.length - idx {
     transition idx < bytes.length {
         true -> {
             match bytes[idx] == 0u8 {
@@ -464,8 +453,7 @@ machine merge_snapshots_loop(
 ) -> MergeDiffSummary
     requires base_len <= base.length, bi <= base_len, base_len <= 1000000u64
     requires cand_len <= cand.length, ci <= cand_len, cand_len <= 1000000u64
-    terminates by base_len - bi + (cand_len - ci)
-{
+    terminates by base_len - bi + (cand_len - ci) {
     transition bi < base_len && ci < cand_len {
         true -> {
             let b: SnapshotEntrySummary = base[bi];
@@ -578,8 +566,7 @@ machine snapshots_strictly_ascending_loop(
     idx: u64
 ) -> bool
     requires len <= entries.length, idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition len > 1u64 && idx < len - 1u64 {
         false -> true,
         true -> {
@@ -597,8 +584,7 @@ public machine merge_changed_entries(
     cand: @[SnapshotEntrySummary],
     cand_len: u64
 ) -> MergeDiffSummary
-    requires base_len <= base.length, cand_len <= cand.length
-{
+    requires base_len <= base.length, cand_len <= cand.length {
     transition base_len <= 1000000u64 && cand_len <= 1000000u64 && snapshots_strictly_ascending_loop(base, base_len, 0u64) && snapshots_strictly_ascending_loop(
             cand,
             cand_len,
@@ -640,8 +626,7 @@ machine edits_valid_and_fit_slice_loop(
     last_end: u64
 ) -> bool
     requires edits.length <= 1073741824u64, idx <= edits.length, hunk_count <= max_hunks
-    terminates by edits.length - idx
-{
+    terminates by edits.length - idx {
     transition idx < edits.length {
         false -> true,
         true -> {
@@ -687,8 +672,7 @@ machine coalesce_hunks_slice_loop(
 ) -> CoalesceHunksResult
     requires edits.length <= 1073741824u64, idx <= edits.length, hunk_count <= hunks.length
     ensures result.count <= hunks.length
-    terminates by edits.length - idx
-{
+    terminates by edits.length - idx {
     transition idx < edits.length {
         false -> CoalesceHunksResult { count: hunk_count, capacity_exceeded: false },
         true -> {
@@ -732,8 +716,7 @@ public machine coalesce_hunk_ranges_into(
     edits: @[EditStep],
     hunks: @mutable [HunkRange]
 ) -> CoalesceHunksResult
-    ensures result.count <= hunks.length
-{
+    ensures result.count <= hunks.length {
     transition edits.length <= 1073741824u64 && edits_valid_and_fit_slice_loop(edits, hunks.length, 0u64, 0u64, 0u64) {
         false -> CoalesceHunksResult { count: 0u64, capacity_exceeded: true },
         true -> coalesce_hunks_slice_loop(edits, 0u64, 0u64, hunks)
@@ -745,8 +728,7 @@ public machine coalesce_hunk_ranges(
     edit_len: u64,
     hunks: @mutable [HunkRange; 16]
 ) -> CoalesceHunksResult
-    requires edit_len <= edits.length, edit_len <= MAX_EDITS
-{
+    requires edit_len <= edits.length, edit_len <= MAX_EDITS {
     coalesce_hunk_ranges_into(@edits[0u64..edit_len], @mutable hunks[..])
 }
 
@@ -760,8 +742,7 @@ machine eq_bytes_loop(
     idx: u64
 ) -> bool
     requires a.length == b.length, idx <= a.length
-    terminates by a.length - idx
-{
+    terminates by a.length - idx {
     transition idx < a.length {
         true -> {
             match a[idx] == b[idx] {
@@ -802,8 +783,7 @@ machine all_ascii_ws_loop(
     idx: u64
 ) -> bool
     requires idx <= s.length
-    terminates by s.length - idx
-{
+    terminates by s.length - idx {
     transition idx < s.length {
         true -> {
             let b: u8 = s[idx];
@@ -822,8 +802,7 @@ machine starts_with_loop(
     idx: u64
 ) -> bool
     requires prefix.length <= s.length, idx <= prefix.length
-    terminates by prefix.length - idx
-{
+    terminates by prefix.length - idx {
     transition idx < prefix.length {
         true -> {
             match s[idx] == prefix[idx] {
@@ -893,8 +872,7 @@ machine count_path_components_loop(
 ) -> u64
     requires byte_index <= path_bytes.length
     requires component_count <= byte_index
-    terminates by path_bytes.length - byte_index
-{
+    terminates by path_bytes.length - byte_index {
     transition byte_index < path_bytes.length {
         false -> component_count,
         true -> {
@@ -947,8 +925,7 @@ machine compact_sorted_entries_loop(
     requires read_index <= entry_count
     requires write_index <= read_index
     ensures result <= entry_count
-    terminates by entry_count - read_index
-{
+    terminates by entry_count - read_index {
     transition read_index < entry_count {
         false -> write_index,
         true -> {
@@ -973,8 +950,7 @@ machine snapshots_non_decreasing_loop(
     idx: u64
 ) -> bool
     requires len <= entries.length, idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition len > 1u64 && idx < len - 1u64 {
         false -> true,
         true -> {
@@ -993,8 +969,7 @@ public machine compact_sorted_snapshot_entries_keep_last(
     entry_count: u64
 ) -> u64
     requires entry_count <= entries.length
-    ensures result <= entry_count
-{
+    ensures result <= entry_count {
     transition snapshots_non_decreasing_loop(@entries[..], entry_count, 0u64) {
         false -> 0u64,
         true -> compact_sorted_entries_loop(entries, entry_count, 0u64, 0u64)

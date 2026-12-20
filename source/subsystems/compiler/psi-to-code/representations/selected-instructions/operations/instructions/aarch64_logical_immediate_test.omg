@@ -16,8 +16,7 @@ public trait Aarch64ImmTests {
 public data Aarch64ImmTestFn = machine(bufs: @mutable Aarch64ImmTestBufs) crashes? Trap;
 
 public machine with_aarch64_imm_bufs<const Test: Aarch64ImmTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: Aarch64ImmTestBufs;
     Test(@mutable bufs);
 }
@@ -25,17 +24,17 @@ public machine with_aarch64_imm_bufs<const Test: Aarch64ImmTestFn>()
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -52,8 +51,7 @@ machine sweep_imm13(
 ) -> SweepCounts
     requires imm13 <= 8192u32 && total_valid <= 8192u32 && canonical_unique <= 8192u32
     crashes? Trap
-    terminates by 8192u32 - imm13
-{
+    terminates by 8192u32 - imm13 {
     transition imm13 < 8192u32 {
         true -> {
             let dec: |a64|::OptionalU64 = |a64|::aarch64_decode_logical_immediate(imm13);
@@ -84,8 +82,7 @@ public machine test_aarch64_logical_immediate_round_trips_all_valid_encodings(
     bufs: @mutable Aarch64ImmTestBufs
 )
     satisfies Aarch64ImmTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.dummy = 1u8;
     // Exhaustively check all 8,192 13-bit encodings:
     // 7,680 total valid 13-bit patterns and 5,334 unique canonical ARMv8-A 64-bit masks.

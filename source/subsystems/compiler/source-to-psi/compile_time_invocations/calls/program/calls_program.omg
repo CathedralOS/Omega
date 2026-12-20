@@ -128,8 +128,7 @@ public machine uses_target_layout(
     target_layout_application_count: u64,
     scalar_declaration_count: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     target_layout_application_count > 0u64 || scalar_declaration_count > 0u64
 }
 
@@ -137,8 +136,7 @@ public machine uses_target_layout(
 public machine needs_selected_provider(
     boundaries: @[BoundaryExecutionRow]
 ) -> bool
-    reaches none
-{
+    reaches none {
     scan(boundaries, 0u64)
 
     machine scan(
@@ -147,8 +145,7 @@ public machine needs_selected_provider(
     ) -> bool
         requires idx <= rows.length
         reaches none
-        terminates by rows.length - idx
-    {
+        terminates by rows.length - idx {
         match idx == rows.length {
             true -> false,
             false -> {
@@ -166,8 +163,7 @@ machine supply_lt(
     a: SupplyRow,
     b: SupplyRow
 ) -> bool
-    reaches none
-{
+    reaches none {
     match a.slot_idx != b.slot_idx {
         true -> a.slot_idx < b.slot_idx,
         false ->
@@ -186,8 +182,7 @@ machine supply_eq(
     a: SupplyRow,
     b: SupplyRow
 ) -> bool
-    reaches none
-{
+    reaches none {
     a.slot_idx == b.slot_idx && a.slot_gen == b.slot_gen && a.provider_idx == b.provider_idx && a.provider_gen == b.provider_gen
 }
 
@@ -199,8 +194,7 @@ machine supplies_are_sorted(
     requires count <= supplies.length
     requires idx <= count
     reaches none
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx == count {
         true -> true,
         false ->
@@ -223,8 +217,7 @@ machine sift_down_supplies(
     requires heap_size <= supplies.length
     requires root_index < heap_size
     reaches none
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -262,8 +255,7 @@ machine build_supplies_heap(
     requires heap_size <= supplies.length
     requires next_root <= heap_size
     reaches none
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -280,8 +272,7 @@ machine extract_supplies_heap(
 )
     requires heap_size <= supplies.length
     reaches none
-    terminates by heap_size
-{
+    terminates by heap_size {
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -300,8 +291,7 @@ machine sort_supplies_heapsort(
     count: u64
 )
     requires count <= supplies.length
-    reaches none
-{
+    reaches none {
     match count <= 1u64 {
         true -> {},
         false -> {
@@ -323,8 +313,7 @@ machine dedup_sorted_supplies(
     requires read_idx <= count
     ensures result <= count
     reaches none
-    terminates by count - read_idx
-{
+    terminates by count - read_idx {
     match read_idx < count && write_idx < count {
         false -> write_idx,
         true -> {
@@ -349,8 +338,7 @@ public machine sort_and_dedup_supplies(
 ) -> u64
     requires count <= supplies.length
     ensures result <= count
-    reaches none
-{
+    reaches none {
     match count <= 1u64 {
         true -> count,
         false -> {
@@ -370,8 +358,7 @@ public machine validate_selection_operands(
     root: u64
 ) -> u8
     requires operands.length <= 64u64
-    reaches none
-{
+    reaches none {
     mutable stack: [u64; 64];
     mutable visited: [u8; 64];
     validate_selection_operands_with_scratch(operands, root, @mutable stack[..], @mutable visited[..])
@@ -387,8 +374,7 @@ public machine validate_selection_operands_with_scratch(
     stack: @mutable [u64],
     visited: @mutable [u8]
 ) -> u8
-    reaches none
-{
+    reaches none {
     match root >= operands.length {
         true -> PLAN_OK,
         false ->
@@ -410,8 +396,7 @@ public machine validate_selection_operands_with_scratch(
         requires len <= visited.length
         requires idx <= len
         reaches none
-        terminates by len - idx
-    {
+        terminates by len - idx {
         match idx == len {
             true -> {},
             false -> {
@@ -432,8 +417,7 @@ public machine validate_selection_operands_with_scratch(
         requires sp <= stack.length
         requires cur <= end
         reaches none
-        terminates by end - cur
-    {
+        terminates by end - cur {
         match cur == end {
             true -> sp,
             false ->
@@ -464,8 +448,7 @@ public machine validate_selection_operands_with_scratch(
         requires sp <= stack.length
         requires rem_unvisited <= table.length
         reaches none
-        terminates by 1048577u64 * rem_unvisited + sp
-    {
+        terminates by 1048577u64 * rem_unvisited + sp {
         match sp == 0u64 {
             true -> PLAN_OK,
             false -> {
@@ -524,8 +507,7 @@ public machine plan_selected_precheck(
     root: u64
 ) -> PlanSelectedResult
     requires operands.length <= 64u64
-    reaches none
-{
+    reaches none {
     mutable stack: [u64; 64];
     mutable visited: [u8; 64];
     plan_selected_precheck_with_scratch(summary, operands, root, @mutable stack[..], @mutable visited[..])
@@ -541,8 +523,7 @@ public machine plan_selected_precheck_with_scratch(
     stack: @mutable [u64],
     visited: @mutable [u8]
 ) -> PlanSelectedResult
-    reaches none
-{
+    reaches none {
     match !summary.owner_valid || !summary.owner_has_provenance {
         true -> PlanSelectedResult {
                 status: PLAN_ERR_OWNER_INVALID,
@@ -624,8 +605,7 @@ machine contains_u32(
     requires len <= buf.length
     requires idx <= len
     reaches none
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx == len {
         true -> false,
         false ->
@@ -643,8 +623,7 @@ machine push_u32_checked(
 ) -> u64
     requires len <= buf.length
     ensures result <= buf.length
-    reaches none
-{
+    reaches none {
     match len < buf.length {
         true -> {
             buf[len] = value;
@@ -666,8 +645,7 @@ machine push_slice_u32(
     requires end <= src.length
     ensures result <= dst.length
     reaches none
-    terminates by end - cur
-{
+    terminates by end - cur {
     match cur == end {
         true -> dst_len,
         false -> {
@@ -691,8 +669,7 @@ public machine collect_tight_scope_roots(
     out_method_syms: @mutable [u32]
 ) -> TightScopeCounts
     requires out_method_reqs.length == out_method_syms.length
-    reaches none
-{
+    reaches none {
     let r0: u64 = push_u32_checked(out_roots, 0u64, caller);
     let r1: u64 = match declaration_symbol != INVALID_SYMBOL {
         true -> push_u32_checked(out_roots, r0, declaration_symbol),
@@ -722,8 +699,7 @@ public machine collect_tight_scope_roots(
         ensures result.root_count <= out_roots.length
         ensures result.supplied_method_count <= out_method_reqs.length
         reaches none
-        terminates by end - cur
-    {
+        terminates by end - cur {
         match cur == end {
             true -> TightScopeCounts {
                     root_count: r_len,
@@ -771,8 +747,7 @@ public machine collect_tight_scope_roots(
         requires out_method_reqs.length == out_method_syms.length
         requires m_len <= out_method_reqs.length
         reaches none
-        terminates by supplies.length - idx
-    {
+        terminates by supplies.length - idx {
         match idx == supplies.length {
             true -> TightScopeCounts {
                     root_count: r_len,
@@ -854,8 +829,7 @@ public machine collect_tight_scope_roots(
 public machine verify_accepted_entry(
     check: AcceptedEntryCheck
 ) -> AcceptedEntryOutcome
-    reaches none
-{
+    reaches none {
     match !check.has_entry {
         true -> AcceptedEntryOutcome { status: ACCEPT_ERR_NO_ENTRY, physical_symbol: INVALID_SYMBOL },
         false ->

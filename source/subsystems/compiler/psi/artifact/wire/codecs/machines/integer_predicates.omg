@@ -46,8 +46,7 @@ public machine evaluate(
         live: u64,
         remaining: u32
     ) -> Field
-        terminates by remaining
-    {
+        terminates by remaining {
         let invalid: Field = Field { .. };
         transition {
             remaining == 0 && reader.offset == bytes.length && live == 1 && stack.length != 0 -> stack[0],
@@ -153,8 +152,7 @@ machine leaf(
         index: u64
     ) -> bool
         requires index <= path.segments.length
-        terminates by path.segments.length - index
-    {
+        terminates by path.segments.length - index {
         transition {
             index == path.len -> key.depth != 0,
             index >= path.segments.length || key.depth >= key.ids.length -> false,
@@ -183,8 +181,7 @@ machine leaf(
         ty: |scalar|::ScalarType
     ) -> Field
         requires index <= fields.length
-        terminates by fields.length - index
-    {
+        terminates by fields.length - index {
         transition {
             index == fields.length -> Field { .. },
             fields[index].key.depth == key.depth && fields[index].key.element == key.element && same(@fields[index].key, key, key.depth) && |scalar|::same_type(fields[index].value.ty, ty) ->
@@ -198,8 +195,7 @@ machine leaf(
         b: @|homes|::FieldKey,
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 -> true,
             remaining > a.ids.length || remaining > b.ids.length || a.ids[remaining - 1] != b.ids[remaining - 1] -> false,

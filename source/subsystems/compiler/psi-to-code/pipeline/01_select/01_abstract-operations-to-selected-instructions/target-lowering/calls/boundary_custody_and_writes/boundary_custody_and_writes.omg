@@ -199,8 +199,7 @@ machine receipts_valid_loop(
     idx: u64
 ) -> bool
     requires idx <= indices.length
-    terminates by indices.length - idx
-{
+    terminates by indices.length - idx {
     transition idx < indices.length {
         false -> true,
         true ->
@@ -276,8 +275,7 @@ public machine validate_accessor_access_with_receipts(
 public machine validate_accessor_access(
     spec: @AccessorAccessSpec
 ) -> u8
-    requires spec.receipt_count <= MAX_RECEIPTS
-{
+    requires spec.receipt_count <= MAX_RECEIPTS {
     validate_accessor_access_with_receipts(spec, @spec.receipt_arg_indices[0u64..spec.receipt_count])
 }
 
@@ -290,8 +288,7 @@ machine rewrite_last_field_loop(
     remaining: u64
 ) -> u8
     requires remaining <= segments.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true -> ERR_ORIGIN_FIELD_NOT_FOUND,
         false -> {
@@ -437,8 +434,7 @@ machine paths_overlap_slices_loop(
     remaining: u64
 ) -> bool
     requires remaining <= a.length && remaining <= b.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true -> true,
         false -> {
@@ -469,8 +465,7 @@ machine projected_disjoint_flat_loop(
     idx: u64
 ) -> bool
     requires idx <= projected_spans.length
-    terminates by projected_spans.length - idx
-{
+    terminates by projected_spans.length - idx {
     transition idx < projected_spans.length {
         false -> true,
         true -> {
@@ -517,8 +512,7 @@ machine paths_may_overlap(
     b: @PathRow
 ) -> bool
     requires a.len <= MAX_PATH
-    requires b.len <= MAX_PATH
-{
+    requires b.len <= MAX_PATH {
     paths_may_overlap_slices(@a.segments[0u64..a.len], @b.segments[0u64..b.len])
 }
 
@@ -529,8 +523,7 @@ machine projected_disjoint_loop(
 ) -> bool
     requires idx <= projected.length
     requires written.len <= MAX_PATH
-    terminates by projected.length - idx
-{
+    terminates by projected.length - idx {
     transition idx < projected.length {
         false -> true,
         true ->
@@ -553,8 +546,7 @@ public machine check_byte_field_membership_disjoint(
     projected: @[PathRow],
     written: @PathRow
 ) -> u8
-    requires written.len <= MAX_PATH
-{
+    requires written.len <= MAX_PATH {
     match !require_disjoint {
         true -> ERR_OK,
         _ ->

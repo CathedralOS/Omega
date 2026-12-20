@@ -146,8 +146,7 @@ machine live_has_site_loop(
 ) -> bool
     requires live_count <= live.length
     requires idx <= live_count
-    terminates by live_count - idx
-{
+    terminates by live_count - idx {
     transition (idx == live_count) {
         true -> false,
         false -> {
@@ -167,8 +166,7 @@ machine loan_has_site_loop(
 ) -> bool
     requires loan_count <= loans.length
     requires idx <= loan_count
-    terminates by loan_count - idx
-{
+    terminates by loan_count - idx {
     transition (idx == loan_count) {
         true -> false,
         false -> {
@@ -188,8 +186,7 @@ public machine state_has_site(
     place: ActivationPlace
 ) -> bool
     requires live_count <= live.length
-    requires loan_count <= loans.length
-{
+    requires loan_count <= loans.length {
     live_has_site_loop(live, live_count, place, 0u64) || loan_has_site_loop(loans, loan_count, place, 0u64)
 }
 
@@ -206,8 +203,7 @@ machine select_live_loop(
     requires read_idx <= count
     requires write_idx <= count
     ensures result <= live.length
-    terminates by count - read_idx
-{
+    terminates by count - read_idx {
     transition (read_idx >= count || write_idx >= count) {
         true -> write_idx,
         false -> {
@@ -249,8 +245,7 @@ public machine state_select(
     positive: bool
 ) -> u64
     requires live_count <= live.length
-    ensures result <= live.length
-{
+    ensures result <= live.length {
     select_live_loop(live, live_count, subject, case_id, positive, 0u64, 0u64)
 }
 
@@ -262,8 +257,7 @@ machine any_live_under_loop(
 ) -> bool
     requires count <= live.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx == count) {
         true -> false,
         false -> {
@@ -287,8 +281,7 @@ machine copy_loans_loop(
     requires cur_count <= loans.length
     requires idx <= orig_count
     ensures result.count <= loans.length
-    terminates by orig_count - idx
-{
+    terminates by orig_count - idx {
     transition (idx == orig_count) {
         true -> StateOpResult { error: FLOW_OK, count: cur_count },
         false -> {
@@ -326,8 +319,7 @@ public machine state_copy_value(
 ) -> StateOpResult
     requires live_count <= live.length
     requires loan_count <= loans.length
-    ensures result.count <= loans.length
-{
+    ensures result.count <= loans.length {
     transition (any_live_under_loop(live, live_count, source, 0u64)) {
         true -> StateOpResult { error: FLOW_ERR_COPY_LIVE, count: loan_count },
         false -> {
@@ -348,8 +340,7 @@ machine origin_survives_outside_loop(
 ) -> bool
     requires count <= loans.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx == count) {
         true -> false,
         false -> {
@@ -378,8 +369,7 @@ machine surviving_child_depends_on_loop(
 ) -> bool
     requires count <= loans.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx == count) {
         true -> false,
         false -> {
@@ -400,8 +390,7 @@ machine check_ended_parents_loop(
 ) -> bool
     requires count <= loans.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx == count) {
         true -> true,
         false -> {
@@ -430,8 +419,7 @@ machine retire_loans_loop(
     requires read_idx <= count
     requires write_idx <= count
     ensures result <= loans.length
-    terminates by count - read_idx
-{
+    terminates by count - read_idx {
     transition (read_idx >= count || write_idx >= count) {
         true -> write_idx,
         false -> {
@@ -453,8 +441,7 @@ public machine state_close_loans(
     place: ActivationPlace
 ) -> StateOpResult
     requires loan_count <= loans.length
-    ensures result.count <= loans.length
-{
+    ensures result.count <= loans.length {
     transition (loan_count == 0u64) {
         true -> StateOpResult { error: FLOW_OK, count: 0u64 },
         false -> {
@@ -496,8 +483,7 @@ machine search_establish_reference_binary(
     requires low_index <= upper_bound
     requires remaining_span <= upper_bound - low_index
     ensures result.entry_index <= upper_bound
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> ReferenceSearchResult { found: false, entry_index: low_index },
         false -> {
@@ -568,8 +554,7 @@ public machine resolve_referenced_subject(
     remaining_steps: u64
 ) -> ActivationPlace
     requires reference_count <= references.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition remaining_steps == 0u64 || reference_count == 0u64 || place.depth == 0u8 || place.seg0 != SEGMENT_REFERENT {
         true -> place,
         false -> {
@@ -597,8 +582,7 @@ machine seed_suspending_worklist_loop(
     requires machine_slot <= machine_count
     requires worklist_length <= machine_slot
     ensures result <= machine_count
-    terminates by machine_count - machine_slot
-{
+    terminates by machine_count - machine_slot {
     transition machine_slot >= machine_count {
         true -> worklist_length,
         false -> {
@@ -625,8 +609,7 @@ machine mark_all_suspending_loop(
 )
     requires machine_count <= is_suspending.length
     requires machine_slot <= machine_count
-    terminates by machine_count - machine_slot
-{
+    terminates by machine_count - machine_slot {
     transition machine_slot >= machine_count {
         true -> {},
         false -> {
@@ -651,8 +634,7 @@ machine propagate_caller_edges_loop(
     requires edge_end <= caller_slots.length
     requires worklist_length <= worklist.length
     ensures result.worklist_length <= worklist.length
-    terminates by edge_end - edge_cursor
-{
+    terminates by edge_end - edge_cursor {
     transition edge_cursor >= edge_end {
         true -> CallerEdgeResult { worklist_length: worklist_length, malformed: false },
         false -> {
@@ -700,8 +682,7 @@ machine drain_suspending_worklist_loop(
     requires machine_count <= worklist.length
     requires machine_count < caller_offsets.length
     requires worklist_length <= worklist.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition worklist_length == 0u64 {
         true -> true,
         false -> {
@@ -760,8 +741,7 @@ machine count_suspending_loop(
     requires machine_slot <= machine_count
     requires total_count <= machine_slot
     ensures result <= machine_count
-    terminates by machine_count - machine_slot
-{
+    terminates by machine_count - machine_slot {
     transition machine_slot >= machine_count {
         true -> total_count,
         false -> {
@@ -784,8 +764,7 @@ public machine propagate_suspending_machines(
     requires machine_count <= is_suspending.length
     requires machine_count <= worklist.length
     requires machine_count < caller_offsets.length
-    ensures result <= machine_count
-{
+    ensures result <= machine_count {
     let initial_length: u64 = seed_suspending_worklist_loop(@is_suspending[..], machine_count, worklist, 0u64, 0u64);
     let ok: bool = drain_suspending_worklist_loop(is_suspending, machine_count, caller_offsets, caller_slots, worklist, initial_length, machine_count);
     transition ok {
@@ -817,8 +796,7 @@ machine u64_slice_is_sorted_loop(
 ) -> bool
     requires index >= 1u64
     requires index <= values.length
-    terminates by values.length - index
-{
+    terminates by values.length - index {
     transition index >= values.length {
         true -> true,
         false -> {
@@ -847,8 +825,7 @@ machine u64_slice_bsearch_loop(
 ) -> bool
     requires low <= values.length
     requires span <= values.length - low
-    terminates by span
-{
+    terminates by span {
     transition span == 0u64 {
         true -> false,
         false -> {
@@ -880,8 +857,7 @@ machine u64_slice_linear_contains_loop(
     target: u64
 ) -> bool
     requires index <= values.length
-    terminates by values.length - index
-{
+    terminates by values.length - index {
     transition index >= values.length {
         true -> false,
         false -> {
@@ -910,8 +886,7 @@ machine live_entries_is_sorted_loop(
 ) -> bool
     requires index >= 1u64
     requires index <= entries.length
-    terminates by entries.length - index
-{
+    terminates by entries.length - index {
     transition index >= entries.length {
         true -> true,
         false -> {
@@ -943,8 +918,7 @@ machine live_entries_partition_point_loop(
     requires low <= len
     requires span <= len - low
     ensures result <= len
-    terminates by span
-{
+    terminates by span {
     transition span == 0u64 {
         true -> low,
         false -> {
@@ -972,8 +946,7 @@ machine cfg_has_external_entry_to_block_loop(
     edge_index: u64
 ) -> bool
     requires edge_index <= cfg_edges.length
-    terminates by cfg_edges.length - edge_index
-{
+    terminates by cfg_edges.length - edge_index {
     transition edge_index >= cfg_edges.length {
         true -> false,
         false -> {
@@ -1010,8 +983,7 @@ machine check_live_entries_sorted_loop(
     cycle_sorted: bool
 ) -> u8
     requires index <= live_entries.length
-    terminates by live_entries.length - index
-{
+    terminates by live_entries.length - index {
     transition index >= live_entries.length {
         true -> CYCLE_CLAIM_LIFETIME_ITERATION,
         false -> {
@@ -1057,8 +1029,7 @@ machine check_live_entries_unsorted_loop(
     cycle_sorted: bool
 ) -> u8
     requires index <= live_entries.length
-    terminates by live_entries.length - index
-{
+    terminates by live_entries.length - index {
     transition index >= live_entries.length {
         true -> CYCLE_CLAIM_LIFETIME_ITERATION,
         false -> {

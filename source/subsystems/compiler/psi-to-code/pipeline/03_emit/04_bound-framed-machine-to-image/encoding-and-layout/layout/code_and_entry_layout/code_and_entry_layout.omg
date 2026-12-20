@@ -51,8 +51,7 @@ machine read_u32_le(
     bytes: @[u8],
     offset: u64
 ) -> u32
-    requires bytes.length >= 4u64 && offset <= bytes.length - 4u64
-{
+    requires bytes.length >= 4u64 && offset <= bytes.length - 4u64 {
     let b0: u32 = bytes[offset] as u32;
     let b1: u32 = (bytes[offset + 1u64] as u32) << 8u32;
     let b2: u32 = (bytes[offset + 2u64] as u32) << 16u32;
@@ -69,8 +68,7 @@ machine collect_spans_loop(
     written: u64
 ) -> CanonicalRegionsResult
     requires index <= spans.length && written <= out_regions.length
-    terminates by spans.length - index
-{
+    terminates by spans.length - index {
     match index >= spans.length {
         true -> CanonicalRegionsResult { ok: true, count: written },
         false -> {
@@ -128,8 +126,7 @@ machine sift_down_regions(
     heap_count: u64
 )
     requires heap_count <= regions.length && root_index < heap_count
-    terminates by heap_count - root_index
-{
+    terminates by heap_count - root_index {
     let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -165,8 +162,7 @@ machine build_regions_heap(
     region_count: u64
 )
     requires region_count <= regions.length && remaining_roots <= region_count
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -182,8 +178,7 @@ machine drain_regions_heap(
     heap_count: u64
 )
     requires heap_count <= regions.length
-    terminates by heap_count
-{
+    terminates by heap_count {
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -201,8 +196,7 @@ machine sort_regions_heapsort(
     regions: @mutable [NativeCodeRegion],
     region_count: u64
 )
-    requires region_count <= regions.length
-{
+    requires region_count <= regions.length {
     match region_count <= 1u64 {
         true -> {},
         false -> {
@@ -220,8 +214,7 @@ machine coalesce_regions_loop(
     previous_end: u64
 ) -> CanonicalRegionsResult
     requires count <= regions.length && read_idx <= count && write_idx <= read_idx
-    terminates by count - read_idx
-{
+    terminates by count - read_idx {
     match read_idx >= count {
         true -> CanonicalRegionsResult { ok: true, count: write_idx },
         false -> {
@@ -268,8 +261,7 @@ machine regions_sorted_by_offset_loop(
 ) -> bool
     requires count <= regions.length
     requires idx >= 1u64 && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> true,
         true ->
@@ -284,8 +276,7 @@ public machine regions_sorted_by_offset(
     regions: @[NativeCodeRegion],
     count: u64
 ) -> bool
-    requires count <= regions.length
-{
+    requires count <= regions.length {
     match count <= 1u64 {
         true -> true,
         false -> regions_sorted_by_offset_loop(regions, count, 1u64)
@@ -316,8 +307,7 @@ machine partition_point_regions_loop(
 ) -> u64
     requires lo <= regions.length && span <= regions.length - lo
     ensures result <= regions.length
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> lo,
         false -> {
@@ -394,8 +384,7 @@ machine validate_hosted_fixups_loop(
     previous_end: u64
 ) -> bool
     requires index <= fixups.length
-    terminates by fixups.length - index
-{
+    terminates by fixups.length - index {
     match index >= fixups.length {
         true -> true,
         false -> {
@@ -435,8 +424,7 @@ machine validate_physical_fixups_loop(
     previous_end: u64
 ) -> bool
     requires index <= fixup_offsets.length
-    terminates by fixup_offsets.length - index
-{
+    terminates by fixup_offsets.length - index {
     match index >= fixup_offsets.length {
         true -> true,
         false -> {
@@ -510,8 +498,7 @@ machine clear_bools_loop(
 )
     requires idx <= count
     requires count <= out.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> {},
         true -> {
@@ -528,8 +515,7 @@ machine is_identity_indexed_loop(
 ) -> bool
     requires idx <= count
     requires count <= block_ids.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> true,
         true ->
@@ -547,8 +533,7 @@ machine block_ids_strictly_sorted_loop(
 ) -> bool
     requires count <= block_ids.length
     requires idx >= 1u64 && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> true,
         true ->
@@ -563,8 +548,7 @@ public machine block_ids_strictly_sorted(
     block_ids: @[u64],
     count: u64
 ) -> bool
-    requires count <= block_ids.length
-{
+    requires count <= block_ids.length {
     match count <= 1u64 {
         true -> true,
         false -> block_ids_strictly_sorted_loop(block_ids, 1u64, count)
@@ -581,8 +565,7 @@ machine find_block_index_binary(
     requires count <= block_ids.length
     requires lo <= count
     requires len <= count - lo
-    terminates by len
-{
+    terminates by len {
     match len == 0u64 {
         true -> count,
         false -> {
@@ -614,8 +597,7 @@ machine find_block_index_loop(
 ) -> u64
     requires idx <= count
     requires count <= block_ids.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> count,
         true ->
@@ -640,8 +622,7 @@ machine mark_loop_headers_loop(
     requires block_count <= headers.length
     requires idx <= edge_count
     requires edge_count <= edges.length
-    terminates by edge_count - idx
-{
+    terminates by edge_count - idx {
     match idx < edge_count {
         false -> {},
         true -> {
@@ -680,8 +661,7 @@ public machine detect_x86_64_loop_headers_into(
 ) -> bool
     requires block_count <= block_ids.length
     requires block_count <= headers.length
-    requires edge_count <= edges.length
-{
+    requires edge_count <= edges.length {
     clear_bools_loop(headers, 0u64, block_count);
     match arch != ARCH_X86_64 || block_count <= 1u64 {
         true -> false,
@@ -707,8 +687,7 @@ public machine detect_x86_64_loop_headers(
 ) -> LoopHeadersResult
     requires block_count <= 16u64
     requires block_count <= block_ids.length
-    requires edge_count <= edges.length
-{
+    requires edge_count <= edges.length {
     mutable headers: [bool; 16];
     let identity: bool = detect_x86_64_loop_headers_into(arch, block_ids, block_count, edges, edge_count, @mutable headers[..]);
     LoopHeadersResult { headers: headers, used_identity_fast_path: identity }
@@ -725,8 +704,7 @@ machine clear_elided_fallthrough_loop_headers_loop(
     requires pred_ends_with_elided_jump.length == block_ids.length
     requires pred_elided_jump_target.length == block_ids.length
     requires idx >= 1u64 && idx <= block_ids.length
-    terminates by block_ids.length - idx
-{
+    terminates by block_ids.length - idx {
     transition idx < block_ids.length {
         false -> {},
         true -> {
@@ -753,8 +731,7 @@ public machine clear_elided_fallthrough_loop_headers(
 )
     requires block_ids.length == headers.length
     requires pred_ends_with_elided_jump.length == block_ids.length
-    requires pred_elided_jump_target.length == block_ids.length
-{
+    requires pred_elided_jump_target.length == block_ids.length {
     match block_ids.length <= 1u64 {
         true -> {},
         false -> clear_elided_fallthrough_loop_headers_loop(block_ids, pred_ends_with_elided_jump, pred_elided_jump_target, headers, 1u64)
@@ -784,8 +761,7 @@ machine lower_bound_machine_index_span(
 ) -> u64
     requires entry_count <= entries.length && low_index <= entry_count && span_length <= entry_count - low_index
     ensures result <= entry_count
-    terminates by span_length
-{
+    terminates by span_length {
     transition (span_length == 0u64) {
         true -> low_index,
         false -> {
@@ -818,8 +794,7 @@ public machine lookup_unique_machine_sorted(
     entry_count: u64,
     machine_id: u64
 ) -> UniqueLookupResult
-    requires entry_count <= entries.length
-{
+    requires entry_count <= entries.length {
     let start_index: u64 = lower_bound_machine_index_span(entries, entry_count, machine_id, 0u64, entry_count);
     match start_index < entry_count && entries[start_index].machine_id == machine_id {
         false -> UniqueLookupResult { status: UNIQUE_LOOKUP_MISSING, entry_index: 0u64 },
@@ -874,8 +849,7 @@ machine probe_seen_machine_overflow_loop(
     requires overflow_slots.length > 0u64
     requires start_slot < overflow_slots.length
     requires probe_step <= overflow_slots.length
-    terminates by overflow_slots.length - probe_step
-{
+    terminates by overflow_slots.length - probe_step {
     transition (probe_step == overflow_slots.length) {
         true -> SEEN_OVERFLOW_FULL,
         false -> {

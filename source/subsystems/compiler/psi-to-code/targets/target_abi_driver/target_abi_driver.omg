@@ -198,8 +198,7 @@ machine find_environment(
     index: u64
 ) -> u64
     requires index <= rows.length
-    terminates by rows.length - index
-{
+    terminates by rows.length - index {
     match index < rows.length {
         false -> rows.length,
         true ->
@@ -376,8 +375,7 @@ public machine verify_hosted_matrix_with_requests(
     requests: @[TargetAbiDriverRequest],
     results: @mutable [TargetAbiDriverReport]
 ) -> SixTargetMatrixReport
-    requires requests.length == results.length
-{
+    requires requests.length == results.length {
     let targets: [|target_profile|::NativeTarget; 9] = [
         |target_profile|::target_linux_x64(),
         |target_profile|::target_windows_x64(),
@@ -423,8 +421,7 @@ public machine verify_hosted_matrix_with_requests(
         index: u64
     )
         requires requests.length == results.length && index <= requests.length
-        terminates by requests.length - index
-    {
+        terminates by requests.length - index {
         transition index < requests.length {
             true -> {
                 results[index] = plan_request(workspace, requests[index], environments);
@@ -441,8 +438,7 @@ public machine verify_hosted_matrix_with_requests(
         target_index: u64
     ) -> SixTargetMatrixReport
         requires reports.length == 6u64 && target_index <= 6u64
-        terminates by 6u64 - target_index
-    {
+        terminates by 6u64 - target_index {
         transition target_index < 6u64 {
             true -> {
                 let profile: u8 = ALL_SIX_HOSTED_PROFILES[target_index];
@@ -499,8 +495,7 @@ public machine verify_hosted_matrix_with_requests(
         right_index: u64
     ) -> bool
         requires reports.length == 6u64 && left_index < 6u64 && right_index <= 6u64
-        terminates by 6u64 - right_index
-    {
+        terminates by 6u64 - right_index {
         match right_index < 6u64 {
             false -> true,
             _ ->
@@ -516,8 +511,7 @@ public machine verify_hosted_matrix_with_requests(
         left_index: u64
     ) -> bool
         requires reports.length == 6u64 && left_index <= 6u64
-        terminates by 6u64 - left_index
-    {
+        terminates by 6u64 - left_index {
         match left_index < 6u64 {
             false -> true,
             _ ->

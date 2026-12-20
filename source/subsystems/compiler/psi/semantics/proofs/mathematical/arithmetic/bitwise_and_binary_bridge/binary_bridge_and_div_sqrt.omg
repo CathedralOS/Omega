@@ -155,8 +155,7 @@ machine isqrt_u64_bit_step(
     remaining_steps: u8
 ) -> u64
     requires current_root <= SAFE_U64_ISQRT_ROOT_MAX
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     match remaining_steps == 0u8 || bit_shift >= 32u8 {
         true -> current_root,
         false -> {
@@ -613,8 +612,7 @@ machine bpeel_pi_step(
     binders: u8,
     remaining: u64
 ) -> |bol|::BridgePiStripResult
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> |bol|::BridgePiStripResult {
                 valid: false,
@@ -720,8 +718,7 @@ machine bverify_closed_loop(
     remaining_steps: u64
 ) -> u8
     requires work_handles.length >= 4u64 && work_depths.length >= work_handles.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     match stack_len == 0u64 {
         true -> |bol|::BRIDGE_STATUS_OK,
         false ->
@@ -878,8 +875,7 @@ machine verify_bridge_sig_step(
     remaining_steps: u64
 ) -> |bol|::BridgeVerifyReport
     requires assumption_count <= 1000000u64
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     match cursor >= arena.declaration_count {
         true ->
             |bol|::BridgeVerifyReport {

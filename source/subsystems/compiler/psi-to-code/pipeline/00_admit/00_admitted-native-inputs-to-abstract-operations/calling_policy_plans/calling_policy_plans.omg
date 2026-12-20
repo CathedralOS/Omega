@@ -66,8 +66,7 @@ public machine cpp_policy_cache_is_strictly_sorted(
     rows: @[|cp|::PolicyCacheRow],
     len: u64
 ) -> bool
-    requires len <= rows.length
-{
+    requires len <= rows.length {
     |cp|::policy_cache_is_strictly_sorted(rows, len)
 }
 
@@ -77,8 +76,7 @@ public machine cpp_cache_lookup_sorted(
     key_hi: u64,
     key_lo: u64
 ) -> u32
-    requires len <= rows.length
-{
+    requires len <= rows.length {
     |cp|::cache_lookup_sorted(rows, len, key_hi, key_lo)
 }
 
@@ -90,8 +88,7 @@ public machine cpp_cache_upsert_sorted(
     value_index: u32
 ) -> u64
     requires len <= rows.length
-    ensures result <= rows.length
-{
+    ensures result <= rows.length {
     |cp|::cache_upsert_sorted(rows, len, key_hi, key_lo, value_index)
 }
 
@@ -100,8 +97,7 @@ public machine cpp_cache_sort_and_dedup(
     len: u64
 ) -> u64
     requires len <= rows.length
-    ensures result <= len
-{
+    ensures result <= len {
     |cp|::cache_sort_and_dedup(rows, len)
 }
 
@@ -133,8 +129,7 @@ public machine cpp_boundary_shape_path_into(
     out_path: @mutable [|bs|::OpaquePathElement],
     node_state: @mutable [u8]
 ) -> |bs|::BoundaryShapePathSummary
-    ensures result.path_len <= out_path.length
-{
+    ensures result.path_len <= out_path.length {
     |bs|::boundary_shape_path_into(shapes, fields, root, target, stack, current_path, out_path, node_state)
 }
 
@@ -156,8 +151,7 @@ public machine cpp_resolve_opaque_representation_movement_into(
     node_state: @mutable [u8],
     seen_formals_scratch: @mutable [bool]
 ) -> |bs|::OpaqueMovementSummary
-    ensures result.path_len <= out_path.length
-{
+    ensures result.path_len <= out_path.length {
     |bs|::resolve_opaque_representation_movement_into(
         shapes,
         fields,

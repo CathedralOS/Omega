@@ -164,8 +164,7 @@ public machine find_tail_start_loop(
     index: u64
 ) -> u64
     requires index <= stmts.length
-    terminates by stmts.length - index
-{
+    terminates by stmts.length - index {
     match index >= count || index >= stmts.length {
         true -> count,
         false ->
@@ -182,8 +181,7 @@ public machine all_ordinary_when_loop(
     end: u64
 ) -> bool
     requires start <= stmts.length
-    terminates by stmts.length - start
-{
+    terminates by stmts.length - start {
     match start >= end || start >= stmts.length {
         true -> true,
         false -> {
@@ -202,8 +200,7 @@ public machine all_structural_eligible_loop(
     end: u64
 ) -> bool
     requires start <= stmts.length
-    terminates by stmts.length - start
-{
+    terminates by stmts.length - start {
     match start >= end || start >= stmts.length {
         true -> true,
         false -> {
@@ -384,8 +381,7 @@ public machine eval_guarded_chain_loop(
     definitely_taken: @mutable bool
 ) -> u64
     requires index <= arms.length
-    terminates by arms.length - index
-{
+    terminates by arms.length - index {
     match index >= arm_count || index >= arms.length {
         true -> disp_ok(),
         false -> {
@@ -513,8 +509,7 @@ public machine apply_sum_fallback_cases_loop(
 ) -> u64
     requires case_idx <= covered.length
     requires covered.length == case_failures.length
-    terminates by covered.length - case_idx
-{
+    terminates by covered.length - case_idx {
     match case_idx >= case_count || case_idx >= covered.length {
         true -> disp_ok(),
         false ->
@@ -600,8 +595,7 @@ public machine eval_sum_arms_loop(
 ) -> u64
     requires index <= arms.length
     requires covered.length == case_failures.length
-    terminates by arms.length - index
-{
+    terminates by arms.length - index {
     match index >= arm_count || index >= arms.length {
         true -> disp_ok(),
         false -> {
@@ -714,8 +708,7 @@ public machine count_covered_cases_loop(
     acc: u64
 ) -> u64
     requires index <= covered.length
-    terminates by covered.length - index
-{
+    terminates by covered.length - index {
     match index >= case_count || index >= covered.length {
         true -> acc,
         false -> {
@@ -777,8 +770,7 @@ public machine eval_record_arms_loop(
     exhaustive: @mutable bool
 ) -> u64
     requires index <= arms.length
-    terminates by arms.length - index
-{
+    terminates by arms.length - index {
     match index >= arm_count || index >= arms.length {
         true -> disp_ok(),
         false -> {
@@ -914,8 +906,7 @@ public machine push_case_failure_intrusive(
 ) -> u64
     requires case_index < case_head.length && case_index < case_tail.length && case_index < case_counts.length
     requires node_count < node_props.length && node_count < node_next.length
-    ensures result <= node_count + 1u64
-{
+    ensures result <= node_count + 1u64 {
     match node_count < 1000000u64 {
         false -> node_count,
         true -> {
@@ -959,8 +950,7 @@ machine collect_case_failures_loop(
     remaining_steps: u64
 ) -> u64
     requires written <= out_props.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition remaining_steps == 0u64 || cursor == 0u32 {
         true -> written,
         false -> {
@@ -984,7 +974,6 @@ public machine collect_case_failures_fifo(
     node_count: u64,
     out_props: @mutable [u64]
 ) -> u64
-    requires case_index < case_head.length
-{
+    requires case_index < case_head.length {
     collect_case_failures_loop(case_head[case_index], node_props, node_next, out_props, 0u64, node_count)
 }

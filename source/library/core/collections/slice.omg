@@ -1,12 +1,17 @@
-public machine slice_index<Element [copy]>(items: @[Element], index: u64) -> Element
-requires index < items.length {
+public machine slice_index<Element [copy]>(
+    items: @[Element],
+    index: u64
+) -> Element
+    requires index < items.length {
     items[index]
 }
 
 public machine slice_range<'backing, Element>(
-    items: @'backing [Element], start: u64, end: u64
+    items: @'backing [Element],
+    start: u64,
+    end: u64
 ) -> @'backing [Element]
-requires start <= end && end <= items.length
-ensures result.length == end - start {
+    requires start <= end && end <= items.length
+    ensures result.length == end - start {
     @items[start..end]
 }

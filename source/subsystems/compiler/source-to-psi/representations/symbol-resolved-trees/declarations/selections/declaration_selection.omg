@@ -118,8 +118,7 @@ machine bytes_eq(
     a: @[u8],
     b: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition a.length != b.length {
         true -> false,
         _ -> cmp(a, b, 0u64)
@@ -132,8 +131,7 @@ machine bytes_eq(
     ) -> bool
         requires a.length == b.length, idx <= a.length
         reaches none
-        terminates by a.length - idx
-    {
+        terminates by a.length - idx {
         transition {
             idx >= a.length -> true,
             a[idx] != b[idx] -> false,
@@ -145,8 +143,7 @@ machine bytes_eq(
 public machine intrinsic_simple(
     kind: u8
 ) -> AuthoredDeclarationSelectionIntrinsic
-    reaches none
-{
+    reaches none {
     AuthoredDeclarationSelectionIntrinsic { kind: kind, sub: 0u8, position: 0u32, role: 0u8 }
 }
 
@@ -154,16 +151,14 @@ public machine intrinsic_eq(
     a: AuthoredDeclarationSelectionIntrinsic,
     b: AuthoredDeclarationSelectionIntrinsic
 ) -> bool
-    reaches none
-{
+    reaches none {
     a.kind == b.kind && a.sub == b.sub && a.position == b.position && a.role == b.role
 }
 
 public machine selection_target_resolved(
     symbol: |sym|::SymbolHandle
 ) -> AuthoredDeclarationSelectionTarget
-    reaches none
-{
+    reaches none {
     AuthoredDeclarationSelectionTarget {
         kind: TARGET_KIND_RESOLVED,
         symbol: symbol,
@@ -175,8 +170,7 @@ public machine selection_target_resolved(
 public machine selection_target_late_bound(
     late_binding: u8
 ) -> AuthoredDeclarationSelectionTarget
-    reaches none
-{
+    reaches none {
     AuthoredDeclarationSelectionTarget {
         kind: TARGET_KIND_LATE_BOUND,
         symbol: |sym|::SymbolHandle { raw: |sym|::HANDLE_INVALID },
@@ -188,8 +182,7 @@ public machine selection_target_late_bound(
 public machine selection_target_intrinsic(
     intrinsic: AuthoredDeclarationSelectionIntrinsic
 ) -> AuthoredDeclarationSelectionTarget
-    reaches none
-{
+    reaches none {
     AuthoredDeclarationSelectionTarget {
         kind: TARGET_KIND_INTRINSIC,
         symbol: |sym|::SymbolHandle { raw: |sym|::HANDLE_INVALID },
@@ -202,8 +195,7 @@ public machine selection_target_eq(
     a: AuthoredDeclarationSelectionTarget,
     b: AuthoredDeclarationSelectionTarget
 ) -> bool
-    reaches none
-{
+    reaches none {
     match a.kind == b.kind {
         true ->
             match a.kind {
@@ -219,8 +211,7 @@ public machine selection_target_eq(
 public machine collection_measure_spelling(
     measure: u8
 ) -> @[u8]
-    reaches none
-{
+    reaches none {
     match measure {
         0u8 -> "length",
         1u8 -> "capacity",
@@ -231,8 +222,7 @@ public machine collection_measure_spelling(
 public machine collection_measure_from_spelling(
     spelling: @[u8]
 ) -> CollectionMeasureResult
-    reaches none
-{
+    reaches none {
     transition {
         bytes_eq(spelling, "length") -> CollectionMeasureResult { found: true, measure: MEASURE_LENGTH },
         bytes_eq(spelling, "capacity") -> CollectionMeasureResult { found: true, measure: MEASURE_CAPACITY },
@@ -243,8 +233,7 @@ public machine collection_measure_from_spelling(
 public machine collection_measure_intrinsic(
     measure: u8
 ) -> AuthoredDeclarationSelectionIntrinsic
-    reaches none
-{
+    reaches none {
     match measure {
         0u8 -> intrinsic_simple(INTRINSIC_COLLECTION_LENGTH),
         _ -> intrinsic_simple(INTRINSIC_COLLECTION_CAPACITY)
@@ -255,8 +244,7 @@ public machine is_unresolved_provider_selection_call(
     target: @[u8],
     target_symbol: |sym|::SymbolHandle
 ) -> bool
-    reaches none
-{
+    reaches none {
     let op: |bo|::BuildOperationResult = |bo|::build_op_from_call_target(target);
     op.found && op.op == |bo|::BUILD_OP_PROVIDER_SELECTION && target_symbol.raw == |sym|::HANDLE_INVALID
 }
@@ -264,8 +252,7 @@ public machine is_unresolved_provider_selection_call(
 public machine intrinsic_from_build_operation(
     op: u8
 ) -> AuthoredDeclarationSelectionIntrinsic
-    reaches none
-{
+    reaches none {
     match op {
         0u8 -> intrinsic_simple(INTRINSIC_BUILD_PROVIDER_READINESS),
         1u8 -> intrinsic_simple(INTRINSIC_BUILD_PROVIDER_SELECTION),
@@ -317,8 +304,7 @@ public machine build_selection_origin_from_retained_parts(
     has_event_ordinal: bool,
     event_ordinal: u64
 ) -> BuildSelectionOriginResult
-    reaches none
-{
+    reaches none {
     let empty_origin: BuildSelectionOrigin = BuildSelectionOrigin {
         activation: activation,
         author: author,
@@ -397,8 +383,7 @@ public machine validate_product_declaration_request_shape(
         seen_facts: u8
     ) -> u8
         requires pos <= ops.length
-        terminates by ops.length - pos
-    {
+        terminates by ops.length - pos {
         transition pos < ops.length {
             true -> {
                 let item: ProductDeclarationOperandView = ops[pos];

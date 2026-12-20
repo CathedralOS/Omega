@@ -316,8 +316,7 @@ machine compare_text_bytes_step(
     requires right_start <= right_pool.length
     requires shared_length <= right_pool.length - right_start
     requires byte_index <= shared_length
-    terminates by shared_length - byte_index
-{
+    terminates by shared_length - byte_index {
     transition byte_index == shared_length {
         true -> {
             transition left_length < right_length {
@@ -562,8 +561,7 @@ machine compare_padding_fields_step(
     requires right_start <= right_fields.length
     requires shared_count <= right_fields.length - right_start
     requires cursor <= shared_count
-    terminates by shared_count - cursor
-{
+    terminates by shared_count - cursor {
     transition cursor == shared_count {
         true -> compare_u32(left_count, right_count),
         false -> {
@@ -623,8 +621,7 @@ machine compare_u32_slices_step(
     requires right_start <= right_values.length
     requires shared_count <= right_values.length - right_start
     requires cursor <= shared_count
-    terminates by shared_count - cursor
-{
+    terminates by shared_count - cursor {
     transition cursor == shared_count {
         true -> compare_u32(left_count, right_count),
         false -> {
@@ -654,8 +651,7 @@ machine compare_text_list_step(
     requires right_start <= right_items.length
     requires shared_count <= right_items.length - right_start
     requires cursor <= shared_count
-    terminates by shared_count - cursor
-{
+    terminates by shared_count - cursor {
     transition cursor == shared_count {
         true -> compare_u32(left_count, right_count),
         false -> {

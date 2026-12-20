@@ -12,8 +12,7 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    reaches none
-{
+    reaches none {
     transition cond {
         true -> {},
         _ -> {
@@ -29,8 +28,7 @@ machine fill_fingerprint(
 )
     requires idx <= 32u64, buf.length >= 32u64, seed <= 200u8
     reaches none
-    terminates by 32u64 - idx
-{
+    terminates by 32u64 - idx {
     transition idx < 32u64 {
         true -> {
             buf[idx] = seed + (idx as u8);
@@ -44,8 +42,7 @@ machine make_test_fingerprint(
     seed: u8
 ) -> [u8; 32]
     requires seed <= 200u8
-    reaches none
-{
+    reaches none {
     mutable out: [u8; 32];
     fill_fingerprint(@mutable out[..], seed, 0u64);
     out
@@ -57,8 +54,7 @@ machine zero_bytes(
 )
     requires idx <= buf.length
     reaches none
-    terminates by buf.length - idx
-{
+    terminates by buf.length - idx {
     transition idx < buf.length {
         true -> {
             buf[idx] = 0u8;
@@ -77,8 +73,7 @@ machine copy_bytes(
 )
     requires idx <= count, count <= src.length, dst_offset <= dst.length, dst.length - dst_offset >= count
     reaches none
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             dst[dst_offset + idx] = src[idx];
@@ -92,8 +87,7 @@ machine make_bool_field(
     id: u64,
     offset: u64
 ) -> |em|::EntryFieldSpec
-    reaches none
-{
+    reaches none {
     |em|::EntryFieldSpec {
         field_id: id,
         byte_offset: offset,
@@ -121,8 +115,7 @@ machine make_signed_i8_field(
     min_val: i64,
     max_val: i64
 ) -> |em|::EntryFieldSpec
-    reaches none
-{
+    reaches none {
     |em|::EntryFieldSpec {
         field_id: id,
         byte_offset: offset,
@@ -145,8 +138,7 @@ machine make_signed_i8_field(
 
 machine default_custody(
 ) -> |em|::RecordCustodySpec
-    reaches none
-{
+    reaches none {
     |em|::RecordCustodySpec {
         no_code_affine_cleanup: true,
         owns_linear_claim: false,
@@ -157,8 +149,7 @@ machine default_custody(
 
 public machine test_identity_pair()
     satisfies PsiEntryMemoryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let p0: |em|::IdentityPairResult = |em|::private_entry_ram_identity_pair(0u64, 0u64);
     let p1: |em|::IdentityPairResult = |em|::private_entry_ram_identity_pair(0u64, 1u64);
     let p2: |em|::IdentityPairResult = |em|::private_entry_ram_identity_pair(10u64, 2u64);
@@ -172,8 +163,7 @@ public machine test_identity_pair()
 
 public machine test_extent_and_slots()
     satisfies PsiEntryMemoryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ok_ext: |em|::ExtentAdmissionResult = |em|::admit_extent(16u64, 16u64, true, 4u64, 8u64);
     let bad_cong: |em|::ExtentAdmissionResult = |em|::admit_extent(16u64, 16u64, false, 4u64, 8u64);
     let zero_ext: |em|::ExtentAdmissionResult = |em|::admit_extent(0u64, 0u64, true, 1u64, 1u64);
@@ -212,8 +202,7 @@ public machine test_extent_and_slots()
 
 public machine test_observation_framing()
     satisfies PsiEntryMemoryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let spec0: |em|::ObservationHeaderSpec = |em|::ObservationHeaderSpec {
         program_fingerprint: make_test_fingerprint(10u8),
         placement_commitment: make_test_fingerprint(50u8),
@@ -273,8 +262,7 @@ public machine test_observation_framing()
 
 public machine test_record_fields_and_obligations()
     satisfies PsiEntryMemoryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let custody: |em|::RecordCustodySpec = default_custody();
     mutable fields: [|em|::EntryFieldSpec; 2];
     fields[0] = make_signed_i8_field(1u64, 0u64, true, -2i64, 9i64);
@@ -503,8 +491,7 @@ public machine test_record_fields_and_obligations()
 
 public machine test_padding_and_overlap_across_bitset_words()
     satisfies PsiEntryMemoryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let custody: |em|::RecordCustodySpec = default_custody();
     mutable fields: [|em|::EntryFieldSpec; 2];
     fields[0] = make_bool_field(1u64, 0u64);
@@ -567,8 +554,7 @@ public machine test_padding_and_overlap_across_bitset_words()
 
 public machine test_fail_closed_alignment_bounds_padding_and_atomicity()
     satisfies PsiEntryMemoryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Non-power-of-two or zero alignment/modulus rejected.
     let zero_align: |em|::ExtentAdmissionResult = |em|::admit_extent(16u64, 16u64, true, 0u64, 8u64);
     let non_pow2_align: |em|::ExtentAdmissionResult = |em|::admit_extent(16u64, 16u64, true, 3u64, 8u64);

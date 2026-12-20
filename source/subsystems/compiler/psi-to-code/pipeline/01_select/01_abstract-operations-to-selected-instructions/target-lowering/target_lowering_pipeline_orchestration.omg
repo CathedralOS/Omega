@@ -71,7 +71,9 @@ public const LEG_ERR_SOURCE_CUSTODY_MISMATCH: u8 = 7u8;
 public data LegalizationDiagnostic [copy] {
     kind: u8;
     has_machine: bool;
+
     machine: u64;
+
     has_operation: bool;
     operation: u64;
 }
@@ -139,8 +141,7 @@ machine bind_provider_executions_slice_loop(
     idx: u64
 ) -> ProviderBindingOut
     requires idx <= settlements.length
-    terminates by settlements.length - idx
-{
+    terminates by settlements.length - idx {
     transition idx < settlements.length {
         false -> ProviderBindingOut {
                 err: LERR_OK,
@@ -232,8 +233,7 @@ machine check_target_opt_rules_slice_loop(
     idx: u64
 ) -> u16
     requires idx <= rules.length
-    terminates by rules.length - idx
-{
+    terminates by rules.length - idx {
     transition idx < rules.length {
         false -> LERR_OK,
         true -> {
@@ -319,8 +319,7 @@ machine binary_search_u64_exact(
     needle: u64
 ) -> bool
     requires low <= sorted.length && span <= sorted.length - low
-    terminates by span
-{
+    terminates by span {
     transition span > 0u64 {
         false -> false,
         true -> {
@@ -351,8 +350,7 @@ machine sift_u64_heap_down(
     root_index: u64
 )
     requires heap_size <= values.length && root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -388,8 +386,7 @@ machine build_u64_max_heap(
     parent_index: u64
 )
     requires heap_size <= values.length && parent_index < heap_size
-    terminates by parent_index
-{
+    terminates by parent_index {
     sift_u64_heap_down(values, heap_size, parent_index);
     transition parent_index == 0u64 {
         true -> {},
@@ -402,8 +399,7 @@ machine drain_u64_max_heap(
     remaining_size: u64
 )
     requires remaining_size <= values.length
-    terminates by remaining_size
-{
+    terminates by remaining_size {
     transition remaining_size <= 1u64 {
         true -> {},
         false -> {
@@ -425,8 +421,7 @@ machine dedup_sorted_u64_prefix(
 ) -> u64
     requires count <= values.length && read_index <= count && write_index >= 1u64 && write_index <= read_index
     ensures result <= count
-    terminates by count - read_index
-{
+    terminates by count - read_index {
     transition read_index < count {
         false -> write_index,
         true -> {
@@ -447,8 +442,7 @@ machine sort_and_dedup_u64_prefix(
     count: u64
 ) -> u64
     requires count <= values.length
-    ensures result <= count
-{
+    ensures result <= count {
     transition count <= 1u64 {
         true -> count,
         false -> {
@@ -468,8 +462,7 @@ machine collect_private_refs_slice_loop(
 ) -> PrivateRefIngestState
     requires acc.count <= out_ids.length && idx <= raw.length
     ensures result.count <= out_ids.length
-    terminates by raw.length - idx
-{
+    terminates by raw.length - idx {
     transition idx < raw.length {
         false -> acc,
         true -> {
@@ -554,8 +547,7 @@ public machine collect_retained_private_references_into(
     installed_interrupt_callbacks: @[u64],
     out_ids: @mutable [u64]
 ) -> PrivateRefWriteOut
-    ensures result.count <= out_ids.length
-{
+    ensures result.count <= out_ids.length {
     let after_foreign: PrivateRefIngestState = collect_private_refs_slice_loop(
         foreign_callbacks,
         out_ids,
@@ -657,8 +649,7 @@ machine find_entry_machine_slice_loop(
     idx: u64
 ) -> bool
     requires idx <= funcs.length
-    terminates by funcs.length - idx
-{
+    terminates by funcs.length - idx {
     transition idx < funcs.length {
         false -> false,
         true ->
@@ -676,8 +667,7 @@ machine find_min_fma_slice_loop(
     idx: u64
 ) -> MinFmaOut
     requires idx <= funcs.length
-    terminates by funcs.length - idx
-{
+    terminates by funcs.length - idx {
     transition idx < funcs.length {
         false -> MinFmaOut { min_op_id: best, found: found },
         true -> {
@@ -701,8 +691,7 @@ machine lower_functions_slice_loop(
     idx: u64
 ) -> CoordinationOut
     requires idx <= funcs.length
-    terminates by funcs.length - idx
-{
+    terminates by funcs.length - idx {
     transition idx < funcs.length {
         false -> CoordinationOut {
                 err: LERR_OK,
@@ -923,8 +912,7 @@ machine project_emission_ops_slice_loop(
     requires idx <= ops.length
     requires acc.occurrence_count <= idx && acc.boundary_site_count <= idx && acc.descriptor_count <= idx
     requires acc.primitive_local_count <= idx && acc.scalar_call_result_count <= idx && acc.ram_obligation_count <= idx
-    terminates by ops.length - idx
-{
+    terminates by ops.length - idx {
     transition idx < ops.length {
         false -> acc,
         true -> {
@@ -1236,8 +1224,7 @@ machine project_roster_rows_slice_loop(
     idx: u64
 ) -> LegalizedRosterOut
     requires emitted <= idx && idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     transition idx < rows.length {
         false ->
             LegalizedRosterOut {
@@ -1286,8 +1273,7 @@ machine check_scalar_params_slice_loop(
     idx: u64
 ) -> bool
     requires idx <= param_types_valid.length
-    terminates by param_types_valid.length - idx
-{
+    terminates by param_types_valid.length - idx {
     transition idx < param_types_valid.length {
         false -> true,
         true ->

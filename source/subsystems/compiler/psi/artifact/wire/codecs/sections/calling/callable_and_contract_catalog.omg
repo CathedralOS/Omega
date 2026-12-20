@@ -340,8 +340,7 @@ machine digest_bytes_are_all_zero(
     byte_index: u64
 ) -> bool
     requires digest.length == 32u64 && byte_index <= 32u64
-    terminates by 32u64 - byte_index
-{
+    terminates by 32u64 - byte_index {
     transition byte_index < 32u64 {
         true ->
             match digest[byte_index] != 0u8 {
@@ -414,8 +413,7 @@ machine skip_u32_pair_entries(
     bytes: @[u8],
     remaining_pairs: u64
 ) -> u8
-    terminates by remaining_pairs
-{
+    terminates by remaining_pairs {
     match remaining_pairs == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -433,8 +431,7 @@ machine skip_u64_entries(
     bytes: @[u8],
     remaining_entries: u64
 ) -> u8
-    terminates by remaining_entries
-{
+    terminates by remaining_entries {
     match remaining_entries == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -452,8 +449,7 @@ machine skip_string_entries(
     bytes: @[u8],
     remaining_strings: u64
 ) -> u8
-    terminates by remaining_strings
-{
+    terminates by remaining_strings {
     match remaining_strings == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -485,8 +481,7 @@ machine decode_ids_loop(
     has_previous: bool,
     previous_id: u64
 ) -> u8
-    terminates by remaining_ids
-{
+    terminates by remaining_ids {
     match remaining_ids == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -570,8 +565,7 @@ machine decode_structural_path_segments(
     path_mode: u8,
     remaining_segments: u64
 ) -> u8
-    terminates by remaining_segments
-{
+    terminates by remaining_segments {
     match remaining_segments == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -613,8 +607,7 @@ machine decode_reference_origin_path_segments(
     bytes: @[u8],
     remaining_segments: u64
 ) -> u8
-    terminates by remaining_segments
-{
+    terminates by remaining_segments {
     match remaining_segments == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -671,8 +664,7 @@ machine decode_optional_proof_index_entries(
     bytes: @[u8],
     remaining_entries: u64
 ) -> u8
-    terminates by remaining_entries
-{
+    terminates by remaining_entries {
     match remaining_entries == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -690,8 +682,7 @@ machine decode_correlated_branch_steps(
     bytes: @[u8],
     remaining_steps: u64
 ) -> u8
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     match remaining_steps == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -914,8 +905,7 @@ machine premise_scope(
     scope: ProofScope
 ) -> ProofScope
     requires index <= scopes.length
-    terminates by scopes.length - index
-{
+    terminates by scopes.length - index {
     transition index < scopes.length {
         false -> scope,
         true -> {
@@ -961,8 +951,7 @@ machine decode_proof_node_rows(
     stack: @mutable ProofStack,
     remaining_rows: u32
 ) -> ProofEnvelope
-    terminates by remaining_rows
-{
+    terminates by remaining_rows {
     transition remaining_rows == 0u32 {
         true -> invalid_envelope(|codec|::CODEC_ERR_NON_CANONICAL_TERM_TABLE),
         false -> {
@@ -1092,8 +1081,7 @@ machine decode_value_declarations_loop(
     bytes: @[u8],
     remaining_declarations: u64
 ) -> u8
-    terminates by remaining_declarations
-{
+    terminates by remaining_declarations {
     match remaining_declarations == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -1111,8 +1099,7 @@ public machine decode_value_declarations_list(
     bytes: @[u8],
     min_element_bytes: u64
 ) -> |wire|::ReadU64Result
-    requires min_element_bytes >= 1u64
-{
+    requires min_element_bytes >= 1u64 {
     let count_result: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, min_element_bytes);
     match count_result.status != |codec|::CODEC_OK {
         true -> |wire|::ReadU64Result { status: count_result.status, value: 0u64 },
@@ -1132,8 +1119,7 @@ machine decode_parameter_order_loop(
     remaining_kinds: u64,
     scalars: u64
 ) -> u8
-    terminates by remaining_kinds
-{
+    terminates by remaining_kinds {
     match remaining_kinds == 0u64 {
         true ->
             match scalars == 0 {
@@ -1180,8 +1166,7 @@ machine ordered_structures(
     canonical: bool,
     expected: u64
 ) -> |wire|::ReadU64Result
-    requires minimum >= 1
-{
+    requires minimum >= 1 {
     let result: |wire|::ReadU64Result = decode_structural_parameters_list(reader, bytes, minimum, canonical);
     match result.status == |codec|::CODEC_OK && result.value != expected {
         true -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0 },
@@ -1194,8 +1179,7 @@ machine decode_path_qualifications_loop(
     bytes: @[u8],
     remaining_entries: u64
 ) -> u8
-    terminates by remaining_entries
-{
+    terminates by remaining_entries {
     match remaining_entries == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -1219,8 +1203,7 @@ machine decode_path_qualifications_list(
     bytes: @[u8],
     min_element_bytes: u64
 ) -> u8
-    requires min_element_bytes >= 1u64
-{
+    requires min_element_bytes >= 1u64 {
     let count_result: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, min_element_bytes);
     match count_result.status != |codec|::CODEC_OK {
         true -> count_result.status,
@@ -1301,8 +1284,7 @@ machine decode_structural_parameters_loop(
     canonical: bool
 ) -> u8
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     transition index == count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -1321,8 +1303,7 @@ public machine decode_structural_parameters_list(
     min_element_bytes: u64,
     require_canonical_order: bool
 ) -> |wire|::ReadU64Result
-    requires min_element_bytes >= 1u64
-{
+    requires min_element_bytes >= 1u64 {
     let count_result: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, min_element_bytes);
     match count_result.status != |codec|::CODEC_OK {
         true -> |wire|::ReadU64Result { status: count_result.status, value: 0u64 },
@@ -1341,8 +1322,7 @@ machine decode_reference_origin_alternatives(
     bytes: @[u8],
     remaining_sources: u64
 ) -> u8
-    terminates by remaining_sources
-{
+    terminates by remaining_sources {
     match remaining_sources == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -1388,8 +1368,7 @@ machine decode_reference_result_sources_loop(
     bytes: @[u8],
     remaining_entries: u64
 ) -> u8
-    terminates by remaining_entries
-{
+    terminates by remaining_entries {
     match remaining_entries == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -1549,8 +1528,7 @@ machine decode_crash_route_guards_loop(
     guard_count: u64
 ) -> u8
     requires guard_index <= guard_count
-    terminates by guard_count - guard_index
-{
+    terminates by guard_count - guard_index {
     match guard_index == guard_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -1582,8 +1560,7 @@ machine decode_crash_route_buckets_loop(
     has_previous: bool,
     previous_cause: u8
 ) -> u8
-    terminates by remaining_buckets
-{
+    terminates by remaining_buckets {
     match remaining_buckets == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -1661,8 +1638,7 @@ machine decode_write_frame_paths_loop(
     bytes: @[u8],
     remaining_paths: u64
 ) -> u8
-    terminates by remaining_paths
-{
+    terminates by remaining_paths {
     match remaining_paths == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -1766,8 +1742,7 @@ machine decode_write_frame_mappings_loop(
     bytes: @[u8],
     remaining_mappings: u64
 ) -> u8
-    terminates by remaining_mappings
-{
+    terminates by remaining_mappings {
     match remaining_mappings == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -1840,8 +1815,7 @@ machine decode_reach_kinds_loop(
     bytes: @[u8],
     remaining_kinds: u64
 ) -> u8
-    terminates by remaining_kinds
-{
+    terminates by remaining_kinds {
     match remaining_kinds == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -1871,8 +1845,7 @@ machine read_ten_booleans(
     bytes: @[u8],
     remaining_flags: u64
 ) -> u8
-    terminates by remaining_flags
-{
+    terminates by remaining_flags {
     match remaining_flags == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -1967,8 +1940,7 @@ machine decode_reach_telescope_loop(
     bytes: @[u8],
     remaining_parameters: u64
 ) -> u8
-    terminates by remaining_parameters
-{
+    terminates by remaining_parameters {
     match remaining_parameters == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -2020,8 +1992,7 @@ machine decode_reach_call_arguments_loop(
     bytes: @[u8],
     remaining_arguments: u64
 ) -> u8
-    terminates by remaining_arguments
-{
+    terminates by remaining_arguments {
     match remaining_arguments == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -2093,8 +2064,7 @@ machine decode_reach_calls_loop(
     bytes: @[u8],
     remaining_calls: u64
 ) -> u8
-    terminates by remaining_calls
-{
+    terminates by remaining_calls {
     match remaining_calls == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -2122,8 +2092,7 @@ machine decode_forwarded_calls_loop(
     bytes: @[u8],
     remaining_calls: u64
 ) -> u8
-    terminates by remaining_calls
-{
+    terminates by remaining_calls {
     match remaining_calls == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -2403,8 +2372,7 @@ machine decode_declared_lifetime_inputs_loop(
     bytes: @[u8],
     remaining_inputs: u64
 ) -> u8
-    terminates by remaining_inputs
-{
+    terminates by remaining_inputs {
     match remaining_inputs == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -2437,8 +2405,7 @@ machine decode_declared_lifetime_paths_loop(
     bytes: @[u8],
     remaining_paths: u64
 ) -> u8
-    terminates by remaining_paths
-{
+    terminates by remaining_paths {
     match remaining_paths == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -2456,8 +2423,7 @@ machine decode_result_lifetimes_loop(
     bytes: @[u8],
     remaining_lifetimes: u64
 ) -> u8
-    terminates by remaining_lifetimes
-{
+    terminates by remaining_lifetimes {
     match remaining_lifetimes == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -2520,8 +2486,7 @@ machine decode_entry_claims_loop(
     has_previous: bool,
     previous_claim_id: u64
 ) -> u8
-    terminates by remaining_claims
-{
+    terminates by remaining_claims {
     match remaining_claims == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -2569,8 +2534,7 @@ machine decode_claim_projections_loop(
     bytes: @[u8],
     remaining_projections: u64
 ) -> u8
-    terminates by remaining_projections
-{
+    terminates by remaining_projections {
     match remaining_projections == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -2598,8 +2562,7 @@ machine decode_content_entry_claims_loop(
     has_previous: bool,
     previous_claim_id: u64
 ) -> u8
-    terminates by remaining_claims
-{
+    terminates by remaining_claims {
     match remaining_claims == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -2653,8 +2616,7 @@ machine decode_erased_proof_formals_loop(
     bytes: @[u8],
     remaining_formals: u64
 ) -> u8
-    terminates by remaining_formals
-{
+    terminates by remaining_formals {
     match remaining_formals == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -2733,8 +2695,7 @@ machine decode_memberships_loop(
     bytes: @[u8],
     remaining_memberships: u64
 ) -> u8
-    terminates by remaining_memberships
-{
+    terminates by remaining_memberships {
     match remaining_memberships == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -2769,8 +2730,7 @@ machine decode_propositions_loop(
     bytes: @[u8],
     remaining_propositions: u64
 ) -> u8
-    terminates by remaining_propositions
-{
+    terminates by remaining_propositions {
     match remaining_propositions == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -2808,8 +2768,7 @@ machine decode_contract_clauses_loop(
     has_previous: bool,
     previous_obligation_id: u64
 ) -> u8
-    terminates by remaining_clauses
-{
+    terminates by remaining_clauses {
     match remaining_clauses == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -2869,8 +2828,7 @@ machine decode_argument_substitutions_loop(
     bytes: @[u8],
     remaining_substitutions: u64
 ) -> u8
-    terminates by remaining_substitutions
-{
+    terminates by remaining_substitutions {
     match remaining_substitutions == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -2916,8 +2874,7 @@ machine decode_outcome_ensures_loop(
     bytes: @[u8],
     remaining_ensures: u64
 ) -> u8
-    terminates by remaining_ensures
-{
+    terminates by remaining_ensures {
     match remaining_ensures == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -3328,8 +3285,7 @@ machine decode_declaration_contracts_loop(
     previous_contract_id: u64
 ) -> u8
     requires contract_index <= contract_count && contract_count <= out_contracts.length
-    terminates by contract_count - contract_index
-{
+    terminates by contract_count - contract_index {
     match contract_index == contract_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -3388,8 +3344,7 @@ machine decode_invocation_path_segments(
     bytes: @[u8],
     remaining_segments: u64
 ) -> u8
-    terminates by remaining_segments
-{
+    terminates by remaining_segments {
     match remaining_segments == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -3461,8 +3416,7 @@ machine decode_callable_invocations_loop(
     remaining: u64,
     prior: Invocation
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -3484,8 +3438,7 @@ machine decode_callable_termination_premises_loop(
     bytes: @[u8],
     remaining_premises: u64
 ) -> u8
-    terminates by remaining_premises
-{
+    terminates by remaining_premises {
     match remaining_premises == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -3597,8 +3550,7 @@ machine decode_claim_paths_loop(
     bytes: @[u8],
     remaining_paths: u64
 ) -> u8
-    terminates by remaining_paths
-{
+    terminates by remaining_paths {
     match remaining_paths == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -3620,8 +3572,7 @@ machine decode_operand_paths_loop(
     bytes: @[u8],
     remaining_paths: u64
 ) -> u8
-    terminates by remaining_paths
-{
+    terminates by remaining_paths {
     match remaining_paths == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -3652,8 +3603,7 @@ machine decode_reference_regions_loop(
     bytes: @[u8],
     remaining_regions: u64
 ) -> u8
-    terminates by remaining_regions
-{
+    terminates by remaining_regions {
     match remaining_regions == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -3696,8 +3646,7 @@ machine decode_proposition_binders_loop(
     bytes: @[u8],
     remaining_binders: u64
 ) -> u8
-    terminates by remaining_binders
-{
+    terminates by remaining_binders {
     match remaining_binders == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -3761,8 +3710,7 @@ machine decode_evidence_requirements_loop(
     bytes: @[u8],
     remaining_requirements: u64
 ) -> u8
-    terminates by remaining_requirements
-{
+    terminates by remaining_requirements {
     match remaining_requirements == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -3836,8 +3784,7 @@ machine decode_binder_arguments_loop(
     bytes: @[u8],
     remaining_arguments: u64
 ) -> u8
-    terminates by remaining_arguments
-{
+    terminates by remaining_arguments {
     match remaining_arguments == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -3903,8 +3850,7 @@ machine decode_evidence_subjects_loop(
     bytes: @[u8],
     remaining_subjects: u64
 ) -> u8
-    terminates by remaining_subjects
-{
+    terminates by remaining_subjects {
     match remaining_subjects == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -3928,8 +3874,7 @@ machine decode_callable_evidence_lanes_loop(
     bytes: @[u8],
     remaining_lanes: u64
 ) -> u8
-    terminates by remaining_lanes
-{
+    terminates by remaining_lanes {
     match remaining_lanes == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -4150,8 +4095,7 @@ machine decode_callable_contracts_loop(
     contract_count: u64
 ) -> u8
     requires contract_index <= contract_count && contract_count <= out_contracts.length
-    terminates by contract_count - contract_index
-{
+    terminates by contract_count - contract_index {
     match contract_index == contract_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -4185,8 +4129,7 @@ machine decode_proof_envelopes(
     bytes: @[u8],
     remaining_evidence: u64
 ) -> u8
-    terminates by remaining_evidence
-{
+    terminates by remaining_evidence {
     match remaining_evidence == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -4268,8 +4211,7 @@ machine decode_machine_descriptors_loop(
     descriptor_count: u64
 ) -> u8
     requires descriptor_index <= descriptor_count && descriptor_count <= out_descriptors.length
-    terminates by descriptor_count - descriptor_index
-{
+    terminates by descriptor_count - descriptor_index {
     match descriptor_index == descriptor_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -4331,8 +4273,7 @@ machine decode_optional_envelopes_loop(
     entry_count: u64
 ) -> u8
     requires entry_index <= entry_count && entry_count <= out_rows.length
-    terminates by entry_count - entry_index
-{
+    terminates by entry_count - entry_index {
     match entry_index == entry_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -4353,8 +4294,7 @@ machine decode_declaration_envelopes_loop(
     entry_count: u64
 ) -> u8
     requires entry_index <= entry_count && entry_count <= out_rows.length
-    terminates by entry_count - entry_index
-{
+    terminates by entry_count - entry_index {
     match entry_index == entry_count {
         true -> |codec|::CODEC_OK,
         false -> {

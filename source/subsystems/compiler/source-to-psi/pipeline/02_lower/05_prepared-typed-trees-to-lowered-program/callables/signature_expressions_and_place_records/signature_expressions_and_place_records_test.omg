@@ -9,8 +9,7 @@ public trait Stage05SignatureExpressionsAndRecordsTests {
 
 public machine test_body_value_fast_path_and_citations()
     satisfies Stage05SignatureExpressionsAndRecordsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable before: [|e|::PrefixStatement; 8];
     mutable slots: [u64; 8];
     // 1. Empty prefix takes zero-clone fast path.
@@ -49,8 +48,7 @@ public machine test_body_value_fast_path_and_citations()
 
 public machine test_owed_premises_dedup_and_ranking()
     satisfies Stage05SignatureExpressionsAndRecordsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable goals: [u64; 8];
     goals[0u64] = 10u64;
     goals[1u64] = 20u64;
@@ -120,8 +118,7 @@ public machine test_owed_premises_dedup_and_ranking()
 
 public machine test_record_owner_merge_and_field_minting()
     satisfies Stage05SignatureExpressionsAndRecordsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable children: [|r|::ChildOwnerEntry; 8];
     children[0u64] = |r|::ChildOwnerEntry { is_record: true, has_owner: true, owner: 5u64 };
     children[1u64] = |r|::ChildOwnerEntry { is_record: true, has_owner: false, owner: 0u64 };
@@ -161,8 +158,7 @@ public machine test_record_owner_merge_and_field_minting()
 
 public machine test_erased_lifetimes_and_clause_work_fast_paths()
     satisfies Stage05SignatureExpressionsAndRecordsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable own: [u64; 8];
     own[0u64] = 1u64;
     own[1u64] = 2u64;
@@ -208,8 +204,7 @@ public machine test_erased_lifetimes_and_clause_work_fast_paths()
 
 public machine test_applied_definition_head_validation()
     satisfies Stage05SignatureExpressionsAndRecordsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ok: |e|::AppliedDefinitionResult = |e|::validate_applied_definition_head(|e|::AppliedDefinitionInput {
         head_kind: |e|::applied_head_definition(),
         machine_arg_count: 0u64,
@@ -246,8 +241,7 @@ public machine test_applied_definition_head_validation()
 
 public machine test_signature_expressions_and_place_records_entrypoints_wiring()
     satisfies Stage05SignatureExpressionsAndRecordsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let applied: |e|::AppliedDefinitionResult = |entry|::validate_applied_definition_head(|e|::AppliedDefinitionInput {
         head_kind: |e|::applied_head_definition(),
         machine_arg_count: 0u64,

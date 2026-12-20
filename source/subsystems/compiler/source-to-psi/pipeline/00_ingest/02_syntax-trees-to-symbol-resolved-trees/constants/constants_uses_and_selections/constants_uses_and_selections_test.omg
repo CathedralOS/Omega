@@ -11,8 +11,7 @@ machine assert_equal_u32(
     actual: u32,
     expected: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition actual == expected {
         true -> {},
         false -> {
@@ -25,8 +24,7 @@ machine assert_equal_bool(
     actual: bool,
     expected: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition actual == expected {
         true -> {},
         false -> {
@@ -38,8 +36,7 @@ machine assert_equal_bool(
 // 1. Sorted binary-search duplicate constant and free-floating namespace collision checks.
 public machine test_sorted_constant_and_namespace_collision_detection()
     satisfies Stage02ConstantsUsesAndSelectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable sorted_constants: [|constant_declaration_collisions_and_uses|::SortedConstantDeclarationRow; 3];
     sorted_constants[0u64] = |constant_declaration_collisions_and_uses|::SortedConstantDeclarationRow {
         name_hash: 100u64,
@@ -106,8 +103,7 @@ public machine test_sorted_constant_and_namespace_collision_detection()
 // 2. Constant use visibility and initializer custody checks across resolution modes.
 public machine test_constant_use_visibility_and_custody_validation()
     satisfies Stage02ConstantsUsesAndSelectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let private_cross_package: |constant_declaration_collisions_and_uses|::ConstantUseCheckInput = |constant_declaration_collisions_and_uses|::ConstantUseCheckInput {
         has_retained_declaration: true,
         declaration_is_public: false,
@@ -154,8 +150,7 @@ public machine test_constant_use_visibility_and_custody_validation()
 // 3. Carrier nominal detection, structural geometry equality, and single-pass encoding classification.
 public machine test_carrier_geometry_and_single_pass_encoding_classification()
     satisfies Stage02ConstantsUsesAndSelectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Node 0: [Data(55); 4] -> Node 1: Constrained -> Node 2: Named Data(55)
     // Node 3: [Data(55); 4] -> Node 2: Named Data(55)
     // Node 4: [Data(55); 8] -> Node 2: Named Data(55)
@@ -246,8 +241,7 @@ public machine test_carrier_geometry_and_single_pass_encoding_classification()
 // 4. Scalar numeric landing preservation, integer-to-float promotion, and carrier accessibility.
 public machine test_scalar_numeric_landing_and_carrier_accessibility()
     satisfies Stage02ConstantsUsesAndSelectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let promoted: |constant_carriers_and_selections|::ScalarLandingResult = |constant_carriers_and_selections|::retain_scalar_numeric_landing(
         |constant_carriers_and_selections|::LITERAL_KIND_INTEGER,
         |constant_carriers_and_selections|::LANDING_NONE,
@@ -277,8 +271,7 @@ public machine test_scalar_numeric_landing_and_carrier_accessibility()
 
 public machine test_wired_all_constants_uses_and_selections_entrypoints()
     satisfies Stage02ConstantsUsesAndSelectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_equal_bool(|entrypoints|::constants_uses_module_type_scoped_carrier_accessible(true, false, true), true);
     assert_equal_bool(|entrypoints|::constants_uses_module_type_scoped_carrier_accessible(true, false, false), false);
 
@@ -300,8 +293,7 @@ public machine test_wired_all_constants_uses_and_selections_entrypoints()
 // 5. Caller-supplied visited bitmap lifts the legacy 1024-node cap in canonical encoding classification.
 public machine test_classify_canonical_encoding_with_visited_above_1024_nodes()
     satisfies Stage02ConstantsUsesAndSelectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable value_nodes: [|constant_carriers_and_selections|::DecodedConstValueNode; 1100];
     value_nodes[0u64] = |constant_carriers_and_selections|::DecodedConstValueNode {
         value_kind: |constant_carriers_and_selections|::DECODED_VALUE_ARRAY,

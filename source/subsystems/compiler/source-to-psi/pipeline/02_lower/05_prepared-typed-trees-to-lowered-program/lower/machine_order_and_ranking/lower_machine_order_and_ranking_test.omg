@@ -10,8 +10,7 @@ public trait Stage05LowerMachineOrderAndRankingTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -22,8 +21,7 @@ machine assert_true(
 
 public machine test_wave_scheduler_and_outcomes()
     satisfies Stage05LowerMachineOrderAndRankingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 3 machines: 0 depends on 1, 1 depends on 2, 2 is a leaf.
     // Case A: leaf 2 is LocalOnly, 1 is AnalysisInvariant, 0 is Unchanged.
     // Expect 0 caller-visible mutations, 0 stale scans, 0 replans, 1 dirty slot, 2 committed edits.
@@ -118,8 +116,7 @@ public machine test_wave_scheduler_and_outcomes()
 
 public machine test_sequential_fallback_and_walk_refusal()
     satisfies Stage05LowerMachineOrderAndRankingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Workers = 1 forces sequential fallback.
     mutable specs: [|order|::MachineSpec; 16];
     mutable deps: [u64; 64];
@@ -187,8 +184,7 @@ public machine test_sequential_fallback_and_walk_refusal()
 
 public machine test_same_rank_computation_and_purity()
     satisfies Stage05LowerMachineOrderAndRankingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable nodes: [|rank|::RankOpNode; 16];
     nodes[0u64] = |rank|::RankOpNode {
         valid: true,
@@ -323,8 +319,7 @@ public machine test_same_rank_computation_and_purity()
 
 public machine test_publish_rankings_fast_paths_and_comparisons()
     satisfies Stage05LowerMachineOrderAndRankingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable nodes: [|rank|::RankOpNode; 16];
     nodes[0u64] = |rank|::RankOpNode {
         valid: true,
@@ -505,8 +500,7 @@ public machine test_publish_rankings_fast_paths_and_comparisons()
 
 public machine test_sorted_machine_id_insert_and_dep_dedup_fast_paths()
     satisfies Stage05LowerMachineOrderAndRankingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable changed_words: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     mutable changed: |order|::ChangedMachineSet = |order|::new_changed_machine_set();
     assert_true(!|order|::changed_machine_contains(changed, @changed_words[..], 2u64));
@@ -548,8 +542,7 @@ public machine test_sorted_machine_id_insert_and_dep_dedup_fast_paths()
 
 public machine test_flat_csr_scc_wave_schedule()
     satisfies Stage05LowerMachineOrderAndRankingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 3 SCCs:
     //   SCC 0 = [slot 0] (inactive leaf), callers = [SCC 1, SCC 2]
     //   SCC 1 = [slot 1, slot 2] (active mutual recursion), callers = [SCC 2]
@@ -586,8 +579,7 @@ public machine test_flat_csr_scc_wave_schedule()
 
 public machine test_machine_order_and_ranking_entrypoints_wiring()
     satisfies Stage05LowerMachineOrderAndRankingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable deps: [u64; 3] = [2u64, 2u64, 5u64];
     let n: u64 = |entry|::dedup_sorted_deps(@mutable deps[..], 3u64);
     assert_true((n == 2u64) && (deps[0u64] == 2u64) && (deps[1u64] == 5u64));
@@ -602,8 +594,7 @@ machine init_40_wave_specs_loop(
     idx: u64
 )
     requires specs.length == 40u64 && deps.length == 20u64 && idx <= 40u64
-    terminates by 40u64 - idx
-{
+    terminates by 40u64 - idx {
     transition idx < 40u64 {
         false -> {},
         true -> {
@@ -642,8 +633,7 @@ machine init_40_wave_specs_loop(
 
 public machine test_unbounded_plan_then_apply_into()
     satisfies Stage05LowerMachineOrderAndRankingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 40 machines (> legacy 16-machine cap): 20 leaves in wave 0 + 20 callers in wave 1.
     mutable specs: [|order|::MachineSpec; 40];
     mutable deps: [u64; 20];
@@ -736,8 +726,7 @@ public machine test_unbounded_plan_then_apply_into()
 
 public machine test_same_rank_and_publish_rankings_into_unbounded()
     satisfies Stage05LowerMachineOrderAndRankingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Build two isomorphic 30-deep left-nested binary rank expression trees
     // (nodes 0..29 + leaf 30 for left tree; nodes 31..60 + leaf 61 for right tree),
     // driving stack depth to 31 (> 16 legacy stack cap).
@@ -813,8 +802,7 @@ public machine test_same_rank_and_publish_rankings_into_unbounded()
         leaf_val: u64
     )
         requires out.length == 62u64 && base <= 31u64 && idx <= 31u64 && leaf_slot == base + 30u64
-        terminates by 31u64 - idx
-    {
+        terminates by 31u64 - idx {
         transition idx < 31u64 {
             false -> {},
             true -> {

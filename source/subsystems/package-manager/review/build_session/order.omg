@@ -40,8 +40,7 @@ machine is_edge_slice_sorted(
     node_count: u64,
     edges: @[u64]
 ) -> bool
-    requires node_count <= nodes.length
-{
+    requires node_count <= nodes.length {
     match edges.length <= 1u64 {
         true -> true,
         _ -> check(nodes, node_count, edges, 1u64)
@@ -54,8 +53,7 @@ machine is_edge_slice_sorted(
         i: u64
     ) -> bool
         requires node_count <= nodes.length && i <= edges.length && i >= 1u64
-        terminates by edges.length - i
-    {
+        terminates by edges.length - i {
         transition i < edges.length {
             true -> {
                 let prev_pos: u64 = edges[i - 1u64];
@@ -76,8 +74,7 @@ machine sort_edge_slice_if_needed(
     node_count: u64,
     edges: @mutable [u64]
 ) -> bool
-    requires node_count <= nodes.length
-{
+    requires node_count <= nodes.length {
     match edges.length <= 1u64 || is_edge_slice_sorted(nodes, node_count, @edges[..]) {
         true -> false,
         _ -> {
@@ -95,8 +92,7 @@ machine sort_edge_slice_if_needed(
         left_pos: u64,
         right_pos: u64
     ) -> bool
-        requires node_count <= nodes.length
-    {
+        requires node_count <= nodes.length {
         match left_pos < node_count {
             false -> false,
             true ->
@@ -115,8 +111,7 @@ machine sort_edge_slice_if_needed(
         root_index: u64
     )
         requires node_count <= nodes.length && heap_size <= heap.length && root_index < heap_size
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         transition root_index < remaining_after_root {
             false -> {},
@@ -154,8 +149,7 @@ machine sort_edge_slice_if_needed(
         parent_index: u64
     )
         requires node_count <= nodes.length && heap_size <= heap.length && parent_index < heap_size
-        terminates by parent_index
-    {
+        terminates by parent_index {
         sift_down(nodes, node_count, heap, heap_size, parent_index);
         transition parent_index > 0u64 {
             false -> {},
@@ -170,8 +164,7 @@ machine sort_edge_slice_if_needed(
         heap_size: u64
     )
         requires node_count <= nodes.length && heap_size <= heap.length && heap_size >= 1u64
-        terminates by heap_size
-    {
+        terminates by heap_size {
         transition heap_size > 1u64 {
             false -> {},
             true -> {
@@ -193,8 +186,7 @@ machine copy_edges(
     i: u64
 )
     requires count <= src.length && count <= dst.length && i <= count
-    terminates by count - i
-{
+    terminates by count - i {
     transition i < count {
         true -> {
             dst[i] = src[i];
@@ -209,8 +201,7 @@ machine zero_visited(
     i: u64
 )
     requires i <= visited.length
-    terminates by visited.length - i
-{
+    terminates by visited.length - i {
     transition i < visited.length {
         true -> {
             visited[i] = false;
@@ -225,8 +216,7 @@ machine sort_node_edges_if_needed(
     sorted_edges: @mutable [u64],
     node_pos: u64
 ) -> bool
-    requires sorted_edges.length <= 2147483648u64 && node_pos < nodes.length
-{
+    requires sorted_edges.length <= 2147483648u64 && node_pos < nodes.length {
     let n: PackageGraphNode = nodes[node_pos];
     match n.edge_count > 1u64 && n.edge_start <= sorted_edges.length && n.edge_count <= sorted_edges.length - n.edge_start {
         true -> {
@@ -313,8 +303,7 @@ public machine dependency_first_package_order_with_scratch(
             && top <= nodes.length
             && written <= out_keys.length
             && steps <= max_steps
-        terminates by max_steps - steps
-    {
+        terminates by max_steps - steps {
         transition top > 0u64 {
             true ->
                 match steps >= max_steps {

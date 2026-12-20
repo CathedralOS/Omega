@@ -65,8 +65,7 @@ machine restores_descending_loop(
     idx: u64
 ) -> bool
     requires idx <= restores.length
-    terminates by restores.length - idx
-{
+    terminates by restores.length - idx {
     transition (len < 2u64 || idx >= len - 1u64 || restores.length < 2u64 || idx >= restores.length - 1u64) {
         true -> true,
         false -> {
@@ -116,8 +115,7 @@ public machine find_local_storage_slot_sorted(
     ) -> u64
         requires low_index <= slot_ids.length && span_length <= slot_ids.length - low_index
         ensures result <= slot_ids.length
-        terminates by span_length
-    {
+        terminates by span_length {
         transition (span_length == 0u64) {
             true -> low_index,
             false -> {

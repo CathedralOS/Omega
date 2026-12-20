@@ -75,8 +75,7 @@ machine receipts_match_projected_loop(
 ) -> bool
     requires entry_index <= projected_claims.length
     requires projected_claims.length == sorted_receipts.length
-    terminates by projected_claims.length - entry_index
-{
+    terminates by projected_claims.length - entry_index {
     match entry_index < projected_claims.length {
         false -> true,
         true -> {

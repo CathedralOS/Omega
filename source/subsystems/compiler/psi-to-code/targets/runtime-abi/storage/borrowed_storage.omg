@@ -446,8 +446,7 @@ machine path_steps_eq(
     requires start_a <= paths.length
     requires len_a <= paths.length - start_a
     requires start_b <= paths.length
-    requires len_b <= paths.length - start_b
-{
+    requires len_b <= paths.length - start_b {
     match len_a != len_b {
         true -> false,
         _ -> step(paths, start_a, start_b, len_a, 0u64)
@@ -465,8 +464,7 @@ machine path_steps_eq(
         requires start_b <= paths.length
         requires len <= paths.length - start_b
         requires step_index <= len
-        terminates by len - step_index
-    {
+        terminates by len - step_index {
         transition step_index < len {
             true -> {
                 let a: NativeStoragePathStep = paths[start_a + step_index];
@@ -493,8 +491,7 @@ machine path_steps_cmp(
     requires start_a <= paths.length
     requires len_a <= paths.length - start_a
     requires start_b <= paths.length
-    requires len_b <= paths.length - start_b
-{
+    requires len_b <= paths.length - start_b {
     step(paths, start_a, len_a, start_b, len_b, 0u64)
 
     machine step(
@@ -511,8 +508,7 @@ machine path_steps_cmp(
         requires len_b <= paths.length - start_b
         requires step_index <= len_a
         requires step_index <= len_b
-        terminates by len_a - step_index
-    {
+        terminates by len_a - step_index {
         transition step_index < len_a && step_index < len_b {
             true -> {
                 let left_step: NativeStoragePathStep = paths[start_a + step_index];
@@ -556,8 +552,7 @@ machine encode_path_step(
     out: @mutable [u8],
     pos: u64
 ) -> StepStatus
-    requires pos <= out.length
-{
+    requires pos <= out.length {
     match step.tag == PATH_SEG_REFERENT {
         true -> {
             let w1: |cb|::WriteResult = |cb|::write_byte(out, pos, step.tag);
@@ -603,8 +598,7 @@ machine encode_path_and_reps(
     out: @mutable [u8],
     pos: u64
 ) -> StepStatus
-    requires pos <= out.length
-{
+    requires pos <= out.length {
     transition path_start > paths.length || path_len > paths.length - path_start {
         true -> StepStatus { error: BS_ERR_UNREADABLE_ARENA_SPAN, next_pos: pos },
         _ -> {
@@ -675,8 +669,7 @@ machine encode_path_and_reps(
         requires len <= paths.length - start
         requires step_index <= len
         requires pos <= out.length
-        terminates by len - step_index
-    {
+        terminates by len - step_index {
         transition step_index < len {
             true -> {
                 let s: StepStatus = encode_path_step(paths[start + step_index], out, pos);
@@ -700,8 +693,7 @@ machine encode_path_and_reps(
         requires start <= repetitions.length
         requires len <= repetitions.length - start
         requires repetition_index <= len
-        terminates by len - repetition_index
-    {
+        terminates by len - repetition_index {
         transition repetition_index < len {
             true -> {
                 let cur_pos: u64 = repetitions[start + repetition_index].path_position;
@@ -731,8 +723,7 @@ machine encode_path_and_reps(
         requires rep_len <= repetitions.length - rep_start
         requires repetition_index <= rep_len
         requires pos <= out.length
-        terminates by rep_len - repetition_index
-    {
+        terminates by rep_len - repetition_index {
         transition repetition_index < rep_len {
             true -> {
                 let rep: NativeStorageRepetition = repetitions[rep_start + repetition_index];
@@ -791,8 +782,7 @@ machine encode_path_and_reps(
         next_pos: u64
     ) -> StepStatus
         requires rep_start <= repetitions.length
-        requires rep_len <= repetitions.length - rep_start
-    {
+        requires rep_len <= repetitions.length - rep_start {
         transition has_zero_length(repetitions, rep_start, rep_len, 0u64) {
             true -> StepStatus { error: BS_ERR_OK, next_pos: next_pos },
             _ -> {
@@ -819,8 +809,7 @@ machine encode_path_and_reps(
             requires start <= repetitions.length
             requires len <= repetitions.length - start
             requires repetition_index <= len
-            terminates by len - repetition_index
-        {
+            terminates by len - repetition_index {
             transition repetition_index < len {
                 true -> {
                     transition repetitions[start + repetition_index].length == 0u64 {
@@ -842,8 +831,7 @@ machine encode_path_and_reps(
             requires start <= repetitions.length
             requires len <= repetitions.length - start
             requires repetition_index <= len
-            terminates by len - repetition_index
-        {
+            terminates by len - repetition_index {
             transition repetition_index < len {
                 true -> {
                     let rep: NativeStorageRepetition = repetitions[start + repetition_index];
@@ -876,8 +864,7 @@ machine any_non_4_tag_width(
     layout_index: u64
 ) -> bool
     requires layout_index <= layouts.length
-    terminates by layouts.length - layout_index
-{
+    terminates by layouts.length - layout_index {
     transition layout_index < layouts.length {
         true -> {
             let l: NativeBorrowedStorageLayout = layouts[layout_index];
@@ -905,8 +892,7 @@ machine any_non_4_tag_width(
         requires start <= discriminators.length
         requires len <= discriminators.length - start
         requires disc_index <= len
-        terminates by len - disc_index
-    {
+        terminates by len - disc_index {
         transition disc_index < len {
             true -> {
                 let d: NativeBorrowedStorageDiscriminator = discriminators[start + disc_index];
@@ -943,8 +929,7 @@ machine find_duplicate_structural_type(
     layouts: @[NativeBorrowedStorageLayout],
     layout_index: u64
 ) -> DupCheckResult
-    requires layout_index <= layouts.length
-{
+    requires layout_index <= layouts.length {
     match layouts.length - layout_index <= 1u64 {
         true -> DupCheckResult { found: false, second_index: 0u64 },
         false ->
@@ -960,8 +945,7 @@ machine find_duplicate_structural_type(
     ) -> bool
         requires position >= 1u64
         requires position <= layouts.length
-        terminates by layouts.length - position
-    {
+        terminates by layouts.length - position {
         transition position < layouts.length {
             true ->
                 match layouts[position - 1u64].structural_type < layouts[position].structural_type {
@@ -977,8 +961,7 @@ machine find_duplicate_structural_type(
         outer_index: u64
     ) -> DupCheckResult
         requires outer_index <= layouts.length
-        terminates by layouts.length - outer_index
-    {
+        terminates by layouts.length - outer_index {
         transition outer_index < layouts.length {
             true -> {
                 let st: u64 = layouts[outer_index].structural_type;
@@ -998,8 +981,7 @@ machine find_duplicate_structural_type(
         other_index: u64
     ) -> u64
         requires other_index <= layouts.length
-        terminates by layouts.length - other_index
-    {
+        terminates by layouts.length - other_index {
         transition other_index < layouts.length {
             true -> {
                 transition layouts[other_index].structural_type == target {
@@ -1019,8 +1001,7 @@ machine check_unique_field_paths(
     len: u64
 ) -> u8
     requires start <= fields.length
-    requires len <= fields.length - start
-{
+    requires len <= fields.length - start {
     let scan: PathOrderScan = scan_order(fields, paths, start, len, 0u64, false, 0u64, 0u64, true, false);
     match scan.error != BS_ERR_OK {
         true -> scan.error,
@@ -1051,8 +1032,7 @@ machine check_unique_field_paths(
         requires len <= fields.length - start
         requires field_index <= len
         requires !has_previous || (previous_start <= paths.length && previous_len <= paths.length - previous_start)
-        terminates by len - field_index
-    {
+        terminates by len - field_index {
         transition field_index < len {
             true -> {
                 let row: NativeBorrowedStorageField = fields[start + field_index];
@@ -1093,8 +1073,7 @@ machine check_unique_field_paths(
         requires start <= fields.length
         requires len <= fields.length - start
         requires field_index <= len
-        terminates by len - field_index
-    {
+        terminates by len - field_index {
         transition field_index < len {
             true -> {
                 let fi: NativeBorrowedStorageField = fields[start + field_index];
@@ -1129,8 +1108,7 @@ machine check_unique_field_paths(
         requires ps_i <= paths.length
         requires pl_i <= paths.length - ps_i
         requires other_index <= len
-        terminates by len - other_index
-    {
+        terminates by len - other_index {
         transition other_index < len {
             true -> {
                 let fj: NativeBorrowedStorageField = fields[start + other_index];
@@ -1158,8 +1136,7 @@ machine check_unique_disc_paths(
     len: u64
 ) -> u8
     requires start <= discriminators.length
-    requires len <= discriminators.length - start
-{
+    requires len <= discriminators.length - start {
     let scan: PathOrderScan = scan_order(discriminators, paths, start, len, 0u64, false, 0u64, 0u64, true, false);
     match scan.error != BS_ERR_OK {
         true -> scan.error,
@@ -1190,8 +1167,7 @@ machine check_unique_disc_paths(
         requires len <= discriminators.length - start
         requires disc_index <= len
         requires !has_previous || (previous_start <= paths.length && previous_len <= paths.length - previous_start)
-        terminates by len - disc_index
-    {
+        terminates by len - disc_index {
         transition disc_index < len {
             true -> {
                 let row: NativeBorrowedStorageDiscriminator = discriminators[start + disc_index];
@@ -1232,8 +1208,7 @@ machine check_unique_disc_paths(
         requires start <= discriminators.length
         requires len <= discriminators.length - start
         requires disc_index <= len
-        terminates by len - disc_index
-    {
+        terminates by len - disc_index {
         transition disc_index < len {
             true -> {
                 let di: NativeBorrowedStorageDiscriminator = discriminators[start + disc_index];
@@ -1268,8 +1243,7 @@ machine check_unique_disc_paths(
         requires ps_i <= paths.length
         requires pl_i <= paths.length - ps_i
         requires other_index <= len
-        terminates by len - other_index
-    {
+        terminates by len - other_index {
         transition other_index < len {
             true -> {
                 let dj: NativeBorrowedStorageDiscriminator = discriminators[start + other_index];
@@ -1297,8 +1271,7 @@ machine check_unique_opaque_paths(
     len: u64
 ) -> u8
     requires start <= regions.length
-    requires len <= regions.length - start
-{
+    requires len <= regions.length - start {
     let scan: PathOrderScan = scan_order(regions, paths, start, len, 0u64, false, 0u64, 0u64, true, false);
     match scan.error != BS_ERR_OK {
         true -> scan.error,
@@ -1329,8 +1302,7 @@ machine check_unique_opaque_paths(
         requires len <= regions.length - start
         requires region_index <= len
         requires !has_previous || (previous_start <= paths.length && previous_len <= paths.length - previous_start)
-        terminates by len - region_index
-    {
+        terminates by len - region_index {
         transition region_index < len {
             true -> {
                 let row: NativeBorrowedStorageOpaqueRegion = regions[start + region_index];
@@ -1371,8 +1343,7 @@ machine check_unique_opaque_paths(
         requires start <= regions.length
         requires len <= regions.length - start
         requires region_index <= len
-        terminates by len - region_index
-    {
+        terminates by len - region_index {
         transition region_index < len {
             true -> {
                 let ri: NativeBorrowedStorageOpaqueRegion = regions[start + region_index];
@@ -1407,8 +1378,7 @@ machine check_unique_opaque_paths(
         requires ps_i <= paths.length
         requires pl_i <= paths.length - ps_i
         requires other_index <= len
-        terminates by len - other_index
-    {
+        terminates by len - other_index {
         transition other_index < len {
             true -> {
                 let rj: NativeBorrowedStorageOpaqueRegion = regions[start + other_index];
@@ -1435,8 +1405,7 @@ machine check_discriminator_cases(
     len: u64
 ) -> u8
     requires start <= cases.length
-    requires len <= cases.length - start
-{
+    requires len <= cases.length - start {
     let scan: CaseOrderScan = scan_cases(cases, start, len, 0u64, false, 0u64, true, false, 0u64, true, false);
     match scan.error != BS_ERR_OK {
         true -> scan.error,
@@ -1480,8 +1449,7 @@ machine check_discriminator_cases(
         requires start <= cases.length
         requires len <= cases.length - start
         requires case_index <= len
-        terminates by len - case_index
-    {
+        terminates by len - case_index {
         transition case_index < len {
             true -> {
                 let row: NativeStorageCaseTag = cases[start + case_index];
@@ -1541,8 +1509,7 @@ machine check_discriminator_cases(
         requires start <= cases.length
         requires len <= cases.length - start
         requires case_index <= len
-        terminates by len - case_index
-    {
+        terminates by len - case_index {
         transition case_index < len {
             true -> {
                 let cid: u64 = cases[start + case_index].case_id;
@@ -1565,8 +1532,7 @@ machine check_discriminator_cases(
         requires start <= cases.length
         requires len <= cases.length - start
         requires other_index <= len
-        terminates by len - other_index
-    {
+        terminates by len - other_index {
         transition other_index < len {
             true -> {
                 transition cases[start + other_index].case_id == cid {
@@ -1587,8 +1553,7 @@ machine check_discriminator_cases(
         requires start <= cases.length
         requires len <= cases.length - start
         requires case_index <= len
-        terminates by len - case_index
-    {
+        terminates by len - case_index {
         transition case_index < len {
             true -> {
                 let tag: u64 = cases[start + case_index].native_tag;
@@ -1611,8 +1576,7 @@ machine check_discriminator_cases(
         requires start <= cases.length
         requires len <= cases.length - start
         requires other_index <= len
-        terminates by len - other_index
-    {
+        terminates by len - other_index {
         transition other_index < len {
             true -> {
                 transition cases[start + other_index].native_tag == tag {
@@ -1633,8 +1597,7 @@ machine write_tag_bytes(
 ) -> |cb|::WriteResult
     requires width >= 1u64
     requires width <= 8u64
-    requires pos <= out.length
-{
+    requires pos <= out.length {
     let le: [u8; 8] = |cb|::u64_to_le_bytes(tag);
     step(@le[..], width, 0u64, out, pos)
 
@@ -1648,8 +1611,7 @@ machine write_tag_bytes(
         requires width <= le.length
         requires byte_index <= width
         requires pos <= out.length
-        terminates by width - byte_index
-    {
+        terminates by width - byte_index {
         transition byte_index < width {
             true -> {
                 let w: |cb|::WriteResult = |cb|::write_byte(out, pos, le[byte_index]);
@@ -1675,8 +1637,7 @@ machine encode_single_layout(
     out: @mutable [u8],
     pos: u64
 ) -> StepStatus
-    requires pos <= out.length
-{
+    requires pos <= out.length {
     transition layout.structural_type == 0u64 {
         true -> StepStatus { error: BS_ERR_INVALID_SEMANTIC_ID, next_pos: pos },
         _ -> {
@@ -1729,8 +1690,7 @@ machine encode_single_layout(
         out: @mutable [u8],
         pos: u64
     ) -> StepStatus
-        requires pos <= out.length
-    {
+        requires pos <= out.length {
         let fs: u64 = layout.fields_start;
         let fl: u64 = layout.fields_len;
         transition fs > fields.length || fl > fields.length - fs {
@@ -1772,8 +1732,7 @@ machine encode_single_layout(
         requires len <= fields.length - start
         requires field_index <= len
         requires pos <= out.length
-        terminates by len - field_index
-    {
+        terminates by len - field_index {
         transition field_index < len {
             true -> {
                 let f: NativeBorrowedStorageField = fields[start + field_index];
@@ -1850,8 +1809,7 @@ machine encode_single_layout(
         out: @mutable [u8],
         pos: u64
     ) -> StepStatus
-        requires pos <= out.length
-    {
+        requires pos <= out.length {
         let ds: u64 = layout.disc_start;
         let dl: u64 = layout.disc_len;
         transition ds > discriminators.length || dl > discriminators.length - ds {
@@ -1907,8 +1865,7 @@ machine encode_single_layout(
         requires len <= discriminators.length - start
         requires disc_index <= len
         requires pos <= out.length
-        terminates by len - disc_index
-    {
+        terminates by len - disc_index {
         transition disc_index < len {
             true -> {
                 let d: NativeBorrowedStorageDiscriminator = discriminators[start + disc_index];
@@ -2033,8 +1990,7 @@ machine encode_single_layout(
         requires width <= 8u64
         requires case_index <= len
         requires pos <= out.length
-        terminates by len - case_index
-    {
+        terminates by len - case_index {
         transition case_index < len {
             true -> {
                 let c: NativeStorageCaseTag = cases[start + case_index];
@@ -2076,8 +2032,7 @@ machine encode_single_layout(
         out: @mutable [u8],
         pos: u64
     ) -> StepStatus
-        requires pos <= out.length
-    {
+        requires pos <= out.length {
         let os: u64 = layout.opaque_start;
         let ol: u64 = layout.opaque_len;
         transition os > regions.length || ol > regions.length - os {
@@ -2113,8 +2068,7 @@ machine encode_single_layout(
         requires len <= regions.length - start
         requires region_index <= len
         requires pos <= out.length
-        terminates by len - region_index
-    {
+        terminates by len - region_index {
         transition region_index < len {
             true -> {
                 let r: NativeBorrowedStorageOpaqueRegion = regions[start + region_index];
@@ -2247,8 +2201,7 @@ public machine seal_borrowed_storage_layouts(
     ) -> SealResult
         requires layout_index <= layouts.length
         requires pos <= out.length
-        terminates by layouts.length - layout_index
-    {
+        terminates by layouts.length - layout_index {
         transition layout_index < layouts.length {
             true -> {
                 let s: StepStatus = encode_single_layout(
@@ -2353,8 +2306,7 @@ machine bytes_eq(
     ) -> bool
         requires a.length == b.length
         requires byte_index <= a.length
-        terminates by a.length - byte_index
-    {
+        terminates by a.length - byte_index {
         transition byte_index < a.length {
             true -> {
                 transition a[byte_index] == b[byte_index] {
@@ -2493,8 +2445,7 @@ machine decode_path(
         requires start <= paths_out.length
         requires len <= paths_out.length - start
         requires step_index <= len
-        terminates by len - step_index
-    {
+        terminates by len - step_index {
         transition step_index < len {
             true -> {
                 let tb: |cur|::ReadU8Result = |cur|::cursor_byte(encoded, cursor);
@@ -2597,8 +2548,7 @@ machine decode_repetitions(
         requires start <= reps_out.length
         requires len <= reps_out.length - start
         requires repetition_index <= len
-        terminates by len - repetition_index
-    {
+        terminates by len - repetition_index {
         transition repetition_index < len {
             true -> {
                 let ppos: |cur|::ReadU64Result = |cur|::cursor_u64(encoded, cursor);
@@ -2637,8 +2587,7 @@ machine read_tag_u64(
     width: u64
 ) -> ListBudgetResult
     requires width >= 1u64
-    requires width <= 8u64
-{
+    requires width <= 8u64 {
     let taken: |cur|::TakeRangeResult = |cur|::cursor_take(encoded, cursor, width);
     transition !taken.ok || taken.start > encoded.length || width > encoded.length - taken.start {
         true -> ListBudgetResult { error: BS_ERR_TRUNCATED, count: 0u64 },
@@ -2661,8 +2610,7 @@ machine read_tag_u64(
         requires width <= src.length - start
         requires width <= dst.length
         requires byte_index <= width
-        terminates by width - byte_index
-    {
+        terminates by width - byte_index {
         transition byte_index < width {
             true -> {
                 dst[byte_index] = src[start + byte_index];
@@ -2810,8 +2758,7 @@ machine decode_one_layout(
         requires start <= fields_out.length
         requires len <= fields_out.length - start
         requires field_index <= len
-        terminates by len - field_index
-    {
+        terminates by len - field_index {
         transition field_index < len {
             true -> {
                 let p_start: u64 = counts.paths;
@@ -2881,8 +2828,7 @@ machine decode_one_layout(
         requires start <= disc_out.length
         requires len <= disc_out.length - start
         requires disc_index <= len
-        terminates by len - disc_index
-    {
+        terminates by len - disc_index {
         transition disc_index < len {
             true -> {
                 let p_start: u64 = counts.paths;
@@ -3002,8 +2948,7 @@ machine decode_one_layout(
         requires start <= cases_out.length
         requires len <= cases_out.length - start
         requires case_index <= len
-        terminates by len - case_index
-    {
+        terminates by len - case_index {
         transition case_index < len {
             true -> {
                 let cid: ListBudgetResult = read_nonzero_id(encoded, cursor);
@@ -3039,8 +2984,7 @@ machine decode_one_layout(
         requires start <= opaque_out.length
         requires len <= opaque_out.length - start
         requires region_index <= len
-        terminates by len - region_index
-    {
+        terminates by len - region_index {
         transition region_index < len {
             true -> {
                 let p_start: u64 = counts.paths;
@@ -3259,8 +3203,7 @@ public machine decode_borrowed_storage_layouts(
     ) -> DecodeResult
         requires total <= layouts_out.length
         requires layout_index <= total
-        terminates by total - layout_index
-    {
+        terminates by total - layout_index {
         transition layout_index < total {
             true -> {
                 mutable slot: NativeBorrowedStorageLayout = empty_layout();

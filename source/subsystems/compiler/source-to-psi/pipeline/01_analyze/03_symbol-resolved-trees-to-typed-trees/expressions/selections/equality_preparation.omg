@@ -110,8 +110,7 @@ public machine select_visible_equality_conformance(
         chosen_synthesized: bool
     ) -> EqualitySelectionOutcome
         requires cursor <= family.length
-        terminates by family.length - cursor
-    {
+        terminates by family.length - cursor {
         transition cursor >= family.length {
             true ->
                 match saw_visible {
@@ -244,8 +243,7 @@ public machine validate_synthesized_equality_fields(
     visiting_identities: @[u64],
     fields: @[SynthesizedFieldRow]
 ) -> EqualityValidationOutcome
-    requires fields.length <= 1048576u64
-{
+    requires fields.length <= 1048576u64 {
     match contains_identity(visiting_identities, application_identity, 0u64) {
         true -> EqualityValidationOutcome {
                 status: EQ_VALIDATE_RECURSIVE_CYCLE,
@@ -269,8 +267,7 @@ public machine validate_synthesized_equality_fields(
         cursor: u64
     ) -> bool
         requires cursor <= visiting.length
-        terminates by visiting.length - cursor
-    {
+        terminates by visiting.length - cursor {
         transition cursor >= visiting.length {
             true -> false,
             false ->
@@ -290,8 +287,7 @@ public machine validate_synthesized_equality_fields(
         requires cursor <= fields.length
         requires fields.length <= 1048576u64
         requires synthesized_children <= 1048576u32
-        terminates by fields.length - cursor
-    {
+        terminates by fields.length - cursor {
         transition cursor >= fields.length {
             true -> EqualityValidationOutcome {
                     status: EQ_VALIDATE_OK,
@@ -351,8 +347,7 @@ public machine validate_synthesized_equality_fields(
 public machine plan_expanded_equality_finalization(
     rows: @[ExpandedSelectionRow]
 ) -> ExpandedFinalizationPlan
-    requires rows.length <= 1048576u64
-{
+    requires rows.length <= 1048576u64 {
     scan_rows(rows, 0u64, 0u32, 0u32)
 
     machine scan_rows(
@@ -364,8 +359,7 @@ public machine plan_expanded_equality_finalization(
         requires cursor <= rows.length
         requires rows.length <= 1048576u64
         requires late_bound_count <= 1048576u32
-        terminates by rows.length - cursor
-    {
+        terminates by rows.length - cursor {
         transition cursor >= rows.length {
             true -> ExpandedFinalizationPlan {
                     status: EQ_FINALIZE_OK,

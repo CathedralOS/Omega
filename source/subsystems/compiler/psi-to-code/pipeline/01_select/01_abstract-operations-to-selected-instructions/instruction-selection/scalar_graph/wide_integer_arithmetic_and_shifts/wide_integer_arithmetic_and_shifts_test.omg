@@ -8,16 +8,14 @@ public trait WideIntegerArithmeticAndShiftsTests {
 public data WideIntegerArithmeticAndShiftsTestFn = machine() crashes? Trap;
 
 public machine run_wide_integer_arithmetic_and_shifts_test<const Test: WideIntegerArithmeticAndShiftsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -28,8 +26,7 @@ machine assert_true(
 
 public machine test_wide_canonicalize_bounds_and_add_sub_neg()
     satisfies WideIntegerArithmeticAndShiftsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Top-limb MIN/MAX bounds for 65-bit signed/unsigned and 128-bit signed/unsigned.
     assert_true(|wa|::wide_top_limb_min(65u64, false) == 0u64);
     assert_true(|wa|::wide_top_limb_min(65u64, true) == 18446744073709551615u64);
@@ -75,8 +72,7 @@ public machine test_wide_canonicalize_bounds_and_add_sub_neg()
 
 public machine test_3fold_barrett_mod_compare_and_convert_plans()
     satisfies WideIntegerArithmeticAndShiftsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Verify 3-fold Barrett reduction matches exact `%` on edge values & divisors in 65..=4096.
     let max_u64: u64 = 18446744073709551615u64;
     let hi_bit: u64 = 9223372036854775808u64;
@@ -140,8 +136,7 @@ public machine test_3fold_barrett_mod_compare_and_convert_plans()
 
 public machine test_wide_128_pairs_multiply_plan_and_straight_line_shifts()
     satisfies WideIntegerArithmeticAndShiftsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let max_u64: u64 = 18446744073709551615u64;
     let hi_bit: u64 = 9223372036854775808u64;
 

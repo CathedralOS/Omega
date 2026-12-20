@@ -50,8 +50,7 @@ machine sym_key_eq(
     a: SymbolKey,
     b: SymbolKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     a.arena_index == b.arena_index && a.generation == b.generation
 }
 
@@ -59,8 +58,7 @@ machine sym_key_lt(
     a: SymbolKey,
     b: SymbolKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     match a.arena_index < b.arena_index {
         true -> true,
         false -> a.arena_index == b.arena_index && a.generation < b.generation
@@ -71,8 +69,7 @@ machine holder_entry_lt(
     a: HolderEntry,
     b: HolderEntry
 ) -> bool
-    reaches none
-{
+    reaches none {
     match sym_key_lt(a.key, b.key) {
         true -> true,
         false -> sym_key_eq(a.key, b.key) && a.value < b.value
@@ -83,8 +80,7 @@ machine holder_entry_eq(
     a: HolderEntry,
     b: HolderEntry
 ) -> bool
-    reaches none
-{
+    reaches none {
     sym_key_eq(a.key, b.key) && a.value == b.value
 }
 
@@ -95,8 +91,7 @@ machine sift_down_holders(
 )
     requires heap_size <= held.length && root_index < heap_size
     reaches none
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -133,8 +128,7 @@ machine build_holders_heap(
 )
     requires holder_count <= held.length && remaining_roots <= holder_count
     reaches none
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -151,8 +145,7 @@ machine drain_holders_heap(
 )
     requires heap_size <= held.length
     reaches none
-    terminates by heap_size
-{
+    terminates by heap_size {
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -171,8 +164,7 @@ machine sort_holders_heapsort(
     holder_count: u64
 )
     requires holder_count <= held.length
-    reaches none
-{
+    reaches none {
     match holder_count <= 1u64 {
         true -> {},
         false -> {
@@ -191,8 +183,7 @@ machine dedup_holders_loop(
     requires len <= held.length && read_idx <= len && write_idx <= len && write_idx >= 1u64
     ensures result <= len
     reaches none
-    terminates by len - read_idx
-{
+    terminates by len - read_idx {
     match read_idx == len {
         true -> write_idx,
         false -> {
@@ -230,8 +221,7 @@ machine collect_value_holders_loop(
     requires start <= holder_syms.length && len <= holder_syms.length - start && off <= len && held_len <= held.length
     ensures result.len <= held.length
     reaches none
-    terminates by len - off
-{
+    terminates by len - off {
     match off == len {
         true -> BuildLenResult { ok: true, len: held_len },
         false ->
@@ -256,8 +246,7 @@ machine collect_all_holders_loop(
     requires val_idx <= count && count <= holder_spans.length && count <= MAX_CSR_VALUES && held_len <= held.length
     ensures result.len <= held.length
     reaches none
-    terminates by count - val_idx
-{
+    terminates by count - val_idx {
     match val_idx == count {
         true -> BuildLenResult { ok: true, len: held_len },
         false -> {
@@ -289,8 +278,7 @@ machine held_lower_bound(
     requires lo <= held.length && span <= held.length - lo
     ensures result <= held.length
     reaches none
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> lo,
         false -> {
@@ -317,8 +305,7 @@ machine sift_down_u32_slice(
 )
     requires heap_size <= values.length && root_index < heap_size
     reaches none
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -355,8 +342,7 @@ machine build_u32_slice_heap(
 )
     requires value_count <= values.length && remaining_roots <= value_count
     reaches none
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -373,8 +359,7 @@ machine drain_u32_slice_heap(
 )
     requires heap_size <= values.length
     reaches none
-    terminates by heap_size
-{
+    terminates by heap_size {
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -394,8 +379,7 @@ machine sort_u32_range_heapsort(
     end_index: u64
 )
     requires base_index <= end_index && end_index <= values.length
-    reaches none
-{
+    reaches none {
     let range_count: u64 = end_index - base_index;
     match range_count <= 1u64 {
         true -> {},
@@ -415,8 +399,7 @@ machine dedup_u32_range_loop(
     requires end <= arr.length && read_idx <= end && write_idx <= end && write_idx >= 1u64
     ensures result <= end
     reaches none
-    terminates by end - read_idx
-{
+    terminates by end - read_idx {
     match read_idx == end {
         true -> write_idx,
         false -> {
@@ -450,8 +433,7 @@ machine append_matching_holders_loop(
     requires held_len <= held.length && pos <= held_len && needs_len <= needs.length
     ensures result.len <= needs.length
     reaches none
-    terminates by held_len - pos
-{
+    terminates by held_len - pos {
     match pos == held_len {
         true -> BuildLenResult { ok: true, len: needs_len },
         false -> {
@@ -490,8 +472,7 @@ machine scan_reader_reads_loop(
     requires start <= read_syms.length && len <= read_syms.length - start && off <= len && held_len <= held.length && needs_len <= needs.length
     ensures result.len <= needs.length
     reaches none
-    terminates by len - off
-{
+    terminates by len - off {
     match off == len {
         true -> BuildLenResult { ok: true, len: needs_len },
         false -> {
@@ -530,8 +511,7 @@ machine bump_reader_counts_loop(
 )
     requires idx <= end && end <= needs.length && count <= reader_counts.length
     reaches none
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx == end {
         true -> {},
         false -> {
@@ -577,8 +557,7 @@ machine build_needs_rows_loop(
         && needs_len <= needs.length
     ensures result.len <= needs.length
     reaches none
-    terminates by count - reader
-{
+    terminates by count - reader {
     match reader == count {
         true -> {
             need_starts[count] = needs_len as u32;
@@ -681,8 +660,7 @@ machine prefix_sum_readers_loop(
 ) -> u64
     requires idx <= count && count <= reader_counts.length && count < reader_starts.length && count <= next_cursor.length
     reaches none
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx == count {
         true -> {
             reader_starts[count] = total;
@@ -713,8 +691,7 @@ machine scatter_readers_for_value_loop(
 )
     requires idx <= end && end <= needs.length && count <= next_cursor.length
     reaches none
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx == end {
         true -> {},
         false -> {
@@ -758,8 +735,7 @@ machine fill_waiting_and_readers_loop(
         && ready_len <= ready.length
     ensures result <= ready.length
     reaches none
-    terminates by count - value
-{
+    terminates by count - value {
     match value == count {
         true -> ready_len,
         false -> {
@@ -802,8 +778,7 @@ machine clear_order_slices_loop(
         && count <= ready.length
         && count <= reader_counts.length
     reaches none
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx == count {
         true -> {
             need_starts[count] = 0u32;
@@ -842,8 +817,7 @@ public machine demand_order_build(
     reader_counts_scratch: @mutable [u32],
     next_cursor_scratch: @mutable [u32]
 ) -> bool
-    reaches none
-{
+    reaches none {
     let count: u64 = holder_spans.length;
     match count > MAX_CSR_VALUES || count != read_spans.length || count != waits_for_itself.length || count > waiting_for.length || count >= need_starts.length
             || count >= reader_starts.length || count > settled.length || count > ready.length || count > reader_counts_scratch.length || count > next_cursor_scratch.length
@@ -925,8 +899,7 @@ machine find_first_unsettled_loop(
 ) -> u64
     requires idx <= count && count <= settled.length
     reaches none
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx == count {
         true -> count,
         false ->
@@ -949,8 +922,7 @@ machine find_unsettled_need_loop(
 ) -> u64
     requires idx <= end && end <= needs.length
     reaches none
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx == end {
         true ->
             match has_self {
@@ -978,8 +950,7 @@ machine init_steps_loop(
 )
     requires idx <= count && count <= step.length
     reaches none
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx == count {
         true -> {},
         false -> {
@@ -1012,8 +983,7 @@ machine walk_circle_loop(
         && count <= walk.length
     ensures result.walk_len <= count
     reaches none
-    terminates by count - walk_len
-{
+    terminates by count - walk_len {
     match cur >= count {
         true -> CircleWalkResult { cycle_start: 0u64, walk_len: walk_len },
         false ->
@@ -1051,8 +1021,7 @@ machine find_min_pos_loop(
 ) -> u64
     requires start <= idx && idx <= end && end <= walk.length
     reaches none
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx == end {
         true -> best_off,
         false -> {
@@ -1080,8 +1049,7 @@ machine copy_rotated_loop(
         && idx <= cycle_len
         && rot < cycle_len
     reaches none
-    terminates by cycle_len - idx
-{
+    terminates by cycle_len - idx {
     match idx == cycle_len {
         true -> {},
         false -> {
@@ -1100,8 +1068,7 @@ machine copy_u32_prefix_loop(
 )
     requires idx <= len && len <= src.length && len <= dst.length
     reaches none
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx == len {
         true -> {},
         false -> {
@@ -1122,8 +1089,7 @@ public machine demand_order_next_round(
     walk_scratch: @mutable [u32],
     out_items: @mutable [u32]
 ) -> Round
-    reaches none
-{
+    reaches none {
     match header.unsettled == 0u64 {
         true -> Round::Finished,
         false ->
@@ -1211,8 +1177,7 @@ machine release_readers_loop(
     requires count <= MAX_CSR_VALUES && count <= waiting_for.length && count <= ready.length && idx <= end && end <= readers.length && ready_len <= ready.length
     ensures result <= ready.length
     reaches none
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx == end {
         true -> ready_len,
         false -> {
@@ -1246,8 +1211,7 @@ public machine demand_order_settle(
     ready: @mutable [u32],
     value: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     let count: u64 = header.count;
     match count > MAX_CSR_VALUES || value >= count || count >= reader_starts.length || count > waiting_for.length || count > settled.length || count > ready.length
             || header.ready_len > ready.length || settled[value] || waiting_for[value] != 0u32 || header.unsettled == 0u64 {

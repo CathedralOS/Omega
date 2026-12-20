@@ -36,8 +36,7 @@ public machine prog_contracts_find_function_abi_csr(
     function_abis: @[|sp_pc|::FunctionAbiContractRowCsr],
     machine_id: u64
 ) -> u64
-    ensures result <= function_abis.length
-{
+    ensures result <= function_abis.length {
     |sp_pc|::contracts_find_function_abi_csr(function_abis, machine_id)
 }
 
@@ -55,8 +54,7 @@ public machine prog_provenance_work_settles_slices(
     work: @[|sp_prov|::WorkSettlement],
     work_count: u64
 ) -> bool
-    requires op_count <= operations.length && edge_count <= edges.length && work_count <= work.length
-{
+    requires op_count <= operations.length && edge_count <= edges.length && work_count <= work.length {
     |sp_prov|::prov_work_settles_only_claimed_sites_slices(operations, op_count, edges, edge_count, work, work_count)
 }
 
@@ -234,8 +232,7 @@ public machine prog_value_ranges_verify_invariants_slices(
 ) -> u8
     requires register_range_count <= register_ranges.length
     requires block_offset_count <= block_offsets.length
-    requires block_entry_count <= block_entries.length
-{
+    requires block_entry_count <= block_entries.length {
     |sp_vr|::verify_invariants_slices(register_ranges, register_range_count, block_offsets, block_offset_count, block_entries, block_entry_count)
 }
 
@@ -256,8 +253,7 @@ public machine prog_value_ranges_verify_for_function_slices(
     requires block_offset_count <= block_offsets.length
     requires block_entry_count <= block_entries.length
     requires virtual_register_count <= virtual_register_ids.length
-    requires block_count <= block_ids.length
-{
+    requires block_count <= block_ids.length {
     |sp_vr|::verify_for_function_slices(
         register_ranges,
         register_range_count,
@@ -285,8 +281,7 @@ public machine prog_value_ranges_range_at_block_slices(
 ) -> |sp_vr|::OptValueRange
     requires register_range_count <= register_ranges.length
     requires block_offset_count <= block_offsets.length
-    requires block_entry_count <= block_entries.length
-{
+    requires block_entry_count <= block_entries.length {
     |sp_vr|::range_at_block_slices(
         register_ranges,
         register_range_count,
@@ -313,8 +308,7 @@ public machine prog_contracts_find_function_abi_slice(
     function_abis: @[|sp_pc|::FunctionAbiContractRow],
     machine_id: u64
 ) -> u64
-    ensures result <= function_abis.length
-{
+    ensures result <= function_abis.length {
     |sp_pc|::contracts_find_function_abi_slice(function_abis, machine_id)
 }
 
@@ -340,8 +334,7 @@ public machine prog_provenance_push_inlined_obligation_slice(
     machine_id: u64,
     obligation_id: u32
 ) -> |sp_prov|::AttachInlinedResult
-    ensures result.count <= target_inlined.length
-{
+    ensures result.count <= target_inlined.length {
     |sp_prov|::prov_push_inlined_obligation_slice(target_inlined, count, machine_id, obligation_id)
 }
 
@@ -352,8 +345,7 @@ public machine prog_provenance_attach_inlined_slices(
     callee_nested: @[|sp_prov|::InlinedObligation],
     callee_machine_id: u64
 ) -> |sp_prov|::AttachInlinedResult
-    ensures result.count <= target_inlined.length
-{
+    ensures result.count <= target_inlined.length {
     |sp_prov|::prov_attach_inlined_slices(target_inlined, target_count, callee_obligations, callee_nested, callee_machine_id)
 }
 
@@ -362,8 +354,7 @@ public machine prog_value_ranges_register_range_slice(
     count: u64,
     register: u32
 ) -> |sp_vr|::OptValueRange
-    requires count <= entries.length
-{
+    requires count <= entries.length {
     |sp_vr|::register_range_slice(entries, count, register)
 }
 
@@ -373,7 +364,6 @@ public machine prog_value_ranges_block_refinements_slices(
     block_entry_count: u64,
     block_id: u32
 ) -> |sp_vr|::BlockRangeSpan
-    requires block_offset_count <= block_offsets.length
-{
+    requires block_offset_count <= block_offsets.length {
     |sp_vr|::block_refinements_slices(block_offsets, block_offset_count, block_entry_count, block_id)
 }

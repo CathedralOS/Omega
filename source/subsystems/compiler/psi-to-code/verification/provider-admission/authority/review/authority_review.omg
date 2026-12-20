@@ -177,8 +177,7 @@ machine is_strictly_sorted_sites(
     idx: u64
 ) -> bool
     requires count <= sites.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> true,
         true ->
@@ -195,8 +194,7 @@ machine is_nondecreasing_sites(
     idx: u64
 ) -> bool
     requires count <= sites.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> true,
         true ->
@@ -213,8 +211,7 @@ machine has_adjacent_conflicting_site(
     idx: u64
 ) -> bool
     requires count <= sites.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> false,
         true ->
@@ -232,8 +229,7 @@ machine has_conflicting_partner_loop(
     j: u64
 ) -> bool
     requires count <= sites.length && j <= count
-    terminates by count - j
-{
+    terminates by count - j {
     match j >= count {
         true -> false,
         false -> {
@@ -252,8 +248,7 @@ machine has_conflicting_site_pair_loop(
     i: u64
 ) -> bool
     requires count <= sites.length && i <= count
-    terminates by count - i
-{
+    terminates by count - i {
     match i >= count {
         true -> false,
         false ->
@@ -271,8 +266,7 @@ machine copy_sites_loop(
     idx: u64
 )
     requires count <= src.length && count <= dst.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> done(),
         true -> {
@@ -291,8 +285,7 @@ machine sift_down_sites(
     heap_size: u64
 )
     requires root_index <= heap_size && heap_size <= sites.length
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     transition root_index < heap_size {
         false -> {},
         true -> {
@@ -333,8 +326,7 @@ machine build_heap_sites(
     idx: u64
 )
     requires count <= sites.length && idx <= count
-    terminates by idx
-{
+    terminates by idx {
     transition idx > 0u64 {
         false -> done(),
         true -> {
@@ -353,8 +345,7 @@ machine drain_heap_sites(
     end: u64
 )
     requires end <= sites.length
-    terminates by end
-{
+    terminates by end {
     transition end > 1u64 {
         false -> done(),
         true -> {
@@ -375,8 +366,7 @@ machine sort_sites_in_place(
     sites: @mutable [CheckedSiteRecord],
     count: u64
 )
-    requires count <= sites.length
-{
+    requires count <= sites.length {
     match count > 1u64 {
         false -> done(),
         true -> {
@@ -396,8 +386,7 @@ machine dedup_sites_loop(
     write_idx: u64
 ) -> CheckedSitesResult
     requires count <= sites.length && read_idx <= count && write_idx <= read_idx
-    terminates by count - read_idx
-{
+    terminates by count - read_idx {
     match read_idx >= count {
         true -> CheckedSitesResult { ok: true, count: write_idx },
         false -> {
@@ -425,8 +414,7 @@ machine compact_sorted_sites_from_scratch(
     write_idx: u64
 ) -> u64
     requires count <= src.length && count <= dst.length && read_idx <= count && write_idx <= read_idx
-    terminates by count - read_idx
-{
+    terminates by count - read_idx {
     transition read_idx < count {
         false -> write_idx,
         true -> {

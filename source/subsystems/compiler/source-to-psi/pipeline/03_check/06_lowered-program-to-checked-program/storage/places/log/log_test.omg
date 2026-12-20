@@ -15,8 +15,7 @@ machine assert_true(
     cond: bool
 )
     ensures cond
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -27,8 +26,7 @@ machine assert_true(
 
 public machine test_places_are_interned_valid_and_refusals()
     satisfies StorageLogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Place 0 = Root(10) with sorted children [1 (Field 2), 2 (Field 5)].
     let roots: [|idx|::RootEntry; 1] = [|idx|::RootEntry { root_id: 10u64, place_id: 0u64 }];
     let places: [|idx|::PlaceRow; 3] = [
@@ -82,8 +80,7 @@ public machine test_places_are_interned_valid_and_refusals()
 
 public machine test_native_write_ceiling_and_reaching_writes_index()
     satisfies StorageLogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let reach: [u64; 3] = [10u64, 25u64, 40u64];
     let c1: |idx|::WriteCeiling = |idx|::native_write_ceiling(true, @reach[..], true, 25u64, true, 99u64);
     assert_true(c1.valid && c1.permits_borrow_upgrade && !c1.permits_raw_memory_write);
@@ -156,8 +153,7 @@ public machine test_native_write_ceiling_and_reaching_writes_index()
 
 public machine test_pure_value_projection_and_extent_descriptor_safety()
     satisfies StorageLogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let pure_path: [|tp|::ProjectionStep; 3] = [
         |tp|::ProjectionStep { seg_kind: |tp|::SEG_FIELD, is_fixed_array_parent: false },
         |tp|::ProjectionStep { seg_kind: |tp|::SEG_FIXED_INDEX, is_fixed_array_parent: true },
@@ -247,8 +243,7 @@ public machine test_pure_value_projection_and_extent_descriptor_safety()
 
 public machine test_package_field_moves_and_call_identity_transfers()
     satisfies StorageLogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Call identity transfer eligibility: Owned/Shared allowed; Mutable and float-meaning rejected.
     assert_true(|tp|::call_identity_transfer_eligible(false, true, 90u64, 10u64, 90u64, |tp|::ACCESS_SHARED, true, true));
     assert_true(!|tp|::call_identity_transfer_eligible(true, true, 90u64, 10u64, 90u64, |tp|::ACCESS_SHARED, true, true));
@@ -403,8 +398,7 @@ public machine test_package_field_moves_and_call_identity_transfers()
 
 public machine test_written_roots_bitset()
     satisfies StorageLogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let written: [u64; 5] = [1u64, 1u64, 64u64, 65u64, 128u64];
     mutable words: [u64; 2] = [999u64, 999u64];
     assert_true(|idx|::build_written_roots_bitset(@written[..], @mutable words[..]) == 0u64);
@@ -425,8 +419,7 @@ public machine test_written_roots_bitset()
 
 public machine test_wired_log_entrypoints()
     satisfies StorageLogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let sorted: [u64; 3] = [2u64, 5u64, 9u64];
     assert_true(|ep|::log_sorted_contains_u64(@sorted[..], 5u64));
     assert_true(!|ep|::log_sorted_contains_u64(@sorted[..], 4u64));

@@ -135,8 +135,7 @@ public machine simd_schedule_require(
     slot: u64,
     latency: u32
 )
-    requires slot < tails.length
-{
+    requires slot < tails.length {
     let cur: u32 = tails[slot];
     let is_dead: bool = cur == 0u32;
     let next_tail: u32 = max_u32(cur, |cm|::sat_add_u32(latency, 1u32));
@@ -164,8 +163,7 @@ public machine simd_schedule_producer(
     slot: u64,
     operation: |cm|::OpCost
 ) -> u32
-    requires slot < tails.length
-{
+    requires slot < tails.length {
     let remaining: u32 = tails[slot];
     tails[slot] = 0u32;
     let was_live: bool = remaining != 0u32;
@@ -195,8 +193,7 @@ machine vector_roots_loop(
     idx: u64
 ) -> bool
     requires idx <= roots.length
-    terminates by roots.length - idx
-{
+    terminates by roots.length - idx {
     transition idx >= roots.length {
         true -> true,
         _ -> {
@@ -239,8 +236,7 @@ machine zero_tails_loop(
     idx: u64
 )
     requires limit <= tails.length && idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx >= limit {
         true -> {},
         _ -> {
@@ -258,8 +254,7 @@ machine require_graph_roots_loop(
     tails: @mutable [u32]
 )
     requires idx <= roots.length
-    terminates by roots.length - idx
-{
+    terminates by roots.length - idx {
     transition idx >= roots.length {
         true -> {},
         _ -> {
@@ -334,8 +329,7 @@ machine graph_score_rev_loop(
     tails: @mutable [u32]
 ) -> bool
     requires rem <= schedule.length
-    terminates by rem
-{
+    terminates by rem {
     transition rem == 0u64 {
         true -> true,
         _ -> {
@@ -410,8 +404,7 @@ machine require_placed_outputs_loop(
     tails: @mutable [u32]
 ) -> bool
     requires idx <= outputs.length
-    terminates by outputs.length - idx
-{
+    terminates by outputs.length - idx {
     transition idx >= outputs.length {
         true -> true,
         _ -> {
@@ -509,8 +502,7 @@ machine placed_rev_loop(
     tails: @mutable [u32]
 ) -> bool
     requires rem_inst <= instructions.length && rem_cost <= arithmetic.length
-    terminates by rem_inst
-{
+    terminates by rem_inst {
     transition rem_inst == 0u64 {
         true -> rem_cost == 0u64,
         _ -> {
@@ -573,8 +565,7 @@ machine clear_placed_instructions_loop(
     tails: @mutable [u32]
 )
     requires idx <= instructions.length
-    terminates by instructions.length - idx
-{
+    terminates by instructions.length - idx {
     transition idx >= instructions.length {
         true -> {},
         _ -> {
@@ -594,8 +585,7 @@ machine clear_placed_outputs_loop(
     tails: @mutable [u32]
 )
     requires idx <= outputs.length
-    terminates by outputs.length - idx
-{
+    terminates by outputs.length - idx {
     transition idx >= outputs.length {
         true -> {},
         _ -> {

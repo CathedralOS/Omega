@@ -130,8 +130,7 @@ machine lookup_bound_storage_loop(
     target_symbol: SymbolKey
 ) -> u8
     requires binding_index <= bindings.length
-    terminates by (bindings.length - binding_index)
-{
+    terminates by (bindings.length - binding_index) {
     transition binding_index < bindings.length {
         false -> STORAGE_INDEPENDENT,
         true ->
@@ -156,8 +155,7 @@ machine merge_callable_storage_loop(
     current_usage: u8
 ) -> u8
     requires parameter_index <= parameter_storages.length
-    terminates by (parameter_storages.length - parameter_index)
-{
+    terminates by (parameter_storages.length - parameter_index) {
     transition parameter_index < parameter_storages.length {
         false -> current_usage,
         true -> {
@@ -188,8 +186,7 @@ machine merge_constrained_storage_loop(
     current_usage: u8
 ) -> u8
     requires argument_position <= constraint_arguments.length
-    terminates by (constraint_arguments.length - argument_position)
-{
+    terminates by (constraint_arguments.length - argument_position) {
     transition argument_position < constraint_arguments.length {
         false -> current_usage,
         true -> {
@@ -231,8 +228,7 @@ machine hash_arguments_loop(
     hash_state: u64
 ) -> u64
     requires argument_index <= argument_storages.length
-    terminates by (argument_storages.length - argument_index)
-{
+    terminates by (argument_storages.length - argument_index) {
     transition argument_index < argument_storages.length {
         false -> (hash_state ^ (hash_state >>% 31u64)),
         true -> {
@@ -258,8 +254,7 @@ machine slices_equal_loop(
     argument_index: u64
 ) -> bool
     requires argument_index <= argument_storages.length, pool_start <= storage_pool.length, argument_storages.length <= storage_pool.length - pool_start
-    terminates by (argument_storages.length - argument_index)
-{
+    terminates by (argument_storages.length - argument_index) {
     transition argument_index < argument_storages.length {
         false -> true,
         true ->
@@ -277,8 +272,7 @@ machine entry_matches_key(
     symbol: SymbolKey,
     argument_storages: @[u8]
 ) -> bool
-    requires pool_length <= storage_pool.length
-{
+    requires pool_length <= storage_pool.length {
     let start: u64 = entry.pool_start as u64;
     let count: u64 = entry.argument_count as u64;
     match symbols_equal(entry.symbol, symbol) && count == argument_storages.length && start <= pool_length && count <= pool_length - start && start <= storage_pool.length
@@ -300,8 +294,7 @@ machine lookup_completed_loop(
     probes_remaining: u64
 ) -> CompletedLookup
     requires buckets.length > 0u64, slot_index < buckets.length, entry_count <= entries.length, pool_length <= storage_pool.length
-    terminates by probes_remaining
-{
+    terminates by probes_remaining {
     transition probes_remaining > 0u64 {
         false -> CompletedLookup { found: false, usage: STORAGE_INDEPENDENT },
         true -> {
@@ -347,8 +340,7 @@ public machine lookup_completed_storage(
     symbol: SymbolKey,
     argument_storages: @[u8]
 ) -> CompletedLookup
-    requires entry_count <= entries.length, pool_length <= storage_pool.length
-{
+    requires entry_count <= entries.length, pool_length <= storage_pool.length {
     match buckets.length > 0u64 {
         false -> CompletedLookup { found: false, usage: STORAGE_INDEPENDENT },
         true -> {
@@ -366,8 +358,7 @@ machine copy_arguments_to_pool_loop(
 ) -> u64
     requires argument_index <= argument_storages.length, pool_start <= storage_pool.length, argument_storages.length <= storage_pool.length - pool_start
     ensures result <= storage_pool.length
-    terminates by (argument_storages.length - argument_index)
-{
+    terminates by (argument_storages.length - argument_index) {
     transition argument_index < argument_storages.length {
         false -> (pool_start + argument_storages.length),
         true -> {
@@ -391,8 +382,7 @@ machine insert_completed_loop(
 ) -> CompletedTableState
     requires buckets.length > 0u64, slot_index < buckets.length, entry_count <= entries.length, pool_length <= storage_pool.length
     ensures result.entry_count <= entries.length, result.pool_length <= storage_pool.length
-    terminates by probes_remaining
-{
+    terminates by probes_remaining {
     transition probes_remaining > 0u64 {
         false -> CompletedTableState {
                 entry_count: entry_count,
@@ -487,8 +477,7 @@ public machine insert_completed_storage(
     usage: u8
 ) -> CompletedTableState
     requires entry_count <= entries.length, pool_length <= storage_pool.length
-    ensures result.entry_count <= entries.length, result.pool_length <= storage_pool.length
-{
+    ensures result.entry_count <= entries.length, result.pool_length <= storage_pool.length {
     let bucket_count: u64 = buckets.length;
     match bucket_count > 0u64 {
         false -> CompletedTableState {

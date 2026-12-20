@@ -139,8 +139,7 @@ machine span_valid(
     pool: @[u8],
     span: |ren|::TextSpan
 ) -> bool
-    reaches none
-{
+    reaches none {
     span.start <= pool.length && span.len <= pool.length - span.start
 }
 
@@ -155,8 +154,7 @@ machine cmp_span_bytes_loop(
 ) -> i8
     requires a_start <= pool.length, a_len <= pool.length - a_start, b_start <= pool.length, b_len <= pool.length - b_start, min_len <= a_len, min_len <= b_len, idx <= min_len
     terminates by min_len - idx
-    reaches none
-{
+    reaches none {
     transition idx < min_len {
         false ->
             match a_len < b_len {
@@ -187,8 +185,7 @@ machine cmp_span_bytes(
     a: |ren|::TextSpan,
     b: |ren|::TextSpan
 ) -> i8
-    reaches none
-{
+    reaches none {
     match a.start <= pool.length && a.len <= pool.length - a.start && b.start <= pool.length && b.len <= pool.length - b.start {
         false ->
             match a.start < b.start {
@@ -214,8 +211,7 @@ machine span_bytes_eq(
     a: |ren|::TextSpan,
     b: |ren|::TextSpan
 ) -> bool
-    reaches none
-{
+    reaches none {
     a.len == b.len && span_valid(pool, a) && span_valid(pool, b) && cmp_span_bytes(pool, a, b) == 0i8
 }
 
@@ -224,8 +220,7 @@ machine target_entry_eq(
     a: TargetIdentityEntry,
     b: TargetIdentityEntry
 ) -> bool
-    reaches none
-{
+    reaches none {
     a.target_id == b.target_id && span_bytes_eq(pool, a.identity_span, b.identity_span)
 }
 
@@ -241,8 +236,7 @@ machine copy_targets_slice_loop(
 )
     requires count <= src.length, count <= dst.length, idx <= count
     terminates by count - idx
-    reaches none
-{
+    reaches none {
     transition idx < count {
         false -> {},
         true -> {
@@ -261,8 +255,7 @@ machine check_target_order_slice_loop(
 ) -> u8
     requires count <= targets.length, idx <= count
     terminates by count - idx
-    reaches none
-{
+    reaches none {
     transition count > 0u64 && idx < count - 1u64 {
         false -> 0u8,
         true -> {
@@ -284,8 +277,7 @@ machine target_entry_lt(
     a: TargetIdentityEntry,
     b: TargetIdentityEntry
 ) -> bool
-    reaches none
-{
+    reaches none {
     let ord: i8 = cmp_span_bytes(pool, a.identity_span, b.identity_span);
     ord < 0i8 || (ord == 0i8 && a.target_id < b.target_id)
 }
@@ -298,8 +290,7 @@ machine sift_down_targets_slice(
 )
     requires root < end && end <= targets.length
     terminates by end - root
-    reaches none
-{
+    reaches none {
     let tail_count: u64 = end - root;
     transition tail_count > root + 1u64 {
         true -> {
@@ -337,8 +328,7 @@ machine build_heap_targets_slice(
 )
     requires n <= targets.length && pos <= n
     terminates by pos
-    reaches none
-{
+    reaches none {
     transition pos > 0u64 {
         true -> {
             sift_down_targets_slice(pool, targets, pos - 1u64, n);
@@ -355,8 +345,7 @@ machine drain_heap_targets_slice(
 )
     requires end <= targets.length
     terminates by end
-    reaches none
-{
+    reaches none {
     transition end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
@@ -376,8 +365,7 @@ machine sort_targets_slice(
     count: u64
 )
     requires count <= targets.length
-    reaches none
-{
+    reaches none {
     transition count > 1u64 {
         true -> {
             build_heap_targets_slice(pool, targets, count, count / 2u64);
@@ -395,8 +383,7 @@ machine has_adjacent_duplicate_slice_loop(
 ) -> bool
     requires count <= targets.length, idx <= count
     terminates by count - idx
-    reaches none
-{
+    reaches none {
     transition count > 0u64 && idx < count - 1u64 {
         false -> false,
         true ->
@@ -415,8 +402,7 @@ machine accepted_contains_target_loop(
 ) -> bool
     requires idx <= accepted.length
     terminates by accepted.length - idx
-    reaches none
-{
+    reaches none {
     transition idx < accepted.length {
         false -> false,
         true ->
@@ -436,8 +422,7 @@ machine accepted_contains_target_bsearch(
 ) -> bool
     requires low_index <= accepted.length && remaining_span <= accepted.length - low_index
     terminates by remaining_span
-    reaches none
-{
+    reaches none {
     transition remaining_span == 0u64 {
         true -> false,
         false -> {
@@ -479,8 +464,7 @@ machine verify_targets_in_lock_slice_loop(
     requires count <= targets.length, idx <= count
     ensures result.count <= count
     terminates by count - idx
-    reaches none
-{
+    reaches none {
     transition idx < count {
         false -> SelectTargetsResult { status: INSPECT_OK, count: count, offending_target_id: 0u32 },
         true -> {
@@ -511,8 +495,7 @@ public machine select_inspection_targets_into(
     out_targets: @mutable [TargetIdentityEntry]
 ) -> SelectTargetsResult
     ensures result.count <= out_targets.length
-    reaches none
-{
+    reaches none {
     match requested.length == 0u64 {
         true ->
             match has_accepted_lock {
@@ -621,8 +604,7 @@ public machine select_inspection_targets(
     pool: @[u8],
     out_targets: @mutable [TargetIdentityEntry; 16]
 ) -> SelectTargetsResult
-    reaches none
-{
+    reaches none {
     select_inspection_targets_into(requested, has_accepted_lock, accepted_targets, has_host_target, host_target, pool, @mutable out_targets[..])
 }
 
@@ -634,8 +616,7 @@ public machine select_inspection_targets(
 public machine select_root_capture_mode(
     snapshot_capture_kind: u8
 ) -> u8
-    reaches none
-{
+    reaches none {
     match snapshot_capture_kind == SNAPSHOT_CAPTURE_SCOPED {
         true -> CAPTURE_MODE_SCOPED,
         false ->
@@ -650,8 +631,7 @@ public machine select_root_capture_mode(
 public machine select_git_acquisition_mode(
     offline: bool
 ) -> u8
-    reaches none
-{
+    reaches none {
     match offline {
         true -> GIT_ACQ_OFFLINE,
         false -> GIT_ACQ_ALLOW_FETCH
@@ -664,8 +644,7 @@ machine root_request_matches_project(
     project_root: |ren|::TextSpan,
     expected_context: @[u8; 32]
 ) -> bool
-    reaches none
-{
+    reaches none {
     req.is_external_local && span_bytes_eq(pool, req.requested_root, project_root) && |pchange|::digest32_eq(
         @req.source_context[0u64..32u64],
         @expected_context[0u64..32u64]
@@ -680,8 +659,7 @@ public machine validate_accepted_root_pins(
     project_root: |ren|::TextSpan,
     expected_context: @[u8; 32]
 ) -> u8
-    reaches none
-{
+    reaches none {
     match has_accepted_source {
         false -> INSPECT_OK,
         true ->
@@ -699,8 +677,7 @@ public machine validate_resolved_sources_root(
     project_root: |ren|::TextSpan,
     expected_context: @[u8; 32]
 ) -> u8
-    reaches none
-{
+    reaches none {
     match root_request_matches_project(pool, resolved_root_req, project_root, expected_context) {
         true -> INSPECT_OK,
         false -> INSPECT_ERR_FOREIGN_PROJECT_SOURCES
@@ -718,8 +695,7 @@ machine copy_digest32_loop(
 )
     requires idx <= 32u64
     terminates by 32u64 - idx
-    reaches none
-{
+    reaches none {
     transition idx < 32u64 {
         false -> {},
         true -> {
@@ -751,8 +727,7 @@ public machine begin_prepared_inspection_with_targets(
     targets_out: @mutable [TargetIdentityEntry],
     header: @mutable PreparedInspectionHeader
 ) -> BeginInspectionResult
-    reaches none
-{
+    reaches none {
     let sel: SelectTargetsResult = select_inspection_targets_into(
         requested,
         has_accepted_lock,
@@ -807,8 +782,7 @@ public machine begin_prepared_inspection_with_targets(
 machine header_from_state(
     state: @PreparedInspectionState
 ) -> PreparedInspectionHeader
-    reaches none
-{
+    reaches none {
     PreparedInspectionHeader {
         inspection_identity_token: state.inspection_identity_token,
         details: state.details,
@@ -830,8 +804,7 @@ machine write_header_to_state(
     header: @PreparedInspectionHeader,
     state: @mutable PreparedInspectionState
 )
-    reaches none
-{
+    reaches none {
     state.inspection_identity_token = header.inspection_identity_token;
     state.details = header.details;
     state.offline = header.offline;
@@ -868,8 +841,7 @@ public machine begin_prepared_inspection(
     pool: @[u8],
     state: @mutable PreparedInspectionState
 ) -> BeginInspectionResult
-    reaches none
-{
+    reaches none {
     mutable header: PreparedInspectionHeader = header_from_state(state);
     let res: BeginInspectionResult = begin_prepared_inspection_with_targets(
         inspection_identity_token,
@@ -916,8 +888,7 @@ public machine review_inspection_target_with_targets(
     pool: @[u8],
     report_buf: @mutable [u8]
 ) -> ReviewTargetResult
-    reaches none
-{
+    reaches none {
     let next_idx: u64 = header.completed_targets;
     match next_idx < header.target_count && next_idx < targets.length {
         false ->
@@ -1067,8 +1038,7 @@ public machine review_inspection_target(
     pool: @[u8],
     report_buf: @mutable [u8]
 ) -> ReviewTargetResult
-    reaches none
-{
+    reaches none {
     mutable header: PreparedInspectionHeader = header_from_state(state);
     let res: ReviewTargetResult = review_inspection_target_with_targets(
         @mutable header,
@@ -1099,8 +1069,7 @@ public machine finish_package_inspection_header(
     has_after_lock: bool,
     after_lock_digest: @[u8; 32]
 ) -> PackageInspectionOutcome
-    reaches none
-{
+    reaches none {
     match header.completed_targets != header.target_count {
         true ->
             PackageInspectionOutcome {
@@ -1145,8 +1114,7 @@ public machine finish_package_inspection(
     has_after_lock: bool,
     after_lock_digest: @[u8; 32]
 ) -> PackageInspectionOutcome
-    reaches none
-{
+    reaches none {
     let header: PreparedInspectionHeader = header_from_state(state);
     finish_package_inspection_header(@header, after_build_digest, has_after_lock, after_lock_digest)
 }

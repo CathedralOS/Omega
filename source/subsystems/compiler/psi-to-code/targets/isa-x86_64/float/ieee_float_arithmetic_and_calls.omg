@@ -245,8 +245,7 @@ machine p1(
     b0: u8
 ) -> |sfe|::AppendResult
     requires pos <= out.length
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     match pos < out.length {
         true -> {
             out[pos] = b0;
@@ -263,8 +262,7 @@ machine p2(
     b1: u8
 ) -> |sfe|::AppendResult
     requires pos <= out.length
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     match out.length >= 2u64 && pos <= out.length - 2u64 {
         true -> {
             out[pos] = b0;
@@ -283,8 +281,7 @@ machine p3(
     b2: u8
 ) -> |sfe|::AppendResult
     requires pos <= out.length
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     match out.length >= 3u64 && pos <= out.length - 3u64 {
         true -> {
             out[pos] = b0;
@@ -305,8 +302,7 @@ machine p4(
     b3: u8
 ) -> |sfe|::AppendResult
     requires pos <= out.length
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     match out.length >= 4u64 && pos <= out.length - 4u64 {
         true -> {
             out[pos] = b0;
@@ -329,8 +325,7 @@ machine p5(
     b4: u8
 ) -> |sfe|::AppendResult
     requires pos <= out.length
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     match out.length >= 5u64 && pos <= out.length - 5u64 {
         true -> {
             out[pos] = b0;
@@ -355,8 +350,7 @@ machine p6(
     b5: u8
 ) -> |sfe|::AppendResult
     requires pos <= out.length
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     match out.length >= 6u64 && pos <= out.length - 6u64 {
         true -> {
             out[pos] = b0;
@@ -377,8 +371,7 @@ machine p_u32(
     v: u32
 ) -> |sfe|::AppendResult
     requires pos <= out.length
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let b: [u8; 4] = |cb|::u32_to_le_bytes(v);
     p4(out, pos, b[0u64], b[1u64], b[2u64], b[3u64])
 }
@@ -389,8 +382,7 @@ machine p_i32(
     v: i32
 ) -> |sfe|::AppendResult
     requires pos <= out.length
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let raw: u32 = match v >= 0i32 {
         true -> v as u32,
         _ -> (4294967296i64 + (v as i64)) as u32
@@ -404,8 +396,7 @@ machine p_u64(
     v: u64
 ) -> |sfe|::AppendResult
     requires pos <= out.length
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let b: [u8; 8] = |cb|::u64_to_le_bytes(v);
     let r0: |sfe|::AppendResult = p4(out, pos, b[0u64], b[1u64], b[2u64], b[3u64]);
     transition !r0.ok {
@@ -433,8 +424,7 @@ machine frp_rex(
     wide: bool,
     r: u8
 ) -> u8
-    requires r < 16u8
-{
+    requires r < 16u8 {
     let wbit: u8 = match wide {
         true -> 8u8,
         _ -> 0u8
@@ -451,8 +441,7 @@ machine frp_xfer(
     r: u8
 ) -> |sfe|::AppendResult
     requires pos <= out.length && vec < 8u8 && r < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let opc: u8 = match save {
         true -> 110u8,
         _ -> 126u8
@@ -469,8 +458,7 @@ machine frp_shift(
     count: u8
 ) -> |sfe|::AppendResult
     requires pos <= out.length && r < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let ext: u8 = match left {
         true -> 4u8,
         _ -> 5u8
@@ -486,8 +474,7 @@ machine frp_cmp(
     imm: u32
 ) -> |sfe|::AppendResult
     requires pos <= out.length && r < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let r0: |sfe|::AppendResult = p3(out, pos, frp_rex(wide, r), 129u8, 248u8 | (r & 7u8));
     transition !r0.ok {
         true -> r0,
@@ -502,8 +489,7 @@ machine frp_jcc(
     disp: i32
 ) -> |sfe|::AppendResult
     requires pos <= out.length
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let cc: u8 = match eq {
         true -> 132u8,
         _ -> 133u8
@@ -524,8 +510,7 @@ public machine encode_float_result_policy(
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
     requires reg0 < 16u8 && reg1 < 16u8 && res < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let wide: bool = !is_binary32;
     let frac: u8 = match wide {
         true -> 52u8,
@@ -1337,8 +1322,7 @@ machine op_jcc_short(
 machine float_op_len(
     op: FloatOp
 ) -> u64
-    ensures result <= 10u64
-{
+    ensures result <= 10u64 {
     let k: u8 = op.kind;
     transition {
         k == OP_ADJUST_RSP -> 5u64,
@@ -1424,8 +1408,7 @@ machine emit_float_op(
     op: FloatOp
 ) -> |sfe|::AppendResult
     requires pos <= out.length
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let k: u8 = op.kind;
     transition {
         k == OP_ADJUST_RSP -> p5(out, pos, 72u8, 141u8, 100u8, 36u8, op.a),
@@ -1662,8 +1645,7 @@ machine emit_ops_loop(
 ) -> |sfe|::AppendResult
     requires pos <= out.length && idx <= count && count <= ops.length
     ensures result.next_len <= out.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> |sfe|::AppendResult { ok: true, next_len: pos },
         _ -> {
@@ -1684,8 +1666,7 @@ machine ops_len_loop(
 ) -> u64
     requires idx <= count && count <= ops.length && count <= 64u64 && acc <= idx * 10u64
     ensures result <= count * 10u64
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> acc,
         _ -> ops_len_loop(ops, idx + 1u64, count, acc + float_op_len(ops[idx]))
@@ -1702,8 +1683,7 @@ machine emit_choose(
     not_taken_n: u64
 ) -> |sfe|::AppendResult
     requires pos <= out.length && taken_n <= taken.length && taken_n <= 64u64 && not_taken_n <= not_taken.length && not_taken_n <= 64u64
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let nt_len: u64 = ops_len_loop(not_taken, 0u64, not_taken_n, 0u64);
     let t_len: u64 = ops_len_loop(taken, 0u64, taken_n, 0u64);
     let r0: |sfe|::AppendResult = emit_float_op(out, pos, op_jcc(cc, (nt_len + 5u64) as i32));
@@ -1732,8 +1712,7 @@ machine emit_mxcsr_envelope(
     arith: FloatOp
 ) -> |sfe|::AppendResult
     requires pos <= out.length && rounding >= 1u8 && rounding <= 3u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let mxcsr: u32 = |ifl|::OMEGA_CANONICAL_MXCSR | ((rounding as u32) << 13u32);
     let env: [FloatOp; 7] = [
         op_adjust_rsp(240u8),
@@ -1755,8 +1734,7 @@ machine emit_from_u64(
     res: u8
 ) -> |sfe|::AppendResult
     requires pos <= out.length && src < 16u8 && res < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let head: [FloatOp; 2] = [op_xfer(true, true, LEFT, src), op_test64(src)];
     let low: [FloatOp; 1] = [op_int_to_float(double, true, LEFT, src)];
     let high: [FloatOp; 8] = [
@@ -1788,8 +1766,7 @@ machine emit_to_u64(
     res: u8
 ) -> |sfe|::AppendResult
     requires pos <= out.length && res < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let head: [FloatOp; 10] = [
         op_mova(RIGHT, LEFT),
         op_cmp_scalar(true, CMP_ORD, RIGHT, LEFT),
@@ -1938,8 +1915,7 @@ machine emit_trunc_landed(
     res: u8
 ) -> |sfe|::AppendResult
     requires pos <= out.length && target <= IC_U64 && res < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     transition target == IC_U64 {
         true -> emit_to_u64(out, pos, res),
         _ -> {
@@ -2035,8 +2011,7 @@ machine emit_trapping_trunc(
     res: u8
 ) -> |sfe|::AppendResult
     requires pos <= out.length && target <= IC_U64 && src < 16u8 && res < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let min_val: u64 = trunc_trap_min(target);
     let pred: u8 = match target == IC_I64 {
         true -> CMP_LE,
@@ -2128,8 +2103,7 @@ machine fill_offsets_loop(
     cur_off: u64
 ) -> u64
     requires idx <= count && count <= 32u64 && count <= ops.length && count < offsets.length && cur_off <= idx * 10u64
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> cur_off,
         _ -> {
@@ -2146,8 +2120,7 @@ machine patch_classify_branch(
     br: u64,
     dst: u64
 )
-    requires br < ops.length && offsets.length >= 1u64 && br < offsets.length - 1u64 && dst < offsets.length
-{
+    requires br < ops.length && offsets.length >= 1u64 && br < offsets.length - 1u64 && dst < offsets.length {
     let dst_off: u64 = offsets[dst];
     let next_off: u64 = offsets[br + 1u64];
     transition dst_off <= 320u64 && next_off <= 320u64 {
@@ -2179,8 +2152,7 @@ machine emit_predicate(
     res: u8
 ) -> |sfe|::AppendResult
     requires pos <= out.length && src < 16u8 && res < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let copy_in: FloatOp = match double {
         true -> op_mov64(res, src),
         _ -> op_mov32(res, src)
@@ -2300,8 +2272,7 @@ machine emit_classify(
     res: u8
 ) -> |sfe|::AppendResult
     requires pos <= out.length && src < 16u8 && res < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let restore: FloatOp = op_xfer(false, true, LEFT, res);
     let sh_exp_l: u8 = match double {
         true -> 1u8,
@@ -2395,8 +2366,7 @@ public machine encode_ieee_float_arithmetic(
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
     requires reg0 < 16u8 && reg1 < 16u8 && reg2 < 16u8 && res < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let double: bool = !is_binary32;
     let mv_out: FloatOp = op_xfer(false, double, LEFT, res);
     let sign_shift: u8 = match double {

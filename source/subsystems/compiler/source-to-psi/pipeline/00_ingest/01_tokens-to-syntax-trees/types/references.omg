@@ -238,8 +238,7 @@ machine begin_generic(
     post_check: |args|::NamedPostCheck,
     remaining: u64
 ) -> Step
-    terminates by remaining
-{
+    terminates by remaining {
     let slot: u64 = table.lifetime_count;
     let generation: u32 = name.path.start.generation;
     transition {
@@ -315,8 +314,7 @@ machine finish_generic(
     post_check: |args|::NamedPostCheck,
     table: @mutable |types|::TypeReferenceTable
 ) -> Step
-    requires preceding.length <= |types|::TYPE_NODE_CAPACITY
-{
+    requires preceding.length <= |types|::TYPE_NODE_CAPACITY {
     let index: u64 = name.path.start.arena_index as u64;
     let argument_count: u64 = match last.arena_index == 0 {
         true -> 0,
@@ -576,8 +574,7 @@ machine grouped_argument_name(
         cursor: |input|::ParserCursor,
         remaining: u64
     ) -> |input|::ParserCursor
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0 && |input|::cursor_code(stream, cursor) == |input|::PUNCT_LEFT_PAREN {
             true -> skip_groups(stream, |input|::cursor_advance(stream, cursor), remaining - 1),
             false -> cursor
@@ -861,8 +858,7 @@ machine applied_type(
         offset: u64,
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             offset >= constraints.length || remaining == 0 -> false,
             constraints[offset].arguments.count > 0 -> true,
@@ -2090,8 +2086,7 @@ machine run(
     step: Step,
     remaining: u64
 ) -> Step
-    terminates by remaining
-{
+    terminates by remaining {
     transition step {
         Step::DomainIndices { .. } -> step,
         Step::Conjunct { .. } -> step,

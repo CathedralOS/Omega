@@ -26,7 +26,6 @@ public machine access_ram_lookup_callee_caller_range(
     target_callee: u64
 ) -> |foi|::CallerRange
     requires len <= edges.length
-    ensures result.start <= len, result.count <= len - result.start
-{
+    ensures result.start <= len, result.count <= len - result.start {
     |foi|::lookup_callee_caller_range(edges, len, target_callee)
 }

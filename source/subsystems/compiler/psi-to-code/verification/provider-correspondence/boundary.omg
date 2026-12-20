@@ -86,8 +86,7 @@ machine verify_provenance_iter(
     idx: u64
 ) -> u32
     requires idx <= plans.length && plans.length == provenance.length
-    terminates by plans.length - idx
-{
+    terminates by plans.length - idx {
     transition (idx >= plans.length) {
         true -> BND_OK,
         false -> {
@@ -116,8 +115,7 @@ machine find_matching_selected_row_iter(
     first_idx: u64
 ) -> MatchRowOutcome
     requires idx <= flat_rows.length
-    terminates by flat_rows.length - idx
-{
+    terminates by flat_rows.length - idx {
     transition (idx >= flat_rows.length) {
         true -> MatchRowOutcome { found_count: found_count, first_idx: first_idx },
         false -> {
@@ -158,8 +156,7 @@ machine select_demands_iter(
     out_realizations: @mutable [BoundaryApplicationRealization]
 ) -> SelectBoundaryOutcome
     requires idx <= demands.length && demands.length <= out_realizations.length
-    terminates by demands.length - idx
-{
+    terminates by demands.length - idx {
     transition (idx >= demands.length) {
         true -> SelectBoundaryOutcome { status: BND_OK, written: demands.length },
         false -> {

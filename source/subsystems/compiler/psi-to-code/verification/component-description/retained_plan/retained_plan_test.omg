@@ -10,8 +10,7 @@ public data RetainedPlanTestFn = machine() crashes? Trap reaches none;
 
 public machine run_retained_plan_test<const Test: RetainedPlanTestFn>()
     crashes? Trap
-    reaches none
-{
+    reaches none {
     Test();
 }
 
@@ -19,20 +18,19 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    reaches none
-{
+    reaches none {
     transition cond {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass()
-        reaches none
-    {
+        reaches none {
     }
+
     machine fail()
         crashes? Trap
-        reaches none
-    {
+        reaches none {
         crash Trap;
     }
 }
@@ -57,8 +55,7 @@ machine valid_header(
 public machine test_valid_plan_and_checked_adapter_extraction()
     satisfies RetainedPlanTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     mutable methods: [|rp|::MethodSchema; 16];
     methods[0] = |rp|::MethodSchema {
         name_id: 10,
@@ -221,8 +218,7 @@ public machine test_valid_plan_and_checked_adapter_extraction()
 public machine test_refusals_for_tampering_and_schema_violations()
     satisfies RetainedPlanTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     mutable methods: [|rp|::MethodSchema; 16];
     methods[0].name_id = 10;
     methods[0].requirement_id = 100;
@@ -635,8 +631,7 @@ machine init_unbounded_methods_48(
     i: u64
 )
     requires methods.length == 48 && ec.length == 48 && rc.length == 48 && ms.length == 48 && iv.length == 48 && pr.length == 48 && ca.length == 48 && i <= 48
-    terminates by 48 - i
-{
+    terminates by 48 - i {
     transition i < 48 {
         true -> {
             let name_id: u64 = 1000 + i * 10;
@@ -706,8 +701,7 @@ machine init_unbounded_rows_64(
     m_i: u64
 )
     requires methods.length == 48 && rows.length == 64 && m_i <= 48
-    terminates by 48 - m_i
-{
+    terminates by 48 - m_i {
     transition m_i < 48 {
         true -> {
             let m: |rp|::MethodSchema = methods[m_i];
@@ -777,8 +771,7 @@ machine init_unbounded_rows_64(
 public machine test_unbounded_retained_plan_48_methods_and_fail_closed()
     satisfies RetainedPlanTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     mutable methods: [|rp|::MethodSchema; 48];
     mutable ec: [|rp|::EntryClaim; 48];
     mutable rc: [|rp|::ResultClaim; 48];

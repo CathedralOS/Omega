@@ -20,8 +20,7 @@ public machine provider_contracts_build_scoped_demands(
     raw_len: u64
 ) -> |pc_demands|::ScopedDemandsResult
     requires raw_len <= raw.length
-    requires raw_len <= 16u64
-{
+    requires raw_len <= 16u64 {
     |pc_demands|::build_scoped_demands(terminal_operation, terminal_declaration, raw, raw_len)
 }
 
@@ -32,8 +31,7 @@ public machine provider_contracts_build_scoped_demands_into(
     raw_len: u64,
     output: @mutable [|pc_apps|::BoundaryApplicationDemand]
 ) -> |pc_demands|::ScopedDemandsHeader
-    requires raw_len <= raw.length
-{
+    requires raw_len <= raw.length {
     |pc_demands|::build_scoped_demands_into(terminal_operation, terminal_declaration, raw, raw_len, output)
 }
 

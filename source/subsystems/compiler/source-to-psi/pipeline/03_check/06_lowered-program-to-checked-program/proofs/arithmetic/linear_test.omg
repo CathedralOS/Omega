@@ -17,8 +17,7 @@ machine assert_condition(
     condition: bool
 )
     ensures condition
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -167,8 +166,7 @@ machine fill_distinct_atoms_step(
     target_count: u64
 ) -> |linear_prover|::LinearFormResult
     requires current_index <= target_count
-    terminates by target_count - current_index
-{
+    terminates by target_count - current_index {
     match current_index < target_count {
         false -> |linear_prover|::LinearFormResult { succeeded: true, form: current_form },
         true -> {
@@ -184,8 +182,7 @@ machine fill_distinct_atoms_step(
 
 public machine test_checked_integer_arithmetic_and_overflow_refusals()
     satisfies LinearArithmeticTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Exact addition, subtraction, negation, absolute value.
     let sum_valid: |linear_prover|::OptionalI64 = |linear_prover|::checked_add_i64(40i64, -15i64);
     assert_condition(sum_valid.present && sum_valid.value == 25i64);
@@ -234,8 +231,7 @@ public machine test_checked_integer_arithmetic_and_overflow_refusals()
 
 public machine test_affine_expression_normalization_and_cancellation()
     satisfies LinearArithmeticTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable nodes: [|linear_prover|::LinearExprNode; 24];
     mutable atoms: [|linear_prover|::AtomDescriptor; 16];
 
@@ -339,8 +335,7 @@ public machine test_affine_expression_normalization_and_cancellation()
 
 public machine test_gaussian_elimination_and_whole_integer_uses()
     satisfies LinearArithmeticTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1:1 port of Rust `linear.rs::elimination_requires_whole_uses_even_with_an_exact_rational_solution`.
     let unit_form: |linear_prover|::LinearForm = |linear_prover|::linear_form_atom(0u64);
     let doubled_res: |linear_prover|::LinearFormResult = |linear_prover|::linear_form_scale(@unit_form, 2i64);
@@ -463,8 +458,7 @@ public machine test_gaussian_elimination_and_whole_integer_uses()
 
 public machine test_overflow_safe_exact_unsigned_subtraction_bounds()
     satisfies LinearArithmeticTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Atom 0: remaining (unsigned u64, nonnegative)
     // Atom 1: index (unsigned u64, nonnegative)
     // Atom 2: length (unsigned u64, nonnegative)
@@ -633,8 +627,7 @@ public machine test_overflow_safe_exact_unsigned_subtraction_bounds()
 
 public machine test_linear_inequality_chaining_and_contradictions()
     satisfies LinearArithmeticTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Atom 0: first_var (signed), Atom 1: second_var (signed), Atom 2: third_var (signed), Atom 3: unsigned_count (unsigned)
     let atoms: [|linear_prover|::AtomDescriptor; 4] = [
         make_value_atom_desc(20u64, |linear_prover|::CARRIER_SIGNED_COMPUTATIONAL, false),
@@ -827,8 +820,7 @@ public machine test_linear_inequality_chaining_and_contradictions()
 
 public machine test_capacity_bounds_and_acyclic_value_equality_refusals()
     satisfies LinearArithmeticTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. LinearForm term capacity refusal at MAX_FORM_TERMS (32) and recovery on cancellation.
     let empty_form: |linear_prover|::LinearForm = |linear_prover|::linear_form_zero();
     let full_form_result: |linear_prover|::LinearFormResult = fill_distinct_atoms_step(empty_form, 0u64, |linear_prover|::MAX_FORM_TERMS);
@@ -976,8 +968,7 @@ machine fill_i64_dirty(
     idx: u64
 )
     requires idx <= buf.length
-    terminates by buf.length - idx
-{
+    terminates by buf.length - idx {
     match idx < buf.length {
         false -> {},
         true -> {
@@ -993,8 +984,7 @@ machine fill_u64_dirty(
     idx: u64
 )
     requires idx <= buf.length
-    terminates by buf.length - idx
-{
+    terminates by buf.length - idx {
     match idx < buf.length {
         false -> {},
         true -> {
@@ -1014,8 +1004,7 @@ machine build_deep_add_chain(
     requires depth <= nodes.length
     requires 2u64 <= depth
     requires idx >= 2u64 && idx <= depth
-    terminates by depth - idx
-{
+    terminates by depth - idx {
     match idx < depth {
         false -> {},
         true -> {
@@ -1038,8 +1027,7 @@ machine build_chain_equations(
     requires count >= 1u64
     requires idx >= 1u64 && idx <= count
     terminates by count - idx
-    crashes? Trap
-{
+    crashes? Trap {
     match idx < count {
         false -> {},
         true -> {
@@ -1064,8 +1052,7 @@ machine build_acyclic_chain_defs(
     requires chain_len <= defs.length
     requires chain_len <= 1000u64
     requires idx <= chain_len
-    terminates by chain_len - idx
-{
+    terminates by chain_len - idx {
     match idx < chain_len {
         false -> {},
         true -> {
@@ -1084,8 +1071,7 @@ machine build_acyclic_chain_defs(
 
 public machine test_unbounded_linear_slices_and_pivot_swap()
     satisfies LinearArithmeticTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Regression for Euclidean odd-swap pivot_atom preservation (both legacy and slice):
     // eq0: 2*x - 4 = 0, eq1: x - 2 = 0 -> single swap must preserve basis[0].pivot_atom == 0.
     let atom_x: |linear_prover|::LinearForm = |linear_prover|::linear_form_atom(0u64);

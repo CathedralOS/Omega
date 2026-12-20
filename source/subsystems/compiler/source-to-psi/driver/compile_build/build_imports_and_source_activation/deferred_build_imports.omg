@@ -36,8 +36,7 @@ public machine span_key_equal(
     left: DeclarationSpanKey,
     right: DeclarationSpanKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     left.source_id == right.source_id && left.span_start == right.span_start && left.span_end == right.span_end
 }
 
@@ -45,8 +44,7 @@ public machine span_key_less(
     left: DeclarationSpanKey,
     right: DeclarationSpanKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     match left.source_id != right.source_id {
         true -> left.source_id < right.source_id,
         false ->
@@ -60,8 +58,7 @@ public machine span_key_less(
 public machine check_pending_imports_have_declarations(
     declaration_counts: @[u64]
 ) -> u8
-    reaches none
-{
+    reaches none {
     scan(declaration_counts, 0u64)
 
     machine scan(
@@ -70,8 +67,7 @@ public machine check_pending_imports_have_declarations(
     ) -> u8
         reaches none
         requires import_index <= declaration_counts.length
-        terminates by declaration_counts.length - import_index
-    {
+        terminates by declaration_counts.length - import_index {
         match import_index == declaration_counts.length {
             true -> IMPORT_STATUS_OK,
             false ->
@@ -88,8 +84,7 @@ machine lower_bound_link(
     target_key: DeclarationSpanKey
 ) -> u64
     reaches none
-    ensures result <= sorted_links.length
-{
+    ensures result <= sorted_links.length {
     walk(sorted_links, 0u64, sorted_links.length, target_key)
 
     machine walk(
@@ -102,8 +97,7 @@ machine lower_bound_link(
         requires high_index <= sorted_links.length
         requires low_index <= high_index
         ensures result <= sorted_links.length
-        terminates by high_index - low_index
-    {
+        terminates by high_index - low_index {
         match low_index == high_index {
             true -> low_index,
             false -> {
@@ -143,8 +137,7 @@ machine lower_bound_u64(
     reaches none
     requires lo <= items.length && span <= items.length - lo
     ensures result <= items.length
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> lo,
         false -> {
@@ -172,8 +165,7 @@ machine shift_right_u64(
     reaches none
     requires write_index < items.length
     requires stop_index <= write_index
-    terminates by write_index - stop_index
-{
+    terminates by write_index - stop_index {
     match write_index == stop_index {
         true -> {},
         false -> {
@@ -191,8 +183,7 @@ machine sift_down_u64(
 )
     reaches none
     requires heap_size <= items.length && root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -229,8 +220,7 @@ machine build_heap_u64(
 )
     reaches none
     requires heap_size <= items.length && next_root_plus_one <= heap_size
-    terminates by next_root_plus_one
-{
+    terminates by next_root_plus_one {
     transition next_root_plus_one == 0u64 {
         true -> {},
         false -> {
@@ -247,8 +237,7 @@ machine extract_heap_u64(
 )
     reaches none
     requires end_index <= items.length
-    terminates by end_index
-{
+    terminates by end_index {
     transition end_index <= 1u64 {
         true -> {},
         false -> {
@@ -271,8 +260,7 @@ machine dedup_sorted_u64(
     reaches none
     requires count <= items.length && read_idx <= count && write_idx <= read_idx
     ensures result <= count
-    terminates by count - read_idx
-{
+    terminates by count - read_idx {
     transition read_idx < count {
         false -> write_idx,
         true -> {
@@ -294,8 +282,7 @@ machine sort_and_dedup_u64(
 ) -> u64
     reaches none
     requires count <= items.length
-    ensures result <= count
-{
+    ensures result <= count {
     match count <= 1u64 {
         true -> count,
         false -> {
@@ -314,8 +301,7 @@ machine record_import_index(
 ) -> StreamCollectState
     reaches none
     requires count <= out_import_indices.length
-    ensures result.count <= out_import_indices.length
-{
+    ensures result.count <= out_import_indices.length {
     match count > 0u64 && out_import_indices[count - 1u64] == value {
         true -> StreamCollectState {
                 status: IMPORT_STATUS_OK,
@@ -386,8 +372,7 @@ public machine require_deferred_build_imports_into(
     out_import_indices: @mutable [u64]
 ) -> MissingImportOutcome
     reaches none
-    ensures result.count <= out_import_indices.length
-{
+    ensures result.count <= out_import_indices.length {
     match sorted_links.length == 0u64 {
         true -> MissingImportOutcome { status: IMPORT_STATUS_OK, count: 0u64 },
         false -> {
@@ -420,8 +405,7 @@ public machine require_deferred_build_imports_into(
         requires link_index <= sorted_links.length
         requires count <= out_import_indices.length
         ensures result.count <= out_import_indices.length
-        terminates by sorted_links.length - link_index
-    {
+        terminates by sorted_links.length - link_index {
         match link_index == sorted_links.length {
             true -> StreamCollectState {
                     status: IMPORT_STATUS_OK,
@@ -460,8 +444,7 @@ public machine require_deferred_build_imports_into(
         requires declaration_index <= required_declarations.length
         requires count <= out_import_indices.length
         ensures result.count <= out_import_indices.length
-        terminates by required_declarations.length - declaration_index
-    {
+        terminates by required_declarations.length - declaration_index {
         match declaration_index == required_declarations.length {
             true -> StreamCollectState {
                     status: IMPORT_STATUS_OK,
@@ -494,8 +477,7 @@ public machine require_deferred_build_imports(
     required_declarations: @[DeclarationSpanKey],
     report: @mutable MissingImportReport
 ) -> u8
-    reaches none
-{
+    reaches none {
     let outcome: MissingImportOutcome = require_deferred_build_imports_into(sorted_links, required_declarations, @mutable report.import_indices[..]);
     report.status = outcome.status;
     report.count = outcome.count;

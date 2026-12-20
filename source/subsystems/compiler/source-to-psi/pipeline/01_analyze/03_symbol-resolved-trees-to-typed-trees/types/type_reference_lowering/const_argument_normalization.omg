@@ -43,8 +43,7 @@ machine count_needing_admission(
 ) -> u64
     requires cursor <= indices.length
     requires acc <= cursor
-    terminates by indices.length - cursor
-{
+    terminates by indices.length - cursor {
     transition cursor < indices.length {
         false -> acc,
         true -> {
@@ -115,8 +114,7 @@ machine count_frontier_demanded(
 ) -> u64
     requires cursor <= arguments.length
     requires acc <= cursor
-    terminates by arguments.length - cursor
-{
+    terminates by arguments.length - cursor {
     transition cursor < arguments.length {
         false -> acc,
         true -> {
@@ -154,8 +152,7 @@ machine check_sorted_valid_loop(
     prev: u32
 ) -> bool
     requires cursor <= raw_holders.length
-    terminates by raw_holders.length - cursor
-{
+    terminates by raw_holders.length - cursor {
     transition cursor == raw_holders.length {
         true -> true,
         false -> {
@@ -183,8 +180,7 @@ machine collect_valid_holders_loop(
     requires cursor <= raw_holders.length
     requires written_count <= cursor
     terminates by raw_holders.length - cursor
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     transition cursor < raw_holders.length {
         false -> written_count,
         true -> {
@@ -207,8 +203,7 @@ machine sift_down_holders(
 )
     requires heap_length <= out.length
     requires root_index < heap_length
-    terminates by heap_length - root_index
-{
+    terminates by heap_length - root_index {
     let tail_count: u64 = heap_length - root_index;
     transition tail_count > root_index + 1u64 {
         false -> {},
@@ -249,8 +244,7 @@ machine build_holders_heap(
 )
     requires heap_length <= out.length
     requires next_root <= heap_length
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -266,8 +260,7 @@ machine extract_holders_heap(
     heap_length: u64
 )
     requires heap_length <= out.length
-    terminates by heap_length
-{
+    terminates by heap_length {
     match heap_length <= 1u64 {
         true -> {},
         false -> {
@@ -285,8 +278,7 @@ machine sort_holders_heapsort(
     out: @mutable [u32],
     holder_count: u64
 )
-    requires holder_count <= out.length
-{
+    requires holder_count <= out.length {
     match holder_count <= 1u64 {
         true -> {},
         false -> {
@@ -306,8 +298,7 @@ machine dedup_sorted_holders_loop(
     requires read_index <= holder_count
     requires write_index <= read_index
     ensures result <= holder_count
-    terminates by holder_count - read_index
-{
+    terminates by holder_count - read_index {
     transition read_index < holder_count {
         false -> write_index,
         true -> {
@@ -334,8 +325,7 @@ public machine dedup_deferred_holders(
     raw_holders: @[u32],
     unique_out: @mutable [u32]
 ) -> HolderDedupSummary
-    requires raw_holders.length <= unique_out.length
-{
+    requires raw_holders.length <= unique_out.length {
     let already_sorted: bool = check_sorted_valid_loop(raw_holders, 0u64, false, 0u32);
     let valid_count: u64 = collect_valid_holders_loop(raw_holders, 0u64, unique_out, 0u64);
     match !already_sorted && valid_count > 1u64 {
@@ -383,8 +373,7 @@ machine any_const_or_value_param_step(
     idx: u64
 ) -> bool
     requires idx <= param_is_const_or_value.length
-    terminates by param_is_const_or_value.length - idx
-{
+    terminates by param_is_const_or_value.length - idx {
     match idx >= param_is_const_or_value.length {
         true -> false,
         false ->

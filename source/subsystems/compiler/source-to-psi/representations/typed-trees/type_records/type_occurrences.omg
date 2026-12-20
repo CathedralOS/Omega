@@ -106,8 +106,7 @@ machine to_lower_bound_slice(
     requires low <= high && high <= items.length
     ensures result <= high
     reaches none
-    terminates by high - low
-{
+    terminates by high - low {
     transition low < high {
         false -> low,
         true -> {
@@ -135,8 +134,7 @@ public machine to_set_contains_slice(
     len: u64,
     target: u32
 ) -> bool
-    reaches none
-{
+    reaches none {
     match len <= items.length {
         false -> false,
         true -> {
@@ -153,8 +151,7 @@ machine to_shift_right_slice(
 )
     requires pos <= cur && cur < items.length
     reaches none
-    terminates by cur - pos
-{
+    terminates by cur - pos {
     transition cur > pos {
         false -> {},
         true -> {
@@ -170,8 +167,7 @@ public machine to_set_insert_slice(
     len: @mutable u64,
     key: u32
 ) -> u8
-    reaches none
-{
+    reaches none {
     let n: u64 = $len;
     match n <= items.length {
         false -> 2u8,
@@ -232,8 +228,7 @@ machine to_find_symbol_slot_slice(
     requires idx <= symbols.length
     ensures result <= symbols.length
     reaches none
-    terminates by symbols.length - idx
-{
+    terminates by symbols.length - idx {
     transition idx < symbols.length {
         false -> symbols.length,
         true ->
@@ -252,8 +247,7 @@ machine to_scope_contains_slice(
 ) -> bool
     requires idx <= scope_len && scope_len <= scope_scratch.length
     reaches none
-    terminates by scope_len - idx
-{
+    terminates by scope_len - idx {
     transition idx < scope_len {
         false -> false,
         true ->
@@ -273,8 +267,7 @@ machine to_collect_scope_slice(
     requires scope_len <= scope_scratch.length
     ensures result <= scope_scratch.length
     reaches none
-    terminates by scope_scratch.length - scope_len
-{
+    terminates by scope_scratch.length - scope_len {
     let cap: u64 = scope_scratch.length;
     transition current == TO_INVALID_SYM || scope_len >= cap {
         true -> scope_len,
@@ -301,8 +294,7 @@ machine to_scan_current_copy_slice(
 ) -> HeaderLookup
     requires idx <= copies.length
     reaches none
-    terminates by copies.length - idx
-{
+    terminates by copies.length - idx {
     transition idx < copies.length {
         false -> HeaderLookup { status: TO_HDR_NONE, desc_id: 0u32 },
         true -> {
@@ -326,8 +318,7 @@ machine to_scan_consistent_copies_slice(
 ) -> HeaderLookup
     requires idx <= copies.length
     reaches none
-    terminates by copies.length - idx
-{
+    terminates by copies.length - idx {
     transition idx < copies.length {
         false ->
             match has_first {
@@ -357,8 +348,7 @@ public machine to_lexical_description_slices(
     copies: @[DeclarationCopyRow],
     symbol: u32
 ) -> HeaderLookup
-    reaches none
-{
+    reaches none {
     let slot: u64 = to_find_symbol_slot_slice(symbols, symbol, 0u64);
     match slot < symbols.length {
         false -> HeaderLookup { status: TO_HDR_NONE, desc_id: 0u32 },
@@ -387,8 +377,7 @@ machine to_select_scope_description_slices(
 ) -> ScopeDescriptionResult
     requires idx <= scope_len && scope_len <= scope_scratch.length
     reaches none
-    terminates by scope_len - idx
-{
+    terminates by scope_len - idx {
     transition idx < scope_len {
         false -> ScopeDescriptionResult {
                 status: TO_HDR_NONE,
@@ -415,8 +404,7 @@ machine to_extend_ancestors_slice(
 ) -> u8
     requires idx <= scope_len && scope_len <= scope_scratch.length
     reaches none
-    terminates by scope_len - idx
-{
+    terminates by scope_len - idx {
     transition idx < scope_len {
         false -> TO_OK,
         true -> {
@@ -442,8 +430,7 @@ public machine to_plan_authored_occurrences_slices(
     descriptions_out: @mutable [u32],
     scope_scratch: @mutable [u32]
 ) -> OccurrencePlanCounts
-    reaches none
-{
+    reaches none {
     mutable req_len: u64 = 0u64;
     mutable anc_len: u64 = 0u64;
     mutable desc_own_len: u64 = 0u64;
@@ -488,8 +475,7 @@ public machine to_plan_authored_occurrences_slices(
     ) -> u8
         requires idx <= owners.length
         reaches none
-        terminates by owners.length - idx
-    {
+        terminates by owners.length - idx {
         transition idx < owners.length {
             false -> TO_OK,
             true -> {
@@ -626,8 +612,7 @@ public machine to_filter_occurrences_for_requested_slices(
     occurrences: @[TypeOccurrenceRow],
     out_ids: @mutable [u32]
 ) -> FilterOccurrencesOutcome
-    reaches none
-{
+    reaches none {
     match requested_len <= requested.length {
         false -> FilterOccurrencesOutcome { status: TO_ERR_OVERFLOW, len: 0u64 },
         true -> filter_loop(requested, requested_len, occurrences, 0u64, out_ids, 0u64)
@@ -643,8 +628,7 @@ public machine to_filter_occurrences_for_requested_slices(
     ) -> FilterOccurrencesOutcome
         requires idx <= occurrences.length && out_len <= out_ids.length
         reaches none
-        terminates by occurrences.length - idx
-    {
+        terminates by occurrences.length - idx {
         transition idx < occurrences.length {
             false -> FilterOccurrencesOutcome { status: TO_OK, len: out_len },
             true -> {
@@ -669,8 +653,7 @@ public machine to_set_contains(
     set: @SortedSymbolSet,
     target: u32
 ) -> bool
-    reaches none
-{
+    reaches none {
     to_set_contains_slice(@set.items[..], set.len, target)
 }
 
@@ -679,8 +662,7 @@ public machine to_set_insert(
     set: @mutable SortedSymbolSet,
     key: u32
 ) -> u8
-    reaches none
-{
+    reaches none {
     mutable n: u64 = set.len;
     let res: u8 = to_set_insert_slice(@mutable set.items[..], @mutable n, key);
     match res == 1u8 {
@@ -696,8 +678,7 @@ public machine to_lexical_description(
     graph: @OccurrenceGraph,
     symbol: u32
 ) -> HeaderLookup
-    reaches none
-{
+    reaches none {
     let sym_len: u64 = graph.symbols_len;
     let copy_len: u64 = graph.copies_len;
     match sym_len <= TO_MAX_SYMBOLS && copy_len <= TO_MAX_COPIES {
@@ -712,8 +693,7 @@ public machine to_plan_authored_occurrences(
     owners_len: u64,
     plan: @mutable OccurrencePlan
 ) -> u8
-    reaches none
-{
+    reaches none {
     plan.requested.len = 0u64;
     plan.ancestors.len = 0u64;
     plan.description_owners.len = 0u64;
@@ -748,8 +728,7 @@ public machine to_filter_occurrences_for_requested(
     occ_len: u64,
     out: @mutable FilteredOccurrences
 ) -> u8
-    reaches none
-{
+    reaches none {
     out.len = 0u64;
     match occ_len <= TO_MAX_OCCURRENCES && occ_len <= occurrences.length {
         false -> TO_ERR_OVERFLOW,

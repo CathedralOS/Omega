@@ -8,16 +8,14 @@ public trait InstallationInputsTests {
 public data InstallationInputsTestFn = machine() crashes? Trap;
 
 public machine run_installation_inputs_test<const Test: InstallationInputsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -28,8 +26,7 @@ machine assert_true(
 
 public machine test_installation_assumptions_and_duplicate_refusal()
     satisfies InstallationInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let callbacks: [u32; 2] = [20u32, 30u32];
     let interrupts: [u32; 2] = [100u32, 200u32];
     mutable boot_keys: [|ii|::KeyPair; 8];
@@ -138,8 +135,7 @@ public machine test_installation_assumptions_and_duplicate_refusal()
 
 public machine test_private_entry_ram_scalars_and_observations()
     satisfies InstallationInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let views: [|ii|::AccessViewInputRow; 2] = [
         |ii|::AccessViewInputRow { machine_id: 10u32, position: 0u32, view_id: 501u32 },
         |ii|::AccessViewInputRow { machine_id: 10u32, position: 2u32, view_id: 502u32 }
@@ -180,8 +176,7 @@ public machine test_private_entry_ram_scalars_and_observations()
 
 public machine test_installation_inputs_heapsort_and_presorted_bsearch()
     satisfies InstallationInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Unsorted callback_entries & interrupt_ops exercise linear fallback while reverse-ordered assumptions exercise heapsort.
     let uns_callbacks: [u32; 3] = [40u32, 20u32, 30u32];
     let uns_interrupts: [u32; 3] = [300u32, 100u32, 200u32];

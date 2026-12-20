@@ -21,8 +21,7 @@ public trait QueryResultTests {
 machine check(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match ok {
         true -> {},
         false -> {
@@ -44,8 +43,7 @@ machine fixture(
     f: @mutable Fixture,
     sign: u8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // Deliberately reorder the members. Field IDs, name IDs, and physical
     // positions occupy different namespaces.
     let text: @[u8] = "source_revision declaration_position qualified_type parameter_identity requirement_application requirement_identity";
@@ -95,8 +93,7 @@ machine write_fields(
 )
     requires index <= 7
     terminates by 7 - index
-    crashes? Trap
-{
+    crashes? Trap {
     transition index < 7 {
         false -> {},
         true -> {
@@ -142,8 +139,7 @@ machine project(
 
 public machine test_checked_query_preserves_declared_field_ids_and_exact_scalars()
     satisfies QueryResultTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable f: Fixture;
     fixture(@mutable f, |places|::INT_WIRE_UNSIGNED);
     check(project(@mutable f, |ops|::BUILD_OP_PARAMETER_DESCRIPTION));
@@ -168,8 +164,7 @@ public machine test_checked_query_preserves_declared_field_ids_and_exact_scalars
 
 public machine test_no_query_result_survives_another_call_or_a_damaged_row()
     satisfies QueryResultTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable f: Fixture;
     fixture(@mutable f, |places|::INT_WIRE_UNSIGNED);
     check(project(@mutable f, |ops|::BUILD_OP_PARAMETER_DESCRIPTION));

@@ -132,8 +132,7 @@ machine find_frame_from(
 ) -> u64
     requires i <= frames.length
     ensures result <= frames.length
-    terminates by frames.length - i
-{
+    terminates by frames.length - i {
     transition i < frames.length {
         false -> frames.length,
         _ ->
@@ -148,8 +147,7 @@ machine lookup_frame_index(
     frames: @[FrameSummary],
     frame_id: u64
 ) -> u64
-    ensures result <= frames.length
-{
+    ensures result <= frames.length {
     match frame_id < frames.length && frames[frame_id].frame_id == frame_id {
         true -> frame_id,
         false -> find_frame_from(frames, 0u64, frame_id)
@@ -161,8 +159,7 @@ machine has_dup_frame_loop(
     i: u64
 ) -> bool
     requires i <= frames.length
-    terminates by frames.length - i
-{
+    terminates by frames.length - i {
     transition i < frames.length {
         false -> false,
         _ -> {
@@ -184,8 +181,7 @@ machine validate_edges_for_frame(
     j: u64
 ) -> u8
     requires start <= end && end <= call_targets.length && j >= start && j <= end
-    terminates by end - j
-{
+    terminates by end - j {
     transition j < end {
         false -> STACK_OK,
         _ -> {
@@ -208,8 +204,7 @@ machine validate_all_edges_loop(
     i: u64
 ) -> u8
     requires i <= frames.length
-    terminates by frames.length - i
-{
+    terminates by frames.length - i {
     transition i < frames.length {
         false -> STACK_OK,
         _ -> {
@@ -249,8 +244,7 @@ machine clear_u8_slice(
     i: u64
 )
     requires count <= buf.length && i <= count
-    terminates by count - i
-{
+    terminates by count - i {
     transition i < count {
         false -> {},
         _ -> {
@@ -266,8 +260,7 @@ machine clear_u64_slice(
     i: u64
 )
     requires count <= buf.length && i <= count
-    terminates by count - i
-{
+    terminates by count - i {
     transition i < count {
         false -> {},
         _ -> {
@@ -288,8 +281,7 @@ machine mark_callees_reachable(
 ) -> bool
     requires frames.length <= visit_state.length
     requires start <= end && end <= call_targets.length && j >= start && j <= end
-    terminates by end - j
-{
+    terminates by end - j {
     transition j < end {
         false -> changed,
         _ -> {
@@ -313,8 +305,7 @@ machine reach_pass_frames(
     changed: bool
 ) -> bool
     requires frames.length <= visit_state.length && i <= frames.length
-    terminates by frames.length - i
-{
+    terminates by frames.length - i {
     transition i < frames.length {
         false -> changed,
         _ -> {
@@ -350,8 +341,7 @@ machine reach_passes(
     rem: u64
 )
     requires frames.length <= visit_state.length
-    terminates by rem
-{
+    terminates by rem {
     transition rem > 0u64 {
         false -> {},
         _ -> {
@@ -378,8 +368,7 @@ machine try_eval_frame_edges(
 ) -> ComposeStep
     requires frames.length <= memo_bytes.length && frames.length <= memo_align.length
     requires start <= end && end <= call_targets.length && j >= start && j <= end
-    terminates by end - j
-{
+    terminates by end - j {
     transition j < end {
         false -> ComposeStep { status: STEP_READY, peak: cur_peak, align: cur_align },
         _ -> {
@@ -452,8 +441,7 @@ machine relax_dp_frames(
     changed: bool
 ) -> RelaxPassOutcome
     requires frames.length <= memo_bytes.length && frames.length <= memo_align.length && i <= frames.length
-    terminates by frames.length - i
-{
+    terminates by frames.length - i {
     transition i < frames.length {
         false -> RelaxPassOutcome { status: STACK_OK, changed: changed },
         _ ->
@@ -513,8 +501,7 @@ machine relax_dp_passes(
     rem: u64
 ) -> u8
     requires frames.length <= memo_bytes.length && frames.length <= memo_align.length
-    terminates by rem
-{
+    terminates by rem {
     transition rem > 0u64 {
         false -> STACK_OK,
         _ -> {
@@ -538,8 +525,7 @@ machine check_reachable_cycles(
     i: u64
 ) -> bool
     requires count <= visit_state.length && count <= memo_align.length && i <= count
-    terminates by count - i
-{
+    terminates by count - i {
     transition i < count {
         false -> false,
         _ ->
@@ -556,8 +542,7 @@ machine all_reachable_loop(
     i: u64
 ) -> bool
     requires count <= visit_state.length && i <= count
-    terminates by count - i
-{
+    terminates by count - i {
     transition i < count {
         false -> true,
         _ ->
@@ -581,8 +566,7 @@ machine max_split_exec_edges(
 ) -> ComposeStep
     requires frames.length <= memo_bytes.length && frames.length <= memo_align.length
     requires start <= end && end <= call_targets.length && j >= start && j <= end
-    terminates by end - j
-{
+    terminates by end - j {
     transition j < end {
         false -> ComposeStep { status: STEP_READY, peak: exec_bytes, align: exec_align },
         _ -> {
@@ -609,8 +593,7 @@ machine max_split_exec_frames(
     exec_align: u64
 ) -> ComposeStep
     requires frames.length <= memo_bytes.length && frames.length <= memo_align.length && i <= frames.length
-    terminates by frames.length - i
-{
+    terminates by frames.length - i {
     transition i < frames.length {
         false -> ComposeStep { status: STEP_READY, peak: exec_bytes, align: exec_align },
         _ -> {
@@ -651,8 +634,7 @@ public machine validate_and_compose_task_stack(
 ) -> StackResult
     requires frames.length <= visit_state.length
     requires frames.length <= memo_bytes.length && frames.length <= memo_align.length
-    requires frames.length <= ret_bytes.length && frames.length <= ret_align.length
-{
+    requires frames.length <= ret_bytes.length && frames.length <= ret_align.length {
     match has_dup_frame_loop(frames, 0u64) {
         true -> stack_err(STACK_DUP_FRAME),
         _ -> {
@@ -768,8 +750,7 @@ machine find_reg_boundary(
 ) -> u64
     requires i <= regs.length
     ensures result <= regs.length
-    terminates by regs.length - i
-{
+    terminates by regs.length - i {
     transition i < regs.length {
         false -> regs.length,
         _ ->
@@ -789,8 +770,7 @@ machine resolve_assumed_loop(
     owner_machine: u64
 ) -> AssumedSiteResult
     requires i <= calls.length
-    terminates by calls.length - i
-{
+    terminates by calls.length - i {
     transition i < calls.length {
         false -> AssumedSiteResult {
                 status: status,
@@ -836,8 +816,7 @@ machine validate_cb_placements_loop(
     i: u64
 ) -> u8
     requires placement_count <= seen.length && i <= occurrence_placements.length
-    terminates by occurrence_placements.length - i
-{
+    terminates by occurrence_placements.length - i {
     transition i < occurrence_placements.length {
         false -> CB_OK,
         _ -> {
@@ -862,8 +841,7 @@ public machine validate_callback_placements(
     occurrence_placements: @[u64],
     seen: @mutable [u8]
 ) -> u8
-    requires placement_count <= seen.length
-{
+    requires placement_count <= seen.length {
     clear_u8_slice(seen, placement_count, 0u64);
     validate_cb_placements_loop(placement_count, occurrence_placements, seen, 0u64)
 }
@@ -955,8 +933,7 @@ public machine admit_entries_and_activations(
     si_input: @|e_si|::AdmitInput,
     ta_input: @|e_ta|::ValidateActivationsInput
 ) -> EntryAdmissionVerdict
-    requires cb_proposal_count <= cb_proposals.length, cb_proposal_count <= |e_cb|::MAX_OCCURRENCES
-{
+    requires cb_proposal_count <= cb_proposals.length, cb_proposal_count <= |e_cb|::MAX_OCCURRENCES {
     let cb_idx: |e_cb|::PreparedEntriesIndex = |e_cb|::prepare_callback_entries(cb_ctx);
     let cb_res: |e_cb|::AdmissionResult = |e_cb|::admit_callback_entries(cb_ctx, @cb_idx, cb_proposals, cb_proposal_count);
     match cb_res.status != |e_cb|::STATUS_OK {

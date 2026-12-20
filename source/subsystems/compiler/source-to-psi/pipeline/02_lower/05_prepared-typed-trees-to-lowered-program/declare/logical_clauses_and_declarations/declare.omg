@@ -50,8 +50,7 @@ machine binary_search_u64_loop(
     target: u64
 ) -> BinarySearchResult
     requires upper_bound <= sorted.length && low_index <= upper_bound && remaining_span <= upper_bound - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> BinarySearchResult { found: false, index: low_index },
         false -> {
@@ -95,8 +94,7 @@ machine reach_within_limit_loop(
     pos: u64
 ) -> bool
     requires pos <= reach.length
-    terminates by reach.length - pos
-{
+    terminates by reach.length - pos {
     match (pos < reach_len) && (pos < reach.length) {
         false -> true,
         true ->
@@ -158,8 +156,7 @@ machine resolve_services_loop(
     id_sum: u64
 ) -> ServiceResolveResult
     requires pos <= row.length
-    terminates by row.length - pos
-{
+    terminates by row.length - pos {
     match (pos < row_len) && (pos < row.length) {
         false -> ServiceResolveResult {
                 ok: true,
@@ -285,8 +282,7 @@ machine count_non_req_loop(
     searches: u64
 ) -> DeclarePassPlan
     requires pos <= machine_ids.length
-    terminates by machine_ids.length - pos
-{
+    terminates by machine_ids.length - pos {
     match (pos < machine_count) && (pos < machine_ids.length) && (declared < 1000u64) && (skipped < 1000u64) && (searches < 1000u64) {
         false ->
             DeclarePassPlan {

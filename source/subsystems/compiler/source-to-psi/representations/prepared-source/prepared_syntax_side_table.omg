@@ -482,8 +482,7 @@ machine mix_spec_u64(
 machine mono_spec_bucket(
     template_sym: u32
 ) -> u64
-    ensures result < SPEC_HASH_BUCKETS
-{
+    ensures result < SPEC_HASH_BUCKETS {
     mix_spec_u64(template_sym as u64) & SPEC_HASH_MASK
 }
 
@@ -491,8 +490,7 @@ machine app_spec_bucket(
     template_sym: u32,
     key_hash: u64
 ) -> u64
-    ensures result < SPEC_HASH_BUCKETS
-{
+    ensures result < SPEC_HASH_BUCKETS {
     mix_spec_u64(key_hash ^ mix_spec_u64(template_sym as u64)) & SPEC_HASH_MASK
 }
 
@@ -507,8 +505,7 @@ machine spec_bucket_entry(
     epoch: u16,
     bucket: u64
 ) -> u16
-    requires bucket < buckets.length
-{
+    requires bucket < buckets.length {
     let word: u32 = buckets[bucket];
     transition (word >> 16u32) == (epoch as u32) {
         true -> (word & 65535u32) as u16,
@@ -537,8 +534,7 @@ machine insert_spec_bucket(
     start_bucket: u64,
     spec_id: u32
 )
-    requires buckets.length == SPEC_HASH_BUCKETS && start_bucket < SPEC_HASH_BUCKETS
-{
+    requires buckets.length == SPEC_HASH_BUCKETS && start_bucket < SPEC_HASH_BUCKETS {
     place(buckets, epoch, spec_id, start_bucket, 0u64)
 
     machine place(
@@ -549,8 +545,7 @@ machine insert_spec_bucket(
         steps: u64
     )
         requires buckets.length == SPEC_HASH_BUCKETS && bucket < SPEC_HASH_BUCKETS && steps <= SPEC_HASH_BUCKETS
-        terminates by SPEC_HASH_BUCKETS - steps
-    {
+        terminates by SPEC_HASH_BUCKETS - steps {
         transition steps == SPEC_HASH_BUCKETS {
             true -> {},
             false -> {
@@ -585,8 +580,7 @@ public machine rebuild_spec_index(
         limit: u64
     )
         requires slot <= limit && limit <= MAX_SPECS
-        terminates by limit - slot
-    {
+        terminates by limit - slot {
         transition slot < limit {
             false -> {},
             true -> {
@@ -688,8 +682,7 @@ public machine find_monomorphic_spec(
         steps: u64
     ) -> u32
         requires limit <= MAX_SPECS && bucket < SPEC_HASH_BUCKETS && steps <= SPEC_HASH_BUCKETS
-        terminates by SPEC_HASH_BUCKETS - steps
-    {
+        terminates by SPEC_HASH_BUCKETS - steps {
         transition steps == SPEC_HASH_BUCKETS {
             true -> SPEC_NONE,
             false -> {
@@ -715,8 +708,7 @@ public machine find_monomorphic_spec(
         limit: u64
     ) -> u32
         requires slot <= limit && limit <= MAX_SPECS
-        terminates by limit - slot
-    {
+        terminates by limit - slot {
         transition slot < limit {
             true -> {
                 transition specs.template_sym[slot] == template_sym && specs.provider[slot] == 0 && specs.arg_count[slot] == 0u32 {
@@ -803,8 +795,7 @@ machine spec_type_args_match(
     offset: u64
 ) -> bool
     requires arg_start <= MAX_SPEC_ARGS && query_args.length <= MAX_SPEC_ARGS - arg_start && offset <= query_args.length
-    terminates by query_args.length - offset
-{
+    terminates by query_args.length - offset {
     transition offset < query_args.length {
         false -> true,
         true -> {
@@ -832,8 +823,7 @@ machine copy_spec_type_args(
     offset: u64
 )
     requires arg_start <= MAX_SPEC_ARGS && query_args.length <= MAX_SPEC_ARGS - arg_start && offset <= query_args.length
-    terminates by query_args.length - offset
-{
+    terminates by query_args.length - offset {
     transition offset < query_args.length {
         false -> {},
         true -> {
@@ -916,8 +906,7 @@ machine find_application(
         slot: u64,
         limit: u64
     ) -> bool
-        requires slot < limit && limit <= MAX_SPECS && limit <= spec_hashes.length
-    {
+        requires slot < limit && limit <= MAX_SPECS && limit <= spec_hashes.length {
         let hash_matches: bool = spec_hashes[slot] == key_hash;
         let header_matches: bool = hash_matches && specs.template_sym[slot] == template.symbol && specs.provider[slot] == template.provider && (specs.arg_count[slot] as u64) == type_args.length;
         match header_matches {
@@ -951,8 +940,7 @@ machine find_application(
             && limit <= spec_hashes.length
             && bucket < SPEC_HASH_BUCKETS
             && steps <= SPEC_HASH_BUCKETS
-        terminates by SPEC_HASH_BUCKETS - steps
-    {
+        terminates by SPEC_HASH_BUCKETS - steps {
         transition steps == SPEC_HASH_BUCKETS {
             true -> SPEC_NONE,
             false -> {
@@ -1002,8 +990,7 @@ machine find_application(
         limit: u64
     ) -> u32
         requires slot <= limit && limit <= MAX_SPECS && limit <= spec_hashes.length
-        terminates by limit - slot
-    {
+        terminates by limit - slot {
         transition slot < limit {
             false -> SPEC_NONE,
             true -> {
@@ -1475,8 +1462,7 @@ machine closed_call_bucket(
     caller_spec: u32,
     site: u32
 ) -> u64
-    ensures result < CLOSED_CALL_BUCKETS
-{
+    ensures result < CLOSED_CALL_BUCKETS {
     mix_spec_u64(((caller_spec as u64) << 32u64) | (site as u64)) & CLOSED_CALL_MASK
 }
 
@@ -1490,8 +1476,7 @@ machine closed_call_bucket_entry(
     prepared: @PreparedSyntaxSideTable,
     bucket: u64
 ) -> u16
-    requires bucket < CLOSED_CALL_BUCKETS
-{
+    requires bucket < CLOSED_CALL_BUCKETS {
     let word: u32 = prepared.closed_call_buckets[bucket];
     transition (word >> 16u32) == (prepared.closed_call_epoch as u32) {
         true -> (word & 65535u32) as u16,
@@ -1519,8 +1504,7 @@ machine insert_closed_call_bucket(
     start_bucket: u64,
     entry_id: u32
 )
-    requires buckets.length == CLOSED_CALL_BUCKETS && start_bucket < CLOSED_CALL_BUCKETS
-{
+    requires buckets.length == CLOSED_CALL_BUCKETS && start_bucket < CLOSED_CALL_BUCKETS {
     place(buckets, epoch, entry_id, start_bucket, 0u64)
 
     machine place(
@@ -1531,8 +1515,7 @@ machine insert_closed_call_bucket(
         steps: u64
     )
         requires buckets.length == CLOSED_CALL_BUCKETS && bucket < CLOSED_CALL_BUCKETS && steps <= CLOSED_CALL_BUCKETS
-        terminates by CLOSED_CALL_BUCKETS - steps
-    {
+        terminates by CLOSED_CALL_BUCKETS - steps {
         transition steps == CLOSED_CALL_BUCKETS {
             true -> {},
             false -> {
@@ -1567,8 +1550,7 @@ public machine rebuild_closed_call_index(
         limit: u64
     )
         requires slot <= limit && limit <= MAX_PREPARED_EXPRS
-        terminates by limit - slot
-    {
+        terminates by limit - slot {
         transition slot < limit {
             false -> {},
             true -> {
@@ -1650,8 +1632,7 @@ public machine closed_call_target(
         steps: u64
     ) -> CallTarget
         requires limit <= MAX_PREPARED_EXPRS && bucket < CLOSED_CALL_BUCKETS && steps <= CLOSED_CALL_BUCKETS
-        terminates by CLOSED_CALL_BUCKETS - steps
-    {
+        terminates by CLOSED_CALL_BUCKETS - steps {
         transition steps == CLOSED_CALL_BUCKETS {
             true -> CallTarget::Missing,
             false -> {
@@ -1683,8 +1664,7 @@ public machine closed_call_target(
         cursor: u64
     ) -> CallTarget
         requires cursor <= MAX_PREPARED_EXPRS
-        terminates by MAX_PREPARED_EXPRS - cursor
-    {
+        terminates by MAX_PREPARED_EXPRS - cursor {
         transition cursor < (prepared.closed_count as u64) && cursor < MAX_PREPARED_EXPRS {
             false -> CallTarget::Missing,
             true -> {
@@ -1702,8 +1682,7 @@ machine open_call_first_entry(
     prepared: @PreparedSyntaxSideTable,
     caller_slot: u64
 ) -> u16
-    requires caller_slot < MAX_PREPARED_SYMS
-{
+    requires caller_slot < MAX_PREPARED_SYMS {
     let word: u32 = prepared.open_call_first[caller_slot];
     transition (word >> 16u32) == (prepared.open_call_epoch as u32) {
         true -> (word & 65535u32) as u16,
@@ -1715,8 +1694,7 @@ machine open_call_last_entry(
     prepared: @PreparedSyntaxSideTable,
     caller_slot: u64
 ) -> u16
-    requires caller_slot < MAX_PREPARED_SYMS
-{
+    requires caller_slot < MAX_PREPARED_SYMS {
     let word: u32 = prepared.open_call_last[caller_slot];
     transition (word >> 16u32) == (prepared.open_call_epoch as u32) {
         true -> (word & 65535u32) as u16,
@@ -1745,8 +1723,7 @@ machine link_open_call_entry(
     entry_id: u32,
     caller: u32
 )
-    requires slot < MAX_SPEC_ARGS && entry_id > 0u32 && entry_id <= (MAX_SPEC_ARGS as u32)
-{
+    requires slot < MAX_SPEC_ARGS && entry_id > 0u32 && entry_id <= (MAX_SPEC_ARGS as u32) {
     prepared.open_call_next[slot] = 0u16;
     let caller_u64: u64 = caller as u64;
     transition caller_u64 > 0u64 && caller_u64 <= MAX_PREPARED_SYMS {
@@ -1793,8 +1770,7 @@ public machine rebuild_open_call_index(
         limit: u64
     )
         requires slot <= limit && limit <= MAX_SPEC_ARGS
-        terminates by limit - slot
-    {
+        terminates by limit - slot {
         transition slot < limit {
             false -> {},
             true -> {
@@ -1864,8 +1840,7 @@ public machine next_open_call_for_caller(
 public machine encode_spec_const_value(
     const_value_id: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     match const_value_id == 0u32 || const_value_id > 1073741823u32 {
         true -> 0u32,
         false -> SPEC_ARG_CONST_VALUE_TAG | (const_value_id & 1073741823u32)
@@ -1875,8 +1850,7 @@ public machine encode_spec_const_value(
 public machine decode_spec_const_value(
     raw_argument: u32
 ) -> DecodedSpecArg
-    reaches none
-{
+    reaches none {
     match (raw_argument & 3221225472u32) == SPEC_ARG_CONST_VALUE_TAG {
         false -> DecodedSpecArg { found: false, value: 0u32 },
         true -> {
@@ -1894,8 +1868,7 @@ public machine decode_spec_const_value(
 public machine encode_spec_symbol(
     symbol_id: u32
 ) -> DecodedSpecArg
-    reaches none
-{
+    reaches none {
     match symbol_id >= 1u32 && symbol_id < 536870912u32 {
         true -> DecodedSpecArg { found: true, value: SPEC_ARG_SYMBOL_TAG | symbol_id },
         false -> DecodedSpecArg { found: false, value: 0u32 }
@@ -1905,8 +1878,7 @@ public machine encode_spec_symbol(
 public machine decode_spec_symbol(
     raw_argument: u32
 ) -> DecodedSpecArg
-    reaches none
-{
+    reaches none {
     match raw_argument >= 1073741825u32 && raw_argument < 1610612736u32 {
         true -> DecodedSpecArg { found: true, value: raw_argument & 536870911u32 },
         false -> DecodedSpecArg { found: false, value: 0u32 }
@@ -1918,8 +1890,7 @@ public machine decode_spec_symbol(
 public machine encode_spec_callable(
     target_spec_id: u32
 ) -> DecodedSpecArg
-    reaches none
-{
+    reaches none {
     match target_spec_id == 0u32 || (target_spec_id & SPEC_ARG_CALLABLE_TAG) != 0u32 {
         true -> DecodedSpecArg { found: false, value: 0u32 },
         false -> DecodedSpecArg { found: true, value: SPEC_ARG_CALLABLE_TAG | target_spec_id }
@@ -1929,8 +1900,7 @@ public machine encode_spec_callable(
 public machine decode_spec_callable(
     raw_argument: u32
 ) -> DecodedSpecArg
-    reaches none
-{
+    reaches none {
     match (raw_argument & SPEC_ARG_CALLABLE_TAG) == SPEC_ARG_CALLABLE_TAG {
         false -> DecodedSpecArg { found: false, value: 0u32 },
         true -> {
@@ -1949,16 +1919,14 @@ public machine encode_conformance_method_symbol(
     conformance_symbol_id: u32,
     member_index: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     CONFORMANCE_METHOD_SYMBOL_TAG | ((conformance_symbol_id & 1048575u32) << 10u32) | (member_index & 1023u32)
 }
 
 public machine decode_conformance_method_symbol(
     symbol_id: u32
 ) -> DecodedConformanceMethodSymbol
-    reaches none
-{
+    reaches none {
     match (symbol_id & CONFORMANCE_METHOD_SYMBOL_TAG) == 0u32 {
         true -> DecodedConformanceMethodSymbol {
                 found: false,

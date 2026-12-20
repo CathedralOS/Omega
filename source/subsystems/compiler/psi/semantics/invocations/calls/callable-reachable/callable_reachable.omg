@@ -52,8 +52,7 @@ public machine bit_u64(
 machine popcount16(
     mask: u64
 ) -> u64
-    ensures result <= 510u64
-{
+    ensures result <= 510u64 {
     let m: u64 = mask & 65535u64;
     let b1: u64 = (m & 21845u64) + ((m >> 1u64) & 21845u64);
     let b2: u64 = (b1 & 13107u64) + ((b1 >> 2u64) & 13107u64);
@@ -64,8 +63,7 @@ machine popcount16(
 machine popcount64(
     mask: u64
 ) -> u64
-    ensures result <= 64u64
-{
+    ensures result <= 64u64 {
     let total: u64 = popcount16(mask) + popcount16(mask >> 16u64) + popcount16(mask >> 32u64) + popcount16(mask >> 48u64);
     match total <= 64u64 {
         true -> total,
@@ -141,8 +139,7 @@ public machine solve_reachable_callables_into(
         idx: u64
     )
         requires n <= formal_desc.length && n <= formal_inputs.length && n <= formal_active.length && n <= formal_ceiling.length && idx <= n
-        terminates by n - idx
-    {
+        terminates by n - idx {
         transition idx < n {
             true -> {
                 formal_desc[idx] = 0u64;
@@ -162,8 +159,7 @@ public machine solve_reachable_callables_into(
         idx: u64
     )
         requires n <= out_selected.length && n <= out_unresolved.length && idx <= n
-        terminates by n - idx
-    {
+        terminates by n - idx {
         transition idx < n {
             true -> {
                 out_selected[idx] = 0u64;
@@ -177,8 +173,7 @@ public machine solve_reachable_callables_into(
     machine machine_mask_limit(
         num_machines: u64
     ) -> u64
-        requires num_machines <= MAX_MASK_MACHINES
-    {
+        requires num_machines <= MAX_MASK_MACHINES {
         match num_machines == 64u64 {
             true -> 18446744073709551615u64,
             false -> (1u64 << num_machines) - 1u64
@@ -203,8 +198,7 @@ public machine solve_reachable_callables_into(
             && num_machines <= formal_desc.length
             && num_machines <= formal_active.length
             && idx <= sites.length
-        terminates by sites.length - idx
-    {
+        terminates by sites.length - idx {
         transition idx < sites.length {
             false ->
                 ReachSummary {
@@ -297,8 +291,7 @@ public machine solve_reachable_callables_into(
             && num_machines <= formal_active.length
             && num_machines <= formal_ceiling.length
             && site_idx <= sites.length
-        terminates by sites.length - site_idx
-    {
+        terminates by sites.length - site_idx {
         transition site_idx < sites.length {
             false -> changed,
             true -> {
@@ -386,8 +379,7 @@ public machine solve_reachable_callables_into(
             && num_machines <= formal_active.length
             && num_machines <= formal_ceiling.length
             && callee <= num_machines
-        terminates by num_machines - callee
-    {
+        terminates by num_machines - callee {
         transition callee < num_machines {
             false -> changed,
             true ->
@@ -461,8 +453,7 @@ public machine solve_reachable_callables_into(
             && num_machines <= formal_active.length
             && num_machines <= formal_ceiling.length
             && idx <= num_machines
-        terminates by num_machines - idx
-    {
+        terminates by num_machines - idx {
         transition idx < num_machines {
             false -> promoted,
             true ->
@@ -483,8 +474,7 @@ public machine solve_reachable_callables_into(
         acc: u64
     ) -> u64
         requires num_machines <= MAX_MASK_MACHINES && num_machines <= formal_ceiling.length && idx <= num_machines
-        terminates by num_machines - idx
-    {
+        terminates by num_machines - idx {
         transition idx < num_machines {
             false -> acc,
             true -> {
@@ -504,8 +494,7 @@ public machine solve_reachable_callables_into(
         acc: u64
     ) -> u64
         requires num_machines <= MAX_MASK_MACHINES && num_machines <= formal_active.length && idx <= num_machines && acc <= idx
-        terminates by num_machines - idx
-    {
+        terminates by num_machines - idx {
         transition idx < num_machines {
             false -> acc,
             true -> {
@@ -535,8 +524,7 @@ public machine solve_reachable_callables_into(
             && idx <= num_machines
             && acc <= num_machines * 130u64
         ensures result <= num_machines * 130u64
-        terminates by num_machines - idx
-    {
+        terminates by num_machines - idx {
         transition idx < num_machines {
             false -> acc,
             true -> {
@@ -569,8 +557,7 @@ public machine solve_reachable_callables_into(
     ) -> u64
         requires num_sites <= MAX_UNBOUNDED_SITES && num_sites <= out_selected.length && idx <= num_sites && acc <= num_sites * 64u64
         ensures result <= num_sites * 64u64
-        terminates by num_sites - idx
-    {
+        terminates by num_sites - idx {
         transition idx < num_sites {
             false -> acc,
             true -> {
@@ -605,8 +592,7 @@ public machine solve_reachable_callables_into(
             && num_machines <= formal_inputs.length
             && num_machines <= formal_active.length
             && num_machines <= formal_ceiling.length
-        ensures result <= max_rank
-    {
+        ensures result <= max_rank {
         let r_bits: u64 = popcount64(reached_mask);
         let rt_bits: u64 = popcount64(roots_mask);
         let f_rank: u64 = formals_rank_loop(num_machines, formal_desc, formal_inputs, formal_active, formal_ceiling, 0u64, 0u64);
@@ -640,8 +626,7 @@ public machine solve_reachable_callables_into(
             && num_machines <= formal_active.length
             && num_machines <= formal_ceiling.length
             && rem_rank <= max_rank
-        terminates by rem_rank
-    {
+        terminates by rem_rank {
         let active_before: u64 = count_active(num_machines, @formal_active[..], 0u64, 0u64);
         let step: ReachSummary = eval_sites(
             num_machines,
@@ -776,8 +761,7 @@ public machine solve_reachable_callables_into(
             && num_machines <= formal_inputs.length
             && num_machines <= formal_ceiling.length
             && idx <= sites.length
-        terminates by sites.length - idx
-    {
+        terminates by sites.length - idx {
         transition idx < sites.length {
             false -> {},
             true -> {
@@ -828,8 +812,7 @@ public machine solve_reachable_callables(
     out_selected: @mutable [u64],
     out_unresolved: @mutable [bool]
 ) -> ReachSummary
-    requires num_machines <= MAX_MACHINES && sites.length <= MAX_SITES && out_selected.length >= sites.length && out_unresolved.length >= sites.length
-{
+    requires num_machines <= MAX_MACHINES && sites.length <= MAX_SITES && out_selected.length >= sites.length && out_unresolved.length >= sites.length {
     mutable formal_desc: [u64; 32] = zero_value::<[u64; 32]>();
     mutable formal_inputs: [u64; 32] = zero_value::<[u64; 32]>();
     mutable formal_active: [bool; 32] = zero_value::<[bool; 32]>();
@@ -868,8 +851,7 @@ public machine push_incoming_edge_intrusive(
     edge_nodes: @mutable [IncomingEdgeNode]
 ) -> u64
     requires node_count <= edge_nodes.length && edge_nodes.length <= 1048576u64
-    ensures result <= edge_nodes.length
-{
+    ensures result <= edge_nodes.length {
     match callee_index < edge_head.length && callee_index < edge_tail.length && node_count < edge_nodes.length {
         false -> node_count,
         true -> {
@@ -915,8 +897,7 @@ public machine collect_incoming_edges_intrusive(
     edge_nodes: @[IncomingEdgeNode],
     out_invocations: @mutable [u32]
 ) -> u64
-    requires node_count <= edge_nodes.length && edge_nodes.length <= 1048576u64
-{
+    requires node_count <= edge_nodes.length && edge_nodes.length <= 1048576u64 {
     match callee_index < edge_head.length {
         false -> 0u64,
         true -> walk_edges(edge_head[callee_index], node_count, node_count, edge_nodes, out_invocations, 0u64)
@@ -931,8 +912,7 @@ public machine collect_incoming_edges_intrusive(
         written_count: u64
     ) -> u64
         requires active_node_count <= edge_nodes.length && remaining_steps <= 1048576u64 && written_count <= 1048576u64
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition remaining_steps > 0u64 && edge_cursor != NO_INCOMING_EDGE {
             false -> written_count,
             true -> {
@@ -965,8 +945,7 @@ public machine enqueue_dirty_slot(
     in_queue: @mutable [bool]
 ) -> u64
     requires queue_len <= queue_out.length && queue_out.length <= 1048576u64
-    ensures result <= queue_out.length
-{
+    ensures result <= queue_out.length {
     let slot_index: u64 = slot_id as u64;
     match slot_index < in_queue.length && queue_len < queue_out.length {
         false -> queue_len,
@@ -1004,8 +983,7 @@ public machine notify_input_dependents_intrusive(
         && site_queue.length <= 1048576u64
         && input_queue_len <= input_queue.length
         && input_queue.length <= 1048576u64
-    ensures result.site_queue_len <= site_queue.length && result.input_queue_len <= input_queue.length
-{
+    ensures result.site_queue_len <= site_queue.length && result.input_queue_len <= input_queue.length {
     let next_site_len: u64 = match formal_input_id < dep_site_head.length {
         false -> site_queue_len,
         true -> walk_and_enqueue(dep_site_head[formal_input_id], max_steps, dep_site_nodes, site_queue, site_in_queue, site_queue_len)
@@ -1029,8 +1007,7 @@ public machine notify_input_dependents_intrusive(
     ) -> u64
         requires remaining_steps <= 1048576u64 && queue_len <= queue_out.length && queue_out.length <= 1048576u64
         ensures result <= queue_out.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition remaining_steps > 0u64 && edge_cursor != NO_INCOMING_EDGE {
             false -> queue_len,
             true -> {
@@ -1066,8 +1043,7 @@ public machine register_dependent_intrusive(
     dep_nodes: @mutable [IncomingEdgeNode]
 ) -> IntrusivePushResult
     requires node_count <= dep_nodes.length && dep_nodes.length <= 1048576u64
-    ensures result.node_count <= dep_nodes.length
-{
+    ensures result.node_count <= dep_nodes.length {
     transition entry_index < dep_head.length {
         false -> IntrusivePushResult { ok: false, node_count: node_count, inserted: false },
         true -> {
@@ -1102,8 +1078,7 @@ public machine register_dependent_intrusive(
         nodes: @[IncomingEdgeNode]
     ) -> u8
         requires active_node_count <= nodes.length && remaining_steps <= 1048576u64
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         // Returns: 0 = absent, 1 = duplicate found, 2 = corrupt/cyclic chain.
         transition edge_cursor == NO_INCOMING_EDGE {
             true -> 0u8,
@@ -1140,8 +1115,7 @@ public machine push_machine_input_intrusive(
     input_nodes: @mutable [IncomingEdgeNode]
 ) -> IntrusivePushResult
     requires node_count <= input_nodes.length && input_nodes.length <= 1048576u64
-    ensures result.node_count <= input_nodes.length
-{
+    ensures result.node_count <= input_nodes.length {
     transition callee_index < input_head.length && node_count < input_nodes.length {
         false -> IntrusivePushResult { ok: false, node_count: node_count, inserted: false },
         true -> {
@@ -1172,8 +1146,7 @@ public machine enqueue_machine_inputs_intrusive(
 ) -> u64
     requires node_count <= input_nodes.length && input_nodes.length <= 1048576u64
     requires input_queue_len <= input_queue.length && input_queue.length <= 1048576u64
-    ensures result <= input_queue.length
-{
+    ensures result <= input_queue.length {
     transition callee_index < input_head.length {
         false -> input_queue_len,
         true -> walk_inputs(input_head[callee_index], node_count, node_count, input_nodes, input_queue, input_in_queue, input_queue_len)
@@ -1191,8 +1164,7 @@ public machine enqueue_machine_inputs_intrusive(
         requires active_node_count <= nodes.length && remaining_steps <= 1048576u64
         requires queue_len <= queue_out.length && queue_out.length <= 1048576u64
         ensures result <= queue_out.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition remaining_steps > 0u64 && edge_cursor != NO_INCOMING_EDGE {
             false -> queue_len,
             true -> {

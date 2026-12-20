@@ -14,8 +14,7 @@ machine symlink_metadata(
 ) -> |filesystem|::MetadataResult
     requires |bytes|::no_nul(path)
     reaches |authority|::FilesystemMetadataQuery
-    blocks?
-{
+    blocks? {
     blocks? |filesystem|::Filesystem::symlink_metadata(path as + |paths|::Path)
 }
 
@@ -26,8 +25,7 @@ machine check_journal(
     scratch: @mutable [u8]
 ) -> u8
     reaches |authority|::FilesystemMetadataQuery
-    blocks?
-{
+    blocks? {
     let directory: |codec|::WriteResult = |codec|::write_bytes(scratch, 0, directory_prefix);
     let journal: |codec|::WriteResult = |codec|::write_bytes(scratch, directory.next_pos, ".omega-rewrite-recovery");
     match directory.ok && journal.ok && journal.next_pos <= scratch.length {
@@ -40,8 +38,7 @@ machine inspect_journal(
     path: @[u8]
 ) -> u8
     reaches |authority|::FilesystemMetadataQuery
-    blocks?
-{
+    blocks? {
     transition |bytes|::no_nul(path) {
         false -> |transaction|::TXN_ERR_INVALID_TARGET_PATH,
         true -> {
@@ -66,8 +63,7 @@ machine compare_contents(
     reaches |authority|::FilesystemContentRead
     blocks?
     terminates?
-    requires offset <= original.length
-{
+    requires offset <= original.length {
     let capacity: u64 = scratch.length;
     transition blocks? |filesystem|::Filesystem::read(file, scratch, capacity) {
         |filesystem|::IoResult::Error { kind } -> {
@@ -98,8 +94,7 @@ machine inspect_target(
 ) -> Target
     reaches |authority|::FilesystemMetadataQuery
     blocks?
-    requires |bytes|::no_nul(path)
-{
+    requires |bytes|::no_nul(path) {
     match blocks? symlink_metadata(path) {
         |filesystem|::MetadataResult::Error { kind as _ } -> Target::Invalid,
         |filesystem|::MetadataResult::Ok { meta } ->
@@ -118,8 +113,7 @@ machine verify_file(
     reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
     blocks?
     terminates?
-    requires |bytes|::no_nul(path)
-{
+    requires |bytes|::no_nul(path) {
     match blocks? inspect_target(path) {
         Target::Invalid -> |transaction|::TXN_ERR_INVALID_TARGET_PATH,
         Target::Regular { permissions as _ } ->
@@ -144,8 +138,7 @@ public machine commit_file_edit(
 ) -> u8
     reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
     blocks?
-    terminates?
-{
+    terminates? {
     transition name_start < path.length && |bytes|::no_nul(path) {
         false -> |transaction|::TXN_ERR_INVALID_TARGET_PATH,
         true -> {
@@ -179,8 +172,7 @@ machine publish(
     reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
     blocks?
     terminates?
-    requires |bytes|::no_nul(path)
-{
+    requires |bytes|::no_nul(path) {
     mutable scratch: [u8; 8192];
     let verified: u8 = blocks? verify_file(path, original, @mutable scratch[..]);
     let result: u8 = match {

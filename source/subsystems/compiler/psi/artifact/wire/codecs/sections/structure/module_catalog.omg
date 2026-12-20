@@ -438,8 +438,7 @@ machine decode_machines_loop(
     values: @mutable [|evidence|::ValueSlot]
 ) -> u8
     requires machine_index <= machine_count && machine_count <= out_machines.length
-    terminates by machine_count - machine_index
-{
+    terminates by machine_count - machine_index {
     match machine_index == machine_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -846,8 +845,7 @@ machine structural_catalog_error(
         index: u64
     ) -> u8
         requires index <= names.length
-        terminates by names.length - index
-    {
+        terminates by names.length - index {
         transition {
             index == names.length -> SECTION_NONE,
             index < type_count -> {
@@ -897,8 +895,7 @@ machine structural_reference_error(
         index: u64
     ) -> bool
         requires index <= type_count && type_count <= tables.structural_types.length
-        terminates by type_count - index
-    {
+        terminates by type_count - index {
         transition {
             index == type_count -> true,
             _ -> {
@@ -928,8 +925,7 @@ machine structural_reference_error(
         index: u64
     ) -> bool
         requires index <= used.length
-        terminates by used.length - index
-    {
+        terminates by used.length - index {
         transition {
             index == used.length -> true,
             !used[index] -> false,
@@ -946,8 +942,7 @@ machine structural_reference_error(
         start: u64,
         remaining: u64
     ) -> u64
-        terminates by remaining
-    {
+        terminates by remaining {
         let half: u64 = remaining / 2;
         let middle: u64 = start +% half;
         transition half < remaining && middle >= start {
@@ -999,8 +994,7 @@ machine valid_declaration_names(
         i: u64
     ) -> bool
         requires i <= names.length
-        terminates by names.length - i
-    {
+        terminates by names.length - i {
         transition {
             i == names.length -> true,
             section == SECTION_STRUCTURAL_DOMAINS && i < tables.structural_domains.length -> {
@@ -1236,8 +1230,7 @@ public machine retained_machine_index(
         i: u64
     ) -> u64
         requires i <= machines.length
-        terminates by machines.length - i
-    {
+        terminates by machines.length - i {
         transition {
             i == machines.length -> machines.length,
             machines[i].body.machine_id == id -> i,

@@ -162,8 +162,7 @@ public machine evaluate_predicate_nodes(
     leaf_values: @[ScalarValue],
     allow_bool_cmp: bool
 ) -> EvalScalarResult
-    requires leaf_present.length == leaf_values.length
-{
+    requires leaf_present.length == leaf_values.length {
     mutable st_kind: [u8; 64];
     mutable st_ref: [u32; 64];
     mutable st_op: [u8; 64];
@@ -200,8 +199,7 @@ public machine evaluate_predicate_nodes_with_scratch(
     active: @mutable [u32],
     max_steps: u64
 ) -> EvalScalarResult
-    requires leaf_present.length == leaf_values.length
-{
+    requires leaf_present.length == leaf_values.length {
     let scratch_ok: bool = (st_kind.length >= 1u64) && (st_kind.length <= 1048576u64) && (st_ref.length == st_kind.length) && (st_op.length == st_kind.length)
         && (st_val.length == st_kind.length) && (active.length <= 1048576u64);
     transition scratch_ok {
@@ -236,8 +234,7 @@ public machine evaluate_predicate_nodes_with_scratch(
         active_index: u64
     ) -> bool
         requires active_index <= len && len <= active.length
-        terminates by len - active_index
-    {
+        terminates by len - active_index {
         transition active_index < len {
             true ->
                 match active[active_index] == target {
@@ -274,8 +271,7 @@ public machine evaluate_predicate_nodes_with_scratch(
             && ap <= active.length
             && fuel <= max_steps
         requires leaf_present.length == leaf_values.length
-        terminates by max_steps - fuel
-    {
+        terminates by max_steps - fuel {
         transition sp > 0u64 && fuel < max_steps {
             true -> {
                 let top: u64 = sp - 1u64;

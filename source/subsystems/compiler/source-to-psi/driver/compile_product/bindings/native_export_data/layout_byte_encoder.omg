@@ -29,8 +29,7 @@ machine wrapping_shift_left(
 ) -> u64
     reaches none
     requires remaining_bits <= 64u64
-    terminates by remaining_bits
-{
+    terminates by remaining_bits {
     match remaining_bits == 0u64 {
         true -> value,
         false -> {
@@ -46,8 +45,7 @@ machine bit_width_mask(
 ) -> u64
     reaches none
     requires remaining_bits <= 64u64
-    terminates by remaining_bits
-{
+    terminates by remaining_bits {
     match remaining_bits == 0u64 {
         true -> accumulator,
         false -> {
@@ -65,8 +63,7 @@ public machine write_unsigned_bytes_into(
     little_endian: bool,
     value: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     let valid_width: bool = byte_width == 1u64 || byte_width == 2u64 || byte_width == 4u64 || byte_width == 8u64;
     match !valid_width {
         true -> ENCODE_UNSUPPORTED_WIDTH,
@@ -87,8 +84,7 @@ public machine write_unsigned_bytes_into(
         value: u64,
         shift_bytes: u64
     ) -> u8
-        reaches none
-    {
+        reaches none {
         match shift_bytes {
             0u64 -> (value & 255u64) as u8,
             1u64 -> ((value >> 8u64) & 255u64) as u8,
@@ -113,8 +109,7 @@ public machine write_unsigned_bytes_into(
         requires offset <= bytes.length
         requires byte_width <= bytes.length - offset
         requires byte_index <= byte_width
-        terminates by byte_width - byte_index
-    {
+        terminates by byte_width - byte_index {
         match byte_index == byte_width {
             true -> {},
             false -> {
@@ -136,8 +131,7 @@ public machine write_unsigned_bytes_into(
         requires offset <= bytes.length
         requires byte_width <= bytes.length - offset
         requires byte_index <= byte_width
-        terminates by byte_width - byte_index
-    {
+        terminates by byte_width - byte_index {
         match byte_index == byte_width {
             true -> {},
             false -> {
@@ -157,8 +151,7 @@ public machine write_unsigned_bytes(
     little_endian: bool,
     value: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     let bounded_length: u64 = match buffer.length <= MAX_EXPORT_BYTES {
         true -> buffer.length,
         false -> MAX_EXPORT_BYTES
@@ -177,8 +170,7 @@ public machine write_bitfield_value_into(
     width: u64,
     raw_bits: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     let byte_width: u64 = match container_width {
         8u64 -> 1u64,
         16u64 -> 2u64,
@@ -215,8 +207,7 @@ public machine write_bitfield_value_into(
         shift_bytes: u64
     ) -> u64
         reaches none
-        requires byte_value <= 255u64
-    {
+        requires byte_value <= 255u64 {
         match shift_bytes {
             0u64 -> byte_value,
             1u64 -> byte_value << 8u64,
@@ -241,8 +232,7 @@ public machine write_bitfield_value_into(
         requires offset <= bytes.length
         requires byte_width <= bytes.length - offset
         requires byte_index <= byte_width
-        terminates by byte_width - byte_index
-    {
+        terminates by byte_width - byte_index {
         match byte_index == byte_width {
             true -> accumulator,
             false -> {
@@ -265,8 +255,7 @@ public machine write_bitfield_value_into(
         requires offset <= bytes.length
         requires byte_width <= bytes.length - offset
         requires byte_index <= byte_width
-        terminates by byte_width - byte_index
-    {
+        terminates by byte_width - byte_index {
         match byte_index == byte_width {
             true -> accumulator,
             false -> {
@@ -290,8 +279,7 @@ public machine write_bitfield_value(
     width: u64,
     raw_bits: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     let bounded_length: u64 = match buffer.length <= MAX_EXPORT_BYTES {
         true -> buffer.length,
         false -> MAX_EXPORT_BYTES

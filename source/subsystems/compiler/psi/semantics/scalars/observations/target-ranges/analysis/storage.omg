@@ -26,8 +26,7 @@ machine contains_u64_loop(
 ) -> bool
     requires len <= arr.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx >= len) {
         true -> false,
         false -> {
@@ -45,8 +44,7 @@ machine u64_strictly_sorted(
     len: u64
 ) -> bool
     requires len <= arr.length && idx >= 1u64 && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         false -> true,
         true ->
@@ -63,8 +61,7 @@ machine u64_sift_down(
     heap_len: u64
 )
     requires heap_len <= arr.length && root < heap_len
-    terminates by heap_len - root
-{
+    terminates by heap_len - root {
     let tail_count: u64 = heap_len - root;
     transition tail_count > root + 1u64 {
         true -> {
@@ -100,8 +97,7 @@ machine u64_build_heap(
     next_root: u64
 )
     requires count <= arr.length && next_root <= count
-    terminates by next_root
-{
+    terminates by next_root {
     transition next_root > 0u64 {
         false -> {},
         true -> {
@@ -117,8 +113,7 @@ machine u64_drain_heap(
     end: u64
 )
     requires end <= arr.length
-    terminates by end
-{
+    terminates by end {
     transition end > 1u64 {
         false -> {},
         true -> {
@@ -140,8 +135,7 @@ machine u64_dedup_sorted(
 ) -> u64
     requires count <= arr.length && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= count
     ensures result <= count
-    terminates by count - read_idx
-{
+    terminates by count - read_idx {
     transition read_idx < count {
         false -> write_idx,
         true -> {
@@ -162,8 +156,7 @@ machine compact_sorted_unique_u64(
     count: u64
 ) -> u64
     requires count <= arr.length
-    ensures result <= count
-{
+    ensures result <= count {
     transition count <= 1u64 {
         true -> count,
         false ->
@@ -185,8 +178,7 @@ machine contains_sorted_u64_loop(
     target: u64
 ) -> bool
     requires low_index <= arr.length && remaining_span <= arr.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span > 0u64 {
         true -> {
             let half_span: u64 = remaining_span / 2u64;
@@ -228,8 +220,7 @@ machine push_unique_term(
     term: u64
 ) -> PushTermResult
     requires out_len <= out.length
-    ensures result.out_len <= out.length
-{
+    ensures result.out_len <= out.length {
     match out_len > 0u64 && out[out_len - 1u64] == term {
         true -> PushTermResult { ok: true, out_len: out_len },
         false ->
@@ -277,8 +268,7 @@ machine expand_writes_loop(
     requires write_len <= writes.length && pending_len <= pending.length && out_len <= out_terms.length
     ensures result.pending_len <= pending.length && result.out_len <= out_terms.length
     requires idx <= write_len
-    terminates by write_len - idx
-{
+    terminates by write_len - idx {
     transition (idx >= write_len) {
         true -> ExpandWritesResult {
                 ok: true,
@@ -338,8 +328,7 @@ machine trace_worklist_loop(
 ) -> StorageTraceResult
     requires write_len <= writes.length && pending_len <= pending.length && visited_len <= visited.length && out_len <= out_terms.length
     ensures result.count <= out_terms.length
-    terminates by budget
-{
+    terminates by budget {
     transition (pending_len == 0u64) {
         true -> {
             transition (out_len == 0u64) {
@@ -414,8 +403,7 @@ public machine trace_storage_sources(
     out_terms: @mutable [u64]
 ) -> StorageTraceResult
     requires write_len <= writes.length && pending.length > 0u64
-    ensures result.count <= out_terms.length
-{
+    ensures result.count <= out_terms.length {
     pending[0u64] = start_location;
     trace_worklist_loop(writes, write_len, pending, 1u64, visited, 0u64, out_terms, 0u64, 65u64)
 }
@@ -525,8 +513,7 @@ machine storage_next_slot(
     slot_count: u64
 ) -> u64
     requires slot_position < slot_count
-    ensures result < slot_count
-{
+    ensures result < slot_count {
     let next_pos: u64 = slot_position + 1u64;
     match next_pos == slot_count {
         true -> 0u64,
@@ -539,8 +526,7 @@ machine storage_zero_slots_loop(
     idx: u64
 )
     requires idx <= slots.length
-    terminates by slots.length - idx
-{
+    terminates by slots.length - idx {
     transition idx == slots.length {
         true -> {},
         false -> {
@@ -557,8 +543,7 @@ machine storage_open_place_slot_slice(
     remaining_probes: u64
 ) -> bool
     requires entry_index < 18446744073709551615u64 && slot_position < slots.length
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     transition remaining_probes == 0u64 {
         true -> false,
         false ->
@@ -583,8 +568,7 @@ machine storage_write_find_inline_slice(
 ) -> u64
     requires position <= entry_count && entry_count <= entries.length
     ensures result <= entry_count
-    terminates by entry_count - position
-{
+    terminates by entry_count - position {
     transition position == entry_count {
         true -> entry_count,
         false ->
@@ -605,8 +589,7 @@ machine storage_write_probe_slot_slice(
 ) -> u64
     requires entry_count <= entries.length && slot_position < slots.length
     ensures result <= slots.length
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     transition remaining_probes == 0u64 {
         true -> slots.length,
         false -> {
@@ -640,8 +623,7 @@ machine storage_write_promote_slice_loop(
     entry_index: u64
 ) -> bool
     requires entry_index <= entry_count && entry_count <= entries.length && entry_count < 18446744073709551615u64 && slots.length > 0u64
-    terminates by entry_count - entry_index
-{
+    terminates by entry_count - entry_index {
     transition entry_index == entry_count {
         true -> true,
         false -> {
@@ -833,8 +815,7 @@ machine visited_read_scan_inline(
     position: u64
 ) -> bool
     requires position <= entry_count && entry_count <= hashes.length && entry_count <= entries.length
-    terminates by entry_count - position
-{
+    terminates by entry_count - position {
     transition position == entry_count {
         true -> false,
         false ->
@@ -857,8 +838,7 @@ machine visited_read_probe_slot_slice(
 ) -> u64
     requires entry_count <= hashes.length && entry_count <= entries.length && slot_position < slots.length
     ensures result <= slots.length
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     transition remaining_probes == 0u64 {
         true -> slots.length,
         false -> {
@@ -894,8 +874,7 @@ machine visited_read_promote_slice_loop(
     entry_index: u64
 ) -> bool
     requires entry_index <= entry_count && entry_count <= hashes.length && entry_count < 18446744073709551615u64 && slots.length > 0u64
-    terminates by entry_count - entry_index
-{
+    terminates by entry_count - entry_index {
     transition entry_index == entry_count {
         true -> true,
         false -> {

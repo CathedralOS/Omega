@@ -20,8 +20,7 @@ public machine evaluate(
     expression: Expression,
     input: |nat|::Nat
 ) -> |nat|::Nat
-    terminates by expression
-{
+    terminates by expression {
     transition expression {
         Expression::Input -> input,
         Expression::Constant { value } -> value,
@@ -53,8 +52,7 @@ machine scale(
 public machine normalize(
     expression: Expression
 ) -> Form
-    terminates by expression
-{
+    terminates by expression {
     transition expression {
         Expression::Input -> Form { coefficient: |nat|::one(), offset: |nat|::zero() },
         Expression::Constant { value } -> Form { coefficient: |nat|::zero(), offset: value },
@@ -75,14 +73,14 @@ public machine sound(
     input: |nat|::Nat
 )
     terminates by expression
-    ensures |proof|::Identity::<|nat|::Nat>(evaluate(expression, input), apply(normalize(expression), input))
-{
+    ensures |proof|::Identity::<|nat|::Nat>(evaluate(expression, input), apply(normalize(expression), input)) {
     transition expression {
         Expression::Input -> variable(input),
         Expression::Constant { value } -> constant(),
         Expression::Sum { left, right } -> addition(left, right, input),
         Expression::Scale { factor, operand } -> multiply(factor, operand, input)
     }
+
     machine variable(
         input: |nat|::Nat
     ) {
@@ -90,8 +88,10 @@ public machine sound(
         |nat|::mul_identity(input);
         |nat|::add_zero_right(input);
     }
+
     machine constant() {
     }
+
     machine addition(
         left: Expression,
         right: Expression,
@@ -103,6 +103,7 @@ public machine sound(
         |nat|::add_assoc(|nat|::mul(normalize(left).coefficient, input), normalize(left).offset, apply(normalize(right), input));
         _ = |nat|::mul_distributes_right(normalize(left).coefficient, normalize(right).coefficient, input);
     }
+
     machine multiply(
         factor: |nat|::Nat,
         operand: Expression,
@@ -120,8 +121,7 @@ public machine equal(
     input: |nat|::Nat
 )
     requires |proof|::Identity::<|nat|::Nat>(normalize(left).coefficient, normalize(right).coefficient), |proof|::Identity::<|nat|::Nat>(normalize(left).offset, normalize(right).offset)
-    ensures |proof|::Identity::<|nat|::Nat>(evaluate(left, input), evaluate(right, input))
-{
+    ensures |proof|::Identity::<|nat|::Nat>(evaluate(left, input), evaluate(right, input)) {
     sound(left, input);
     sound(right, input);
 }
@@ -132,8 +132,7 @@ public machine less_equal(
     input: |nat|::Nat
 )
     requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(normalize(left).coefficient, normalize(right).coefficient), |nat|::zero()), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(normalize(left).offset, normalize(right).offset), |nat|::zero())
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(evaluate(left, input), evaluate(right, input)), |nat|::zero())
-{
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(evaluate(left, input), evaluate(right, input)), |nat|::zero()) {
     sound(left, input);
     sound(right, input);
     _ = |nat_metric|::mul_le_mul_right(normalize(left).coefficient, normalize(right).coefficient, input);
@@ -159,8 +158,7 @@ machine subject(
     left: |nat|::Nat,
     right: |nat|::Nat
 ) -> |nat|::Nat
-    terminates by relation
-{
+    terminates by relation {
     transition relation {
         Relation::Equal -> left,
         Relation::AtMost -> (|nat|::saturating_sub(left, right)),
@@ -173,8 +171,7 @@ machine target(
     left: |nat|::Nat,
     right: |nat|::Nat
 ) -> |nat|::Nat
-    terminates by relation
-{
+    terminates by relation {
     transition relation {
         Relation::Equal -> right,
         Relation::AtMost -> (|nat|::zero()),
@@ -195,8 +192,7 @@ public machine auto(
 )
     terminates by relation
     requires Holds(relation, normalize(left).coefficient, normalize(right).coefficient), Holds(relation, normalize(left).offset, normalize(right).offset)
-    ensures Holds(relation, evaluate(left, input), evaluate(right, input))
-{
+    ensures Holds(relation, evaluate(left, input), evaluate(right, input)) {
     transition relation {
         Relation::Equal -> equal(left, right, input),
         Relation::AtMost -> less_equal(left, right, input),

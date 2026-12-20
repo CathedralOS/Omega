@@ -1063,8 +1063,7 @@ public machine fast_slot(
     w16: u16,
     len: u64
 ) -> u64
-    ensures result < 128u64
-{
+    ensures result < 128u64 {
     let key: u32 = (w16 as u32) | (((len % 256u64) as u32) <<% 16u32);
     (((key *% HASH_MULT) >> 25u32) as u64) % 128u64
 }
@@ -1076,8 +1075,7 @@ public machine verify_long_kw(
     pos: u64,
     tok_len: u64
 ) -> bool
-    requires tok_len <= src.length && pos <= src.length - tok_len
-{
+    requires tok_len <= src.length && pos <= src.length - tok_len {
     transition {
         tok_len == 9u64 && src.length >= 9u64 && pos <= src.length - 9u64 -> (src[pos + 8u64] == 115u8),
         tok_len == 10u64 && src.length >= 10u64 && pos <= src.length - 10u64 -> check_len10(src, pos),
@@ -1088,8 +1086,7 @@ public machine verify_long_kw(
         src: @[u8],
         pos: u64
     ) -> bool
-        requires src.length >= 10u64 && pos <= src.length - 10u64
-    {
+        requires src.length >= 10u64 && pos <= src.length - 10u64 {
         let b1: u8 = src[pos + 1u64];
         let b8: u8 = src[pos + 8u64];
         let b9: u8 = src[pos + 9u64];
@@ -1107,8 +1104,7 @@ public machine resolve_ident_word(
     word: u64,
     tok_len: u64
 ) -> u8
-    requires tok_len >= 1u64 && tok_len <= src.length && pos <= src.length - tok_len
-{
+    requires tok_len >= 1u64 && tok_len <= src.length && pos <= src.length - tok_len {
     transition tok_len >= 2u64 && tok_len <= 10u64 {
         true -> check_kw(src, pos, word, tok_len),
         _ -> (|lex|::TOK_IDENT as u8)
@@ -1120,8 +1116,7 @@ public machine resolve_ident_word(
         word: u64,
         tok_len: u64
     ) -> u8
-        requires tok_len >= 2u64 && tok_len <= 10u64 && tok_len <= src.length && pos <= src.length - tok_len
-    {
+        requires tok_len >= 2u64 && tok_len <= 10u64 && tok_len <= src.length && pos <= src.length - tok_len {
         let slot: u64 = fast_slot((word % 65536u64) as u16, tok_len);
         let klen: u8 = KW_LEN[slot];
         let shift: u64 = (KW_SHIFT[slot] as u64) % 64u64;
@@ -1139,8 +1134,7 @@ public machine resolve_ident_word(
         tok_len: u64,
         kind: u8
     ) -> u8
-        requires tok_len <= src.length && pos <= src.length - tok_len
-    {
+        requires tok_len <= src.length && pos <= src.length - tok_len {
         match verify_long_kw(src, pos, tok_len) {
             true -> kind,
             _ -> (|lex|::TOK_IDENT as u8)
@@ -1154,8 +1148,7 @@ public machine classify_keyword_fast(
     start: u64,
     len: u64
 ) -> u16
-    requires len <= src.length && start <= src.length - len
-{
+    requires len <= src.length && start <= src.length - len {
     transition len >= 2u64 && len <= 10u64 {
         true -> check_any(src, start, len),
         _ -> |lex|::TOK_IDENT
@@ -1166,8 +1159,7 @@ public machine classify_keyword_fast(
         start: u64,
         len: u64
     ) -> u16
-        requires len >= 2u64 && len <= 10u64 && len <= src.length && start <= src.length - len
-    {
+        requires len >= 2u64 && len <= 10u64 && len <= src.length && start <= src.length - len {
         transition src.length >= 8u64 && start <= src.length - 8u64 {
             true -> (resolve_ident_word(src, start, |bytes|::load_u64_le(src, start), len) as u16),
             _ -> check_tail(src, start, len)
@@ -1179,8 +1171,7 @@ public machine classify_keyword_fast(
         start: u64,
         len: u64
     ) -> u16
-        requires len >= 2u64 && len <= 10u64 && len <= src.length && start <= src.length - len
-    {
+        requires len >= 2u64 && len <= 10u64 && len <= src.length && start <= src.length - len {
         let sub: @[u8] = @src[start..(start + len)];
         let w: u64 = load_partial_le(sub, 0u64, 0u64);
         resolve_ident_word(src, start, w, len) as u16
@@ -1192,8 +1183,7 @@ public machine classify_keyword_fast(
         acc: u64
     ) -> u64
         requires i <= sub.length && i <= 8u64
-        terminates by 8u64 - i
-    {
+        terminates by 8u64 - i {
         transition i < sub.length && i < 8u64 {
             true -> load_partial_le(sub, i + 1u64, acc | ((sub[i] as u64) <<% ((i * 8u64) % 64u64))),
             _ -> acc

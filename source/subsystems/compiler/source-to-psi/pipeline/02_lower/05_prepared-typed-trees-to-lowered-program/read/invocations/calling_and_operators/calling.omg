@@ -72,8 +72,7 @@ machine completed_contains_loop(
     idx: u64
 ) -> bool
     requires idx <= completed.length
-    terminates by completed.length - idx
-{
+    terminates by completed.length - idx {
     match idx < completed.length {
         false -> false,
         true -> {
@@ -92,8 +91,7 @@ machine require_parents_loop(
     idx: u64
 ) -> u64
     requires idx <= required.length
-    terminates by required.length - idx
-{
+    terminates by required.length - idx {
     match idx < required.length {
         false -> CALL_OK,
         true ->
@@ -120,8 +118,7 @@ machine match_instance_loop(
 ) -> InstanceMatchResult
     requires idx <= instance_identities.length
     requires hits <= idx
-    terminates by instance_identities.length - idx
-{
+    terminates by instance_identities.length - idx {
     match idx < instance_identities.length {
         false ->
             match hits == 1u64 {
@@ -159,8 +156,7 @@ machine find_calling_instance_loop(
     requires count <= rows.length
     requires idx <= count
     ensures result <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> count,
         true -> {
@@ -178,8 +174,7 @@ public machine record_calling_instance(
     count: u64,
     incoming: CallingInstanceRow
 ) -> RecordInstanceResult
-    requires count <= rows.length
-{
+    requires count <= rows.length {
     let pos: u64 = find_calling_instance_loop(@rows[..], count, incoming.declaration_hash, incoming.declaring_application_hash, 0u64);
     match pos < count {
         true -> {
@@ -208,8 +203,7 @@ machine targets_contains_loop(
 ) -> bool
     requires count <= targets.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> false,
         true ->
@@ -229,8 +223,7 @@ machine find_entry_target_loop(
     requires count <= entries.length
     requires idx <= count
     ensures result <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> count,
         true ->
@@ -247,8 +240,7 @@ machine same_source_digest(
     index: u64
 ) -> bool
     requires index <= 32
-    terminates by 32 - index
-{
+    terminates by 32 - index {
     transition {
         index == 32 -> true,
         left[index] != right[index] -> false,
@@ -270,8 +262,7 @@ machine admit_entries_loop(
     requires instance_count <= admitted_instances.length
     requires seen_count <= seen_targets.length
     requires entry_count <= entries.length
-    terminates by nominations.length - idx
-{
+    terminates by nominations.length - idx {
     match idx < nominations.length {
         false -> EntryAdmitResult { status: CALL_OK, entry_count: entry_count },
         true -> {
@@ -349,7 +340,6 @@ public machine admit_entry_nominations(
     entry_count: u64
 ) -> EntryAdmitResult
     requires instance_count <= admitted_instances.length
-    requires entry_count <= entries.length
-{
+    requires entry_count <= entries.length {
     admit_entries_loop(nominations, 0u64, admitted_instances, instance_count, seen_targets, 0u64, entries, entry_count)
 }

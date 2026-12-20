@@ -9,8 +9,7 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    ensures cond
-{
+    ensures cond {
     match cond {
         true -> {},
         false -> {
@@ -21,8 +20,7 @@ machine require_true(
 
 public machine test_inventory_and_zero_alloc_slot_identity()
     satisfies NativeLayoutsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let exp_ok: [u64; 3] = [1u64, 4u64, 9u64];
     let obs_ok: [u64; 3] = [1u64, 4u64, 9u64];
     let obs_dup: [u64; 3] = [1u64, 4u64, 4u64];
@@ -81,8 +79,7 @@ public machine test_inventory_and_zero_alloc_slot_identity()
 
 public machine test_record_target_facts_and_placements()
     satisfies NativeLayoutsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let fids: [u64; 2] = [1u64, 2u64];
     let sem_targets: [|nl|::TargetFacts; 1] = [|nl|::TargetFacts { target_hash: 777u64, pointer_size: 8u64, pointer_alignment: 8u64, case_tag_size: 4u64, case_tag_alignment: 4u64, little_endian: true, byte_size: 16u64, byte_alignment: 8u64 }];
     let reals_ok: [|nl|::RealizationSpec; 1] = [|nl|::RealizationSpec { has_target: true, target_hash: 777u64, pointer_size: 8u64, pointer_alignment: 8u64, case_tag_size: 4u64, case_tag_alignment: 4u64, little_endian: true, has_report_size: true, report_size: 16u64, report_align: 8u64 }];

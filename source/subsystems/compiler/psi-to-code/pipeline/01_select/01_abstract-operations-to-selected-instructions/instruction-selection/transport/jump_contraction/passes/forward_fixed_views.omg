@@ -116,8 +116,7 @@ public machine forward_fixed_views_in_block(
     rewrites_out: @mutable [ForwardRewrite]
 ) -> u64
     requires instructions.length <= 4294967295u64
-    requires vregs.length <= 4294967295u64
-{
+    requires vregs.length <= 4294967295u64 {
     mutable fixed_sources: [FixedSourceEntry; 32];
     mutable aliases: [FixedAliasEntry; 32];
     forward_fixed_views_in_block_with_scratch(
@@ -145,8 +144,7 @@ public machine forward_fixed_views_in_block_with_scratch(
     rewrites_out: @mutable [ForwardRewrite]
 ) -> u64
     requires instructions.length <= 4294967295u64
-    requires vregs.length <= 4294967295u64
-{
+    requires vregs.length <= 4294967295u64 {
     match instructions.length < 2u64 {
         true -> 0u64,
         false -> {
@@ -183,8 +181,7 @@ public machine forward_fixed_views_in_block_with_scratch(
         entry_index: u64
     ) -> bool
         requires source_count <= sources.length && entry_index <= source_count
-        terminates by source_count - entry_index
-    {
+        terminates by source_count - entry_index {
         transition (entry_index < source_count) {
             false -> false,
             true -> {
@@ -205,8 +202,7 @@ public machine forward_fixed_views_in_block_with_scratch(
         entry_index: u64
     ) -> bool
         requires alias_count <= aliases.length && entry_index <= alias_count
-        terminates by alias_count - entry_index
-    {
+        terminates by alias_count - entry_index {
         transition (entry_index < alias_count) {
             false -> false,
             true -> {
@@ -229,8 +225,7 @@ public machine forward_fixed_views_in_block_with_scratch(
         requires vregs.length <= 4294967295u64 && vreg_index <= vregs.length
         requires source_count <= sources.length
         ensures result <= sources.length
-        terminates by vregs.length - vreg_index
-    {
+        terminates by vregs.length - vreg_index {
         transition (vreg_index < vregs.length) {
             false -> source_count,
             true -> {
@@ -261,8 +256,7 @@ public machine forward_fixed_views_in_block_with_scratch(
         entry_index: u64
     ) -> SourceLookupResult
         requires source_count <= sources.length && entry_index <= source_count
-        terminates by source_count - entry_index
-    {
+        terminates by source_count - entry_index {
         transition (entry_index < source_count) {
             false -> SourceLookupResult { found: false, fixed_view: 0u32, view_mask: 0u64 },
             true -> {
@@ -286,8 +280,7 @@ public machine forward_fixed_views_in_block_with_scratch(
         entry_index: u64
     ) -> AliasLookupResult
         requires alias_count <= aliases.length && entry_index <= alias_count
-        terminates by alias_count - entry_index
-    {
+        terminates by alias_count - entry_index {
         transition (entry_index < alias_count) {
             false ->
                 AliasLookupResult {
@@ -319,8 +312,7 @@ public machine forward_fixed_views_in_block_with_scratch(
         end_index: u64
     ) -> bool
         requires mid_index <= end_index && end_index <= instructions.length
-        terminates by end_index - mid_index
-    {
+        terminates by end_index - mid_index {
         transition (mid_index < end_index) {
             false -> true,
             true -> {
@@ -349,8 +341,7 @@ public machine forward_fixed_views_in_block_with_scratch(
         requires alias_count <= aliases.length
         requires write_index <= read_index && read_index <= alias_count
         ensures result <= alias_count
-        terminates by alias_count - read_index
-    {
+        terminates by alias_count - read_index {
         transition (read_index < alias_count) {
             false -> write_index,
             true -> {
@@ -377,8 +368,7 @@ public machine forward_fixed_views_in_block_with_scratch(
         requires source_count <= sources.length
         requires write_index <= read_index && read_index <= source_count
         ensures result <= source_count
-        terminates by source_count - read_index
-    {
+        terminates by source_count - read_index {
         transition (read_index < source_count) {
             false -> write_index,
             true -> {
@@ -407,8 +397,7 @@ public machine forward_fixed_views_in_block_with_scratch(
         requires alias_count <= aliases.length
         requires write_index <= read_index && read_index <= alias_count
         ensures result <= alias_count
-        terminates by alias_count - read_index
-    {
+        terminates by alias_count - read_index {
         transition (read_index < alias_count) {
             false -> write_index,
             true -> {
@@ -443,8 +432,7 @@ public machine forward_fixed_views_in_block_with_scratch(
         requires counts.source_count <= sources.length && counts.alias_count <= aliases.length && counts.rewrite_count <= max_rewrites
         ensures result.counts.source_count <= sources.length
         ensures result.counts.alias_count <= aliases.length
-        ensures result.counts.rewrite_count <= max_rewrites
-    {
+        ensures result.counts.rewrite_count <= max_rewrites {
         let src_slot: u64 = inst.copy_source_register as u64;
         let dst_slot: u64 = inst.copy_dest_register as u64;
         match inst.is_pure_copy && src_slot < vregs.length && dst_slot < vregs.length {
@@ -593,8 +581,7 @@ public machine forward_fixed_views_in_block_with_scratch(
         evict_reg: u32
     ) -> u64
         requires source_count <= sources.length
-        ensures result <= sources.length
-    {
+        ensures result <= sources.length {
         match should_retain {
             true -> retain_sources_non_overlapping(sources, source_count, evict_mask, has_evict_reg, evict_reg, 0u64, 0u64),
             false -> source_count
@@ -610,8 +597,7 @@ public machine forward_fixed_views_in_block_with_scratch(
         evict_reg: u32
     ) -> u64
         requires alias_count <= aliases.length
-        ensures result <= aliases.length
-    {
+        ensures result <= aliases.length {
         match should_retain {
             true -> retain_aliases_non_overlapping(aliases, alias_count, evict_mask, has_evict_reg, evict_reg, 0u64, 0u64),
             false -> alias_count
@@ -627,8 +613,7 @@ public machine forward_fixed_views_in_block_with_scratch(
     ) -> BlockForwardCounts
         requires copy_step.counts.source_count <= sources.length && copy_step.counts.alias_count <= aliases.length
         ensures result.source_count <= sources.length && result.alias_count <= aliases.length
-        ensures result.rewrite_count == copy_step.counts.rewrite_count
-    {
+        ensures result.rewrite_count == copy_step.counts.rewrite_count {
         match inst.is_call {
             true -> BlockForwardCounts {
                     source_count: 0u64,
@@ -672,8 +657,7 @@ public machine forward_fixed_views_in_block_with_scratch(
         source_count: u64
     ) -> u64
         requires source_count <= sources.length
-        ensures result <= sources.length
-    {
+        ensures result <= sources.length {
         let def_slot: u64 = inst.def_register as u64;
         match !inst.is_normalized_foreign_call && inst.has_def_reg && inst.def_has_fixed_view && inst.def_fixed_view_mask != 0u64 && inst.def_is_eligible_source
                 && def_slot < vregs.length && source_count < sources.length {
@@ -720,8 +704,7 @@ public machine forward_fixed_views_in_block_with_scratch(
         requires counts.source_count <= sources.length
         requires counts.alias_count <= aliases.length
         requires counts.rewrite_count <= max_rewrites
-        terminates by instructions.length - inst_index
-    {
+        terminates by instructions.length - inst_index {
         transition (inst_index < instructions.length) {
             false -> counts,
             true -> {
@@ -757,8 +740,7 @@ public machine compute_settlement_prefix_map(
     prefix_out: @mutable [u32]
 ) -> u32
     requires remove_indices.length <= 1048576u64
-    requires prefix_out.length == remove_indices.length + 1u64
-{
+    requires prefix_out.length == remove_indices.length + 1u64 {
     build(remove_indices, prefix_out, 0u64, 0u32)
 
     machine build(
@@ -771,8 +753,7 @@ public machine compute_settlement_prefix_map(
         requires prefix_out.length == remove_indices.length + 1u64
         requires inst_index <= remove_indices.length
         requires (kept_count as u64) <= inst_index
-        terminates by remove_indices.length - inst_index
-    {
+        terminates by remove_indices.length - inst_index {
         transition (inst_index < remove_indices.length) {
             false -> {
                 prefix_out[inst_index] = kept_count;

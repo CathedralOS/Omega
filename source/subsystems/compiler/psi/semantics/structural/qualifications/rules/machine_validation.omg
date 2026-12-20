@@ -57,8 +57,7 @@ public machine displayed_list_contains_loop(
     idx: u64
 ) -> bool
     requires idx <= list.length
-    terminates by list.length - idx
-{
+    terminates by list.length - idx {
     transition (idx >= count || idx >= list.length) {
         true -> false,
         false -> {
@@ -79,8 +78,7 @@ public machine count_added_loop(
     acc: u64
 ) -> u64
     requires idx <= shown.length
-    terminates by shown.length - idx
-{
+    terminates by shown.length - idx {
     transition (idx >= shown_count || idx >= shown.length) {
         true -> acc,
         false -> {
@@ -105,8 +103,7 @@ public machine any_removed_loop(
     idx: u64
 ) -> bool
     requires idx <= held.length
-    terminates by held.length - idx
-{
+    terminates by held.length - idx {
     transition (idx >= held_count || idx >= held.length) {
         true -> false,
         false -> {
@@ -128,8 +125,7 @@ public machine any_removed_has_access_rules_loop(
     idx: u64
 ) -> bool
     requires idx <= held.length
-    terminates by held.length - idx
-{
+    terminates by held.length - idx {
     transition (idx >= held_count || idx >= held.length) {
         true -> false,
         false -> {
@@ -164,8 +160,7 @@ public machine validate_added_domains_loop(
     idx: u64
 ) -> u8
     requires idx <= shown.length
-    terminates by shown.length - idx
-{
+    terminates by shown.length - idx {
     transition (idx >= shown_count || idx >= shown.length) {
         true -> CHANGE_OK,
         false -> {
@@ -281,8 +276,7 @@ public machine added_contains_domain_loop(
     idx: u64
 ) -> bool
     requires idx <= shown.length
-    terminates by shown.length - idx
-{
+    terminates by shown.length - idx {
     transition (idx >= shown_count || idx >= shown.length) {
         true -> false,
         false -> {
@@ -305,8 +299,7 @@ public machine any_extra_establishment_loop(
     idx: u64
 ) -> bool
     requires idx <= established_domains.length
-    terminates by established_domains.length - idx
-{
+    terminates by established_domains.length - idx {
     transition (idx >= established_count || idx >= established_domains.length) {
         true -> false,
         false -> {
@@ -410,8 +403,7 @@ public machine byte_change_judgment_loop(
     established: bool
 ) -> ByteJudgmentResult
     requires idx <= shown.length
-    terminates by shown.length - idx
-{
+    terminates by shown.length - idx {
     transition (idx >= shown_count || idx >= shown.length) {
         true -> ByteJudgmentResult { has_byte_domain: has_byte, established: established },
         false -> {
@@ -492,8 +484,7 @@ public machine find_provisional_loop(
     idx: u64
 ) -> u64
     requires idx <= provisional.length
-    terminates by provisional.length - idx
-{
+    terminates by provisional.length - idx {
     transition (idx >= count || idx >= provisional.length) {
         true -> count,
         false -> {
@@ -514,8 +505,7 @@ public machine validate_provisional_uses_loop(
     idx: u64
 ) -> bool
     requires idx <= uses.length
-    terminates by uses.length - idx
-{
+    terminates by uses.length - idx {
     transition (idx >= use_count || idx >= uses.length) {
         true -> true,
         false -> {
@@ -549,8 +539,7 @@ public machine all_delivered_loop(
     idx: u64
 ) -> bool
     requires idx <= delivered.length
-    terminates by delivered.length - idx
-{
+    terminates by delivered.length - idx {
     transition (idx >= count || idx >= delivered.length) {
         true -> true,
         false -> {

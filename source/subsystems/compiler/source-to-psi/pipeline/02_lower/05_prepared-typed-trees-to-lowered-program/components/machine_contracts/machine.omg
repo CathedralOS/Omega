@@ -67,8 +67,7 @@ machine match_prepared_loop(
 ) -> bool
     requires prepared.length == sig.length
     requires idx <= prepared.length
-    terminates by prepared.length - idx
-{
+    terminates by prepared.length - idx {
     match idx < prepared.length {
         false -> true,
         true -> {
@@ -105,8 +104,7 @@ machine all_slots_have_values_loop(
 ) -> bool
     requires end_idx <= has_value.length
     requires idx <= end_idx
-    terminates by end_idx - idx
-{
+    terminates by end_idx - idx {
     match idx < end_idx {
         false -> true,
         true ->
@@ -164,8 +162,7 @@ machine find_enclosing_const_index_loop(
 ) -> u64
     requires idx <= params.length
     requires scalars <= idx
-    terminates by params.length - idx
-{
+    terminates by params.length - idx {
     match idx < params.length {
         false -> params.length,
         true -> {
@@ -194,8 +191,7 @@ machine find_nth_parent_const_loop(
     requires idx <= const_scope.length
     requires seen <= idx
     ensures result <= const_scope.length
-    terminates by const_scope.length - idx
-{
+    terminates by const_scope.length - idx {
     match idx < const_scope.length {
         false -> const_scope.length,
         true ->
@@ -220,8 +216,7 @@ machine find_fixed_array_row_loop(
 ) -> u64
     requires idx <= rows.length
     ensures result <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     match idx < rows.length {
         false -> rows.length,
         true -> {
@@ -279,8 +274,7 @@ machine has_exclusive_borrow_loop(
     idx: u64
 ) -> bool
     requires idx <= params.length
-    terminates by params.length - idx
-{
+    terminates by params.length - idx {
     match idx < params.length {
         false -> false,
         true ->
@@ -306,8 +300,7 @@ machine build_relation_params_loop(
     requires place_count <= idx
     requires params.length <= 1000000u64
     requires params.length + 3u64 <= out_values.length
-    terminates by params.length - idx
-{
+    terminates by params.length - idx {
     match idx < params.length {
         true -> {
             let p: CallbackParamDesc = params[idx];
@@ -418,8 +411,7 @@ public machine build_callback_result_relation(
     out_values: @mutable [ClauseOperandRow]
 ) -> CallbackRelationResult
     requires params.length <= 1000000u64
-    requires params.length + 3u64 <= out_values.length
-{
+    requires params.length + 3u64 <= out_values.length {
     match has_erased || has_exclusive_borrow_loop(params, 0u64) {
         true -> CallbackRelationResult {
                 has_relation: false,
@@ -446,8 +438,7 @@ public machine close_open_qualification_params_csr(
     requires node_count < edge_offsets.length
     requires node_count <= visited_scratch.length
     requires node_count <= queue_out.length
-    ensures result <= node_count
-{
+    ensures result <= node_count {
     let _c: u64 = clear_visited(visited_scratch, node_count, 0u64);
     let seeded_len: u64 = seed_queue(seed_nodes, node_count, 0u64, visited_scratch, queue_out, 0u64);
     run_bfs(node_count, edge_offsets, edge_binders, visited_scratch, queue_out, 0u64, seeded_len, node_count)
@@ -459,8 +450,7 @@ public machine close_open_qualification_params_csr(
     ) -> u64
         requires node_count <= visited.length
         requires node_index <= node_count
-        terminates by node_count - node_index
-    {
+        terminates by node_count - node_index {
         match node_index < node_count {
             false -> node_index,
             true -> {
@@ -483,8 +473,7 @@ public machine close_open_qualification_params_csr(
         requires seed_index <= seed_nodes.length
         requires queue_len <= node_count
         ensures result <= node_count
-        terminates by seed_nodes.length - seed_index
-    {
+        terminates by seed_nodes.length - seed_index {
         match seed_index < seed_nodes.length {
             false -> queue_len,
             true -> {
@@ -520,8 +509,7 @@ public machine close_open_qualification_params_csr(
         requires cursor <= end_pos
         requires queue_len <= node_count
         ensures result <= node_count
-        terminates by end_pos - cursor
-    {
+        terminates by end_pos - cursor {
         match cursor < end_pos {
             false -> queue_len,
             true -> {
@@ -558,8 +546,7 @@ public machine close_open_qualification_params_csr(
         requires queue_head <= queue_len
         requires queue_len <= node_count
         ensures result <= node_count
-        terminates by remaining_pops
-    {
+        terminates by remaining_pops {
         match remaining_pops == 0u64 || queue_head >= queue_len {
             true -> queue_len,
             false -> {

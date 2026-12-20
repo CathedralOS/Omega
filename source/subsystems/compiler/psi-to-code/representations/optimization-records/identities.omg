@@ -17,8 +17,7 @@ public data CanonicalIdentityEncoder {
 machine domain_label(
     domain_id: u8
 ) -> @[u8]
-    reaches none
-{
+    reaches none {
     transition {
         domain_id == DOMAIN_OPTIMIZATION_UNIT -> "omega.optimization-unit-identity.v1",
         domain_id == DOMAIN_OPTIMIZATION_VALIDATOR -> "omega.optimization-validator-identity.v1",
@@ -32,8 +31,7 @@ machine domain_label(
 machine u64_le_bytes(
     value: u64
 ) -> [u8; 8]
-    reaches none
-{
+    reaches none {
     mutable out: [u8; 8];
     step(@mutable out[..], value, 0u64);
     out
@@ -45,8 +43,7 @@ machine u64_le_bytes(
     )
         requires idx <= 8u64, buf.length == 8u64
         reaches none
-        terminates by 8u64 - idx
-    {
+        terminates by 8u64 - idx {
         transition idx < 8u64 {
             true -> {
                 let shift: u64 = idx * 8u64;
@@ -66,8 +63,7 @@ public data IdentityDigestResult [copy] {
 public machine domain_id_is_valid(
     domain_id: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     domain_id <= DOMAIN_NATIVE_OPTIMIZATION_PROJECTION
 }
 
@@ -123,8 +119,7 @@ public machine digest_equals(
     a: @[u8],
     b: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition a.length == 32u64 && b.length == 32u64 {
         false -> false,
         true -> cmp(a, b, 0u64)
@@ -137,8 +132,7 @@ public machine digest_equals(
     ) -> bool
         requires idx <= 32u64, a.length == 32u64, b.length == 32u64
         reaches none
-        terminates by 32u64 - idx
-    {
+        terminates by 32u64 - idx {
         transition idx < 32u64 {
             false -> true,
             true -> {

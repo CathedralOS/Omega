@@ -37,8 +37,7 @@ machine zero_u64s16(
 
 public machine unrestricted_conds(
 ) -> ActiveCondSet
-    ensures result.len <= 16u64
-{
+    ensures result.len <= 16u64 {
     ActiveCondSet { pos: zero_u64s16(), neg: zero_u64s16(), len: 0u64 }
 }
 
@@ -112,8 +111,7 @@ machine copy_cond_masks_loop(
     requires row_cursor <= row_count
     requires row_count <= source_pos.length && row_count <= source_neg.length
     requires row_count <= dest_pos.length && row_count <= dest_neg.length
-    terminates by row_count - row_cursor
-{
+    terminates by row_count - row_cursor {
     transition (row_cursor == row_count) {
         true -> {},
         false -> {
@@ -131,8 +129,7 @@ machine push_conj_in_place(
     conj: GuardConj
 ) -> ActiveCondSliceResult
     requires current_len <= pos_masks.length && pos_masks.length == neg_masks.length
-    ensures result.len <= pos_masks.length
-{
+    ensures result.len <= pos_masks.length {
     transition (current_len < pos_masks.length) {
         false -> ActiveCondSliceResult { len: current_len, overflow: true },
         true -> {
@@ -154,8 +151,7 @@ machine witness_include_slice_loop(
     requires current_len <= pos_masks.length
     requires row_cursor <= current_len
     ensures result.len <= pos_masks.length
-    terminates by 65537u64 * current_len + (current_len - row_cursor)
-{
+    terminates by 65537u64 * current_len + (current_len - row_cursor) {
     transition (row_cursor == current_len) {
         true -> push_conj_in_place(pos_masks, neg_masks, current_len, when),
         false -> {
@@ -208,8 +204,7 @@ public machine witness_include_in_place(
     when: GuardConj
 ) -> ActiveCondSliceResult
     requires current_len <= pos_masks.length && pos_masks.length == neg_masks.length
-    ensures result.len <= pos_masks.length
-{
+    ensures result.len <= pos_masks.length {
     transition (pos_masks.length > MAX_UNBOUNDED_ACTIVE_CONDS) {
         true -> ActiveCondSliceResult { len: current_len, overflow: true },
         false -> {
@@ -227,8 +222,7 @@ public machine witness_include(
     when: GuardConj
 ) -> ActiveCondSet
     requires s.len <= 16u64
-    ensures result.len <= 16u64
-{
+    ensures result.len <= 16u64 {
     mutable pos_buf: [u64; 16] = s.pos;
     mutable neg_buf: [u64; 16] = s.neg;
     let updated: ActiveCondSliceResult = witness_include_in_place(@mutable pos_buf[..], @mutable neg_buf[..], s.len, when);
@@ -244,8 +238,7 @@ machine active_permits_slice_loop(
 ) -> bool
     requires cond_len <= pos_masks.length && cond_len <= neg_masks.length
     requires row_cursor <= cond_len
-    terminates by cond_len - row_cursor
-{
+    terminates by cond_len - row_cursor {
     transition (row_cursor < cond_len) {
         false -> false,
         true -> {
@@ -268,8 +261,7 @@ public machine active_permits_slice(
     cond_len: u64,
     guards: GuardConj
 ) -> bool
-    requires cond_len <= pos_masks.length && cond_len <= neg_masks.length
-{
+    requires cond_len <= pos_masks.length && cond_len <= neg_masks.length {
     transition (cond_len == 0u64) {
         true -> true,
         false -> active_permits_slice_loop(pos_masks, neg_masks, cond_len, guards, 0u64)
@@ -281,8 +273,7 @@ public machine active_permits(
     s: ActiveCondSet,
     guards: GuardConj
 ) -> bool
-    requires s.len <= 16u64
-{
+    requires s.len <= 16u64 {
     active_permits_slice(@s.pos[..], @s.neg[..], s.len, guards)
 }
 
@@ -296,8 +287,7 @@ machine active_common_slice_loop(
 ) -> GuardConj
     requires cond_len <= pos_masks.length && cond_len <= neg_masks.length
     requires row_cursor <= cond_len
-    terminates by cond_len - row_cursor
-{
+    terminates by cond_len - row_cursor {
     transition (row_cursor < cond_len) {
         false -> GuardConj { pos_mask: acc_pos, neg_mask: acc_neg },
         true -> active_common_slice_loop(pos_masks, neg_masks, cond_len, row_cursor + 1u64, acc_pos & pos_masks[row_cursor], acc_neg & neg_masks[row_cursor])
@@ -310,8 +300,7 @@ public machine active_common_slice(
     neg_masks: @[u64],
     cond_len: u64
 ) -> GuardConj
-    requires cond_len <= pos_masks.length && cond_len <= neg_masks.length
-{
+    requires cond_len <= pos_masks.length && cond_len <= neg_masks.length {
     transition (cond_len == 0u64) {
         true -> GuardConj { pos_mask: 0u64, neg_mask: 0u64 },
         false -> active_common_slice_loop(pos_masks, neg_masks, cond_len, 1u64, pos_masks[0u64], neg_masks[0u64])
@@ -322,8 +311,7 @@ public machine active_common_slice(
 public machine active_common(
     s: ActiveCondSet
 ) -> GuardConj
-    requires s.len <= 16u64
-{
+    requires s.len <= 16u64 {
     active_common_slice(@s.pos[..], @s.neg[..], s.len)
 }
 
@@ -335,8 +323,7 @@ machine has_empty_row_slice(
 ) -> bool
     requires cond_len <= pos_masks.length && cond_len <= neg_masks.length
     requires row_cursor <= cond_len
-    terminates by cond_len - row_cursor
-{
+    terminates by cond_len - row_cursor {
     transition (row_cursor < cond_len) {
         false -> false,
         true -> {
@@ -361,8 +348,7 @@ machine active_join_slice_loop(
     requires right_len <= right_pos.length && right_len <= right_neg.length
     requires row_cursor <= right_len
     ensures result.len <= out_pos.length
-    terminates by right_len - row_cursor
-{
+    terminates by right_len - row_cursor {
     transition (row_cursor < right_len) {
         false -> ActiveCondSliceResult { len: current_len, overflow: false },
         true -> {
@@ -393,8 +379,7 @@ public machine active_join_with_scratch(
     requires left_len <= left_pos.length && left_len <= left_neg.length
     requires right_len <= right_pos.length && right_len <= right_neg.length
     requires out_pos.length == out_neg.length
-    ensures result.len <= out_pos.length
-{
+    ensures result.len <= out_pos.length {
     transition (left_len == 0u64 || right_len == 0u64) {
         true -> ActiveCondSliceResult { len: 0u64, overflow: false },
         false -> {
@@ -425,8 +410,7 @@ public machine active_join(
 ) -> ActiveCondSet
     requires left.len <= 16u64
     requires right.len <= 16u64
-    ensures result.len <= 16u64
-{
+    ensures result.len <= 16u64 {
     mutable out_pos: [u64; 16] = zero_u64s16();
     mutable out_neg: [u64; 16] = zero_u64s16();
     let joined: ActiveCondSliceResult = active_join_with_scratch(
@@ -456,8 +440,7 @@ machine select_inner_slice_loop(
     requires prior_cursor <= prior_len
     requires allowed_len <= out_pos.length && out_pos.length == out_neg.length
     ensures result.len <= out_pos.length
-    terminates by prior_len - prior_cursor
-{
+    terminates by prior_len - prior_cursor {
     transition (prior_cursor < prior_len) {
         false -> ActiveCondSliceResult { len: allowed_len, overflow: false },
         true -> {
@@ -497,8 +480,7 @@ machine select_outer_slice_loop(
     requires explanation_cursor <= explanations.length
     requires allowed_len <= out_pos.length && out_pos.length == out_neg.length
     ensures result.len <= out_pos.length
-    terminates by explanations.length - explanation_cursor
-{
+    terminates by explanations.length - explanation_cursor {
     transition (explanation_cursor < explanations.length) {
         false -> ActiveCondSliceResult { len: allowed_len, overflow: false },
         true -> {
@@ -526,8 +508,7 @@ public machine active_select_with_scratch(
 ) -> ActiveCondSliceResult
     requires prior_len <= prior_pos.length && prior_len <= prior_neg.length
     requires out_pos.length == out_neg.length
-    ensures result.len <= out_pos.length
-{
+    ensures result.len <= out_pos.length {
     transition (out_pos.length > MAX_UNBOUNDED_ACTIVE_CONDS) {
         true -> ActiveCondSliceResult { len: 0u64, overflow: true },
         false -> {
@@ -564,8 +545,7 @@ public machine active_select(
     explanations: @[GuardConj]
 ) -> ActiveCondSet
     requires s.len <= 16u64
-    ensures result.len <= 16u64
-{
+    ensures result.len <= 16u64 {
     mutable out_pos: [u64; 16] = zero_u64s16();
     mutable out_neg: [u64; 16] = zero_u64s16();
     let selected: ActiveCondSliceResult = active_select_with_scratch(@s.pos[..], @s.neg[..], s.len, explanations, @mutable out_pos[..], @mutable out_neg[..]);

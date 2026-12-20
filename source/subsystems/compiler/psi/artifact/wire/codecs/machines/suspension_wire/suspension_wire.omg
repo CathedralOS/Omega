@@ -176,8 +176,7 @@ machine check_value_links(
     idx: u64
 ) -> u32
     requires idx <= value_links.length
-    terminates by value_links.length - idx
-{
+    terminates by value_links.length - idx {
     match idx >= value_links.length {
         true -> OK,
         false ->
@@ -194,8 +193,7 @@ machine check_supplier_links(
     idx: u64
 ) -> u32
     requires idx <= supplier_links.length
-    terminates by supplier_links.length - idx
-{
+    terminates by supplier_links.length - idx {
     match idx >= supplier_links.length {
         true -> OK,
         false ->
@@ -212,8 +210,7 @@ machine check_input_links(
     idx: u64
 ) -> u32
     requires idx <= input_links.length
-    terminates by input_links.length - idx
-{
+    terminates by input_links.length - idx {
     match idx >= input_links.length {
         true -> OK,
         false -> {
@@ -366,8 +363,7 @@ machine check_loans_loop(
     idx: u64
 ) -> u32
     requires idx <= occurrences.length
-    terminates by occurrences.length - idx
-{
+    terminates by occurrences.length - idx {
     match idx >= occurrences.length {
         true -> OK,
         false -> {
@@ -386,8 +382,7 @@ machine check_live_values_loans(
     idx: u64
 ) -> u32
     requires idx <= live_values.length
-    terminates by live_values.length - idx
-{
+    terminates by live_values.length - idx {
     match idx >= live_values.length {
         true -> OK,
         false -> {

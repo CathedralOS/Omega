@@ -7,5 +7,7 @@
 // The body is empty because cleanup runs automatically when `value` goes out
 // of scope at function return.
 
-public machine drop<T>(value: T) {
+public machine drop<T>(
+    value: T
+) {
 }

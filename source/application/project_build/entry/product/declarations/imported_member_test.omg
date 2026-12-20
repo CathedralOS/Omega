@@ -18,8 +18,7 @@ public trait ImportedMemberTests {
 public data MemberTest = machine(product: @mutable |symbols|::ResolvedSyntaxSideTable) crashes? Trap;
 
 public machine with_product<const Test: MemberTest>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable product: |symbols|::ResolvedSyntaxSideTable;
     |symbols|::init_side_table(@mutable product);
     Test(@mutable product);
@@ -29,8 +28,7 @@ machine check(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         false -> {
@@ -45,8 +43,7 @@ machine declare(
     source: u64,
     parent: u32
 ) -> u32
-    crashes? Trap
-{
+    crashes? Trap {
     let id: u32 = |symbols|::intern_name(@mutable product.names, name);
     let symbol: u32 = |symbols|::insert_symbol_raw(product, |symbols|::KIND_MACHINE, parent, id, false, 0, 8, 8 +| name.length);
     check(symbol > 0 && (symbol as u64) <= |symbols|::MAX_SYMBOLS);
@@ -113,8 +110,7 @@ public machine test_only_the_selected_local_product_supplies_the_executed_roots(
     product: @mutable |symbols|::ResolvedSyntaxSideTable
 )
     satisfies ImportedMemberTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let main: u32 = declare(product, "main", 0, |symbols|::ROOT_SYMBOL);
     _ = declare(product, "start", 0, main);
     _ = declare(product, "start", 8, |symbols|::ROOT_SYMBOL);
@@ -149,8 +145,7 @@ public machine test_equal_names_bind_to_their_own_entry_modules(
     product: @mutable |symbols|::ResolvedSyntaxSideTable
 )
     satisfies ImportedMemberTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let primary: u32 = declare(product, "start", 0, |symbols|::ROOT_SYMBOL);
     let scope: u32 = |symbols|::insert_symbol_raw(product, |symbols|::KIND_MODULE, |symbols|::ROOT_SYMBOL, 0, false, 0, 0, 0);
     let secondary: u32 = declare(product, "start", 1, scope);
@@ -184,8 +179,7 @@ public machine test_foreign_or_missing_paths_never_fall_back_to_main(
     product: @mutable |symbols|::ResolvedSyntaxSideTable
 )
     satisfies ImportedMemberTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     _ = declare(product, "main", 0, |symbols|::ROOT_SYMBOL);
     mutable roots: |executed|::Executed;
     mutable build_file: |custody|::SourceFile = file(|provenance|::DEP_SCOPE_BUILD);

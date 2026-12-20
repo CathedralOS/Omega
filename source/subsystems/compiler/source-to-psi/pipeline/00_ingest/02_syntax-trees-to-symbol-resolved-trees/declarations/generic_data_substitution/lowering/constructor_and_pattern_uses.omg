@@ -102,8 +102,7 @@ machine peel_membership_step(
     current: u32,
     remaining: u64
 ) -> PeelTypeOutcome
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> PeelTypeOutcome { valid: false, resolved: 0u32 },
         false -> {
@@ -138,8 +137,7 @@ machine any_destructure_pattern_step(
     cursor: u64,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> false,
         false ->

@@ -77,8 +77,7 @@ machine init_min_costs_arrays_loop(
     class_index: u64
 )
     requires class_index <= 256u64
-    terminates by 256u64 - class_index
-{
+    terminates by 256u64 - class_index {
     transition class_index < 256u64 {
         true -> {
             ws.minimum[class_index] = 0u32;
@@ -102,8 +101,7 @@ machine push_roots_pending_loop(
     root_index: u64
 ) -> bool
     requires pending.length == 1024u64 && root_index <= roots.length
-    terminates by roots.length - root_index
-{
+    terminates by roots.length - root_index {
     transition root_index < roots.length {
         true ->
             match $pending_len < 1024u64 {
@@ -130,8 +128,7 @@ machine scan_choice_children_reach(
 ) -> u8
     requires class_count <= 256u64 && incoming.length == 256u64 && pending.length == 1024u64
     requires offset <= children_len
-    terminates by children_len - offset
-{
+    terminates by children_len - offset {
     transition offset < children_len {
         true ->
             match children_start <= child_edges.length && offset < child_edges.length - children_start {
@@ -179,8 +176,7 @@ machine scan_class_choices_reach(
     offset: u64
 ) -> u8
     requires class_index < 256u64 && class_count <= 256u64 && offset <= choices_len
-    terminates by choices_len - offset
-{
+    terminates by choices_len - offset {
     transition offset < choices_len {
         true ->
             match choices_start <= choices.length && offset < choices.length - choices_start {
@@ -249,8 +245,7 @@ machine reach_dfs_loop(
     steps_left: u64
 ) -> u8
     requires class_count <= 256u64 && class_count <= classes.length
-    terminates by steps_left
-{
+    terminates by steps_left {
     transition steps_left > 0u64 && $pending_len > 0u64 && $pending_len <= 1024u64 {
         true -> {
             let pop_idx: u64 = $pending_len - 1u64;
@@ -324,8 +319,7 @@ machine seed_kahn_queue_loop(
     class_index: u64
 )
     requires class_count <= 256u64 && class_index <= class_count
-    terminates by class_count - class_index
-{
+    terminates by class_count - class_index {
     transition class_index < class_count {
         true -> {
             match ws.reached[class_index] && ws.incoming[class_index] == 0u64 && $pending_len < 1024u64 {
@@ -351,8 +345,7 @@ machine peel_choice_children_loop(
     offset: u64
 )
     requires incoming.length == 256u64 && pending.length == 1024u64 && offset <= children_len
-    terminates by children_len - offset
-{
+    terminates by children_len - offset {
     transition offset < children_len {
         true -> {
             match children_start <= child_edges.length && offset < child_edges.length - children_start {
@@ -392,8 +385,7 @@ machine peel_class_choices_loop(
     offset: u64
 )
     requires incoming.length == 256u64 && pending.length == 1024u64 && offset <= choices_len
-    terminates by choices_len - offset
-{
+    terminates by choices_len - offset {
     transition offset < choices_len {
         true -> {
             match choices_start <= choices.length && offset < choices.length - choices_start {
@@ -420,8 +412,7 @@ machine kahn_peel_loop(
     steps_left: u64
 )
     requires class_count <= 256u64 && class_count <= classes.length
-    terminates by steps_left
-{
+    terminates by steps_left {
     transition steps_left > 0u64 && $pending_len > 0u64 && $pending_len <= 1024u64 {
         true -> {
             let pop_idx: u64 = $pending_len - 1u64;
@@ -513,8 +504,7 @@ machine seed_demanded_roots_loop(
     root_index: u64
 )
     requires class_count <= 256u64 && root_index <= roots.length
-    terminates by roots.length - root_index
-{
+    terminates by roots.length - root_index {
     transition root_index < roots.length {
         true -> {
             let root: u64 = roots[root_index] as u64;
@@ -539,8 +529,7 @@ machine unwind_order_suffix_loop(
     order_len: @mutable u64,
     steps_left: u64
 )
-    terminates by steps_left
-{
+    terminates by steps_left {
     transition steps_left > 0u64 && $order_len > checkpoint && $order_len <= 256u64 {
         true -> {
             let pop_pos: u64 = $order_len - 1u64;
@@ -568,8 +557,7 @@ machine demand_choice_children_loop(
     offset: u64
 )
     requires offset <= children_len
-    terminates by children_len - offset
-{
+    terminates by children_len - offset {
     transition offset < children_len {
         true -> {
             match children_start <= child_edges.length && offset < child_edges.length - children_start {
@@ -599,8 +587,7 @@ machine copy_plan_to_best_loop(
     class_index: u64
 )
     requires class_count <= 256u64 && class_index <= class_count
-    terminates by class_count - class_index
-{
+    terminates by class_count - class_index {
     transition class_index < class_count {
         true -> {
             ws.best_has[class_index] = ws.plan_has[class_index];
@@ -626,8 +613,7 @@ machine branch_and_bound_loop(
     steps_left: u64
 ) -> u8
     requires class_count <= 256u64 && class_count <= classes.length
-    terminates by steps_left
-{
+    terminates by steps_left {
     transition steps_left > 0u64 && $stack_len > 0u64 && $stack_len <= 257u64 {
         true -> {
             let depth: u64 = $stack_len - 1u64;
@@ -854,8 +840,7 @@ machine clear_verify_flags_loop(
     class_index: u64
 )
     requires class_index <= 256u64
-    terminates by 256u64 - class_index
-{
+    terminates by 256u64 - class_index {
     transition class_index < 256u64 {
         true -> {
             ws.active[class_index] = false;
@@ -875,8 +860,7 @@ machine push_verify_children_loop(
     offset: u64
 ) -> u8
     requires verify_stack.length == 1024u64 && offset <= children_len
-    terminates by children_len - offset
-{
+    terminates by children_len - offset {
     transition offset < children_len {
         true ->
             match children_start <= child_edges.length && offset < child_edges.length - children_start {
@@ -912,8 +896,7 @@ machine verify_dfs_loop(
     steps_left: u64
 ) -> u8
     requires class_count <= 256u64 && class_count <= classes.length && class_count <= plan_has.length && class_count <= plan_choice.length
-    terminates by steps_left
-{
+    terminates by steps_left {
     transition steps_left > 0u64 && $stack_len > 0u64 && $stack_len <= 1024u64 {
         true -> {
             let pop_pos: u64 = $stack_len - 1u64;
@@ -1055,8 +1038,7 @@ machine verify_roots_loop(
 ) -> u8
     requires class_count <= 256u64 && class_count <= classes.length && class_count <= plan_has.length && class_count <= plan_choice.length
     requires root_index <= roots.length
-    terminates by roots.length - root_index
-{
+    terminates by roots.length - root_index {
     transition root_index < roots.length {
         true -> {
             ws.verify_stack[0u64] = OracleVerifyFrame { class_index: roots[root_index] as u64, leaving: false };
@@ -1103,8 +1085,7 @@ machine verify_plan_exact_support_loop(
     class_index: u64
 ) -> bool
     requires class_count <= 256u64 && class_count <= plan_has.length && complete.length == 256u64 && class_index <= class_count
-    terminates by class_count - class_index
-{
+    terminates by class_count - class_index {
     transition class_index < class_count {
         true ->
             match plan_has[class_index] != complete[class_index] {
@@ -1189,8 +1170,7 @@ machine init_min_costs_u32_loop(
 )
     requires class_count <= minimum.length && class_count <= reached.length && class_count <= incoming.length
     requires class_index <= class_count
-    terminates by class_count - class_index
-{
+    terminates by class_count - class_index {
     transition class_index < class_count {
         false -> {},
         true -> {
@@ -1210,8 +1190,7 @@ machine push_roots_pending_u32_loop(
     root_index: u64
 ) -> u8
     requires root_index <= roots.length
-    terminates by roots.length - root_index
-{
+    terminates by roots.length - root_index {
     transition root_index < roots.length {
         false -> ORACLE_OK,
         true -> {
@@ -1244,8 +1223,7 @@ machine scan_choice_children_reach_u32(
 ) -> u8
     requires children_start <= 4294967295u64 && children_len <= 4294967295u64
     requires class_count <= incoming.length && offset <= children_len
-    terminates by children_len - offset
-{
+    terminates by children_len - offset {
     transition offset < children_len {
         false -> ORACLE_OK,
         true -> {
@@ -1302,8 +1280,7 @@ machine scan_class_choices_reach_u32(
     requires choices_start <= 4294967295u64 && choices_len <= 4294967295u64
     requires class_index < class_count && class_count <= minimum.length && class_count <= incoming.length
     requires offset <= choices_len
-    terminates by choices_len - offset
-{
+    terminates by choices_len - offset {
     transition offset < choices_len {
         false -> ORACLE_OK,
         true -> {
@@ -1380,8 +1357,7 @@ machine reach_dfs_u32_loop(
 ) -> u8
     requires class_count <= classes.length && class_count <= minimum.length && class_count <= reached.length
     requires class_count <= incoming.length
-    terminates by steps_left
-{
+    terminates by steps_left {
     transition steps_left > 0u64 && $pending_len > 0u64 && $pending_len <= pending.length {
         false ->
             match $pending_len > 0u64 {
@@ -1477,8 +1453,7 @@ machine seed_kahn_queue_u32_loop(
     requires class_count <= ORACLE_MAX_UNBOUNDED_CLASSES
     requires class_count <= reached.length && class_count <= incoming.length
     requires class_index <= class_count
-    terminates by class_count - class_index
-{
+    terminates by class_count - class_index {
     transition class_index < class_count {
         false -> ORACLE_OK,
         true ->
@@ -1509,8 +1484,7 @@ machine peel_choice_children_u32_loop(
 ) -> u8
     requires children_start <= 4294967295u64 && children_len <= 4294967295u64
     requires class_count <= incoming.length && offset <= children_len
-    terminates by children_len - offset
-{
+    terminates by children_len - offset {
     transition offset < children_len {
         false -> ORACLE_OK,
         true -> {
@@ -1578,8 +1552,7 @@ machine peel_class_choices_u32_loop(
 ) -> u8
     requires choices_start <= 4294967295u64 && choices_len <= 4294967295u64
     requires class_count <= incoming.length && offset <= choices_len
-    terminates by choices_len - offset
-{
+    terminates by choices_len - offset {
     transition offset < choices_len {
         false -> ORACLE_OK,
         true -> {
@@ -1631,8 +1604,7 @@ machine kahn_peel_u32_loop(
     steps_left: u64
 ) -> u8
     requires class_count <= classes.length && class_count <= incoming.length
-    terminates by steps_left
-{
+    terminates by steps_left {
     transition steps_left > 0u64 && $pending_len > 0u64 && $pending_len <= pending.length {
         false ->
             match $pending_len > 0u64 {
@@ -1761,8 +1733,7 @@ machine init_search_u32_arrays_loop(
 )
     requires class_count <= demanded.length && class_count <= plan_choice.length && class_count <= best_choice.length
     requires class_index <= class_count
-    terminates by class_count - class_index
-{
+    terminates by class_count - class_index {
     transition class_index < class_count {
         false -> {},
         true -> {
@@ -1786,8 +1757,7 @@ machine seed_demanded_roots_u32_loop(
 )
     requires class_count <= minimum.length && class_count <= demanded.length && class_count <= order.length
     requires root_index <= roots.length
-    terminates by roots.length - root_index
-{
+    terminates by roots.length - root_index {
     transition root_index < roots.length {
         false -> {},
         true -> {
@@ -1816,8 +1786,7 @@ machine unwind_order_suffix_u32_loop(
     steps_left: u64
 )
     requires class_count <= demanded.length
-    terminates by steps_left
-{
+    terminates by steps_left {
     transition steps_left > 0u64 && $order_len > checkpoint && $order_len <= order.length {
         false -> {},
         true -> {
@@ -1850,8 +1819,7 @@ machine demand_choice_children_u32_loop(
     requires children_start <= 4294967295u64 && children_len <= 4294967295u64
     requires class_count <= minimum.length && class_count <= demanded.length
     requires offset <= children_len
-    terminates by children_len - offset
-{
+    terminates by children_len - offset {
     transition offset < children_len {
         false -> {},
         true -> {
@@ -1896,8 +1864,7 @@ machine copy_plan_to_best_u32_loop(
 )
     requires class_count <= plan_choice.length && class_count <= best_choice.length
     requires class_index <= class_count
-    terminates by class_count - class_index
-{
+    terminates by class_count - class_index {
     transition class_index < class_count {
         false -> {},
         true -> {
@@ -1931,8 +1898,7 @@ machine branch_and_bound_u32_loop(
     requires class_count <= demanded.length && class_count <= order.length
     requires class_count <= plan_choice.length && class_count <= best_choice.length
     requires class_count <= frames.length
-    terminates by steps_left
-{
+    terminates by steps_left {
     transition steps_left > 0u64 && $stack_len > 0u64 && $stack_len <= frames.length {
         false ->
             match $stack_len > 0u64 {
@@ -2212,8 +2178,7 @@ machine clear_verify_flags_u32_loop(
     class_index: u64
 )
     requires class_count <= active.length && class_count <= complete.length && class_index <= class_count
-    terminates by class_count - class_index
-{
+    terminates by class_count - class_index {
     transition class_index < class_count {
         false -> {},
         true -> {
@@ -2234,8 +2199,7 @@ machine push_verify_children_u32_loop(
     offset: u64
 ) -> u8
     requires children_start <= 4294967295u64 && children_len <= 4294967295u64 && offset <= children_len
-    terminates by children_len - offset
-{
+    terminates by children_len - offset {
     transition offset < children_len {
         false -> ORACLE_OK,
         true -> {
@@ -2286,8 +2250,7 @@ machine verify_dfs_u32_loop(
 ) -> u8
     requires class_count <= classes.length && class_count <= plan_choice.length
     requires class_count <= active.length && class_count <= complete.length
-    terminates by steps_left
-{
+    terminates by steps_left {
     transition steps_left > 0u64 && $stack_len > 0u64 && $stack_len <= verify_stack.length {
         false ->
             match $stack_len > 0u64 {
@@ -2437,8 +2400,7 @@ machine verify_roots_u32_loop(
     requires class_count <= classes.length && class_count <= plan_choice.length
     requires class_count <= active.length && class_count <= complete.length
     requires root_index <= roots.length
-    terminates by roots.length - root_index
-{
+    terminates by roots.length - root_index {
     transition root_index < roots.length {
         false -> ORACLE_OK,
         true -> {
@@ -2498,8 +2460,7 @@ machine verify_plan_exact_support_u32_loop(
     class_index: u64
 ) -> bool
     requires class_count <= plan_choice.length && class_count <= complete.length && class_index <= class_count
-    terminates by class_count - class_index
-{
+    terminates by class_count - class_index {
     transition class_index < class_count {
         false -> true,
         true -> {

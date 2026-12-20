@@ -8,16 +8,14 @@ public trait CodeAndEntryLayoutTests {
 public data CodeAndEntryLayoutTestFn = machine() crashes? Trap;
 
 public machine run_code_and_entry_layout_test<const Test: CodeAndEntryLayoutTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -28,8 +26,7 @@ machine assert_true(
 
 public machine test_canonical_regions_and_fragment_spans()
     satisfies CodeAndEntryLayoutTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Mirrors attributed_spans_preserve_gaps_and_allow_shared_overlap
     mutable regions: [|cel|::NativeCodeRegion; 4] = [
         |cel|::NativeCodeRegion { section_offset: 40u64, length: 3u64 },
@@ -96,8 +93,7 @@ public machine test_canonical_regions_and_fragment_spans()
 
 public machine test_entry_fixups_and_unresolved_call_fields()
     satisfies CodeAndEntryLayoutTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // AArch64 hosted entry fixups: adrp x9, #0; add x9, x9, #0; bl #0
     let arm_bytes: [u8; 12] = [
         0x09u8,
@@ -173,8 +169,7 @@ public machine test_entry_fixups_and_unresolved_call_fields()
 
 public machine test_loop_header_detection_identity_and_sparse()
     satisfies CodeAndEntryLayoutTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Verify O(log N) binary-search has_entry_instruction across multiple disjoint sorted regions.
     let disjoint: [|cel|::NativeCodeRegion; 3] = [
         |cel|::NativeCodeRegion { section_offset: 16u64, length: 12u64 },
@@ -327,8 +322,7 @@ public machine test_loop_header_detection_identity_and_sparse()
 
 public machine test_sorted_regions_fast_path_and_sparse_loop_headers()
     satisfies CodeAndEntryLayoutTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Already-sorted overlapping and disjoint spans coalesce without needing heapsort.
     mutable presorted: [|cel|::NativeCodeRegion; 4] = [
         |cel|::NativeCodeRegion { section_offset: 10u64, length: 4u64 },

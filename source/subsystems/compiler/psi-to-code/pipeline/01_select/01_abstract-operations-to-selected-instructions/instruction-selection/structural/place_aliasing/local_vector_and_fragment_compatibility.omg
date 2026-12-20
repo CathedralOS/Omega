@@ -95,8 +95,7 @@ public machine fragment_compatible_call_argument(
         acc: u64
     ) -> u64
         requires pos <= end && end <= 16u64
-        terminates by end - pos
-    {
+        terminates by end - pos {
         transition (pos < end) {
             false -> acc,
             true -> byte_range_mask(pos + 1u64, end, acc | (1u64 << pos))
@@ -111,8 +110,7 @@ public machine fragment_compatible_call_argument(
     ) -> bool
         requires total_size > 0u32 && total_size <= 16u32
         requires location_index <= locations.length
-        terminates by locations.length - location_index
-    {
+        terminates by locations.length - location_index {
         transition (location_index < locations.length) {
             false -> covered_mask == byte_range_mask(0u64, total_size as u64, 0u64),
             true -> {
@@ -167,8 +165,7 @@ public machine return_placement_fragment_compatible(
     ) -> bool
         requires total_size > 0u32 && total_size <= 16u32
         requires location_index <= locations.length
-        terminates by locations.length - location_index
-    {
+        terminates by locations.length - location_index {
         transition (location_index < locations.length) {
             false -> seen_low && (total_size <= 8u32 || seen_high),
             true -> {
@@ -202,8 +199,7 @@ public machine build_ascending_straight_line_chain(
     chain_out: @mutable [u32]
 ) -> u64
     requires chain_out.length >= 1u64
-    ensures result >= 1u64 && result <= chain_out.length
-{
+    ensures result >= 1u64 && result <= chain_out.length {
     let max_chain_length: u64 = chain_out.length;
     chain_out[0u64] = def_block_index;
     step(blocks, def_block_index, chain_out, 1u64, max_chain_length, blocks.length)
@@ -219,8 +215,7 @@ public machine build_ascending_straight_line_chain(
         requires max_chain_length == chain_out.length
         requires chain_length >= 1u64 && chain_length <= max_chain_length
         ensures result >= 1u64 && result <= max_chain_length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition (remaining == 0u64) {
             true -> chain_length,
             false -> {
@@ -268,8 +263,7 @@ public machine check_packed_result_local_vector_only(
 ) -> bool
     requires
     blocks.length <= 4294967295u64
-    requires chain_scratch.length >= 1u64
-{
+    requires chain_scratch.length >= 1u64 {
     match (def_block_idx as u64) < blocks.length {
         false -> false,
         true -> {
@@ -287,8 +281,7 @@ public machine check_packed_result_local_vector_only(
         block_index: u32
     ) -> bool
         requires lo <= chain.length && span <= chain.length - lo
-        terminates by span
-    {
+        terminates by span {
         match span == 0u64 {
             true -> false,
             false -> {
@@ -322,8 +315,7 @@ public machine check_packed_result_local_vector_only(
     ) -> bool
         requires inst_start <= 4294967295u64 && inst_count <= 4294967295u64
         requires inst_offset <= inst_count
-        terminates by inst_count - inst_offset
-    {
+        terminates by inst_count - inst_offset {
         transition (inst_offset < inst_count) {
             false -> false,
             true -> {
@@ -355,8 +347,7 @@ public machine check_packed_result_local_vector_only(
         requires chain_length <= chain.length && block_index <=
         blocks.length
         terminates by
-        blocks.length - block_index
-    {
+        blocks.length - block_index {
         transition (block_index < blocks.length) {
             false -> true,
             true -> {
@@ -396,8 +387,7 @@ public machine check_packed_result_local_vector_only(
     ) -> ChainHopScanResult
         requires inst_start <= 4294967295u64 && inst_count <= 4294967295u64
         requires inst_offset <= inst_count
-        terminates by inst_count - inst_offset
-    {
+        terminates by inst_count - inst_offset {
         transition (state.failed || inst_offset >= inst_count) {
             true -> state,
             false -> {
@@ -536,8 +526,7 @@ public machine check_packed_result_local_vector_only(
         state: ChainHopScanResult
     ) -> ChainHopScanResult
         requires chain_len <= chain.length && chain_pos <= chain_len
-        terminates by chain_len - chain_pos
-    {
+        terminates by chain_len - chain_pos {
         transition (state.failed || chain_pos >= chain_len) {
             true -> state,
             false -> {
@@ -586,8 +575,7 @@ public machine check_packed_result_local_vector_only(
         requires
         blocks.length <= 4294967295u64
         requires chain_len <= chain.length
-        terminates by hops_left
-    {
+        terminates by hops_left {
         transition (hops_left == 0u64) {
             true -> false,
             false -> {
@@ -643,8 +631,7 @@ public machine trace_packed_gpr_return_hops(
         state: GprHopScanResult
     ) -> GprHopScanResult
         requires event_index <= events.length
-        terminates by events.length - event_index
-    {
+        terminates by events.length - event_index {
         transition (state.failed || event_index >= events.length) {
             true -> state,
             false -> {
@@ -691,8 +678,7 @@ public machine trace_packed_gpr_return_hops(
         saw_return: bool
     ) -> u8
         requires terminator_index <= terminators.length
-        terminates by terminators.length - terminator_index
-    {
+        terminates by terminators.length - terminator_index {
         // Returns: 0 = ok (no return), 1 = ok (saw return), 2 = rejected.
         transition (terminator_index < terminators.length) {
             false ->
@@ -721,8 +707,7 @@ public machine trace_packed_gpr_return_hops(
         current_place: u32,
         hops_left: u64
     ) -> bool
-        terminates by hops_left
-    {
+        terminates by hops_left {
         transition (hops_left == 0u64) {
             true -> false,
             false -> {

@@ -5,8 +5,7 @@ machine bytes_eq(
     a: @[u8],
     b: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition a.length != b.length {
         true -> false,
         _ -> cmp(a, b, 0u64)
@@ -19,8 +18,7 @@ machine bytes_eq(
     ) -> bool
         requires a.length == b.length, idx <= a.length
         reaches none
-        terminates by a.length - idx
-    {
+        terminates by a.length - idx {
         transition {
             idx >= a.length -> true,
             a[idx] != b[idx] -> false,
@@ -64,8 +62,7 @@ public data TargetPlatformResult [copy] {
 public machine target_platform(
     name: @[u8]
 ) -> TargetPlatformResult
-    reaches none
-{
+    reaches none {
     transition {
         bytes_eq(name, "alpha_bootstrap") -> TargetPlatformResult {
                 found: true,
@@ -137,8 +134,7 @@ public machine calling_convention_for_target(
     architecture: u8,
     format: u8
 ) -> u8
-    reaches none
-{
+    reaches none {
     transition {
         architecture == ARCH_ALPHA && format == OBJ_ALPHA_TAPE -> ABI_ALPHA,
         architecture == ARCH_ALPHA || format == OBJ_ALPHA_TAPE -> ABI_INVALID,
@@ -171,64 +167,56 @@ public data MachineRegister [copy] {
 public machine reg_x86_gpr(
     index: u8
 ) -> MachineRegister
-    reaches none
-{
+    reaches none {
     MachineRegister { wire_class: REG_CLASS_X86_GPR, index: index }
 }
 
 public machine reg_x86_xmm(
     index: u8
 ) -> MachineRegister
-    reaches none
-{
+    reaches none {
     MachineRegister { wire_class: REG_CLASS_X86_XMM, index: index }
 }
 
 public machine reg_aarch64_x(
     index: u8
 ) -> MachineRegister
-    reaches none
-{
+    reaches none {
     MachineRegister { wire_class: REG_CLASS_AARCH64_X, index: index }
 }
 
 public machine reg_aarch64_v(
     index: u8
 ) -> MachineRegister
-    reaches none
-{
+    reaches none {
     MachineRegister { wire_class: REG_CLASS_AARCH64_V, index: index }
 }
 
 public machine reg_alpha(
     index: u8
 ) -> MachineRegister
-    reaches none
-{
+    reaches none {
     MachineRegister { wire_class: REG_CLASS_ALPHA, index: index }
 }
 
 public machine reg_riscv_x(
     index: u8
 ) -> MachineRegister
-    reaches none
-{
+    reaches none {
     MachineRegister { wire_class: REG_CLASS_RISCV_X, index: index }
 }
 
 public machine reg_riscv_f(
     index: u8
 ) -> MachineRegister
-    reaches none
-{
+    reaches none {
     MachineRegister { wire_class: REG_CLASS_RISCV_F, index: index }
 }
 
 public machine reg_codec_index(
     reg: MachineRegister
 ) -> u8
-    reaches none
-{
+    reaches none {
     transition {
         reg.wire_class == REG_CLASS_ALPHA -> reg.index,
         reg.wire_class == REG_CLASS_X86_GPR -> (reg.index & 15u8),
@@ -244,8 +232,7 @@ public machine reg_codec_index(
 public machine reg_architecture(
     reg: MachineRegister
 ) -> u8
-    reaches none
-{
+    reaches none {
     transition {
         reg.wire_class == REG_CLASS_ALPHA -> ARCH_ALPHA,
         reg.wire_class == REG_CLASS_RISCV_X || reg.wire_class == REG_CLASS_RISCV_F -> ARCH_RISCV64,
@@ -257,8 +244,7 @@ public machine reg_architecture(
 public machine abi_integer_result_register_count(
     abi: u8
 ) -> u64
-    reaches none
-{
+    reaches none {
     transition {
         abi == ABI_MICROSOFT_X64 || abi == ABI_ALPHA -> 1u64,
         abi == ABI_SYSTEMV_AMD64 || abi == ABI_AAPCS64 || abi == ABI_DARWIN_AAPCS64 || abi == ABI_RISCV_LP64D -> 2u64,
@@ -271,8 +257,7 @@ public machine abi_integer_result_register_at(
     slot: u64
 ) -> MachineRegister
     requires slot < 2u64
-    reaches none
-{
+    reaches none {
     transition {
         abi == ABI_ALPHA -> reg_alpha(0u8),
         abi == ABI_RISCV_LP64D && slot == 0u64 -> reg_riscv_x(10u8),
@@ -305,8 +290,7 @@ public data CodeResult [copy] {
 public machine segment_reload_from_code(
     code: u8
 ) -> CodeResult
-    reaches none
-{
+    reaches none {
     transition code <= SEG_RELOAD_DATA {
         true -> CodeResult { found: true, code: code },
         _ -> CodeResult { found: false, code: 0u8 }
@@ -316,8 +300,7 @@ public machine segment_reload_from_code(
 public machine segment_register_from_code(
     code: u8
 ) -> CodeResult
-    reaches none
-{
+    reaches none {
     transition code <= SEG_REG_GS {
         true -> CodeResult { found: true, code: code },
         _ -> CodeResult { found: false, code: 0u8 }
@@ -336,16 +319,14 @@ public const STATIC_INT_COUNT: u64 = 5u64;
 public machine static_interrupt_requires_service(
     op: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     op == STATIC_INT_INSTALL
 }
 
 public machine static_interrupt_required_service_identity(
     op: u8
 ) -> @[u8]
-    reaches none
-{
+    reaches none {
     transition op == STATIC_INT_INSTALL {
         true -> "toolchain::MachineControl",
         _ -> ""
@@ -365,8 +346,7 @@ public data DataLayoutQueryResult [copy] {
 public machine data_layout_query_from_name(
     name: @[u8]
 ) -> DataLayoutQueryResult
-    reaches none
-{
+    reaches none {
     transition {
         bytes_eq(name, "size_of") -> DataLayoutQueryResult { found: true, kind: LAYOUT_QUERY_SIZE },
         bytes_eq(name, "align_of") -> DataLayoutQueryResult { found: true, kind: LAYOUT_QUERY_ALIGNMENT },
@@ -377,8 +357,7 @@ public machine data_layout_query_from_name(
 public machine data_layout_query_target_name(
     kind: u8
 ) -> @[u8]
-    reaches none
-{
+    reaches none {
     transition {
         kind == LAYOUT_QUERY_SIZE -> "size_of",
         kind == LAYOUT_QUERY_ALIGNMENT -> "align_of",
@@ -391,7 +370,6 @@ public machine is_data_layout_query_spelling(
     target_symbol_valid: bool,
     receiver_valid: bool
 ) -> bool
-    reaches none
-{
+    reaches none {
     !target_symbol_valid && !receiver_valid && data_layout_query_from_name(target).found
 }

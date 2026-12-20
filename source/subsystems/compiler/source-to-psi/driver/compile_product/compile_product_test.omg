@@ -10,8 +10,7 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     match condition {
         true -> {},
         _ -> {
@@ -22,8 +21,7 @@ machine require_true(
 
 public machine test_frontend_drop_and_provider_loop_policies()
     satisfies CompilerDriverCompileProductTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let base_drop: |product_mod|::FrontendDropPolicyInput = |product_mod|::FrontendDropPolicyInput {
         check_only: true,
         optimizations_empty: true,
@@ -122,8 +120,7 @@ public machine test_frontend_drop_and_provider_loop_policies()
 
 public machine test_review_bindings_and_demanded_selection()
     satisfies CompilerDriverCompileProductTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let supplies: [|product_mod|::ReviewNativeSupply; 4] = [
         |product_mod|::ReviewNativeSupply {
             supply_id: 10u64,
@@ -183,8 +180,7 @@ machine span(
 
 public machine test_deferred_services_keep_each_edges_ceiling_past_sixteen_edges()
     satisfies CompilerDriverCompileProductTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Anonymous root. Log and Read share their IO parent. The last edge
     // also admits Clock directly and repeats Log after filling the buffer.
     let identities: [u64; 5] = [2, 3, 2, 4, 1];
@@ -249,8 +245,7 @@ public machine test_deferred_services_keep_each_edges_ceiling_past_sixteen_edges
         index: u64
     )
         requires index <= edges.length
-        terminates by edges.length - index
-    {
+        terminates by edges.length - index {
         transition index < edges.length {
             false -> {},
             true -> {
@@ -263,8 +258,7 @@ public machine test_deferred_services_keep_each_edges_ceiling_past_sixteen_edges
 
 public machine test_deferred_services_only_replace_root_edges_with_valid_references()
     satisfies CompilerDriverCompileProductTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let paths: [u64; 2] = [0, 1];
     let identities: [u64; 3] = [70, 0, 30];
     let resolutions: [|product_mod|::ServiceSpan; 1] = [span(2, 3)];
@@ -336,8 +330,7 @@ public machine test_deferred_services_only_replace_root_edges_with_valid_referen
 
 public machine test_wired_compile_product_subpackages()
     satisfies CompilerDriverCompileProductTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. bindings/native_binding_declarations
     require_true(|cp_ep|::cp_binding_span_key_equal(1u64, 10u64, 20u64, 1u64, 10u64, 20u64));
     require_true(!|cp_ep|::cp_binding_span_key_equal(1u64, 10u64, 20u64, 1u64, 10u64, 21u64));
@@ -409,8 +402,7 @@ public machine test_wired_compile_product_subpackages()
 
 public machine test_compile_product_review_and_demanded_into_exceed_legacy_caps()
     satisfies CompilerDriverCompileProductTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. retain_package_review_bindings_into with 24 matching supplies (> MAX_REVIEW_SUPPLIES = 16).
     mutable supplies: [|product_mod|::ReviewNativeSupply; 24];
     fill_review_supplies(@mutable supplies[..], 0u64);
@@ -470,8 +462,7 @@ public machine test_compile_product_review_and_demanded_into_exceed_legacy_caps(
         reaches none
         requires idx <= dst.length
         requires dst.length <= 24u64
-        terminates by dst.length - idx
-    {
+        terminates by dst.length - idx {
         match idx == dst.length {
             true -> {},
             false -> {
@@ -500,8 +491,7 @@ public machine test_compile_product_review_and_demanded_into_exceed_legacy_caps(
         requires idx <= dst.length
         requires dst.length <= 24u64
         requires base_val <= 2000u64
-        terminates by dst.length - idx
-    {
+        terminates by dst.length - idx {
         match idx == dst.length {
             true -> {},
             false -> {

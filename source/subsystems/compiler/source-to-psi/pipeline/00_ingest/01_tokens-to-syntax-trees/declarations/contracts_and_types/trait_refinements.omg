@@ -28,8 +28,7 @@ public machine parse(
     stack: @mutable |refs|::Stack,
     pending: @mutable |qualifiers|::Pending
 ) -> |items|::Result
-    crashes? Trap
-{
+    crashes? Trap {
     let wildcard: bool = |input|::cursor_code(stream, start) == |tokens|::PUNCT_BASE + |punct|::PUNCT_ASTERISK;
     let target: Target = match wildcard {
         true -> Target::Named {
@@ -120,8 +119,7 @@ machine requirement(
     valid: bool,
     remaining: u64
 ) -> Target
-    terminates by remaining
-{
+    terminates by remaining {
     transition |input|::take_identifier(stream, cursor, generation) {
         |input|::IdentifierResult::Refused { refusal } -> Target::Refused { error: |expected|::identifier(refusal) },
         |input|::IdentifierResult::Taken { member, rest } -> {

@@ -37,8 +37,7 @@ machine scalar_payload(
         end: u64,
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0 {
             true -> reader.offset == end,
             false -> {
@@ -61,8 +60,7 @@ machine selected(
     found: u64
 ) -> u64
     requires index <= rows.length
-    terminates by rows.length - index
-{
+    terminates by rows.length - index {
     transition {
         index == rows.length -> found,
         rows[index].descriptor_id != value.lo -> selected(rows, value, index + 1, found),
@@ -80,8 +78,7 @@ machine accepts(
     found: bool
 ) -> bool
     requires index <= rows.length
-    terminates by rows.length - index
-{
+    terminates by rows.length - index {
     transition {
         index == rows.length -> found,
         rows[index].contract_id != contract -> accepts(rows, contract, count, scalar, index + 1, found),

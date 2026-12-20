@@ -62,8 +62,7 @@ machine append(
     i: u64
 ) -> |children|::Result
     requires i <= rows.length
-    terminates by rows.length - i
-{
+    terminates by rows.length - i {
     transition {
         i == rows.length -> |children|::Result::Checked { count: i },
         i >= manifest.dependencies.length -> |children|::Result::Capacity,
@@ -149,8 +148,7 @@ machine copy_reach(
     index: u64
 ) -> |children|::Result
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     transition {
         index == count -> |children|::Result::Retained,
         _ -> {

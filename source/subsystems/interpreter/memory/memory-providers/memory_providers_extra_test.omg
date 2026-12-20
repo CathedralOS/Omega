@@ -18,8 +18,7 @@ public trait InterpreterMemoryProvidersExtraTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -63,8 +62,7 @@ machine make_resident_table_one(
 
 public machine test_lifecycle_initialization_and_rejection_claim_transport()
     satisfies InterpreterMemoryProvidersExtraTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_domains: |life|::DomainSet = |life|::empty_domain_set();
     let d1: |life|::DomainUpdateOutcome = |life|::domain_set_insert_sorted(empty_domains, 10u64);
     let d2: |life|::DomainUpdateOutcome = |life|::domain_set_insert_sorted(d1.set, 20u64);
@@ -305,8 +303,7 @@ public machine test_lifecycle_initialization_and_rejection_claim_transport()
 
 public machine test_entry_supply_dynamic_binding_overlap_and_admission_checks()
     satisfies InterpreterMemoryProvidersExtraTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ea: |supply|::DynamicAllocationRow = |supply|::empty_dynamic_allocation_row();
     let ed: |supply|::DynamicDescriptorRow = |supply|::empty_dynamic_descriptor_row();
     mutable allocations: [|supply|::DynamicAllocationRow; 8] = [ea, ea, ea, ea, ea, ea, ea, ea];
@@ -468,8 +465,7 @@ public machine test_entry_supply_dynamic_binding_overlap_and_admission_checks()
 
 public machine test_profiles_value_decoding_capture_completion_and_lifecycle_validation()
     satisfies InterpreterMemoryProvidersExtraTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let raw_rule: |prof|::RawTransferInput = |prof|::RawTransferInput {
         field_count: 2u64,
         has_erased_field: false,
@@ -653,8 +649,7 @@ public machine test_profiles_value_decoding_capture_completion_and_lifecycle_val
 
 public machine test_resident_occupancy_holes_field_access_and_extraction()
     satisfies InterpreterMemoryProvidersExtraTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Port of `runtime_reborrows_only_refill_the_exact_resident_hole`.
     let path_a: |resident|::StructuralPath = |resident|::push_path_segment(
         |resident|::empty_structural_path(),
@@ -1019,8 +1014,7 @@ public machine test_resident_occupancy_holes_field_access_and_extraction()
 
 public machine test_runs_empty_release_split_merge_slice_byte_zeroed_and_relocation()
     satisfies InterpreterMemoryProvidersExtraTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_d: |life|::DomainSet = |life|::empty_domain_set();
     let d_granted: |life|::DomainUpdateOutcome = |life|::domain_set_insert_sorted(empty_d, 10u64);
     let d_live: |life|::DomainUpdateOutcome = |life|::domain_set_insert_sorted(d_granted.set, 30u64);
@@ -1376,8 +1370,7 @@ public machine test_runs_empty_release_split_merge_slice_byte_zeroed_and_relocat
 
 public machine test_memory_providers_fail_closed_invariants()
     satisfies InterpreterMemoryProvidersExtraTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Oversized entry_supply tables fail closed with SUPPLY_ERR_CAPACITY instead of clamping.
     let ea: |supply|::DynamicAllocationRow = |supply|::empty_dynamic_allocation_row();
     let ed: |supply|::DynamicDescriptorRow = |supply|::empty_dynamic_descriptor_row();
@@ -1731,8 +1724,7 @@ machine insert_descending_domains(
 ) -> |life|::SliceCountOutcome
     requires target_count <= 256u64 && step_index <= target_count && current_count <= domains.length
     ensures result.count <= domains.length
-    terminates by target_count - step_index
-{
+    terminates by target_count - step_index {
     transition step_index == target_count {
         true -> |life|::SliceCountOutcome { status: |life|::LIFECYCLE_OK, count: current_count },
         false -> {
@@ -1752,8 +1744,7 @@ machine verify_sorted_domains(
     domain_index: u64
 ) -> bool
     requires count <= 256u64 && count <= domains.length && domain_index <= count
-    terminates by count - domain_index
-{
+    terminates by count - domain_index {
     transition domain_index == count {
         true -> true,
         false ->
@@ -1776,8 +1767,7 @@ machine fill_unbounded_claims(
         && claim_count <= result_hashes.length
         && claim_count <= result_active.length
         && claim_index <= claim_count
-    terminates by claim_count - claim_index
-{
+    terminates by claim_count - claim_index {
     transition claim_index == claim_count {
         true -> {},
         false -> {
@@ -1795,8 +1785,7 @@ machine fill_unbounded_claims(
 
 public machine test_lifecycle_unbounded_slices_over_16_entries()
     satisfies InterpreterMemoryProvidersExtraTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 24 domains (> 16 legacy MAX_DOMAINS cap): descending insertion, sorted verification,
     //    duplicate no-op, in-place removal, and fail-closed capacity twin.
     mutable domains: [u64; 24];
@@ -1933,8 +1922,7 @@ machine fill_empty_alloc_slots(
 )
     requires total_count <= allocations.length
     requires slot_index <= total_count
-    terminates by total_count - slot_index
-{
+    terminates by total_count - slot_index {
     transition slot_index == total_count {
         true -> {},
         false -> {
@@ -1951,8 +1939,7 @@ machine fill_empty_resident_slots(
 )
     requires total_count <= residents.length
     requires slot_index <= total_count
-    terminates by total_count - slot_index
-{
+    terminates by total_count - slot_index {
     transition slot_index == total_count {
         true -> {},
         false -> {
@@ -1969,8 +1956,7 @@ machine fill_empty_dynamic_allocations(
 )
     requires total_count <= allocations.length
     requires slot_index <= total_count
-    terminates by total_count - slot_index
-{
+    terminates by total_count - slot_index {
     transition slot_index == total_count {
         true -> {},
         false -> {
@@ -1987,8 +1973,7 @@ machine fill_empty_dynamic_descriptors(
 )
     requires total_count <= descriptors.length
     requires slot_index <= total_count
-    terminates by total_count - slot_index
-{
+    terminates by total_count - slot_index {
     transition slot_index == total_count {
         true -> {},
         false -> {
@@ -2006,8 +1991,7 @@ machine bind_many_dynamic_supplies(
 ) -> u8
     requires entry_index <= total_count
     requires total_count <= 1024u64
-    terminates by total_count - entry_index
-{
+    terminates by total_count - entry_index {
     transition entry_index == total_count {
         true -> |supply|::SUPPLY_OK,
         false -> {
@@ -2058,8 +2042,7 @@ machine fill_empty_completed_profiles(
 )
     requires total_count <= completed_table.length
     requires slot_index <= total_count
-    terminates by total_count - slot_index
-{
+    terminates by total_count - slot_index {
     transition slot_index == total_count {
         true -> {},
         false -> {
@@ -2077,8 +2060,7 @@ machine complete_many_profiles(
 ) -> u8
     requires entry_index <= total_count
     requires total_count <= 1024u64
-    terminates by total_count - entry_index
-{
+    terminates by total_count - entry_index {
     transition entry_index == total_count {
         true -> |prof|::PROFILE_OK,
         false -> {
@@ -2099,8 +2081,7 @@ machine fill_contiguous_regions(
     requires total_count <= regions.length
     requires region_index <= total_count
     requires total_count <= 1024u64
-    terminates by total_count - region_index
-{
+    terminates by total_count - region_index {
     transition region_index == total_count {
         true -> {},
         false -> {
@@ -2120,8 +2101,7 @@ machine fill_contiguous_regions(
 
 public machine test_provider_storage_supply_and_profiles_unbounded_slices()
     satisfies InterpreterMemoryProvidersExtraTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. provider_storage: live_binding_and_base_slices & prepare_view_admission_slices
     //    at allocation slot 11 and resident slot 14 (both > legacy MAX_SLOTS = 8).
     mutable alloc_slots: [|storage|::AllocationSlotMeta; 16];
@@ -2303,8 +2283,7 @@ machine fill_path_segments(
     requires total_count <= segments.length
     requires segment_index <= total_count
     requires total_count <= 1024u64
-    terminates by total_count - segment_index
-{
+    terminates by total_count - segment_index {
     transition segment_index == total_count {
         true -> {},
         false -> {
@@ -2324,8 +2303,7 @@ machine take_many_vacancies(
 ) -> |resident|::SliceVacancyCommitResult
     requires target_count <= vacancies.length
     requires current_count <= target_count
-    terminates by target_count - current_count
-{
+    terminates by target_count - current_count {
     transition current_count == target_count {
         true -> |resident|::SliceVacancyCommitResult { status: |resident|::RESIDENT_OK, count: current_count },
         false -> {
@@ -2377,8 +2355,7 @@ machine fill_layout_window_entries(
     requires total_count <= entries.length
     requires entry_index <= total_count
     requires total_count <= 1024u64
-    terminates by total_count - entry_index
-{
+    terminates by total_count - entry_index {
     transition entry_index == total_count {
         true -> {},
         false -> {
@@ -2403,8 +2380,7 @@ machine fill_unit_readable_regions(
 )
     requires total_count <= regions.length
     requires region_index <= total_count
-    terminates by total_count - region_index
-{
+    terminates by total_count - region_index {
     transition region_index == total_count {
         true -> {},
         false -> {
@@ -2424,8 +2400,7 @@ machine fill_unit_readable_regions(
 
 public machine test_resident_fields_unbounded_slices_over_legacy_caps()
     satisfies InterpreterMemoryProvidersExtraTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 12-segment path equality & overlap (> legacy MAX_PATH_SEGMENTS = 8).
     mutable path_left: [|resident|::PathSegment; 12];
     mutable path_right: [|resident|::PathSegment; 14];
@@ -2656,8 +2631,7 @@ machine fill_empty_resident_run_slots(
 )
     requires total_count <= residents.length
     requires slot_index <= total_count
-    terminates by total_count - slot_index
-{
+    terminates by total_count - slot_index {
     transition (slot_index == total_count) {
         true -> {},
         false -> {
@@ -2674,8 +2648,7 @@ machine fill_occupied_resident_run_slots(
 )
     requires total_count <= residents.length
     requires slot_index <= total_count
-    terminates by total_count - slot_index
-{
+    terminates by total_count - slot_index {
     transition (slot_index == total_count) {
         true -> {},
         false -> {
@@ -2704,8 +2677,7 @@ machine fill_bytes_pattern(
 )
     requires total_count <= buffer.length
     requires byte_index <= total_count
-    terminates by total_count - byte_index
-{
+    terminates by total_count - byte_index {
     transition (byte_index == total_count) {
         true -> {},
         false -> {
@@ -2717,8 +2689,7 @@ machine fill_bytes_pattern(
 
 public machine test_runs_unbounded_slices_over_legacy_caps()
     satisfies InterpreterMemoryProvidersExtraTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 20 domains (> legacy MAX_DOMAINS = 16) for release_empty_run_plan_slice.
     mutable backing_domains: [u64; 18];
     mutable result_domains: [u64; 20];

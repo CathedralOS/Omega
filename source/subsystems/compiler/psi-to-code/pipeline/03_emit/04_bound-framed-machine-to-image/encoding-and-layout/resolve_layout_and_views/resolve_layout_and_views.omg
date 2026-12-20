@@ -175,8 +175,7 @@ machine sum_row_counts_loop(
 ) -> CheckedRowSum
     requires index <= count
     requires count <= per_function_rows.length
-    terminates by count - index
-{
+    terminates by count - index {
     match index < count {
         false -> CheckedRowSum { overflow: false, total: acc },
         true -> {
@@ -557,8 +556,7 @@ machine scan_cstr_len_loop(
     requires start <= pos
     requires pos <= buf_len
     requires buf_len <= buf.length
-    terminates by buf_len - pos
-{
+    terminates by buf_len - pos {
     match pos < buf_len {
         false -> 0xffffffffffffffffu64,
         true ->
@@ -581,8 +579,7 @@ machine populate_descriptors_loop(
     requires index <= count
     requires count <= ptrs.length
     requires count <= descriptors.length
-    terminates by count - index
-{
+    terminates by count - index {
     match index < count {
         false -> true,
         true -> {
@@ -622,8 +619,7 @@ public machine simulate_linux_argument_views_into(
     descriptors: @mutable [ArgDescriptor]
 ) -> ArgViewPlanHeader {
     match argc {
-        0u64 ->
-            ArgViewPlanHeader {
+        0u64 -> ArgViewPlanHeader {
                 status: ARG_VIEW_OK,
                 allocated_bytes: 0u64,
                 used_mmap: false,
@@ -719,14 +715,7 @@ public machine simulate_linux_argument_views(
         empty_desc,
         empty_desc
     ];
-    let hdr: ArgViewPlanHeader = simulate_linux_argument_views_into(
-        argc,
-        mmap_return,
-        string_mem,
-        string_mem_len,
-        argv_ptrs,
-        @mutable descriptors[..]
-    );
+    let hdr: ArgViewPlanHeader = simulate_linux_argument_views_into(argc, mmap_return, string_mem, string_mem_len, argv_ptrs, @mutable descriptors[..]);
     ArgViewPlan {
         status: hdr.status,
         allocated_bytes: hdr.allocated_bytes,

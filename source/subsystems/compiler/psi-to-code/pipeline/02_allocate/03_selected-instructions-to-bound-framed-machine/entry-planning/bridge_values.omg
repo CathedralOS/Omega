@@ -257,8 +257,7 @@ public machine validate_contiguous_pieces_with_scratch(
         i: u64
     ) -> bool
         requires i <= arr.length
-        terminates by arr.length - i
-    {
+        terminates by arr.length - i {
         transition arr.length >= 2u64 && i < arr.length - 1u64 {
             false -> true,
             true ->
@@ -275,8 +274,7 @@ public machine validate_contiguous_pieces_with_scratch(
         i: u64
     )
         requires src.length <= dst.length && i <= src.length
-        terminates by src.length - i
-    {
+        terminates by src.length - i {
         transition i < src.length {
             false -> {},
             true -> {
@@ -292,8 +290,7 @@ public machine validate_contiguous_pieces_with_scratch(
         heap_end: u64
     )
         requires heap_end <= arr.length && root_index < heap_end
-        terminates by heap_end - root_index
-    {
+        terminates by heap_end - root_index {
         let remaining_after_root: u64 = (heap_end - root_index) - 1u64;
         transition root_index < remaining_after_root {
             false -> {},
@@ -329,8 +326,7 @@ public machine validate_contiguous_pieces_with_scratch(
         rem: u64
     )
         requires count <= arr.length && rem <= count
-        terminates by rem
-    {
+        terminates by rem {
         transition rem > 0u64 {
             false -> {},
             true -> {
@@ -346,8 +342,7 @@ public machine validate_contiguous_pieces_with_scratch(
         end: u64
     )
         requires end <= arr.length
-        terminates by end
-    {
+        terminates by end {
         transition end > 1u64 {
             false -> {},
             true -> {
@@ -365,8 +360,7 @@ public machine validate_contiguous_pieces_with_scratch(
         arr: @mutable [ValuePiece],
         count: u64
     )
-        requires count <= arr.length
-    {
+        requires count <= arr.length {
         match count > 1u64 {
             false -> {},
             true -> {
@@ -384,8 +378,7 @@ public machine validate_contiguous_pieces_with_scratch(
         expected: u32
     ) -> u8
         requires n <= sorted.length && i <= n
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true -> {
                 let p: ValuePiece = sorted[i];

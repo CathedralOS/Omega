@@ -47,8 +47,7 @@ public machine exec_possibilities_join_into(
     requires right_ceilings_len <= right_ceilings.length
     ensures result.descriptors_len <= out_descriptors.length
     ensures result.inputs_len <= out_inputs.length
-    ensures result.ceilings_len <= out_ceilings.length
-{
+    ensures result.ceilings_len <= out_ceilings.length {
     |cr|::possibilities_join_into(
         left_descriptors,
         left_descriptors_len,
@@ -80,8 +79,7 @@ public machine exec_reachable_summary_site_lookup(
     caller: u32,
     site: u64
 ) -> |cr|::LookupResult
-    requires len <= invocations.length
-{
+    requires len <= invocations.length {
     |cr|::reachable_summary_site_lookup(invocations, len, caller, site)
 }
 
@@ -91,8 +89,7 @@ public machine exec_reachable_summary_operation_lookup(
     caller: u32,
     operation: u32
 ) -> |cr|::LookupResult
-    requires len <= invocations.length
-{
+    requires len <= invocations.length {
     |cr|::reachable_summary_operation_lookup(invocations, len, caller, operation)
 }
 
@@ -101,8 +98,7 @@ public machine exec_catalog_contract_index(
     len: u64,
     id: u32
 ) -> u64
-    requires len <= contracts.length
-{
+    requires len <= contracts.length {
     |cv|::catalog_contract_index(contracts, len, id)
 }
 
@@ -111,8 +107,7 @@ public machine exec_catalog_contract_summary_index(
     len: u64,
     id: u32
 ) -> u64
-    requires len <= contracts.length
-{
+    requires len <= contracts.length {
     |cv|::catalog_contract_summary_index(contracts, len, id)
 }
 
@@ -121,8 +116,7 @@ public machine exec_catalog_indexed_envelope_summary(
     len: u64,
     owner_id: u32
 ) -> u64
-    requires len <= envelopes.length
-{
+    requires len <= envelopes.length {
     |cv|::catalog_indexed_envelope_summary(envelopes, len, owner_id)
 }
 
@@ -131,8 +125,7 @@ public machine exec_catalog_declaration_envelope_summary_index(
     len: u64,
     contract: u32
 ) -> u64
-    requires len <= rows.length
-{
+    requires len <= rows.length {
     |cv|::catalog_declaration_envelope_summary_index(rows, len, contract)
 }
 
@@ -146,8 +139,7 @@ public machine exec_catalog_summary_structural_widens_from(
     service_reach_pool: @[u32],
     invocations_pool: @[u64]
 ) -> bool
-    requires len <= contracts.length
-{
+    requires len <= contracts.length {
     |cv|::catalog_summary_structural_widens_from(
         contracts,
         len,
@@ -165,8 +157,7 @@ public machine exec_find_declaration_contract(
     len: u64,
     target_id: u64
 ) -> u64
-    requires len <= contracts.length
-{
+    requires len <= contracts.length {
     |ct|::find_declaration_contract(contracts, len, target_id)
 }
 
@@ -179,8 +170,7 @@ public machine exec_collect_abstract_witnesses(
     out: @mutable [u64]
 ) -> u64
     requires schemas_len <= schemas.length
-    requires openings_len <= openings.length
-{
+    requires openings_len <= openings.length {
     |pkg|::collect_abstract_witnesses(schemas, schemas_len, openings, openings_len, witness_pool, out)
 }
 
@@ -189,8 +179,7 @@ public machine exec_nominal_root_resolve(
     machines_count: u64,
     target_hash: u64
 ) -> |rt|::NominalResolveResult
-    requires machines_count <= machines.length
-{
+    requires machines_count <= machines.length {
     |rt|::nominal_root_resolve(machines, machines_count, target_hash)
 }
 
@@ -205,8 +194,7 @@ public machine exec_sorted_set_insert_slice(
     current_length: u64,
     value: u64
 ) -> |sra|::SortedU64SetSliceInsertResult
-    ensures result.length <= items.length
-{
+    ensures result.length <= items.length {
     |sra|::sorted_set_insert_slice(items, current_length, value)
 }
 
@@ -219,8 +207,7 @@ public machine exec_sorted_set_union_slices(
     right_overflowed: bool,
     output_items: @mutable [u64]
 ) -> |sra|::SortedU64SetSliceUnionResult
-    ensures result.length <= output_items.length
-{
+    ensures result.length <= output_items.length {
     |sra|::sorted_set_union_slices(left_items, left_length, left_overflowed, right_items, right_length, right_overflowed, output_items)
 }
 
@@ -241,8 +228,7 @@ public machine exec_static_reach_term_union_slices(
     output_parameters: @mutable [u64]
 ) -> |sra|::StaticReachTermUnionSlicesResult
     ensures result.services_length <= output_services.length
-    ensures result.parameters_length <= output_parameters.length
-{
+    ensures result.parameters_length <= output_parameters.length {
     |sra|::static_reach_term_union_slices(
         left_services,
         left_services_length,
@@ -272,8 +258,7 @@ public machine exec_static_operational_term_union_slices(
     right_overflowed: bool,
     output_parameters: @mutable [u64]
 ) -> |sra|::StaticOperationalTermSlicesResult
-    ensures result.parameters_length <= output_parameters.length
-{
+    ensures result.parameters_length <= output_parameters.length {
     |sra|::static_operational_term_union_slices(
         left_concrete,
         left_parameters,
@@ -355,8 +340,7 @@ public machine exec_static_reach_summary_merge_slices(
     ensures result.blocking.parameters_length <= output_blocking_parameters.length
     ensures result.crash_trap.parameters_length <= output_crash_trap_parameters.length
     ensures result.crash_abort.parameters_length <= output_crash_abort_parameters.length
-    ensures result.termination.parameters_length <= output_termination_parameters.length
-{
+    ensures result.termination.parameters_length <= output_termination_parameters.length {
     |sra|::static_reach_summary_merge_slices(
         machine_id,
         left_services,
@@ -431,8 +415,7 @@ public machine exec_collect_plan_value_ids(
     requires plan.live_start <= lives.length
     requires plan.live_len <= lives.length - plan.live_start
     requires plan.loans_start <= loans.length
-    requires plan.loans_len <= loans.length - plan.loans_start
-{
+    requires plan.loans_len <= loans.length - plan.loans_start {
     |susp|::collect_plan_value_ids(plan, lives, loans, segments, out)
 }
 

@@ -11,8 +11,7 @@ machine assert_equal_u32(
     actual: u32,
     expected: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition actual == expected {
         true -> {},
         false -> {
@@ -24,8 +23,7 @@ machine assert_equal_u32(
 // 1. Crash cause and retired operational reach classification match parser diagnostics.
 public machine test_crash_cause_and_retired_reach_classification()
     satisfies Stage01ContractsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable trap_word: [u8; 4];
     trap_word[0u64] = 84u8;
     trap_word[1u64] = 114u8;
@@ -55,8 +53,7 @@ public machine test_crash_cause_and_retired_reach_classification()
 // 2. Single-lookup machine clause classifier distinguishes active and retired contextual keywords.
 public machine test_single_lookup_clause_word_dispatch()
     satisfies Stage01ContractsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable requires_word: [u8; 8];
     requires_word[0u64] = 114u8;
     requires_word[1u64] = 101u8;
@@ -97,8 +94,7 @@ public machine test_single_lookup_clause_word_dispatch()
 // 3. Reaches and stack-demand validation enforce installation-bound uniqueness and positive bytes.
 public machine test_reaches_and_stack_demand_validation()
     satisfies Stage01ContractsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_equal_u32(|effects_and_clauses|::validate_reaches_clause_transition(false, 0u32, true, false, false, false), |effects_and_clauses|::REACHES_CHECK_OK);
     assert_equal_u32(
         |effects_and_clauses|::validate_reaches_clause_transition(true, 0u32, false, false, false, false),
@@ -116,8 +112,7 @@ public machine test_reaches_and_stack_demand_validation()
 // 4. Single-pass outcome-specific ensures scanner stops at semicolons and classifies malformed guards.
 public machine test_outcome_ensures_single_pass_guard_scanner()
     satisfies Stage01ContractsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // `x == 0 -> { ... }` -> rejects Boolean guard.
     mutable boolean_guard: [u32; 5];
     boolean_guard[0u64] = |outcome_ensures_validation|::TOKEN_CLASS_OTHER;
@@ -162,8 +157,7 @@ public machine test_outcome_ensures_single_pass_guard_scanner()
 
 public machine test_wired_signature_clauses_and_facts()
     satisfies Stage01ContractsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // `reaches` (kind 24) is a clause boundary when not an operand, and NOT when an operand.
     let boundary_ok: u32 = match |ce|::contracts_is_signature_clause_boundary(24u32, false) {
         true -> 1u32,
@@ -179,8 +173,7 @@ public machine test_wired_signature_clauses_and_facts()
 
 public machine test_wired_all_contracts_entrypoints()
     satisfies Stage01ContractsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // effects_and_clauses through contracts_entrypoints
     assert_equal_u32(|ce|::contracts_classify_crash_cause("Trap"), |effects_and_clauses|::CRASH_CAUSE_TRAP);
     assert_equal_u32(|ce|::contracts_classify_crash_cause("Other"), |effects_and_clauses|::CRASH_CAUSE_UNKNOWN);

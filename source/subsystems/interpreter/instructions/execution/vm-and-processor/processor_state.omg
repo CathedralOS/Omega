@@ -266,8 +266,7 @@ machine read_msr_loop(
     msr_index: u64
 ) -> ProcessorReadResult
     requires pos <= MAX_MSRS
-    terminates by MAX_MSRS - pos
-{
+    terminates by MAX_MSRS - pos {
     transition (pos >= MAX_MSRS) {
         true -> ProcessorReadResult { status: PROC_UNSUPPORTED, value: 0u64 },
         false -> {
@@ -293,8 +292,7 @@ machine read_port_loop(
     port: u64
 ) -> ProcessorReadResult
     requires pos <= MAX_PORTS
-    terminates by MAX_PORTS - pos
-{
+    terminates by MAX_PORTS - pos {
     transition (pos >= MAX_PORTS) {
         true -> ProcessorReadResult { status: PROC_UNSUPPORTED, value: 0u64 },
         false -> {
@@ -349,8 +347,7 @@ machine mul8_u64(
     x: u64
 ) -> u64
     requires x <= MAX_GDT_ENTRIES
-    ensures result <= 64u64
-{
+    ensures result <= 64u64 {
     let a: u64 = x + x;
     let b: u64 = a + a;
     b + b
@@ -773,8 +770,7 @@ machine read_msr_slice_loop(
 ) -> ProcessorReadResult
     requires entry_index <= entry_limit
     requires entry_limit <= msrs.length
-    terminates by entry_limit - entry_index
-{
+    terminates by entry_limit - entry_index {
     transition (entry_index >= entry_limit) {
         true -> ProcessorReadResult { status: PROC_UNSUPPORTED, value: 0u64 },
         false -> {
@@ -808,8 +804,7 @@ machine write_msr_slice_loop(
 ) -> MsrWriteOutcome
     requires entry_index <= entry_limit
     requires entry_limit <= msrs.length
-    terminates by entry_limit - entry_index
-{
+    terminates by entry_limit - entry_index {
     transition (entry_index >= entry_limit) {
         true -> MsrWriteOutcome { status: PROC_UNSUPPORTED, updated: false },
         false -> {
@@ -846,8 +841,7 @@ machine read_port_slice_loop(
 ) -> ProcessorReadResult
     requires entry_index <= entry_limit
     requires entry_limit <= ports.length
-    terminates by entry_limit - entry_index
-{
+    terminates by entry_limit - entry_index {
     transition (entry_index >= entry_limit) {
         true -> ProcessorReadResult { status: PROC_UNSUPPORTED, value: 0u64 },
         false -> {
@@ -890,8 +884,7 @@ machine apply_segment_reload_slice(
     selector: u64,
     scratch: [u64; 10]
 ) -> ProcessorSliceUpdateResult
-    requires gdt_entry_count <= gdt_entries.length
-{
+    requires gdt_entry_count <= gdt_entries.length {
     let slot_index: u64 = selector / 8u64;
     transition (slot_index >= gdt_entry_count) {
         true -> ProcessorSliceUpdateResult {
@@ -1009,8 +1002,7 @@ machine apply_tss_activation_slice(
     selector_offset: u64,
     scratch: [u64; 10]
 ) -> ProcessorSliceUpdateResult
-    requires gdt_entry_count <= gdt_entries.length
-{
+    requires gdt_entry_count <= gdt_entries.length {
     let slot_index: u64 = selector_offset / 8u64;
     transition (slot_index >= gdt_entry_count || slot_index >= gdt_entries.length) {
         true -> ProcessorSliceUpdateResult {

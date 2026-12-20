@@ -11,8 +11,7 @@ public trait SubjectTextFramingTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -115,8 +114,7 @@ machine b32_6(
 
 public machine test_writer_coalesced_runs_verifying_and_escapes()
     satisfies SubjectTextFramingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable w: |fr|::WriterState = |fr|::writer_new(160u64, 512u64);
     let label: |fr|::Bytes32 = b32_4(110u8, 97u8, 109u8, 101u8);
     let ascii6: |fr|::Bytes32 = b32_6(107u8, 101u8, 114u8, 110u8, 101u8, 108u8);
@@ -156,8 +154,7 @@ public machine test_writer_coalesced_runs_verifying_and_escapes()
 
 public machine test_reader_fast_copy_and_single_pass_number()
     satisfies SubjectTextFramingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable w: |fr|::WriterState = |fr|::writer_new(160u64, 512u64);
     let label: |fr|::Bytes32 = b32_4(110u8, 97u8, 109u8, 101u8);
     let ascii6: |fr|::Bytes32 = b32_6(107u8, 101u8, 114u8, 110u8, 101u8, 108u8);
@@ -273,8 +270,7 @@ public machine test_reader_fast_copy_and_single_pass_number()
 
 public machine test_source_resolution_and_request_roundtrip()
     satisfies SubjectTextFramingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let res: |sr|::ResolutionRecord = |sr|::ResolutionRecord {
         kind: |sr|::RES_WORKSPACE,
         commit: [0u8, 0u8, 0u8, 0u8],
@@ -383,8 +379,7 @@ machine copy_bytes_loop(
     requires dst_offset <= dst.length
     requires src.length <= dst.length - dst_offset
     requires idx <= src.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     transition idx < src.length {
         false -> {},
         true -> {
@@ -403,8 +398,7 @@ machine append_pool_bytes(
     cursor: @mutable PoolCursor,
     src: @[u8]
 ) -> |scw|::WireSpan
-    crashes? Trap
-{
+    crashes? Trap {
     let start: u64 = cursor.used;
     transition start <= pool.length && src.length <= pool.length - start {
         false -> {
@@ -425,8 +419,7 @@ machine slices_equal_loop(
 ) -> bool
     requires a.length == b.length
     requires idx <= a.length
-    terminates by a.length - idx
-{
+    terminates by a.length - idx {
     transition idx < a.length {
         false -> true,
         true -> {
@@ -526,8 +519,7 @@ machine find_pattern_loop(
     requires pos <= limit
     requires limit <= haystack.length
     ensures result <= haystack.length
-    terminates by limit - pos
-{
+    terminates by limit - pos {
     transition find_pattern_at(haystack, needle, pos) {
         true -> pos,
         false -> {
@@ -543,8 +535,7 @@ machine find_pattern(
     haystack: @[u8],
     needle: @[u8]
 ) -> u64
-    ensures result <= haystack.length
-{
+    ensures result <= haystack.length {
     transition needle.length <= haystack.length {
         false -> haystack.length,
         true -> find_pattern_loop(haystack, needle, 0u64, haystack.length - needle.length)
@@ -568,8 +559,7 @@ machine splice_finish(
     requires tail_len <= 4096u64
     requires tail_len == src.length - cut_end
     ensures result <= dst.length
-    crashes? Trap
-{
+    crashes? Trap {
     let out_len: u64 = after_rep + tail_len;
     transition after_rep <= dst.length && out_len <= dst.length && tail_len <= dst.length - after_rep {
         false -> {
@@ -592,8 +582,7 @@ machine splice_replace_bytes(
     dst: @mutable [u8]
 ) -> u64
     ensures result <= dst.length
-    crashes? Trap
-{
+    crashes? Trap {
     transition cut_start <= cut_end && cut_end <= src.length {
         false -> {
             crash Trap;
@@ -627,8 +616,7 @@ machine check_reencode_matches(
     edges: @[|scw|::WireEdgeEntry],
     pool: @[u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let pkg_n: u64 = header.package_count;
     let auth_n: u64 = header.authored_count;
     let svc_n: u64 = header.service_count;
@@ -660,8 +648,7 @@ machine mutate_byte_at(
     pos: u64,
     val: u8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition pos < buf.length {
         false -> {
             crash Trap;
@@ -674,8 +661,7 @@ machine mutate_byte_at(
 
 public machine test_source_closure_v8_wire_encode_recover_and_verify()
     satisfies SubjectTextFramingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable pool: [u8; 1024] = zero_value::<[u8; 1024]>();
     mutable pool_cursor: PoolCursor = PoolCursor { used: 0u64 };
 
@@ -1091,8 +1077,7 @@ public machine test_source_closure_v8_wire_encode_recover_and_verify()
 
 public machine test_source_closure_v8_catalog_dependencies_and_same_source_graph()
     satisfies SubjectTextFramingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable pool: [u8; 1024] = zero_value::<[u8; 1024]>();
     mutable pool_cursor: PoolCursor = PoolCursor { used: 0u64 };
 
@@ -1414,8 +1399,7 @@ public machine test_source_closure_v8_catalog_dependencies_and_same_source_graph
 
 public machine test_unified_subject_text_framing_entrypoints()
     satisfies SubjectTextFramingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // text_framing + source_and_requests: write/read bundled resolution round-trip + fail-closed tiny writer limit.
     mutable w: |fr|::WriterState = |entry|::writer_new(160u64, 1024u64);
     let res_in: |sr|::ResolutionRecord = |sr|::ResolutionRecord {

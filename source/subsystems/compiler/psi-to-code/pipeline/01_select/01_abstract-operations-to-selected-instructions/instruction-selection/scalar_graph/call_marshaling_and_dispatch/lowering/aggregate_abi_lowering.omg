@@ -456,8 +456,7 @@ machine has_outgoing_slot_loop(
 ) -> bool
     requires len <= out_slots.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx >= len {
         true -> false,
         false -> {
@@ -573,8 +572,7 @@ machine resolve_scalar_def_loop(
 ) -> ScalarDefLookup
     requires len <= scalar_defs.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx >= len {
         true -> ScalarDefLookup {
                 found: false,
@@ -723,8 +721,7 @@ machine emit_scalar_stack_entries_loop(
     idx: u64
 )
     requires idx <= params.length
-    terminates by params.length - idx
-{
+    terminates by params.length - idx {
     match idx >= params.length || !st.ok {
         true -> {},
         false -> {
@@ -834,8 +831,7 @@ machine scan_local_slot_loop(
 ) -> LocalSlotScan
     requires idx <= local_slots.length
     requires matches <= idx
-    terminates by local_slots.length - idx
-{
+    terminates by local_slots.length - idx {
     match idx >= local_slots.length {
         true -> LocalSlotScan { has_id: has_id, matching_shape_count: matches },
         false -> {
@@ -865,8 +861,7 @@ machine find_place_pointer_loop(
     place_id: u64
 ) -> PlacePointerLookup
     requires idx <= pointers.length
-    terminates by pointers.length - idx
-{
+    terminates by pointers.length - idx {
     match idx >= pointers.length {
         true -> PlacePointerLookup { found: false, pointer_reg: 0u64 },
         false -> {
@@ -885,8 +880,7 @@ machine has_place_fragment_loop(
     place_id: u64
 ) -> bool
     requires idx <= fragments.length
-    terminates by fragments.length - idx
-{
+    terminates by fragments.length - idx {
     match idx >= fragments.length {
         true -> false,
         false ->
@@ -912,8 +906,7 @@ machine find_exact_fragment_loop(
     expect_vector128: bool
 ) -> FragmentLookup
     requires idx <= fragments.length
-    terminates by fragments.length - idx
-{
+    terminates by fragments.length - idx {
     match idx >= fragments.length {
         true -> FragmentLookup { found: false, byte_offset: 0u64, register_id: 0u64 },
         false -> {
@@ -935,8 +928,7 @@ machine emit_cleanup_calls_loop(
     insts: @mutable [AggInst],
     remaining: u64
 )
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 || !st.ok {
         true -> {},
         false -> {
@@ -960,8 +952,7 @@ machine load_return_from_pointer_loop(
 ) -> u64
     requires idx <= locations.length
     requires locations.length <= out_regs.length
-    terminates by locations.length - idx
-{
+    terminates by locations.length - idx {
     match idx >= locations.length || !st.ok {
         true -> idx,
         false -> {
@@ -1016,8 +1007,7 @@ machine load_return_from_fragments_loop(
 ) -> u64
     requires idx <= locations.length
     requires locations.length <= out_regs.length
-    terminates by locations.length - idx
-{
+    terminates by locations.length - idx {
     match idx >= locations.length || !st.ok {
         true -> idx,
         false -> {
@@ -1080,8 +1070,7 @@ machine recopy_return_after_cleanup_loop(
     requires count <= locations.length
     requires count <= out_regs.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count || !st.ok {
         true -> {},
         false -> {
@@ -1355,8 +1344,7 @@ machine scan_outgoing_stack_loop(
     acc: OutgoingStackScan
 ) -> OutgoingStackScan
     requires idx <= locations.length
-    terminates by locations.length - idx
-{
+    terminates by locations.length - idx {
     match idx >= locations.length {
         true -> acc,
         false -> {
@@ -1411,8 +1399,7 @@ machine push_planned_frag(
     stack_offset: u64
 ) -> u64
     requires frag_len <= frags.length
-    ensures result <= frags.length
-{
+    ensures result <= frags.length {
     match frag_len < frags.length {
         true -> {
             frags[frag_len] = PlannedArgFragment {
@@ -1449,8 +1436,7 @@ machine split_stack_run_loop(
     requires value_base <= 1073741824u64
     requires stack_base_off <= 1073741824u64
     ensures result <= frags.length
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 || !st.ok {
         true -> frag_len,
         false ->
@@ -1562,8 +1548,7 @@ machine push_stack_chunks(
     has_vec128: bool
 ) -> u64
     requires frag_len <= frags.length
-    ensures result <= frags.length
-{
+    ensures result <= frags.length {
     match byte_size > 1073741824u64 || value_base > 1073741824u64 || stack_base_off > 1073741824u64 {
         true -> {
             fail_agg(st, AGG_ERR_CUSTODY);
@@ -1598,8 +1583,7 @@ machine plan_direct_arg_fragments_loop(
     requires idx <= locations.length
     requires frag_len <= frags.length
     ensures result <= frags.length
-    terminates by locations.length - idx
-{
+    terminates by locations.length - idx {
     match idx >= locations.length || !st.ok {
         true ->
             match has_pending {
@@ -1699,8 +1683,7 @@ machine find_covering_gpr_fragment_loop(
     byte_size: u64
 ) -> FragmentLookup
     requires idx <= fragments.length
-    terminates by fragments.length - idx
-{
+    terminates by fragments.length - idx {
     match idx >= fragments.length {
         true -> FragmentLookup { found: false, byte_offset: 0u64, register_id: 0u64 },
         false -> {
@@ -1780,8 +1763,7 @@ machine emit_planned_arg_fragments_loop(
 ) -> u64
     requires planned_len <= planned.length
     requires idx <= planned_len
-    terminates by planned_len - idx
-{
+    terminates by planned_len - idx {
     match idx >= planned_len || !st.ok {
         true -> out_reg_len,
         false -> {

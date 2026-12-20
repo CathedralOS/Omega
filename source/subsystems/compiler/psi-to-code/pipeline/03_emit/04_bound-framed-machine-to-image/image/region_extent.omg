@@ -180,8 +180,7 @@ machine slice_eq(
         i: u64
     ) -> bool
         requires a.length == b.length && i <= a.length
-        terminates by a.length - i
-    {
+        terminates by a.length - i {
         transition i < a.length {
             true ->
                 match a[i] == b[i] {
@@ -208,8 +207,7 @@ machine slice_contains_nul(
         i: u64
     ) -> bool
         requires i <= s.length
-        terminates by s.length - i
-    {
+        terminates by s.length - i {
         transition i < s.length {
             true ->
                 match s[i] == 0u8 {
@@ -240,8 +238,7 @@ machine slice_cmp(
         byte_index: u64
     ) -> u8
         requires byte_index <= left_bytes.length && byte_index <= right_bytes.length
-        terminates by left_bytes.length - byte_index
-    {
+        terminates by left_bytes.length - byte_index {
         transition byte_index < left_bytes.length && byte_index < right_bytes.length {
             true ->
                 match left_bytes[byte_index] < right_bytes[byte_index] {
@@ -285,8 +282,7 @@ public machine validate_shared_library_exports(
         ord: u16
     ) -> bool
         requires limit <= exports.length && prior_index <= limit
-        terminates by limit - prior_index
-    {
+        terminates by limit - prior_index {
         transition prior_index < limit {
             true ->
                 match exports[prior_index].has_ordinal && exports[prior_index].ordinal == ord {
@@ -306,8 +302,7 @@ public machine validate_shared_library_exports(
         nl: u64
     ) -> bool
         requires limit <= exports.length && prior_index <= limit
-        terminates by limit - prior_index
-    {
+        terminates by limit - prior_index {
         transition prior_index < limit {
             true ->
                 match slice_eq(name_pool, exports[prior_index].name_start, exports[prior_index].name_len, ns, nl) {
@@ -335,8 +330,7 @@ public machine validate_shared_library_exports(
         names_strict: bool
     ) -> u8
         requires export_index <= exports.length
-        terminates by exports.length - export_index
-    {
+        terminates by exports.length - export_index {
         transition export_index < exports.length {
             true -> {
                 let ex: SharedLibraryExport = exports[export_index];
@@ -491,8 +485,7 @@ machine digest32_eq(
         i: u64
     ) -> bool
         requires i <= 32u64
-        terminates by 32u64 - i
-    {
+        terminates by 32u64 - i {
         transition i < 32u64 {
             true ->
                 match a[i] == b[i] {
@@ -530,8 +523,7 @@ machine compute_inventory_evidence_slices(
     gaps: @[PlacedGap],
     out_digest: @mutable [u8; 32]
 ) -> u64
-    requires header.region_count <= regions.length && header.gap_count <= gaps.length
-{
+    requires header.region_count <= regions.length && header.gap_count <= gaps.length {
     |de|::dde_init(enc, inv_domain);
     |de|::dde_u64(enc, header.base_address);
     |de|::dde_u64(enc, header.byte_count);
@@ -549,8 +541,7 @@ machine compute_inventory_evidence_slices(
     copy_d32(out_digest, @d, 0u64);
     fp.
     state machine copy_d32(dst: @mutable [u8; 32], src: @[u8; 32], byte_index: u64)
-        requires byte_index <= 32u64 terminates by 32u64 - byte_index
-    {
+        requires byte_index <= 32u64 terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             true -> {
                 dst[byte_index] = src[byte_index];
@@ -568,8 +559,7 @@ machine compute_inventory_evidence_slices(
         region_count: u64
     )
         requires region_count <= regions.length && region_index <= region_count
-        terminates by region_count - region_index
-    {
+        terminates by region_count - region_index {
         transition region_index < region_count {
             true -> {
                 let r: @PlacedRegion = @regions[region_index];
@@ -600,8 +590,7 @@ machine compute_inventory_evidence_slices(
         gap_count: u64
     )
         requires gap_count <= gaps.length && gap_index <= gap_count
-        terminates by gap_count - gap_index
-    {
+        terminates by gap_count - gap_index {
         transition gap_index < gap_count {
             true -> {
                 let g: @PlacedGap = @gaps[gap_index];
@@ -674,8 +663,7 @@ public machine place_extent_slices(
         out_header: @mutable PlacedExtentHeader,
         out_gaps: @mutable [PlacedGap]
     ) -> u8
-        requires offset <= bytes.length && len <= bytes.length - offset
-    {
+        requires offset <= bytes.length && len <= bytes.length - offset {
         let gi: u64 = out_header.gap_count;
         match gi >= out_gaps.length {
             true -> EXTENT_ERR_CAPACITY,
@@ -712,8 +700,7 @@ public machine place_extent_slices(
         out_gaps: @mutable [PlacedGap]
     ) -> u8
         requires region_index <= regions.length && cursor <= bytes.length
-        terminates by regions.length - region_index
-    {
+        terminates by regions.length - region_index {
         transition region_index < regions.length {
             true -> {
                 let spec: RegionSpec = regions[region_index];
@@ -892,8 +879,7 @@ public machine replay_extent_slices(
         len: u64,
         gap_index: u64
     ) -> u8
-        requires offset <= bytes.length && len <= bytes.length - offset && gap_count <= placed_gaps.length
-    {
+        requires offset <= bytes.length && len <= bytes.length - offset && gap_count <= placed_gaps.length {
         match offset > 18446744073709551615u64 - base_address {
             true -> EXTENT_ERR_ADDRESS_OVERFLOW,
             _ ->
@@ -940,8 +926,7 @@ public machine replay_extent_slices(
             && region_index <= header.region_count
             && gap_index <= region_index
             && cursor <= bytes.length
-        terminates by header.region_count - region_index
-    {
+        terminates by header.region_count - region_index {
         transition region_index < header.region_count {
             true -> {
                 let r: @PlacedRegion = @placed_regions[region_index];

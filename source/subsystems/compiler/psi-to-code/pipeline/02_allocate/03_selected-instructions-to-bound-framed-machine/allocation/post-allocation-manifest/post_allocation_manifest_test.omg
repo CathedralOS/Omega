@@ -9,16 +9,14 @@ public trait PostAllocationManifestTests {
 public data PostAllocationManifestTestFn = machine() crashes? Trap;
 
 public machine run_post_allocation_manifest_test<const Test: PostAllocationManifestTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_ok(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         _ -> {
@@ -29,8 +27,7 @@ machine require_ok(
 
 public machine test_manifest_distinct_views_and_spill_status()
     satisfies PostAllocationManifestTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let roots: |pm|::ManifestRoots = |pm|::ManifestRoots {
         legality_selected_id: 10u64,
         ranges_selected_id: 10u64,
@@ -67,8 +64,7 @@ public machine test_manifest_distinct_views_and_spill_status()
 
 public machine test_manifest_root_mismatch_and_transition_rejection()
     satisfies PostAllocationManifestTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let bad_roots: |pm|::ManifestRoots = |pm|::ManifestRoots {
         legality_selected_id: 10u64,
         ranges_selected_id: 11u64,
@@ -134,8 +130,7 @@ public machine test_manifest_root_mismatch_and_transition_rejection()
 
 public machine test_flat_use_reloads_resolution()
     satisfies PostAllocationManifestTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable entries: [|pm|::UseReloadEntry; 3] = [
         |pm|::UseReloadEntry { inst_id: 0u32, reload_vreg: 0u32 },
         |pm|::UseReloadEntry { inst_id: 0u32, reload_vreg: 0u32 },
@@ -170,8 +165,7 @@ public machine test_flat_use_reloads_resolution()
 
 public machine test_post_allocation_invariants_homes_and_frame_disjointness()
     satisfies PostAllocationManifestTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Program function alignment.
     let m_a: [u64; 2] = [10u64, 20u64];
     let m_b: [u64; 2] = [10u64, 99u64];
@@ -251,8 +245,7 @@ public machine test_post_allocation_invariants_homes_and_frame_disjointness()
 
 public machine test_post_allocation_invariants_spill_reload_clobber_csr()
     satisfies PostAllocationManifestTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // CFG: block 0 -> block 1; block 0 writes slot at inst 10 (victim boundary) or inst 11 (clobber);
     // block 1 reloads at inst 20.
     let blocks: [|inv|::BlockInstRange; 2] = [
@@ -314,8 +307,7 @@ public machine test_post_allocation_invariants_spill_reload_clobber_csr()
 
 public machine test_wired_all_post_allocation_manifest_entrypoints()
     satisfies PostAllocationManifestTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_ids: [u64; 0] = [];
     let align_res: |inv|::InvariantOutcome = |inv|::verify_program_function_alignment(@empty_ids[..], @empty_ids[..], @empty_ids[..]);
     require_ok(align_res.status == |inv|::INVARIANT_OK);
@@ -336,8 +328,7 @@ machine verify_manifest_popcount_loop(
 )
     requires bit <= 64u64
     terminates by 64u64 - bit
-    crashes? Trap
-{
+    crashes? Trap {
     match bit < 64u64 {
         true -> {
             require_ok(|pm|::popcount_u64(1u64 << bit) == 1u64);
@@ -354,8 +345,7 @@ machine fill_seq_views_loop(
     idx: u64
 )
     requires idx <= out.length && out.length <= 200u64
-    terminates by out.length - idx
-{
+    terminates by out.length - idx {
     match idx < out.length {
         true -> {
             out[idx] = idx as u16;
@@ -367,8 +357,7 @@ machine fill_seq_views_loop(
 
 public machine test_post_allocation_manifest_swar_popcount_and_128_distinct_views()
     satisfies PostAllocationManifestTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_ok(|pm|::popcount_u64(0u64) == 0u64);
     require_ok(|pm|::popcount_u64(18446744073709551615u64) == 64u64);
     require_ok(|pm|::popcount_u64(0x5555555555555555u64) == 32u64);

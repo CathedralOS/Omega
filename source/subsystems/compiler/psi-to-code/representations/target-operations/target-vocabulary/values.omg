@@ -220,8 +220,7 @@ public machine origin_storage_envelope(
         i: u64
     ) -> bool
         requires i <= path.length
-        terminates by path.length - i
-    {
+        terminates by path.length - i {
         transition i < path.length {
             true -> {
                 let k: u8 = path[i].kind;
@@ -239,8 +238,7 @@ public machine origin_storage_envelope(
         i: u64
     ) -> u64
         requires i <= path.length
-        terminates by path.length - i
-    {
+        terminates by path.length - i {
         transition i < path.length {
             true -> {
                 transition path[i].kind == PROJ_ELEMENT {
@@ -257,8 +255,7 @@ public machine origin_storage_envelope(
         i: u64
     ) -> bool
         requires i <= path.length
-        terminates by path.length - i
-    {
+        terminates by path.length - i {
         transition i < path.length {
             true -> {
                 transition path[i].kind == PROJ_EXACT_REFERENT {
@@ -301,8 +298,7 @@ public machine origin_has_exact_path(
         i: u64
     ) -> bool
         requires i <= path.length
-        terminates by path.length - i
-    {
+        terminates by path.length - i {
         transition i < path.length {
             true -> {
                 transition path[i].kind <= PROJ_EXACT_REFERENT {
@@ -354,8 +350,7 @@ public machine reference_root_contains_place(
         i: u64
     ) -> bool
         requires i <= origins.length
-        terminates by origins.length - i
-    {
+        terminates by origins.length - i {
         transition i < origins.length {
             true -> {
                 let rp: OptPlaceId = origin_base_root_place(origins[i].base);

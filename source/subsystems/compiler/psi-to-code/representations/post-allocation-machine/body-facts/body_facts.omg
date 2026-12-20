@@ -158,8 +158,7 @@ machine refs_equal_iter(
     idx: u64
 ) -> bool
     requires stored_start <= stored.length && len <= stored.length - stored_start && len == actual.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx >= len) {
         true -> true,
         false -> {

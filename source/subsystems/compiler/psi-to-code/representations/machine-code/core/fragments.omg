@@ -77,6 +77,7 @@ public data FunctionFragmentBlockSpan [copy] {
 
 public data FunctionFragment [copy] {
     machine: u64;
+
     has_attachment: bool;
     attachment: u64;
     byte_count: u64;
@@ -91,6 +92,7 @@ public data FragmentBlockOrigin [copy] {
 
 public data FragmentFunctionOrigin [copy] {
     machine: u64;
+
     attachment: u64;
     blocks: |lay|::SliceRange;
     entry_block: u32;
@@ -122,7 +124,9 @@ public machine fragment_plan_function(
     match machine > 0u64 && (machine -1u64) < functions.length {
         true -> {
             let idx: u64 =
+
             machine -1u64;
+
             match functions[idx].machine == machine {
                 true -> |lay|::OptIndex { found: true, index: idx },
                 _ -> walk(functions, machine, 0u64)
@@ -137,8 +141,7 @@ public machine fragment_plan_function(
         i: u64
     ) -> |lay|::OptIndex
         requires i <= functions.length
-        terminates by functions.length - i
-    {
+        terminates by functions.length - i {
         transition i < functions.length {
             true ->
                 match functions[i].machine == machine {
@@ -192,8 +195,7 @@ public machine fragment_instruction_span(
         bi: u64
     ) -> |lay|::OptIndex
         requires bi <= fb.length
-        terminates by fb.length - bi
-    {
+        terminates by fb.length - bi {
         transition bi < fb.length {
             true -> {
                 let s_start: u64 = fb[bi].instructions.start;
@@ -221,8 +223,7 @@ public machine fragment_instruction_span(
     ) -> |lay|::OptIndex
         requires cur <= end
         requires end <= spans.length
-        terminates by end - cur
-    {
+        terminates by end - cur {
         transition cur < end {
             true ->
                 match spans[cur].instruction == instruction_id {
@@ -253,8 +254,7 @@ public machine fragment_origin_block(
         requires i <=
         blocks.length
         terminates by
-        blocks.length - i
-    {
+        blocks.length - i {
         transition i < blocks.length {
             true ->
                 match blocks[i].id == block_id {

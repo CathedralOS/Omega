@@ -60,8 +60,7 @@ public machine trl_dedup_deferred_holders(
     raw_holders: @[u32],
     unique_out: @mutable [u32]
 ) -> |can|::HolderDedupSummary
-    requires raw_holders.length <= unique_out.length
-{
+    requires raw_holders.length <= unique_out.length {
     |can|::dedup_deferred_holders(raw_holders, unique_out)
 }
 

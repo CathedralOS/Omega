@@ -3,8 +3,7 @@
 
 public machine selection_protocol_name(
 ) -> @[u8]
-    reaches none
-{
+    reaches none {
     "BuildBindingOperations"
 }
 
@@ -32,8 +31,7 @@ public const SEL_PROTO_COUNT: u64 = 17u64;
 public machine selection_protocol_requirement_name(
     op: u8
 ) -> @[u8]
-    reaches none
-{
+    reaches none {
     match op {
         0u8 -> "prepare",
         1u8 -> "prepare_tests",
@@ -59,16 +57,14 @@ public machine selection_protocol_requirement_name(
 public machine selection_protocol_uses_target(
     protocol: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     protocol == SEL_PROTO_BIND_NATIVE || protocol == SEL_PROTO_EXPORT_NATIVE || protocol == SEL_PROTO_SELECT_PROVIDER
 }
 
 public machine selection_protocol_prepares(
     op: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     op == SEL_PROTO_PREPARE || op == SEL_PROTO_PREPARE_TESTS
 }
 
@@ -104,8 +100,7 @@ machine bytes_eq(
     a: @[u8],
     b: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition a.length != b.length {
         true -> false,
         _ -> cmp(a, b, 0u64)
@@ -118,8 +113,7 @@ machine bytes_eq(
     ) -> bool
         requires a.length == b.length, idx <= a.length
         reaches none
-        terminates by a.length - idx
-    {
+        terminates by a.length - idx {
         transition {
             idx >= a.length -> true,
             a[idx] != b[idx] -> false,
@@ -131,8 +125,7 @@ machine bytes_eq(
 public machine build_op_all_at(
     index: u64
 ) -> BuildOperationResult
-    reaches none
-{
+    reaches none {
     match index {
         0u64 -> BuildOperationResult { found: true, op: BUILD_OP_PROVIDER_READINESS },
         1u64 -> BuildOperationResult { found: true, op: BUILD_OP_SERVICE_DESCRIPTION },
@@ -157,16 +150,14 @@ public machine build_op_all_at(
 public machine build_op_uses_tests_facet(
     op: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     op == BUILD_OP_TEST_GROUP_REGISTRATION
 }
 
 public machine build_op_selects_product_declarations(
     op: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     op == BUILD_OP_PROVIDER_SELECTION || op == BUILD_OP_PROVIDER_EXPORT || op == BUILD_OP_NATIVE_BINDING || op == BUILD_OP_NATIVE_EXPORT || op == BUILD_OP_SERVICE_EXCLUSION
         || op == BUILD_OP_SERVICE_AUDIT || op == BUILD_OP_BOUNDARY_ACCEPTANCE || op == BUILD_OP_WIRE_COMPATIBILITY_REQUEST || op == BUILD_OP_REPRESENTATION_SELECTION
         || op == BUILD_OP_TEST_GROUP_REGISTRATION
@@ -175,16 +166,14 @@ public machine build_op_selects_product_declarations(
 public machine build_op_has_designated_operands(
     op: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     build_op_selects_product_declarations(op) || op == BUILD_OP_PROVIDER_READINESS || op == BUILD_OP_SERVICE_DESCRIPTION || op == BUILD_OP_ENABLE_UNSAFE
 }
 
 public machine build_op_authored_spelling(
     op: u8
 ) -> @[u8]
-    reaches none
-{
+    reaches none {
     match op {
         0u8 -> "await_provider",
         1u8 -> "select_provider",
@@ -212,8 +201,7 @@ public machine build_op_authored_spelling(
 public machine build_op_from_call_target(
     target: @[u8]
 ) -> BuildOperationResult
-    reaches none
-{
+    reaches none {
     transition {
         bytes_eq(target, "await_provider") -> BuildOperationResult { found: true, op: BUILD_OP_PROVIDER_READINESS },
         bytes_eq(target, "service") -> BuildOperationResult { found: true, op: BUILD_OP_SERVICE_DESCRIPTION },
@@ -260,8 +248,7 @@ public machine build_op_product_operand_role(
     op: u8,
     position: u64
 ) -> ProductOperandRoleResult
-    reaches none
-{
+    reaches none {
     transition {
         position == 0u64 && (op == BUILD_OP_PROVIDER_SELECTION || op == BUILD_OP_PROVIDER_EXPORT || op == BUILD_OP_SERVICE_EXCLUSION || op == BUILD_OP_SERVICE_AUDIT || op == BUILD_OP_SERVICE_DESCRIPTION) ->
             ProductOperandRoleResult { found: true, role: ROLE_BOUNDARY_SUBJECT },
@@ -286,8 +273,7 @@ public machine build_op_product_operand_count_valid(
     op: u8,
     count: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition {
         op == BUILD_OP_SERVICE_DESCRIPTION || op == BUILD_OP_ENABLE_UNSAFE || op == BUILD_OP_NATIVE_BINDING || op == BUILD_OP_NATIVE_EXPORT || op == BUILD_OP_PARAMETER_DESCRIPTION || op == BUILD_OP_FIELD_DESCRIPTION || op == BUILD_OP_CASE_DESCRIPTION || op == BUILD_OP_SERVICE_EXCLUSION || op == BUILD_OP_SERVICE_AUDIT || op == BUILD_OP_BOUNDARY_ACCEPTANCE ->
             (count == 1u64),
@@ -307,8 +293,7 @@ public data ProductRecordingOperation [copy] {
 public machine build_op_product_recording_operation(
     op: u8
 ) -> ProductRecordingOperation
-    reaches none
-{
+    reaches none {
     transition {
         op == BUILD_OP_TEST_GROUP_REGISTRATION ->
             ProductRecordingOperation {

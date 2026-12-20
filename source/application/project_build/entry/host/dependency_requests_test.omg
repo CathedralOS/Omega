@@ -27,8 +27,7 @@ public trait DependencyRequestTests {
 machine check(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition condition {
         true -> {},
         false -> {
@@ -110,8 +109,7 @@ public machine test_bundled_and_path_requests_retain_evaluated_bytes(
 )
     satisfies DependencyRequestTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     mutable host: |adapter|::Host;
     stage(@mutable host, @mutable buffers.vm);
     let first: |requests|::Reply = |adapter|::answer(@mutable host, "#system", @buffers.vm);
@@ -141,8 +139,7 @@ public machine test_registration_retains_issued_service_closure(
 )
     satisfies DependencyRequestTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     mutable host: |adapter|::Host;
     stage(@mutable host, @mutable buffers.vm);
     let owner: |tickets|::Owner = |tickets|::Owner { invocation: 41, .. };
@@ -250,8 +247,7 @@ public machine test_git_selection_and_revoked_arguments(
 )
     satisfies DependencyRequestTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     mutable host: |adapter|::Host;
     stage(@mutable host, @mutable buffers.vm);
     host.sites[0].source = |adapter|::Source::Git;
@@ -277,8 +273,7 @@ public machine test_reject_substituted_receiver_or_request(
 )
     satisfies DependencyRequestTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     mutable host: |adapter|::Host;
     stage(@mutable host, @mutable buffers.vm);
     // A field destination cannot accept an opaque dependency marker.
@@ -383,8 +378,7 @@ public machine test_bundled_acquisition_uses_the_issued_name_and_preserves_alias
 )
     satisfies DependencyRequestTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     mutable host: |adapter|::Host;
     stage(@mutable host, @mutable buffers.vm);
     buffers.vm.waiting.summary.sections.semantic_len = 9;
@@ -509,8 +503,7 @@ public machine test_bundled_acquisition_rejects_stale_markers_and_other_sources(
 )
     satisfies DependencyRequestTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     mutable host: |adapter|::Host;
     stage(@mutable host, @mutable buffers.vm);
     let issued: |requests|::Reply = |adapter|::answer(@mutable host, "#absent", @buffers.vm);

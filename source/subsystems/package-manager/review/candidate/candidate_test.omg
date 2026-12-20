@@ -27,8 +27,7 @@ public trait ReviewCandidateTests {
 public data ReviewCandidateTestFn = machine(bufs: @mutable ReviewCandidateBufs) crashes? Trap;
 
 public machine with_review_candidate_bufs<const Test: ReviewCandidateTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: ReviewCandidateBufs;
     Test(@mutable bufs);
 }
@@ -36,8 +35,7 @@ public machine with_review_candidate_bufs<const Test: ReviewCandidateTestFn>()
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         _ -> {
@@ -50,8 +48,7 @@ public machine test_custody_verification_and_review_set_lookup(
     bufs: @mutable ReviewCandidateBufs
 )
     satisfies ReviewCandidateTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Package 10: captured in memory (`snapshot_valid = false` is skipped), selection valid.
     // Package 20: persistent snapshot, valid snapshot + valid selection.
     // Package 30: persistent snapshot, invalid snapshot.
@@ -131,8 +128,7 @@ public machine test_semantic_bindings_by_consumer_validation_and_grouping(
     bufs: @mutable ReviewCandidateBufs
 )
     satisfies ReviewCandidateTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.closure.count = 2u64;
     bufs.closure.entries[0u64] = |rs|::SourceCustodyEntry {
         package_id: 10u32,
@@ -330,8 +326,7 @@ public machine test_candidate_semantic_binding_inputs_root_product_policy(
     bufs: @mutable ReviewCandidateBufs
 )
     satisfies ReviewCandidateTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let prod_ctx: |rs|::PackageCheckedContext = |rs|::PackageCheckedContext {
         purpose: |rs|::PURPOSE_PRODUCT,
         target_id: 1u32,
@@ -438,8 +433,7 @@ public machine test_occurrence_handoff_custody_budget_and_service_audit_propagat
     bufs: @mutable ReviewCandidateBufs
 )
     satisfies ReviewCandidateTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.review_set.count = 0u64;
 
     // 1. Retained policy canonical byte budget gate
@@ -555,8 +549,7 @@ public machine test_bundled_review_store_envelope_matching_and_retained_table(
     bufs: @mutable ReviewCandidateBufs
 )
     satisfies ReviewCandidateTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.review_set.count = 0u64;
 
     // 1. Context eligibility gate (`bundled_review_store.rs`).
@@ -686,8 +679,7 @@ public machine test_wired_review_candidate_subpackages(
     bufs: @mutable ReviewCandidateBufs
 )
     satisfies ReviewCandidateTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. candidate-errors-and-timings
     assert_true(|cand|::cand_has_non_empty_accounting(2u64));
     assert_true(!|cand|::cand_has_non_empty_accounting(0u64));
@@ -703,8 +695,7 @@ public machine test_wired_review_candidate_subpackages(
 machine cand_make_digest32(
     seed: u8
 ) -> [u8; 32]
-    reaches none
-{
+    reaches none {
     mutable d: [u8; 32];
     d[0u64] = seed;
     d[31u64] = seed;
@@ -715,8 +706,7 @@ machine cand_digest32_eq(
     a: @[u8; 32],
     b: @[u8; 32]
 ) -> bool
-    reaches none
-{
+    reaches none {
     scan(a, b, 0u64)
 
     machine scan(
@@ -726,8 +716,7 @@ machine cand_digest32_eq(
     ) -> bool
         requires idx <= 32u64
         reaches none
-        terminates by 32u64 - idx
-    {
+        terminates by 32u64 - idx {
         transition idx < 32u64 {
             true ->
                 match lhs[idx] != rhs[idx] {
@@ -743,8 +732,7 @@ public machine test_bundled_review_store_key_envelope_authority_and_warm_cache(
     bufs: @mutable ReviewCandidateBufs
 )
     satisfies ReviewCandidateTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable hasher: |sha|::Sha256;
     let d_comp: [u8; 32] = cand_make_digest32(0x11u8);
     let d_store: [u8; 32] = cand_make_digest32(0x22u8);
@@ -1128,8 +1116,7 @@ public machine test_candidate_lookups_and_admit(
     bufs: @mutable ReviewCandidateBufs
 )
     satisfies ReviewCandidateTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Endpoint-checked O(log N) lookup_consumer_semantic_bindings & contains_required_instance.
     bufs.table.group_count = 4u64;
     bufs.table.groups[0u64].consumer = 10u32;
@@ -1299,8 +1286,7 @@ public machine test_candidate_two_pass_orchestrator(
     bufs: @mutable ReviewCandidateBufs
 )
     satisfies ReviewCandidateTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let pkgs: [|cand|::CandidatePackageDescriptor; 3] = [
         |cand|::CandidatePackageDescriptor {
             package_id: 1u32,
@@ -1567,8 +1553,7 @@ public machine test_candidate_occurrences_entrypoints(
     bufs: @mutable ReviewCandidateBufs
 )
     satisfies ReviewCandidateTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let _ok_buf: bool = bufs.closure.entries.length > 0u64;
     assert_true(_ok_buf);
 
@@ -1596,8 +1581,7 @@ machine fill_unbounded_candidate_fixtures(
     count: u64
 )
     requires count <= entries.length && count <= scope.length && count <= roster.length && count <= reviews.length && count <= 100u64 && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -1647,8 +1631,7 @@ machine insert_descending_retained_slots(
     total: u64
 ) -> |brs|::RetainedInsertResult
     requires total <= slots.length && total <= 100u64 && cur_count <= total && step <= total
-    terminates by total - step
-{
+    terminates by total - step {
     transition step < total {
         false -> |brs|::RetainedInsertResult { status: |brs|::REVIEW_STORE_OK, count: cur_count },
         true -> {
@@ -1675,8 +1658,7 @@ public machine test_unbounded_candidate_custody_store_and_bindings_slices(
     bufs: @mutable ReviewCandidateBufs
 )
     satisfies ReviewCandidateTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let _ok_buf: bool = bufs.closure.entries.length > 0u64;
     assert_true(_ok_buf);
 
@@ -1784,8 +1766,7 @@ machine fill_unbounded_candidate_fixture_40(
     requires packages.length >= 40u64 && edges.length >= 39u64 && dep_first_order.length >= 40u64
     requires custody_entries.length >= 40u64 && discovery_obs.length >= 40u64 && bound_obs.length >= 40u64 && bundled_slots.length >= 40u64
     requires package_index <= 40u64
-    terminates by 40u64 - package_index
-{
+    terminates by 40u64 - package_index {
     transition package_index < 40u64 {
         false -> {},
         true -> {
@@ -1885,8 +1866,7 @@ public machine test_unbounded_candidate_two_pass_review_slices(
     bufs: @mutable ReviewCandidateBufs
 )
     satisfies ReviewCandidateTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(bufs.inputs.length == 16u64);
 
     // 40 packages (> 32 CAND_MAX_PACKAGES / CAND_MAX_OCCURRENCES / MAX_CONSUMERS) and 20 discovered bindings (> 16 CAND_MAX_DISCOVERED_BINDINGS).
@@ -2070,8 +2050,7 @@ public machine test_retained_review_store_heapsort_build_and_merge(
     bufs: @mutable ReviewCandidateBufs
 )
     satisfies ReviewCandidateTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(bufs.inputs.length == 16u64);
 
     // 1. In-place O(N log N) heapsort + dedup on 80 reverse-ordered duplicate slots (40 unique keys).
@@ -2109,8 +2088,7 @@ public machine test_retained_review_store_heapsort_build_and_merge(
         n: u64
     )
         requires n <= 40u64 && i <= n && dst.length >= 80u64
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             false -> {},
             true -> {
@@ -2140,8 +2118,7 @@ public machine test_retained_review_store_heapsort_build_and_merge(
     )
         requires n <= 40u64 && i <= n && arr.length >= 40u64 && base_handle <= 10000u64
         crashes? Trap
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             false -> {},
             true -> {

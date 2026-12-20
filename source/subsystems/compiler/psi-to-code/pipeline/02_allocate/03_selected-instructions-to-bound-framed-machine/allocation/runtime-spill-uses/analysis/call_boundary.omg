@@ -90,8 +90,7 @@ machine zero_bools(
 )
     requires count <= buf.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> {},
         true -> {
@@ -108,8 +107,7 @@ machine zero_u32s(
 )
     requires count <= buf.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> {},
         true -> {
@@ -139,8 +137,7 @@ machine enqueue_succs_range(
     requires edge_idx <= edge_end
     requires tail <= block_count
     ensures result.tail <= block_count
-    terminates by edge_end - edge_idx
-{
+    terminates by edge_end - edge_idx {
     match edge_idx < edge_end {
         false -> PushRangeResult { ok: true, tail: tail },
         true -> {
@@ -182,8 +179,7 @@ machine bfs_reach_loop(
     requires block_count < succ_offsets.length
     requires head <= tail
     requires tail <= block_count
-    terminates by block_count - head
-{
+    terminates by block_count - head {
     match head < tail {
         false -> true,
         true -> {
@@ -243,8 +239,7 @@ machine seed_clobber_succs_loop(
     requires b <= block_count
     requires tail <= block_count
     ensures result.tail <= block_count
-    terminates by block_count - b
-{
+    terminates by block_count - b {
     match b < block_count {
         false -> PushRangeResult { ok: true, tail: tail },
         true ->
@@ -390,8 +385,7 @@ machine has_post_clobber_use_step(
     requires block_count <= via_clobber_entry.length
     requires block_count <= summaries.length
     requires b <= block_count
-    terminates by block_count - b
-{
+    terminates by block_count - b {
     match b < block_count {
         false -> false,
         true -> {
@@ -483,8 +477,7 @@ machine retain_block_unpinned_sites(
     requires idx <= end
     requires retained_count <= idx
     ensures result.retained_count <= end
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx < end && remaining > 1u64 {
         false -> RetainSitesResult { retained_count: retained_count, remaining: remaining },
         true -> {
@@ -571,8 +564,7 @@ machine plan_retentions_block_loop(
     requires block_count <= out_retained_end.length
     requires sites.length <= out_site_retained.length
     requires b <= block_count
-    terminates by block_count - b
-{
+    terminates by block_count - b {
     match b < block_count && remaining > 1u64 {
         false ->
             RetentionPlanSummary {
@@ -792,8 +784,7 @@ machine mark_depth_range(
     requires idx <= end
     requires sp <= block_count
     ensures result.sp <= block_count
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx < end {
         false -> StackPushResult { ok: true, sp: sp },
         true -> {
@@ -835,8 +826,7 @@ machine depth_dfs_loop(
     requires block_count <= stack.length
     requires block_count < pred_offsets.length
     requires sp <= block_count
-    terminates by fuel
-{
+    terminates by fuel {
     match sp == 0u64 {
         true -> true,
         false ->
@@ -905,8 +895,7 @@ machine depth_header_loop(
     requires block_count < latch_offsets.length
     requires block_count < pred_offsets.length
     requires header <= block_count
-    terminates by block_count - header
-{
+    terminates by block_count - header {
     match header < block_count {
         false -> true,
         true -> {
@@ -1013,8 +1002,7 @@ machine push_valid_loop_nodes(
     requires idx <= end
     requires sp <= block_count
     ensures result.sp <= block_count
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx < end {
         false -> StackPushResult { ok: true, sp: sp },
         true -> {
@@ -1092,8 +1080,7 @@ machine collect_loop_dfs(
     requires block_count < pred_offsets.length
     requires sp <= block_count
     requires member_count <= out_members.length
-    terminates by fuel
-{
+    terminates by fuel {
     match sp == 0u64 {
         true -> LoopCollectOutcome { valid: true, member_count: member_count },
         false ->
@@ -1235,8 +1222,7 @@ machine collect_non_loop_preds_step(
     requires idx <= end
     requires sp <= block_count
     ensures result.sp <= block_count
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx < end {
         false -> StackPushResult { ok: true, sp: sp },
         true -> {
@@ -1272,8 +1258,7 @@ machine find_idom_step(
 ) -> PreheaderOutcome
     requires block_count <= seen_stamp.length
     requires d <= block_count
-    terminates by block_count - d
-{
+    terminates by block_count - d {
     match d < block_count {
         false -> PreheaderOutcome { found: has_idom, preheader_block: cur_idom },
         true -> {
@@ -1302,8 +1287,7 @@ machine push_idom_walk_preds(
     requires idx <= end
     requires sp <= stack.length
     ensures result.sp <= stack.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx < end {
         false -> StackPushResult { ok: true, sp: sp },
         true -> {
@@ -1344,8 +1328,7 @@ machine verify_idom_paths_call_free_dfs(
     requires block_count <= walk_stamp_vec.length
     requires block_count < pred_offsets.length
     requires sp <= stack.length
-    terminates by fuel
-{
+    terminates by fuel {
     match sp == 0u64 {
         true -> true,
         false ->
@@ -1514,8 +1497,7 @@ machine any_member_claimed(
 ) -> bool
     requires end <= members.length
     requires idx <= end
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx < end {
         false -> false,
         true -> {
@@ -1539,8 +1521,7 @@ machine hoist_members_uses_step(
 ) -> bool
     requires end <= members.length
     requires idx <= end
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx < end {
         false -> hoisted_any,
         true -> {
@@ -1577,8 +1558,7 @@ machine mark_members_claimed(
 )
     requires end <= members.length
     requires idx <= end
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx < end {
         false -> {},
         true -> {
@@ -1607,8 +1587,7 @@ machine claim_loops_step(
 ) -> u64
     requires idx <= candidates.length
     requires candidates.length <= out_accepted.length
-    terminates by candidates.length - idx
-{
+    terminates by candidates.length - idx {
     match idx < candidates.length {
         false -> accepted_count,
         true -> {

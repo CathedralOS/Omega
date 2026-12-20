@@ -21,8 +21,7 @@ machine find_seen(
     ) -> u64
         requires bound <= seen.length
         requires idx <= bound
-        terminates by bound - idx
-    {
+        terminates by bound - idx {
         transition idx < bound {
             false -> bound,
             true ->
@@ -64,8 +63,7 @@ public machine validate_external_lifetime_partition(
         requires limit <= args.length
         requires pos <= limit
         ensures result <= limit
-        terminates by limit - pos
-    {
+        terminates by limit - pos {
         transition pos < limit {
             false -> limit,
             true ->
@@ -87,8 +85,7 @@ public machine validate_external_lifetime_partition(
         requires args.length == partition.length
         requires idx <= args.length
         requires distinct_count <= idx
-        terminates by args.length - idx
-    {
+        terminates by args.length - idx {
         transition idx < args.length {
             false -> 0u8,
             true -> {
@@ -129,8 +126,7 @@ public machine validate_external_lifetime_partition(
     ) -> u8
         requires args.length == partition.length
         requires idx <= args.length
-        terminates by args.length - idx
-    {
+        terminates by args.length - idx {
         transition idx < args.length {
             false -> 0u8,
             true -> {

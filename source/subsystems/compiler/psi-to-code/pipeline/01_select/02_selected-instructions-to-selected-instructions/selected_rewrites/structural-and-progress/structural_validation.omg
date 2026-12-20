@@ -35,8 +35,7 @@ machine check_operands_in_range(
 ) -> bool
     requires idx <= end
     requires end <= operand_vregs.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx >= end {
         true -> true,
         _ -> {
@@ -56,8 +55,7 @@ machine mark_instructions_loop(
     defined: @mutable [bool]
 ) -> u8
     requires idx <= insts.length
-    terminates by insts.length - idx
-{
+    terminates by insts.length - idx {
     transition idx >= insts.length {
         true -> REF_OK,
         _ -> {
@@ -95,8 +93,7 @@ machine all_u32_lt(
     limit: u64
 ) -> bool
     requires idx <= values.length
-    terminates by values.length - idx
-{
+    terminates by values.length - idx {
     transition idx >= values.length {
         true -> true,
         _ -> {
@@ -125,8 +122,7 @@ machine all_inst_ids_defined(
     defined: @[bool]
 ) -> bool
     requires idx <= ids.length
-    terminates by ids.length - idx
-{
+    terminates by ids.length - idx {
     transition idx >= ids.length {
         true -> true,
         _ -> {
@@ -146,8 +142,7 @@ machine check_origins_loop(
     defined: @[bool]
 ) -> bool
     requires idx <= origins.length
-    terminates by origins.length - idx
-{
+    terminates by origins.length - idx {
     transition idx >= origins.length {
         true -> true,
         _ -> {
@@ -186,8 +181,7 @@ machine clear_bool_prefix(
     idx: u64
 )
     requires count <= buf.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx >= count {
         true -> {},
         _ -> {
@@ -262,8 +256,7 @@ machine expand_callees_loop(
     requires t_end <= targets.length
     requires p_len <= pending.length
     ensures result.p_len >= p_len && result.p_len <= pending.length
-    terminates by t_end - t_idx
-{
+    terminates by t_end - t_idx {
     transition t_idx >= t_end {
         true -> ExpandResult { ok: true, p_len: p_len },
         _ -> {
@@ -302,8 +295,7 @@ machine call_graph_dfs(
     rem_unvisited: u64
 ) -> bool
     requires p_len <= pending.length && pending.length <= 1048576u64 && rem_unvisited <= 1048576u64
-    terminates by 2u64 * rem_unvisited + p_len
-{
+    terminates by 2u64 * rem_unvisited + p_len {
     transition p_len == 0u64 {
         true -> true,
         _ -> {
@@ -349,8 +341,7 @@ machine all_after_calls_reached(
     reached: @[bool]
 ) -> bool
     requires idx <= after_calls.length
-    terminates by after_calls.length - idx
-{
+    terminates by after_calls.length - idx {
     transition idx >= after_calls.length {
         true -> true,
         _ -> {
@@ -373,8 +364,7 @@ machine direct_targets_match_in_bounds(
     requires call_index <= after_calls.length
     requires start_offset <= targets.length
     requires after_calls.length <= targets.length - start_offset
-    terminates by after_calls.length - call_index
-{
+    terminates by after_calls.length - call_index {
     transition call_index >= after_calls.length {
         true -> true,
         _ -> {
@@ -458,8 +448,7 @@ machine slices_equal_u32(
 ) -> bool
     requires a.length == b.length
     requires idx <= a.length
-    terminates by a.length - idx
-{
+    terminates by a.length - idx {
     transition idx >= a.length {
         true -> true,
         _ -> {
@@ -479,8 +468,7 @@ machine mark_first_unmatched(
 ) -> bool
     requires after_calls.length <= used.length
     requires idx <= after_calls.length
-    terminates by after_calls.length - idx
-{
+    terminates by after_calls.length - idx {
     transition idx >= after_calls.length {
         true -> false,
         _ -> {
@@ -503,8 +491,7 @@ machine multiset_match_loop(
 ) -> bool
     requires after_calls.length <= used.length
     requires idx <= before_calls.length
-    terminates by before_calls.length - idx
-{
+    terminates by before_calls.length - idx {
     transition idx >= before_calls.length {
         true -> true,
         _ -> {
@@ -549,8 +536,7 @@ machine copy_u32_prefix(
     slot_index: u64
 )
     requires count <= source_values.length && count <= dest_values.length && slot_index <= count
-    terminates by count - slot_index
-{
+    terminates by count - slot_index {
     transition slot_index < count {
         false -> {},
         true -> {
@@ -564,8 +550,7 @@ machine sort_u32_prefix(
     values: @mutable [u32],
     count: u64
 )
-    requires count <= values.length
-{
+    requires count <= values.length {
     match count <= 1u64 {
         true -> {},
         false -> {
@@ -581,8 +566,7 @@ machine sort_u32_prefix(
         root_index: u64
     )
         requires heap_size <= heap.length && root_index < heap_size
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         transition root_index < remaining_after_root {
             false -> {},
@@ -618,8 +602,7 @@ machine sort_u32_prefix(
         parent_index: u64
     )
         requires heap_size <= heap.length && parent_index < heap_size
-        terminates by parent_index
-    {
+        terminates by parent_index {
         sift_down(heap, heap_size, parent_index);
         transition parent_index > 0u64 {
             false -> {},
@@ -632,8 +615,7 @@ machine sort_u32_prefix(
         heap_size: u64
     )
         requires heap_size <= heap.length && heap_size >= 1u64
-        terminates by heap_size
-    {
+        terminates by heap_size {
         transition heap_size > 1u64 {
             false -> {},
             true -> {
@@ -655,8 +637,7 @@ machine prefix_equal_u32(
     slot_index: u64
 ) -> bool
     requires count <= left_values.length && count <= right_values.length && slot_index <= count
-    terminates by count - slot_index
-{
+    terminates by count - slot_index {
     transition slot_index < count {
         false -> true,
         true ->
@@ -728,8 +709,7 @@ machine bodies_strictly_ascending_loop(
     index: u64
 ) -> bool
     requires index >= 1u64 && index <= bodies.length
-    terminates by bodies.length - index
-{
+    terminates by bodies.length - index {
     transition index < bodies.length {
         false -> true,
         true ->
@@ -754,8 +734,7 @@ machine machines_strictly_ascending_loop(
     index: u64
 ) -> bool
     requires index >= 1u64 && index <= machines.length
-    terminates by machines.length - index
-{
+    terminates by machines.length - index {
     transition index < machines.length {
         false -> true,
         true ->
@@ -784,8 +763,7 @@ machine bsearch_body_by_machine(
     requires low <= bodies.length
     requires span <= bodies.length - low
     ensures !result.found || result.position < bodies.length
-    terminates by span
-{
+    terminates by span {
     transition span == 0u64 {
         true -> BodyLookup { found: false, position: 0u64 },
         false -> {
@@ -815,8 +793,7 @@ machine find_after_body(
     preferred_position: u64,
     target_machine: u32
 ) -> BodyLookup
-    ensures !result.found || result.position < after_bodies.length
-{
+    ensures !result.found || result.position < after_bodies.length {
     transition preferred_position < after_bodies.length {
         true ->
             match after_bodies[preferred_position].machine_id == target_machine {
@@ -838,8 +815,7 @@ machine filter_retained_ranges_loop(
     requires range_index <= input_range_machines.length
     requires written <= out_retained.length
     ensures result.retained_count <= out_retained.length
-    terminates by input_range_machines.length - range_index
-{
+    terminates by input_range_machines.length - range_index {
     transition range_index < input_range_machines.length {
         false -> RetainedRangeFilterResult { ok: true, retained_count: written },
         true -> {
@@ -877,8 +853,7 @@ public machine filter_retained_selected_value_ranges(
     input_range_machines: @[u32],
     out_retained: @mutable [u32]
 ) -> RetainedRangeFilterResult
-    ensures result.retained_count <= out_retained.length
-{
+    ensures result.retained_count <= out_retained.length {
     let sorted_ok: bool = bodies_strictly_ascending(before_bodies) && bodies_strictly_ascending(after_bodies) && machines_strictly_ascending(input_range_machines);
     match sorted_ok {
         false -> RetainedRangeFilterResult { ok: false, retained_count: 0u64 },
@@ -954,8 +929,7 @@ machine bsearch_u32(
 ) -> bool
     requires low <= values.length
     requires span <= values.length - low
-    terminates by span
-{
+    terminates by span {
     transition span == 0u64 {
         true -> false,
         false -> {
@@ -988,8 +962,7 @@ machine bsearch_inlined_record(
 ) -> bool
     requires low <= records.length
     requires span <= records.length - low
-    terminates by span
-{
+    terminates by span {
     transition span == 0u64 {
         true -> false,
         false -> {
@@ -1018,8 +991,7 @@ machine sort_inlined_records_prefix(
     records: @mutable [InlinedCalleeRecord],
     count: u64
 )
-    requires count <= records.length
-{
+    requires count <= records.length {
     transition count <= 1u64 {
         true -> {},
         false -> {
@@ -1035,8 +1007,7 @@ machine sort_inlined_records_prefix(
         root_index: u64
     )
         requires heap_size <= heap.length && root_index < heap_size
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         transition root_index < remaining_after_root {
             false -> {},
@@ -1075,8 +1046,7 @@ machine sort_inlined_records_prefix(
         parent_index: u64
     )
         requires heap_size <= heap.length && parent_index < heap_size
-        terminates by parent_index
-    {
+        terminates by parent_index {
         sift_down(heap, heap_size, parent_index);
         transition parent_index > 0u64 {
             false -> {},
@@ -1089,8 +1059,7 @@ machine sort_inlined_records_prefix(
         heap_size: u64
     )
         requires heap_size <= heap.length && heap_size >= 1u64
-        terminates by heap_size
-    {
+        terminates by heap_size {
         transition heap_size > 1u64 {
             false -> {},
             true -> {
@@ -1110,8 +1079,7 @@ machine dedup_sorted_inlined_records(
     count: u64
 ) -> u64
     requires count <= records.length
-    ensures result <= count && result <= records.length
-{
+    ensures result <= count && result <= records.length {
     transition count <= 1u64 {
         true -> count,
         false -> dedup_loop(records, count, 1u64, 1u64)
@@ -1125,8 +1093,7 @@ machine dedup_sorted_inlined_records(
     ) -> u64
         requires count <= records.length && read_idx <= count && write_idx >= 1u64 && write_idx <= read_idx
         ensures result <= count && result <= records.length
-        terminates by count - read_idx
-    {
+        terminates by count - read_idx {
         transition read_idx < count {
             false -> write_idx,
             true -> {
@@ -1151,8 +1118,7 @@ machine inlined_records_prefix_equal(
     idx: u64
 ) -> bool
     requires count <= left.length && count <= right.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> true,
         true ->
@@ -1170,8 +1136,7 @@ machine copy_inlined_records_at(
     idx: u64
 )
     requires idx <= src.length && dst_offset <= dst.length && src.length <= dst.length - dst_offset
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     transition idx < src.length {
         false -> {},
         true -> {
@@ -1190,8 +1155,7 @@ machine collect_authored_call_sites_loop(
 ) -> CollectAuthoredCallSitesResult
     requires idx <= call_sites.length && written <= out_sites.length
     ensures result.site_count <= out_sites.length
-    terminates by call_sites.length - idx
-{
+    terminates by call_sites.length - idx {
     transition idx < call_sites.length {
         false -> CollectAuthoredCallSitesResult { ok: true, site_count: written },
         true -> {
@@ -1231,8 +1195,7 @@ public machine collect_authored_call_sites(
     call_sites: @[AuthoredCallSiteInput],
     out_sites: @mutable [InlinedCalleeRecord]
 ) -> CollectAuthoredCallSitesResult
-    ensures result.site_count <= out_sites.length
-{
+    ensures result.site_count <= out_sites.length {
     match machines_strictly_ascending(input_machines) {
         false -> CollectAuthoredCallSitesResult { ok: false, site_count: 0u64 },
         true -> {
@@ -1255,8 +1218,7 @@ machine all_step_inlines_authored(
     idx: u64
 ) -> bool
     requires site_count <= sites.length && idx <= step_inlines.length
-    terminates by step_inlines.length - idx
-{
+    terminates by step_inlines.length - idx {
     transition idx < step_inlines.length {
         false -> true,
         true ->

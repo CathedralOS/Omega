@@ -62,8 +62,7 @@ public machine digest32_is_nonzero(
         i: u64
     ) -> bool
         requires i <= 32u64
-        terminates by 32u64 - i
-    {
+        terminates by 32u64 - i {
         transition i < 32u64 {
             true ->
                 match d[i] != 0u8 {
@@ -87,8 +86,7 @@ public machine digest32_eq(
         i: u64
     ) -> bool
         requires i <= 32u64
-        terminates by 32u64 - i
-    {
+        terminates by 32u64 - i {
         transition i < 32u64 {
             true ->
                 match a[i] == b[i] {
@@ -189,8 +187,7 @@ public machine realization_specialized(
 public machine realization_intrinsic(
     execution_bytes: @[u8]
 ) -> BoundaryApplicationRealization
-    requires execution_bytes.length <= INTRINSIC_MAX_BYTES
-{
+    requires execution_bytes.length <= INTRINSIC_MAX_BYTES {
     mutable r: BoundaryApplicationRealization;
     r.role = ROLE_EXACT_COMPILER_INTRINSIC;
     r.intrinsic_len = execution_bytes.length as u8;
@@ -203,8 +200,7 @@ public machine realization_intrinsic(
         i: u64
     )
         requires i <= src.length && src.length <= INTRINSIC_MAX_BYTES
-        terminates by src.length - i
-    {
+        terminates by src.length - i {
         transition i < src.length {
             true -> {
                 r.intrinsic_bytes[i] = src[i];
@@ -270,8 +266,7 @@ machine ops_strictly_ascending(
         i: u64
     ) -> bool
         requires ops.length >= 2u64 && i <= ops.length - 1u64
-        terminates by ops.length - 1u64 - i
-    {
+        terminates by ops.length - 1u64 - i {
         transition i < ops.length - 1u64 {
             true ->
                 match ops[i] < ops[i + 1u64] {
@@ -323,8 +318,7 @@ public machine realizations_new_slices(
         i: u64
     ) -> bool
         requires i <= input.length
-        terminates by input.length - i
-    {
+        terminates by input.length - i {
         transition i < input.length {
             true ->
                 match companion_is_valid(@input[i]) {
@@ -341,8 +335,7 @@ public machine realizations_new_slices(
         i: u64
     )
         requires i <= input.length && input.length <= out_rows.length
-        terminates by input.length - i
-    {
+        terminates by input.length - i {
         transition i < input.length {
             true -> {
                 out_rows[i] = input[i];
@@ -358,8 +351,7 @@ public machine realizations_new_slices(
         i: u64
     ) -> bool
         requires n <= rows.length && i >= 1u64 && i <= n
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true ->
                 match rows[i - 1u64].terminal_operation <= rows[i].terminal_operation {
@@ -376,8 +368,7 @@ public machine realizations_new_slices(
         heap_len: u64
     )
         requires heap_len <= rows.length && root < heap_len
-        terminates by heap_len - root
-    {
+        terminates by heap_len - root {
         let tail_count: u64 = heap_len - root;
         transition tail_count > root + 1u64 {
             true -> {
@@ -413,8 +404,7 @@ public machine realizations_new_slices(
         rem_parents: u64
     )
         requires n <= rows.length && rem_parents <= n
-        terminates by rem_parents
-    {
+        terminates by rem_parents {
         transition rem_parents > 0u64 {
             true -> {
                 let parent: u64 = rem_parents - 1u64;
@@ -430,8 +420,7 @@ public machine realizations_new_slices(
         heap_len: u64
     )
         requires heap_len <= rows.length
-        terminates by heap_len
-    {
+        terminates by heap_len {
         transition heap_len > 1u64 {
             true -> {
                 let last: u64 = heap_len - 1u64;
@@ -451,8 +440,7 @@ public machine realizations_new_slices(
         i: u64
     ) -> bool
         requires i <= demand_ops.length && demand_ops.length <= rows.length
-        terminates by demand_ops.length - i
-    {
+        terminates by demand_ops.length - i {
         transition i < demand_ops.length {
             true ->
                 match rows[i].terminal_operation == demand_ops[i] {
@@ -504,8 +492,7 @@ public machine realizations_validate_for_demands_slices(
         i: u64
     ) -> bool
         requires i <= demand_ops.length && demand_ops.length <= real_rows.length
-        terminates by demand_ops.length - i
-    {
+        terminates by demand_ops.length - i {
         transition i < demand_ops.length {
             true ->
                 match real_rows[i].terminal_operation == demand_ops[i] && companion_is_valid(@real_rows[i]) {

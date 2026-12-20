@@ -10,16 +10,14 @@ public trait WideIntegerStorageAndAbiTests {
 public data WideIntegerStorageAndAbiTestFn = machine() crashes? Trap;
 
 public machine run_wide_integer_storage_and_abi_test<const Test: WideIntegerStorageAndAbiTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -30,8 +28,7 @@ machine assert_true(
 
 public machine test_wide_geometry_memory_chunks_and_slots()
     satisfies WideIntegerStorageAndAbiTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(!|w|::is_wide_integer(true, 64u64));
     assert_true(|w|::is_wide_integer(true, 65u64));
     assert_true(|w|::is_wide_integer(true, 128u64));
@@ -91,8 +88,7 @@ public machine test_wide_geometry_memory_chunks_and_slots()
 
 public machine test_wide_entry_call_return_and_edge_abi()
     satisfies WideIntegerStorageAndAbiTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let reg0: |w|::WideLocationSpec = |w|::WideLocationSpec {
         kind: |w|::LOC_KIND_REGISTER,
         stack_byte_offset: 0u64,
@@ -252,8 +248,7 @@ machine count_tag_loop(
     requires end <= insts.length
     requires start <= end
     requires acc <= insts.length
-    terminates by end - start
-{
+    terminates by end - start {
     match start >= end {
         true -> acc,
         false -> {
@@ -281,8 +276,7 @@ machine count_tag(
 
 public machine test_wide_lowering_storage_abi_and_128bit_pair_paths()
     satisfies WideIntegerStorageAndAbiTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable insts: [|wl|::WideInst; 256];
     mutable slots: [|wl|::WideFrameSlot; 64];
     mutable regs: [|wl|::WideRegRecord; 256];
@@ -549,8 +543,7 @@ public machine test_wide_lowering_storage_abi_and_128bit_pair_paths()
 
 public machine test_wide_lowering_multiword_arithmetic_barrett_compare_and_convert()
     satisfies WideIntegerStorageAndAbiTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable insts: [|wl|::WideInst; 1024];
     mutable slots: [|wl|::WideFrameSlot; 64];
     mutable regs: [|wl|::WideRegRecord; 1024];
@@ -776,8 +769,7 @@ public machine test_wide_lowering_multiword_arithmetic_barrett_compare_and_conve
 
 public machine test_wired_wide_integer_storage_and_abi_entrypoints()
     satisfies WideIntegerStorageAndAbiTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|ep|::wide_int_is_wide_integer(true, 128u64));
     assert_true(!|ep|::wide_int_is_wide_integer(true, 64u64));
     let slot: |wl|::WideFrameSlot = |ep|::wide_int_empty_frame_slot();
@@ -789,8 +781,7 @@ machine init_72_reg_locations(
     idx: u64
 )
     requires locs.length == 72u64 && idx <= 72u64
-    terminates by 72u64 - idx
-{
+    terminates by 72u64 - idx {
     transition idx < 72u64 {
         false -> {},
         true -> {
@@ -810,8 +801,7 @@ machine init_72_reg_locations(
 
 public machine test_unbounded_wide_call_res_regs_into()
     satisfies WideIntegerStorageAndAbiTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable locs72: [|w|::WideLocationSpec; 72];
     init_72_reg_locations(@mutable locs72[..], 0u64);
     let call_args: [u64; 1] = [11u64];

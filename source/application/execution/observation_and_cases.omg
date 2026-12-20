@@ -56,8 +56,7 @@ machine write_byte(
     pos: u64,
     b: u8
 ) -> FormatResult
-    requires pos <= out.length
-{
+    requires pos <= out.length {
     match pos < out.length {
         false -> FormatResult { status: FMT_ERR_CAPACITY, len: pos },
         true -> {
@@ -74,8 +73,7 @@ machine copy_bytes_loop(
     idx: u64
 )
     requires dst_base <= out.length && src.length <= out.length - dst_base && idx <= src.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     transition idx < src.length {
         false -> {},
         true -> {
@@ -90,8 +88,7 @@ machine write_slice(
     pos: u64,
     src: @[u8]
 ) -> FormatResult
-    requires pos <= out.length
-{
+    requires pos <= out.length {
     match src.length <= out.length - pos {
         false -> FormatResult { status: FMT_ERR_CAPACITY, len: pos },
         true -> {
@@ -108,8 +105,7 @@ machine write_sanitized_loop(
     idx: u64
 )
     requires dst_base <= out.length && src.length <= out.length - dst_base && idx <= src.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     transition idx < src.length {
         false -> {},
         true -> {
@@ -124,8 +120,7 @@ machine write_sanitized_slice(
     pos: u64,
     src: @[u8]
 ) -> FormatResult
-    requires pos <= out.length
-{
+    requires pos <= out.length {
     match src.length <= out.length - pos {
         false -> FormatResult { status: FMT_ERR_CAPACITY, len: pos },
         true -> {
@@ -140,8 +135,7 @@ machine count_u64_digits_loop(
     digits: u64
 ) -> u64
     requires digits <= 20u64
-    terminates by val
-{
+    terminates by val {
     match val < 10u64 {
         true ->
             match digits < 20u64 {
@@ -162,8 +156,7 @@ machine write_u64_digits_rev_loop(
     val: u64
 )
     requires remaining <= out.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         false -> {},
         true -> {
@@ -180,8 +173,7 @@ public machine write_u64_decimal(
     pos: u64,
     val: u64
 ) -> FormatResult
-    requires pos <= out.length
-{
+    requires pos <= out.length {
     let n_digits: u64 = count_u64_digits_loop(val, 0u64);
     match n_digits <= out.length - pos {
         false -> FormatResult { status: FMT_ERR_CAPACITY, len: pos },
@@ -197,8 +189,7 @@ public machine write_i32_decimal(
     pos: u64,
     val: i32
 ) -> FormatResult
-    requires pos <= out.length
-{
+    requires pos <= out.length {
     match val >= 0i32 {
         true -> write_u64_decimal(out, pos, val as u64),
         false -> {
@@ -220,8 +211,7 @@ public machine write_i32_decimal(
 machine hex_nibble(
     n: u8
 ) -> u8
-    requires n < 16u8
-{
+    requires n < 16u8 {
     match n < 10u8 {
         true -> 48u8 + n,
         false -> 87u8 + n
@@ -234,8 +224,7 @@ machine write_hex32_loop(
     idx: u64
 )
     requires out.length == 64u64 && idx <= 32u64
-    terminates by 32u64 - idx
-{
+    terminates by 32u64 - idx {
     transition idx < 32u64 {
         false -> {},
         true -> {
@@ -255,8 +244,7 @@ machine write_hex32(
     pos: u64,
     digest: @[u8; 32]
 ) -> FormatResult
-    requires pos <= out.length
-{
+    requires pos <= out.length {
     match 64u64 <= out.length - pos {
         false -> FormatResult { status: FMT_ERR_CAPACITY, len: pos },
         true -> {
@@ -275,8 +263,7 @@ machine write_termination_kind_label(
     pos: u64,
     kind: |ep|::PsiTerminationKind
 ) -> FormatResult
-    requires pos <= out.length
-{
+    requires pos <= out.length {
     match kind {
         |ep|::PsiTerminationKind::Returned -> {
             let lbl: [u8; 6] = "return";
@@ -405,8 +392,7 @@ machine append_branch_rows_loop(
     idx: u64
 ) -> FormatResult
     requires pos <= out.length && idx <= branches.length
-    terminates by branches.length - idx
-{
+    terminates by branches.length - idx {
     transition idx < branches.length {
         false -> FormatResult { status: FMT_OK, len: pos },
         true -> {
@@ -536,8 +522,7 @@ public machine append_results_tsv_row(
     exit_code: i32,
     detail: @[u8]
 ) -> FormatResult
-    requires pos <= out.length
-{
+    requires pos <= out.length {
     let r0: FormatResult = write_slice(out, pos, case_name);
     match r0.status != FMT_OK || r0.len > out.length {
         true -> FormatResult { status: FMT_ERR_CAPACITY, len: pos },
@@ -584,8 +569,7 @@ machine find_last_sep_loop(
     last_pos: u64
 ) -> CaseSearchResult
     requires idx <= path.length
-    terminates by path.length - idx
-{
+    terminates by path.length - idx {
     transition idx < path.length {
         false -> CaseSearchResult { found: found, position: last_pos },
         true -> {
@@ -606,8 +590,7 @@ machine find_last_dot_loop(
     last_dot: u64
 ) -> CaseSearchResult
     requires base <= idx && idx <= path.length
-    terminates by path.length - idx
-{
+    terminates by path.length - idx {
     transition idx < path.length {
         false -> CaseSearchResult { found: found, position: last_dot },
         true ->
@@ -656,8 +639,7 @@ machine cmp_bytes_loop(
     min_len: u64
 ) -> u8
     requires min_len <= a.length && min_len <= b.length && idx <= min_len
-    terminates by min_len - idx
-{
+    terminates by min_len - idx {
     transition idx < min_len {
         false ->
             match a.length < b.length {
@@ -710,8 +692,7 @@ machine bsearch_seen_loop(
     hi: u64
 ) -> CaseSearchResult
     requires lo <= hi && hi <= seen_indices.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     match lo >= hi {
         true -> CaseSearchResult { found: false, position: lo },
         false -> {
@@ -749,8 +730,7 @@ public machine search_seen_case_name(
     pool: @[u8],
     needle: TextSpan
 ) -> CaseSearchResult
-    requires seen_count <= seen_indices.length
-{
+    requires seen_count <= seen_indices.length {
     match seen_count == 0u64 {
         true -> CaseSearchResult { found: false, position: 0u64 },
         false -> {
@@ -800,8 +780,7 @@ machine shift_right_u64_loop(
     insert_at: u64
 )
     requires insert_at <= pos && pos < buf.length
-    terminates by pos - insert_at
-{
+    terminates by pos - insert_at {
     transition pos > insert_at {
         false -> {},
         true -> {
@@ -818,8 +797,7 @@ machine validate_case_names_loop(
     idx: u64
 ) -> u8
     requires spans.length <= seen_indices.length && idx <= spans.length
-    terminates by spans.length - idx
-{
+    terminates by spans.length - idx {
     transition idx < spans.length {
         false -> CASE_OK,
         true -> {
@@ -878,8 +856,7 @@ machine all_cases_retainable_loop(
     idx: u64
 ) -> bool
     requires idx <= terminations.length
-    terminates by terminations.length - idx
-{
+    terminates by terminations.length - idx {
     transition {
         idx >= terminations.length -> true,
         !permits_artifact_retention(terminations[idx]) -> false,

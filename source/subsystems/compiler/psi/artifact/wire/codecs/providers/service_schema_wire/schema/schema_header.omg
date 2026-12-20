@@ -90,8 +90,7 @@ machine check_identities(
     remaining: u64
 ) -> u32
     requires index <= identities.length
-    terminates by identities.length - index
-{
+    terminates by identities.length - index {
     transition index < identities.length {
         false -> |wire|::OK,
         true -> {
@@ -117,8 +116,7 @@ machine write_identities(
     index: u64
 ) -> |wire|::WireCursor
     requires index <= identities.length
-    terminates by identities.length - index
-{
+    terminates by identities.length - index {
     transition index < identities.length {
         false -> |wire|::WireCursor { code: |wire|::OK, offset: offset },
         true -> {

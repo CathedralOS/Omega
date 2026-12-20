@@ -565,8 +565,7 @@ public machine bwrap_pis(
     body: u32,
     count: u8
 ) -> u32
-    terminates by count
-{
+    terminates by count {
     match count == 0u8 {
         true -> body,
         false -> {
@@ -582,8 +581,7 @@ public machine bwrap_lams(
     body: u32,
     count: u8
 ) -> u32
-    terminates by count
-{
+    terminates by count {
     match count == 0u8 {
         true -> body,
         false -> {
@@ -667,8 +665,7 @@ machine eval_nat_bit_op_step(
     accumulator: u64,
     remaining_bits: u8
 ) -> u64
-    terminates by remaining_bits
-{
+    terminates by remaining_bits {
     match remaining_bits == 0u8 || bit_position >= 63u8 {
         true -> accumulator,
         false -> {
@@ -1289,8 +1286,7 @@ machine push_int_arrow1_law(
     body_inner: u32,
     concl_kind: u8
 ) -> u32
-    requires param_count <= 200u8
-{
+    requires param_count <= 200u8 {
     let pi_tail: u32 = bterm_pi(arena, hyp_term, concl_term);
     let ty: u32 = bwrap_pis(arena, domain_term, pi_tail, param_count);
     let lam_tail: u32 = bterm_lam(arena, hyp_term, body_inner);
@@ -1308,8 +1304,7 @@ machine push_int_arrow2_law(
     body_inner: u32,
     concl_kind: u8
 ) -> u32
-    requires param_count <= 200u8
-{
+    requires param_count <= 200u8 {
     let pi2: u32 = bterm_pi(arena, hyp2, concl_term);
     let pi1: u32 = bterm_pi(arena, hyp1, pi2);
     let ty: u32 = bwrap_pis(arena, domain_term, pi1, param_count);

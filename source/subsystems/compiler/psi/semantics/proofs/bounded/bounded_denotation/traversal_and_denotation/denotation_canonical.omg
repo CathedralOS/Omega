@@ -46,8 +46,7 @@ machine check_canonical_step(
     prev_atom: u64
 ) -> bool
     requires offset <= count
-    terminates by count - offset
-{
+    terminates by count - offset {
     match offset >= count {
         true -> true,
         false ->

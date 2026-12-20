@@ -37,8 +37,7 @@ public machine term(
     generation: u32,
     tables: @mutable |trees|::SyntaxTreeTables
 ) -> Read
-    crashes? Trap
-{
+    crashes? Trap {
     mutable stack: |refs|::Stack;
     term_with_stack(source, stream, cursor, generation, tables, @mutable stack)
 }
@@ -51,8 +50,7 @@ public machine term_with_stack(
     tables: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Read
-    crashes? Trap
-{
+    crashes? Trap {
     transition |refs|::parse_expression_handle_with_stack(source, stream, cursor, generation, |expressions|::Goal::Expression, tables, stack) {
         |expressions|::ExpressionResult::Incomplete -> Read::Incomplete,
         |expressions|::ExpressionResult::Expected { code, site } -> Read::Refused { error: Error::Expected { code: code }, site: site },
@@ -129,8 +127,7 @@ public machine annotation(
     generation: u32,
     tables: @mutable |trees|::SyntaxTreeTables
 ) -> Read
-    crashes? Trap
-{
+    crashes? Trap {
     mutable stack: |refs|::Stack;
     annotation_with_stack(source, stream, cursor, generation, tables, @mutable stack)
 }
@@ -143,8 +140,7 @@ public machine annotation_with_stack(
     tables: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Read
-    crashes? Trap
-{
+    crashes? Trap {
     mutable frames: [Frame; 1024];
     walk(source, stream, cursor, generation, tables, stack, @mutable frames[..], 0, Step::Atom, |tokens|::COMPACT_MAX_TOKENS)
 
@@ -161,8 +157,7 @@ public machine annotation_with_stack(
         fuel: u64
     ) -> Read
         terminates by fuel
-        crashes? Trap
-    {
+        crashes? Trap {
         transition fuel == 0 || depth > frames.length {
             true -> Read::Incomplete,
             false -> {
@@ -189,8 +184,7 @@ machine advance(
     step: Step
 ) -> Progress
     requires depth <= frames.length
-    crashes? Trap
-{
+    crashes? Trap {
     let code: u8 = |input|::cursor_code(stream, cursor);
     transition step {
         Step::Atom -> {

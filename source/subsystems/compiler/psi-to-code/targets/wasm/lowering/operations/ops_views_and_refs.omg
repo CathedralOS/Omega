@@ -50,8 +50,7 @@ public data ViewIndexRequest [copy] {
 machine fail_stream(
     s: |am|::EmitStreamResult
 ) -> |am|::EmitStreamResult
-    ensures !result.ok && result.count == s.count
-{
+    ensures !result.ok && result.count == s.count {
     |am|::EmitStreamResult { ok: false, count: s.count }
 }
 
@@ -61,8 +60,7 @@ machine push_op(
     op: |am|::WasmOp
 ) -> |am|::EmitStreamResult
     requires s.count <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     transition !s.ok {
         true -> s,
         false -> {
@@ -84,8 +82,7 @@ machine emit_addr_const(
     is_memory64: bool
 ) -> |am|::EmitStreamResult
     requires s.count <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     transition is_memory64 {
         true -> push_op(out_ops, s, |am|::wasm_op_i64(|am|::OP_I64_CONST, value)),
         false -> push_op(out_ops, s, |am|::wasm_op_u32(|am|::OP_I32_CONST, (value & 0xFFFFFFFFu64) as u32))
@@ -98,8 +95,7 @@ machine emit_addr_add(
     is_memory64: bool
 ) -> |am|::EmitStreamResult
     requires s.count <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let op_k: u8 = match is_memory64 {
         true -> |am|::OP_I64_ADD,
         false -> |am|::OP_I32_ADD
@@ -114,8 +110,7 @@ machine emit_addr_load(
     is_memory64: bool
 ) -> |am|::EmitStreamResult
     requires s.count <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let op_k: u8 = match is_memory64 {
         true -> |am|::OP_I64_LOAD,
         false -> |am|::OP_I32_LOAD
@@ -130,8 +125,7 @@ machine emit_addr_store(
     is_memory64: bool
 ) -> |am|::EmitStreamResult
     requires s.count <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let op_k: u8 = match is_memory64 {
         true -> |am|::OP_I64_STORE,
         false -> |am|::OP_I32_STORE
@@ -144,8 +138,7 @@ machine emit_trap_if_true(
     s: |am|::EmitStreamResult
 ) -> |am|::EmitStreamResult
     requires s.count <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let s1: |am|::EmitStreamResult = push_op(out_ops, s, |am|::wasm_op_block(|am|::OP_IF, |am|::BLOCK_EMPTY));
     let s2: |am|::EmitStreamResult = push_op(out_ops, s1, |am|::wasm_op_simple(|am|::OP_UNREACHABLE));
     push_op(out_ops, s2, |am|::wasm_op_simple(|am|::OP_END))
@@ -162,8 +155,7 @@ machine trailing_zeros_u64(
     remaining: u64
 ) -> u64
     requires remaining <= 64u64
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true -> 64u64,
         false -> {
@@ -182,8 +174,7 @@ public machine emit_stride_mul(
     start_cursor: u64
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let s0: |am|::EmitStreamResult = |am|::EmitStreamResult { ok: true, count: start_cursor };
     transition stride <= 1u64 {
         true -> s0,
@@ -218,8 +209,7 @@ public machine emit_stride_div_u(
     start_cursor: u64
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let s0: |am|::EmitStreamResult = |am|::EmitStreamResult { ok: true, count: start_cursor };
     transition stride <= 1u64 {
         true -> s0,
@@ -255,8 +245,7 @@ public machine emit_integer_comparison_op(
     start_cursor: u64
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let s0: |am|::EmitStreamResult = |am|::EmitStreamResult { ok: true, count: start_cursor };
     transition !|ir|::is_integer(req.left_scalar_type) || !|ir|::is_integer(req.right_scalar_type) || req.cmp_kind > INT_CMP_LESS_OR_EQUAL {
         true -> fail_stream(s0),
@@ -345,8 +334,7 @@ public machine emit_subslice_bounds_and_descriptor(
     start_cursor: u64
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let s0: |am|::EmitStreamResult = |am|::EmitStreamResult { ok: true, count: start_cursor };
     // 1. Fused `(end >_u length) | (start >_u end)` single trap.
     let s1: |am|::EmitStreamResult = push_op(out_ops, s0, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, req.end_local));
@@ -395,8 +383,7 @@ public machine emit_view_element_addr(
     start_cursor: u64
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let s0: |am|::EmitStreamResult = |am|::EmitStreamResult { ok: true, count: start_cursor };
     let s1: |am|::EmitStreamResult = push_op(out_ops, s0, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, req.index_local));
     let s2: |am|::EmitStreamResult = push_op(out_ops, s1, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, req.length_local));
@@ -422,8 +409,7 @@ public machine emit_establish_byte_sequence_literal(
     start_cursor: u64
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let s0: |am|::EmitStreamResult = |am|::EmitStreamResult { ok: true, count: start_cursor };
     let s1: |am|::EmitStreamResult = push_op(out_ops, s0, |am|::wasm_op_u32(|am|::OP_LOCAL_TEE, tmp_addr_a));
     let s2: |am|::EmitStreamResult = emit_addr_const(out_ops, s1, ptr_addr, is_memory64);
@@ -443,8 +429,7 @@ public machine emit_establish_reference_direct(
     start_cursor: u64
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let s0: |am|::EmitStreamResult = |am|::EmitStreamResult { ok: true, count: start_cursor };
     let s1: |am|::EmitStreamResult = match src_offset > 0u64 {
         true -> {

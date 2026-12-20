@@ -29,8 +29,7 @@ public machine intern_meaning_value(
     count: u64,
     value: |fm|::FloatMeaningValue
 ) -> |fm|::InternResult
-    requires count <= values.length
-{
+    requires count <= values.length {
     |fm|::intern_meaning_value(values, count, value)
 }
 
@@ -40,8 +39,7 @@ public machine canonicalize_meaning_identity(
     left_val: |fm|::FloatMeaningValue,
     right_val: |fm|::FloatMeaningValue
 ) -> |fm|::MeaningIdentityResult
-    requires count <= values.length
-{
+    requires count <= values.length {
     |fm|::canonicalize_meaning_identity(values, count, left_val, right_val)
 }
 
@@ -50,8 +48,7 @@ public machine check_formed_wrapper_term(
     count: u64,
     root: u64
 ) -> u64
-    requires count <= values.length
-{
+    requires count <= values.length {
     |fm|::check_formed_wrapper_term(values, count, root)
 }
 
@@ -60,8 +57,7 @@ public machine verify_wrapper_guarantee(
     count: u64,
     guarantee: |fm|::WrapperGuaranteeInput
 ) -> u64
-    requires count <= values.length
-{
+    requires count <= values.length {
     |fm|::verify_wrapper_guarantee(values, count, guarantee)
 }
 

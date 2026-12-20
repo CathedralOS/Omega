@@ -32,8 +32,7 @@ machine find_unique_view_step(
 ) -> u64
     requires declaration_index <= declaration_count
     requires declaration_count <= declarations.length
-    terminates by declaration_count - declaration_index
-{
+    terminates by declaration_count - declaration_index {
     transition declaration_index == declaration_count {
         true -> {
             transition found {
@@ -62,8 +61,7 @@ public machine resolve_view_declaration(
     has_stored: bool,
     stored: |sc|::ScalarTypeDesc
 ) -> u64
-    requires declaration_count <= declarations.length
-{
+    requires declaration_count <= declarations.length {
     let found_index: u64 = find_unique_view_step(declarations, 0u64, declaration_count, view_id, false, 0u64);
     transition found_index < declaration_count {
         false -> VIEW_NOT_FOUND,

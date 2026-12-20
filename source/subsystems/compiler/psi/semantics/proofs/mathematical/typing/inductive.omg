@@ -63,8 +63,7 @@ machine zero_seen_prefix(
     slot_index: u64
 )
     requires limit <= seen.length && slot_index <= limit
-    terminates by limit - slot_index
-{
+    terminates by limit - slot_index {
     transition slot_index < limit {
         true -> {
             seen[slot_index] = false;
@@ -80,8 +79,7 @@ machine reverse_u32(
     hi: u64
 )
     requires lo <= hi && hi <= buf.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     transition lo < hi {
         true -> {
             let last: u64 = hi - 1u64;
@@ -136,8 +134,7 @@ public machine contains_any_inductive_into(
         remaining_steps: u64
     ) -> bool
         requires eff_len <= arena.length && eff_len <= seen.length && sp <= pending.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition remaining_steps == 0u64 {
             true -> true,
             _ -> {
@@ -192,8 +189,7 @@ public machine contains_any_inductive_into(
         val: u32
     ) -> u64
         requires sp <= pending.length
-        ensures result <= pending.length
-    {
+        ensures result <= pending.length {
         match sp < pending.length {
             true -> {
                 pending[sp] = val;
@@ -210,8 +206,7 @@ public machine contains_any_inductive_into(
         top: u64
     ) -> u64
         requires top <= pending.length
-        ensures result <= pending.length
-    {
+        ensures result <= pending.length {
         let s1: u64 = match cc >= 1u64 {
             true -> push_one(pending, top, node.c0),
             _ -> top
@@ -253,8 +248,7 @@ public machine unwind_app(
     root: u32,
     out_args: @mutable [u32]
 ) -> UnwindResult
-    ensures result.arg_count <= out_args.length
-{
+    ensures result.arg_count <= out_args.length {
     let eff_len: u64 = match (arena_len as u64) <= arena.length {
         true -> arena_len as u64,
         _ -> arena.length
@@ -271,8 +265,7 @@ public machine unwind_app(
         requires eff_len <= arena.length
         requires count <= out_args.length
         ensures result.arg_count <= out_args.length
-        terminates by out_args.length - count
-    {
+        terminates by out_args.length - count {
         let h: u64 = cur as u64;
         match h >= eff_len || h >= arena.length {
             true -> UnwindResult { ok: false, head: cur, arg_count: 0u64 },
@@ -413,8 +406,7 @@ public machine check_inductive_head_shape_into(
     ) -> bool
         requires eff_len <= arena.length
         requires np <= args.length && param_index <= np && np <= 4294967295u64 && depth_after <= 4294967295u64
-        terminates by np - param_index
-    {
+        terminates by np - param_index {
         transition param_index < np {
             true -> {
                 let expected_var: u64 = depth_after + (np - 1u64 - param_index);
@@ -449,8 +441,7 @@ public machine check_inductive_head_shape_into(
     ) -> bool
         requires np <= args.length && ni <= args.length - np && ni <= out_indices.length
         requires index_pos <= ni
-        terminates by ni - index_pos
-    {
+        terminates by ni - index_pos {
         transition index_pos < ni {
             true -> {
                 let idx_term: u32 = args[np + index_pos];
@@ -514,8 +505,7 @@ public machine match_constructor(
     major_whnf: u32,
     out_fields: @mutable [u32]
 ) -> MatchCtorResult
-    ensures result.field_count <= out_fields.length
-{
+    ensures result.field_count <= out_fields.length {
     let eff_len: u64 = match (arena_len as u64) <= arena.length {
         true -> arena_len as u64,
         _ -> arena.length
@@ -532,8 +522,7 @@ public machine match_constructor(
     ) -> u64
         requires ctor_pos <= ctors.length
         ensures result <= ctors.length
-        terminates by ctors.length - ctor_pos
-    {
+        terminates by ctors.length - ctor_pos {
         transition ctor_pos < ctors.length {
             true ->
                 match ctors[ctor_pos].decl_id == decl_id {
@@ -553,8 +542,7 @@ public machine match_constructor(
     )
         requires eff_len <= arena.length
         requires remaining <= out_fields.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             true -> {
                 let h: u64 = cur as u64;
@@ -591,8 +579,7 @@ public machine match_constructor(
         requires eff_len <= arena.length
         requires max_args <= MAX_INDUCTIVE_NODES && arg_count <= max_args
         ensures result.field_count <= out_fields.length
-        terminates by max_args - arg_count
-    {
+        terminates by max_args - arg_count {
         let h: u64 = cur as u64;
         match h >= eff_len || h >= arena.length || arg_count == max_args {
             true -> MatchCtorResult { matched: false, constructor_index: 0u32, field_count: 0u64 },
@@ -678,8 +665,7 @@ public machine reduce_recursor_first_order(
     ) -> |tw|::TermOpResult
         requires (len as u64) <= arena.length
         requires field_pos <= ctor_fields.length
-        terminates by ctor_fields.length - field_pos
-    {
+        terminates by ctor_fields.length - field_pos {
         transition field_pos < ctor_fields.length {
             true ->
                 match ctor_fields[field_pos] >= len {
@@ -734,8 +720,7 @@ public machine reduce_recursor_first_order(
     ) -> |tw|::TermOpResult
         requires (len as u64) <= arena.length
         requires ih_pos <= rec_field_indices.length
-        terminates by rec_field_indices.length - ih_pos
-    {
+        terminates by rec_field_indices.length - ih_pos {
         transition ih_pos < rec_field_indices.length {
             true -> {
                 let fidx: u64 = rec_field_indices[ih_pos] as u64;

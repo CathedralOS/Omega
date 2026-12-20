@@ -12,8 +12,7 @@ public CAbiPolicy<T> satisfies |layout|::Layout<T> {
         schema: |layout|::Schema,
         target: |layout|::LayoutTarget
     ) -> |layout|::LayoutPlan
-        reaches none
-    {
+        reaches none {
         mutable entries: [|layout|::FieldEntry; 64];
         let initial: |layout|::LayoutPlan = |layout|::LayoutPlan {
             entries: entries,
@@ -34,8 +33,7 @@ public CAbiPolicy<T> satisfies |layout|::Layout<T> {
 machine c_abi_unsupported(
     plan: |layout|::LayoutPlan
 ) -> |layout|::LayoutPlan
-    reaches none
-{
+    reaches none {
     mutable updated: |layout|::LayoutPlan = move plan;
     updated.entry_count = 65;
     updated
@@ -47,8 +45,7 @@ machine c_abi_padding(
 ) -> u64
     reaches none
     requires alignment >= 1 && alignment <= 16
-    ensures result < alignment
-{
+    ensures result < alignment {
     let remainder: u64 = offset % alignment;
     match remainder == 0 {
         true -> 0u64,
@@ -70,12 +67,12 @@ machine c_abi_fields(
 ) -> |layout|::LayoutPlan
     reaches none
     terminates by remaining_steps
-    requires index <= 64 && alignment >= 1 && alignment <= 16 && remaining_steps >= 1 && remaining_steps <= 65
-{
+    requires index <= 64 && alignment >= 1 && alignment <= 16 && remaining_steps >= 1 && remaining_steps <= 65 {
     transition index < field_count && index < 64 && remaining_steps > 1 {
         true -> place(field_count, fields, plan, index, offset, alignment, remaining_steps - 1),
         _ -> finish(plan, offset, alignment)
     }
+
     machine place(
         field_count: u64,
         fields: [|layout|::SchemaField; 64],
@@ -86,8 +83,7 @@ machine c_abi_fields(
         remaining_steps: u64
     ) -> |layout|::LayoutPlan
         terminates by remaining_steps
-        requires index < 64 && alignment >= 1 && alignment <= 16 && remaining_steps >= 1 && remaining_steps <= 64
-    {
+        requires index < 64 && alignment >= 1 && alignment <= 16 && remaining_steps >= 1 && remaining_steps <= 64 {
         let field_align: u64 = fields[index].align;
         let field_size: u64 = fields[index].size;
         transition field_align >= 1 && field_align <= 16 && (field_align == 1 || field_align == 2 || field_align == 4 || field_align == 8 || field_align == 16) {
@@ -105,6 +101,7 @@ machine c_abi_fields(
             _ -> c_abi_unsupported(plan)
         }
     }
+
     // Numbered schemas are sorted by field number rather than declaration
     // order, so refuse them here instead of guessing a C field order.
     machine represented(
@@ -119,14 +116,14 @@ machine c_abi_fields(
         size: u64
     ) -> |layout|::LayoutPlan
         terminates by remaining_steps
-        requires index < 64 && alignment >= 1 && alignment <= 16 && remaining_steps >= 1 && remaining_steps <= 64
-    {
+        requires index < 64 && alignment >= 1 && alignment <= 16 && remaining_steps >= 1 && remaining_steps <= 64 {
         match fields[index].layout_source {
             |layout|::FieldLayoutSource::Scalar -> checked(field_count, fields, plan, index, offset, alignment, remaining_steps, padding, size),
             |layout|::FieldLayoutSource::Explicit -> checked(field_count, fields, plan, index, offset, alignment, remaining_steps, padding, size),
             _ -> c_abi_unsupported(plan)
         }
     }
+
     machine checked(
         field_count: u64,
         fields: [|layout|::SchemaField; 64],
@@ -139,13 +136,13 @@ machine c_abi_fields(
         size: u64
     ) -> |layout|::LayoutPlan
         terminates by remaining_steps
-        requires index < 64 && alignment >= 1 && alignment <= 16 && remaining_steps >= 1 && remaining_steps <= 64
-    {
+        requires index < 64 && alignment >= 1 && alignment <= 16 && remaining_steps >= 1 && remaining_steps <= 64 {
         transition padding <= 18446744073709551615u64 - offset {
             true -> extent(field_count, fields, plan, index, offset + padding, alignment, remaining_steps, size),
             _ -> c_abi_unsupported(plan)
         }
     }
+
     machine extent(
         field_count: u64,
         fields: [|layout|::SchemaField; 64],
@@ -157,13 +154,13 @@ machine c_abi_fields(
         size: u64
     ) -> |layout|::LayoutPlan
         terminates by remaining_steps
-        requires index < 64 && alignment >= 1 && alignment <= 16 && remaining_steps >= 1 && remaining_steps <= 64
-    {
+        requires index < 64 && alignment >= 1 && alignment <= 16 && remaining_steps >= 1 && remaining_steps <= 64 {
         transition size <= 18446744073709551615u64 - offset {
             true -> append(field_count, fields, plan, index, offset, alignment, remaining_steps, size),
             _ -> c_abi_unsupported(plan)
         }
     }
+
     machine append(
         field_count: u64,
         fields: [|layout|::SchemaField; 64],
@@ -175,8 +172,7 @@ machine c_abi_fields(
         size: u64
     ) -> |layout|::LayoutPlan
         terminates by remaining_steps
-        requires index < 64 && alignment >= 1 && alignment <= 16 && remaining_steps >= 1 && remaining_steps <= 64 && size <= 18446744073709551615u64 - offset
-    {
+        requires index < 64 && alignment >= 1 && alignment <= 16 && remaining_steps >= 1 && remaining_steps <= 64 && size <= 18446744073709551615u64 - offset {
         mutable updated: |layout|::LayoutPlan = move plan;
         updated.entries[index] = |layout|::FieldEntry {
             key: fields[index].key,
@@ -185,19 +181,20 @@ machine c_abi_fields(
         updated.entry_count = index + 1;
         c_abi_fields(field_count, fields, updated, index + 1, offset + size, alignment, remaining_steps)
     }
+
     machine finish(
         plan: |layout|::LayoutPlan,
         offset: u64,
         alignment: u64
     ) -> |layout|::LayoutPlan
-        requires alignment >= 1 && alignment <= 16
-    {
+        requires alignment >= 1 && alignment <= 16 {
         let padding: u64 = c_abi_padding(offset, alignment);
         transition padding <= 18446744073709551615u64 - offset {
             true -> complete(plan, offset + padding, alignment),
             _ -> c_abi_unsupported(plan)
         }
     }
+
     machine complete(
         plan: |layout|::LayoutPlan,
         size: u64,

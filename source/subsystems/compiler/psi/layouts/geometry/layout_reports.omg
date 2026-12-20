@@ -96,8 +96,7 @@ public machine name_bytes_cmp(
         byte_index: u64
     ) -> i32
         requires left.start <= left_pool.length, left.len <= left_pool.length - left.start, right.start <= right_pool.length, right.len <= right_pool.length - right.start, byte_index <= left.len, byte_index <= right.len
-        terminates by left.len - byte_index
-    {
+        terminates by left.len - byte_index {
         transition byte_index < left.len && byte_index < right.len {
             true -> {
                 let left_byte: u8 = left_pool[left.start + byte_index];
@@ -253,8 +252,7 @@ machine entries_are_sorted(
     entry_index: u64
 ) -> bool
     requires entry_index <= entries.length
-    terminates by entries.length - entry_index
-{
+    terminates by entries.length - entry_index {
     transition entry_index < entries.length && entry_index + 1u64 < entries.length {
         true ->
             match entry_sort_cmp(entries[entry_index], entries[entry_index + 1u64], name_pool) > 0i32 {
@@ -271,8 +269,7 @@ machine init_order_indices(
     entry_index: u64
 )
     requires count <= order.length, entry_index <= count
-    terminates by count - entry_index
-{
+    terminates by count - entry_index {
     transition entry_index < count {
         true -> {
             order[entry_index] = entry_index;
@@ -287,8 +284,7 @@ machine sort_entry_indices(
     name_pool: @[u8],
     order: @mutable [u64]
 )
-    requires entries.length <= order.length
-{
+    requires entries.length <= order.length {
     init_order_indices(order, entries.length, 0u64);
     transition entries.length > 1u64 && !entries_are_sorted(entries, name_pool, 0u64) {
         true -> {
@@ -315,8 +311,7 @@ machine sort_entry_indices(
         end_index: u64
     )
         requires end_index <= order.length, current_index < end_index
-        terminates by end_index - current_index
-    {
+        terminates by end_index - current_index {
         transition current_index < 4611686018427387904u64 {
             true -> {
                 let left_child: u64 = current_index + current_index + 1u64;
@@ -357,8 +352,7 @@ machine sort_entry_indices(
         remaining_roots: u64
     )
         requires count <= order.length, remaining_roots <= count
-        terminates by remaining_roots
-    {
+        terminates by remaining_roots {
         transition remaining_roots > 0u64 {
             true -> {
                 sift_down(entries, name_pool, order, remaining_roots - 1u64, count);
@@ -375,8 +369,7 @@ machine sort_entry_indices(
         last_index: u64
     )
         requires last_index < order.length
-        terminates by last_index
-    {
+        terminates by last_index {
         transition last_index > 0u64 {
             true -> {
                 let swapped_index: u64 = order[0u64];
@@ -431,8 +424,7 @@ public machine normalized_layout_plan_report_fingerprint(
     name_pool: @[u8],
     order_scratch: @mutable [u64]
 ) -> u64
-    requires entries.length <= order_scratch.length
-{
+    requires entries.length <= order_scratch.length {
     sort_entry_indices(entries, name_pool, order_scratch);
     mutable hasher: |fnv|::Fnv1a = |fnv|::fnv1a_new();
     |fnv|::fnv1a_bytes(@mutable hasher, "omega.layout-plan.v3");
@@ -485,8 +477,7 @@ public machine normalized_layout_plan_report_fingerprint(
         entry_index: u64
     )
         requires entries.length <= order.length, entry_index <= entries.length
-        terminates by entries.length - entry_index
-    {
+        terminates by entries.length - entry_index {
         transition entry_index < entries.length {
             true -> {
                 let ordered_index: u64 = order[entry_index];
@@ -561,8 +552,7 @@ public machine normalized_conventional_sum_layout_report_fingerprint(
         field_index: u64
     )
         requires start <= fields.length, len <= fields.length - start, field_index <= len
-        terminates by len - field_index
-    {
+        terminates by len - field_index {
         transition field_index < len {
             true -> {
                 let field_report: ConventionalSumPayloadFieldLayoutReport = fields[start + field_index];
@@ -584,8 +574,7 @@ public machine normalized_conventional_sum_layout_report_fingerprint(
         case_index: u64
     )
         requires case_index <= cases.length
-        terminates by cases.length - case_index
-    {
+        terminates by cases.length - case_index {
         transition case_index < cases.length {
             true -> {
                 let case_report: ConventionalSumCaseLayoutReport = cases[case_index];
@@ -640,8 +629,7 @@ public machine validate_materialization_field_identities(
         refragmented_conflict: bool
     ) -> MemberIdentityOrderScan
         requires entry_index >= 1u64, entry_index <= entries.length
-        terminates by entries.length - entry_index
-    {
+        terminates by entries.length - entry_index {
         transition entry_index < entries.length {
             false ->
                 MemberIdentityOrderScan {
@@ -682,8 +670,7 @@ public machine validate_materialization_field_identities(
         entry_index: u64
     ) -> u8
         requires entry_index <= entries.length
-        terminates by entries.length - entry_index
-    {
+        terminates by entries.length - entry_index {
         transition entry_index < entries.length {
             false -> ID_ERR_NONE,
             true -> {
@@ -704,8 +691,7 @@ public machine validate_materialization_field_identities(
         prior_index: u64
     ) -> u8
         requires entry_index < entries.length, prior_index <= entry_index
-        terminates by entry_index - prior_index
-    {
+        terminates by entry_index - prior_index {
         transition prior_index < entry_index {
             false -> ID_ERR_NONE,
             true -> {
@@ -742,8 +728,7 @@ machine u64_slices_eq(
         element_index: u64
     ) -> bool
         requires left.length == right.length, element_index <= left.length
-        terminates by left.length - element_index
-    {
+        terminates by left.length - element_index {
         transition element_index < left.length {
             true -> {
                 transition left[element_index] == right[element_index] {
@@ -768,8 +753,7 @@ public machine layout_plan_reports_match_for_replay(
     cur_order: @mutable [u64],
     ret_order: @mutable [u64]
 ) -> bool
-    requires cur_entries.length <= cur_order.length, ret_entries.length <= ret_order.length
-{
+    requires cur_entries.length <= cur_order.length, ret_entries.length <= ret_order.length {
     let headers_match: bool = cur_header.schema_report_fingerprint == ret_header.schema_report_fingerprint && cur_header.has_size == ret_header.has_size
         && (!cur_header.has_size || cur_header.size == ret_header.size) && cur_header.align == ret_header.align && cur_entries.length == ret_entries.length
         && cur_header.has_offsets == ret_header.has_offsets && (!cur_header.has_offsets || u64_slices_eq(cur_offsets, ret_offsets)) && validate_materialization_field_identities(
@@ -823,8 +807,7 @@ public machine layout_plan_reports_match_for_replay(
         entry_index: u64
     ) -> bool
         requires cur_entries.length == ret_entries.length, cur_entries.length <= cur_order.length, ret_entries.length <= ret_order.length, entry_index <= cur_entries.length
-        terminates by cur_entries.length - entry_index
-    {
+        terminates by cur_entries.length - entry_index {
         transition entry_index < cur_entries.length {
             true -> {
                 let current_ordered_index: u64 = match current_sorted {
@@ -886,8 +869,7 @@ machine sum_fields_have_duplicate(
         field_index: u64
     ) -> u8
         requires field_index < fields.length
-        terminates by fields.length - field_index
-    {
+        terminates by fields.length - field_index {
         transition field_index + 1u64 < fields.length {
             false -> 0u8,
             true -> {
@@ -920,8 +902,7 @@ machine sum_fields_have_duplicate(
         field_index: u64
     ) -> bool
         requires start <= fields.length, len <= fields.length - start, field_index <= len
-        terminates by len - field_index
-    {
+        terminates by len - field_index {
         transition field_index < len {
             false -> false,
             true ->
@@ -942,8 +923,7 @@ machine sum_fields_have_duplicate(
         prior_index: u64
     ) -> bool
         requires start <= fields.length, len <= fields.length - start, field_index < len, prior_index <= field_index
-        terminates by field_index - prior_index
-    {
+        terminates by field_index - prior_index {
         transition prior_index < field_index {
             false -> false,
             true -> {
@@ -988,8 +968,7 @@ machine sum_cases_have_duplicate(
         case_index: u64
     ) -> u8
         requires case_index >= 1u64, case_index <= cases.length
-        terminates by cases.length - case_index
-    {
+        terminates by cases.length - case_index {
         transition case_index < cases.length {
             false -> 0u8,
             true -> {
@@ -1020,8 +999,7 @@ machine sum_cases_have_duplicate(
         case_index: u64
     ) -> bool
         requires case_index <= cases.length
-        terminates by cases.length - case_index
-    {
+        terminates by cases.length - case_index {
         transition case_index < cases.length {
             false -> false,
             true ->
@@ -1040,8 +1018,7 @@ machine sum_cases_have_duplicate(
         prior_index: u64
     ) -> bool
         requires case_index < cases.length, prior_index <= case_index
-        terminates by case_index - prior_index
-    {
+        terminates by case_index - prior_index {
         transition prior_index < case_index {
             false -> false,
             true -> {
@@ -1082,8 +1059,7 @@ machine sum_member_identities_unambiguous(
         case_index: u64
     ) -> bool
         requires case_index <= cases.length
-        terminates by cases.length - case_index
-    {
+        terminates by cases.length - case_index {
         transition case_index < cases.length {
             true -> {
                 let case_report: ConventionalSumCaseLayoutReport = cases[case_index];
@@ -1125,8 +1101,7 @@ machine sum_field_slices_match(
         field_index: u64
     ) -> bool
         requires cur_start <= cur_fields.length, len <= cur_fields.length - cur_start, ret_start <= ret_fields.length, len <= ret_fields.length - ret_start, field_index <= len
-        terminates by len - field_index
-    {
+        terminates by len - field_index {
         transition field_index < len {
             true -> {
                 let current_field: ConventionalSumPayloadFieldLayoutReport = cur_fields[cur_start + field_index];
@@ -1191,8 +1166,7 @@ public machine conventional_sum_layout_reports_match_for_replay(
         case_index: u64
     ) -> bool
         requires cur_cases.length == ret_cases.length, case_index <= cur_cases.length
-        terminates by cur_cases.length - case_index
-    {
+        terminates by cur_cases.length - case_index {
         transition case_index < cur_cases.length {
             true -> {
                 let current_case: ConventionalSumCaseLayoutReport = cur_cases[case_index];
@@ -1245,8 +1219,7 @@ machine demands_are_sorted(
     demand_index: u64
 ) -> bool
     requires demand_index <= demands.length
-    terminates by demands.length - demand_index
-{
+    terminates by demands.length - demand_index {
     transition demand_index < demands.length && demand_index + 1u64 < demands.length {
         true ->
             match demand_sort_cmp(demands[demand_index], demands[demand_index + 1u64], name_pool) > 0i32 {
@@ -1262,8 +1235,7 @@ machine sort_demand_indices(
     name_pool: @[u8],
     order: @mutable [u64]
 )
-    requires demands.length <= order.length
-{
+    requires demands.length <= order.length {
     init_order_indices(order, demands.length, 0u64);
     transition demands.length > 1u64 && !demands_are_sorted(demands, name_pool, 0u64) {
         true -> {
@@ -1290,8 +1262,7 @@ machine sort_demand_indices(
         end_index: u64
     )
         requires end_index <= order.length, current_index < end_index
-        terminates by end_index - current_index
-    {
+        terminates by end_index - current_index {
         transition current_index < 4611686018427387904u64 {
             true -> {
                 let left_child: u64 = current_index + current_index + 1u64;
@@ -1332,8 +1303,7 @@ machine sort_demand_indices(
         remaining_roots: u64
     )
         requires count <= order.length, remaining_roots <= count
-        terminates by remaining_roots
-    {
+        terminates by remaining_roots {
         transition remaining_roots > 0u64 {
             true -> {
                 sift_down(demands, name_pool, order, remaining_roots - 1u64, count);
@@ -1350,8 +1320,7 @@ machine sort_demand_indices(
         last_index: u64
     )
         requires last_index < order.length
-        terminates by last_index
-    {
+        terminates by last_index {
         transition last_index > 0u64 {
             true -> {
                 let swapped_index: u64 = order[0u64];
@@ -1371,8 +1340,7 @@ machine placements_prefix_is_sorted(
     placement_index: u64
 ) -> bool
     requires count <= placements.length, placement_index <= count
-    terminates by count - placement_index
-{
+    terminates by count - placement_index {
     transition placement_index < count && placement_index + 1u64 < count {
         true ->
             match layout_placement_sort_key_cmp(placements[placement_index], placements[placement_index + 1u64]) > 0i32 {
@@ -1387,8 +1355,7 @@ machine sort_placements(
     placements: @mutable [|sf|::LayoutPlacementReport],
     count: u64
 )
-    requires count <= placements.length
-{
+    requires count <= placements.length {
     transition count > 1u64 && !placements_prefix_is_sorted(placements, count, 0u64) {
         true -> {
             heapify(placements, count, count / 2u64);
@@ -1403,8 +1370,7 @@ machine sort_placements(
         end_index: u64
     )
         requires end_index <= placements.length, current_index < end_index
-        terminates by end_index - current_index
-    {
+        terminates by end_index - current_index {
         transition current_index < 4611686018427387904u64 {
             true -> {
                 let left_child: u64 = current_index + current_index + 1u64;
@@ -1443,8 +1409,7 @@ machine sort_placements(
         remaining_roots: u64
     )
         requires count <= placements.length, remaining_roots <= count
-        terminates by remaining_roots
-    {
+        terminates by remaining_roots {
         transition remaining_roots > 0u64 {
             true -> {
                 sift_down(placements, remaining_roots - 1u64, count);
@@ -1459,8 +1424,7 @@ machine sort_placements(
         last_index: u64
     )
         requires last_index < placements.length
-        terminates by last_index
-    {
+        terminates by last_index {
         transition last_index > 0u64 {
             true -> {
                 let swapped_placement: |sf|::LayoutPlacementReport = placements[0u64];
@@ -1484,8 +1448,7 @@ public machine normalized_native_layout_plan_report_fingerprint(
     demand_order_scratch: @mutable [u64],
     placement_scratch: @mutable [|sf|::LayoutPlacementReport]
 ) -> u64
-    requires layout_entries.length <= entry_order_scratch.length, demands.length <= demand_order_scratch.length
-{
+    requires layout_entries.length <= entry_order_scratch.length, demands.length <= demand_order_scratch.length {
     let base_fingerprint: u64 = normalized_layout_plan_report_fingerprint(layout_header, layout_entries, name_pool, entry_order_scratch);
     sort_demand_indices(demands, name_pool, demand_order_scratch);
     mutable hasher: |fnv|::Fnv1a = |fnv|::fnv1a_new();
@@ -1503,8 +1466,7 @@ public machine normalized_native_layout_plan_report_fingerprint(
         placement_index: u64
     )
         requires start <= source.length, len <= source.length - start, len <= destination.length, placement_index <= len
-        terminates by len - placement_index
-    {
+        terminates by len - placement_index {
         transition placement_index < len {
             true -> {
                 destination[placement_index] = source[start + placement_index];
@@ -1521,8 +1483,7 @@ public machine normalized_native_layout_plan_report_fingerprint(
         placement_index: u64
     )
         requires len <= placements.length, placement_index <= len
-        terminates by len - placement_index
-    {
+        terminates by len - placement_index {
         transition placement_index < len {
             true -> {
                 let placement: |sf|::LayoutPlacementReport = placements[placement_index];
@@ -1588,8 +1549,7 @@ public machine normalized_native_layout_plan_report_fingerprint(
         demand_index: u64
     )
         requires demands.length <= order.length, demand_index <= demands.length
-        terminates by demands.length - demand_index
-    {
+        terminates by demands.length - demand_index {
         transition demand_index < demands.length {
             true -> {
                 let ordered_index: u64 = order[demand_index];

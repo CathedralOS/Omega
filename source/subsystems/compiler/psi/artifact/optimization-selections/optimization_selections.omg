@@ -121,8 +121,7 @@ machine psi_opt_sel_from_mask(
         output_index: u64
     )
         requires tag >= 1u8 && tag <= 10u8 && output_index <= PSI_OPT_COUNT
-        terminates by 10u8 - tag
-    {
+        terminates by 10u8 - tag {
         transition tag <= 9u8 {
             true ->
                 match (mask & psi_opt_bit(tag)) != 0u16 && output_index < PSI_OPT_COUNT {
@@ -149,8 +148,7 @@ machine lowest_tag_in_mask(
         tag: u8
     ) -> u8
         requires tag >= 1u8 && tag <= 10u8
-        terminates by 10u8 - tag
-    {
+        terminates by 10u8 - tag {
         transition tag <= 9u8 {
             true ->
                 match (mask & psi_opt_bit(tag)) != 0u16 {
@@ -176,8 +174,7 @@ public machine psi_opt_sel_new(
         duplicates: u16
     ) -> PsiOptBuildResult
         requires tag_index <= tags.length
-        terminates by tags.length - tag_index
-    {
+        terminates by tags.length - tag_index {
         transition tag_index < tags.length {
             true -> {
                 let tag: u8 = tags[tag_index];
@@ -282,8 +279,7 @@ public machine psi_opt_sel_encode(
         tag_count: u64
     )
         requires tag_index <= tag_count && tag_count <= PSI_OPT_COUNT
-        terminates by tag_count - tag_index
-    {
+        terminates by tag_count - tag_index {
         transition tag_index < tag_count {
             true -> {
                 out.bytes[PSI_OPT_HEADER_LEN + tag_index] = sel.selected[tag_index];
@@ -366,8 +362,7 @@ public machine psi_opt_sel_decode(
         previous_tag: u8
     ) -> PsiOptDecodeResult
         requires encoded.length >= PSI_OPT_HEADER_LEN && tag_count == encoded.length - PSI_OPT_HEADER_LEN && tag_index <= tag_count
-        terminates by tag_count - tag_index
-    {
+        terminates by tag_count - tag_index {
         transition tag_index < tag_count {
             true -> {
                 let tag: u8 = encoded[PSI_OPT_HEADER_LEN + tag_index];

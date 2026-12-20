@@ -41,8 +41,7 @@ machine clear_scalar_visit_marks(
 )
     requires mark_cursor <= rows_len
     requires rows_len <= visit_marks.length
-    terminates by rows_len - mark_cursor
-{
+    terminates by rows_len - mark_cursor {
     transition mark_cursor == rows_len {
         true -> {},
         false -> {
@@ -60,8 +59,7 @@ machine find_origin_step(
 ) -> u64
     requires row_cursor <= rows_len
     requires rows_len <= rows.length
-    terminates by rows_len - row_cursor
-{
+    terminates by rows_len - row_cursor {
     transition row_cursor == rows_len {
         true -> rows_len,
         false -> {
@@ -96,8 +94,7 @@ machine dfs_loop(
     requires return_phase <= 1u64
     requires remaining_edges <= MAX_UNBOUNDED_SCALAR_EDGES
     requires remaining_pushes <= MAX_UNBOUNDED_SCALAR_PUSHES
-    terminates by 4294967296u64 * remaining_pushes + 4u64 * remaining_edges + 2u64 * stack_depth + return_phase
-{
+    terminates by 4294967296u64 * remaining_pushes + 4u64 * remaining_edges + 2u64 * stack_depth + return_phase {
     transition stack_depth == 0u64 {
         true -> UnchangedIdentityResult { found: true, identity: child_id },
         false -> {
@@ -291,8 +288,7 @@ machine has_duplicate_origin_inner(
 ) -> bool
     requires row_cursor <= rows_len
     requires rows_len <= rows.length
-    terminates by rows_len - row_cursor
-{
+    terminates by rows_len - row_cursor {
     transition row_cursor == rows_len {
         true -> false,
         false -> {
@@ -311,8 +307,7 @@ machine has_duplicate_origin_rows(
 ) -> bool
     requires row_cursor <= rows_len
     requires rows_len <= rows.length
-    terminates by rows_len - row_cursor
-{
+    terminates by rows_len - row_cursor {
     transition row_cursor == rows_len {
         true -> false,
         false -> {
@@ -336,8 +331,7 @@ public machine unchanged_scalar_identity_with_scratch(
     visit_marks: @mutable [u8],
     done_identities: @mutable [u64]
 ) -> UnchangedIdentityResult
-    requires rows_len <= rows.length
-{
+    requires rows_len <= rows.length {
     transition has_duplicate_origin_rows(rows, 0u64, rows_len) {
         true -> UnchangedIdentityResult { found: false, identity: 0u64 },
         false -> {
@@ -388,8 +382,7 @@ public machine unchanged_scalar_identity(
     rows_len: u64,
     incoming_pool: @[u32]
 ) -> UnchangedIdentityResult
-    requires rows_len <= rows.length
-{
+    requires rows_len <= rows.length {
     mutable frames: [DfsFrame; 32];
     mutable visit_marks: [u8; 64];
     mutable done_identities: [u64; 64];

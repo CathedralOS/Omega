@@ -12,8 +12,7 @@ public machine declared_types_bound_stack_contains(
     active_count: u64,
     name_id: u32
 ) -> bool
-    requires active_count <= stack.length
-{
+    requires active_count <= stack.length {
     |bound_names|::bound_stack_contains(stack, active_count, name_id)
 }
 
@@ -24,8 +23,7 @@ public machine declared_types_push_bound_scope(
 ) -> u64
     requires active_count <= stack.length
     requires added_names.length <= stack.length - active_count
-    ensures active_count <= stack.length && added_names.length <= stack.length - active_count && result == active_count + added_names.length
-{
+    ensures active_count <= stack.length && added_names.length <= stack.length - active_count && result == active_count + added_names.length {
     |bound_names|::push_bound_scope(stack, active_count, added_names)
 }
 
@@ -42,8 +40,7 @@ public machine declared_types_plan_trait_const_param_rewrites(
     actions_out: @mutable [u8]
 ) -> |bound_names|::TraitRewriteSummary
     requires bound_len <= bound_stack.length
-    requires params.length <= actions_out.length
-{
+    requires params.length <= actions_out.length {
     |bound_names|::plan_trait_const_param_rewrites(params, bound_stack, bound_len, actions_out)
 }
 
@@ -60,8 +57,7 @@ public machine declared_types_insert_sorted_unique(
     value: u64
 ) -> u64
     requires len <= buf.length
-    ensures result <= buf.length
-{
+    ensures result <= buf.length {
     |dt|::insert_sorted_unique(buf, len, value)
 }
 
@@ -72,8 +68,7 @@ public machine declared_types_mark_header_references_checked(
     seen: @mutable [u64],
     marked: @mutable [bool]
 ) -> |dt|::HeaderMarkResult
-    ensures result.visited_count <= seen.length
-{
+    ensures result.visited_count <= seen.length {
     |dt|::mark_header_references_checked(nodes, root_id, pending, seen, marked)
 }
 
@@ -87,8 +82,7 @@ public machine declared_types_next_applied_match_pattern(
     patterns: @[|syntax_values|::MatchPattern],
     index: u64
 ) -> |static_operands|::AppliedPattern
-    requires index <= patterns.length
-{
+    requires index <= patterns.length {
     |static_operands|::next_applied_match_pattern(patterns, index)
 }
 
@@ -96,8 +90,7 @@ public machine declared_types_next_applied_transition_pattern(
     patterns: @[|syntax_control_flow|::TransitionPattern],
     index: u64
 ) -> |static_operands|::AppliedPattern
-    requires index <= patterns.length
-{
+    requires index <= patterns.length {
     |static_operands|::next_applied_transition_pattern(patterns, index)
 }
 

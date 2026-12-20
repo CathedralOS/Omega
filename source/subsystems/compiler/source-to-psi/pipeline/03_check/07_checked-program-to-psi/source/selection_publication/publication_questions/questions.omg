@@ -193,8 +193,7 @@ public machine build_requirement_selections(
         idx: u64
     ) -> bool
         requires count <= buffer.length && idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx >= count {
             true -> true,
             false ->
@@ -211,8 +210,7 @@ public machine build_requirement_selections(
         heap_len: u64
     )
         requires heap_len <= buffer.length && root < heap_len
-        terminates by heap_len - root
-    {
+        terminates by heap_len - root {
         let remaining_after_root: u64 = (heap_len - root) - 1u64;
         transition root < remaining_after_root {
             true -> {
@@ -252,8 +250,7 @@ public machine build_requirement_selections(
         count: u64
     )
         requires count <= buffer.length && idx <= count
-        terminates by idx
-    {
+        terminates by idx {
         transition idx > 0u64 {
             true -> {
                 let parent: u64 = idx - 1u64;
@@ -269,8 +266,7 @@ public machine build_requirement_selections(
         end: u64
     )
         requires end <= buffer.length
-        terminates by end
-    {
+        terminates by end {
         transition end > 1u64 {
             true -> {
                 let last: u64 = end - 1u64;
@@ -289,8 +285,7 @@ public machine build_requirement_selections(
         limit: u64,
         _sort_index: u64
     )
-        requires _sort_index <= buffer.length
-    {
+        requires _sort_index <= buffer.length {
         let count: u64 = match limit <= buffer.length {
             true -> limit,
             false -> buffer.length
@@ -311,8 +306,7 @@ public machine build_requirement_selections(
         unique_count: u64
     ) -> RequirementTableBuildResult
         requires scan_index <= buffer.length
-        terminates by buffer.length - scan_index
-    {
+        terminates by buffer.length - scan_index {
         transition scan_index >= limit || scan_index >= buffer.length {
             true -> RequirementTableBuildResult { status: QUESTIONS_OK, unique_entry_count: unique_count },
             false -> {
@@ -388,8 +382,7 @@ public machine lookup_requirement_selection(
         remaining_span: u64
     ) -> u64
         requires low_index <= entries.length && remaining_span <= entries.length - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span == 0u64 {
             true -> 0u64,
             false -> {
@@ -492,8 +485,7 @@ public machine lookup_call_origin(
     ) -> u64
         requires low_index <= calls.length && remaining_span <= calls.length - low_index
         ensures result <= calls.length
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span == 0u64 {
             true -> low_index,
             false -> {
@@ -548,8 +540,7 @@ public machine collect_invocation_consent(
         admitted_count: u64
     ) -> ConsentCollectionResult
         requires question_index <= rows.length
-        terminates by rows.length - question_index
-    {
+        terminates by rows.length - question_index {
         transition question_index >= rows.length {
             true -> ConsentCollectionResult { status: QUESTIONS_OK, admitted_count: admitted_count },
             false -> {
@@ -679,8 +670,7 @@ machine lookup_unique_cleanup_question(
     ) -> u64
         requires low_index <= questions.length && remaining_span <= questions.length - low_index
         ensures result <= questions.length
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span == 0u64 {
             true -> low_index,
             false -> {
@@ -758,8 +748,7 @@ public machine build_cleanup_bindings(
         binding_count: u64
     ) -> CleanupBindingsResult
         requires request_index <= requests.length
-        terminates by requests.length - request_index
-    {
+        terminates by requests.length - request_index {
         transition request_index >= requests.length {
             true -> CleanupBindingsResult { status: QUESTIONS_OK, binding_count: binding_count },
             false -> {
@@ -803,8 +792,7 @@ public machine build_cleanup_bindings(
         idx: u64
     ) -> bool
         requires count <= buffer.length && idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx >= count {
             true -> true,
             false ->
@@ -821,8 +809,7 @@ public machine build_cleanup_bindings(
         heap_len: u64
     )
         requires heap_len <= buffer.length && root < heap_len
-        terminates by heap_len - root
-    {
+        terminates by heap_len - root {
         let remaining_after_root: u64 = (heap_len - root) - 1u64;
         transition root < remaining_after_root {
             true -> {
@@ -862,8 +849,7 @@ public machine build_cleanup_bindings(
         count: u64
     )
         requires count <= buffer.length && idx <= count
-        terminates by idx
-    {
+        terminates by idx {
         transition idx > 0u64 {
             true -> {
                 let parent: u64 = idx - 1u64;
@@ -879,8 +865,7 @@ public machine build_cleanup_bindings(
         end: u64
     )
         requires end <= buffer.length
-        terminates by end
-    {
+        terminates by end {
         transition end > 1u64 {
             true -> {
                 let last: u64 = end - 1u64;
@@ -899,8 +884,7 @@ public machine build_cleanup_bindings(
         limit: u64,
         _sort_index: u64
     )
-        requires _sort_index <= buffer.length
-    {
+        requires _sort_index <= buffer.length {
         let count: u64 = match limit <= buffer.length {
             true -> limit,
             false -> buffer.length
@@ -920,8 +904,7 @@ public machine build_cleanup_bindings(
         pair_index: u64
     ) -> bool
         requires pair_index <= buffer.length
-        terminates by buffer.length - pair_index
-    {
+        terminates by buffer.length - pair_index {
         transition pair_index == 0u64 || pair_index >= limit || pair_index >= buffer.length {
             true -> false,
             false -> {
@@ -956,8 +939,7 @@ public machine verify_cleanup_action(
         remaining_span: u64
     ) -> u32
         requires low_index <= bindings.length && remaining_span <= bindings.length - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span == 0u64 {
             true -> QUESTIONS_ERR_CLEANUP_QUESTION_NOT_UNIQUE,
             false -> {
@@ -1052,8 +1034,7 @@ public machine verify_build_sites_unique(
         idx: u64
     ) -> bool
         requires count <= buffer.length && idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx >= count {
             true -> true,
             false ->
@@ -1070,8 +1051,7 @@ public machine verify_build_sites_unique(
         heap_len: u64
     )
         requires heap_len <= buffer.length && root < heap_len
-        terminates by heap_len - root
-    {
+        terminates by heap_len - root {
         let remaining_after_root: u64 = (heap_len - root) - 1u64;
         transition root < remaining_after_root {
             true -> {
@@ -1111,8 +1091,7 @@ public machine verify_build_sites_unique(
         count: u64
     )
         requires count <= buffer.length && idx <= count
-        terminates by idx
-    {
+        terminates by idx {
         transition idx > 0u64 {
             true -> {
                 let parent: u64 = idx - 1u64;
@@ -1128,8 +1107,7 @@ public machine verify_build_sites_unique(
         end: u64
     )
         requires end <= buffer.length
-        terminates by end
-    {
+        terminates by end {
         transition end > 1u64 {
             true -> {
                 let last: u64 = end - 1u64;
@@ -1148,8 +1126,7 @@ public machine verify_build_sites_unique(
         limit: u64,
         _sort_index: u64
     )
-        requires _sort_index <= buffer.length
-    {
+        requires _sort_index <= buffer.length {
         let count: u64 = match limit <= buffer.length {
             true -> limit,
             false -> buffer.length
@@ -1169,8 +1146,7 @@ public machine verify_build_sites_unique(
         pair_index: u64
     ) -> bool
         requires pair_index <= buffer.length
-        terminates by buffer.length - pair_index
-    {
+        terminates by buffer.length - pair_index {
         transition pair_index == 0u64 || pair_index >= limit || pair_index >= buffer.length {
             true -> false,
             false -> {
@@ -1198,8 +1174,7 @@ public machine verify_heads_in_block_order(
         head_index: u64
     ) -> u32
         requires head_index <= rows.length
-        terminates by rows.length - head_index
-    {
+        terminates by rows.length - head_index {
         transition head_index == 0u64 || head_index >= rows.length {
             true -> QUESTIONS_OK,
             false -> {
@@ -1271,8 +1246,7 @@ public machine lookup_unique_construction(
     ) -> u64
         requires low_index <= rows.length && remaining_span <= rows.length - low_index
         ensures result <= rows.length
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span == 0u64 {
             true -> low_index,
             false -> {
@@ -1337,8 +1311,7 @@ public machine match_folded_call_head(
         remaining_span: u64
     ) -> u32
         requires low_index <= edges.length && remaining_span <= edges.length - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span == 0u64 {
             true -> QUESTION_ABSENT,
             false -> {
@@ -1377,8 +1350,7 @@ public machine match_folded_call_head(
         remaining_span: u64
     ) -> u32
         requires low_index <= heads.length && remaining_span <= heads.length - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span == 0u64 {
             true -> QUESTION_ABSENT,
             false -> {

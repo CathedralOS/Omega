@@ -82,8 +82,7 @@ public machine macho_dylib_command_size(
 ) -> u64
     requires path_len <= MAX_MACHO_DYLIB_COMMAND_PATH_LEN
     ensures result >= MACHO_DYLIB_HEADER_SIZE + path_len + 1u64 && result <= 2147483648u64
-    reaches none
-{
+    reaches none {
     |cs|::align_up(MACHO_DYLIB_HEADER_SIZE + path_len + 1u64, 8u64)
 }
 
@@ -92,8 +91,7 @@ public machine macho_data_segment_index(
     bss_size: u64,
     is_dylib: bool
 ) -> u8
-    reaches none
-{
+    reaches none {
     match data_len == 0u64 && bss_size == 0u64 {
         true -> 255u8,
         false ->
@@ -121,8 +119,7 @@ public machine plan_macho_container(
         && inp.dylib_commands_size <= MAX_MACHO_DYLIB_COMMANDS_SIZE
         && inp.identity_command_size <= MAX_MACHO_IDENTITY_COMMAND_SIZE
         && inp.code_signature_identifier_len <= |cs|::MAX_IDENT_LEN
-    reaches none
-{
+    reaches none {
     let page_size: u64 = |misa|::macho_isa_page_size(inp.isa);
     let has_imports: bool = inp.import_count > 0u64;
     let has_dyld_info: bool = inp.rebase_size > 0u64 || has_imports;

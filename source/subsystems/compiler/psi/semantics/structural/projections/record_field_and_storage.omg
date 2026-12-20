@@ -11,8 +11,7 @@ machine path_has_referent_loop(
 ) -> bool
     requires len <= segs.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx >= len) {
         true -> false,
         false -> {
@@ -30,8 +29,7 @@ public machine primitive_store_preserves_custody(
     segs: @[|sp|::PathSegment],
     len: u64
 ) -> bool
-    requires len <= segs.length
-{
+    requires len <= segs.length {
     path_has_referent_loop(segs, len, 0u64) || (!has_claims && (multiplicity == 0u64 || (multiplicity == 1u64 && len > 0u64)))
 }
 
@@ -98,8 +96,7 @@ public machine relative_path(
     selected: @[|sp|::PathSegment],
     stored: @[|sp|::PathSegment]
 ) -> RelativePath
-    reaches none
-{
+    reaches none {
     transition {
         selected.length > stored.length -> RelativePath::Missing,
         _ -> match_prefix(selected, stored, 0u64)
@@ -112,8 +109,7 @@ public machine relative_path(
     ) -> RelativePath
         requires position <= selected.length, selected.length <= stored.length
         reaches none
-        terminates by selected.length - position
-    {
+        terminates by selected.length - position {
         transition position < selected.length {
             false -> RelativePath::Matched {
                     span: |sp|::PathSpan { start: position, len: stored.length - position }
@@ -139,8 +135,7 @@ public machine stored_descriptor_expansion_count(
     extents: @[u64],
     maximum: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     transition {
         maximum == 0u64 -> 0u64,
         _ -> count_places(path, extents, maximum, 0u64, 1u64)
@@ -155,8 +150,7 @@ public machine stored_descriptor_expansion_count(
     ) -> u64
         requires position <= path.length
         reaches none
-        terminates by path.length - position
-    {
+        terminates by path.length - position {
         transition {
             position == path.length && extents.length == 0u64 -> count,
             position == path.length -> 0u64,
@@ -182,8 +176,7 @@ public machine stored_descriptor_paths(
     maximum: u64,
     output: @mutable [|sp|::PathSegment]
 ) -> u64
-    reaches none
-{
+    reaches none {
     let count: u64 = stored_descriptor_expansion_count(path, extents, maximum);
     transition {
         count == 0u64 || path.length == 0u64 -> count,
@@ -201,8 +194,7 @@ public machine stored_descriptor_paths(
     ) -> u64
         requires ordinal <= count, start <= output.length
         reaches none
-        terminates by count - ordinal
-    {
+        terminates by count - ordinal {
         transition {
             ordinal == count -> count,
             path.length > output.length - start -> 0u64,
@@ -225,8 +217,7 @@ public machine stored_descriptor_paths(
     ) -> bool
         requires remaining <= path.length, remaining <= output.length
         reaches none
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> ordinal == 0u64,
             false -> {

@@ -8,16 +8,14 @@ public trait ColdCallSplitTests {
 public data ColdCallSplitTestFn = machine() crashes? Trap;
 
 public machine run_cold_call_split_test<const Test: ColdCallSplitTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_ok(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         _ -> {
@@ -28,8 +26,7 @@ machine require_ok(
 
 public machine test_find_conditional_cold_call_blocks_loop_fast_vs_cold_path()
     satisfies ColdCallSplitTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // CFG:
     // 0: entry -> 1 (header)
     // 1: header -> 2 (cold refill block, has call), 3 (latch, also has call? no; 4 is outside loop)
@@ -60,8 +57,7 @@ public machine test_find_conditional_cold_call_blocks_loop_fast_vs_cold_path()
 
 public machine test_build_block_call_intervals_merges_adjacent_and_rejects_def_pin()
     satisfies ColdCallSplitTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 6 instructions: calls at 1, 3, 5. Inst 4 touches reg, inst 2 does not.
     // Expect merged [1..3] and separate [5..5].
     let touches: [bool; 6] = [false, false, false, false, true, false];
@@ -79,8 +75,7 @@ public machine test_build_block_call_intervals_merges_adjacent_and_rejects_def_p
 
 public machine test_candidate_eligibility_rejects_hot_call_and_accepts_cold_only()
     satisfies ColdCallSplitTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let gpr_class: |ccs|::UnitMask128 = |ccs|::UnitMask128 { lo: 15u64, hi: 0u64 };
     let fp_only_clobber: |ccs|::UnitMask128 = |ccs|::UnitMask128 { lo: 0u64, hi: 1u64 };
     let gpr_clobber: |ccs|::UnitMask128 = |ccs|::UnitMask128 { lo: 4u64, hi: 0u64 };
@@ -123,8 +118,7 @@ public machine test_candidate_eligibility_rejects_hot_call_and_accepts_cold_only
 
 public machine test_spill_width_live_across_gates_and_emission()
     satisfies ColdCallSplitTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Spill width mapping.
     require_ok(|ccs|::spill_width_for_register(|ccs|::SCALAR_KIND_INTEGER, 64u32) == |ccs|::SPILL_WIDTH_WORD);
     require_ok(|ccs|::spill_width_for_register(|ccs|::SCALAR_KIND_INTEGER, 128u32) == |ccs|::SPILL_WIDTH_PACKED128);
@@ -169,8 +163,7 @@ public machine test_spill_width_live_across_gates_and_emission()
 
 public machine test_fail_closed_malformed_cfg_unsorted_calls_and_inconsistent_hot_site()
     satisfies ColdCallSplitTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. OOB edge and non-reflexive dominance matrix fail closed by clearing cold_out to all false.
     let bad_edges: [|ccs|::CfgEdge; 7] = [
         |ccs|::CfgEdge { src: 0u32, dst: 1u32 },
@@ -233,8 +226,7 @@ public machine test_fail_closed_malformed_cfg_unsorted_calls_and_inconsistent_ho
 
 public machine test_find_conditional_cold_call_blocks_with_scratch_above_64_blocks()
     satisfies ColdCallSplitTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 70-block CFG (> 64 blocks, 2 dominance words per block = 140 u64 words):
     // Linear entry chain 0 -> 1 -> ... -> 65 (loop header)
     // 65 -> 66 (cold call block, does NOT dominate latch 67), 65 -> 67 (latch)
@@ -332,8 +324,7 @@ public machine test_find_conditional_cold_call_blocks_with_scratch_above_64_bloc
             && in_loop.length == 70u64
             && seen.length == 70u64
             && block_index <= 70u64
-        terminates by 70u64 - block_index
-    {
+        terminates by 70u64 - block_index {
         transition block_index < 70u64 {
             true -> {
                 // Pre-dirty scratch buffers to verify O(block_count) reset clears them cleanly.

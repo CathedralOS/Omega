@@ -169,8 +169,7 @@ public machine align_up(
 ) -> u64
     requires alignment >= 1u64 && alignment <= 65536u64 && value <= 2147483648u64
     ensures result >= value && result <= value + alignment
-    reaches none
-{
+    reaches none {
     let mask: u64 = alignment - 1u64;
     let rem: u64 = match (alignment & mask) == 0u64 {
         true -> value & mask,
@@ -189,8 +188,7 @@ public machine code_signature_layout(
 ) -> CodeSignatureLayout
     requires code_limit <= MAX_CODE_LIMIT && identifier_len <= MAX_IDENT_LEN
     ensures result.page_size >= 4096u64 && result.page_size <= 16384u64 && result.blob_length <= 67108864u64
-    reaches none
-{
+    reaches none {
     let page_size: u64 = |misa|::macho_isa_page_size(isa);
     let page_count: u64 = match code_limit == 0u64 {
         true -> 0u64,
@@ -230,8 +228,7 @@ public machine code_signature_size(
 ) -> u64
     requires code_limit <= MAX_CODE_LIMIT && identifier_len <= MAX_IDENT_LEN
     ensures result <= 67108864u64
-    reaches none
-{
+    reaches none {
     code_signature_layout(code_limit, identifier_len, isa).blob_length
 }
 
@@ -242,8 +239,7 @@ machine write_be_u32_at(
 ) -> u64
     requires out.length >= 4u64 && pos <= out.length - 4u64
     ensures result == pos + 4u64
-    reaches none
-{
+    reaches none {
     out[pos] = ((v >> 24u32) & 0xffu32) as u8;
     out[pos + 1u64] = ((v >> 16u32) & 0xffu32) as u8;
     out[pos + 2u64] = ((v >> 8u32) & 0xffu32) as u8;
@@ -258,8 +254,7 @@ machine write_be_u64_at(
 ) -> u64
     requires out.length >= 8u64 && pos <= out.length - 8u64
     ensures result == pos + 8u64
-    reaches none
-{
+    reaches none {
     let hi: u32 = ((v >> 32u64) & 0xffffffffu64) as u32;
     let lo: u32 = (v & 0xffffffffu64) as u32;
     let p1: u64 = write_be_u32_at(out, pos, hi);
@@ -273,8 +268,7 @@ machine copy_into(
 ) -> u64
     requires src.length <= dst.length && pos <= dst.length - src.length
     ensures src.length <= dst.length && pos <= dst.length - src.length && result == pos + src.length
-    reaches none
-{
+    reaches none {
     loop (src, dst, pos, 0u64);
     pos + src.length
 
@@ -286,8 +280,7 @@ machine copy_into(
     )
         requires i <= src.length && dst_pos <= dst.length
         reaches none
-        terminates by src.length - i
-    {
+        terminates by src.length - i {
         transition i < src.length && dst_pos < dst.length {
             true -> {
                 dst[dst_pos] = src[i];
@@ -304,8 +297,7 @@ machine zero_fill(
     end: u64
 )
     requires start <= end && end <= dst.length
-    reaches none
-{
+    reaches none {
     loop (dst, start, end)
 
     machine loop(
@@ -315,8 +307,7 @@ machine zero_fill(
     )
         requires i <= end && end <= dst.length
         reaches none
-        terminates by end - i
-    {
+        terminates by end - i {
         transition i < end {
             true -> {
                 dst[i] = 0u8;
@@ -339,16 +330,14 @@ public machine sha256_small_bytes(
     sha_state: @mutable |sha|::Sha256,
     data: @[u8]
 ) -> [u8; 32]
-    requires data.length <= 8192u64
-{
+    requires data.length <= 8192u64 {
     sha256_bytes(sha_state, data)
 }
 
 public machine slice_is_all_zero(
     bytes: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     zero_prefix_length(bytes) == bytes.length
 }
 
@@ -357,8 +346,7 @@ public machine slice_is_all_zero(
 machine zero_prefix_length(
     bytes: @[u8]
 ) -> u64
-    reaches none
-{
+    reaches none {
     scan_chunks(bytes, 0u64)
 
     machine scan_chunks(
@@ -367,8 +355,7 @@ machine zero_prefix_length(
     ) -> u64
         requires offset <= data.length
         reaches none
-        terminates by data.length - offset
-    {
+        terminates by data.length - offset {
         transition data.length >= 8u64 && offset <= data.length - 8u64 {
             true -> {
                 let acc: u8 = data [offset] | data [offset + 1u64] | data [offset + 2u64] | data [offset + 3u64] | data [offset + 4u64] | data [offset + 5u64] | data [offset + 6u64] | data [offset + 7u64];
@@ -387,8 +374,7 @@ machine zero_prefix_length(
     ) -> u64
         requires offset <= data.length
         reaches none
-        terminates by data.length - offset
-    {
+        terminates by data.length - offset {
         transition offset < data.length {
             false -> offset,
             true ->
@@ -428,8 +414,7 @@ machine ident_has_nul(
 ) -> bool
     requires idx <= bytes.length
     reaches none
-    terminates by bytes.length - idx
-{
+    terminates by bytes.length - idx {
     transition idx < bytes.length {
         false -> false,
         true ->
@@ -453,8 +438,7 @@ public machine write_ad_hoc_code_signature(
     out: @mutable [u8]
 ) -> u64
     requires code_bytes.length <= MAX_CODE_LIMIT && identifier.length <= MAX_IDENT_LEN
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     let layout: CodeSignatureLayout = code_signature_layout(code_bytes.length, identifier.length, isa);
     match (isa != |misa|::MACHO_ISA_AARCH64 && isa != |misa|::MACHO_ISA_X86_64) || identifier.length == 0u64 || ident_has_nul(identifier, 0u64)
             || layout.blob_length > out.length || layout.blob_length < 256u64 || layout.blob_length > 67108864u64 || layout.page_size < 4096u64
@@ -548,8 +532,7 @@ public machine write_ad_hoc_code_signature(
             && page_idx <= page_count
             && code.length <= MAX_CODE_LIMIT
             && pos <= out.length
-        terminates by page_count - page_idx
-    {
+        terminates by page_count - page_idx {
         transition page_idx < page_count {
             false -> pos,
             true -> {
@@ -578,8 +561,7 @@ machine read_be_u32(
     offset: u64
 ) -> u32
     requires bytes.length >= 4u64 && offset <= bytes.length - 4u64
-    reaches none
-{
+    reaches none {
     ((bytes[offset] as u32) << 24u32) | ((bytes[offset + 1u64] as u32) << 16u32) | ((bytes[offset + 2u64] as u32) << 8u32) | (bytes[offset + 3u64] as u32)
 }
 
@@ -588,8 +570,7 @@ machine read_le_u32(
     offset: u64
 ) -> u32
     requires bytes.length >= 4u64 && offset <= bytes.length - 4u64
-    reaches none
-{
+    reaches none {
     |cb|::u32_from_le_bytes(bytes[offset], bytes[offset + 1u64], bytes[offset + 2u64], bytes[offset + 3u64])
 }
 
@@ -600,8 +581,7 @@ machine is_valid_utf8_range(
 ) -> bool
     requires pos <= end && end <= bytes.length
     reaches none
-    terminates by end - pos
-{
+    terminates by end - pos {
     transition pos < end {
         false -> true,
         true -> {
@@ -665,8 +645,7 @@ machine is_valid_utf8_range(
 public machine parse_code_signature_identifier(
     bytes: @[u8]
 ) -> IdentifierSpanResult
-    reaches none
-{
+    reaches none {
     match bytes.length < 32u64 {
         true -> IdentifierSpanResult { found: false, start: 0u64, len: 0u64 },
         false ->
@@ -691,8 +670,7 @@ public machine parse_code_signature_identifier(
     ) -> IdentifierSpanResult
         requires start <= i && i <= end && end <= bytes.length
         reaches none
-        terminates by end - i
-    {
+        terminates by end - i {
         transition i < end {
             true ->
                 match bytes[i] == 0u8 {
@@ -712,8 +690,7 @@ public machine parse_code_signature_identifier(
         sig_off: u64,
         sig_size: u64
     ) -> IdentifierSpanResult
-        reaches none
-    {
+        reaches none {
         match bytes.length >= 24u64 && sig_off <= 4294967295u64 && sig_size >= 24u64 && sig_size <= 4294967295u64 && sig_size <= bytes.length
                 && sig_off <= bytes.length - sig_size && sig_off <= bytes.length - 24u64 {
             false -> IdentifierSpanResult { found: false, start: 0u64, len: 0u64 },
@@ -769,8 +746,7 @@ public machine parse_code_signature_identifier(
     ) -> IdentifierSpanResult
         requires idx <= cmd_count && cursor <= commands_end && commands_end <= bytes.length
         reaches none
-        terminates by cmd_count - idx
-    {
+        terminates by cmd_count - idx {
         transition idx < cmd_count {
             false ->
                 match has_sig && cursor == commands_end {
@@ -880,8 +856,7 @@ machine hash_full_page(
     page: @[u8],
     zero_prefix: u64
 ) -> [u8; 32]
-    requires page.length == 4096u64 || page.length == 16384u64
-{
+    requires page.length == 4096u64 || page.length == 16384u64 {
     state.bad = false;
     state.h[0] = 1779033703u32 as + |numeric_policy|::Wrapping;
     state.h[1] = 3144134277u32 as + |numeric_policy|::Wrapping;
@@ -895,8 +870,7 @@ machine hash_full_page(
     state.out32
     // Process complete 64-byte blocks before encoding the bit count.
     machine hash_blocks(state: @mutable |sha|::Sha256, remaining: @[u8], consumed: u64, zero_prefix: u64)
-        requires remaining.length <= 16384u64 && consumed <= 16384u64 terminates by remaining.length
-    {
+        requires remaining.length <= 16384u64 && consumed <= 16384u64 terminates by remaining.length {
         transition remaining.length >= 64u64 && consumed <= 16320u64 {
             true -> {
                 // The page scan already classified the leading zero blocks
@@ -942,8 +916,7 @@ machine hash_full_page(
         index: u64
     )
         requires block.length == 64u64 && index <= 16u64
-        terminates by 16u64 - index
-    {
+        terminates by 16u64 - index {
         transition index < 16u64 {
             true -> {
                 let offset: u64 = index * 4u64;
@@ -960,8 +933,7 @@ machine hash_full_page(
         index: u64
     )
         requires index >= 16u64 && index <= 64u64
-        terminates by 64u64 - index
-    {
+        terminates by 64u64 - index {
         transition index < 64u64 {
             true -> {
                 let early: u32 in |numeric_policy|::Wrapping = state.w[index - 15];
@@ -980,8 +952,7 @@ machine hash_full_page(
         index: u64
     )
         requires index <= 8u64
-        terminates by 8u64 - index
-    {
+        terminates by 8u64 - index {
         transition index < 8u64 {
             true -> {
                 let word: u32 = state.h[index] as - |numeric_policy|::Wrapping;
@@ -1019,8 +990,7 @@ machine compress_page_block(
         last: u32 in |numeric_policy|::Wrapping
     )
         requires index <= 64u64
-        terminates by 64u64 - index
-    {
+        terminates by 64u64 - index {
         transition index < 64u64 {
             true -> {
                 let message: u32 in |numeric_policy|::Wrapping = match empty {

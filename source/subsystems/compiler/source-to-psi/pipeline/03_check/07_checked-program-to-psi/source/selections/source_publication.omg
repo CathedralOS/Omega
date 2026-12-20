@@ -200,14 +200,14 @@ public machine sort_and_dedup_u32(
         true -> bounded_count,
         false -> compact_step(values, bounded_count, 1u64, 1u64)
     }
+
     machine is_sorted(
         buffer: @[u32],
         count: u64,
         idx: u64
     ) -> bool
         requires count <= buffer.length && idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx >= count {
             true -> true,
             false ->
@@ -217,14 +217,14 @@ public machine sort_and_dedup_u32(
                 }
         }
     }
+
     machine sift_down(
         buffer: @mutable [u32],
         root: u64,
         heap_len: u64
     )
         requires heap_len <= buffer.length && root < heap_len
-        terminates by heap_len - root
-    {
+        terminates by heap_len - root {
         let remaining_after_root: u64 = (heap_len - root) - 1u64;
         transition root < remaining_after_root {
             true -> {
@@ -257,14 +257,14 @@ public machine sort_and_dedup_u32(
             false -> {}
         }
     }
+
     machine heapify(
         buffer: @mutable [u32],
         idx: u64,
         count: u64
     )
         requires count <= buffer.length && idx <= count
-        terminates by idx
-    {
+        terminates by idx {
         transition idx > 0u64 {
             true -> {
                 let parent: u64 = idx - 1u64;
@@ -274,13 +274,13 @@ public machine sort_and_dedup_u32(
             false -> {}
         }
     }
+
     machine extract(
         buffer: @mutable [u32],
         end: u64
     )
         requires end <= buffer.length
-        terminates by end
-    {
+        terminates by end {
         transition end > 1u64 {
             true -> {
                 let last: u64 = end - 1u64;
@@ -293,6 +293,7 @@ public machine sort_and_dedup_u32(
             false -> {}
         }
     }
+
     machine compact_step(
         buffer: @mutable [u32],
         count: u64,
@@ -300,8 +301,7 @@ public machine sort_and_dedup_u32(
         write_index: u64
     ) -> u64
         requires read_index <= buffer.length
-        terminates by buffer.length - read_index
-    {
+        terminates by buffer.length - read_index {
         transition read_index >= count || read_index >= buffer.length || write_index == 0u64 || write_index >= buffer.length {
             true -> write_index,
             false -> {
@@ -329,6 +329,7 @@ public machine binary_search_u32(
         false -> sorted_values.length
     };
     search(sorted_values, needle, 0u64, upper, upper)
+
     machine search(
         values: @[u32],
         target: u32,
@@ -339,8 +340,7 @@ public machine binary_search_u32(
         requires upper_bound <= values.length
         requires low_index <= upper_bound
         requires remaining_span <= upper_bound - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span == 0u64 {
             true -> false,
             false -> {
@@ -405,13 +405,13 @@ public machine issue_entry_custody(
             false -> 0u64
         }
     }
+
     machine clear_flags(
         flags: @mutable [bool],
         slot_index: u64
     )
         requires slot_index <= flags.length
-        terminates by flags.length - slot_index
-    {
+        terminates by flags.length - slot_index {
         transition slot_index >= flags.length {
             true -> {},
             false -> {
@@ -420,6 +420,7 @@ public machine issue_entry_custody(
             }
         }
     }
+
     machine process_entries(
         contracts: @[EntryContractInput],
         has_owners: bool,
@@ -430,8 +431,7 @@ public machine issue_entry_custody(
         written_count: u64
     ) -> u64
         requires contract_index <= contracts.length
-        terminates by contracts.length - contract_index
-    {
+        terminates by contracts.length - contract_index {
         transition contract_index >= contracts.length || written_count >= out_rows.length {
             true -> written_count,
             false -> {
@@ -472,6 +472,7 @@ public machine issue_entry_custody(
             }
         }
     }
+
     machine collect_calling(
         requests: @[CallingPolicyRequestInput],
         request_index: u64,
@@ -479,8 +480,7 @@ public machine issue_entry_custody(
         written_count: u64
     ) -> u64
         requires request_index <= requests.length
-        terminates by requests.length - request_index
-    {
+        terminates by requests.length - request_index {
         transition request_index >= requests.length || written_count >= out_ids.length {
             true -> written_count,
             false -> {
@@ -532,13 +532,13 @@ public machine compute_numeric_review_requirements(
             }
         }
     }
+
     machine clear_bitmap(
         bitmap: @mutable [bool],
         slot_index: u64
     )
         requires slot_index <= bitmap.length
-        terminates by bitmap.length - slot_index
-    {
+        terminates by bitmap.length - slot_index {
         transition slot_index >= bitmap.length {
             true -> {},
             false -> {
@@ -547,6 +547,7 @@ public machine compute_numeric_review_requirements(
             }
         }
     }
+
     machine mark_numeric_boundaries(
         rows: @[NumericBoundaryRow],
         row_index: u64,
@@ -554,8 +555,7 @@ public machine compute_numeric_review_requirements(
         counted: u64
     ) -> u64
         requires row_index <= rows.length && counted <= row_index
-        terminates by rows.length - row_index
-    {
+        terminates by rows.length - row_index {
         transition row_index >= rows.length {
             true -> counted,
             false -> {
@@ -577,6 +577,7 @@ public machine compute_numeric_review_requirements(
             }
         }
     }
+
     machine copy_all_numeric(
         rows: @[NumericBoundaryRow],
         row_index: u64,
@@ -584,8 +585,7 @@ public machine compute_numeric_review_requirements(
         written_count: u64
     ) -> u64
         requires row_index <= rows.length
-        terminates by rows.length - row_index
-    {
+        terminates by rows.length - row_index {
         transition row_index >= rows.length || written_count >= out_ids.length {
             true -> written_count,
             false -> {
@@ -600,6 +600,7 @@ public machine compute_numeric_review_requirements(
             }
         }
     }
+
     machine scan_reached_calls(
         calls: @[MachineBoundaryCallRow],
         reached_machines: @[bool],
@@ -609,8 +610,7 @@ public machine compute_numeric_review_requirements(
         written_count: u64
     ) -> u64
         requires call_index <= calls.length
-        terminates by calls.length - call_index
-    {
+        terminates by calls.length - call_index {
         transition call_index >= calls.length || written_count >= out_ids.length {
             true -> written_count,
             false -> {
@@ -741,14 +741,14 @@ public machine allows_supplied_library_question(
         true -> false,
         false -> check_question_package_custody(questions, declarations, question_id, 0u64)
     }
+
     machine check_declaration_is_package(
         declaration_rows: @[SelectionDeclarationRow],
         target_declaration_id: u32,
         declaration_index: u64
     ) -> bool
         requires declaration_index <= declaration_rows.length
-        terminates by declaration_rows.length - declaration_index
-    {
+        terminates by declaration_rows.length - declaration_index {
         transition declaration_index >= declaration_rows.length {
             true -> false,
             false -> {
@@ -760,6 +760,7 @@ public machine allows_supplied_library_question(
             }
         }
     }
+
     machine check_question_package_custody(
         question_rows: @[SelectionQuestionRow],
         declaration_rows: @[SelectionDeclarationRow],
@@ -767,8 +768,7 @@ public machine allows_supplied_library_question(
         question_index: u64
     ) -> bool
         requires question_index <= question_rows.length
-        terminates by question_rows.length - question_index
-    {
+        terminates by question_rows.length - question_index {
         transition question_index >= question_rows.length {
             true -> false,
             false -> {
@@ -833,14 +833,14 @@ public machine admit_captured_execution(
             }
         }
     }
+
     machine find_descriptor_machine(
         descriptor_rows: @[DescriptorEntryRow],
         target_descriptor_id: u32,
         descriptor_index: u64
     ) -> u32
         requires descriptor_index <= descriptor_rows.length
-        terminates by descriptor_rows.length - descriptor_index
-    {
+        terminates by descriptor_rows.length - descriptor_index {
         transition descriptor_index >= descriptor_rows.length {
             true -> NO_VALUE,
             false -> {
@@ -852,14 +852,14 @@ public machine admit_captured_execution(
             }
         }
     }
+
     machine find_question_selected_kind(
         question_rows: @[SelectionQuestionRow],
         target_question_id: u32,
         question_index: u64
     ) -> u8
         requires question_index <= question_rows.length
-        terminates by question_rows.length - question_index
-    {
+        terminates by question_rows.length - question_index {
         transition question_index >= question_rows.length {
             true -> 255u8,
             false -> {
@@ -871,6 +871,7 @@ public machine admit_captured_execution(
             }
         }
     }
+
     machine collect_admitted_joins(
         join_rows: @[SelectionJoinRow],
         question_rows: @[SelectionQuestionRow],
@@ -881,8 +882,7 @@ public machine admit_captured_execution(
         written_count: u64
     ) -> CollectAdmittedResult
         requires join_index <= join_rows.length
-        terminates by join_rows.length - join_index
-    {
+        terminates by join_rows.length - join_index {
         transition join_index >= join_rows.length {
             true -> CollectAdmittedResult { status: ADMIT_OK, admitted_count: written_count },
             false -> {
@@ -959,6 +959,7 @@ public machine admit_captured_execution(
             }
         }
     }
+
     machine sort_captured_calls(
         calls: @mutable [CapturedCallKey],
         call_count: u64
@@ -974,14 +975,14 @@ public machine admit_captured_execution(
             },
             false -> {}
         }
+
         machine is_sorted(
             buffer: @[CapturedCallKey],
             count: u64,
             idx: u64
         ) -> bool
             requires count <= buffer.length && idx <= count
-            terminates by count - idx
-        {
+            terminates by count - idx {
             transition idx >= count {
                 true -> true,
                 false ->
@@ -991,14 +992,14 @@ public machine admit_captured_execution(
                     }
             }
         }
+
         machine sift_down(
             buffer: @mutable [CapturedCallKey],
             root: u64,
             heap_len: u64
         )
             requires heap_len <= buffer.length && root < heap_len
-            terminates by heap_len - root
-        {
+            terminates by heap_len - root {
             let remaining_after_root: u64 = (heap_len - root) - 1u64;
             transition root < remaining_after_root {
                 true -> {
@@ -1031,14 +1032,14 @@ public machine admit_captured_execution(
                 false -> {}
             }
         }
+
         machine heapify(
             buffer: @mutable [CapturedCallKey],
             idx: u64,
             count: u64
         )
             requires count <= buffer.length && idx <= count
-            terminates by idx
-        {
+            terminates by idx {
             transition idx > 0u64 {
                 true -> {
                     let parent: u64 = idx - 1u64;
@@ -1048,13 +1049,13 @@ public machine admit_captured_execution(
                 false -> {}
             }
         }
+
         machine extract(
             buffer: @mutable [CapturedCallKey],
             end: u64
         )
             requires end <= buffer.length
-            terminates by end
-        {
+            terminates by end {
             transition end > 1u64 {
                 true -> {
                     let last: u64 = end - 1u64;
@@ -1068,6 +1069,7 @@ public machine admit_captured_execution(
             }
         }
     }
+
     machine binary_search_captured_call(
         sorted_calls: @[CapturedCallKey],
         call_count: u64,
@@ -1078,6 +1080,7 @@ public machine admit_captured_execution(
             false -> sorted_calls.length
         };
         search(sorted_calls, needle, 0u64, upper, upper)
+
         machine search(
             calls: @[CapturedCallKey],
             target: CapturedCallKey,
@@ -1088,8 +1091,7 @@ public machine admit_captured_execution(
             requires upper_bound <= calls.length
             requires low_index <= upper_bound
             requires remaining_span <= upper_bound - low_index
-            terminates by remaining_span
-        {
+            terminates by remaining_span {
             transition remaining_span == 0u64 {
                 true -> false,
                 false -> {
@@ -1117,6 +1119,7 @@ public machine admit_captured_execution(
             }
         }
     }
+
     machine verify_required_calls(
         required: @[CapturedCallKey],
         sorted_admitted: @[CapturedCallKey],
@@ -1124,8 +1127,7 @@ public machine admit_captured_execution(
         call_index: u64
     ) -> u8
         requires call_index <= required.length
-        terminates by required.length - call_index
-    {
+        terminates by required.length - call_index {
         transition call_index >= required.length {
             true -> ADMIT_OK,
             false -> {

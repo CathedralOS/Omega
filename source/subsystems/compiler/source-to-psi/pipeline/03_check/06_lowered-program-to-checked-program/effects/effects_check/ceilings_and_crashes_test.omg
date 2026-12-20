@@ -15,8 +15,7 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     match condition {
         true -> {},
         false -> {
@@ -38,8 +37,7 @@ machine prop_kind_checked(
 
 public machine test_ceilings_service_rows_envelopes_and_containment_twins()
     satisfies CeilingsAndCrashesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Service hierarchy: 10 (root), 20 (parent 10).
     let service_decls: [|operational|::ServiceDeclRow; 2] = [
         |operational|::ServiceDeclRow { service_id: 10u64, parent_start: 0u32, parent_end: 0u32 },
@@ -221,8 +219,7 @@ public machine test_ceilings_service_rows_envelopes_and_containment_twins()
 
 public machine test_ceilings_machine_boundary_and_root_reach_audit_twins()
     satisfies CeilingsAndCrashesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let service_decls: [|operational|::ServiceDeclRow; 2] = [
         |operational|::ServiceDeclRow { service_id: 10u64, parent_start: 0u32, parent_end: 0u32 },
         |operational|::ServiceDeclRow { service_id: 20u64, parent_start: 0u32, parent_end: 0u32 }
@@ -388,8 +385,7 @@ public machine test_ceilings_machine_boundary_and_root_reach_audit_twins()
 
 public machine test_ceilings_selected_higher_order_and_open_abstract_call_twins()
     satisfies CeilingsAndCrashesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let service_pool: [u64; 1] = [10u64];
     let entry_pool: [|cc|::CeilingEntry; 2] = [
         |cc|::CeilingEntry {
@@ -653,8 +649,7 @@ public machine test_ceilings_selected_higher_order_and_open_abstract_call_twins(
 
 public machine test_ceilings_installation_refinement_and_forwarding_helper_closures()
     satisfies CeilingsAndCrashesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Service pool: [100 (ConditionalSvc), 200 (FixedSvc)]
     let service_pool: [u64; 2] = [100u64, 200u64];
     let empty_env: |cc|::CeilingEnvelope = |cc|::empty_envelope();
@@ -820,8 +815,7 @@ public machine test_ceilings_installation_refinement_and_forwarding_helper_closu
 
 public machine test_crashes_route_coverage_and_goal_composition_twins()
     satisfies CeilingsAndCrashesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Buckets: Trap = [Truth], Abort = [], OutOfMemory = [Atom 77, Atom 88]
     let guards: [|cc|::CrashRouteGuardRow; 3] = [
         |cc|::CrashRouteGuardRow { kind: |cc|::GUARD_TRUTH, predicate_atom_id: 0u32 },
@@ -1004,8 +998,7 @@ public machine test_crashes_route_coverage_and_goal_composition_twins()
 
 public machine test_crashes_sites_cpu_obligations_and_trapping_integer_twins()
     satisfies CeilingsAndCrashesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let guards: [|cc|::CrashRouteGuardRow; 1] = [|cc|::CrashRouteGuardRow { kind: |cc|::GUARD_PREDICATE, predicate_atom_id: 300u32 }];
     let buckets: [|cc|::CrashRouteBucketRow; 1] = [|cc|::CrashRouteBucketRow { cause: |cc|::CRASH_CAUSE_TRAP, cause_user_id: 0u32, alternative_start: 0u32, alternative_end: 1u32 }];
     let blocks: [|cc|::CrashBlockRow; 1] = [|cc|::CrashBlockRow { terminator_kind: |cc|::CRASH_TERM_CRASH, crash_cause: |cc|::CRASH_CAUSE_TRAP, crash_user_id: 0u32, site_guard_start: 0u32, site_guard_end: 1u32, invocation_site_id: 0u64 }];
@@ -1182,8 +1175,7 @@ public machine test_crashes_sites_cpu_obligations_and_trapping_integer_twins()
 
 public machine test_crashes_undeclared_postorder_and_narrowing_twins()
     satisfies CeilingsAndCrashesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source_guards: [|cc|::CrashRouteGuardRow; 1] = [|cc|::CrashRouteGuardRow { kind: |cc|::GUARD_TRUTH, predicate_atom_id: 0u32 }];
     let source_buckets: [|cc|::CrashRouteBucketRow; 1] = [|cc|::CrashRouteBucketRow { cause: |cc|::CRASH_CAUSE_TRAP, cause_user_id: 0u32, alternative_start: 0u32, alternative_end: 1u32 }];
     // Call graph: 0 (id 10) -> 1 (id 20) -> 2 (id 30); machine 3 (id 40) is user-declared (ineligible).
@@ -1305,8 +1297,7 @@ public machine test_crashes_undeclared_postorder_and_narrowing_twins()
 
 public machine test_static_reach_validation_substitution_and_closure_twins()
     satisfies CeilingsAndCrashesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let presence_rows: [|cc|::StaticMachinePresenceRow; 2] = [
         |cc|::StaticMachinePresenceRow { machine_id: 1u64, has_declaration: false },
         |cc|::StaticMachinePresenceRow { machine_id: 2u64, has_declaration: false }
@@ -1554,8 +1545,7 @@ public machine test_static_reach_validation_substitution_and_closure_twins()
 
 public machine test_ceilings_check_form_and_requirement_envelope_validation_twins()
     satisfies CeilingsAndCrashesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let service_pool: [u64; 2] = [10u64, 20u64];
     let entry_pool: [|cc|::CeilingEntry; 1] = [|cc|::CeilingEntry { kind: |cc|::ENTRY_SERVICE, id_or_param: 10u64, path_hash: 0u64 }];
     let valid_env: |cc|::CeilingEnvelope = |cc|::CeilingEnvelope {
@@ -1630,8 +1620,7 @@ public machine test_ceilings_check_form_and_requirement_envelope_validation_twin
 
 public machine test_refinement_reach_and_static_applications_fail_closed_on_overflow_and_bad_spans()
     satisfies CeilingsAndCrashesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let service_pool: [u64; 2] = [100u64, 200u64];
     let boundaries: [|cc|::BoundaryCeilingRecord; 1] = [|cc|::BoundaryCeilingRecord { boundary_id: 1u64, service_reach_is_installation_bound: false, published_reach_start: 0u32, published_reach_end: 2u32,.. }];
     let edges: [|cc|::RefinementCallEdge; 2] = [
@@ -1933,8 +1922,7 @@ public machine test_refinement_reach_and_static_applications_fail_closed_on_over
 
 public machine test_call_and_static_reach_overflow_and_bad_spans_fail_closed()
     satisfies CeilingsAndCrashesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let service_pool: [u64; 2] = [10u64, 20u64];
     let entry_pool: [|cc|::CeilingEntry; 2] = [
         |cc|::CeilingEntry {
@@ -2192,8 +2180,7 @@ public machine test_call_and_static_reach_overflow_and_bad_spans_fail_closed()
 
 public machine test_native_borrow_ceiling_refusal_and_admission_twins()
     satisfies CeilingsAndCrashesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Service IDs: 1 = Unsafe, 2 = UnsafeNativeBorrow (parent = 1).
     let service_pool: [u64; 2] = [1u64, 2u64];
     let entry_pool: [|cc|::CeilingEntry; 1] = [|cc|::CeilingEntry { kind: |cc|::ENTRY_SERVICE, id_or_param: 1u64, path_hash: 0u64 }];

@@ -456,8 +456,7 @@ machine fill_u64_step(
 ) -> u64
     requires count <= buf.length
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     match index < count {
         false -> count,
         true -> {
@@ -474,8 +473,7 @@ machine zero_u64_step(
 ) -> u64
     requires count <= buf.length
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     fill_u64_step(buf, count, 0u64, index)
 }
 
@@ -489,8 +487,7 @@ machine count_transfer_sources_step(
     requires edge_count <= edges.length
     requires eq_count < offsets.length
     requires index <= edge_count
-    terminates by edge_count - index
-{
+    terminates by edge_count - index {
     match index < edge_count {
         false -> true,
         true -> {
@@ -519,8 +516,7 @@ machine prefix_sum_offsets_step(
 ) -> u64
     requires eq_count < offsets.length
     requires index <= eq_count
-    terminates by eq_count - index
-{
+    terminates by eq_count - index {
     match index < eq_count {
         false -> offsets[eq_count],
         true -> {
@@ -546,8 +542,7 @@ machine copy_u64_step(
     requires count <= src.length
     requires count <= dst.length
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     match index < count {
         false -> count,
         true -> {
@@ -568,8 +563,7 @@ machine scatter_transfers_step(
     requires edge_count <= edges.length
     requires eq_count <= cursors.length
     requires index <= edge_count
-    terminates by edge_count - index
-{
+    terminates by edge_count - index {
     match index < edge_count {
         false -> true,
         true -> {
@@ -660,8 +654,7 @@ machine seed_worklist_step(
     requires pending_len <= index
     requires index <= eq_count
     ensures result <= eq_count
-    terminates by eq_count - index
-{
+    terminates by eq_count - index {
     match index < eq_count {
         false -> pending_len,
         true -> {
@@ -711,8 +704,7 @@ machine propagate_transfers_step(
     requires edge_pos <= edge_end
     requires pending_len <= pending.length
     ensures result.len <= pending.length
-    terminates by edge_end - edge_pos
-{
+    terminates by edge_end - edge_pos {
     match edge_pos < edge_end {
         false -> TransferPushResult { ok: true, len: pending_len },
         true -> {
@@ -810,8 +802,7 @@ machine solve_worklist_step(
     requires eq_count < offsets.length
     requires eq_count <= queued.length
     requires pending_len <= pending.length
-    terminates by steps_left
-{
+    terminates by steps_left {
     match pending_len == 0u64 {
         true -> true,
         false ->
@@ -913,8 +904,7 @@ machine retire_crossed_observation_seeds_step(
 ) -> u64
     requires eq_count <= equations.length
     requires index <= eq_count
-    terminates by eq_count - index
-{
+    terminates by eq_count - index {
     match index < eq_count {
         false -> eq_count,
         true -> {
@@ -956,8 +946,7 @@ machine any_selector_entry_crossed_step(
     index: u64
 ) -> bool
     requires index <= selector_entries.length
-    terminates by selector_entries.length - index
-{
+    terminates by selector_entries.length - index {
     match index < selector_entries.length {
         false -> false,
         true -> {
@@ -995,8 +984,7 @@ machine apply_fallbacks_reverse_step(
     requires eq_count <= pending.length
     requires remaining <= fallbacks.length
     requires root < eq_count
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> SolveStepResult { ok: true, reached: current_solved },
         false -> {
@@ -1289,8 +1277,7 @@ public machine solved_init_lookup(
         steps_left: u64
     ) -> SolvedInitLookup
         requires slots.length > 0u64 && slot_idx < slots.length
-        terminates by steps_left
-    {
+        terminates by steps_left {
         transition steps_left == 0u64 {
             true -> SolvedInitLookup { hit: false, reached: reached_unknown(), max_depth: 0u64 },
             false -> {
@@ -1355,8 +1342,7 @@ public machine solved_init_record(
         steps_left: u64
     ) -> bool
         requires slots.length > 0u64 && slot_idx < slots.length
-        terminates by steps_left
-    {
+        terminates by steps_left {
         transition steps_left == 0u64 {
             true -> false,
             false -> {

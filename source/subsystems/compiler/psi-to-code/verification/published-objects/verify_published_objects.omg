@@ -35,6 +35,7 @@ public data RetainedInputsMatch [copy] {
 
 public data EmittedFunctionAbi [copy] {
     machine: u32;
+
     has_scalar_abi: bool;
     scalar_abi_hash: u64;
     has_mixed_abi: bool;
@@ -46,6 +47,7 @@ public data EmittedFunctionAbi [copy] {
 
 public data LoweredFunctionAbi [copy] {
     machine: u32;
+
     has_scalar_abi: bool;
     scalar_abi_hash: u64;
     has_mixed_abi: bool;
@@ -166,8 +168,7 @@ public machine verify_function_abis(
         function_index: u64
     ) -> bool
         requires function_index >= 1u64 && function_index <= targeted.length
-        terminates by targeted.length - function_index
-    {
+        terminates by targeted.length - function_index {
         transition function_index < targeted.length {
             true ->
                 match targeted[function_index - 1u64].machine < targeted[function_index].machine {
@@ -182,8 +183,7 @@ public machine verify_function_abis(
         targeted: @[LoweredFunctionAbi],
         machine_id: u32
     ) -> UniqueLowered
-        ensures !result.unique || result.index < targeted.length
-    {
+        ensures !result.unique || result.index < targeted.length {
         let direct_index: u64 = machine_id as u64;
         transition direct_index < targeted.length && targeted[direct_index].machine == machine_id {
             true -> UniqueLowered { unique: true, index: direct_index },
@@ -198,8 +198,7 @@ public machine verify_function_abis(
         ) -> UniqueLowered
             requires low_index <= targeted.length && remaining_span <= targeted.length - low_index
             ensures !result.unique || result.index < targeted.length
-            terminates by remaining_span
-        {
+            terminates by remaining_span {
             transition remaining_span > 0u64 {
                 true -> {
                     let half_span: u64 = remaining_span / 2u64;
@@ -208,7 +207,9 @@ public machine verify_function_abis(
                         true -> {
                             let mid: u64 = low_index + half_span;
                             let cur: u32 = targeted[mid].
+
                             machine;
+
                             match cur == machine_id {
                                 true -> UniqueLowered { unique: true, index: mid },
                                 _ ->
@@ -241,8 +242,7 @@ public machine verify_function_abis(
     ) -> UniqueLowered
         requires function_index <= targeted.length && (!seen || found_index < targeted.length)
         ensures !result.unique || result.index < targeted.length
-        terminates by targeted.length - function_index
-    {
+        terminates by targeted.length - function_index {
         transition function_index < targeted.length {
             true ->
                 match targeted[function_index].machine == machine_id {
@@ -268,8 +268,7 @@ public machine verify_function_abis(
         function_index: u64
     ) -> u8
         requires function_index <= emitted.length
-        terminates by emitted.length - function_index
-    {
+        terminates by emitted.length - function_index {
         transition function_index < emitted.length {
             true -> {
                 let ef: EmittedFunctionAbi = emitted[function_index];

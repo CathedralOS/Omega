@@ -76,19 +76,50 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         }
-        Invocation::FormatSource { paths, check } => {
-            match omega_source::format_paths(&paths, check) {
-                Ok(report) => {
-                    if check && !report.changed_files.is_empty() {
-                        for path in &report.changed_files {
-                            eprintln!("needs formatting: {}", path.display());
+        Invocation::FormatSource {
+            paths,
+            check,
+            stdin,
+        } => {
+            if stdin {
+                use std::io::{Read, Write};
+                let mut source_text = String::new();
+                if let Err(error) = std::io::stdin().read_to_string(&mut source_text) {
+                    eprintln!("failed to read stdin: {error}");
+                    return ExitCode::FAILURE;
+                }
+                match omega_source::format_text(&source_text) {
+                    Ok(formatted) => {
+                        if check {
+                            if formatted != source_text {
+                                eprintln!("needs formatting: <stdin>");
+                                return ExitCode::FAILURE;
+                            }
+                        } else if let Err(error) = std::io::stdout().write_all(formatted.as_bytes())
+                        {
+                            eprintln!("failed to write stdout: {error}");
+                            return ExitCode::FAILURE;
                         }
+                    }
+                    Err(error) => {
+                        eprintln!("{error}");
                         return ExitCode::FAILURE;
                     }
                 }
-                Err(error) => {
-                    eprintln!("{error}");
-                    return ExitCode::FAILURE;
+            } else {
+                match omega_source::format_paths(&paths, check) {
+                    Ok(report) => {
+                        if check && !report.changed_files.is_empty() {
+                            for path in &report.changed_files {
+                                eprintln!("needs formatting: {}", path.display());
+                            }
+                            return ExitCode::FAILURE;
+                        }
+                    }
+                    Err(error) => {
+                        eprintln!("{error}");
+                        return ExitCode::FAILURE;
+                    }
                 }
             }
         }

@@ -145,8 +145,7 @@ machine stage_alloc_slice_loop(
     requires idx <=
     outcomes.length
     terminates by
-    outcomes.length - idx
-{
+    outcomes.length - idx {
     transition (idx >= outcomes.length) {
         true -> StageAllocationPlan {
                 status: STAGE_ALLOC_ERR_EXHAUSTED,

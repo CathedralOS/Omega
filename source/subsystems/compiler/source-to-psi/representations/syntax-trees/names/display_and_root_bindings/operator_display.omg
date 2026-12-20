@@ -152,11 +152,9 @@ machine copy_slice_bytes(
     requires dst_start <= dst.length
     requires len <= dst.length - dst_start
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx == len {
-        true -> {
-        },
+        true -> {},
         false -> {
             dst[dst_start + idx] = src[src_start + idx];
             copy_slice_bytes(src, src_start, len, idx + 1u64, dst, dst_start)
@@ -175,8 +173,7 @@ machine write_joined_path_step(
     requires starts.length == lens.length
     requires idx <= starts.length
     requires out_pos <= out.length
-    terminates by starts.length - idx
-{
+    terminates by starts.length - idx {
     match idx == starts.length {
         true -> WriteResult { ok: true, written: out_pos },
         false -> {

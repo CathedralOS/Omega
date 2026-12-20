@@ -91,8 +91,7 @@ machine validate_subjects_loop(
     idx: u64
 ) -> u8
     requires idx <= subjects.length
-    terminates by subjects.length - idx
-{
+    terminates by subjects.length - idx {
     match idx < subjects.length {
         false -> ROSTER_OK,
         true -> {
@@ -196,8 +195,7 @@ machine validate_outputs_loop(
 ) -> bool
     requires outputs.length == ensures_lanes.length
     requires idx <= outputs.length
-    terminates by outputs.length - idx
-{
+    terminates by outputs.length - idx {
     match idx < outputs.length {
         false -> true,
         true -> {
@@ -268,8 +266,7 @@ machine match_arg_values_loop(
     requires sources.length == targets.length
     requires idx <= sources.length
     requires captures <= idx
-    terminates by sources.length - idx
-{
+    terminates by sources.length - idx {
     match idx < sources.length {
         false -> CorrespondenceResult { status: CORR_OK, needs_capture_count: captures },
         true -> {

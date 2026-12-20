@@ -7,8 +7,7 @@ public machine validate_provider_form_with_lifetime_args(
     trait_lifetime_args: @[u64],
     impl_rows: @[|form_mod|::ImplementationRowLifetimeInfo]
 ) -> |form_mod|::ProviderFormOutcome
-    reaches none
-{
+    reaches none {
     |form_mod|::validate_provider_form_with_lifetime_args(slot, provider, trait_lifetime_args, impl_rows)
 }
 
@@ -18,16 +17,14 @@ public machine validate_provider_form(
     impl_rows: @[|form_mod|::ImplementationRowLifetimeInfo]
 ) -> |form_mod|::ProviderFormOutcome
     reaches none
-    requires provider.trait_lifetime_arg_count <= |form_mod|::MAX_LIFETIME_ARGS
-{
+    requires provider.trait_lifetime_arg_count <= |form_mod|::MAX_LIFETIME_ARGS {
     |form_mod|::validate_provider_form(slot, provider, impl_rows)
 }
 
 public machine validate_executed_provider_request(
     event: |req_mod|::ExecutedProviderRequestRecord
 ) -> u8
-    reaches none
-{
+    reaches none {
     |req_mod|::validate_executed_provider_request(event)
 }
 
@@ -36,7 +33,6 @@ public machine verify_retained_provider_rejoin(
     saved_coordinates: @[|req_mod|::OperatorCoordinateSnapshot],
     actual_coordinates: @[|req_mod|::OperatorCoordinateSnapshot]
 ) -> u8
-    reaches none
-{
+    reaches none {
     |req_mod|::verify_retained_provider_rejoin(input, saved_coordinates, actual_coordinates)
 }

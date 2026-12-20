@@ -72,8 +72,7 @@ public machine fragment_instruction_span(
         found_cnt: u64
     ) -> SpanResult
         requires i <= rows.length
-        terminates by rows.length - i
-    {
+        terminates by rows.length - i {
         transition i < rows.length {
             true ->
                 match rows[i].instruction_id == inst {
@@ -124,8 +123,7 @@ public machine resolve_instruction_sequence(
     ) -> SpanResult
         requires i <= seq.length
         requires start <= end
-        terminates by seq.length - i
-    {
+        terminates by seq.length - i {
         transition i < seq.length {
             true -> {
                 let next: SpanResult = fragment_instruction_span(rows, seq[i]);
@@ -172,8 +170,7 @@ public machine check_span_before(
         second_start: u64
     ) -> bool
         requires i <= rows.length
-        terminates by rows.length - i
-    {
+        terminates by rows.length - i {
         transition i < rows.length {
             true -> {
                 let row: PlacedInstructionSpan = rows[i];
@@ -261,8 +258,7 @@ public machine resolve_call_field_offsets(
     ) -> ResolvedFieldResult
         requires i <= rows.length
         requires found_idx < rows.length || matches == 0u64
-        terminates by rows.length - i
-    {
+        terminates by rows.length - i {
         transition i < rows.length {
             true ->
                 match rows[i].caller_machine == m && rows[i].invocation_site_kind == sk && rows[i].invocation_site_id == sid {

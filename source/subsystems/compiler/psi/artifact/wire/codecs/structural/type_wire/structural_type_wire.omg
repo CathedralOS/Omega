@@ -495,8 +495,7 @@ machine encode_fragments(
     index: u64
 ) -> u8
     requires index <= frags.length
-    terminates by frags.length - index
-{
+    terminates by frags.length - index {
     transition index < frags.length {
         false -> |codec|::CODEC_OK,
         true -> {

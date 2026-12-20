@@ -13,8 +13,7 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     match condition {
         true -> {},
         _ -> {
@@ -25,8 +24,7 @@ machine require_true(
 
 public machine test_registered_test_selection_validation_and_filtering()
     satisfies CompilerDriverRegisteredTestsAndPackageHandoffTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let name: |roster|::Text = |roster|::Text { start: 0, end: 4 };
     let fast: |roster|::Text = |roster|::Text { start: 4, end: 8 };
     let slow: |roster|::Text = |roster|::Text { start: 8, end: 12 };
@@ -72,8 +70,7 @@ public machine test_registered_test_selection_validation_and_filtering()
 
 public machine test_late_operands_are_checked_after_the_first_eight()
     satisfies CompilerDriverRegisteredTestsAndPackageHandoffTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let name: |roster|::Text = |roster|::Text { start: 0, end: 4 };
     let tag: |roster|::Text = |roster|::Text { start: 4, end: 8 };
     let unknown: |roster|::Text = |roster|::Text { start: 8, end: 12 };
@@ -107,8 +104,7 @@ public machine test_late_operands_are_checked_after_the_first_eight()
 
 public machine test_package_handoff_defaults_and_required_source_paths()
     satisfies CompilerDriverRegisteredTestsAndPackageHandoffTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let incoming_defaults: [|handoff|::RetainedProviderEntry; 3] = [
         // Native-only target -> ignored for interpreter
         |handoff|::RetainedProviderEntry {
@@ -186,8 +182,7 @@ public machine test_package_handoff_defaults_and_required_source_paths()
 
 public machine test_wired_all_registered_tests_and_package_handoff_entrypoints()
     satisfies CompilerDriverRegisteredTestsAndPackageHandoffTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // package_handoff.omg through facade
     let interp_entry: |handoff|::RetainedProviderEntry = |handoff|::RetainedProviderEntry {
         selection_id: 1u64,
@@ -231,8 +226,7 @@ public machine test_wired_all_registered_tests_and_package_handoff_entrypoints()
 
 public machine test_package_handoff_into_exceed_legacy_16_caps()
     satisfies CompilerDriverRegisteredTestsAndPackageHandoffTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 24 interpreter-applicable defaults (> MAX_HANDOFF_DEFAULTS = 16) with reverse record paths 523..500.
     mutable incoming: [|handoff|::RetainedProviderEntry; 24];
     fill_handoff_entries(@mutable incoming[..], 0u64);
@@ -276,8 +270,7 @@ public machine test_package_handoff_into_exceed_legacy_16_caps()
         reaches none
         requires idx <= dst.length
         requires dst.length == 24u64
-        terminates by dst.length - idx
-    {
+        terminates by dst.length - idx {
         match idx == dst.length {
             true -> {},
             false -> {

@@ -11,8 +11,7 @@ public trait StructuralFieldWireTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -23,8 +22,7 @@ machine assert_true(
 
 public machine test_declared_field_payloads()
     satisfies StructuralFieldWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Two Rust field declarations with inline carriers and distinct type families.
     let bytes: @[u8] = "\x01\0\0\0\0\0\0\0\x01\0\0\0\xba\0\0\0\x01\x01\x2d\0\0\0\0\0\0\0\x01\x02\x03\x40\0\x6f\0\0\0\0\0\0\0\xae\0\0\0\x7f\x01\0\0\x01\x01\x2a\0\0\0\0\0\0\0\x07\x01\x02\x01";
     mutable row: |sfw|::FieldDeclaration;
@@ -51,8 +49,7 @@ public machine test_declared_field_payloads()
 
 public machine test_field_type_variants()
     satisfies StructuralFieldWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let bytes: @[u8] = "\x02\x15\0\0\0\0\0\0\0\x03\0\0\0\0\x04\x02\x05\x02\0\x01\0\0\0\0\0\0\x08\x01\x0b\x32\0\0\0\x02\x01\x18\0";
     mutable reader: |wire|::WireReader = |wire|::reader_new();
     mutable payload: |sfw|::FieldType;
@@ -103,8 +100,7 @@ public machine test_field_type_variants()
 
 public machine test_bounded_field_boundary()
     satisfies StructuralFieldWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // An unsigned 8-bit interval [0, 255] followed by a scalar boolean.
     mutable bytes: [u8; 40];
     bytes[0] = |sfw|::TAG_FIELD_BOUNDED_INTEGER;
@@ -134,8 +130,7 @@ public machine test_bounded_field_boundary()
 
 public machine test_atomic_signed_bounds_across_words()
     satisfies StructuralFieldWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // The inclusive i65 limits are -2^64 and 2^64 - 1.
     let bytes: @[u8] = "\x0a\x01\x41\0\x01\0\0\0\0\0\0\0\0\xff\xff\xff\xff\xff\xff\xff\xff\x01\xff\xff\xff\xff\xff\xff\xff\xff\0\0\0\0\0\0\0\0";
     mutable reader: |wire|::WireReader = |wire|::reader_new();
@@ -156,8 +151,7 @@ public machine test_atomic_signed_bounds_across_words()
 
 public machine test_invalid_bounded_fields()
     satisfies StructuralFieldWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bytes: [u8; 38];
     bytes[0] = |sfw|::TAG_FIELD_ATOMIC_BOUNDED_INTEGER;
     bytes[1] = 2;
@@ -188,8 +182,7 @@ public machine test_invalid_bounded_fields()
         input: @[u8],
         expected: u8
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         mutable reader: |wire|::WireReader = |wire|::reader_new();
         mutable payload: |sfw|::FieldType;
         assert_true(|sfw|::decode_field_type(@mutable reader, input, @mutable payload) == expected);
@@ -198,8 +191,7 @@ public machine test_invalid_bounded_fields()
 
 public machine test_declared_field_refusals()
     satisfies StructuralFieldWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable row: |sfw|::FieldDeclaration;
     let short: @[u8] = "\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\x01\x02\x03\x40";
     assert_true(|sfw|::decode_field(short, 0, @mutable row) == |codec|::CODEC_ERR_UNEXPECTED_END);
@@ -221,8 +213,7 @@ public machine test_declared_field_refusals()
         bytes: @[u8],
         expected: u8
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         mutable reader: |wire|::WireReader = |wire|::reader_new();
         mutable payload: |sfw|::FieldType;
         assert_true(|sfw|::decode_field_type(@mutable reader, bytes, @mutable payload) == expected);
@@ -231,8 +222,7 @@ public machine test_declared_field_refusals()
 
 public machine test_carriers_and_predicate_byte_sequences()
     satisfies StructuralFieldWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buf: [u8; 64];
 
     // BoundedView carrier with SharedBorrow and capacity 256.
@@ -262,8 +252,7 @@ public machine test_carriers_and_predicate_byte_sequences()
 
 public machine test_field_headers_and_type_tag_range()
     satisfies StructuralFieldWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buf: [u8; 64];
 
     assert_true(|sfw|::is_valid_field_type_tag(|sfw|::TAG_FIELD_SCALAR));
@@ -288,8 +277,7 @@ public machine test_field_headers_and_type_tag_range()
 
 public machine test_encode_field_and_field_type_round_trip()
     satisfies StructuralFieldWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buf: [u8; 128];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
 

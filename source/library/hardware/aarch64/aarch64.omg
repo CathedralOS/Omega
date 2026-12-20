@@ -978,8 +978,7 @@ public machine vld1_u8(
     source: @[u8],
     offset: u64
 ) -> Uint8x8
-    requires source.length >= 8u64 && offset <= source.length - 8u64
-{
+    requires source.length >= 8u64 && offset <= source.length - 8u64 {
     let slice_array: @[u8; 8] = @source[offset..(offset + 8u64)] as @[u8; 8];
     Uint8x8 { lanes: $slice_array }
 }
@@ -989,8 +988,7 @@ public machine vst1_u8(
     offset: u64,
     value: @Uint8x8
 )
-    requires destination.length >= 8u64 && offset <= destination.length - 8u64
-{
+    requires destination.length >= 8u64 && offset <= destination.length - 8u64 {
     let slice_array: @mutable [u8; 8] = @mutable destination[offset..(offset + 8u64)] as @mutable [u8; 8];
     $slice_array = value.lanes;
 }
@@ -999,8 +997,7 @@ public machine vld1q_u8(
     source: @[u8],
     offset: u64
 ) -> Uint8x16
-    requires source.length >= 16u64 && offset <= source.length - 16u64
-{
+    requires source.length >= 16u64 && offset <= source.length - 16u64 {
     let slice_array: @[u8; 16] = @source[offset..(offset + 16u64)] as @[u8; 16];
     Uint8x16 { lanes: $slice_array }
 }
@@ -1010,8 +1007,7 @@ public machine vst1q_u8(
     offset: u64,
     value: @Uint8x16
 )
-    requires destination.length >= 16u64 && offset <= destination.length - 16u64
-{
+    requires destination.length >= 16u64 && offset <= destination.length - 16u64 {
     let slice_array: @mutable [u8; 16] = @mutable destination[offset..(offset + 16u64)] as @mutable [u8; 16];
     $slice_array = value.lanes;
 }
@@ -1020,8 +1016,7 @@ public machine vld1_s8(
     source: @[i8],
     offset: u64
 ) -> Int8x8
-    requires source.length >= 8u64 && offset <= source.length - 8u64
-{
+    requires source.length >= 8u64 && offset <= source.length - 8u64 {
     let slice_array: @[i8; 8] = @source[offset..(offset + 8u64)] as @[i8; 8];
     Int8x8 { lanes: $slice_array }
 }
@@ -1031,8 +1026,7 @@ public machine vst1_s8(
     offset: u64,
     value: @Int8x8
 )
-    requires destination.length >= 8u64 && offset <= destination.length - 8u64
-{
+    requires destination.length >= 8u64 && offset <= destination.length - 8u64 {
     let slice_array: @mutable [i8; 8] = @mutable destination[offset..(offset + 8u64)] as @mutable [i8; 8];
     $slice_array = value.lanes;
 }
@@ -1041,8 +1035,7 @@ public machine vld1q_s8(
     source: @[i8],
     offset: u64
 ) -> Int8x16
-    requires source.length >= 16u64 && offset <= source.length - 16u64
-{
+    requires source.length >= 16u64 && offset <= source.length - 16u64 {
     let slice_array: @[i8; 16] = @source[offset..(offset + 16u64)] as @[i8; 16];
     Int8x16 { lanes: $slice_array }
 }
@@ -1052,8 +1045,7 @@ public machine vst1q_s8(
     offset: u64,
     value: @Int8x16
 )
-    requires destination.length >= 16u64 && offset <= destination.length - 16u64
-{
+    requires destination.length >= 16u64 && offset <= destination.length - 16u64 {
     let slice_array: @mutable [i8; 16] = @mutable destination[offset..(offset + 16u64)] as @mutable [i8; 16];
     $slice_array = value.lanes;
 }
@@ -1062,8 +1054,7 @@ public machine vld1_u16(
     source: @[u16],
     offset: u64
 ) -> Uint16x4
-    requires source.length >= 4u64 && offset <= source.length - 4u64
-{
+    requires source.length >= 4u64 && offset <= source.length - 4u64 {
     let slice_array: @[u16; 4] = @source[offset..(offset + 4u64)] as @[u16; 4];
     Uint16x4 { lanes: $slice_array }
 }
@@ -1073,8 +1064,7 @@ public machine vst1_u16(
     offset: u64,
     value: @Uint16x4
 )
-    requires destination.length >= 4u64 && offset <= destination.length - 4u64
-{
+    requires destination.length >= 4u64 && offset <= destination.length - 4u64 {
     let slice_array: @mutable [u16; 4] = @mutable destination[offset..(offset + 4u64)] as @mutable [u16; 4];
     $slice_array = value.lanes;
 }
@@ -1083,8 +1073,7 @@ public machine vld1q_u16(
     source: @[u16],
     offset: u64
 ) -> Uint16x8
-    requires source.length >= 8u64 && offset <= source.length - 8u64
-{
+    requires source.length >= 8u64 && offset <= source.length - 8u64 {
     let slice_array: @[u16; 8] = @source[offset..(offset + 8u64)] as @[u16; 8];
     Uint16x8 { lanes: $slice_array }
 }
@@ -1094,8 +1083,7 @@ public machine vst1q_u16(
     offset: u64,
     value: @Uint16x8
 )
-    requires destination.length >= 8u64 && offset <= destination.length - 8u64
-{
+    requires destination.length >= 8u64 && offset <= destination.length - 8u64 {
     let slice_array: @mutable [u16; 8] = @mutable destination[offset..(offset + 8u64)] as @mutable [u16; 8];
     $slice_array = value.lanes;
 }
@@ -1104,8 +1092,7 @@ public machine vld1_s16(
     source: @[i16],
     offset: u64
 ) -> Int16x4
-    requires source.length >= 4u64 && offset <= source.length - 4u64
-{
+    requires source.length >= 4u64 && offset <= source.length - 4u64 {
     let slice_array: @[i16; 4] = @source[offset..(offset + 4u64)] as @[i16; 4];
     Int16x4 { lanes: $slice_array }
 }
@@ -1115,8 +1102,7 @@ public machine vst1_s16(
     offset: u64,
     value: @Int16x4
 )
-    requires destination.length >= 4u64 && offset <= destination.length - 4u64
-{
+    requires destination.length >= 4u64 && offset <= destination.length - 4u64 {
     let slice_array: @mutable [i16; 4] = @mutable destination[offset..(offset + 4u64)] as @mutable [i16; 4];
     $slice_array = value.lanes;
 }
@@ -1125,8 +1111,7 @@ public machine vld1q_s16(
     source: @[i16],
     offset: u64
 ) -> Int16x8
-    requires source.length >= 8u64 && offset <= source.length - 8u64
-{
+    requires source.length >= 8u64 && offset <= source.length - 8u64 {
     let slice_array: @[i16; 8] = @source[offset..(offset + 8u64)] as @[i16; 8];
     Int16x8 { lanes: $slice_array }
 }
@@ -1136,8 +1121,7 @@ public machine vst1q_s16(
     offset: u64,
     value: @Int16x8
 )
-    requires destination.length >= 8u64 && offset <= destination.length - 8u64
-{
+    requires destination.length >= 8u64 && offset <= destination.length - 8u64 {
     let slice_array: @mutable [i16; 8] = @mutable destination[offset..(offset + 8u64)] as @mutable [i16; 8];
     $slice_array = value.lanes;
 }
@@ -1146,8 +1130,7 @@ public machine vld1_u32(
     source: @[u32],
     offset: u64
 ) -> Uint32x2
-    requires source.length >= 2u64 && offset <= source.length - 2u64
-{
+    requires source.length >= 2u64 && offset <= source.length - 2u64 {
     let slice_array: @[u32; 2] = @source[offset..(offset + 2u64)] as @[u32; 2];
     Uint32x2 { lanes: $slice_array }
 }
@@ -1157,8 +1140,7 @@ public machine vst1_u32(
     offset: u64,
     value: @Uint32x2
 )
-    requires destination.length >= 2u64 && offset <= destination.length - 2u64
-{
+    requires destination.length >= 2u64 && offset <= destination.length - 2u64 {
     let slice_array: @mutable [u32; 2] = @mutable destination[offset..(offset + 2u64)] as @mutable [u32; 2];
     $slice_array = value.lanes;
 }
@@ -1167,8 +1149,7 @@ public machine vld1q_u32(
     source: @[u32],
     offset: u64
 ) -> Uint32x4
-    requires source.length >= 4u64 && offset <= source.length - 4u64
-{
+    requires source.length >= 4u64 && offset <= source.length - 4u64 {
     let slice_array: @[u32; 4] = @source[offset..(offset + 4u64)] as @[u32; 4];
     Uint32x4 { lanes: $slice_array }
 }
@@ -1178,8 +1159,7 @@ public machine vst1q_u32(
     offset: u64,
     value: @Uint32x4
 )
-    requires destination.length >= 4u64 && offset <= destination.length - 4u64
-{
+    requires destination.length >= 4u64 && offset <= destination.length - 4u64 {
     let slice_array: @mutable [u32; 4] = @mutable destination[offset..(offset + 4u64)] as @mutable [u32; 4];
     $slice_array = value.lanes;
 }
@@ -1188,8 +1168,7 @@ public machine vld1_s32(
     source: @[i32],
     offset: u64
 ) -> Int32x2
-    requires source.length >= 2u64 && offset <= source.length - 2u64
-{
+    requires source.length >= 2u64 && offset <= source.length - 2u64 {
     let slice_array: @[i32; 2] = @source[offset..(offset + 2u64)] as @[i32; 2];
     Int32x2 { lanes: $slice_array }
 }
@@ -1199,8 +1178,7 @@ public machine vst1_s32(
     offset: u64,
     value: @Int32x2
 )
-    requires destination.length >= 2u64 && offset <= destination.length - 2u64
-{
+    requires destination.length >= 2u64 && offset <= destination.length - 2u64 {
     let slice_array: @mutable [i32; 2] = @mutable destination[offset..(offset + 2u64)] as @mutable [i32; 2];
     $slice_array = value.lanes;
 }
@@ -1209,8 +1187,7 @@ public machine vld1q_s32(
     source: @[i32],
     offset: u64
 ) -> Int32x4
-    requires source.length >= 4u64 && offset <= source.length - 4u64
-{
+    requires source.length >= 4u64 && offset <= source.length - 4u64 {
     let slice_array: @[i32; 4] = @source[offset..(offset + 4u64)] as @[i32; 4];
     Int32x4 { lanes: $slice_array }
 }
@@ -1220,8 +1197,7 @@ public machine vst1q_s32(
     offset: u64,
     value: @Int32x4
 )
-    requires destination.length >= 4u64 && offset <= destination.length - 4u64
-{
+    requires destination.length >= 4u64 && offset <= destination.length - 4u64 {
     let slice_array: @mutable [i32; 4] = @mutable destination[offset..(offset + 4u64)] as @mutable [i32; 4];
     $slice_array = value.lanes;
 }
@@ -1230,8 +1206,7 @@ public machine vld1q_u64(
     source: @[u64],
     offset: u64
 ) -> Uint64x2
-    requires source.length >= 2u64 && offset <= source.length - 2u64
-{
+    requires source.length >= 2u64 && offset <= source.length - 2u64 {
     let slice_array: @[u64; 2] = @source[offset..(offset + 2u64)] as @[u64; 2];
     Uint64x2 { lanes: $slice_array }
 }
@@ -1241,8 +1216,7 @@ public machine vst1q_u64(
     offset: u64,
     value: @Uint64x2
 )
-    requires destination.length >= 2u64 && offset <= destination.length - 2u64
-{
+    requires destination.length >= 2u64 && offset <= destination.length - 2u64 {
     let slice_array: @mutable [u64; 2] = @mutable destination[offset..(offset + 2u64)] as @mutable [u64; 2];
     $slice_array = value.lanes;
 }
@@ -1251,8 +1225,7 @@ public machine vld1q_f32(
     source: @[f32],
     offset: u64
 ) -> Float32x4
-    requires source.length >= 4u64 && offset <= source.length - 4u64
-{
+    requires source.length >= 4u64 && offset <= source.length - 4u64 {
     let slice_array: @[f32; 4] = @source[offset..(offset + 4u64)] as @[f32; 4];
     Float32x4 { lanes: $slice_array }
 }
@@ -1262,8 +1235,7 @@ public machine vst1q_f32(
     offset: u64,
     value: @Float32x4
 )
-    requires destination.length >= 4u64 && offset <= destination.length - 4u64
-{
+    requires destination.length >= 4u64 && offset <= destination.length - 4u64 {
     let slice_array: @mutable [f32; 4] = @mutable destination[offset..(offset + 4u64)] as @mutable [f32; 4];
     $slice_array = value.lanes;
 }
@@ -1272,8 +1244,7 @@ public machine vld1q_f64(
     source: @[f64],
     offset: u64
 ) -> Float64x2
-    requires source.length >= 2u64 && offset <= source.length - 2u64
-{
+    requires source.length >= 2u64 && offset <= source.length - 2u64 {
     let slice_array: @[f64; 2] = @source[offset..(offset + 2u64)] as @[f64; 2];
     Float64x2 { lanes: $slice_array }
 }
@@ -1283,8 +1254,7 @@ public machine vst1q_f64(
     offset: u64,
     value: @Float64x2
 )
-    requires destination.length >= 2u64 && offset <= destination.length - 2u64
-{
+    requires destination.length >= 2u64 && offset <= destination.length - 2u64 {
     let slice_array: @mutable [f64; 2] = @mutable destination[offset..(offset + 2u64)] as @mutable [f64; 2];
     $slice_array = value.lanes;
 }
@@ -1295,8 +1265,7 @@ public machine vld3q_u8(
     source: @[u8],
     offset: u64
 ) -> Uint8x16x3
-    requires source.length >= 48u64 && offset <= source.length - 48u64
-{
+    requires source.length >= 48u64 && offset <= source.length - 48u64 {
     let slice_array: @[u8; 48] = @source[offset..(offset + 48u64)] as @[u8; 48];
     let packed: [u8; 48] = $slice_array;
     mutable planes: [u8; 48];
@@ -1324,8 +1293,7 @@ public machine vst3q_u8(
     offset: u64,
     value: @Uint8x16x3
 )
-    requires destination.length >= 48u64 && offset <= destination.length - 48u64
-{
+    requires destination.length >= 48u64 && offset <= destination.length - 48u64 {
     mutable planes: [u8; 48] = [
         0u8,
         0u8,
@@ -1400,8 +1368,7 @@ public machine vld4q_u8(
     source: @[u8],
     offset: u64
 ) -> Uint8x16x4
-    requires source.length >= 64u64 && offset <= source.length - 64u64
-{
+    requires source.length >= 64u64 && offset <= source.length - 64u64 {
     let slice_array: @[u8; 64] = @source[offset..(offset + 64u64)] as @[u8; 64];
     let packed: [u8; 64] = $slice_array;
     mutable planes: [u8; 64];
@@ -1431,8 +1398,7 @@ public machine vst4q_u8(
     offset: u64,
     value: @Uint8x16x4
 )
-    requires destination.length >= 64u64 && offset <= destination.length - 64u64
-{
+    requires destination.length >= 64u64 && offset <= destination.length - 64u64 {
     mutable planes: [u8; 64] = [
         0u8,
         0u8,
@@ -1526,8 +1492,7 @@ public machine vst4_u8(
     offset: u64,
     value: @Uint8x8x4
 )
-    requires destination.length >= 32u64 && offset <= destination.length - 32u64
-{
+    requires destination.length >= 32u64 && offset <= destination.length - 32u64 {
     mutable planes: [u8; 32] = [
         0u8,
         0u8,

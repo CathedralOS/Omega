@@ -23,8 +23,7 @@ public data DomResult [copy] {
 machine bit_for(
     idx: u64
 ) -> u64
-    requires idx < 64u64
-{
+    requires idx < 64u64 {
     1u64 << idx
 }
 
@@ -32,16 +31,14 @@ machine has_bit(
     mask: u64,
     idx: u64
 ) -> bool
-    requires idx < 64u64
-{
+    requires idx < 64u64 {
     (mask & (1u64 << idx)) != 0u64
 }
 
 public machine popcount64(
     x: u64
 ) -> u64
-    ensures result <= 64u64
-{
+    ensures result <= 64u64 {
     let x1: u64 = (x & 0x5555555555555555u64) +% ((x >> 1u64) & 0x5555555555555555u64);
     let x2: u64 = (x1 & 0x3333333333333333u64) +% ((x1 >> 2u64) & 0x3333333333333333u64);
     let x3: u64 = (x2 +% (x2 >> 4u64)) & 0x0f0f0f0f0f0f0f0fu64;
@@ -60,8 +57,7 @@ machine reach_step_edges(
     i: u64
 ) -> u64
     requires edge_from.length == edge_to.length && block_count <= 64u64 && i <= edge_from.length
-    terminates by edge_from.length - i
-{
+    terminates by edge_from.length - i {
     transition i < edge_from.length {
         false -> mask,
         _ -> {
@@ -84,8 +80,7 @@ machine reach_passes(
     rem: u64
 ) -> u64
     requires edge_from.length == edge_to.length && block_count <= 64u64
-    terminates by rem
-{
+    terminates by rem {
     transition rem > 0u64 {
         false -> mask,
         _ -> {
@@ -103,8 +98,7 @@ machine init_doms(
     i: u64
 )
     requires block_count <= 64u64 && entry < block_count && block_count <= doms.length && i <= block_count
-    terminates by block_count - i
-{
+    terminates by block_count - i {
     transition i < block_count {
         false -> {},
         _ -> {
@@ -129,8 +123,7 @@ machine intersect_preds(
 ) -> u64
     requires edge_from.length == edge_to.length && block_count <= 64u64 && block_count <= doms.length
     requires target < block_count && i <= edge_from.length
-    terminates by edge_from.length - i
-{
+    terminates by edge_from.length - i {
     transition i < edge_from.length {
         false ->
             match saw_pred {
@@ -164,8 +157,7 @@ machine relax_doms_once(
 )
     requires edge_from.length == edge_to.length && block_count <= 64u64 && block_count <= doms.length
     requires i <= block_count
-    terminates by block_count - i
-{
+    terminates by block_count - i {
     transition i < block_count {
         false -> {},
         _ -> {
@@ -190,8 +182,7 @@ machine relax_doms_passes(
     rem: u64
 )
     requires edge_from.length == edge_to.length && block_count <= 64u64 && block_count <= doms.length
-    terminates by rem
-{
+    terminates by rem {
     transition rem > 0u64 {
         false -> {},
         _ -> {
@@ -210,8 +201,7 @@ machine find_idom_loop(
     best_depth: u64
 ) -> u64
     requires block_count <= 64u64 && block_count <= doms.length && node < block_count && cand <= block_count
-    terminates by block_count - cand
-{
+    terminates by block_count - cand {
     transition cand < block_count {
         false -> best,
         _ ->
@@ -236,8 +226,7 @@ machine fill_idoms(
     i: u64
 )
     requires block_count <= 64u64 && block_count <= doms.length && block_count <= idoms.length && i <= block_count
-    terminates by block_count - i
-{
+    terminates by block_count - i {
     transition i < block_count {
         false -> {},
         _ -> {
@@ -259,8 +248,7 @@ public machine compute_dominators(
     idoms: @mutable [u64]
 ) -> DomResult
     requires block_count <= 64u64 && edge_from.length == edge_to.length
-    requires block_count <= doms.length && block_count <= idoms.length
-{
+    requires block_count <= doms.length && block_count <= idoms.length {
     match block_count == 0u64 || entry >= block_count {
         true -> DomResult { ok: false, reachable_mask: 0u64 },
         _ -> {
@@ -284,8 +272,7 @@ machine has_u32(
     i: u64
 ) -> bool
     requires i <= vals.length
-    terminates by vals.length - i
-{
+    terminates by vals.length - i {
     transition i < vals.length {
         false -> false,
         _ ->
@@ -302,8 +289,7 @@ machine any_installed_for(
     i: u64
 ) -> bool
     requires i <= calls.length
-    terminates by calls.length - i
-{
+    terminates by calls.length - i {
     transition i < calls.length {
         false -> false,
         _ ->
@@ -320,8 +306,7 @@ machine any_uninstalled_for(
     i: u64
 ) -> bool
     requires i <= calls.length
-    terminates by calls.length - i
-{
+    terminates by calls.length - i {
     transition i < calls.length {
         false -> false,
         _ ->
@@ -338,8 +323,7 @@ machine check_overlap_loop(
     i: u64
 ) -> bool
     requires i <= settlements.length
-    terminates by settlements.length - i
-{
+    terminates by settlements.length - i {
     transition i < settlements.length {
         false -> false,
         _ ->
@@ -355,8 +339,7 @@ machine check_partial_loop(
     i: u64
 ) -> bool
     requires i <= calls.length
-    terminates by calls.length - i
-{
+    terminates by calls.length - i {
     transition i < calls.length {
         false -> false,
         _ ->
@@ -373,8 +356,7 @@ machine check_missing_loop(
     i: u64
 ) -> bool
     requires i <= calls.length
-    terminates by calls.length - i
-{
+    terminates by calls.length - i {
     transition i < calls.length {
         false -> false,
         _ ->
@@ -391,8 +373,7 @@ machine check_unused_loop(
     i: u64
 ) -> bool
     requires i <= settlements.length
-    terminates by settlements.length - i
-{
+    terminates by settlements.length - i {
     transition i < settlements.length {
         false -> false,
         _ ->
@@ -450,8 +431,7 @@ machine edges_in_bounds(
     idx: u64
 ) -> bool
     requires edge_from.length == edge_to.length && idx <= edge_from.length
-    terminates by edge_from.length - idx
-{
+    terminates by edge_from.length - idx {
     transition idx < edge_from.length {
         false -> true,
         true ->
@@ -478,8 +458,7 @@ machine dfs_postorder_step(
     requires stack.length >= 64u64 && edge_cursor.length >= 64u64 && postorder.length >= 64u64
     requires sp <= 64u64 && post_len <= 64u64
     ensures result <= 64u64
-    terminates by fuel
-{
+    terminates by fuel {
     transition sp == 0u64 || fuel == 0u64 {
         true -> post_len,
         false -> {
@@ -539,8 +518,7 @@ machine reverse_postorder_fill(
 )
     requires block_count <= 64u64 && postorder.length >= 64u64
     requires block_count <= rpo_out.length && block_count <= rpo_rank_out.length && rank <= block_count
-    terminates by block_count - rank
-{
+    terminates by block_count - rank {
     transition rank < block_count {
         false -> {},
         true -> {
@@ -566,8 +544,7 @@ machine detect_backedge_loop(
     idx: u64
 ) -> bool
     requires edge_from.length == edge_to.length && block_count <= rpo_rank.length && idx <= edge_from.length
-    terminates by edge_from.length - idx
-{
+    terminates by edge_from.length - idx {
     transition idx < edge_from.length {
         false -> false,
         true -> {
@@ -596,8 +573,7 @@ machine count_dom_children_loop(
     requires block_count <= 64u64 && block_count <= rpo.length && block_count <= idoms.length
     requires child_counts.length >= 64u64 && idx <= block_count && total <= 64u32
     ensures result <= 64u32
-    terminates by block_count - idx
-{
+    terminates by block_count - idx {
     transition idx < block_count {
         false -> total,
         true -> {
@@ -636,8 +612,7 @@ machine prefix_sum_offsets_loop(
 )
     requires block_count <= 64u64 && child_counts.length >= 64u64 && child_cursors.length >= 64u64
     requires block_count + 1u64 <= child_offsets.length && idx <= block_count && running <= 4096u32
-    terminates by block_count - idx
-{
+    terminates by block_count - idx {
     transition idx < block_count {
         false -> {},
         true -> {
@@ -663,8 +638,7 @@ machine scatter_rpo_children_loop(
 )
     requires block_count <= 64u64 && block_count <= rpo.length && block_count <= idoms.length
     requires child_cursors.length >= 64u64 && block_count <= child_targets.length && idx <= block_count
-    terminates by block_count - idx
-{
+    terminates by block_count - idx {
     transition idx < block_count {
         false -> {},
         true -> {
@@ -704,8 +678,7 @@ machine push_children_rev_loop(
 ) -> u64
     requires start <= end && end <= child_targets.length && stack.length >= 64u64 && sp <= 64u64
     ensures result <= 64u64
-    terminates by end - start
-{
+    terminates by end - start {
     transition start < end {
         false -> sp,
         true -> {
@@ -737,8 +710,7 @@ machine build_preorder_loop(
     requires block_count <= 64u64 && block_count <= idoms.length && block_count + 1u64 <= child_offsets.length
     requires stack.length >= 64u64 && sp <= 64u64 && block_count <= preorder_out.length && out_len <= block_count
     ensures result <= block_count
-    terminates by fuel
-{
+    terminates by fuel {
     transition sp == 0u64 || fuel == 0u64 || out_len >= block_count {
         true -> out_len,
         false -> {
@@ -886,8 +858,7 @@ machine fill_u32_slice_loop(
     idx: u64
 )
     requires idx <= count && count <= buf.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -904,8 +875,7 @@ machine fill_bool_slice_loop(
     idx: u64
 )
     requires idx <= count && count <= buf.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -921,8 +891,7 @@ machine validate_csr_offsets_loop(
     idx: u64
 ) -> bool
     requires block_count < 4294967295u64 && block_count + 1u64 <= offsets.length && idx <= block_count
-    terminates by block_count - idx
-{
+    terminates by block_count - idx {
     transition idx < block_count {
         false -> true,
         true ->
@@ -939,8 +908,7 @@ machine validate_csr_targets_loop(
     idx: u64
 ) -> bool
     requires idx <= targets.length
-    terminates by targets.length - idx
-{
+    terminates by targets.length - idx {
     transition idx < targets.length {
         false -> true,
         true ->
@@ -983,8 +951,7 @@ machine dfs_csr_postorder_loop(
     requires block_count <= visited.length && block_count <= stack.length && block_count <= cursor.length && block_count <= postorder.length
     requires sp <= block_count && post_len <= block_count
     ensures result <= block_count
-    terminates by fuel
-{
+    terminates by fuel {
     transition sp == 0u64 || fuel == 0u64 {
         true -> post_len,
         false -> {
@@ -1048,8 +1015,7 @@ machine reverse_postorder_unbounded_loop(
 )
     requires block_count < 4294967295u64 && rpo_len <= block_count && rank <= rpo_len
     requires rpo_len <= postorder.length && rpo_len <= rpo_out.length && block_count <= rpo_rank_out.length
-    terminates by rpo_len - rank
-{
+    terminates by rpo_len - rank {
     transition rank < rpo_len {
         false -> {},
         true -> {
@@ -1076,8 +1042,7 @@ machine intersect_rpo_loop(
     fuel: u64
 ) -> u32
     requires block_count <= idoms.length && block_count <= rpo_rank.length
-    terminates by fuel
-{
+    terminates by fuel {
     transition f1 == f2 || fuel == 0u64 {
         true -> f1,
         false -> {
@@ -1107,8 +1072,7 @@ machine fold_preds_idom_loop(
 ) -> u32
     requires pred_idx <= pred_end && pred_end <= in_targets.length
     requires block_count <= idoms.length && block_count <= rpo_rank.length
-    terminates by pred_end - pred_idx
-{
+    terminates by pred_end - pred_idx {
     transition pred_idx < pred_end {
         false -> acc,
         true -> {
@@ -1141,8 +1105,7 @@ machine chk_idom_sweep_loop(
 ) -> bool
     requires block_count < 4294967295u64 && rpo_len <= rpo.length && rpo_idx <= rpo_len
     requires block_count + 1u64 <= in_offsets.length && block_count <= rpo_rank.length && block_count <= idoms.length
-    terminates by rpo_len - rpo_idx
-{
+    terminates by rpo_len - rpo_idx {
     transition rpo_idx < rpo_len {
         false -> changed,
         true -> {
@@ -1194,8 +1157,7 @@ machine chk_idom_fixpoint_loop(
 )
     requires block_count < 4294967295u64 && rpo_len <= rpo.length && block_count + 1u64 <= in_offsets.length
     requires block_count <= rpo_rank.length && block_count <= idoms.length
-    terminates by rem_passes
-{
+    terminates by rem_passes {
     transition rem_passes == 0u64 || rpo_len <= 1u64 {
         true -> {},
         false -> {
@@ -1217,8 +1179,7 @@ machine detect_backedge_csr_targets_loop(
     rpo_rank: @[u32]
 ) -> bool
     requires idx <= end && end <= out_targets.length && block_count <= rpo_rank.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx < end {
         false -> false,
         true -> {
@@ -1242,8 +1203,7 @@ machine detect_backedge_csr_loop(
 ) -> bool
     requires block_count < 4294967295u64 && rpo_len <= rpo.length && rpo_idx <= rpo_len
     requires block_count + 1u64 <= out_offsets.length && block_count <= rpo_rank.length
-    terminates by rpo_len - rpo_idx
-{
+    terminates by rpo_len - rpo_idx {
     transition rpo_idx < rpo_len {
         false -> false,
         true -> {
@@ -1278,8 +1238,7 @@ machine count_dom_children_unbounded_loop(
 ) -> u32
     requires block_count < 4294967295u64 && rpo_len <= rpo.length && idx <= rpo_len
     requires block_count <= idoms.length && block_count <= child_counts.length
-    terminates by rpo_len - idx
-{
+    terminates by rpo_len - idx {
     transition idx < rpo_len {
         false -> total,
         true -> {
@@ -1318,8 +1277,7 @@ machine prefix_sum_offsets_unbounded_loop(
 ) -> bool
     requires block_count < 4294967295u64 && block_count <= child_counts.length && block_count <= child_cursors.length
     requires block_count + 1u64 <= child_offsets.length && idx <= block_count
-    terminates by block_count - idx
-{
+    terminates by block_count - idx {
     transition idx < block_count {
         false -> true,
         true -> {
@@ -1348,8 +1306,7 @@ machine scatter_rpo_children_unbounded_loop(
 )
     requires rpo_len <= rpo.length && idx <= rpo_len
     requires block_count <= idoms.length && block_count <= child_cursors.length
-    terminates by rpo_len - idx
-{
+    terminates by rpo_len - idx {
     transition idx < rpo_len {
         false -> {},
         true -> {
@@ -1402,8 +1359,7 @@ machine build_preorder_euler_loop(
     requires block_count <= preorder_out.length && block_count <= tin_out.length && block_count <= tout_out.length
     requires sp <= block_count && out_len <= rpo_len
     ensures result <= rpo_len
-    terminates by fuel
-{
+    terminates by fuel {
     transition sp == 0u64 || fuel == 0u64 {
         true -> out_len,
         false -> {

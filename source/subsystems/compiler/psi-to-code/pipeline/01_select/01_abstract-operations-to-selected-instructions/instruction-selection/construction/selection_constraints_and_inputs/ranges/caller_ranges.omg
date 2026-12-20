@@ -144,16 +144,14 @@ public data RefineResult [copy] {
 public machine s128_from_u64(
     v: u64
 ) -> Signed128
-    reaches none
-{
+    reaches none {
     Signed128 { hi: 0i64, lo: v }
 }
 
 public machine s128_from_i64(
     v: i64
 ) -> Signed128
-    reaches none
-{
+    reaches none {
     match v < 0i64 {
         false -> Signed128 { hi: 0i64, lo: v as u64 },
         true -> {
@@ -169,8 +167,7 @@ public machine s128_eq(
     a: Signed128,
     b: Signed128
 ) -> bool
-    reaches none
-{
+    reaches none {
     a.hi == b.hi && a.lo == b.lo
 }
 
@@ -178,8 +175,7 @@ public machine s128_lt(
     a: Signed128,
     b: Signed128
 ) -> bool
-    reaches none
-{
+    reaches none {
     a.hi < b.hi || (a.hi == b.hi && a.lo < b.lo)
 }
 
@@ -187,8 +183,7 @@ public machine s128_le(
     a: Signed128,
     b: Signed128
 ) -> bool
-    reaches none
-{
+    reaches none {
     s128_lt(a, b) || s128_eq(a, b)
 }
 
@@ -196,8 +191,7 @@ machine s128_min(
     a: Signed128,
     b: Signed128
 ) -> Signed128
-    reaches none
-{
+    reaches none {
     match s128_le(a, b) {
         true -> a,
         false -> b
@@ -208,8 +202,7 @@ machine s128_max(
     a: Signed128,
     b: Signed128
 ) -> Signed128
-    reaches none
-{
+    reaches none {
     match s128_le(a, b) {
         true -> b,
         false -> a
@@ -218,15 +211,13 @@ machine s128_max(
 
 public machine caller_range_zero(
 ) -> CallerRange
-    reaches none
-{
+    reaches none {
     CallerRange { min_v: s128_from_u64(0u64), max_v: s128_from_u64(0u64) }
 }
 
 public machine caller_range_none(
 ) -> OptCallerRange
-    reaches none
-{
+    reaches none {
     OptCallerRange { has: false, range: caller_range_zero() }
 }
 
@@ -234,8 +225,7 @@ public machine caller_range_new(
     lo: Signed128,
     hi: Signed128
 ) -> OptCallerRange
-    reaches none
-{
+    reaches none {
     match s128_le(lo, hi) {
         true -> OptCallerRange { has: true, range: CallerRange { min_v: lo, max_v: hi } },
         false -> caller_range_none()
@@ -246,8 +236,7 @@ public machine caller_range_eq(
     a: CallerRange,
     b: CallerRange
 ) -> bool
-    reaches none
-{
+    reaches none {
     s128_eq(a.min_v, b.min_v) && s128_eq(a.max_v, b.max_v)
 }
 
@@ -255,8 +244,7 @@ public machine caller_range_union(
     a: CallerRange,
     b: CallerRange
 ) -> CallerRange
-    reaches none
-{
+    reaches none {
     CallerRange {
         min_v: s128_min(a.min_v, b.min_v),
         max_v: s128_max(a.max_v, b.max_v)
@@ -267,8 +255,7 @@ public machine caller_range_intersect(
     a: CallerRange,
     b: CallerRange
 ) -> OptCallerRange
-    reaches none
-{
+    reaches none {
     caller_range_new(s128_max(a.min_v, b.min_v), s128_min(a.max_v, b.max_v))
 }
 
@@ -280,8 +267,7 @@ machine site_gt(
     a: CallSite,
     b: CallSite
 ) -> bool
-    reaches none
-{
+    reaches none {
     a.machine_id > b.machine_id || (a.machine_id == b.machine_id && a.operation_id > b.operation_id)
 }
 
@@ -289,8 +275,7 @@ machine site_input_lt(
     a: JoinSiteInput,
     b: JoinSiteInput
 ) -> bool
-    reaches none
-{
+    reaches none {
     match a.has != b.has {
         true -> !a.has,
         false -> site_gt(b.site, a.site)
@@ -305,8 +290,7 @@ machine join_inputs_loop(
 ) -> OptCallerRange
     requires idx <= inputs.length
     terminates by inputs.length - idx
-    reaches none
-{
+    reaches none {
     match idx >= inputs.length {
         true -> OptCallerRange { has: true, range: acc },
         false -> {
@@ -326,8 +310,7 @@ public machine join_caller_inputs(
     expected: u64,
     inputs: @[JoinSiteInput]
 ) -> OptCallerRange
-    reaches none
-{
+    reaches none {
     match expected == 0u64 || expected != inputs.length {
         true -> caller_range_none(),
         false -> {
@@ -350,8 +333,7 @@ machine all_targets_resolved(
 ) -> bool
     requires idx <= reached.length
     terminates by reached.length - idx
-    reaches none
-{
+    reaches none {
     match idx >= reached.length {
         true -> true,
         false ->
@@ -371,8 +353,7 @@ machine callee_requires_normalization(
 ) -> bool
     requires idx <= contracts.length
     terminates by contracts.length - idx
-    reaches none
-{
+    reaches none {
     match idx >= contracts.length {
         true -> true,
         false ->
@@ -391,8 +372,7 @@ machine count_expected_sites(
 ) -> u64
     requires idx <= reached.length && acc <= idx
     terminates by reached.length - idx
-    reaches none
-{
+    reaches none {
     match idx >= reached.length {
         true -> acc,
         false -> {
@@ -421,8 +401,7 @@ machine find_unique_call_contract(
 ) -> OptIndex
     requires idx <= contracts.length
     terminates by contracts.length - idx
-    reaches none
-{
+    reaches none {
     match idx >= contracts.length {
         true -> OptIndex { found: found, idx: found_idx },
         false -> {
@@ -447,8 +426,7 @@ machine find_reached_site(
 ) -> OptIndex
     requires idx <= reached.length
     terminates by reached.length - idx
-    reaches none
-{
+    reaches none {
     match idx >= reached.length {
         true -> OptIndex { found: false, idx: 0u64 },
         false -> {
@@ -473,8 +451,7 @@ machine args_match_reached_scalars(
     requires reached_start <= reached_scalars.length && len <= reached_scalars.length - reached_start
     requires offset <= len
     terminates by len - offset
-    reaches none
-{
+    reaches none {
     match offset >= len {
         true -> true,
         false -> {
@@ -495,8 +472,7 @@ machine lookup_fixed_view(
 ) -> OptIndex
     requires idx <= env.length
     terminates by env.length - idx
-    reaches none
-{
+    reaches none {
     match idx >= env.length {
         true -> OptIndex { found: false, idx: 0u64 },
         false ->
@@ -510,8 +486,7 @@ machine lookup_fixed_view(
 machine access_reads(
     access: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     access == OP_ACCESS_USE || access == OP_ACCESS_USE_DEF
 }
 
@@ -526,8 +501,7 @@ machine find_unique_reading_view_operand(
 ) -> OptIndex
     requires start <= operands.length && len <= operands.length - start && offset <= len
     terminates by len - offset
-    reaches none
-{
+    reaches none {
     match offset >= len {
         true -> OptIndex { found: found, idx: found_idx },
         false -> {
@@ -553,8 +527,7 @@ machine find_vreg(
 ) -> OptIndex
     requires idx <= vregs.length
     terminates by vregs.length - idx
-    reaches none
-{
+    reaches none {
     match idx >= vregs.length {
         true -> OptIndex { found: false, idx: 0u64 },
         false ->
@@ -573,8 +546,7 @@ machine lookup_register_range(
 ) -> OptCallerRange
     requires idx <= reg_ranges.length
     terminates by reg_ranges.length - idx
-    reaches none
-{
+    reaches none {
     match idx >= reg_ranges.length {
         true -> caller_range_none(),
         false -> {
@@ -594,8 +566,7 @@ machine lookup_register_range(
 machine origin_has_source_value(
     origin_kind: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     origin_kind == VREG_ORIGIN_ENTRY_PARAM || origin_kind == VREG_ORIGIN_INST_RESULT || origin_kind == VREG_ORIGIN_BLOCK_PARAM
 }
 
@@ -612,8 +583,7 @@ machine evaluate_direct_call_for_formal(
     vregs: @[VirtualRegisterRow],
     orig_ranges: @[RegisterRangeEntry]
 ) -> JoinSiteInput
-    reaches none
-{
+    reaches none {
     let no_input: JoinSiteInput = JoinSiteInput {
         has: false,
         site: CallSite { machine_id: 0u64, operation_id: 0u64 },
@@ -742,8 +712,7 @@ machine build_site_inputs_max_heap(
 )
     requires heap_size <= buf.length && parent_index < heap_size
     terminates by parent_index
-    reaches none
-{
+    reaches none {
     sift_site_inputs_heap_down(buf, heap_size, parent_index);
     match parent_index == 0u64 {
         true -> {},
@@ -757,8 +726,7 @@ machine drain_site_inputs_max_heap(
 )
     requires remaining_size <= buf.length
     terminates by remaining_size
-    reaches none
-{
+    reaches none {
     match remaining_size <= 1u64 {
         true -> {},
         false -> {
@@ -779,8 +747,7 @@ machine sift_site_inputs_heap_down(
 )
     requires heap_size <= buf.length && root_index < heap_size
     terminates by heap_size - root_index
-    reaches none
-{
+    reaches none {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     match root_index < remaining_after_root {
         false -> {},
@@ -815,8 +782,7 @@ machine sort_site_inputs(
     n: u64
 )
     requires n <= buf.length
-    reaches none
-{
+    reaches none {
     match n > 1u64 {
         false -> {},
         true -> {
@@ -855,8 +821,7 @@ machine collect_sites_for_formal(
     requires idx <= call_insts.length && written <= site_scratch.length
     ensures result.count <= site_scratch.length
     terminates by call_insts.length - idx
-    reaches none
-{
+    reaches none {
     match idx >= call_insts.length {
         true -> CollectSitesResult { ok: true, count: written },
         false -> {
@@ -942,8 +907,7 @@ machine plan_refinements_loop(
     requires idx <= reg_ranges.length && update_count <= updates_scratch.length
     ensures result.update_count <= updates_scratch.length
     terminates by reg_ranges.length - idx
-    reaches none
-{
+    reaches none {
     match idx >= reg_ranges.length {
         true -> PlanUpdatesResult { ok: true, update_count: update_count },
         false -> {
@@ -1098,8 +1062,7 @@ machine apply_updates_loop(
 )
     requires count <= updates.length && idx <= count
     terminates by count - idx
-    reaches none
-{
+    reaches none {
     match idx >= count {
         true -> {},
         false -> {
@@ -1139,8 +1102,7 @@ public machine refine_private_caller_ranges(
     site_scratch: @mutable [JoinSiteInput],
     updates_scratch: @mutable [RangeUpdate]
 ) -> RefineResult
-    reaches none
-{
+    reaches none {
     match reached.length == 0u64 || !all_targets_resolved(reached, 0u64) {
         true -> RefineResult { ok: true, updates_applied: 0u64 },
         false -> {

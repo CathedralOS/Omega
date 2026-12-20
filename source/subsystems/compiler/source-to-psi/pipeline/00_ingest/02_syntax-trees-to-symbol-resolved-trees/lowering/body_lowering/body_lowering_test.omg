@@ -13,8 +13,7 @@ machine assert_equal_u8(
     actual: u8,
     expected: u8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition actual == expected {
         true -> {},
         false -> {
@@ -27,8 +26,7 @@ machine assert_equal_u32(
     actual: u32,
     expected: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition actual == expected {
         true -> {},
         false -> {
@@ -41,8 +39,7 @@ machine assert_equal_bool(
     actual: bool,
     expected: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition actual == expected {
         true -> {},
         false -> {
@@ -54,8 +51,7 @@ machine assert_equal_bool(
 // 1. SavedSubject lookup finds the innermost matching (capture, head) pair and validates arity.
 public machine test_match_capture_stack_and_arity()
     satisfies Stage02BodyLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable captures: [|el|::MatchArmCaptureEntry; 3];
     captures[0u64] = |el|::MatchArmCaptureEntry {
         syntax_capture: 10u32,
@@ -94,8 +90,7 @@ public machine test_match_capture_stack_and_arity()
 // 2. Destructure pattern condition synthesis allocates SavedSubject lazily only for equality fields.
 public machine test_destructure_condition_plan_and_lazy_saved_subject()
     satisfies Stage02BodyLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Pure bind/waive pattern without guard -> no SavedSubject, trivial true condition.
     mutable bind_only: [u8; 2];
     bind_only[0u64] = |el|::FIELD_ACTION_BIND;
@@ -129,8 +124,7 @@ public machine test_destructure_condition_plan_and_lazy_saved_subject()
 // 3. Projected alias expression gating and private expression exposure resolution.
 public machine test_projected_alias_and_exposure_classification()
     satisfies Stage02BodyLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_equal_bool(|el|::should_record_projected_alias_expression(true, |el|::EXPR_KIND_CALL, 1u32, true), false);
     assert_equal_bool(|el|::should_record_projected_alias_expression(false, |el|::EXPR_KIND_CALL, 0u32, true), true);
     assert_equal_bool(|el|::should_record_projected_alias_expression(false, |el|::EXPR_KIND_CALL, 2u32, false), false);
@@ -145,8 +139,7 @@ public machine test_projected_alias_and_exposure_classification()
 // 4. Atomic result custody validation and unary/binary operator lowering tags.
 public machine test_atomic_custody_and_operator_lowering()
     satisfies Stage02BodyLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_equal_bool(|el|::validate_atomic_result_custody(true, true, false), true);
     assert_equal_bool(|el|::validate_atomic_result_custody(true, true, true), false);
     assert_equal_bool(|el|::validate_atomic_result_custody(false, false, false), false);
@@ -161,8 +154,7 @@ public machine test_atomic_custody_and_operator_lowering()
 // 5. Call dispatch classification and evidence-forwarding fast-path detection.
 public machine test_call_dispatch_and_evidence_forwarding()
     satisfies Stage02BodyLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let root_bind: |sl|::CallDispatchPlan = |sl|::classify_call_statement_lowering(|sl|::CallDispatchInput {
         discards_result: false,
         is_root_binding_candidate: true,
@@ -228,8 +220,7 @@ public machine test_call_dispatch_and_evidence_forwarding()
 // 6. Single-pass proof-output binding classification captures first runtime value and evidence count.
 public machine test_proof_output_binding_classification()
     satisfies Stage02BodyLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable entries: [|sl|::ProofOutputBindingEntry; 4];
     entries[0u64] = |sl|::ProofOutputBindingEntry { is_value_field: false, is_wildcard: false, binding_id: 1u32 };
     entries[1u64] = |sl|::ProofOutputBindingEntry { is_value_field: true, is_wildcard: false, binding_id: 42u32 };
@@ -251,8 +242,7 @@ public machine test_proof_output_binding_classification()
 // 7. Transition hoisting gates and record-schema alias/constraint chain peeling.
 public machine test_transition_hoisting_and_record_schema_chain()
     satisfies Stage02BodyLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let uncond: |sl|::TransitionHoistingPlan = |sl|::plan_transition_lowering(false, 0u32, true, false, false);
     assert_equal_bool(uncond.unconditional, true);
     assert_equal_bool(uncond.hoist_target_operands, true);
@@ -301,8 +291,7 @@ public machine test_transition_hoisting_and_record_schema_chain()
 // 8. Child hoist action, cast operand hoisting, and short-circuit binary right-operand gating.
 public machine test_indexed_read_hoist_decisions()
     satisfies Stage02BodyLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_equal_u8(|ohc|::classify_child_hoist_action(|ohc|::HOIST_MODE_COMPUTATION, true, true, true), |ohc|::HOIST_ACTION_REF_STRUCT_MEMBER);
     assert_equal_u8(|ohc|::classify_child_hoist_action(|ohc|::HOIST_MODE_COMPUTATION, false, true, false), |ohc|::HOIST_ACTION_RUNTIME_INDEXED);
     assert_equal_u8(|ohc|::classify_child_hoist_action(|ohc|::HOIST_MODE_COMPUTATION, false, false, true), |ohc|::HOIST_ACTION_SELF_INDEXED_MEMBER);
@@ -320,8 +309,7 @@ public machine test_indexed_read_hoist_decisions()
 // 9. Subject address capture, operand capture, and selector capture decisions.
 public machine test_place_operand_and_selector_capture()
     satisfies Stage02BodyLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_equal_bool(|ohc|::subject_captures_address_operands(|ohc|::EXPR_NODE_MEMBER), true);
     assert_equal_bool(|ohc|::subject_captures_address_operands(|ohc|::EXPR_NODE_INDEXED), true);
     assert_equal_bool(|ohc|::subject_captures_address_operands(|ohc|::EXPR_NODE_BORROW), true);
@@ -342,8 +330,7 @@ public machine test_place_operand_and_selector_capture()
 // 10. Numeric-literal expression tree check with leaf fast path and binary/unary traversal.
 public machine test_numeric_literal_selector_tree()
     satisfies Stage02BodyLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable nodes: [|ohc|::NumericExprNode; 5];
     nodes[0u64] = |ohc|::NumericExprNode { kind: |ohc|::LIT_NODE_BINARY, left: 1u32, right: 2u32 };
     nodes[1u64] = |ohc|::NumericExprNode { kind: |ohc|::LIT_NODE_UNARY, left: 3u32, right: 0u32 };
@@ -376,8 +363,7 @@ public machine test_numeric_literal_selector_tree()
 // 11. Membership guard hoisting eligibility and root-kind operand hoisting gate.
 public machine test_membership_guard_and_root_hoist_gate()
     satisfies Stage02BodyLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_equal_bool(|gh|::guard_hoists_operands(|gh|::GUARD_NODE_BINARY), true);
     assert_equal_bool(|gh|::guard_hoists_operands(|gh|::GUARD_NODE_MEMBERSHIP), false);
     assert_equal_bool(|gh|::guard_hoists_operands(|gh|::GUARD_NODE_OTHER), false);
@@ -391,8 +377,7 @@ public machine test_membership_guard_and_root_hoist_gate()
 // 12. Comparison match-subject hoistability walk across Binary/Unary/Cast spines.
 public machine test_comparison_match_subject_hoistability()
     satisfies Stage02BodyLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable nodes: [|gh|::SubjectExprNode; 5];
     nodes[0u64] = |gh|::SubjectExprNode { kind: |gh|::SUBJ_NODE_BINARY, left: 1u32, right: 2u32 };
     nodes[1u64] = |gh|::SubjectExprNode { kind: |gh|::SUBJ_NODE_OTHER, left: 0u32, right: 0u32 };
@@ -434,8 +419,7 @@ public machine test_comparison_match_subject_hoistability()
 // 13. Scalar value-call comparison boolean-wrapper unwrapping and side selection.
 public machine test_scalar_value_call_comparison_hoisting()
     satisfies Stage02BodyLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable cmp_nodes: [|gh|::GuardCmpNode; 3];
     cmp_nodes[0u64] = |gh|::GuardCmpNode {
         kind: |gh|::GUARD_NODE_BINARY,
@@ -471,8 +455,7 @@ public machine test_scalar_value_call_comparison_hoisting()
 
 public machine test_wired_body_lowering_entrypoints()
     satisfies Stage02BodyLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let arity_ok: bool = |entrypoints|::validate_match_arm_pattern_arity(2u32, 2u32);
     let arity_bad: bool = |entrypoints|::validate_match_arm_pattern_arity(2u32, 1u32);
     let eq_ok: bool = |entrypoints|::is_equality_operator(|gh|::BIN_OP_EQUAL);

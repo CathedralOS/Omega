@@ -104,8 +104,7 @@ machine write_identities(
     identity_index: u64
 ) -> bool
     requires identity_index <= live_identities.length
-    terminates by live_identities.length - identity_index
-{
+    terminates by live_identities.length - identity_index {
     transition identity_index < live_identities.length {
         true -> {
             let row: IdentitySlot = live_identities[identity_index];
@@ -258,8 +257,7 @@ public machine clear_slots(
     slot_index: u64
 )
     requires slot_index <= slots.length
-    terminates by slots.length - slot_index
-{
+    terminates by slots.length - slot_index {
     transition slot_index < slots.length {
         true -> {
             slots[slot_index] = IdentitySlot { start: 0, end: 0 };
@@ -280,8 +278,7 @@ machine read_identities(
     identity_index: u64
 ) -> PrefixResult
     requires identity_index <= count && count > 0 && count <= slots.length
-    terminates by count - identity_index
-{
+    terminates by count - identity_index {
     transition identity_index < count {
         true -> {
             // Debit the byte scan before the declaration reader checks UTF-8.
@@ -347,8 +344,7 @@ machine insert(
     work: @mutable |loading|::LoadAccount
 ) -> InsertResult
     requires index < slots.length && bucket < slots.length && count <= slots.length
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     let pair: u64 = bucket / 2;
     transition {
         remaining_probes == 0 || pair >= slots.length -> InsertResult::Exhausted,
@@ -408,8 +404,7 @@ machine same_bytes(
     byte_index: u64
 ) -> bool
     requires byte_index <= a.length && byte_index <= b.length
-    terminates by a.length - byte_index
-{
+    terminates by a.length - byte_index {
     transition byte_index < a.length && byte_index < b.length {
         true ->
             match a[byte_index] == b[byte_index] {

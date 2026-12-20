@@ -106,8 +106,7 @@ public machine review_slice_count_for(
         acc: u64
     ) -> u64
         requires limit <= reviews.length && i <= limit && acc <= i
-        terminates by limit - i
-    {
+        terminates by limit - i {
         transition i < limit {
             true ->
                 match reviews[i].package_id == package_id {
@@ -145,8 +144,7 @@ public machine review_slice_occurrence(
         i: u64
     ) -> OptReviewIndex
         requires limit <= reviews.length && i <= limit
-        terminates by limit - i
-    {
+        terminates by limit - i {
         transition i < limit {
             true ->
                 match reviews[i].package_id == package_id && reviews[i].context.purpose == purpose {
@@ -183,8 +181,7 @@ public machine custody_entries_find(
         i: u64
     ) -> OptReviewIndex
         requires limit <= entries.length && i <= limit
-        terminates by limit - i
-    {
+        terminates by limit - i {
         transition i < limit {
             true ->
                 match entries[i].package_id == package_id {
@@ -233,8 +230,7 @@ public machine verify_selected_source_custody_slice(
         i: u64
     ) -> CustodyVerifyResult
         requires count <= entries.length && i <= scope_packages.length
-        terminates by scope_packages.length - i
-    {
+        terminates by scope_packages.length - i {
         transition i < scope_packages.length {
             true -> {
                 let source_pkg: u32 = scope_packages[i];

@@ -57,8 +57,7 @@ public machine set_current_thread_high_priority(
 ) -> bool
     reaches |core_wait|::WaitWake
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     ThreadHost::set_high_priority_hint()
 }
 

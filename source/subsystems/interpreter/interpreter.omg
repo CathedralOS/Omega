@@ -43,8 +43,7 @@ public machine verify_trusted_manifest(
     summary: @|mi|::ModuleSummary,
     hex: @[u8]
 ) -> bool
-    requires hex.length == 64u64
-{
+    requires hex.length == 64u64 {
     |eng|::verify_trusted_manifest(artifact, summary, hex)
 }
 

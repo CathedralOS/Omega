@@ -445,8 +445,7 @@ public machine verify_proof_evidence_bundle(
     expected_root_node: u64
 ) -> |refusals|::AspectVerifyOutcome
     requires scalar_param_count <= 1000000u64
-    requires type_params.length <= 1000000u64
-{
+    requires type_params.length <= 1000000u64 {
     transition !|proof_evidence|::proof_system_marker_valid(proof_envelope.proof_system_marker) {
         true ->
             |refusals|::AspectVerifyOutcome::Refused {
@@ -533,7 +532,9 @@ public machine verify_publication_records_aspect(
                     let root_name: |machine_provenance|::ExactNameLookup = |machine_provenance|::prov_exact_name(@metadata.provenance, terminal_entry);
                     let ancestor: |machine_provenance|::MachineNameLookup = |machine_provenance|::prov_named_ancestor(@metadata.provenance, attributed_machine);
                     let provenance_ok: bool = root_name.found && root_name.name.len > 0u32 && ancestor.found && ancestor.
+
                     machine == terminal_entry;
+
                     transition provenance_ok {
                         true -> |refusals|::AspectVerifyOutcome::Admitted,
                         false -> |refusals|::AspectVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::MachineProvenanceInvalid }

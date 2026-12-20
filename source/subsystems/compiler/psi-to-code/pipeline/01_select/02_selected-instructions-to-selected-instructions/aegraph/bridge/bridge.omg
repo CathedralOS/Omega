@@ -35,8 +35,7 @@ public machine ab_slot_mask_zero(
 public machine ab_slot_mask_bit(
     slot_index: u64
 ) -> |pl|::SlotMask128
-    requires slot_index < 128u64
-{
+    requires slot_index < 128u64 {
     |pl|::slot_mask_bit(slot_index)
 }
 

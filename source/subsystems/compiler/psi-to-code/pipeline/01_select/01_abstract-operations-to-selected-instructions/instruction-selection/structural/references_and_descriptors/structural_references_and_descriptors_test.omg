@@ -10,16 +10,14 @@ public trait StructuralReferencesAndDescriptorsTests {
 public data StructuralReferencesAndDescriptorsTestFn = machine() crashes? Trap;
 
 public machine run_structural_references_and_descriptors_test<const Test: StructuralReferencesAndDescriptorsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -30,8 +28,7 @@ machine assert_true(
 
 public machine test_descriptor_tables_and_runtime_address()
     satisfies StructuralReferencesAndDescriptorsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let tr_x86: |refs|::DescriptorTablePlan = |refs|::plan_descriptor_table_op(|refs|::DescriptorTableOpKind::ActivateTaskRegister, 8u64, true);
     assert_true(tr_x86.valid);
     assert_true(tr_x86.gdt_byte_count == 64u64);
@@ -155,8 +152,7 @@ public machine test_descriptor_tables_and_runtime_address()
 
 public machine test_descriptor_operands_and_reference_establishment()
     satisfies StructuralReferencesAndDescriptorsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let r_empty: |refs|::MemoryAccessRoleKind = |refs|::classify_footprint_role(0u64, |refs|::FootprintWriteKind::None);
     match r_empty {
         |refs|::MemoryAccessRoleKind::ReadStorage -> {},
@@ -231,8 +227,7 @@ public machine test_descriptor_operands_and_reference_establishment()
 
 public machine test_displaced_pointer_and_scaled_stride_planning()
     satisfies StructuralReferencesAndDescriptorsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let direct: |refs|::DisplacedPointerAction = |refs|::classify_displaced_pointer_action(true, false, false);
     match direct {
         |refs|::DisplacedPointerAction::AdmitDirect -> {},
@@ -333,8 +328,7 @@ machine default_rdl_keys(
 
 public machine test_descriptor_tables_and_runtime_address_lowering()
     satisfies StructuralReferencesAndDescriptorsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable st: |rdl|::RdEmitState = |rdl|::RdEmitState {
         arch: |rdl|::RD_ARCH_X86_64,
         max_add_shifted_left: 3u64,
@@ -460,8 +454,7 @@ public machine test_descriptor_tables_and_runtime_address_lowering()
 
 public machine test_reference_and_descriptor_operands_lowering()
     satisfies StructuralReferencesAndDescriptorsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable st: |rdl|::RdEmitState = |rdl|::RdEmitState {
         arch: |rdl|::RD_ARCH_X86_64,
         max_add_shifted_left: 3u64,
@@ -644,8 +637,7 @@ public machine test_reference_and_descriptor_operands_lowering()
 
 public machine test_wired_references_and_descriptors_entrypoints()
     satisfies StructuralReferencesAndDescriptorsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ext_ok: |refs|::IndexExtensionKind = |ep|::refs_classify_index_extension(false, 64u64, true);
     let ext_bad: |refs|::IndexExtensionKind = |ep|::refs_classify_index_extension(false, 64u64, false);
     assert_true(

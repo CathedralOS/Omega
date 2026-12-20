@@ -8,25 +8,24 @@ public trait CallerMatchingTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
     }
+
     machine ok() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_caller_nominal_and_application_matching()
     satisfies CallerMatchingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let pkg_a: |cm|::CallerNominal = |cm|::CallerNominal {
         owner: |cm|::OWNER_PACKAGE,
         has_digest: true,
@@ -120,8 +119,7 @@ public machine test_caller_nominal_and_application_matching()
 
 public machine test_routed_domain_closure_and_authorization()
     satisfies CallerMatchingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Domains:
     // 10 (plain) -> requires 20 (routed, unauthorized)
     // 20 (routed, unauthorized) -> requires 30 (routed, authorized)

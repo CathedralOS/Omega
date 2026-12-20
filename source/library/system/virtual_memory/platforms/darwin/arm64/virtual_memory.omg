@@ -28,8 +28,7 @@ public DarwinVirtualMemory satisfies |vm|::VirtualMemoryHost {
     ) -> |vm|::VirtualMemoryResult
         reaches |vm|::OsPageMemory
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         let aligned: u64 = |vm|::page_round_up_4k(byte_count);
         transition aligned == 0u64 {
             true -> |vm|::VirtualMemoryResult::Failed { code: -22i32 },
@@ -42,8 +41,7 @@ public DarwinVirtualMemory satisfies |vm|::VirtualMemoryHost {
             requires aligned >= 4096u64
             reaches |vm|::OsPageMemory
             crashes? Trap
-            crashes? Abort
-        {
+            crashes? Abort {
             let raw: u64 = DarwinVirtualMemoryIo::mmap(0u64, aligned, 3i32, 4098i32, -1i32, 0i64);
             transition raw != 0u64 && raw != 18446744073709551615u64 {
                 true -> check_extent(raw, aligned),
@@ -58,8 +56,7 @@ public DarwinVirtualMemory satisfies |vm|::VirtualMemoryHost {
             requires base != 0u64, aligned >= 4096u64
             reaches |vm|::OsPageMemory
             crashes? Trap
-            crashes? Abort
-        {
+            crashes? Abort {
             transition base <= 18446744073709551615u64 - aligned {
                 true -> wrap_ok(base, aligned),
                 false -> unmap_fail(base, aligned)
@@ -73,8 +70,7 @@ public DarwinVirtualMemory satisfies |vm|::VirtualMemoryHost {
             requires base != 0u64, base <= 18446744073709551615u64 - aligned
             reaches |vm|::OsPageMemory
             crashes? Trap
-            crashes? Abort
-        {
+            crashes? Abort {
             let ext: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |extent|::OsPageExtentProvider::grant(|extent|::Extent {
                 base: base as address,
                 length: aligned
@@ -88,8 +84,7 @@ public DarwinVirtualMemory satisfies |vm|::VirtualMemoryHost {
         ) -> |vm|::VirtualMemoryResult
             reaches |vm|::OsPageMemory
             crashes? Trap
-            crashes? Abort
-        {
+            crashes? Abort {
             let _rc: i32 = DarwinVirtualMemoryIo::munmap(base, aligned);
             |vm|::VirtualMemoryResult::Failed { code: -12i32 }
         }
@@ -101,8 +96,7 @@ public DarwinVirtualMemory satisfies |vm|::VirtualMemoryHost {
         reaches |vm|::OsPageMemory
         ensures result.length >= byte_count
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         let aligned: u64 = |vm|::page_round_up_4k(byte_count);
         transition aligned == 0u64 || aligned < byte_count {
             true -> trap_alloc(byte_count),
@@ -115,8 +109,7 @@ public DarwinVirtualMemory satisfies |vm|::VirtualMemoryHost {
             reaches |vm|::OsPageMemory
             ensures result.length >= byte_count
             crashes? Trap
-            crashes? Abort
-        {
+            crashes? Abort {
             crash Trap;
         }
 
@@ -128,8 +121,7 @@ public DarwinVirtualMemory satisfies |vm|::VirtualMemoryHost {
             reaches |vm|::OsPageMemory
             ensures result.length >= byte_count
             crashes? Trap
-            crashes? Abort
-        {
+            crashes? Abort {
             let raw: u64 = DarwinVirtualMemoryIo::mmap(0u64, aligned, 3i32, 4098i32, -1i32, 0i64);
             transition raw != 0u64 && raw != 18446744073709551615u64 {
                 true -> check_alloc(byte_count, raw, aligned),
@@ -146,8 +138,7 @@ public DarwinVirtualMemory satisfies |vm|::VirtualMemoryHost {
             reaches |vm|::OsPageMemory
             ensures result.length >= byte_count
             crashes? Trap
-            crashes? Abort
-        {
+            crashes? Abort {
             transition base <= 18446744073709551615u64 - aligned {
                 true -> grant_alloc(byte_count, base, aligned),
                 false -> fail_unmap(byte_count, base, aligned)
@@ -163,8 +154,7 @@ public DarwinVirtualMemory satisfies |vm|::VirtualMemoryHost {
             reaches |vm|::OsPageMemory
             ensures result.length >= byte_count
             crashes? Trap
-            crashes? Abort
-        {
+            crashes? Abort {
             |extent|::OsPageExtentProvider::grant(|extent|::Extent { base: base as address, length: aligned }) as + Granted + Vacant
         }
 
@@ -176,8 +166,7 @@ public DarwinVirtualMemory satisfies |vm|::VirtualMemoryHost {
             reaches |vm|::OsPageMemory
             ensures result.length >= byte_count
             crashes? Trap
-            crashes? Abort
-        {
+            crashes? Abort {
             let _rc: i32 = DarwinVirtualMemoryIo::munmap(base, aligned);
             crash Trap;
         }
@@ -188,8 +177,7 @@ public DarwinVirtualMemory satisfies |vm|::VirtualMemoryHost {
     )
         reaches |vm|::OsPageMemory
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         let raw: |extent|::Extent = storage as - Granted - Vacant;
         let { base, length } = raw;
         let base_addr: u64 = base as u64;
@@ -204,14 +192,12 @@ public DarwinVirtualMemory satisfies |vm|::VirtualMemoryHost {
         )
             reaches |vm|::OsPageMemory
             crashes? Trap
-            crashes? Abort
-        {
+            crashes? Abort {
             let _rc: i32 = DarwinVirtualMemoryIo::munmap(base, length);
         }
 
         machine noop()
-            reaches none
-        {
+            reaches none {
         }
     }
 }

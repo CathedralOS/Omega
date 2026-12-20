@@ -17,8 +17,7 @@ public trait MachineValuesTests {
 public data MachineValuesTestFn = machine(bufs: @mutable MachineValuesTestBufs) crashes? Trap;
 
 public machine with_machine_values_bufs<const Test: MachineValuesTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: MachineValuesTestBufs;
     Test(@mutable bufs);
 }
@@ -26,17 +25,17 @@ public machine with_machine_values_bufs<const Test: MachineValuesTestFn>()
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -45,8 +44,7 @@ public machine test_equal_observations_share_tail_and_isolate_writes(
     bufs: @mutable MachineValuesTestBufs
 )
     satisfies MachineValuesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |mv|::mv_pool_init(@mutable bufs.pool);
 
     // Default MachineValues share the empty singleton without interning
@@ -116,8 +114,7 @@ public machine test_machine_values_slices_exceed_caps_prime_intern_and_cow(
     bufs: @mutable MachineValuesTestBufs
 )
     satisfies MachineValuesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |mv|::mv_pool_init(@mutable bufs.pool);
 
     // Exceed both legacy 16-row section cap (40 produced + 24 observation_tail = 64 rows in one machine)
@@ -204,8 +201,7 @@ public machine test_machine_values_slices_exceed_caps_prime_intern_and_cow(
         idx: u64
     )
         requires idx <= buf.length
-        terminates by buf.length - idx
-    {
+        terminates by buf.length - idx {
         match idx < buf.length {
             false -> {},
             true -> {
@@ -225,8 +221,7 @@ public machine test_machine_values_slices_exceed_caps_prime_intern_and_cow(
     )
         requires step <= limit && limit <= 40u64
         terminates by limit - step
-        crashes? Trap
-    {
+        crashes? Trap {
         match step < limit {
             false -> {},
             true -> {
@@ -251,8 +246,7 @@ public machine test_machine_values_slices_exceed_caps_prime_intern_and_cow(
     )
         requires step <= limit && limit <= 24u64
         terminates by limit - step
-        crashes? Trap
-    {
+        crashes? Trap {
         match step < limit {
             false -> {},
             true -> {
@@ -277,8 +271,7 @@ public machine test_machine_values_slices_exceed_caps_prime_intern_and_cow(
     )
         requires step <= limit && limit <= 20u64
         terminates by limit - step
-        crashes? Trap
-    {
+        crashes? Trap {
         match step < limit {
             false -> {},
             true -> {

@@ -17,16 +17,14 @@ public machine parse_file(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     blocks? |parsed|::inspect(|parsed|::Query::Syntax, path)
 }
 
 public machine write_rewrite_roster_usage(
     error: bool
 )
-    reaches |process|::StandardOutput + |process|::StandardError
-{
+    reaches |process|::StandardOutput + |process|::StandardError {
     let header: @[u8] = "usage: omega source rewrite <ExactRule>... [--target <name>] [--check] <root.omg>\n\n";
     mutable roster: [u8; 512];
     let written: |src|::RewriteRosterResult = |src|::write_rewrite_rule_roster(@mutable roster[..]);
@@ -54,8 +52,7 @@ public machine run_rewrite(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     blocks? |rewrite_cmd|::run(inventory, request)
 }
 
@@ -67,7 +64,6 @@ public machine run_complexity(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     blocks? |complexity_cmd|::run(inventory, request)
 }

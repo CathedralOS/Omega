@@ -46,8 +46,7 @@ machine floor_log2_biased(
     value: u64
 ) -> u64
     requires value >= 512u64 && value <= 0x1_0000_00FFu64
-    ensures result >= 9u64 && result <= 32u64
-{
+    ensures result >= 9u64 && result <= 32u64 {
     let b32: u64 = match value >= 0x1_0000_0000u64 {
         true -> 32u64,
         _ -> 0u64
@@ -164,8 +163,7 @@ machine read_tail_word(
     accumulated: u64
 ) -> u64
     requires byte_position <= bytes.length && shift_bits <= 64u64
-    terminates by bytes.length - byte_position
-{
+    terminates by bytes.length - byte_position {
     transition byte_position < bytes.length && shift_bits <= 56u64 {
         true -> {
             let next_word: u64 = accumulated | ((bytes[byte_position] as u64) << shift_bits);
@@ -181,8 +179,7 @@ machine hash_bytes_loop(
     hash: u64
 ) -> u64
     requires byte_position <= bytes.length
-    terminates by bytes.length - byte_position
-{
+    terminates by bytes.length - byte_position {
     match bytes.length >= 8u64 && byte_position <= bytes.length - 8u64 {
         true -> {
             let word: u64 = |cb|::u64_from_le_bytes(
@@ -243,8 +240,7 @@ machine insert_word_loop(
     probe_steps: u64
 ) -> bool
     requires mask < words.length && probe_steps <= words.length
-    terminates by words.length - probe_steps
-{
+    terminates by words.length - probe_steps {
     match probe_steps < words.length {
         false -> false,
         true -> {
@@ -286,8 +282,7 @@ machine probe_tag_loop(
     probe_steps: u64
 ) -> IndexProbeResult
     requires mask < words.length && probe_steps <= words.length
-    terminates by words.length - probe_steps
-{
+    terminates by words.length - probe_steps {
     match probe_steps < words.length {
         false -> IndexProbeResult {
                 found: false,
@@ -334,8 +329,7 @@ machine prefix_partition_loop(
     slot: u64
 ) -> u64
     requires low <= high && high <= prefixes.length
-    terminates by high - low
-{
+    terminates by high - low {
     match low < high {
         false -> low,
         true -> {
@@ -432,8 +426,7 @@ machine shared_prefix_loop(
 ) -> u64
     requires prefix_index <= left_count && left_count <= left.length
     requires right_count <= right.length
-    terminates by left_count - prefix_index
-{
+    terminates by left_count - prefix_index {
     match prefix_index < left_count {
         false -> start,
         true ->
@@ -509,8 +502,7 @@ machine zero_seen_loop(
     entry_index: u64
 )
     requires entry_index <= count && count <= seen.length
-    terminates by count - entry_index
-{
+    terminates by count - entry_index {
     match entry_index < count {
         true -> {
             seen[entry_index] = false;
@@ -528,8 +520,7 @@ machine check_renumber_loop(
 ) -> bool
     requires entry_index <= count && count <= numbers.length
     requires count <= seen.length
-    terminates by count - entry_index
-{
+    terminates by count - entry_index {
     match entry_index < count {
         false -> true,
         true -> {
@@ -579,8 +570,7 @@ public machine is_identity_renumbering(
         slot: u64
     ) -> bool
         requires slot <= numbers.length
-        terminates by numbers.length - slot
-    {
+        terminates by numbers.length - slot {
         transition slot < numbers.length {
             true ->
                 match (numbers[slot] as u64) == slot {
@@ -626,8 +616,7 @@ public machine required_index_words(
         steps: u64
     ) -> u64
         requires steps <= INDEX_GENERATIONS
-        terminates by INDEX_GENERATIONS - steps
-    {
+        terminates by INDEX_GENERATIONS - steps {
         match count <= words / 2u64 {
             true -> words,
             false ->

@@ -38,8 +38,7 @@ public machine parse_call_bounds(
         last_idx: u64
     ) -> CallBoundsResult
         requires cur <= last_idx && last_idx < bytes.length
-        terminates by last_idx - cur
-    {
+        terminates by last_idx - cur {
         transition cur < last_idx {
             false -> CallBoundsResult { ok: false, tag_len: 0u64, inner_start: 0u64, inner_end: 0u64 },
             true -> {
@@ -78,8 +77,7 @@ public machine parse_call_bounds(
         depth: u64
     ) -> bool
         requires cur <= end && end <= bytes.length
-        terminates by end - cur
-    {
+        terminates by end - cur {
         transition cur < end {
             false -> {
                 depth == 0u64
@@ -149,8 +147,7 @@ public machine next_top_level_part(
         depth: u64
     ) -> TopLevelPartResult
         requires cur <= bytes.length
-        terminates by bytes.length - cur
-    {
+        terminates by bytes.length - cur {
         transition cur < bytes.length {
             false -> TopLevelPartResult {
                     has_part: true,
@@ -233,8 +230,7 @@ public machine scan_atom_payload(
         saw_escape: bool
     ) -> AtomPayloadScan
         requires cur <= bytes.length
-        terminates by bytes.length - cur
-    {
+        terminates by bytes.length - cur {
         transition cur < bytes.length {
             false -> AtomPayloadScan {
                     ok: false,

@@ -245,8 +245,7 @@ machine scan_flags_event_loop(
     flags_dead_at_end: bool
 ) -> FlagsLivenessStep
     requires scan_start <= index && index <= events.length
-    terminates by events.length - index
-{
+    terminates by events.length - index {
     match index >= events.length {
         true ->
             FlagsLivenessStep {
@@ -296,8 +295,7 @@ public machine flags_dead_step(
     start: u64,
     flags_dead_at_end: bool
 ) -> FlagsLivenessStep
-    requires start <= events.length
-{
+    requires start <= events.length {
     match cursor.valid && cursor.scan_start <= cursor.next_event && cursor.next_event <= events.length && start >= cursor.scan_start && start <= cursor.next_event {
         true -> FlagsLivenessStep { dead: cursor.dead_before_event, cursor: cursor },
         false -> scan_flags_event_loop(events, start, start, flags_dead_at_end)
@@ -483,8 +481,7 @@ machine emit_vex_prefix_into(
     pos: u64
 ) -> u64
     requires pos <= 12u64 && out.length >= 16u64
-    ensures result <= 16u64
-{
+    ensures result <= 16u64 {
     let r_bit: u8 = match (vex.r & 1u8) == 0u8 {
         true -> 128u8,
         false -> 0u8
@@ -659,8 +656,7 @@ machine emit_mem_addr_into(
     pos: u64
 ) -> u64
     requires pos <= 10u64 && out.length >= 16u64
-    ensures result <= 16u64
-{
+    ensures result <= 16u64 {
     let mod_hi: u8 = (addr.mod_bits & 3u8) * 64u8;
     let reg_mid: u8 = (reg_low & 7u8) * 8u8;
     out[pos] = mod_hi | reg_mid | (addr.rm_low & 7u8);
@@ -693,8 +689,7 @@ machine emit_mem_addr_into(
 machine sign_extend_u8_to_i64(
     b: u8
 ) -> i64
-    ensures result >= -128i64 && result <= 127i64
-{
+    ensures result >= -128i64 && result <= 127i64 {
     let raw: i64 = b as i64;
     match b >= 128u8 {
         true -> raw - 256i64,
@@ -971,8 +966,7 @@ machine scan_forward_lanes_loop(
     requires lanes.length >= 16u64
     requires count <= 16u64
     requires start >= 0i64 && start <= 4611686018427387903i64
-    terminates by rows.length - pos
-{
+    terminates by rows.length - pos {
     match pos >= rows.length {
         true -> changed,
         false -> {
@@ -1183,8 +1177,7 @@ machine forward_stack_lanes_rev_loop(
     any_changed: bool
 ) -> bool
     requires rem <= rows.length
-    terminates by rem
-{
+    terminates by rem {
     match rem == 0u64 {
         true -> any_changed,
         false -> {
@@ -1689,8 +1682,7 @@ machine carry_row_from_encoded(
 machine carry_row_len(
     row: PeepholeSpanRow
 ) -> u64
-    ensures result <= 16u64
-{
+    ensures result <= 16u64 {
     match (row.len as u64) <= 16u64 {
         true -> row.len as u64,
         false -> 16u64
@@ -1712,8 +1704,7 @@ machine carry_next_non_empty(
 ) -> u64
     requires idx <= rows.length
     ensures result >= idx && result <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     match idx >= rows.length {
         true -> rows.length,
         false ->
@@ -1732,8 +1723,7 @@ machine carry_is_gpr_dead_from(
     live_at_end: u16
 ) -> bool
     requires idx <= rows.length && liveness.length >= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     match idx >= rows.length {
         true -> (live_at_end & reg_bit) == 0u16,
         false ->
@@ -1761,8 +1751,7 @@ machine carry_is_flags_dead_from(
     flags_dead_at_end: bool
 ) -> bool
     requires idx <= rows.length && liveness.length >= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     match idx >= rows.length {
         true -> flags_dead_at_end,
         false ->
@@ -1795,8 +1784,7 @@ machine carry_find_consumer(
 ) -> u64
     requires idx <= rows.length && liveness.length >= rows.length
     ensures result >= idx && result <= rows.length
-    terminates by rem_steps
-{
+    terminates by rem_steps {
     match rem_steps == 0u64 || idx >= rows.length {
         true -> rows.length,
         false -> {
@@ -1831,8 +1819,7 @@ machine carry_range_touches_reg(
     reg_bit: u16
 ) -> bool
     requires idx <= end_idx && end_idx <= rows.length && liveness.length >= rows.length
-    terminates by end_idx - idx
-{
+    terminates by end_idx - idx {
     match idx >= end_idx {
         true -> false,
         false ->
@@ -1864,8 +1851,7 @@ machine try_fuse_carry_at(
     flags_dead: bool,
     live_gpr_at_end: u16
 ) -> bool
-    requires i < rows.length && liveness.length >= rows.length
-{
+    requires i < rows.length && liveness.length >= rows.length {
     let row_i: PeepholeSpanRow = rows[i];
     let rlen_i: u64 = carry_row_len(row_i);
     match rlen_i < 3u64 {
@@ -2147,8 +2133,7 @@ machine fuse_carry_window_loop(
     any_changed: bool
 ) -> bool
     requires idx <= rows.length && liveness.length >= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     match idx >= rows.length {
         true -> any_changed,
         false -> {
@@ -2164,8 +2149,7 @@ public machine fuse_carry_window(
     flags_dead: bool,
     live_gpr_at_end: u16
 ) -> bool
-    requires liveness.length >= rows.length
-{
+    requires liveness.length >= rows.length {
     fuse_carry_window_loop(rows, liveness, 0u64, flags_dead, live_gpr_at_end, false)
 }
 

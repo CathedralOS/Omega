@@ -9,8 +9,7 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    ensures cond
-{
+    ensures cond {
     match cond {
         true -> {},
         false -> {
@@ -21,8 +20,7 @@ machine require_true(
 
 public machine test_selection_build_dedup_lookup_and_consent()
     satisfies CompileTimeCallsSourceSelectionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let req_span: |sel|::SourceSpan = |sel|::SourceSpan { file_id: 1u32, start: 10u32, end: 20u32 };
     let span_a: |sel|::SourceSpan = |sel|::SourceSpan { file_id: 2u32, start: 30u32, end: 40u32 };
     let span_b: |sel|::SourceSpan = |sel|::SourceSpan { file_id: 3u32, start: 50u32, end: 60u32 };
@@ -137,8 +135,7 @@ public machine test_selection_build_dedup_lookup_and_consent()
 
 public machine test_selection_refuses_conflicts_and_scope_mismatch()
     satisfies CompileTimeCallsSourceSelectionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let req_span: |sel|::SourceSpan = |sel|::SourceSpan { file_id: 1u32, start: 0u32, end: 5u32 };
     let span_a: |sel|::SourceSpan = |sel|::SourceSpan { file_id: 2u32, start: 1u32, end: 2u32 };
     let span_b: |sel|::SourceSpan = |sel|::SourceSpan { file_id: 2u32, start: 3u32, end: 4u32 };

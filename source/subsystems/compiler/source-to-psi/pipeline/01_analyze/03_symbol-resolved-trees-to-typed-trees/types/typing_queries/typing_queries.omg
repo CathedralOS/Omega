@@ -51,8 +51,7 @@ public machine typing_queries_infer_declared_type_arguments_with_scratch(
     seen_formal: @mutable [u32],
     seen_concrete: @mutable [u32]
 ) -> bool
-    requires param_symbols.length == substitutions.length
-{
+    requires param_symbols.length == substitutions.length {
     |rt|::infer_declared_type_arguments_with_scratch(
         nodes,
         child_args,

@@ -202,8 +202,7 @@ machine enqueue_type(
     count: u64
 ) -> PendingTypes
     requires count <= pending.length
-    ensures result.count <= pending.length
-{
+    ensures result.count <= pending.length {
     match {
         slot >= type_count || slot >= visited.length -> PendingTypes { status: ERR_MISSING_TYPE, valid: false, count: count },
         visited[slot] -> PendingTypes { status: ERR_OK, valid: true, count: count },
@@ -226,8 +225,7 @@ machine check_record_fields(
 ) -> PendingTypes
     requires index <= fields.length && count <= pending.length
     ensures result.count <= pending.length
-    terminates by fields.length - index
-{
+    terminates by fields.length - index {
     match index == fields.length {
         true -> PendingTypes { status: ERR_OK, valid: true, count: count },
         false -> {
@@ -258,8 +256,7 @@ machine check_bit_patterns(
     remaining: u64
 ) -> TotalCheckResult
     requires work.count <= pending.length
-    terminates by remaining
-{
+    terminates by remaining {
     match {
         !work.valid -> TotalCheckResult { status: work.status, is_total: false },
         work.count == 0u64 -> TotalCheckResult { status: ERR_OK, is_total: true },
@@ -302,8 +299,7 @@ public machine all_bit_patterns_are_valid(
     visited: @mutable [bool],
     fuel: u64
 ) -> TotalCheckResult
-    requires pending.length > 0u64
-{
+    requires pending.length > 0u64 {
     // Each slot is scheduled at most once, so the catalog bounds the walk.
     let _ignored_fuel: u64 = fuel;
     clear_visited(visited, types.length, 0u64);
@@ -317,8 +313,7 @@ machine clear_visited(
     index: u64
 )
     requires index <= visited.length
-    terminates by visited.length - index
-{
+    terminates by visited.length - index {
     match index < visited.length && index < type_count {
         true -> {
             visited[index] = false;
@@ -342,8 +337,7 @@ machine enqueue_layout(
     count: u64
 ) -> PendingTypes
     requires count <= pending.length && pending.length == pending_outer.length
-    ensures result.count <= pending.length
-{
+    ensures result.count <= pending.length {
     let next: PendingTypes = enqueue_type(slot, type_count, pending, visited, count);
     match next.count > count {
         true -> {
@@ -366,8 +360,7 @@ machine enqueue_layout_fields(
 ) -> PendingTypes
     requires index <= fields.length && work.count <= pending.length && pending.length == pending_outer.length
     ensures result.count <= pending.length
-    terminates by fields.length - index
-{
+    terminates by fields.length - index {
     match !work.valid || index == fields.length {
         true -> work,
         false -> {
@@ -392,8 +385,7 @@ machine enqueue_layout_children(
     count: u64
 ) -> PendingTypes
     requires count <= pending.length && pending.length == pending_outer.length
-    ensures result.count <= pending.length
-{
+    ensures result.count <= pending.length {
     let rest: PendingTypes = PendingTypes { status: ERR_OK, valid: true, count: count };
     let invalid: PendingTypes = PendingTypes { status: ERR_LAYOUT_FIELD_SPAN, valid: false, count: count };
     match {
@@ -455,8 +447,7 @@ machine scan_layouts(
     remaining: u64
 ) -> LayoutScanResult
     requires work.count <= pending.length && pending.length == pending_outer.length
-    terminates by remaining
-{
+    terminates by remaining {
     match {
         work.status != ERR_OK -> layout_error(work.status),
         !work.valid -> layout_error(ERR_LAYOUT_CAPACITY),
@@ -499,8 +490,7 @@ public machine collect_view_layouts(
     visited_inner: @mutable [bool],
     fuel: u64
 ) -> LayoutScanResult
-    requires pending_ty.length >= 2u64 && pending_ty.length == pending_outer.length
-{
+    requires pending_ty.length >= 2u64 && pending_ty.length == pending_outer.length {
     // Each declaration can be reached once outside a policy and once inside.
     let _ignored_fuel: u64 = fuel;
     match types.length <= 9223372036854775807u64 {

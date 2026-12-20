@@ -119,8 +119,7 @@ public machine stage02_address_mode_admitted(
     combined: u32,
     scale: u32
 ) -> bool
-    requires scale > 0u32
-{
+    requires scale > 0u32 {
     |s2_afs|::admitted_offset(combined, scale, arch) && |s2_amf|::offset_admitted(arch, combined, scale, true)
 }
 
@@ -397,8 +396,7 @@ public machine validate_stage02_rewrite_envelope(
     lane_bytes: u8,
     ext_offset: u64
 ) -> Stage02RewriteEnvelopeResult
-    requires scale > 0u32
-{
+    requires scale > 0u32 {
     let addr_ok: bool = |s2_afs|::admitted_offset(combined_offset, scale, arch_u8);
     match addr_ok {
         false ->
@@ -584,8 +582,7 @@ public machine stage02_ab_slot_mask_zero(
 public machine stage02_ab_slot_mask_bit(
     slot_index: u64
 ) -> |s2_ab_pl|::SlotMask128
-    requires slot_index < 128u64
-{
+    requires slot_index < 128u64 {
     |s2_ab_entry|::ab_slot_mask_bit(slot_index)
 }
 

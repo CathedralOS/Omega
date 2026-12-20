@@ -136,8 +136,7 @@ public machine dde_strings(
         item_index: u64
     ) -> bool
         requires starts.length == lengths.length && item_index <= starts.length
-        terminates by starts.length - item_index
-    {
+        terminates by starts.length - item_index {
         transition item_index < starts.length {
             true -> {
                 let start_offset: u64 = starts[item_index];
@@ -159,8 +158,7 @@ public machine dde_strings(
         item_index: u64
     )
         requires starts.length == lengths.length && item_index <= starts.length
-        terminates by starts.length - item_index
-    {
+        terminates by starts.length - item_index {
         transition item_index < starts.length {
             true -> {
                 let start_offset: u64 = starts[item_index];
@@ -189,8 +187,7 @@ public machine dde_strings(
         start_offset: u64,
         item_len: u64
     )
-        requires start_offset <= pool.length && item_len <= pool.length - start_offset
-    {
+        requires start_offset <= pool.length && item_len <= pool.length - start_offset {
         dde_len(enc, item_len);
         feed_bytes(enc, pool, start_offset, item_len, 0u64)
     }
@@ -204,8 +201,7 @@ public machine dde_strings(
     )
         requires byte_index <= item_len
         requires start_offset <= pool.length && item_len <= pool.length - start_offset
-        terminates by item_len - byte_index
-    {
+        terminates by item_len - byte_index {
         transition byte_index < item_len {
             true -> {
                 dde_byte(enc, pool[start_offset + byte_index]);
@@ -261,8 +257,7 @@ public machine content_identity(
 machine hex_nibble(
     n: u8
 ) -> u8
-    requires n < 16u8
-{
+    requires n < 16u8 {
     match n < 10u8 {
         true -> 48u8 + n,
         _ -> 87u8 + n
@@ -297,8 +292,7 @@ public machine hex_encode(
         requires out.length >= 2u64
         requires last_pair_offset == out.length - 2u64
         requires output_pos <= out.length
-        terminates by src.length - byte_index
-    {
+        terminates by src.length - byte_index {
         transition byte_index < src.length && output_pos <= last_pair_offset {
             true -> {
                 let byte_value: u8 = src[byte_index];

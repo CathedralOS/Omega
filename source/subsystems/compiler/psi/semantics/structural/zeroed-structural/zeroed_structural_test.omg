@@ -8,8 +8,7 @@ public trait ZeroedStructuralTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -19,16 +18,14 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_zeroed_declaration_graph_and_cycles()
     satisfies ZeroedStructuralTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Type 1: PrimitiveScalar (u8 byte)
     // Type 2: ElementView (shared borrow of Type 1)
     // Type 3: Sum (zero case has scalar field 0)
@@ -235,8 +232,7 @@ public machine test_zeroed_declaration_graph_and_cycles()
 
 public machine test_zeroed_sum_summary_and_byte_predicates()
     satisfies ZeroedStructuralTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Type 1: Sum (zero case has 2 scalar fields) -> cells=1, leaves=3 (1 tag + 2 fields), has_selection=true
     // Type 2: Record (1 scalar + structural->1) -> cells=2, leaves=4, has_selection=true
     // Type 3: FixedArray(length 100, element Type 2) -> cells=1+200=201, leaves=400, has_selection=true
@@ -380,8 +376,7 @@ public machine test_zeroed_sum_summary_and_byte_predicates()
 
 public machine test_zeroed_structural_unbounded_slices()
     satisfies ZeroedStructuralTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 72 types (> 32 MAX_TYPES and > 64 MAX_STACK):
     // - Type 1: Sum (zero case has 1 scalar field) -> cells=1, leaves=2, has_selection=true
     // - Types 2..71: Record chain (type i -> structural field targeting type i-1)
@@ -518,8 +513,7 @@ public machine test_zeroed_structural_unbounded_slices()
         idx: u64
     )
         requires types.length == 72u64 && fields.length == 71u64 && idx <= 72u64
-        terminates by 72u64 - idx
-    {
+        terminates by 72u64 - idx {
         transition idx < 72u64 {
             true -> {
                 match idx == 0u64 {

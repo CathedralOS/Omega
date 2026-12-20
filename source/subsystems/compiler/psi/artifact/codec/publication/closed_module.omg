@@ -129,8 +129,7 @@ public machine digest32_eq(
         i: u64
     ) -> bool
         requires i <= 32u64
-        terminates by 32u64 - i
-    {
+        terminates by 32u64 - i {
         transition i < 32u64 {
             true ->
                 match a[i] == b[i] {
@@ -277,8 +276,7 @@ public machine closed_same_program(
         i: u64
     ) -> bool
         requires x.length == y.length && i <= x.length
-        terminates by x.length - i
-    {
+        terminates by x.length - i {
         transition i < x.length {
             true ->
                 match x[i] == y[i] {
@@ -440,8 +438,7 @@ machine direct_machines_sorted(
     idx: u64
 ) -> bool
     requires idx <= machines.length
-    terminates by machines.length - idx
-{
+    terminates by machines.length - idx {
     transition idx >= machines.length {
         true -> true,
         false ->
@@ -464,8 +461,7 @@ machine plans_strictly_sorted(
     idx: u64
 ) -> bool
     requires idx <= plans.length
-    terminates by plans.length - idx
-{
+    terminates by plans.length - idx {
     transition idx >= plans.length {
         true -> true,
         false ->
@@ -483,8 +479,7 @@ machine bsearch_direct_machine(
     span: u64
 ) -> u64
     requires lo <= machines.length && span <= machines.length - lo
-    terminates by span
-{
+    terminates by span {
     transition span == 0u64 {
         true -> machines.length,
         false -> {
@@ -514,8 +509,7 @@ machine bsearch_plan_key(
     span: u64
 ) -> u64
     requires lo <= plans.length && span <= plans.length - lo
-    terminates by span
-{
+    terminates by span {
     transition span == 0u64 {
         true -> plans.length,
         false -> {
@@ -544,8 +538,7 @@ machine clear_bool_prefix(
     len: u64
 )
     requires idx <= len && len <= buf.length
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         false -> {},
         true -> {
@@ -561,8 +554,7 @@ machine all_bool_prefix_true(
     len: u64
 ) -> bool
     requires idx <= len && len <= buf.length
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx >= len {
         true -> true,
         false ->
@@ -616,8 +608,7 @@ public machine direct_suspension_graph_admits_waits(
         requires plans.length == sites.length && plans.length <= covered.length
         requires wait_idx <= waits.length
         ensures result.next_wait_idx <= waits.length
-        terminates by op_end - op_pos
-    {
+        terminates by op_end - op_pos {
         transition op_pos >= op_end {
             true -> DirectWalkState { ok: true, next_wait_idx: wait_idx },
             false -> {
@@ -736,8 +727,7 @@ public machine direct_suspension_graph_admits_waits(
         sites: @[SuspensionPlanRow],
         covered: @mutable [bool]
     ) -> bool
-        requires plans.length == sites.length && plans.length <= covered.length
-    {
+        requires plans.length == sites.length && plans.length <= covered.length {
         let idx: u64 = bsearch_plan_key(plans, op_id, crossing_id, 0u64, plans.length);
         match idx >= plans.length {
             true -> false,
@@ -771,8 +761,7 @@ public machine direct_suspension_graph_admits_waits(
         requires plans.length == sites.length && plans.length <= covered.length
         requires wait_idx <= waits.length
         ensures result.next_wait_idx <= waits.length
-        terminates by machines.length - m_idx
-    {
+        terminates by machines.length - m_idx {
         transition m_idx >= machines.length {
             true -> DirectWalkState { ok: true, next_wait_idx: wait_idx },
             false -> {
@@ -841,8 +830,7 @@ machine policy_machines_sorted(
     idx: u64
 ) -> bool
     requires idx <= machines.length
-    terminates by machines.length - idx
-{
+    terminates by machines.length - idx {
     transition idx >= machines.length {
         true -> true,
         false ->
@@ -860,8 +848,7 @@ machine bsearch_policy_machine(
     span: u64
 ) -> u64
     requires lo <= machines.length && span <= machines.length - lo
-    terminates by span
-{
+    terminates by span {
     transition span == 0u64 {
         true -> machines.length,
         false -> {
@@ -915,8 +902,7 @@ public machine review_policy_bodies_into(
         tail: u64
     ) -> PolicyScanStep
         requires seen.length >= machines.length && worklist.length >= machines.length && tail <= worklist.length
-        ensures result.tail >= tail && result.tail <= worklist.length
-    {
+        ensures result.tail >= tail && result.tail <= worklist.length {
         let idx: u64 = bsearch_policy_machine(machines, target_id, 0u64, machines.length);
         match idx >= machines.length {
             true -> PolicyScanStep { ok: false, tail: tail },
@@ -946,8 +932,7 @@ public machine review_policy_bodies_into(
     ) -> PolicyScanStep
         requires pos <= roots.length && seen.length >= machines.length && worklist.length >= machines.length && tail <= worklist.length
         ensures result.tail <= worklist.length
-        terminates by roots.length - pos
-    {
+        terminates by roots.length - pos {
         transition pos >= roots.length {
             true -> PolicyScanStep { ok: true, tail: tail },
             false -> {
@@ -971,8 +956,7 @@ public machine review_policy_bodies_into(
     ) -> PolicyScanStep
         requires op_pos <= op_end && op_end <= ops.length && seen.length >= machines.length && worklist.length >= machines.length && tail <= worklist.length
         ensures result.tail <= worklist.length
-        terminates by op_end - op_pos
-    {
+        terminates by op_end - op_pos {
         transition op_pos >= op_end {
             true -> PolicyScanStep { ok: true, tail: tail },
             false -> {
@@ -1005,8 +989,7 @@ public machine review_policy_bodies_into(
         budget: u64
     ) -> bool
         requires head <= tail && tail <= worklist.length && seen.length >= machines.length && worklist.length >= machines.length
-        terminates by budget
-    {
+        terminates by budget {
         transition head >= tail {
             true -> true,
             false -> {
@@ -1056,8 +1039,7 @@ public machine admits_published_policy(
         pos: u64
     ) -> bool
         requires pos <= ids.length
-        terminates by ids.length - pos
-    {
+        terminates by ids.length - pos {
         transition pos >= ids.length {
             true -> false,
             false ->

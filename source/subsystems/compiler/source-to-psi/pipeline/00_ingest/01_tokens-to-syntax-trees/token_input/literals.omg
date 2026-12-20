@@ -48,8 +48,7 @@ machine integer_suffix_start(
 ) -> u64
     requires index <= body.length
     ensures result <= body.length
-    terminates by body.length - index
-{
+    terminates by body.length - index {
     transition index < body.length {
         false -> index,
         true -> {
@@ -155,8 +154,7 @@ machine float_suffix_start(
 ) -> u64
     requires index <= text.length
     ensures result <= text.length
-    terminates by text.length - index
-{
+    terminates by text.length - index {
     transition index < text.length {
         false -> index,
         true -> {

@@ -120,8 +120,7 @@ public machine scope_clear(
         package_index: u64
     )
         requires package_index <= 64u64
-        terminates by 64u64 - package_index
-    {
+        terminates by 64u64 - package_index {
         transition package_index < 64u64 {
             true -> {
                 scope.packages[package_index] = |prov|::package_key_zero();
@@ -180,8 +179,7 @@ public machine scope_find_package(
         high_index: u64
     ) -> u64
         requires low_index <= high_index && high_index <= 64u64
-        terminates by high_index - low_index
-    {
+        terminates by high_index - low_index {
         transition low_index < high_index {
             true -> {
                 let middle_index: u64 = low_index + ((high_index - low_index) / 2u64);
@@ -216,8 +214,7 @@ machine scope_packages_strictly_sorted_loop(
     package_index: u64
 ) -> bool
     requires count <= 64u64 && package_index >= 1u64 && package_index <= count
-    terminates by count - package_index
-{
+    terminates by count - package_index {
     match package_index < count {
         false -> true,
         true ->
@@ -234,8 +231,7 @@ machine scope_package_sift_down(
     heap_size: u64
 )
     requires heap_size <= 64u64 && root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -271,8 +267,7 @@ machine scope_package_heap_build(
     remaining_parents: u64
 )
     requires count <= 64u64 && remaining_parents <= count
-    terminates by remaining_parents
-{
+    terminates by remaining_parents {
     match remaining_parents == 0u64 {
         true -> {},
         false -> {
@@ -288,8 +283,7 @@ machine scope_package_heap_extract(
     heap_size: u64
 )
     requires heap_size <= 64u64
-    terminates by heap_size
-{
+    terminates by heap_size {
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -311,8 +305,7 @@ machine dedup_sorted_scope_packages(
 ) -> u64
     requires count <= 64u64 && write_index >= 1u64 && write_index <= read_index && read_index <= count
     ensures result <= count
-    terminates by count - read_index
-{
+    terminates by count - read_index {
     match read_index < count {
         false -> write_index,
         true -> {
@@ -392,8 +385,7 @@ public machine scope_from_direct_dependencies(
     edge_reqs: @[|prov|::PackageKeyIdentity],
     edge_owners: @[|prov|::PackageKeyIdentity]
 ) -> bool
-    requires edge_reqs.length == edge_owners.length
-{
+    requires edge_reqs.length == edge_owners.length {
     scope_clear(scope);
     match append_all(scope, packages, 0u64) {
         false -> false,
@@ -415,8 +407,7 @@ public machine scope_from_direct_dependencies(
         package_index: u64
     ) -> bool
         requires package_index <= pkgs.length
-        terminates by pkgs.length - package_index
-    {
+        terminates by pkgs.length - package_index {
         transition package_index < pkgs.length {
             true ->
                 match scope_append_package_compacting(scope, pkgs[package_index]) {
@@ -433,8 +424,7 @@ public machine scope_from_direct_dependencies(
         n: u64
     )
         requires package_index <= n && n <= 64u64
-        terminates by n - package_index
-    {
+        terminates by n - package_index {
         transition package_index < n {
             true -> {
                 scope.allow_mask[package_index] = 1u64 << package_index;
@@ -451,8 +441,7 @@ public machine scope_from_direct_dependencies(
         edge_index: u64
     )
         requires edge_index <= reqs.length && reqs.length == owners.length
-        terminates by reqs.length - edge_index
-    {
+        terminates by reqs.length - edge_index {
         transition edge_index < reqs.length {
             true -> {
                 let ri: u64 = scope_find_package(scope, reqs[edge_index]);
@@ -496,8 +485,7 @@ public machine scope_owner_count(
     machine popcount_u64(
         mask: u64
     ) -> u64
-        ensures result <= 64u64
-    {
+        ensures result <= 64u64 {
         let x1: u64 = (mask & 0x5555555555555555u64) +% ((mask >> 1u64) & 0x5555555555555555u64);
         let x2: u64 = (x1 & 0x3333333333333333u64) +% ((x1 >> 2u64) & 0x3333333333333333u64);
         let x3: u64 = (x2 +% (x2 >> 4u64)) & 0x0f0f0f0f0f0f0f0fu64;
@@ -533,8 +521,7 @@ public machine scope_require_current(
         requester_index: u64
     ) -> u8
         requires requester_index <= reqs.length
-        terminates by reqs.length - requester_index
-    {
+        terminates by reqs.length - requester_index {
         transition requester_index < reqs.length {
             true -> {
                 let req: |prov|::PackageKeyIdentity = reqs[requester_index];
@@ -580,8 +567,7 @@ public machine scope_require_current(
         pn: u64
     ) -> bool
         requires grant_index <= pn && pn <= 64u64
-        terminates by pn - grant_index
-    {
+        terminates by pn - grant_index {
         transition grant_index < pn {
             true ->
                 match (prev_mask & (1u64 << grant_index)) != 0u64 {
@@ -818,8 +804,7 @@ machine scope_slice_bitset_valid(
     package_capacity: u64,
     allow_words_len: u64
 ) -> bool
-    ensures !result || header.count <= package_capacity
-{
+    ensures !result || header.count <= package_capacity {
     match header.count <= package_capacity && header.words_per_row == scope_words_per_row(header.count) {
         false -> false,
         true -> {
@@ -894,8 +879,7 @@ public machine scope_find_package_slice(
     key: |prov|::PackageKeyIdentity
 ) -> u64
     requires package_count <= packages.length
-    ensures result <= package_count
-{
+    ensures result <= package_count {
     match package_count == 0u64 {
         true -> package_count,
         false -> {
@@ -936,8 +920,7 @@ public machine scope_find_package_slice(
     ) -> u64
         requires package_count <= packages.length && low_index <= high_index && high_index <= package_count
         ensures result <= package_count
-        terminates by high_index - low_index
-    {
+        terminates by high_index - low_index {
         transition low_index < high_index {
             true -> {
                 let middle_index: u64 = low_index + ((high_index - low_index) / 2u64);
@@ -972,8 +955,7 @@ machine scope_packages_strictly_sorted_slice_loop(
     package_index: u64
 ) -> bool
     requires package_count <= packages.length && package_index >= 1u64 && package_index <= package_count
-    terminates by package_count - package_index
-{
+    terminates by package_count - package_index {
     match package_index < package_count {
         false -> true,
         true ->
@@ -990,8 +972,7 @@ machine scope_package_sift_down_slice(
     heap_size: u64
 )
     requires heap_size <= packages.length && root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -1027,8 +1008,7 @@ machine scope_package_heap_build_slice(
     remaining_parents: u64
 )
     requires package_count <= packages.length && remaining_parents <= package_count
-    terminates by remaining_parents
-{
+    terminates by remaining_parents {
     match remaining_parents == 0u64 {
         true -> {},
         false -> {
@@ -1044,8 +1024,7 @@ machine scope_package_heap_extract_slice(
     heap_size: u64
 )
     requires heap_size <= packages.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -1067,8 +1046,7 @@ machine dedup_sorted_scope_packages_slice(
 ) -> u64
     requires package_count <= packages.length && write_index >= 1u64 && write_index <= read_index && read_index <= package_count
     ensures result <= package_count
-    terminates by package_count - read_index
-{
+    terminates by package_count - read_index {
     match read_index < package_count {
         false -> write_index,
         true -> {
@@ -1089,8 +1067,7 @@ machine sort_dedup_scope_packages_slice(
     package_count: u64
 ) -> u64
     requires package_count <= packages.length
-    ensures result <= package_count
-{
+    ensures result <= package_count {
     match package_count <= 1u64 {
         true -> package_count,
         false ->
@@ -1142,8 +1119,7 @@ machine zero_allow_words_loop(
     word_index: u64
 )
     requires total_words <= allow_words.length && word_index <= total_words
-    terminates by total_words - word_index
-{
+    terminates by total_words - word_index {
     transition word_index < total_words {
         true -> {
             allow_words[word_index] = 0u64;
@@ -1162,8 +1138,7 @@ public machine scope_from_direct_dependencies_slices(
     edge_requesters: @[|prov|::PackageKeyIdentity],
     edge_owners: @[|prov|::PackageKeyIdentity]
 ) -> bool
-    requires edge_requesters.length == edge_owners.length
-{
+    requires edge_requesters.length == edge_owners.length {
     header.count = 0u64;
     header.words_per_row = 0u64;
     mutable current_count: u64 = 0u64;
@@ -1198,8 +1173,7 @@ public machine scope_from_direct_dependencies_slices(
         package_index: u64
     ) -> bool
         requires package_index <= packages.length
-        terminates by packages.length - package_index
-    {
+        terminates by packages.length - package_index {
         transition package_index < packages.length {
             true ->
                 match scope_append_package_compacting_slice(package_storage, current_count, packages[package_index]) {
@@ -1217,8 +1191,7 @@ public machine scope_from_direct_dependencies_slices(
         package_count: u64
     )
         requires package_index <= package_count
-        terminates by package_count - package_index
-    {
+        terminates by package_count - package_index {
         transition package_index < package_count {
             true -> {
                 scope_slice_set_bit(allow_words, words_per_row, package_index, package_index);
@@ -1239,8 +1212,7 @@ public machine scope_from_direct_dependencies_slices(
     )
         requires package_count <= package_storage.length
         requires edge_index <= edge_requesters.length && edge_requesters.length == edge_owners.length
-        terminates by edge_requesters.length - edge_index
-    {
+        terminates by edge_requesters.length - edge_index {
         transition edge_index < edge_requesters.length {
             true -> {
                 let requester_index: u64 = scope_find_package_slice(package_storage, package_count, edge_requesters[edge_index]);
@@ -1314,8 +1286,7 @@ public machine scope_owner_count_slices(
         accumulated: u64
     ) -> u64
         requires words_per_row > 0u64 && word_offset <= words_per_row
-        terminates by words_per_row - word_offset
-    {
+        terminates by words_per_row - word_offset {
         transition word_offset < words_per_row {
             false -> accumulated,
             true -> {
@@ -1410,8 +1381,7 @@ public machine scope_require_current_slices(
         requires current_header.count <= current_packages.length
         requires !has_previous || previous_header.count <= previous_packages.length
         requires requester_index <= requesters.length
-        terminates by requesters.length - requester_index
-    {
+        terminates by requesters.length - requester_index {
         transition requester_index < requesters.length {
             false -> REUSE_OK,
             true -> {
@@ -1489,8 +1459,7 @@ public machine scope_require_current_slices(
         requires previous_header.count <= previous_packages.length
         requires current_header.count <= current_packages.length
         requires grant_index <= previous_header.count
-        terminates by previous_header.count - grant_index
-    {
+        terminates by previous_header.count - grant_index {
         transition grant_index < previous_header.count {
             false -> true,
             true ->
@@ -1587,8 +1556,7 @@ public machine name_table_find_slice(
     key: |prov|::PackageKeyIdentity
 ) -> u64
     requires entry_count <= entries.length
-    ensures result <= entry_count
-{
+    ensures result <= entry_count {
     match entry_count == 0u64 {
         true -> entry_count,
         false -> {
@@ -1629,8 +1597,7 @@ public machine name_table_find_slice(
     ) -> u64
         requires entry_count <= entries.length && low_index <= high_index && high_index <= entry_count
         ensures result <= entry_count
-        terminates by high_index - low_index
-    {
+        terminates by high_index - low_index {
         transition low_index < high_index {
             true -> {
                 let middle_index: u64 = low_index + ((high_index - low_index) / 2u64);
@@ -1666,8 +1633,7 @@ machine copy_name_bytes_slice(
     byte_index: u64
 )
     requires base_offset <= bytes.length && source.length <= bytes.length - base_offset && byte_index <= source.length
-    terminates by source.length - byte_index
-{
+    terminates by source.length - byte_index {
     transition byte_index < source.length {
         true -> {
             bytes[base_offset + byte_index] = source[byte_index];
@@ -1737,8 +1703,7 @@ public machine name_table_finalize_slices(
         root_index: u64
     )
         requires heap_size <= entries.length && root_index < heap_size
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         transition root_index < remaining_after_root {
             false -> {},
@@ -1774,8 +1739,7 @@ public machine name_table_finalize_slices(
         remaining: u64
     )
         requires count <= entries.length && remaining <= count
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             false -> {},
             true -> {
@@ -1791,8 +1755,7 @@ public machine name_table_finalize_slices(
         heap_size: u64
     )
         requires heap_size <= entries.length
-        terminates by heap_size
-    {
+        terminates by heap_size {
         transition heap_size > 1u64 {
             false -> {},
             true -> {
@@ -1810,8 +1773,7 @@ public machine name_table_finalize_slices(
         entries: @mutable [PackageNameEntry],
         count: u64
     )
-        requires count <= entries.length && count >= 2u64
-    {
+        requires count <= entries.length && count >= 2u64 {
         build_name_entries_heap(entries, count, count / 2u64);
         drain_name_entries_heap(entries, count);
     }
@@ -1824,8 +1786,7 @@ public machine name_table_finalize_slices(
     ) -> u64
         requires count <= entries.length && 1u64 <= write_count && write_count <= read_index && read_index <= count
         ensures result <= count
-        terminates by count - read_index
-    {
+        terminates by count - read_index {
         transition read_index < count {
             false -> write_count,
             true -> {
@@ -1931,8 +1892,7 @@ public machine name_table_insert_slice(
     ) -> u64
         requires low_index <= high_index && high_index <= entries.length
         ensures result <= high_index
-        terminates by high_index - low_index
-    {
+        terminates by high_index - low_index {
         transition low_index < high_index {
             true -> {
                 let middle_index: u64 = low_index + ((high_index - low_index) / 2u64);
@@ -1961,8 +1921,7 @@ public machine name_table_insert_slice(
         stop_index: u64
     )
         requires stop_index <= slot_index && slot_index < entries.length
-        terminates by slot_index - stop_index
-    {
+        terminates by slot_index - stop_index {
         transition slot_index > stop_index {
             true -> {
                 entries[slot_index] = entries[slot_index - 1u64];

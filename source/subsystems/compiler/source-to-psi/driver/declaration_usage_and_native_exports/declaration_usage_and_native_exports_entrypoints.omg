@@ -9,8 +9,7 @@ use native_exports.omg as exports;
 public machine classify_declaration_for_usage(
     input: |usage|::DeclarationClassificationInput
 ) -> u8
-    reaches none
-{
+    reaches none {
     |usage|::classify_declaration_for_usage(input)
 }
 
@@ -18,8 +17,7 @@ public machine compare_advisory_identity(
     left: |usage|::AdvisoryIdentityKey,
     right: |usage|::AdvisoryIdentityKey
 ) -> u8
-    reaches none
-{
+    reaches none {
     |usage|::compare_advisory_identity(left, right)
 }
 
@@ -28,8 +26,7 @@ public machine merge_sorted_usage_advisories(
     right_rows: @[|usage|::UsageAdvisoryRow],
     output: @mutable |usage|::MergedUsageTable
 ) -> bool
-    reaches none
-{
+    reaches none {
     |usage|::merge_sorted_usage_advisories(left_rows, right_rows, output)
 }
 
@@ -39,16 +36,14 @@ public machine merge_sorted_usage_advisories_into(
     out_rows: @mutable [|usage|::UsageAdvisoryRow]
 ) -> |usage|::MergedUsageOutcome
     reaches none
-    ensures result.count <= out_rows.length
-{
+    ensures result.count <= out_rows.length {
     |usage|::merge_sorted_usage_advisories_into(left_rows, right_rows, out_rows)
 }
 
 public machine count_unused_warnings(
     table: @|usage|::MergedUsageTable
 ) -> u64
-    reaches none
-{
+    reaches none {
     |usage|::count_unused_warnings(table)
 }
 
@@ -58,8 +53,7 @@ public machine count_unused_warnings_in_slice(
 ) -> u64
     reaches none
     requires count <= rows.length
-    ensures result <= count
-{
+    ensures result <= count {
     |usage|::count_unused_warnings_in_slice(rows, count)
 }
 
@@ -68,16 +62,14 @@ public machine source_matches_advisory_scope(
     file_dependency_scope: u8,
     roots: |usage|::AdvisoryRootsSpec
 ) -> bool
-    reaches none
-{
+    reaches none {
     |usage|::source_matches_advisory_scope(is_user_origin, file_dependency_scope, roots)
 }
 
 public machine is_build_entry_machine_name(
     declaration_name: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     |usage|::is_build_entry_machine_name(declaration_name)
 }
 
@@ -89,8 +81,7 @@ public machine is_advisory_entry_root(
     roots: |usage|::AdvisoryRootsSpec,
     selected_product_entry_name: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     |usage|::is_advisory_entry_root(declaration_kind, source_id, has_attached_data, declaration_name, roots, selected_product_entry_name)
 }
 
@@ -105,8 +96,7 @@ public machine observe_side_table_declaration_advisory(
     selected_product_entry_name: @[u8],
     used_by_slot_or_symbol: bool
 ) -> u8
-    reaches none
-{
+    reaches none {
     |usage|::observe_side_table_declaration_advisory(
         is_user_origin,
         file_dependency_scope,
@@ -126,7 +116,6 @@ public machine resolve_native_export(
     query: |exports|::NativeExportQuery,
     candidates: @[|exports|::NativeExportCandidate]
 ) -> |exports|::NativeExportResolution
-    reaches none
-{
+    reaches none {
     |exports|::resolve_native_export(query, candidates)
 }

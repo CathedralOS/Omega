@@ -108,8 +108,7 @@ public machine recover_nominal_owner(
     recovery_reader: @mutable |reader|::PolicyRecoveryReader,
     input_bytes: @[u8]
 ) -> DecodedNominalIdentity
-    reaches none
-{
+    reaches none {
     mutable empty_digest: [u8; 32];
     let tag_result: |reader|::ReadU8Result = |reader|::reader_u8(recovery_reader, input_bytes);
     match tag_result.status != |reader|::REC_OK {
@@ -168,8 +167,7 @@ public machine recover_nominal_identity(
     recovery_reader: @mutable |reader|::PolicyRecoveryReader,
     input_bytes: @[u8]
 ) -> DecodedNominalIdentity
-    reaches none
-{
+    reaches none {
     let owner_decoded: DecodedNominalIdentity = recover_nominal_owner(recovery_reader, input_bytes);
     match owner_decoded.status != |reader|::REC_OK {
         true -> owner_decoded,
@@ -196,8 +194,7 @@ public machine recover_service_receiver(
     recovery_reader: @mutable |reader|::PolicyRecoveryReader,
     input_bytes: @[u8]
 ) -> DecodedSynchronousInvocation
-    reaches none
-{
+    reaches none {
     mutable empty_digest: [u8; 32];
     let empty_nominal: |enc|::NominalIdentityRecord = |enc|::NominalIdentityRecord {
         owner_kind: |enc|::NOMINAL_OWNER_UNRESOLVED,
@@ -285,8 +282,7 @@ public machine recover_service_receiver(
         owner_tag: u8,
         fallback_nominal: |enc|::NominalIdentityRecord
     ) -> DecodedSynchronousInvocation
-        reaches none
-    {
+        reaches none {
         let digest_result: |reader|::ReadDigestResult = |reader|::reader_digest(inner_reader, inner_input);
         match digest_result.status != |reader|::REC_OK {
             true ->
@@ -342,8 +338,7 @@ public machine recover_native_parameter_origin(
     recovery_reader: @mutable |reader|::PolicyRecoveryReader,
     input_bytes: @[u8]
 ) -> DecodedNativeParameterOrigin
-    reaches none
-{
+    reaches none {
     let empty_origin: |enc|::NativeParameterOriginRecord = |enc|::NativeParameterOriginRecord {
         origin_kind: 0u8,
         primary_ordinal: 0u32,
@@ -414,8 +409,7 @@ public machine recover_callback_destination(
     recovery_reader: @mutable |reader|::PolicyRecoveryReader,
     input_bytes: @[u8]
 ) -> DecodedCallbackDestination
-    reaches none
-{
+    reaches none {
     let empty_dest: |enc|::CallbackDestinationRecord = |enc|::CallbackDestinationRecord {
         destination_kind: 0u8,
         native_ordinal: 0u32,
@@ -474,8 +468,7 @@ public machine recover_layout_placement(
     recovery_reader: @mutable |reader|::PolicyRecoveryReader,
     input_bytes: @[u8]
 ) -> DecodedLayoutPlacement
-    reaches none
-{
+    reaches none {
     let empty_placement: |enc|::LayoutPlacementRecord = |enc|::LayoutPlacementRecord {
         placement_kind: 0u8,
         offset_or_container: 0u64,
@@ -561,8 +554,7 @@ public machine recover_opaque_occurrence_header(
     recovery_reader: @mutable |reader|::PolicyRecoveryReader,
     input_bytes: @[u8]
 ) -> DecodedOpaqueOccurrenceHeader
-    reaches none
-{
+    reaches none {
     let root_result: |reader|::ReadU16Result = |reader|::reader_u16(recovery_reader, input_bytes);
     match root_result.status != |reader|::REC_OK {
         true ->
@@ -657,8 +649,7 @@ public machine recover_opaque_path_element(
     recovery_reader: @mutable |reader|::PolicyRecoveryReader,
     input_bytes: @[u8]
 ) -> DecodedOpaquePathElement
-    reaches none
-{
+    reaches none {
     let tag_result: |reader|::ReadU8Result = |reader|::reader_u8(recovery_reader, input_bytes);
     match tag_result.status != |reader|::REC_OK {
         true -> DecodedOpaquePathElement {
@@ -696,8 +687,7 @@ public machine recover_data_properties(
     recovery_reader: @mutable |reader|::PolicyRecoveryReader,
     input_bytes: @[u8]
 ) -> DecodedDataProperties
-    reaches none
-{
+    reaches none {
     let mult_result: |reader|::ReadU8Result = |reader|::reader_u8(recovery_reader, input_bytes);
     match mult_result.status != |reader|::REC_OK {
         true -> DecodedDataProperties { status: mult_result.status, multiplicity: 0u8 },
@@ -725,8 +715,7 @@ public machine recover_invocation_step(
     recovery_reader: @mutable |reader|::PolicyRecoveryReader,
     input_bytes: @[u8]
 ) -> DecodedInvocationStep
-    reaches none
-{
+    reaches none {
     let empty_step: |epv|::InvocationPathStepRecord = |epv|::InvocationPathStepRecord {
         step_kind: 0u8,
         name_start: 0u64,
@@ -803,8 +792,7 @@ public machine recover_synchronous_invocation_header(
     recovery_reader: @mutable |reader|::PolicyRecoveryReader,
     input_bytes: @[u8]
 ) -> DecodedSynchronousInvocation
-    reaches none
-{
+    reaches none {
     mutable empty_digest: [u8; 32];
     let empty_nominal: |enc|::NominalIdentityRecord = |enc|::NominalIdentityRecord {
         owner_kind: |enc|::NOMINAL_OWNER_UNRESOLVED,
@@ -891,8 +879,7 @@ public machine recover_callable_contract_header(
     recovery_reader: @mutable |reader|::PolicyRecoveryReader,
     input_bytes: @[u8]
 ) -> DecodedCallableContractHeader
-    reaches none
-{
+    reaches none {
     mutable empty_digest: [u8; 32];
     let empty_nominal: |enc|::NominalIdentityRecord = |enc|::NominalIdentityRecord {
         owner_kind: |enc|::NOMINAL_OWNER_UNRESOLVED,
@@ -949,8 +936,7 @@ public machine recover_callable_contract_header(
         result_data: |enc|::NominalIdentityRecord,
         result_case: |enc|::NominalIdentityRecord
     ) -> DecodedCallableContractHeader
-        reaches none
-    {
+        reaches none {
         let opt_tag: |reader|::ReadU8Result = |reader|::reader_u8(inner_reader, inner_input);
         match opt_tag.status != |reader|::REC_OK {
             true ->
@@ -1020,8 +1006,7 @@ machine slice_equals(
     left: @[u8],
     right: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     match left.length != right.length {
         true -> false,
         false -> compare_loop(left, right, 0u64)
@@ -1034,8 +1019,7 @@ machine slice_equals(
     ) -> bool
         requires left_bytes.length == right_bytes.length && byte_index <= left_bytes.length
         terminates by left_bytes.length - byte_index
-        reaches none
-    {
+        reaches none {
         match byte_index == left_bytes.length {
             true -> true,
             false ->
@@ -1050,8 +1034,7 @@ machine slice_equals(
 public machine decode_arithmetic_domain_name(
     domain_bytes: @[u8]
 ) -> DecodedArithmeticDomain
-    reaches none
-{
+    reaches none {
     match slice_equals(domain_bytes, "Exact") {
         true -> DecodedArithmeticDomain { status: |reader|::REC_OK, domain_tag: |reader|::ARITH_EXACT },
         false ->
@@ -1083,8 +1066,7 @@ public machine recover_scalar_leaf_expression(
     recovery_reader: @mutable |reader|::PolicyRecoveryReader,
     input_bytes: @[u8]
 ) -> DecodedScalarLeaf
-    reaches none
-{
+    reaches none {
     let nest_status: u8 = |reader|::reader_enter_nested(recovery_reader);
     match nest_status != |reader|::REC_OK {
         true -> DecodedScalarLeaf {

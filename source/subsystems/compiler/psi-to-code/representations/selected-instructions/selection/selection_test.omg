@@ -8,16 +8,14 @@ public trait SelectedInstructionBodyTests {
 public data SelectedInstructionBodyTestFn = machine() crashes? Trap;
 
 public machine run_selected_instruction_body_test<const Test: SelectedInstructionBodyTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition condition {
         true -> {},
         _ -> {
@@ -28,8 +26,7 @@ machine require_true(
 
 public machine test_selected_instruction_body_handoff()
     satisfies SelectedInstructionBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let parts: |sel|::SelectedInstructionParts = |sel|::SelectedInstructionParts {
         body_facts_digest: 777u64,
         selected_program_digest: 100u64,

@@ -126,8 +126,7 @@ public machine retain(
     pending: @mutable |roots|::Pending,
     bindings: @mutable Bindings
 ) -> bool
-    requires slot < program.insts.length
-{
+    requires slot < program.insts.length {
     let inst: |ir|::LoweredInst = program.insts[slot];
     let id: u64 = inst.selection as u64;
     let first: u64 = inst.arg_b as u64;

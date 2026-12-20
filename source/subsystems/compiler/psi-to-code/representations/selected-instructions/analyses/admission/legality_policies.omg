@@ -63,8 +63,7 @@ machine build_unit_bitset128_loop(
     acc: UnitBitset128
 ) -> UnitBitset128
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx >= len || idx >= units.length) {
         true -> acc,
         false -> {
@@ -109,8 +108,7 @@ machine all_units_in_caller_saved(
     cs_len: u64
 ) -> bool
     requires offset <= len
-    terminates by len - offset
-{
+    terminates by len - offset {
     transition (start > all_units.length || len > all_units.length - start || cs_len > sorted_caller_saved.length) {
         true -> false,
         false -> {
@@ -171,8 +169,7 @@ machine select_caller_saved_loop(
     out_len: u64
 ) -> PolicyViewsResult
     requires idx <= view_len && view_len <= views.length
-    terminates by view_len - idx
-{
+    terminates by view_len - idx {
     transition (idx >= view_len) {
         true -> PolicyViewsResult { ok: true, count: out_len },
         false -> {
@@ -203,8 +200,7 @@ machine slice_contains_u16(
     needle: u16
 ) -> bool
     requires offset <= len
-    terminates by len - offset
-{
+    terminates by len - offset {
     transition (start > buf.length || len > buf.length - start) {
         true -> true,
         false -> {
@@ -233,8 +229,7 @@ machine units_disjoint_from_reserved_and_owner(
     owner_u_len: u64
 ) -> bool
     requires offset <= len
-    terminates by len - offset
-{
+    terminates by len - offset {
     transition (start > all_units.length || len > all_units.length - start || reserved_len > reserved.length || owner_u_start > owner_units.length
             || owner_u_len > owner_units.length - owner_u_start) {
         true -> false,
@@ -311,8 +306,7 @@ machine select_withholding_owner_loop(
     out_len: u64
 ) -> PolicyViewsResult
     requires idx <= view_len && view_len <= views.length
-    terminates by view_len - idx
-{
+    terminates by view_len - idx {
     transition (idx >= view_len) {
         true -> PolicyViewsResult { ok: true, count: out_len },
         false -> {

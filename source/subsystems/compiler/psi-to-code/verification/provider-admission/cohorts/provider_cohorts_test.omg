@@ -11,25 +11,24 @@ public trait ProviderCohortsTests {
 public data ProviderCohortsTestFn = machine() crashes? Trap;
 
 public machine run_provider_cohorts_test<const Test: ProviderCohortsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
     }
+
     machine ok() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -85,8 +84,7 @@ machine sample_entry(
 
 public machine test_entry_execution_guard_and_placements()
     satisfies ProviderCohortsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let psi: [u8; 32] = "pppppppppppppppppppppppppppppppp";
     let other_psi: [u8; 32] = "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq";
     let scope: |co|::AdmittedInstalledInterruptScopeView = sample_scope(psi, 1u64, 10u64, 3u32);
@@ -118,8 +116,7 @@ public machine test_entry_execution_guard_and_placements()
 
 public machine test_prepared_helper_cohort_validation()
     satisfies ProviderCohortsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let psi: [u8; 32] = "pppppppppppppppppppppppppppppppp";
     mutable scopes: [|co|::AdmittedInstalledInterruptScopeView; 2] = [
         sample_scope(psi, 2u64, 20u64, 5u32),
@@ -191,8 +188,7 @@ public machine test_prepared_helper_cohort_validation()
 
 public machine test_fail_closed_cohort_ordering_kinds_and_capacity()
     satisfies ProviderCohortsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Destination application kind validation rejects unknown tags.
     require_true(|pl|::dest_app_kind_valid(|pl|::dest_app_direct(1u64)));
     require_true(|pl|::dest_app_kind_valid(|pl|::dest_app_field(1u64, 2u64)));
@@ -280,8 +276,7 @@ public machine test_fail_closed_cohort_ordering_kinds_and_capacity()
 
 public machine test_wired_all_provider_cohorts_entrypoints()
     satisfies ProviderCohortsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let s1: |co|::OperationSite = |co|::OperationSite { machine_id: 1u64, operation_id: 2u64 };
     require_true(|entry|::provider_cohorts_site_eq(s1, s1));
 
@@ -298,8 +293,7 @@ machine fill_reversed_48_scopes(
     i: u64
 )
     requires i <= 48u64 && scopes.length >= 48u64
-    terminates by 48u64 - i
-{
+    terminates by 48u64 - i {
     transition i < 48u64 {
         true -> {
             let v: u64 = 48u64 - i;
@@ -316,8 +310,7 @@ machine fill_reversed_48_entries(
     i: u64
 )
     requires i <= 48u64 && entries.length >= 48u64
-    terminates by 48u64 - i
-{
+    terminates by 48u64 - i {
     transition i < 48u64 {
         true -> {
             let v: u64 = 48u64 - i;
@@ -333,8 +326,7 @@ machine fill_48_site_helpers(
     i: u64
 )
     requires i <= 48u64 && helpers.length >= 48u64
-    terminates by 48u64 - i
-{
+    terminates by 48u64 - i {
     transition i < 48u64 {
         true -> {
             let v: u64 = 48u64 - i;
@@ -358,8 +350,7 @@ machine fill_48_single_site_helpers(
     i: u64
 )
     requires i <= 48u64 && helpers.length >= 48u64
-    terminates by 48u64 - i
-{
+    terminates by 48u64 - i {
     transition i < 48u64 {
         true -> {
             let v: u64 = match reversed {
@@ -385,8 +376,7 @@ machine check_48_answers_ok(
     i: u64
 ) -> bool
     requires i <= 48u64 && answers.length >= 48u64
-    terminates by 48u64 - i
-{
+    terminates by 48u64 - i {
     transition i < 48u64 {
         true -> {
             let expected_op: u64 = i + 1u64;
@@ -401,8 +391,7 @@ machine check_48_answers_ok(
 
 public machine test_heapsort_and_checked_helpers_into_48()
     satisfies ProviderCohortsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let psi: [u8; 32] = "pppppppppppppppppppppppppppppppp";
     mutable scopes: [|co|::AdmittedInstalledInterruptScopeView; 48];
     mutable entries: [|co|::AdmittedInstalledInterruptEntryView; 48];

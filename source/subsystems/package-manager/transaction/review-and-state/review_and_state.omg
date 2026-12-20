@@ -15,8 +15,7 @@ public machine format_review_document_name(
     target_name: @[u8],
     output: @mutable [u8]
 ) -> |cdr|::FormatPathOutcome
-    ensures result.written <= output.length
-{
+    ensures result.written <= output.length {
     |cdr|::format_review_document_name(target_name, output)
 }
 
@@ -70,8 +69,7 @@ public machine assemble_source_review(
     report_out: @mutable [u8]
 ) -> |srr|::SourceReviewAssemblyOutcome
     ensures result.document_written <= document_out.length
-    ensures result.report_written <= report_out.length
-{
+    ensures result.report_written <= report_out.length {
     |srr|::assemble_source_review(rows, text_pool, has_accepted_lock, output_path, document_byte_limit, document_out, report_out)
 }
 

@@ -101,8 +101,7 @@ machine scan_wire_members_loop(
     field_count: u32,
     remaining: u64
 ) -> WireSchemaPlan
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 || index >= members.length {
         true -> WireSchemaPlan {
                 eligible: true,
@@ -184,8 +183,7 @@ machine resolve_assembly_jump_loop(
     index: u32,
     remaining: u64
 ) -> AsmJumpResolution
-    terminates by remaining
-{
+    terminates by remaining {
     let idx: u64 = index as u64;
     match remaining == 0u64 || idx >= blocks.length {
         true -> AsmJumpResolution { found: false, target_block: 0u32 },

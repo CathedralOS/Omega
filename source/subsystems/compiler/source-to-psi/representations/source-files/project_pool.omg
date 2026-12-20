@@ -64,8 +64,7 @@ public machine pool_layout_new(
 ) -> PoolPartitionLayout
     requires meta_cap <= 4611686018427387903u64
     requires retained_cap <= 4611686018427387903u64
-    requires stream_cap <= 4611686018427387903u64
-{
+    requires stream_cap <= 4611686018427387903u64 {
     let retained_base: u64 = meta_cap;
     let stream_base: u64 = retained_base + retained_cap;
     let total_bytes: u64 = stream_base + stream_cap;
@@ -101,8 +100,7 @@ machine copy_slice_into(
     byte_index: u64
 )
     requires destination <= backing.length && src.length <= backing.length - destination && byte_index <= src.length
-    terminates by src.length - byte_index
-{
+    terminates by src.length - byte_index {
     transition byte_index < src.length {
         true -> {
             backing[destination + byte_index] = src[byte_index];
@@ -122,8 +120,7 @@ machine copy_internal_bytes(
     requires source_start <= backing.length && byte_count <= backing.length - source_start
     requires destination <= backing.length && byte_count <= backing.length - destination
     requires byte_index <= byte_count
-    terminates by byte_count - byte_index
-{
+    terminates by byte_count - byte_index {
     transition byte_index < byte_count {
         true -> {
             let value: u8 = backing[source_start + byte_index];
@@ -299,8 +296,7 @@ public machine retain_stream_declarations(
     ) -> RetainDeclsResult
         requires decl_spans.length <= out_retained.length && retained_limit <= backing.length
         requires decl_index <= decl_spans.length
-        terminates by decl_spans.length - decl_index
-    {
+        terminates by decl_spans.length - decl_index {
         transition decl_index < decl_spans.length {
             true -> {
                 let src_span: PoolByteSpan = decl_spans[decl_index];

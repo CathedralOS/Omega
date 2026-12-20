@@ -50,8 +50,7 @@ public machine provider_table_init(
 
 public machine provider_cursors_init(
 ) -> ProviderIdentityCursors
-    ensures result.count == 0u64 && result.pool_len == 0u64
-{
+    ensures result.count == 0u64 && result.pool_len == 0u64 {
     ProviderIdentityCursors { count: 0u64, pool_len: 0u64 }
 }
 
@@ -61,8 +60,7 @@ machine pool_eq(
     len: u64,
     text: @[u8]
 ) -> bool
-    requires start <= pool.length && len <= pool.length - start
-{
+    requires start <= pool.length && len <= pool.length - start {
     match text.length == len {
         true -> cmp_loop(pool, start, text, 0u64),
         _ -> false
@@ -75,8 +73,7 @@ machine pool_eq(
         byte_index: u64
     ) -> bool
         requires start <= pool.length && text.length <= pool.length - start && byte_index <= text.length
-        terminates by text.length - byte_index
-    {
+        terminates by text.length - byte_index {
         transition byte_index < text.length {
             true ->
                 match pool[start + byte_index] == text[byte_index] {
@@ -97,8 +94,7 @@ public machine provider_slices_find(
     pool_len: u64,
     text: @[u8]
 ) -> ProviderIdentityId
-    requires count <= starts.length && count <= lens.length && pool_len <= pool.length
-{
+    requires count <= starts.length && count <= lens.length && pool_len <= pool.length {
     scan(starts, lens, pool, pool_len, text, 0u64, count)
 
     machine scan(
@@ -111,8 +107,7 @@ public machine provider_slices_find(
         entry_count: u64
     ) -> ProviderIdentityId
         requires slot_index <= entry_count && entry_count <= starts.length && entry_count <= lens.length && pool_len <= pool.length
-        terminates by entry_count - slot_index
-    {
+        terminates by entry_count - slot_index {
         transition slot_index < entry_count {
             true -> {
                 let start: u64 = starts[slot_index];
@@ -140,8 +135,7 @@ public machine provider_slices_intern(
     text: @[u8]
 ) -> ProviderIdentityId
     requires cursors.count <= starts.length && cursors.count <= lens.length && cursors.pool_len <= pool.length
-    ensures cursors.count <= starts.length && cursors.count <= lens.length && cursors.pool_len <= pool.length
-{
+    ensures cursors.count <= starts.length && cursors.count <= lens.length && cursors.pool_len <= pool.length {
     let existing: ProviderIdentityId = provider_slices_find(@starts[..], @lens[..], cursors.count, @pool[..], cursors.pool_len, text);
     match provider_id_is_valid(existing) {
         true -> existing,
@@ -176,8 +170,7 @@ public machine provider_slices_span(
     pool_len: u64,
     id: ProviderIdentityId
 ) -> ProviderIdentitySpan
-    requires count <= starts.length && count <= lens.length
-{
+    requires count <= starts.length && count <= lens.length {
     let raw: u64 = id.raw as u64;
     match raw > 0u64 && raw <= count {
         false -> ProviderIdentitySpan { start: 0u64, len: 0u64 },

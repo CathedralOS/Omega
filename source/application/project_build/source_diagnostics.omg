@@ -16,8 +16,7 @@ public machine report_error(
     message: @[u8],
     verbose: bool
 )
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     mutable rendered: [u8; 68608];
     let size: u64 = |compile|::render_build_error(message, verbose, @mutable rendered[..]);
     transition size > 0 && size <= rendered.length {
@@ -51,8 +50,7 @@ public machine report_preparation(
     path: @[u8],
     verbose: bool
 )
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     mutable message: [u8; 12288];
     let length: u64 = preparation_message(failure, entry, path, @mutable message[..]);
     transition length > 0 && length <= message.length {
@@ -173,8 +171,7 @@ machine declaration(
     scope: u32,
     remaining: u32
 ) -> u64
-    terminates by remaining
-{
+    terminates by remaining {
     let slot: u64 = (scope as u64) -| 1;
     transition {
         remaining == 0 || scope == 0 || scope > table.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> |symbols|::MAX_SYMBOLS,
@@ -195,8 +192,7 @@ public machine report_resolution(
     package_name: @[u8],
     location: Position
 ) -> bool
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     let owner: u64 = declaration(table, refusal.lookup_scope, table.symbol_count);
     transition {
         refusal.kind != |symbols|::REFUSAL_UNDECLARED_TYPE || owner >= |symbols|::MAX_SYMBOLS -> false,
@@ -223,8 +219,7 @@ machine render(
     package_name: @[u8],
     location: @[u8]
 ) -> bool
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     let missing: @[u8] = name_text(pool, unknown);
     let label: @[u8] = name_text(pool, owner);
     let prefix: @[u8] = "this type name has no visible declaration in its source scope, and an unknown type name is an error wherever it appears: `";
@@ -333,8 +328,7 @@ public machine report_type(
     package_name: @[u8],
     position: Position
 ) -> bool
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     transition refusal.evidence {
         |types|::TypeEvidence::BindingDomain { expected, supplied, assigned } -> {
             mutable given: [u8; 4096];
@@ -445,8 +439,7 @@ machine report_body(
     package_name: @[u8],
     position: Position
 ) -> bool
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     let owner: @[u8] = symbol_text(table, refusal.body_symbol);
     let local: @[u8] = symbol_text(table, refusal.binding_symbol);
     transition {
@@ -476,8 +469,7 @@ machine report_refinement(
     package_name: @[u8],
     position: Position
 ) -> bool
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     let name: @[u8] = symbol_text(table, refusal.requirement_symbol);
     let blocking: bool = refusal.kind == |types|::TYPE_REFUSAL_REFINED_BLOCKING;
     transition {
@@ -507,8 +499,7 @@ machine bound_detail(
     formal: u64,
     output: @mutable [u8]
 ) -> u64
-    ensures result <= output.length
-{
+    ensures result <= output.length {
     let program: @|ir|::LoweredProgram = @workspace.lowered;
     let owner: u64 = refusal.machine_index as u64;
     let actual: u64 = refusal.related_id as u64;
@@ -554,8 +545,7 @@ machine format_bound(
     value: i128,
     limit: i128
 ) -> u64
-    ensures result <= output.length
-{
+    ensures result <= output.length {
     let relation: @[u8] = match comparison {
         |ir|::OP_LT -> " < ",
         |ir|::OP_LE -> " <= ",
@@ -593,8 +583,7 @@ machine format_bound(
         number: i128
     ) -> u64
         requires cursor <= buffer.length
-        ensures result <= buffer.length
-    {
+        ensures result <= buffer.length {
         let magnitude: i128 = match number < 0 {
             true -> 0i128 -% number,
             false -> number
@@ -619,8 +608,7 @@ public machine report_requires(
     package_name: @[u8],
     location: Position
 ) -> bool
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     transition refusal.evidence {
         |verdict|::RefusalEvidence::Requires { callee, range_parameter } -> {
             let caller: @[u8] = machine_name(workspace, refusal.machine_index);
@@ -647,8 +635,7 @@ public machine report_exit(
     package_name: @[u8],
     location: Position
 ) -> bool
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     let block: u64 = refusal.block_index as u64;
     let owner: @[u8] = machine_name(workspace, refusal.machine_index);
     transition {
@@ -681,8 +668,7 @@ public machine report_operation(
     package_name: @[u8],
     location: Position
 ) -> bool
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     let program: @|ir|::LoweredProgram = @workspace.lowered;
     let id: u64 = refusal.inst_index as u64;
     let block: u64 = refusal.block_index as u64;
@@ -774,8 +760,7 @@ machine report_named(
     package_name: @[u8],
     location: @[u8]
 ) -> bool
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     let label: |wire|::WriteResult = |wire|::write_bytes(message, count, name);
     let tail: |wire|::WriteResult = |wire|::write_bytes(message, label.next_pos, suffix);
     transition count > 0 && label.ok && tail.ok && tail.next_pos <= message.length {
@@ -793,8 +778,7 @@ public machine report_at(
     package_name: @[u8],
     location: @[u8]
 )
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     report_error(message, false);
     match package_name.length > 0 {
         true -> {

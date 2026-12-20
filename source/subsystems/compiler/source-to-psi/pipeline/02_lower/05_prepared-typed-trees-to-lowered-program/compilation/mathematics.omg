@@ -53,8 +53,7 @@ machine clear_bool_slice_step(
 )
     requires limit <= dst.length
     requires idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     match idx == limit {
         true -> {},
         false -> {
@@ -70,8 +69,7 @@ machine find_machine_by_symbol_step(
     idx: u64
 ) -> u64
     requires idx <= machines.length
-    terminates by machines.length - idx
-{
+    terminates by machines.length - idx {
     match idx == machines.length {
         true -> machines.length,
         false ->
@@ -127,8 +125,7 @@ machine enqueue_deps_step(
     visited: @mutable [bool]
 ) -> ReadVisitOut
     requires offset <= dep_count
-    terminates by dep_count - offset
-{
+    terminates by dep_count - offset {
     match offset == dep_count {
         true -> ReadVisitOut { ok: true, read_count: read_count },
         false ->
@@ -156,8 +153,7 @@ machine drain_read_queue_step(
     visited: @mutable [bool]
 ) -> ReadVisitOut
     requires scan_cursor <= out_read_indices.length
-    terminates by out_read_indices.length - scan_cursor
-{
+    terminates by out_read_indices.length - scan_cursor {
     match scan_cursor >= read_count || scan_cursor >= out_read_indices.length {
         true -> ReadVisitOut { ok: true, read_count: read_count },
         false -> {
@@ -202,8 +198,7 @@ machine seed_roots_step(
     visited: @mutable [bool]
 ) -> ReadVisitOut
     requires idx <= root_symbols.length
-    terminates by root_symbols.length - idx
-{
+    terminates by root_symbols.length - idx {
     match idx == root_symbols.length {
         true -> ReadVisitOut { ok: true, read_count: read_count },
         false -> {
@@ -226,8 +221,7 @@ machine contains_conformance_step(
     idx: u64
 ) -> bool
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx == count {
         true -> false,
         false ->
@@ -252,8 +246,7 @@ machine collect_new_conformances_step(
     conf_count: u64
 ) -> CountOut
     requires cursor <= read_count
-    terminates by read_count - cursor
-{
+    terminates by read_count - cursor {
     match cursor == read_count {
         true -> CountOut { ok: true, count: conf_count },
         false ->
@@ -294,8 +287,7 @@ machine find_missing_conformance_peers_step(
     missing_count: u64
 ) -> CountOut
     requires idx <= machines.length
-    terminates by machines.length - idx
-{
+    terminates by machines.length - idx {
     match idx == machines.length {
         true -> CountOut { ok: true, count: missing_count },
         false -> {
@@ -329,8 +321,7 @@ machine read_missing_indices_step(
     visited: @mutable [bool]
 ) -> ReadVisitOut
     requires idx <= missing_count
-    terminates by missing_count - idx
-{
+    terminates by missing_count - idx {
     match idx == missing_count {
         true -> ReadVisitOut { ok: true, read_count: read_count },
         false -> {
@@ -367,8 +358,7 @@ machine conformance_closure_step(
     max_rounds: u64
 ) -> ClosureLoopOut
     requires rounds <= max_rounds
-    terminates by max_rounds - rounds
-{
+    terminates by max_rounds - rounds {
     match frontier_start > read_count || rounds >= max_rounds {
         true -> ClosureLoopOut {
                 ok: true,
@@ -472,8 +462,7 @@ machine collect_used_sources_step(
     used_sources: @mutable [bool]
 ) -> bool
     requires idx <= read_count
-    terminates by read_count - idx
-{
+    terminates by read_count - idx {
     match idx == read_count {
         true -> true,
         false ->
@@ -508,8 +497,7 @@ machine find_natural_fuel_lemmas_step(
     lemma_count: u64
 ) -> CountOut
     requires idx <= machines.length
-    terminates by machines.length - idx
-{
+    terminates by machines.length - idx {
     match idx == machines.length {
         true -> CountOut { ok: true, count: lemma_count },
         false -> {

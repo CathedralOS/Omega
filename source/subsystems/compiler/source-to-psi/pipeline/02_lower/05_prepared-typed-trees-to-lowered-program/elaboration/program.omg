@@ -105,8 +105,7 @@ machine find_body_step(
     idx: u64
 ) -> u64
     requires idx <= bodies.length
-    terminates by bodies.length - idx
-{
+    terminates by bodies.length - idx {
     match idx == bodies.length {
         true -> bodies.length,
         false ->
@@ -123,8 +122,7 @@ machine u64s_is_sorted_loop(
     idx: u64
 ) -> bool
     requires len <= items.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx >= len {
         true -> true,
         false ->
@@ -141,8 +139,7 @@ machine u64s_sift_down(
     heap_len: u64
 )
     requires heap_len <= items.length && root_index < heap_len
-    terminates by heap_len - root_index
-{
+    terminates by heap_len - root_index {
     let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
     transition root_index < remaining_after_root {
         true -> {
@@ -178,8 +175,7 @@ machine u64s_heapify_loop(
     len: u64
 )
     requires len <= items.length && idx <= len
-    terminates by idx
-{
+    terminates by idx {
     transition idx > 0u64 {
         true -> {
             let parent: u64 = idx - 1u64;
@@ -195,8 +191,7 @@ machine u64s_extract_loop(
     end: u64
 )
     requires end <= items.length
-    terminates by end
-{
+    terminates by end {
     transition end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
@@ -215,8 +210,7 @@ machine sort_u64_step(
     count: u64,
     _idx: u64
 ) -> u64
-    requires _idx <= count
-{
+    requires _idx <= count {
     let len: u64 = match count <= items.length {
         true -> count,
         false -> items.length
@@ -238,8 +232,7 @@ machine copy_u64s_step(
     idx: u64
 ) -> u64
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx == count {
         true -> count,
         false -> {
@@ -260,8 +253,7 @@ machine has_adjacent_dup_step(
     idx: u64
 ) -> bool
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx == count || idx + 1u64 >= count {
         true -> false,
         false ->
@@ -278,8 +270,7 @@ machine check_req_bodies_step(
     idx: u64
 ) -> ValidateReqsResult
     requires idx <= requirements.length
-    terminates by requirements.length - idx
-{
+    terminates by requirements.length - idx {
     match idx == requirements.length {
         true -> ValidateReqsResult { status: REQ_OK, offending_machine: 0u64 },
         false -> {
@@ -337,8 +328,7 @@ machine find_relation_decl_step(
     idx: u64
 ) -> u64
     requires idx <= relations.length
-    terminates by relations.length - idx
-{
+    terminates by relations.length - idx {
     match idx == relations.length {
         true -> relations.length,
         false ->
@@ -356,8 +346,7 @@ machine find_remap_target_step(
     idx: u64
 ) -> u64
     requires idx <= remap_count
-    terminates by remap_count - idx
-{
+    terminates by remap_count - idx {
     match idx == remap_count {
         true -> remap_count,
         false ->
@@ -385,8 +374,7 @@ machine build_app_remap_step(
     requires offset <= arg_count
     requires remap_count <= out_remap.length
     ensures !result.ok || result.remap_count <= out_remap.length
-    terminates by arg_count - offset
-{
+    terminates by arg_count - offset {
     match offset == arg_count {
         true -> BuildRemapResult { ok: true, remap_count: remap_count },
         false ->
@@ -433,8 +421,7 @@ machine push_children_loop(
     requires offset <= count
     requires base_sp <= stack.length
     requires count <= stack.length - base_sp
-    terminates by count - offset
-{
+    terminates by count - offset {
     match offset == count {
         true -> {},
         false -> {
@@ -452,8 +439,7 @@ machine push_children_checked(
     sp: u64
 ) -> PushChildrenResult
     requires sp <= stack.length
-    ensures !result.ok || result.next_sp <= stack.length
-{
+    ensures !result.ok || result.next_sp <= stack.length {
     match start <= children.length && count <= children.length - start && count <= stack.length - sp {
         false -> PushChildrenResult { ok: false, next_sp: sp },
         true -> {
@@ -472,8 +458,7 @@ machine any_decl_in_remap_step(
     remap_count: u64
 ) -> bool
     requires offset <= count
-    terminates by count - offset
-{
+    terminates by count - offset {
     match offset == count {
         true -> false,
         false ->
@@ -507,8 +492,7 @@ machine zero_prop_visited_prefix(
 )
     requires limit <= visited.length
     requires idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     match idx < limit {
         false -> {},
         true -> {
@@ -532,8 +516,7 @@ machine prop_mentions_remap_loop(
     requires stack.length < PROP_TRAVERSAL_STRIDE
     requires sp <= stack.length
     requires rem_unvisited < PROP_TRAVERSAL_STRIDE
-    terminates by PROP_TRAVERSAL_STRIDE * rem_unvisited + sp
-{
+    terminates by PROP_TRAVERSAL_STRIDE * rem_unvisited + sp {
     match sp == 0u64 {
         true -> PropMentionsResult { ok: true, mentions: false },
         false -> {
@@ -716,8 +699,7 @@ machine remap_decls_slice_step(
     replaced: u64
 ) -> u64
     requires offset <= count
-    terminates by count - offset
-{
+    terminates by count - offset {
     match offset == count {
         true -> replaced,
         false -> {
@@ -759,8 +741,7 @@ machine remap_prop_loop(
     requires stack.length < PROP_TRAVERSAL_STRIDE
     requires sp <= stack.length
     requires rem_unvisited < PROP_TRAVERSAL_STRIDE
-    terminates by PROP_TRAVERSAL_STRIDE * rem_unvisited + sp
-{
+    terminates by PROP_TRAVERSAL_STRIDE * rem_unvisited + sp {
     match sp == 0u64 {
         true -> PropRemapResult { ok: true, remapped_count: replaced },
         false -> {
@@ -927,8 +908,7 @@ machine process_app_ensures_step(
     skipped_count: u64
 ) -> PublishForwardedSliceResult
     requires offset <= ensures_count
-    terminates by ensures_count - offset
-{
+    terminates by ensures_count - offset {
     match offset == ensures_count {
         true -> PublishForwardedSliceResult {
                 ok: true,
@@ -1082,8 +1062,7 @@ machine publish_forwarded_apps_step(
     skipped_count: u64
 ) -> PublishForwardedSliceResult
     requires idx <= applications.length
-    terminates by applications.length - idx
-{
+    terminates by applications.length - idx {
     match idx == applications.length {
         true -> PublishForwardedSliceResult {
                 ok: true,
@@ -1237,8 +1216,7 @@ public machine requirements_strictly_ascending(
     ) -> bool
         requires idx >= 1u64
         requires idx <= requirements.length
-        terminates by requirements.length - idx
-    {
+        terminates by requirements.length - idx {
         match idx >= requirements.length {
             true -> true,
             false ->
@@ -1268,8 +1246,7 @@ public machine is_requirement_member(
         target: u64
     ) -> bool
         requires idx <= requirements.length
-        terminates by requirements.length - idx
-    {
+        terminates by requirements.length - idx {
         match idx >= requirements.length {
             true -> false,
             false ->
@@ -1288,8 +1265,7 @@ public machine is_requirement_member(
     ) -> bool
         requires low <= high
         requires high <= requirements.length
-        terminates by high - low
-    {
+        terminates by high - low {
         match low >= high {
             true -> false,
             false -> {
@@ -1420,8 +1396,7 @@ machine clear_summary_slots_step(
 ) -> u64
     requires slot_count <= slots.length
     requires slot_index <= slot_count
-    terminates by slot_count - slot_index
-{
+    terminates by slot_count - slot_index {
     transition slot_index == slot_count {
         true -> slot_count,
         false -> {
@@ -1442,8 +1417,7 @@ machine place_summary_slot_step(
     requires slot_count <= slots.length
     requires slot_index < slot_count
     requires probe_step <= slot_count
-    terminates by slot_count - probe_step
-{
+    terminates by slot_count - probe_step {
     transition probe_step == slot_count {
         true -> false,
         false ->
@@ -1474,8 +1448,7 @@ machine rebuild_summary_slots_step(
     requires slot_count <= slots.length
     requires row_limit <= rows.length
     requires row_index <= row_limit
-    terminates by row_limit - row_index
-{
+    terminates by row_limit - row_index {
     transition row_index == row_limit {
         true -> row_limit,
         false -> {
@@ -1494,8 +1467,7 @@ machine find_summary_inline_step(
 ) -> u64
     requires row_limit <= rows.length
     requires row_index <= row_limit
-    terminates by row_limit - row_index
-{
+    terminates by row_limit - row_index {
     transition row_index == row_limit {
         true -> SUMMARY_EMPTY_SLOT,
         false ->
@@ -1520,8 +1492,7 @@ machine find_summary_open_step(
     requires slot_index < slot_count
     requires probe_step <= slot_count
     requires row_limit <= rows.length
-    terminates by slot_count - probe_step
-{
+    terminates by slot_count - probe_step {
     transition probe_step == slot_count {
         true -> SUMMARY_EMPTY_SLOT,
         false -> {
@@ -1568,8 +1539,7 @@ machine insert_summary_open_step(
     requires slot_index < slot_count
     requires probe_step <= slot_count
     requires row_limit <= rows.length
-    terminates by slot_count - probe_step
-{
+    terminates by slot_count - probe_step {
     transition probe_step == slot_count {
         true -> CalleeSummaryInsertResult { path_kind: SUMMARY_INSERT_FULL, new_count: row_limit },
         false -> {
@@ -1624,8 +1594,7 @@ public machine insert_callee_summary_row(
     slots: @mutable [u64],
     incoming: CalleeSummaryRow
 ) -> CalleeSummaryInsertResult
-    requires slots.length > 0u64
-{
+    requires slots.length > 0u64 {
     let row_limit: u64 = match table.row_count <= rows.length {
         true -> table.row_count,
         false -> rows.length
@@ -1680,8 +1649,7 @@ public machine lookup_callee_summary_row(
     slots: @[u64],
     summary_key: u64
 ) -> CalleeSummaryLookup
-    requires slots.length > 0u64
-{
+    requires slots.length > 0u64 {
     let row_limit: u64 = match table.row_count <= rows.length {
         true -> table.row_count,
         false -> rows.length

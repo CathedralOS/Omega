@@ -73,8 +73,7 @@ machine set_b8(
     pos: u64,
     val: u8
 ) -> [u8; 8]
-    requires pos < 8u64
-{
+    requires pos < 8u64 {
     [
         pick_b(pos == 0u64, val, buf[0u64]),
         pick_b(pos == 1u64, val, buf[1u64]),
@@ -94,8 +93,7 @@ machine encode_le_loop(
     buf: [u8; 8]
 ) -> [u8; 8]
     requires width <= 8u64 && idx <= width
-    terminates by width - idx
-{
+    terminates by width - idx {
     transition (idx == width) {
         true -> buf,
         false -> {
@@ -113,8 +111,7 @@ machine encode_be_loop(
     buf: [u8; 8]
 ) -> [u8; 8]
     requires width <= 8u64 && idx <= width
-    terminates by width - idx
-{
+    terminates by width - idx {
     transition (idx == width) {
         true -> buf,
         false -> {
@@ -156,8 +153,7 @@ machine mul256_add(
     acc: u64,
     byte_val: u64
 ) -> u64
-    requires acc <= 72057594037927935u64 && byte_val <= 255u64
-{
+    requires acc <= 72057594037927935u64 && byte_val <= 255u64 {
     let a2: u64 = acc + acc;
     let a4: u64 = a2 + a2;
     let a8: u64 = a4 + a4;
@@ -175,8 +171,7 @@ machine decode_le_loop(
     acc: u64
 ) -> u64
     requires rem <= 8u64
-    terminates by rem
-{
+    terminates by rem {
     transition (rem == 0u64) {
         true -> acc,
         false -> {
@@ -196,8 +191,7 @@ machine decode_be_loop(
     acc: u64
 ) -> u64
     requires width <= 8u64 && idx <= width
-    terminates by width - idx
-{
+    terminates by width - idx {
     transition (idx == width) {
         true -> acc,
         false -> {

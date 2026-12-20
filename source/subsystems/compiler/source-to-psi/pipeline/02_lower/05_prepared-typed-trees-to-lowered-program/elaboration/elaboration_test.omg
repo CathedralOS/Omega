@@ -13,8 +13,7 @@ public trait Stage05ElaborationTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -25,8 +24,7 @@ machine require_true(
 
 public machine test_install_storage_plan_outcomes()
     satisfies Stage05ElaborationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable ops: [|sto|::StoreOpSpec; 2];
     ops[0u64] = |sto|::StoreOpSpec { op_id: 10u64, is_store: true, disposition: |sto|::DISP_INIT };
     ops[1u64] = |sto|::StoreOpSpec { op_id: 20u64, is_store: false, disposition: |sto|::DISP_INIT };
@@ -113,8 +111,7 @@ public machine test_install_storage_plan_outcomes()
 
 public machine test_displaced_store_candidate_filter()
     satisfies Stage05ElaborationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable all_discardable: [|sto|::StructuralTypeFlags; 1];
     all_discardable[0u64] = |sto|::StructuralTypeFlags {
         type_id: 1u64,
@@ -193,8 +190,7 @@ public machine test_displaced_store_candidate_filter()
 
 public machine test_requirement_validation_and_fast_paths()
     satisfies Stage05ElaborationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bodies: [|prg|::BodySummarySpec; 3];
     bodies[0u64] = |prg|::BodySummarySpec { machine_id: 1u64, statement_count: 0u64 };
     bodies[1u64] = |prg|::BodySummarySpec { machine_id: 2u64, statement_count: 0u64 };
@@ -220,8 +216,7 @@ public machine test_requirement_validation_and_fast_paths()
 
 public machine test_forwarded_callback_relation_remapping()
     satisfies Stage05ElaborationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Relations: requirement machine 10 -> decl 100, selected machine 20 -> decl 200.
     mutable relations: [|prg|::CallbackRelationEntry; 2];
     relations[0u64] = |prg|::CallbackRelationEntry { machine_id: 10u64, decl_id: 100u64 };
@@ -313,8 +308,7 @@ public machine test_forwarded_callback_relation_remapping()
 
 public machine test_witness_scope_and_summary_rebuild_gating()
     satisfies Stage05ElaborationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let bound_scope: |wit|::WitnessRefinementScope = |wit|::classify_witness_refinement_scope(true, true, true);
     require_true(bound_scope.body_scope == |wit|::WITNESS_BODY_SCOPE_UP_TO_CALLEE);
     require_true(bound_scope.installation_bound_refinement);
@@ -338,8 +332,7 @@ public machine test_witness_scope_and_summary_rebuild_gating()
 
 public machine test_clear_abstract_requirement_envelopes_and_point_relocation()
     satisfies Stage05ElaborationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let sorted_requirements: [u64; 2] = [2u64, 5u64];
     mutable slots: [|wit|::MachineEnvelopeSlot; 4] = [
         |wit|::MachineEnvelopeSlot { present: true, machine_id: 1u64 },
@@ -376,8 +369,7 @@ public machine test_clear_abstract_requirement_envelopes_and_point_relocation()
 
 public machine test_requirements_ascending_and_callee_summaries_fast_paths()
     satisfies Stage05ElaborationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let asc: [u64; 10] = [
         1u64,
         3u64,
@@ -655,8 +647,7 @@ machine insert_reverse_callee_summaries_step(
 ) -> u64
     requires remaining <= 40u64
     requires slots.length > 0u64
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true -> 0u64,
         false -> {
@@ -679,8 +670,7 @@ machine insert_reverse_callee_summaries_step(
 
 public machine test_wired_sum_disposal_and_selections_subpackage()
     satisfies Stage05ElaborationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|elab_ep|::elaboration_should_build_boundary_lookup_index(2u64, 9u64));
     require_true(!|elab_ep|::elaboration_should_build_boundary_lookup_index(1u64, 9u64));
     require_true(!|elab_ep|::elaboration_should_build_boundary_lookup_index(2u64, 8u64));
@@ -690,8 +680,7 @@ public machine test_wired_sum_disposal_and_selections_subpackage()
 
 public machine test_wired_elaboration_sibling_modules()
     satisfies Stage05ElaborationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // program.omg
     let asc: [u64; 3] = [1u64, 4u64, 9u64];
     let dup: [u64; 3] = [1u64, 4u64, 4u64];
@@ -723,8 +712,7 @@ machine fill_u64_array(
     idx: u64
 )
     requires idx <= dst.length
-    terminates by dst.length - idx
-{
+    terminates by dst.length - idx {
     transition idx == dst.length {
         true -> {},
         false -> {
@@ -743,8 +731,7 @@ machine fill_reqs_and_bodies(
     requires asc_reqs.length == desc_reqs.length
     requires bodies.length == asc_reqs.length
     requires idx <= asc_reqs.length
-    terminates by asc_reqs.length - idx
-{
+    terminates by asc_reqs.length - idx {
     transition idx == asc_reqs.length {
         true -> {},
         false -> {
@@ -763,8 +750,7 @@ machine fill_long_prop_chain(
 )
     requires nodes.length >= 2u64
     requires idx <= nodes.length
-    terminates by nodes.length - idx
-{
+    terminates by nodes.length - idx {
     transition idx == nodes.length {
         true -> {},
         false -> {
@@ -801,8 +787,7 @@ machine fill_wide_conjunction_children(
     requires children.length == 80u64
     requires nodes.length >= 81u64
     requires idx <= children.length
-    terminates by children.length - idx
-{
+    terminates by children.length - idx {
     transition idx == children.length {
         true -> {},
         false -> {
@@ -841,8 +826,7 @@ machine fill_many_relations_and_args(
     requires args.length == 40u64
     requires relations.length == 80u64
     requires idx <= args.length
-    terminates by args.length - idx
-{
+    terminates by args.length - idx {
     transition idx == args.length {
         true -> {},
         false -> {
@@ -858,8 +842,7 @@ machine fill_many_relations_and_args(
 
 public machine test_program_unbounded_slice_validation_and_remapping()
     satisfies Stage05ElaborationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. validate_requirements_slice beyond legacy 64-entry cap (72 requirements).
     mutable asc_reqs: [u64; 72];
     mutable desc_reqs: [u64; 72];

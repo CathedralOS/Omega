@@ -13,8 +13,7 @@ public trait OriginsAndReturnsTests {
 public data OriginsAndReturnsTestFn = machine() crashes? Trap;
 
 public machine run_origins_and_returns_test<const Test: OriginsAndReturnsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
@@ -22,8 +21,7 @@ machine assert_true(
     cond: bool
 )
     ensures cond
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -58,8 +56,7 @@ machine blank_inst(
 
 public machine test_roster_dense_and_duplicate_lookup_matches_rust_contract()
     satisfies OriginsAndReturnsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Block 0: body ids [5, 2], terminator id 9.
     // Block 1: body id [2] (duplicate of block 0's body id 2), terminator id 5 (duplicate of body id 5).
     let blocks: [|orig|::SelectedBlockMeta; 2] = [
@@ -140,8 +137,7 @@ public machine test_roster_dense_and_duplicate_lookup_matches_rust_contract()
 
 public machine test_boundary_settlements_validate_hosted_write_exit_and_reject_mismatches()
     satisfies OriginsAndReturnsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let blocks: [|orig|::SelectedBlockMeta; 1] = [|orig|::SelectedBlockMeta { block_id: 1u64, inst_start: 0u64, inst_count: 2u64, terminator_inst_index: 2u64, terminator_kind: |orig|::TERM_HOSTED_EXIT_PROCESS, completion_edge: 88u64 }];
     let prov_ops: [u64; 3] = [100u64, 101u64, 102u64];
     let prov_vals: [u64; 2] = [55u64, 56u64];
@@ -297,8 +293,7 @@ public machine test_boundary_settlements_validate_hosted_write_exit_and_reject_m
 
 public machine test_call_and_image_origins_project_provenance_and_reject_duplicate_owners()
     satisfies OriginsAndReturnsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let blocks: [|orig|::SelectedBlockMeta; 1] = [|orig|::SelectedBlockMeta { block_id: 4u64, inst_start: 0u64, inst_count: 3u64, terminator_inst_index: 3u64, terminator_kind: |orig|::TERM_OTHER, completion_edge: 0u64 }];
     let prov_ops: [u64; 3] = [700u64, 701u64, 702u64];
     let insts: [|orig|::SelectedInstRecord; 4] = [
@@ -432,8 +427,7 @@ public machine test_call_and_image_origins_project_provenance_and_reject_duplica
 
 public machine test_assembly_return_and_hardware_entry_validation_enforces_exact_contracts()
     satisfies OriginsAndReturnsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let protocols: [|aret|::FunctionProtocolMeta; 2] = [
         |aret|::FunctionProtocolMeta {
             machine_id: 1u64,
@@ -645,8 +639,7 @@ public machine test_assembly_return_and_hardware_entry_validation_enforces_exact
 
 public machine test_origins_and_returns_fail_closed_guards()
     satisfies OriginsAndReturnsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. origins: build_instruction_roster fails closed on capacity overflow and OOB block spans.
     let insts: [|orig|::SelectedInstRecord; 3] = [
         |orig|::SelectedInstRecord {
@@ -878,8 +871,7 @@ public machine test_origins_and_returns_fail_closed_guards()
 
 public machine test_wired_all_origins_and_returns_entrypoints()
     satisfies OriginsAndReturnsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_protos: [|aret|::FunctionProtocolMeta; 0] = [];
     let empty_layouts: [|aret|::FunctionLayoutMeta; 0] = [];
     let p_idx: u64 = |entrypoints|::origins_and_returns_find_protocol_by_machine(@empty_protos[..], 0u64, 1u64);

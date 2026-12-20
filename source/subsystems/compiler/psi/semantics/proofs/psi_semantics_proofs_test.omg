@@ -15,8 +15,7 @@ public trait PsiSemanticsProofsTests {
 machine require_ok(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         false -> {
@@ -27,8 +26,7 @@ machine require_ok(
 
 public machine test_psi_semantics_proofs_envelope()
     satisfies PsiSemanticsProofsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ok_res: |pf|::PsiSemanticsProofsEnvelopeResult = |pf|::validate_psi_semantics_proofs_envelope(0x3f800000u32);
     require_ok(ok_res.status == |pf|::PROOFS_OK);
     require_ok(ok_res.finite_nonzero);
@@ -44,8 +42,7 @@ public machine test_psi_semantics_proofs_envelope()
 
 public machine test_psi_semantics_proofs_phase1_twin()
     satisfies PsiSemanticsProofsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bad1: |pf|::PsiSemanticsProofsClosureSpec = |pf|::default_psi_semantics_proofs_closure_spec(0x3f800000u32);
     bad1.phase1_upper_bound = 1u64;
     let res1: |pf|::PsiSemanticsProofsEnvelopeResult = |pf|::admit_psi_semantics_proofs_closure(bad1);
@@ -54,8 +51,7 @@ public machine test_psi_semantics_proofs_phase1_twin()
 
 public machine test_psi_semantics_proofs_phase2_twin()
     satisfies PsiSemanticsProofsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bad2: |pf|::PsiSemanticsProofsClosureSpec = |pf|::default_psi_semantics_proofs_closure_spec(0x3f800000u32);
     bad2.phase2_disjunction_arity = 1u32;
     let res2: |pf|::PsiSemanticsProofsEnvelopeResult = |pf|::admit_psi_semantics_proofs_closure(bad2);
@@ -64,8 +60,7 @@ public machine test_psi_semantics_proofs_phase2_twin()
 
 public machine test_psi_semantics_proofs_phase3_twin()
     satisfies PsiSemanticsProofsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bad3: |pf|::PsiSemanticsProofsClosureSpec = |pf|::default_psi_semantics_proofs_closure_spec(0x3f800000u32);
     bad3.phase3_cast_bits = 0u32;
     let res3: |pf|::PsiSemanticsProofsEnvelopeResult = |pf|::admit_psi_semantics_proofs_closure(bad3);
@@ -74,8 +69,7 @@ public machine test_psi_semantics_proofs_phase3_twin()
 
 public machine test_psi_semantics_proofs_phase4_twin()
     satisfies PsiSemanticsProofsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bad4: |pf|::PsiSemanticsProofsClosureSpec = |pf|::default_psi_semantics_proofs_closure_spec(0x3f800000u32);
     bad4.phase4_affine_coeff = 0i64;
     let res4: |pf|::PsiSemanticsProofsEnvelopeResult = |pf|::admit_psi_semantics_proofs_closure(bad4);
@@ -84,8 +78,7 @@ public machine test_psi_semantics_proofs_phase4_twin()
 
 public machine test_psi_semantics_proofs_phase5_twin()
     satisfies PsiSemanticsProofsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bad5: |pf|::PsiSemanticsProofsClosureSpec = |pf|::default_psi_semantics_proofs_closure_spec(0x3f800000u32);
     bad5.phase5_isqrt_radicand = 0u64;
     let res5: |pf|::PsiSemanticsProofsEnvelopeResult = |pf|::admit_psi_semantics_proofs_closure(bad5);
@@ -94,8 +87,7 @@ public machine test_psi_semantics_proofs_phase5_twin()
 
 public machine test_wired_claims_and_membership_subpackages()
     satisfies PsiSemanticsProofsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. claims/closed-conformances
     require_ok(|claims_mem|::closed_conformance_binder_matches(|closed_conf|::ARG_CONST, |closed_conf|::ARG_FINITE_CONST));
     require_ok(!|claims_mem|::closed_conformance_binder_matches(|closed_conf|::ARG_TYPE, |closed_conf|::ARG_MACHINE));
@@ -153,8 +145,7 @@ public machine test_wired_claims_and_membership_subpackages()
 
 public machine test_wired_bounded_proof_admission_entrypoints()
     satisfies PsiSemanticsProofsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_ok(|pf|::verify_bounded_proof_admission_facade(|pa_ac|::RULE_ASSUMPTION, 0x3f800000u32, 7u64, 4u32, 4u32));
     // Negative twins: non-reflexive equality or zero float fails closed.
     require_ok(!|pf|::verify_bounded_proof_admission_facade(|pa_ac|::RULE_ASSUMPTION, 0x3f800000u32, 7u64, 4u32, 5u32));
@@ -163,8 +154,7 @@ public machine test_wired_bounded_proof_admission_entrypoints()
 
 public machine test_wired_all_proofs_submodules()
     satisfies PsiSemanticsProofsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_ok(|pf|::verify_all_proofs_submodules_wired(3i64, 0x3f800000u32));
     // Negative twins: divisor=0 fails quot_const_bound_route; -0.0 fails non-negative finite check.
     require_ok(!|pf|::verify_all_proofs_submodules_wired(0i64, 0x3f800000u32));
@@ -173,8 +163,7 @@ public machine test_wired_all_proofs_submodules()
 
 public machine test_psi_semantics_proofs_entrypoints_wiring()
     satisfies PsiSemanticsProofsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_ok(|pf_ep|::psi_proofs_ready());
     let bad_res: |pf|::PsiSemanticsProofsEnvelopeResult = |pf_ep|::psi_proofs_validate_envelope(0u32);
     require_ok(bad_res.status == |pf|::PROOFS_ERR_FLOAT && !bad_res.finite_nonzero);

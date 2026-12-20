@@ -391,8 +391,7 @@ machine encode_residency_sources_loop(
 ) -> bool
     requires idx <= end
     requires end <= sources.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx >= end {
         true -> true,
         _ -> {
@@ -625,8 +624,7 @@ machine encode_ram_fields_loop(
 ) -> bool
     requires idx <= end
     requires end <= fields.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx >= end {
         true -> true,
         _ -> {
@@ -748,8 +746,7 @@ machine encode_seq_bounds_loop(
     idx: u64
 )
     requires idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     transition idx >= rows.length {
         true -> {},
         _ -> {
@@ -767,8 +764,7 @@ machine encode_u64_ids_loop(
     idx: u64
 )
     requires idx <= ids.length
-    terminates by ids.length - idx
-{
+    terminates by ids.length - idx {
     transition idx >= ids.length {
         true -> {},
         _ -> {
@@ -784,8 +780,7 @@ machine encode_exec_owners_loop(
     idx: u64
 )
     requires idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     transition idx >= rows.length {
         true -> {},
         _ -> {
@@ -804,8 +799,7 @@ machine encode_referents_loop(
     idx: u64
 )
     requires idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     transition idx >= rows.length {
         true -> {},
         _ -> {
@@ -846,8 +840,7 @@ machine encode_accessor_ops_loop(
 ) -> bool
     requires idx <= end
     requires end <= ops.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx >= end {
         true -> true,
         _ -> {
@@ -873,8 +866,7 @@ machine encode_access_view_fields_loop(
 ) -> bool
     requires idx <= end
     requires end <= fields.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx >= end {
         true -> true,
         _ -> {
@@ -907,8 +899,7 @@ machine encode_access_view_plans_loop(
     idx: u64
 ) -> bool
     requires idx <= plans.length
-    terminates by plans.length - idx
-{
+    terminates by plans.length - idx {
     transition idx >= plans.length {
         true -> true,
         _ -> {

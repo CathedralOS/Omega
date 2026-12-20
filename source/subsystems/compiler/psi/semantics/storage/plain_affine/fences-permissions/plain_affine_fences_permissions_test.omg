@@ -8,17 +8,17 @@ public trait PlainAffineFencesPermissionsTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
     }
+
     machine ok() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -54,8 +54,7 @@ machine make_node(
 
 public machine test_call_fences_and_propagation()
     satisfies PlainAffineFencesPermissionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Boundary requirement precedence: Missing -> UnknownAccess; Callback > ServiceReach > Suspension > None.
     require_true(|pafp|::judge_boundary_requirement(|pafp|::BoundaryContractRow {
         has_checked_and_envelope: false,
@@ -235,8 +234,7 @@ public machine test_call_fences_and_propagation()
 
 public machine test_permissions_and_disposition()
     satisfies PlainAffineFencesPermissionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|pafp|::declared_multiplicity(|pafp|::MULT_LINEAR, |pafp|::ACCESS_SHARED_BORROW) == |pafp|::MULT_UNRESTRICTED);
     require_true(|pafp|::declared_multiplicity(|pafp|::MULT_LINEAR, |pafp|::ACCESS_OWNED) == |pafp|::MULT_LINEAR);
     // Negative twin: unknown access tag fails closed to MULT_LINEAR instead of MULT_UNRESTRICTED.
@@ -304,8 +302,7 @@ public machine test_permissions_and_disposition()
 
 public machine test_propagate_machine_fences_csr()
     satisfies PlainAffineFencesPermissionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Call graph: 0 -> 1 -> 2 (local ServiceReach), 3 (local Callback) -> 2, 4 <-> 5 (clean cycle).
     // Reverse CSR callers by callee:
     //   callers[0] = []    (0..0)
@@ -351,8 +348,7 @@ data LargeFencesScratch {
 
 public machine test_unbounded_1200_callable_formal_and_fence_propagation()
     satisfies PlainAffineFencesPermissionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable scratch: LargeFencesScratch;
     fill_1200_chain(@mutable scratch.nodes[..], @mutable scratch.local_fences[..], @mutable scratch.edges[..], 0u64);
 
@@ -414,8 +410,7 @@ public machine test_unbounded_1200_callable_formal_and_fence_propagation()
         idx: u64
     )
         requires nodes.length == 1200u64 && local_fences.length == 1200u64 && edges.length == 1200u64 && idx <= 1200u64
-        terminates by 1200u64 - idx
-    {
+        terminates by 1200u64 - idx {
         transition idx < 1200u64 {
             false -> {},
             true -> {

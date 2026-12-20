@@ -27,8 +27,7 @@ public trait AddressCseTests {
 public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap;
 
 public machine with_bufs<const Test: TestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: TestBufs;
     Test(@mutable bufs);
 }
@@ -36,8 +35,7 @@ public machine with_bufs<const Test: TestFn>()
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         _ -> {
@@ -51,8 +49,7 @@ machine reset_bools(
     pos: u64
 ) -> u64
     requires pos <= buf.length
-    terminates by buf.length - pos
-{
+    terminates by buf.length - pos {
     transition pos >= buf.length {
         true -> 0u64,
         false -> {
@@ -67,8 +64,7 @@ machine init_vreg_meta(
     pos: u64
 ) -> u64
     requires pos <= buf.length
-    terminates by buf.length - pos
-{
+    terminates by buf.length - pos {
     transition pos >= buf.length {
         true -> 0u64,
         false -> {
@@ -170,8 +166,7 @@ public machine test_aarch64_large_offset_page_split(
     bufs: @mutable TestBufs
 )
     satisfies AddressCseTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     _ = reset_bools(@mutable bufs.is_multi_def[..], 0u64);
 
     // v1 = AddressOffset(v0, 0x18008 = 98312): Load64(v1, +0) and Load64(v1, +8) -> split to 0x18000 +8 / +16!
@@ -218,8 +213,7 @@ public machine test_same_block_cse_address_and_immediate(
     bufs: @mutable TestBufs
 )
     satisfies AddressCseTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     _ = reset_bools(@mutable bufs.is_multi_def[..], 0u64);
     _ = init_vreg_meta(@mutable bufs.vreg_meta[..], 0u64);
 
@@ -270,8 +264,7 @@ public machine test_same_block_cse_guards_nonlocal_and_multidef(
     bufs: @mutable TestBufs
 )
     satisfies AddressCseTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     _ = reset_bools(@mutable bufs.is_multi_def[..], 0u64);
     _ = init_vreg_meta(@mutable bufs.vreg_meta[..], 0u64);
 
@@ -307,8 +300,7 @@ public machine test_same_block_cse_fails_closed_on_buffer_limits(
     bufs: @mutable TestBufs
 )
     satisfies AddressCseTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     _ = reset_bools(@mutable bufs.is_multi_def[..], 0u64);
     _ = init_vreg_meta(@mutable bufs.vreg_meta[..], 0u64);
 
@@ -374,8 +366,7 @@ public machine test_large_offset_split_and_cse_fail_closed_hardening(
     bufs: @mutable TestBufs
 )
     satisfies AddressCseTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     _ = reset_bools(@mutable bufs.is_multi_def[..], 0u64);
     _ = init_vreg_meta(@mutable bufs.vreg_meta[..], 0u64);
 
@@ -463,8 +454,7 @@ public machine test_address_cse_spill_ref_and_settlement_guards(
     bufs: @mutable TestBufs
 )
     satisfies AddressCseTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     _ = reset_bools(@mutable bufs.is_multi_def[..], 0u64);
     _ = init_vreg_meta(@mutable bufs.vreg_meta[..], 0u64);
 
@@ -580,8 +570,7 @@ public machine test_address_cse_entrypoints_wiring(
     bufs: @mutable TestBufs
 )
     satisfies AddressCseTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let _unused: u64 = bufs.insts.length;
     let load_spec: |los|::ScalarMemSpec = |ep|::address_cse_scalar_mem_spec(|los|::INST_LOAD64, 16u32, 8u8);
     let other_spec: |los|::ScalarMemSpec = |ep|::address_cse_scalar_mem_spec(|los|::INST_OTHER, 16u32, 8u8);

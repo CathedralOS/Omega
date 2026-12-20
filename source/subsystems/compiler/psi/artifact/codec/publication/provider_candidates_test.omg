@@ -27,8 +27,7 @@ machine check(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     transition ok {
         true -> {},
         false -> {
@@ -41,8 +40,7 @@ public machine test_static_candidates_retain_source_and_callable_identities(
     bufs: @mutable |fixture|::PublishTestBufs
 )
     satisfies ProviderCandidateTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |fixture|::unit_program(bufs);
     let owner: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "pkg::Service");
     let member: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "pkg::Service::run");
@@ -104,8 +102,7 @@ machine publish(
 machine verify(
     artifact: @[u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let decoded: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(artifact, |cm|::default_load_limits());
     let start: u64 = decoded.slices.semantic_start;
     let length: u64 = decoded.slices.semantic_len;
@@ -131,8 +128,7 @@ public machine test_signature_keeps_wide_ids_domains_and_service_ceiling(
     bufs: @mutable |fixture|::PublishTestBufs
 )
     satisfies ProviderCandidateTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable writer: |encoding|::WireWriter = |encoding|::writer_new();
     let candidate: |candidates|::Candidate = |candidates|::Candidate { boundary: 4294967299u64, candidate: 4294967301u64, .. };
     let keys: |candidates|::Keys = |candidates|::Keys {
@@ -168,8 +164,7 @@ public machine test_checked_boundary_owns_declaration_and_envelope(
     bufs: @mutable |fixture|::PublishTestBufs
 )
     satisfies ProviderCandidateTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |fixture|::unit_program(bufs);
     let owner: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "Service");
     let member: |wire|::ByteSpan = |program|::text(@mutable bufs.input, "Service::step");

@@ -8,8 +8,7 @@ public trait LockOrderAnalyzerEngineTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         false -> {
@@ -20,8 +19,7 @@ machine assert_true(
 
 public machine test_mask_lattice_and_observed_targets()
     satisfies LockOrderAnalyzerEngineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|loae|::join_mask_state(|loae|::MASK_MASKED, |loae|::MASK_MASKED) == |loae|::MASK_MASKED);
     assert_true(|loae|::join_mask_state(|loae|::MASK_MASKED, |loae|::MASK_MAY_UNMASKED) == |loae|::MASK_MAY_UNMASKED);
     assert_true(|loae|::join_mask_state(|loae|::MASK_MAY_UNMASKED, |loae|::MASK_MASKED) == |loae|::MASK_MAY_UNMASKED);
@@ -41,8 +39,7 @@ public machine test_mask_lattice_and_observed_targets()
 
 public machine test_rpo_writes_and_worker_finalization()
     satisfies LockOrderAnalyzerEngineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|loae|::is_rpo_backedge(5u64, 5u64));
     assert_true(|loae|::is_rpo_backedge(5u64, 2u64));
     assert_true(!|loae|::is_rpo_backedge(2u64, 5u64));
@@ -61,8 +58,7 @@ public machine test_rpo_writes_and_worker_finalization()
 
 public machine test_interrupt_wait_subject_eligibility()
     satisfies LockOrderAnalyzerEngineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let own_ok: |loae|::ObservedMaskState = |loae|::ObservedMaskState { known: true, mask: 3u64 };
     let callee_ok: |loae|::ObservedMaskState = |loae|::ObservedMaskState { known: true, mask: 4u64 };
     let unknown: |loae|::ObservedMaskState = |loae|::ObservedMaskState { known: false, mask: 0u64 };
@@ -86,8 +82,7 @@ public machine test_interrupt_wait_subject_eligibility()
 
 public machine test_flat_u32_incoming_edges_block_held_and_worker_ranges()
     satisfies LockOrderAnalyzerEngineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. IncomingEdgeBuckets: dedup, sole-match detection, and capacity fail-closed.
     mutable edge_heads: [u32; 4] = [
         |loae|::BUCKET_EMPTY,
@@ -148,8 +143,7 @@ public machine test_flat_u32_incoming_edges_block_held_and_worker_ranges()
 
 public machine test_block_opt_slice_table_intersect_and_fail_closed()
     satisfies LockOrderAnalyzerEngineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable ranges: [|loae|::BlockOptSliceRange; 3] = [
         |loae|::opt_slice_unset(),
         |loae|::opt_slice_unset(),
@@ -207,8 +201,7 @@ public machine test_block_opt_slice_table_intersect_and_fail_closed()
 
 public machine test_block_index_table_and_bindings_pool_and_fail_closed()
     satisfies LockOrderAnalyzerEngineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Contiguous block IDs -> O(1) fast path without sorted_entries.
     let contig_ids: [u64; 4] = [10u64, 11u64, 12u64, 13u64];
     let contig_meta: |loae|::BlockIndexMeta = |loae|::block_index_detect_meta(@contig_ids[..]);

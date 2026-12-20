@@ -380,8 +380,7 @@ public machine has_exclusive_structural_parameter(
         param_index: u64
     ) -> bool
         requires param_index <= params.length
-        terminates by params.length - param_index
-    {
+        terminates by params.length - param_index {
         transition param_index < params.length {
             false -> false,
             true ->
@@ -456,8 +455,7 @@ public machine proves_stage03_disjointness(
         item_index: u64
     ) -> bool
         requires item_index <= items.length
-        terminates by items.length - item_index
-    {
+        terminates by items.length - item_index {
         transition item_index < items.length {
             false -> false,
             true ->
@@ -476,8 +474,7 @@ public machine proves_stage03_disjointness(
         matched_exclusive: bool
     ) -> bool
         requires param_index <= params.length
-        terminates by params.length - param_index
-    {
+        terminates by params.length - param_index {
         transition param_index < params.length {
             false -> found_any && matched_exclusive,
             true -> {
@@ -500,8 +497,7 @@ public machine proves_stage03_disjointness(
         param_index: u64
     ) -> bool
         requires param_index <= params.length
-        terminates by params.length - param_index
-    {
+        terminates by params.length - param_index {
         transition param_index < params.length {
             false -> false,
             true ->
@@ -519,8 +515,7 @@ public machine proves_stage03_disjointness(
         src_index: u64
     ) -> bool
         requires src_index <= sources.length
-        terminates by sources.length - src_index
-    {
+        terminates by sources.length - src_index {
         transition src_index < sources.length {
             false -> true,
             true -> {
@@ -565,8 +560,7 @@ public machine build_unique_predecessors(
     out_preds: @mutable [BlockPredEntry]
 )
     requires
-    blocks.length <= out_preds.length
-{
+    blocks.length <= out_preds.length {
     clear_preds(out_preds, blocks.length, 0u64);
     fill_preds(blocks, out_preds, 0u64);
 
@@ -576,8 +570,7 @@ public machine build_unique_predecessors(
         block_index: u64
     )
         requires limit <= preds.length && block_index <= limit
-        terminates by limit - block_index
-    {
+        terminates by limit - block_index {
         transition block_index < limit {
             false -> {},
             true -> {
@@ -595,8 +588,7 @@ public machine build_unique_predecessors(
         requires block_index <=
         blocks.length
         terminates by
-        blocks.length - block_index
-    {
+        blocks.length - block_index {
         transition block_index < blocks.length {
             false -> {},
             true -> {
@@ -638,8 +630,7 @@ public machine trace_linear_loop_chain_slice(
         slot_index: u64
     ) -> bool
         requires count <= chain.length && slot_index <= count
-        terminates by count - slot_index
-    {
+        terminates by count - slot_index {
         transition slot_index < count {
             false -> false,
             true ->
@@ -660,8 +651,7 @@ public machine trace_linear_loop_chain_slice(
         count: u64
     ) -> LoopChainResult
         requires count <= chain.length
-        terminates by chain.length - count
-    {
+        terminates by chain.length - count {
         match cur_block == header {
             true -> LoopChainResult { ok: count > 0u64, block_count: count },
             false -> {
@@ -694,8 +684,7 @@ public machine trace_linear_loop_chain(
     first_body_block: u64,
     out_chain: @mutable [u64]
 ) -> LoopChainResult
-    requires out_chain.length >= MAX_CHAIN_BLOCKS
-{
+    requires out_chain.length >= MAX_CHAIN_BLOCKS {
     trace_linear_loop_chain_slice(blocks, preds, header_block, first_body_block, @mutable out_chain[0u64..MAX_CHAIN_BLOCKS])
 }
 
@@ -745,8 +734,7 @@ public machine admit_vectorizable_loop_policy(
         reg_index: u64
     ) -> bool
         requires reg_index <= regs.length
-        terminates by regs.length - reg_index
-    {
+        terminates by regs.length - reg_index {
         transition reg_index < regs.length {
             false -> false,
             true ->
@@ -777,8 +765,7 @@ machine lower_bound_small_map_span(
 ) -> u64
     requires entry_count <= entries.length && low_index <= entry_count && span_length <= entry_count - low_index
     ensures result <= entry_count
-    terminates by span_length
-{
+    terminates by span_length {
     transition (span_length == 0u64) {
         true -> low_index,
         false -> {
@@ -811,8 +798,7 @@ machine shift_small_map_right_loop(
     cursor_index: u64
 )
     requires cursor_index < entries.length && insert_index <= cursor_index
-    terminates by cursor_index - insert_index
-{
+    terminates by cursor_index - insert_index {
     transition (cursor_index == insert_index) {
         true -> {},
         false -> {
@@ -828,8 +814,7 @@ machine small_map_strictly_sorted(
     idx: u64
 ) -> bool
     requires entry_count <= entries.length && idx <= entry_count
-    terminates by entry_count - idx
-{
+    terminates by entry_count - idx {
     transition idx < entry_count {
         false -> true,
         true ->
@@ -850,8 +835,7 @@ machine slots_non_decreasing(
     idx: u64
 ) -> bool
     requires slot_count <= slots.length && idx <= slot_count
-    terminates by slot_count - idx
-{
+    terminates by slot_count - idx {
     transition idx < slot_count {
         false -> true,
         true ->
@@ -874,8 +858,7 @@ public machine small_map_insert_sorted(
     value: u64
 ) -> u64
     requires entry_count <= entries.length
-    ensures result <= entries.length
-{
+    ensures result <= entries.length {
     match !small_map_strictly_sorted(@entries[..], entry_count, 0u64) {
         true -> entry_count,
         false ->
@@ -941,8 +924,7 @@ public machine small_map_get_sorted(
     entry_count: u64,
     key: u64
 ) -> SmallMapLookup
-    requires entry_count <= entries.length
-{
+    requires entry_count <= entries.length {
     match !small_map_strictly_sorted(entries, entry_count, 0u64) {
         true -> SmallMapLookup { found: false, value: 0u64 },
         false -> {
@@ -963,8 +945,7 @@ machine find_sorted_slot_span(
     span_length: u64
 ) -> bool
     requires slot_count <= slots.length && low_index <= slot_count && span_length <= slot_count - low_index
-    terminates by span_length
-{
+    terminates by span_length {
     transition (span_length == 0u64) {
         true -> false,
         false -> {
@@ -1002,8 +983,7 @@ public machine slot_in_sorted_outside_slots(
     slot_count: u64,
     local_slot_id: u64
 ) -> bool
-    requires slot_count <= outside_slots.length
-{
+    requires slot_count <= outside_slots.length {
     match !slots_non_decreasing(outside_slots, slot_count, 0u64) {
         true -> true,
         false -> find_sorted_slot_span(outside_slots, slot_count, local_slot_id, 0u64, slot_count)
@@ -1032,32 +1012,28 @@ public data SmallOpenMap [copy] {
 
 public machine small_open_map_header_empty(
 ) -> SmallOpenMapHeader
-    reaches none
-{
+    reaches none {
     SmallOpenMapHeader { entry_count: 0u64, use_slots: false }
 }
 
 public machine small_open_map_header_reset(
     header: @mutable SmallOpenMapHeader
 )
-    reaches none
-{
+    reaches none {
     header.entry_count = 0u64;
     header.use_slots = false;
 }
 
 public machine small_open_map_empty(
 ) -> SmallOpenMap
-    reaches none
-{
+    reaches none {
     zero_value::<SmallOpenMap>()
 }
 
 machine small_open_map_hash(
     key: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     let low_half: u64 = key & 4294967295u64;
     let high_half: u64 = (key >> 32u64) & 4294967295u64;
     let mixed: u64 = (low_half * 2654435761u64) ^ (high_half * 2246822519u64);
@@ -1073,8 +1049,7 @@ machine small_open_map_linear_find_slice(
     requires limit <= entries.length
     requires entry_index <= limit
     reaches none
-    terminates by limit - entry_index
-{
+    terminates by limit - entry_index {
     match entry_index == limit {
         true -> SMALL_OPEN_MAP_ABSENT,
         false ->
@@ -1097,8 +1072,7 @@ machine small_open_map_probe_find_slice(
     requires slots.length > 0u64
     requires slot_position < slots.length
     reaches none
-    terminates by probes_left
-{
+    terminates by probes_left {
     match probes_left == 0u64 {
         true -> SMALL_OPEN_MAP_ABSENT,
         false -> {
@@ -1133,8 +1107,7 @@ machine small_open_map_find_entry_slices(
     slots: @[u64],
     key: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     match header.entry_count > entries.length {
         true -> SMALL_OPEN_MAP_ABSENT,
         false ->
@@ -1158,8 +1131,7 @@ public machine small_open_map_get_slices(
     slots: @[u64],
     key: u64
 ) -> SmallMapLookup
-    reaches none
-{
+    reaches none {
     let entry_index: u64 = small_open_map_find_entry_slices(header, entries, slots, key);
     match entry_index == SMALL_OPEN_MAP_ABSENT || entry_index >= header.entry_count || entry_index >= entries.length {
         true -> SmallMapLookup { found: false, value: 0u64 },
@@ -1173,8 +1145,7 @@ machine small_open_map_clear_slots_slice(
 )
     requires slot_index <= slots.length
     reaches none
-    terminates by slots.length - slot_index
-{
+    terminates by slots.length - slot_index {
     transition slot_index < slots.length {
         false -> {},
         true -> {
@@ -1194,8 +1165,7 @@ machine small_open_map_place_slot_slice(
     requires slots.length > 0u64
     requires slot_position < slots.length
     reaches none
-    terminates by probes_left
-{
+    terminates by probes_left {
     match probes_left == 0u64 {
         true -> false,
         false ->
@@ -1225,8 +1195,7 @@ machine small_open_map_rehash_slice(
     requires entry_index <= limit
     requires slots.length > 0u64
     reaches none
-    terminates by limit - entry_index
-{
+    terminates by limit - entry_index {
     match entry_index == limit {
         true -> true,
         false -> {
@@ -1247,8 +1216,7 @@ public machine small_open_map_insert_slices(
     key: u64,
     value: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     let cur_count: u64 = header.entry_count;
     let cur_use_slots: bool = header.use_slots;
     match cur_count > entries.length || (cur_use_slots && slots.length == 0u64) {
@@ -1326,8 +1294,7 @@ machine small_open_map_probe_find(
 ) -> u64
     requires slot_position < SMALL_OPEN_MAP_SLOT_COUNT
     reaches none
-    terminates by probes_left
-{
+    terminates by probes_left {
     match probes_left == 0u64 || table.entry_count > SMALL_OPEN_MAP_MAX_ENTRIES {
         true -> SMALL_OPEN_MAP_ABSENT,
         false -> {
@@ -1354,8 +1321,7 @@ machine small_open_map_find_entry(
     table: @SmallOpenMap,
     key: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     match table.entry_count > SMALL_OPEN_MAP_MAX_ENTRIES {
         true -> SMALL_OPEN_MAP_ABSENT,
         false ->
@@ -1373,8 +1339,7 @@ public machine small_open_map_get(
     table: @SmallOpenMap,
     key: u64
 ) -> SmallMapLookup
-    reaches none
-{
+    reaches none {
     let entry_index: u64 = small_open_map_find_entry(table, key);
     match entry_index == SMALL_OPEN_MAP_ABSENT || entry_index >= table.entry_count || entry_index >= SMALL_OPEN_MAP_MAX_ENTRIES {
         true -> SmallMapLookup { found: false, value: 0u64 },
@@ -1391,8 +1356,7 @@ machine small_open_map_place_slot(
     requires entry_index < SMALL_OPEN_MAP_MAX_ENTRIES
     requires slot_position < SMALL_OPEN_MAP_SLOT_COUNT
     reaches none
-    terminates by probes_left
-{
+    terminates by probes_left {
     match probes_left == 0u64 {
         true -> {},
         false ->
@@ -1413,8 +1377,7 @@ machine small_open_map_rehash_loop(
     requires limit <= SMALL_OPEN_MAP_MAX_ENTRIES
     requires entry_index <= limit
     reaches none
-    terminates by limit - entry_index
-{
+    terminates by limit - entry_index {
     match entry_index == limit {
         true -> {},
         false -> {
@@ -1431,8 +1394,7 @@ public machine small_open_map_insert(
     key: u64,
     value: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     let existing_index: u64 = small_open_map_find_entry(table, key);
     match existing_index != SMALL_OPEN_MAP_ABSENT && existing_index < SMALL_OPEN_MAP_MAX_ENTRIES {
         true -> {

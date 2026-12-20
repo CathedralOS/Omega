@@ -8,16 +8,14 @@ public trait AdmitSelectedInputAndLoopLengthsTests {
 public data AdmitSelectedInputAndLoopLengthsTestFn = machine() crashes? Trap;
 
 public machine run_admit_selected_input_and_loop_lengths_test<const Test: AdmitSelectedInputAndLoopLengthsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition condition {
         true -> {},
         false -> {
@@ -28,8 +26,7 @@ machine assert_true(
 
 public machine test_executable_entry_receiver_and_bridge_custody()
     satisfies AdmitSelectedInputAndLoopLengthsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let direct_plain_entry: |selected_input_and_loop_lengths|::ExecutableEntryCheck = |selected_input_and_loop_lengths|::ExecutableEntryCheck {
         target_matches_owner: true,
         member_identity_preserved: true,
@@ -94,8 +91,7 @@ public machine test_executable_entry_receiver_and_bridge_custody()
 
 public machine test_private_entry_ram_and_geometry_overlay_slots()
     satisfies AdmitSelectedInputAndLoopLengthsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let no_recipes: [|selected_input_and_loop_lengths|::PrivateEntryRamRecipeRow; 0] = [];
     let valid_recipes: [|selected_input_and_loop_lengths|::PrivateEntryRamRecipeRow; 2] = [
         |selected_input_and_loop_lengths|::PrivateEntryRamRecipeRow { terminal_identity: 42u64, layout_identity: 7u64 },
@@ -160,8 +156,7 @@ public machine test_private_entry_ram_and_geometry_overlay_slots()
 
 public machine test_loop_length_hoisting_preheader_dominance()
     satisfies AdmitSelectedInputAndLoopLengthsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|selected_input_and_loop_lengths|::is_hoistable_loop_length_read(true, true, true));
     assert_true(!|selected_input_and_loop_lengths|::is_hoistable_loop_length_read(true, true, false));
 
@@ -328,8 +323,7 @@ public machine test_loop_length_hoisting_preheader_dominance()
 
 public machine test_native_scalar_closure_and_scope_evidence_admission()
     satisfies AdmitSelectedInputAndLoopLengthsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ok_header: |selected_input_and_loop_lengths|::ScalarClosureHeaderCheck = |selected_input_and_loop_lengths|::ScalarClosureHeaderCheck {
         product_formation_ok: true,
         terminal_identity_matches: true,
@@ -493,8 +487,7 @@ machine init_80_block_loop_chain(
 )
     requires
     blocks.length == 80u64 && idx <= 80u64
-    terminates by 80u64 - idx
-{
+    terminates by 80u64 - idx {
     transition idx < 80u64 {
         false -> {},
         true -> {
@@ -538,8 +531,7 @@ machine init_80_block_loop_chain(
 
 public machine test_find_loop_preheader_slot_into_exceeding_64_blocks()
     satisfies AdmitSelectedInputAndLoopLengthsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable blocks80: [|selected_input_and_loop_lengths|::LoopBlockSummary; 80];
     init_80_block_loop_chain(@mutable blocks80[..], 0u64);
     mutable pending80: [u64; 80];

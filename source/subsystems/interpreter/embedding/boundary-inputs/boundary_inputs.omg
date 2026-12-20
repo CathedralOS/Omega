@@ -77,8 +77,7 @@ public machine bi_verify_contents_paths_strictly_sorted(
     count: u64,
     segs: @[|sc|::ContentsPathSegment]
 ) -> bool
-    requires count <= paths.length
-{
+    requires count <= paths.length {
     |sc|::verify_contents_paths_strictly_sorted(paths, count, segs)
 }
 
@@ -90,8 +89,7 @@ public machine bi_init_byte_array_prefix_cursor_into(
 ) -> |sc|::ByteArrayPrefixCursorHeader
     requires leaf_count <= leaves.length
     ensures result.count <= sorted_indices.length
-    ensures result.cursor == 0u64
-{
+    ensures result.cursor == 0u64 {
     |sc|::init_byte_array_prefix_cursor_into(leaves, leaf_count, leaf_segs, sorted_indices)
 }
 
@@ -108,8 +106,7 @@ public machine bi_advance_byte_array_prefix_cursor_slice(
     requires hdr.count <= sorted_indices.length
     requires hdr.cursor <= hdr.count
     ensures hdr.count <= sorted_indices.length
-    ensures hdr.cursor <= hdr.count
-{
+    ensures hdr.cursor <= hdr.count {
     |sc|::advance_byte_array_prefix_cursor_slice(hdr, sorted_indices, leaves, leaf_count, leaf_segs, query_segs, query_span)
 }
 
@@ -126,8 +123,7 @@ public machine bi_type_contents_requires_contents_with_scratch(
 ) -> bool
     requires known_words.length == requiring_words.length
     requires known_words.length == visited_words.length
-    requires decl_count <= decls.length
-{
+    requires decl_count <= decls.length {
     |sfbc|::type_contents_requires_contents_with_scratch(
         known_words,
         requiring_words,
@@ -168,8 +164,7 @@ public machine bi_validate_entry_scalar_fields_with_scratch(
     requires decl_count <= decls.length
     requires param_count <= params.length
     requires zero_init_count <= zero_initialized_args.length
-    requires evidence_count <= evidence.length
-{
+    requires evidence_count <= evidence.length {
     |sfbc|::validate_entry_scalar_fields_with_scratch(
         known_words,
         requiring_words,
@@ -199,8 +194,7 @@ public machine bi_type_contents_lookup_slice(
     requiring_words: @[u64],
     type_id: u64
 ) -> |sfbc|::TypeContentsLookup
-    requires known_words.length == requiring_words.length
-{
+    requires known_words.length == requiring_words.length {
     |sfbc|::type_contents_lookup_slice(known_words, requiring_words, type_id)
 }
 
@@ -210,8 +204,7 @@ public machine bi_type_contents_record_slice(
     type_id: u64,
     required: bool
 )
-    requires known_words.length == requiring_words.length
-{
+    requires known_words.length == requiring_words.length {
     |sfbc|::type_contents_record_slice(known_words, requiring_words, type_id, required);
 }
 
@@ -232,8 +225,7 @@ public machine bi_type_contents_mark_non_requiring_slice(
     known_words: @mutable [u64],
     visited_words: @[u64]
 )
-    requires known_words.length == visited_words.length
-{
+    requires known_words.length == visited_words.length {
     |sfbc|::type_contents_mark_non_requiring_slice(known_words, visited_words);
 }
 

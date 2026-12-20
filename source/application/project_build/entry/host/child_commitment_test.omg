@@ -24,8 +24,7 @@ public trait ChildCommitmentTests {
 public data TestFunction = machine(scratch: @mutable |child|::Scratch) crashes? Trap;
 
 public machine with_scratch<const Test: TestFunction>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable scratch: |child|::Scratch;
     Test(@mutable scratch);
 }
@@ -33,8 +32,7 @@ public machine with_scratch<const Test: TestFunction>()
 machine check(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> {},
         false -> {
@@ -106,8 +104,7 @@ machine test_returned_build_must_match_the_original_member(
     scratch: @mutable |child|::Scratch
 )
     satisfies ChildCommitmentTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let pool: @[u8] = "build.omgmachine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: \"arch\" }; }";
     mutable files: [|custody|::SourceFile; 1] = [entry()];
     // The Rust v5 frame binds the selected build.omg name span and raw
@@ -172,8 +169,7 @@ machine test_build_commitment_checks_installed_core_against_the_catalog(
     scratch: @mutable |child|::Scratch
 )
     satisfies ChildCommitmentTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let authored: @[u8] = "build.omgmachine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: \"arch\" }; }";
     let path: @[u8] = |imports|::unit_path(9);
     let body: @[u8] = |imports|::unit_source(9);

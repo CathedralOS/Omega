@@ -63,8 +63,7 @@ public machine contains(
         index: u64
     ) -> bool
         requires index <= positions.length
-        terminates by positions.length - index
-    {
+        terminates by positions.length - index {
         transition {
             index >= count || index >= positions.length -> false,
             |views|::view_bytes_equal(bytes, positions[index], value) -> true,
@@ -169,8 +168,7 @@ machine ends_with_dot_lock(
     revision_bytes: @[u8],
     prefix_end: u64
 ) -> bool
-    requires prefix_end <= revision_bytes.length
-{
+    requires prefix_end <= revision_bytes.length {
     transition prefix_end < 5u64 {
         true -> false,
         false ->
@@ -185,8 +183,7 @@ machine scan_git_revision_loop(
     previous_byte: u8
 ) -> bool
     requires byte_index <= revision_bytes.length
-    terminates by revision_bytes.length - byte_index
-{
+    terminates by revision_bytes.length - byte_index {
     transition byte_index < revision_bytes.length {
         false -> !ends_with_dot_lock(revision_bytes, revision_bytes.length),
         true -> {

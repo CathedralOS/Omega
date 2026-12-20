@@ -10,25 +10,24 @@ public trait RuntimePublicationTests {
 public data RuntimePublicationTestFn = machine() crashes? Trap;
 
 public machine run_runtime_publication_test<const Test: RuntimePublicationTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
     }
+
     machine ok() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -85,8 +84,7 @@ machine make_component(
 
 public machine test_roster_dag_cycles_and_refusals()
     satisfies RuntimePublicationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let psi_root: [u8; 32] = "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr";
     let psi_a: [u8; 32] = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     let psi_b: [u8; 32] = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -183,8 +181,7 @@ public machine test_roster_dag_cycles_and_refusals()
 
 public machine test_host_provision_admission_and_foreign_call_formals()
     satisfies RuntimePublicationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let psi: [u8; 32] = "pppppppppppppppppppppppppppppppp";
     let man: [u8; 32] = "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm";
     let bind_d: [u8; 32] = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -293,8 +290,7 @@ public machine test_host_provision_admission_and_foreign_call_formals()
 
 public machine test_callable_and_native_runtime_plan_admission()
     satisfies RuntimePublicationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let psi: [u8; 32] = "pppppppppppppppppppppppppppppppp";
     let psi_other: [u8; 32] = "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq";
     let man: [u8; 32] = "mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm";
@@ -366,8 +362,7 @@ public machine test_callable_and_native_runtime_plan_admission()
 
 public machine test_sorted_component_index_and_external_binding_index()
     satisfies RuntimePublicationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Sorted component lookup key (> 4 components exercises O(log P) bucket search)
     // and generation-stamped seen_marks O(1) duplicate detection.
     let psi_root: [u8; 32] = "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr";
@@ -588,8 +583,7 @@ public machine test_sorted_component_index_and_external_binding_index()
 
 public machine test_wired_all_runtime_publication_entrypoints()
     satisfies RuntimePublicationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let d1: [u8; 32] = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     let d2: [u8; 32] = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
     require_true(|entrypoints|::runtime_publication_digest32_eq(d1, d1));
@@ -606,8 +600,7 @@ machine make_indexed_digest(
     tag: u8,
     slot_index: u64
 ) -> [u8; 32]
-    requires slot_index <= 100u64
-{
+    requires slot_index <= 100u64 {
     mutable digest: [u8; 32];
     digest[0u64] = tag;
     digest[1u64] = (slot_index + 1u64) as u8;
@@ -622,8 +615,7 @@ machine fill_large_roster_dag(
     slot_index: u64
 )
     requires components.length == 40u64 && root_calls.length == 20u64 && child_calls.length == 20u64 && slot_index <= 20u64
-    terminates by 20u64 - slot_index
-{
+    terminates by 20u64 - slot_index {
     transition slot_index < 20u64 {
         false -> {},
         true -> {
@@ -648,8 +640,7 @@ machine fill_dirty_marks(
     slot_index: u64
 )
     requires marks.length <= 100u64 && slot_index <= marks.length
-    terminates by marks.length - slot_index
-{
+    terminates by marks.length - slot_index {
     transition slot_index < marks.length {
         false -> {},
         true -> {
@@ -661,8 +652,7 @@ machine fill_dirty_marks(
 
 public machine test_validate_component_roster_indexed_large_fanout_and_dirty_marks()
     satisfies RuntimePublicationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let root_psi: [u8; 32] = "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr";
     mutable components: [|pub_mod|::RuntimeComponentView; 40];
     mutable root_calls: [|pub_mod|::ComponentCallProvision; 20];
@@ -743,8 +733,7 @@ machine copy_calls_20(
     slot_index: u64
 )
     requires src.length == 20u64 && dst.length >= 20u64 && slot_index <= 20u64
-    terminates by 20u64 - slot_index
-{
+    terminates by 20u64 - slot_index {
     transition slot_index < 20u64 {
         false -> {},
         true -> {

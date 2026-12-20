@@ -13,16 +13,14 @@ public trait StructuralStorageAndActivationTests {
 public data StructuralStorageAndActivationTestFn = machine() crashes? Trap;
 
 public machine run_structural_storage_and_activation_test<const Test: StructuralStorageAndActivationTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -33,8 +31,7 @@ machine assert_true(
 
 public machine test_activation_claim_establish_and_division()
     satisfies StructuralStorageAndActivationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 20-byte layout align 4 + 128-byte bound -> backing @ 24, payload @ 32, total 160, align 8.
     let est: |ss|::ActivationEstablishPlan = |ss|::plan_establish_activation_claim(20u64, 4u64, 128u64, 2u64, 0u64, 1u64, 1u64, 0u64, true, 8u64);
     assert_true(est.valid);
@@ -67,8 +64,7 @@ public machine test_activation_claim_establish_and_division()
 
 public machine test_local_storage_native_layout_and_structural_local()
     satisfies StructuralStorageAndActivationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable ops: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     let n1: u64 = |ss|::reserve_boundary_scratch(@mutable ops[..], 0u64, 10u64, 32u64);
     assert_true(n1 == 1u64 && ops[0u64] == 10u64);
@@ -126,8 +122,7 @@ machine mk_storage_state(
 
 public machine test_local_storage_lowering_slots_descriptors_and_arguments()
     satisfies StructuralStorageAndActivationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable arg_places: [u64; 3] = [70u64, 71u64, 72u64];
 
     // 1. storage_origin_place positive & negative twins.
@@ -302,8 +297,7 @@ public machine test_local_storage_lowering_slots_descriptors_and_arguments()
 
 public machine test_activation_native_code_layout_and_structural_local_lowering()
     satisfies StructuralStorageAndActivationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable slots: [|als|::SelectedLocalSlot; 16];
     mutable insts: [|als|::StorageEmittedInst; 64];
     mutable fps: [|als|::StorageFootprint; 64];
@@ -530,8 +524,7 @@ machine mk_rp_state(
 
 public machine test_run_partition_split_and_merge_lowering()
     satisfies StructuralStorageAndActivationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable slots: [|als|::SelectedLocalSlot; 16];
     mutable insts: [|rpl|::RunPartitionInst; 64];
     mutable fps: [|als|::StorageFootprint; 32];
@@ -619,8 +612,7 @@ public machine test_run_partition_split_and_merge_lowering()
 
 public machine test_run_partition_initialize_byte_run_and_slice_lowering()
     satisfies StructuralStorageAndActivationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable slots: [|als|::SelectedLocalSlot; 16];
     mutable insts: [|rpl|::RunPartitionInst; 64];
     mutable fps: [|als|::StorageFootprint; 32];
@@ -738,8 +730,7 @@ machine mk_pl_state(
 
 public machine test_primitive_locals_write_and_fragment_reads()
     satisfies StructuralStorageAndActivationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable slots: [|als|::SelectedLocalSlot; 16];
     mutable insts: [|pl|::PrimLocalInst; 64];
     mutable fps: [|als|::StorageFootprint; 32];
@@ -894,8 +885,7 @@ public machine test_primitive_locals_write_and_fragment_reads()
 
 public machine test_primitive_locals_read_routes_observe_location_and_gdt_fx()
     satisfies StructuralStorageAndActivationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable insts: [|pl|::PrimLocalInst; 64];
     mutable fps: [|als|::StorageFootprint; 32];
     mutable ptrs: [|als|::StoragePointerEntry; 16];
@@ -1134,8 +1124,7 @@ machine mk_ebd_state(
 
 public machine test_structural_entry_and_block_views_lowering()
     satisfies StructuralStorageAndActivationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable slots: [|als|::SelectedLocalSlot; 16];
     mutable insts: [|ebd|::StructuralInst; 64];
     mutable fps: [|als|::StorageFootprint; 32];
@@ -1418,8 +1407,7 @@ public machine test_structural_entry_and_block_views_lowering()
 
 public machine test_structural_views_pointers_strides_and_operation_dispatch()
     satisfies StructuralStorageAndActivationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Sorted view table insertion & O(log N) lookup.
     mutable views: [|ebd|::SortedViewEntry; 8];
     mutable vlen: u64 = 0u64;
@@ -1648,8 +1636,7 @@ public machine test_structural_views_pointers_strides_and_operation_dispatch()
 
 public machine test_wired_all_structural_storage_and_activation_entrypoints()
     satisfies StructuralStorageAndActivationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. activation_and_local_storage_lowering.omg
     let slot_id: |als|::SelectedLocalSlotId = |ssae|::ssa_argument_slot_id(|als|::InvocationSiteKind::Operation, 7u64, 2u32);
     assert_true(slot_id.site_id == 7u64 && slot_id.place_or_arg == 2u64);

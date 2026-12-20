@@ -152,8 +152,7 @@ machine walk_literal_scalar_array(
     saw_array_dimension: bool,
     remaining_steps: u64
 ) -> bool
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     match remaining_steps == 0u64 || current_type_index >= type_table.length {
         true -> false,
         false -> {
@@ -219,8 +218,7 @@ machine scan_fields_for_custody(
     stack_length: u64
 ) -> FieldScanOutcome
     requires field_index <= field_end_index
-    terminates by field_end_index - field_index
-{
+    terminates by field_end_index - field_index {
     match field_index == field_end_index {
         true -> FieldScanOutcome { requires_custody: false, new_stack_length: stack_length },
         false ->
@@ -256,8 +254,7 @@ machine drain_custody_stack(
     visited_flags: @mutable [bool],
     remaining_steps: u64
 ) -> bool
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     match stack_length == 0u64 {
         true -> false,
         false ->
@@ -326,8 +323,7 @@ machine clear_visited_flags(
     flag_limit: u64
 ) -> bool
     requires flag_index <= flag_limit
-    terminates by flag_limit - flag_index
-{
+    terminates by flag_limit - flag_index {
     match flag_index == flag_limit || flag_index >= visited_flags.length {
         true -> true,
         false -> {
@@ -435,8 +431,7 @@ machine all_regions_capture_root_parameter(
     region_count: u64
 ) -> bool
     requires region_index <= region_count
-    terminates by region_count - region_index
-{
+    terminates by region_count - region_index {
     match region_index == region_count {
         true -> true,
         false ->
@@ -459,8 +454,7 @@ machine any_region_is_root_invocation(
     region_count: u64
 ) -> bool
     requires region_index <= region_count
-    terminates by region_count - region_index
-{
+    terminates by region_count - region_index {
     match region_index == region_count || region_index >= regions.length {
         true -> false,
         false -> {
@@ -840,8 +834,7 @@ public machine sort_captured_normal_qualifications(
     rows: @mutable [CapturedNormalQualificationKey],
     count: u64
 )
-    requires count <= rows.length
-{
+    requires count <= rows.length {
     match count <= 1u64 {
         true -> {},
         false ->
@@ -857,8 +850,7 @@ public machine sort_captured_normal_qualifications(
         index: u64
     ) -> bool
         requires count <= rows.length && index >= 1u64 && index <= count
-        terminates by count - index
-    {
+        terminates by count - index {
         transition index < count {
             false -> true,
             true ->
@@ -875,8 +867,7 @@ public machine sort_captured_normal_qualifications(
         key: CapturedNormalQualificationKey
     )
         requires cursor < rows.length
-        terminates by cursor
-    {
+        terminates by cursor {
         transition cursor > 0u64 {
             false -> {
                 rows[0u64] = key;
@@ -902,8 +893,7 @@ public machine sort_captured_normal_qualifications(
         index: u64
     )
         requires count <= rows.length && index <= count
-        terminates by count - index
-    {
+        terminates by count - index {
         transition index < count {
             false -> {},
             true -> {
@@ -922,8 +912,7 @@ public machine captured_normal_qualification_contains(
     count: u64,
     target: CapturedNormalQualificationKey
 ) -> bool
-    requires count <= sorted_rows.length
-{
+    requires count <= sorted_rows.length {
     match count == 0u64 {
         true -> false,
         false -> {
@@ -966,8 +955,7 @@ public machine captured_normal_qualification_contains(
         remaining_span: u64
     ) -> bool
         requires low_index <= rows.length && remaining_span <= rows.length - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span == 0u64 {
             true -> false,
             false -> {
@@ -1042,8 +1030,7 @@ public machine resolve_normal_qualification_subject(
         final_place_path_hash: u64
     ) -> SubjectResolutionOutcome
         requires index <= steps.length
-        terminates by steps.length - index
-    {
+        terminates by steps.length - index {
         transition index < steps.length {
             false ->
                 match !final_projection_resolved {
@@ -1151,8 +1138,7 @@ public machine capture_normal_qualifications_batch(
         index: u64
     ) -> bool
         requires index <= domains.length
-        terminates by domains.length - index
-    {
+        terminates by domains.length - index {
         transition index < domains.length {
             false -> false,
             true -> {
@@ -1176,8 +1162,7 @@ public machine capture_normal_qualifications_batch(
         captured_count: u64
     ) -> CaptureNormalQualificationsResult
         requires index <= candidates.length && captured_count <= out_captured.length
-        terminates by candidates.length - index
-    {
+        terminates by candidates.length - index {
         transition index < candidates.length {
             false -> CaptureNormalQualificationsResult { status: NQ_OK, captured_count: captured_count },
             true -> {
@@ -1277,8 +1262,7 @@ public machine check_normal_qualifications_cover(
     sorted_captured: @[CapturedNormalQualificationKey],
     captured_count: u64
 ) -> bool
-    requires captured_count <= sorted_captured.length
-{
+    requires captured_count <= sorted_captured.length {
     all_covered(whole_queries, sorted_captured, captured_count, 0u64) && all_covered(projected_queries, sorted_captured, captured_count, 0u64)
 
     machine all_covered(
@@ -1288,8 +1272,7 @@ public machine check_normal_qualifications_cover(
         index: u64
     ) -> bool
         requires captured_count <= sorted_captured.length && index <= queries.length
-        terminates by queries.length - index
-    {
+        terminates by queries.length - index {
         transition index < queries.length {
             false -> true,
             true -> {
@@ -1319,8 +1302,7 @@ public machine validate_normal_case_preservation_batch(
         index: u64
     ) -> u64
         requires index <= changed_places.length
-        terminates by changed_places.length - index
-    {
+        terminates by changed_places.length - index {
         transition index < changed_places.length {
             false -> fallback_case,
             true -> {
@@ -1340,8 +1322,7 @@ public machine validate_normal_case_preservation_batch(
         end_exclusive: u64
     ) -> u8
         requires end_exclusive <= steps.length && cursor <= end_exclusive
-        terminates by end_exclusive - cursor
-    {
+        terminates by end_exclusive - cursor {
         transition cursor < end_exclusive {
             false -> NQ_OK,
             true -> {
@@ -1379,8 +1360,7 @@ public machine validate_normal_case_preservation_batch(
         index: u64
     ) -> u8
         requires index <= rows.length
-        terminates by rows.length - index
-    {
+        terminates by rows.length - index {
         transition index < rows.length {
             false -> NQ_OK,
             true -> {

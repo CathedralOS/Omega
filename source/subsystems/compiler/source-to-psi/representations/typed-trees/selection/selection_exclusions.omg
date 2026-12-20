@@ -11,8 +11,7 @@ public data AuthoredSelectionExclusions {
 public machine exclusions_init(
     ex: @mutable AuthoredSelectionExclusions
 )
-    ensures ex.len == 0u64
-{
+    ensures ex.len == 0u64 {
     ex.len = 0u64;
 }
 
@@ -24,8 +23,7 @@ machine lower_bound_u64_slice(
 ) -> u64
     requires low <= high && high <= occurrences.length
     ensures result <= high
-    terminates by high - low
-{
+    terminates by high - low {
     transition low < high {
         false -> low,
         true -> {
@@ -54,8 +52,7 @@ machine shift_right_u64_slice(
     cursor: u64
 )
     requires pos <= cursor && cursor < occurrences.length
-    terminates by cursor - pos
-{
+    terminates by cursor - pos {
     transition cursor > pos {
         false -> {},
         true -> {
@@ -146,8 +143,7 @@ machine is_strictly_sorted_u64(
     index: u64
 ) -> bool
     requires count <= values.length && 1u64 <= index && index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     transition index < count {
         false -> true,
         true ->
@@ -164,8 +160,7 @@ machine sift_down_u64(
     root_index: u64
 )
     requires heap_size <= values.length && root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -201,8 +196,7 @@ machine build_heap_u64(
     remaining_roots: u64
 )
     requires value_count <= values.length && remaining_roots <= value_count
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     transition remaining_roots > 0u64 {
         false -> {},
         true -> {
@@ -218,8 +212,7 @@ machine drain_heap_u64(
     heap_size: u64
 )
     requires heap_size <= values.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     transition heap_size > 1u64 {
         false -> {},
         true -> {
@@ -241,8 +234,7 @@ machine dedup_sorted_u64(
 ) -> u64
     requires count <= values.length && 1u64 <= write_count && write_count <= read_index && read_index <= count
     ensures result <= count
-    terminates by count - read_index
-{
+    terminates by count - read_index {
     transition read_index < count {
         false -> write_count,
         true -> {

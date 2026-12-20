@@ -551,8 +551,7 @@ machine bytes_equal_slice(
     offset: u64
 ) -> bool
     requires offset <= target.length && start <= pool_bytes.length && target.length <= pool_bytes.length - start
-    terminates by target.length - offset
-{
+    terminates by target.length - offset {
     transition offset < target.length {
         true -> {
             transition pool_bytes[start + offset] == target [offset] {
@@ -571,8 +570,7 @@ machine copy_slice_into_pool(
     offset: u64
 )
     requires offset <= source.length && base <= pool_bytes.length && source.length <= pool_bytes.length - base
-    terminates by source.length - offset
-{
+    terminates by source.length - offset {
     transition offset < source.length {
         true -> {
             pool_bytes[base + offset] = source[offset];
@@ -626,8 +624,7 @@ machine hash_name_bytes(
         acc: u64
     ) -> u64
         requires offset <= bytes.length
-        terminates by bytes.length - offset
-    {
+        terminates by bytes.length - offset {
         transition offset < bytes.length {
             true -> fnv(bytes, offset + 1u64, (acc ^ (bytes[offset] as u64)) *% 1099511628211u64),
             false -> acc
@@ -662,8 +659,7 @@ machine name_slot_matches(
     slot: u64,
     text: @[u8]
 ) -> bool
-    requires slot < MAX_NAMES
-{
+    requires slot < MAX_NAMES {
     let start: u64 = pool.starts[slot] as u64;
     let length: u64 = pool.lengths[slot] as u64;
     transition length == text.length && start <= MAX_NAME_BYTES && length <= MAX_NAME_BYTES - start {
@@ -684,8 +680,7 @@ machine pool_slices_equal(
         && len <= pool_bytes.length - start_a
         && start_b <= pool_bytes.length
         && len <= pool_bytes.length - start_b
-    terminates by len - offset
-{
+    terminates by len - offset {
     transition offset < len {
         true -> {
             transition pool_bytes[start_a + offset] == pool_bytes[start_b + offset] {
@@ -707,8 +702,7 @@ machine name_bucket_entry(
     pool: @NamePool,
     bucket: u64
 ) -> u16
-    requires bucket < NAME_HASH_BUCKETS
-{
+    requires bucket < NAME_HASH_BUCKETS {
     let word: u32 = pool.buckets[bucket];
     transition (word >> 16u32) == (pool.epoch as u32) {
         true -> (word & 65535u32) as u16,
@@ -736,8 +730,7 @@ machine probe_name_text(
     hash: u32,
     limit: u64
 ) -> NameProbeResult
-    requires limit <= MAX_NAMES
-{
+    requires limit <= MAX_NAMES {
     probe(pool, text, hash, limit, (hash as u64) & NAME_HASH_MASK, 0u64)
 
     machine probe(
@@ -749,8 +742,7 @@ machine probe_name_text(
         steps: u64
     ) -> NameProbeResult
         requires limit <= MAX_NAMES && bucket < NAME_HASH_BUCKETS && steps <= NAME_HASH_BUCKETS
-        terminates by NAME_HASH_BUCKETS - steps
-    {
+        terminates by NAME_HASH_BUCKETS - steps {
         transition steps == NAME_HASH_BUCKETS {
             true -> NameProbeResult { found: false, name_id: 0u32, bucket: NAME_HASH_BUCKETS },
             false -> {
@@ -789,8 +781,7 @@ public machine rebuild_name_index(
         limit: u64
     )
         requires slot <= limit && limit <= MAX_NAMES
-        terminates by limit - slot
-    {
+        terminates by limit - slot {
         transition slot < limit {
             false -> {},
             true -> {
@@ -821,8 +812,7 @@ public machine rebuild_name_index(
         steps: u64
     )
         requires slot < MAX_NAMES && start <= MAX_NAME_BYTES && length <= MAX_NAME_BYTES - start && bucket < NAME_HASH_BUCKETS && steps <= NAME_HASH_BUCKETS
-        terminates by NAME_HASH_BUCKETS - steps
-    {
+        terminates by NAME_HASH_BUCKETS - steps {
         transition steps == NAME_HASH_BUCKETS {
             true -> {},
             false -> {
@@ -881,8 +871,7 @@ public machine lookup_name_id(
         limit: u64
     ) -> u32
         requires slot <= limit && limit <= MAX_NAMES
-        terminates by limit - slot
-    {
+        terminates by limit - slot {
         transition slot < limit {
             true -> {
                 transition name_slot_matches(pool, slot, text) {
@@ -961,8 +950,7 @@ machine symbol_bucket_first(
     resolved: @ResolvedSyntaxSideTable,
     bucket: u64
 ) -> u16
-    requires bucket < SYMBOL_HASH_BUCKETS
-{
+    requires bucket < SYMBOL_HASH_BUCKETS {
     let word: u32 = resolved.parent_name_first[bucket];
     transition (word >> 16u32) == (resolved.symbol_epoch as u32) {
         true -> (word & 65535u32) as u16,
@@ -974,8 +962,7 @@ machine decl_kind_bucket_first(
     resolved: @ResolvedSyntaxSideTable,
     bucket: u64
 ) -> u16
-    requires bucket < SYMBOL_HASH_BUCKETS
-{
+    requires bucket < SYMBOL_HASH_BUCKETS {
     let word: u32 = resolved.parent_decl_kind_first[bucket];
     transition (word >> 16u32) == (resolved.symbol_epoch as u32) {
         true -> (word & 65535u32) as u16,
@@ -987,8 +974,7 @@ machine parent_child_head(
     resolved: @ResolvedSyntaxSideTable,
     parent_slot: u64
 ) -> u16
-    requires parent_slot < MAX_SYMBOLS
-{
+    requires parent_slot < MAX_SYMBOLS {
     let word: u32 = resolved.parent_child_first[parent_slot];
     transition (word >> 16u32) == (resolved.symbol_epoch as u32) {
         true -> (word & 65535u32) as u16,
@@ -1083,8 +1069,7 @@ machine lookup_parent_name_bucket(
         steps: u64
     ) -> u64
         requires bucket < SYMBOL_HASH_BUCKETS && steps <= SYMBOL_HASH_BUCKETS
-        terminates by SYMBOL_HASH_BUCKETS - steps
-    {
+        terminates by SYMBOL_HASH_BUCKETS - steps {
         transition steps == SYMBOL_HASH_BUCKETS {
             true -> SYMBOL_HASH_BUCKETS,
             false -> {
@@ -1111,8 +1096,7 @@ machine link_symbol_decl_kind(
     decl_index: u32,
     kind: u8
 )
-    requires slot < MAX_SYMBOLS
-{
+    requires slot < MAX_SYMBOLS {
     place(resolved, slot, parent_symbol, decl_index, kind, hash_parent_decl_kind(parent_symbol, decl_index, kind) & SYMBOL_HASH_MASK, 0u64)
 
     machine place(
@@ -1125,8 +1109,7 @@ machine link_symbol_decl_kind(
         steps: u64
     )
         requires slot < MAX_SYMBOLS && bucket < SYMBOL_HASH_BUCKETS && steps <= SYMBOL_HASH_BUCKETS
-        terminates by SYMBOL_HASH_BUCKETS - steps
-    {
+        terminates by SYMBOL_HASH_BUCKETS - steps {
         transition steps == SYMBOL_HASH_BUCKETS {
             true -> {},
             false -> {
@@ -1155,8 +1138,7 @@ machine link_symbol_child(
     slot: u64,
     parent_symbol: u32
 )
-    requires slot < MAX_SYMBOLS
-{
+    requires slot < MAX_SYMBOLS {
     resolved.parent_child_next[slot] = 0u16;
     let parent_slot: u64 = (parent_symbol as u64) -| 1u64;
     match parent_symbol > 0u32 && parent_slot < MAX_SYMBOLS {
@@ -1192,8 +1174,7 @@ machine link_symbol_into_index(
     decl_index: u32,
     kind: u8
 )
-    requires slot < MAX_SYMBOLS
-{
+    requires slot < MAX_SYMBOLS {
     resolved.parent_name_next[slot] = 0u16;
     resolved.parent_name_prev[slot] = 0u16;
     match name_id == 0u32 {
@@ -1212,8 +1193,7 @@ machine link_symbol_into_index(
         steps: u64
     )
         requires slot < MAX_SYMBOLS && bucket < SYMBOL_HASH_BUCKETS && steps <= SYMBOL_HASH_BUCKETS
-        terminates by SYMBOL_HASH_BUCKETS - steps
-    {
+        terminates by SYMBOL_HASH_BUCKETS - steps {
         transition steps == SYMBOL_HASH_BUCKETS {
             true -> {},
             false -> {
@@ -1265,8 +1245,7 @@ public machine rebuild_symbol_index(
         limit: u64
     )
         requires slot <= limit && limit <= MAX_SYMBOLS
-        terminates by limit - slot
-    {
+        terminates by limit - slot {
         transition slot < limit {
             false -> {},
             true -> {
@@ -1317,8 +1296,7 @@ public machine find_direct_child_in_namespace(
         fuel: u64
     ) -> u32
         requires limit <= MAX_SYMBOLS
-        terminates by fuel
-    {
+        terminates by fuel {
         transition cursor == 0u16 || fuel == 0u64 {
             true -> SYMBOL_NONE,
             false -> {
@@ -1345,8 +1323,7 @@ public machine find_direct_child_in_namespace(
         limit: u64
     ) -> u32
         requires slot <= limit && limit <= MAX_SYMBOLS
-        terminates by limit - slot
-    {
+        terminates by limit - slot {
         transition slot < limit {
             true -> {
                 transition resolved.symbol_parent[slot] == parent_symbol && resolved.symbol_name[slot] == name_id && kind_in_namespace(
@@ -1397,8 +1374,7 @@ machine find_lexical_child(
         fuel: u64
     ) -> u32
         requires limit <= MAX_SYMBOLS
-        terminates by fuel
-    {
+        terminates by fuel {
         transition cursor == 0u16 || fuel == 0u64 {
             true -> SYMBOL_NONE,
             false -> {
@@ -1426,8 +1402,7 @@ machine find_lexical_child(
         remaining: u64
     ) -> u32
         requires remaining <= MAX_SYMBOLS
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             true -> {
                 let slot: u64 = remaining - 1u64;
@@ -1468,8 +1443,7 @@ public machine live_binding(
         fuel: u64
     ) -> u32
         requires count <= MAX_SYMBOLS
-        terminates by fuel
-    {
+        terminates by fuel {
         transition fuel == 0u64 || cur_scope == SYMBOL_NONE || (cur_scope as u64) > count {
             true -> SYMBOL_NONE,
             false -> {
@@ -1507,8 +1481,7 @@ public machine live_binding(
         fuel: u64
     ) -> u32
         requires count <= MAX_SYMBOLS
-        terminates by fuel
-    {
+        terminates by fuel {
         transition cursor == 0u16 || fuel == 0u64 {
             true -> SYMBOL_NONE,
             false -> {
@@ -1534,8 +1507,7 @@ public machine live_binding(
         remaining: u64
     ) -> u32
         requires remaining <= MAX_SYMBOLS
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             false -> SYMBOL_NONE,
             true -> {
@@ -1567,8 +1539,7 @@ public machine resolved_overload_member(
     slot: u64,
     group: u32
 ) -> bool
-    requires slot < MAX_SYMBOLS
-{
+    requires slot < MAX_SYMBOLS {
     resolved.machine_overloads[slot].group == group && resolved.machine_bodies[slot] in MachineBody::Complete
 }
 
@@ -1602,8 +1573,7 @@ public machine lexical_candidate(
         allow_runtime: bool,
         fuel: u64
     ) -> u32
-        terminates by fuel
-    {
+        terminates by fuel {
         transition fuel == 0u64 || current_scope == SYMBOL_NONE {
             true -> SYMBOL_NONE,
             false -> {
@@ -1670,8 +1640,7 @@ public machine find_child_by_name_and_kind(
         fuel: u64
     ) -> u32
         requires limit <= MAX_SYMBOLS
-        terminates by fuel
-    {
+        terminates by fuel {
         transition cursor == 0u16 || fuel == 0u64 {
             true -> SYMBOL_NONE,
             false -> {
@@ -1698,8 +1667,7 @@ public machine find_child_by_name_and_kind(
         limit: u64
     ) -> u32
         requires slot <= limit && limit <= MAX_SYMBOLS
-        terminates by limit - slot
-    {
+        terminates by limit - slot {
         transition slot < limit {
             true -> {
                 transition resolved.symbol_parent[slot] == parent_symbol && resolved.symbol_name[slot] == name_id && resolved.symbol_kind[slot] == kind {
@@ -1736,8 +1704,7 @@ public machine find_child_by_decl_and_kind(
         limit: u64
     ) -> u32
         requires limit <= MAX_SYMBOLS && bucket < SYMBOL_HASH_BUCKETS && steps <= SYMBOL_HASH_BUCKETS
-        terminates by SYMBOL_HASH_BUCKETS - steps
-    {
+        terminates by SYMBOL_HASH_BUCKETS - steps {
         transition steps == SYMBOL_HASH_BUCKETS {
             true -> SYMBOL_NONE,
             false -> {
@@ -1766,8 +1733,7 @@ public machine find_child_by_decl_and_kind(
         limit: u64
     ) -> u32
         requires slot <= limit && limit <= MAX_SYMBOLS
-        terminates by limit - slot
-    {
+        terminates by limit - slot {
         transition slot < limit {
             true -> {
                 transition resolved.symbol_parent[slot] == parent_symbol && resolved.symbol_decl_index[slot] == decl_index && resolved.symbol_kind[slot] == kind {
@@ -1944,8 +1910,7 @@ machine seed_builtin_types(
     ordinal: u64
 )
     requires ordinal <= |builtin|::BUILTIN_TYPE_COUNT
-    terminates by |builtin|::BUILTIN_TYPE_COUNT - ordinal
-{
+    terminates by |builtin|::BUILTIN_TYPE_COUNT - ordinal {
     transition ordinal < |builtin|::BUILTIN_TYPE_COUNT && is_ok(resolved) {
         true -> {
             let row: |builtin|::AtomResult = |builtin|::atom_from_ordinal(ordinal);
@@ -2096,8 +2061,7 @@ machine member_bytes_equal(
     left: @[u8],
     right: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     match left.length == right.length {
         false -> false,
         true -> compare_bytes(left, right, 0u64)
@@ -2110,8 +2074,7 @@ machine member_bytes_equal(
     ) -> bool
         requires left.length == right.length && byte_index <= left.length
         reaches none
-        terminates by left.length - byte_index
-    {
+        terminates by left.length - byte_index {
         transition byte_index < left.length {
             false -> true,
             true ->
@@ -2127,8 +2090,7 @@ machine member_bytes_equal(
 public machine build_call_from_member(
     member_name: @[u8]
 ) -> BuildCallResult
-    reaches none
-{
+    reaches none {
     transition {
         member_bytes_equal(member_name, "bind") -> BuildCallResult { found: true, call_kind: BUILD_CALL_BIND },
         member_bytes_equal(member_name, "service") -> BuildCallResult { found: true, call_kind: BUILD_CALL_SERVICE },
@@ -2154,8 +2116,7 @@ public machine build_call_from_member(
 public machine build_call_selection_operation(
     call_kind: u8
 ) -> |build_ops|::BuildOperationResult
-    reaches none
-{
+    reaches none {
     match call_kind {
         2u8 -> |build_ops|::BuildOperationResult { found: true, op: |build_ops|::BUILD_OP_PROVIDER_SELECTION },
         3u8 -> |build_ops|::BuildOperationResult { found: true, op: |build_ops|::BUILD_OP_NATIVE_BINDING },
@@ -2201,8 +2162,7 @@ public machine retain_file(
         at: u64
     ) -> bool
         requires at <= files.length
-        terminates by files.length - at
-    {
+        terminates by files.length - at {
         transition {
             at == files.length -> false,
             files[at].scope == file.scope -> true,
@@ -2251,8 +2211,7 @@ public machine declaration_file(
         index: u64
     ) -> ModuleFile
         requires index <= files.length
-        terminates by files.length - index
-    {
+        terminates by files.length - index {
         transition {
             index == files.length -> ModuleFile { .. },
             files[index].scope == scope -> files[index],

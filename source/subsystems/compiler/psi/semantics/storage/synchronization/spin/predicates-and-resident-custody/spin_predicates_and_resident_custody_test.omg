@@ -10,8 +10,7 @@ public trait SpinPredicatesAndResidentCustodyTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -22,8 +21,7 @@ machine assert_true(
 
 public machine test_observation_lattice_and_predicate_dag()
     satisfies SpinPredicatesAndResidentCustodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Observation lattice: Known(false) absorbs, Known(true) is identity, Unproved > Supplied > PendingProvider.
     assert_true(|opd|::obs_and(|opd|::OBS_FALSE, |opd|::OBS_UNPROVED) == |opd|::OBS_FALSE);
     assert_true(|opd|::obs_and(|opd|::OBS_TRUE, |opd|::OBS_SUPPLIED) == |opd|::OBS_SUPPLIED);
@@ -51,8 +49,7 @@ public machine test_observation_lattice_and_predicate_dag()
 
 public machine test_stable_word_partition_decides_contradictory_retry()
     satisfies SpinPredicatesAndResidentCustodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Retry predicate: (word < 5) && (word > 10) on the SAME private word!
     // Each leaf alone is Unproved, so naive reduce returns OBS_UNPROVED.
     // StableWords partitions at {0, 5, 6, 10, 11}: every value evaluates to OBS_FALSE!
@@ -120,8 +117,7 @@ public machine test_stable_word_partition_decides_contradictory_retry()
 
 public machine test_resident_custody_and_operation_gates()
     satisfies SpinPredicatesAndResidentCustodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let s1: |rc|::ResidentSlot = |rc|::ResidentSlot {
         owner_place: 1u64,
         owner_path_id: 10u64,
@@ -250,8 +246,7 @@ public machine test_resident_custody_and_operation_gates()
 
 public machine test_wired_spin_predicates_and_resident_custody_entrypoints()
     satisfies SpinPredicatesAndResidentCustodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let g_always: |opd|::Guard = |ep|::spin_predicates_guard_always();
     let g_never: |opd|::Guard = |ep|::spin_predicates_guard_not(g_always);
     assert_true(|ep|::spin_predicates_guard_eq(g_always, g_always));
@@ -277,8 +272,7 @@ machine fill_u64_loop(
     val: u64
 )
     requires idx <= buf.length
-    terminates by buf.length - idx
-{
+    terminates by buf.length - idx {
     transition (idx < buf.length) {
         false -> {},
         true -> {
@@ -294,8 +288,7 @@ machine init_true_leaves_loop(
     count: u64
 )
     requires idx <= count && count <= nodes.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx < count) {
         false -> {},
         true -> {
@@ -319,8 +312,7 @@ machine init_both_chain_loop(
     base_idx: u64
 )
     requires step <= total_steps && base_idx <= 1000u64 && total_steps <= 1000u64 && base_idx + total_steps <= nodes.length
-    terminates by total_steps - step
-{
+    terminates by total_steps - step {
     transition (step < total_steps) {
         false -> {},
         true -> {
@@ -344,8 +336,7 @@ machine init_both_chain_loop(
 
 public machine test_observation_predicate_dag_unbounded_slices()
     satisfies SpinPredicatesAndResidentCustodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let nev: |opd|::Guard = |opd|::guard_never();
     let alw: |opd|::Guard = |opd|::guard_always();
 

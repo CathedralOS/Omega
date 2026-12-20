@@ -10,8 +10,7 @@ public trait PsiSemanticsEvaluationScopeTests {
 machine expect(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         false -> {
@@ -22,8 +21,7 @@ machine expect(
 
 public machine hermetic_evaluation_and_recursive_cycle_test()
     satisfies PsiSemanticsEvaluationScopeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let headers: [|es|::CompilerEvaluationFactRow; 3] = [
         |es|::CompilerEvaluationFactRow {
             declaration_id: 1u32,
@@ -137,8 +135,7 @@ public machine hermetic_evaluation_and_recursive_cycle_test()
 
 public machine header_uniqueness_and_body_lookup_test()
     satisfies PsiSemanticsEvaluationScopeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let headers: [|es|::CompilerEvaluationFactRow; 3] = [
         |es|::CompilerEvaluationFactRow {
             declaration_id: 10u32,
@@ -189,8 +186,7 @@ public machine header_uniqueness_and_body_lookup_test()
 
 public machine exclude_failure_routes_admission_test()
     satisfies PsiSemanticsEvaluationScopeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let alts_ok: [|ec|::CrashRouteGuardRow; 2] = [
         |ec|::CrashRouteGuardRow { order_key: 1u64, kind: |ec|::GUARD_PRED_FALSE },
         |ec|::CrashRouteGuardRow { order_key: 2u64, kind: |ec|::GUARD_PRED_FALSE }
@@ -220,8 +216,7 @@ public machine exclude_failure_routes_admission_test()
 
 public machine test_wired_all_evaluation_scope_entrypoints()
     satisfies PsiSemanticsEvaluationScopeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_rows: [|ec|::CallableBodyRow; 0] = [];
     let body_res: |ec|::UniqueBodyLookup = |entrypoints|::evaluation_scope_require_unique_emitted_body(@empty_rows[..], 0u64, 1u32);
     expect(body_res.status == |ec|::BODY_ERR_MISSING_OR_NON_MACHINE);
@@ -249,8 +244,7 @@ machine populate_hermetic_machines_step(
     requires machines.length >= 80u64
     requires headers.length >= 80u64
     requires supplied_flags.length >= 80u64
-    terminates by machine_count - machine_cursor
-{
+    terminates by machine_count - machine_cursor {
     transition machine_cursor == machine_count {
         true -> {},
         false -> {
@@ -284,8 +278,7 @@ machine populate_invocation_chain_step(
     requires edge_count <= 48u64
     requires edge_u32 <= 48u32
     requires edges.length >= 49u64
-    terminates by edge_count - edge_cursor
-{
+    terminates by edge_count - edge_cursor {
     transition edge_cursor == edge_count {
         true -> {},
         false -> {
@@ -308,8 +301,7 @@ machine populate_invocation_chain_step(
 
 public machine evaluation_scope_unbounded_scratch_and_flags_past_caps_test()
     satisfies PsiSemanticsEvaluationScopeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable machines: [u32; 80];
     mutable headers: [|es|::CompilerEvaluationFactRow; 80];
     mutable supplied_flags: [bool; 80];

@@ -83,8 +83,7 @@ machine collect_pending_callable_step(
     requires contract_has_valid_symbol.length <= out_indices.length
     requires idx <= contract_has_valid_symbol.length
     requires written <= idx
-    terminates by contract_has_valid_symbol.length - idx
-{
+    terminates by contract_has_valid_symbol.length - idx {
     match idx >= contract_has_valid_symbol.length {
         true -> written,
         false ->
@@ -108,8 +107,7 @@ public machine collect_pending_runtime_callable_handles(
     out_indices: @mutable [u64]
 ) -> u64
     requires contract_has_valid_symbol.length <= out_indices.length
-    requires start <= contract_has_valid_symbol.length
-{
+    requires start <= contract_has_valid_symbol.length {
     collect_pending_callable_step(contract_has_valid_symbol, start, out_indices, 0u64)
 }
 
@@ -118,8 +116,7 @@ machine any_assembly_step(
     idx: u64
 ) -> bool
     requires idx <= stmt_is_assembly.length
-    terminates by stmt_is_assembly.length - idx
-{
+    terminates by stmt_is_assembly.length - idx {
     match idx >= stmt_is_assembly.length {
         true -> false,
         false ->
@@ -147,8 +144,7 @@ machine contains_opening_hash_step(
 ) -> bool
     requires prior_len <= prior_name_hashes.length
     requires idx <= prior_len
-    terminates by prior_len - idx
-{
+    terminates by prior_len - idx {
     match idx >= prior_len {
         true -> false,
         false ->
@@ -171,8 +167,7 @@ public machine check_package_opening_binding(
     symbol_parent: u32,
     owner: u32
 ) -> u8
-    requires prior_len <= prior_name_hashes.length
-{
+    requires prior_len <= prior_name_hashes.length {
     match contains_opening_hash_step(prior_name_hashes, prior_len, name_hash, 0u64) {
         true -> OPENING_ERR_DUPLICATE,
         false ->

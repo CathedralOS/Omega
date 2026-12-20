@@ -186,8 +186,7 @@ machine scan_group_clauses(
     requires group_len <= clauses.length - group_start
     requires clause_offset <= group_len
     requires stack_depth <= pending.length
-    terminates by group_len - clause_offset
-{
+    terminates by group_len - clause_offset {
     match clause_offset == group_len {
         true -> GroupScanState {
                 status: REQUIRES_OK,
@@ -284,8 +283,7 @@ machine walk_pending_groups(
     remaining_groups: u64
 ) -> UpperBoundOutcome
     requires stack_depth <= pending.length
-    terminates by remaining_groups
-{
+    terminates by remaining_groups {
     match stack_depth == 0u64 {
         true -> UpperBoundOutcome {
                 status: REQUIRES_OK,

@@ -28,8 +28,7 @@ machine parse_version(
     output: @mutable [u8]
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments
-    terminates?
-{
+    terminates? {
     match |cursor|::next_argument(args, output, false) {
         |argv|::ArgumentRead::End -> |request|::Invocation::Version,
         |argv|::ArgumentRead::Ok { length as _ } -> |request|::Invocation::VersionUsage,
@@ -44,8 +43,7 @@ public machine parse(
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery
     blocks?
-    terminates?
-{
+    terminates? {
     mutable args: |cursor|::Arguments = |cursor|::Arguments { index: 1, verbose: false };
     let first: |argv|::ArgumentRead = |cursor|::next_argument(@mutable args, output, false);
     transition first {

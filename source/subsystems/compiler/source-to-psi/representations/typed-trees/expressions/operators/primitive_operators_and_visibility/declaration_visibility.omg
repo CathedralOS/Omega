@@ -60,8 +60,7 @@ machine owning_machine_retained_loop(
     current: u32,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     match current == INVALID_SYM || remaining == 0u64 {
         true -> true,
         false -> {
@@ -95,8 +94,7 @@ machine consistent_visibility_loop(
     seen: u8
 ) -> u8
     requires idx <= headers.length
-    terminates by headers.length - idx
-{
+    terminates by headers.length - idx {
     match idx == headers.length {
         true -> seen,
         false -> {
@@ -128,8 +126,7 @@ machine has_retained_measure_loop(
     idx: u64
 ) -> bool
     requires idx <= headers.length
-    terminates by headers.length - idx
-{
+    terminates by headers.length - idx {
     match idx == headers.length {
         true -> false,
         false -> {
@@ -147,8 +144,7 @@ machine climb_transparent_parents_loop(
     current: u32,
     remaining: u64
 ) -> u32
-    terminates by remaining
-{
+    terminates by remaining {
     match current == INVALID_SYM || remaining == 0u64 {
         true -> current,
         false -> {
@@ -173,8 +169,7 @@ machine declaration_visibility_loop(
     current: u32,
     remaining: u64
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     match current == INVALID_SYM || remaining == 0u64 {
         true -> VIS_NONE,
         false -> {
@@ -224,8 +219,7 @@ machine visited_contains_u32_loop(
 ) -> bool
     requires len <= visited.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx == len {
         true -> false,
         false ->
@@ -264,8 +258,7 @@ machine authored_chain_loop(
     remaining: u64
 ) -> u8
     requires v_len <= visited.length
-    terminates by remaining
-{
+    terminates by remaining {
     match declaration == INVALID_SYM || remaining == 0u64 {
         true -> VIS_NONE,
         false -> {

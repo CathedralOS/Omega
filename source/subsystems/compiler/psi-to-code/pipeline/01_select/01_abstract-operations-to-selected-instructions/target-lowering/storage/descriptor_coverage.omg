@@ -46,8 +46,7 @@ machine sift_down_intervals(
     heap_count: u64
 )
     requires heap_count <= intervals.length && root_index < heap_count
-    terminates by heap_count - root_index
-{
+    terminates by heap_count - root_index {
     let tail_count: u64 = heap_count - root_index;
     transition tail_count > root_index + 1u64 {
         false -> {},
@@ -83,8 +82,7 @@ machine build_intervals_heap(
     interval_count: u64
 )
     requires interval_count <= intervals.length && remaining_roots <= interval_count
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -100,8 +98,7 @@ machine drain_intervals_heap(
     heap_count: u64
 )
     requires heap_count <= intervals.length
-    terminates by heap_count
-{
+    terminates by heap_count {
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -119,8 +116,7 @@ machine sort_intervals_heapsort(
     intervals: @mutable [ByteInterval],
     interval_count: u64
 )
-    requires interval_count <= intervals.length
-{
+    requires interval_count <= intervals.length {
     match interval_count <= 1u64 {
         true -> {},
         false -> {
@@ -138,8 +134,7 @@ machine merge_sorted_intervals_loop(
 ) -> u64
     requires len <= intervals.length && idx <= len && written <= idx
     ensures result <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         true -> {
             let cur: ByteInterval = intervals[idx];
@@ -173,8 +168,7 @@ public machine merge_byte_intervals(
     len: u64
 ) -> u64
     requires len <= intervals.length
-    ensures result <= len
-{
+    ensures result <= len {
     match len <= 1u64 {
         true -> len,
         _ -> {
@@ -256,8 +250,7 @@ machine sift_down_rows(
     heap_count: u64
 )
     requires heap_count <= rows.length && root_index < heap_count
-    terminates by heap_count - root_index
-{
+    terminates by heap_count - root_index {
     let tail_count: u64 = heap_count - root_index;
     transition tail_count > root_index + 1u64 {
         false -> {},
@@ -293,8 +286,7 @@ machine build_rows_heap(
     row_count: u64
 )
     requires row_count <= rows.length && remaining_roots <= row_count
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -310,8 +302,7 @@ machine drain_rows_heap(
     heap_count: u64
 )
     requires heap_count <= rows.length
-    terminates by heap_count
-{
+    terminates by heap_count {
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -329,8 +320,7 @@ machine sort_rows_heapsort(
     rows: @mutable [PrefixRepetitionRow],
     row_count: u64
 )
-    requires row_count <= rows.length
-{
+    requires row_count <= rows.length {
     match row_count <= 1u64 {
         true -> {},
         false -> {
@@ -348,8 +338,7 @@ machine find_group_end(
 ) -> u64
     requires len <= rows.length && start < len && start < idx && idx <= len
     ensures result > start && result <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         true -> {
             match same_rep_group(rows[start], rows[idx]) {
@@ -370,8 +359,7 @@ machine collect_group_intervals(
 ) -> CoverageResult
     requires end <= rows.length && idx <= end && written <= scratch.length
     ensures result.count <= scratch.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx < end {
         true -> {
             let r: PrefixRepetitionRow = rows[idx];
@@ -398,8 +386,7 @@ machine emit_expanded_group(
 ) -> CoverageResult
     requires group_len <= scratch.length && idx <= group_len && out_written <= out.length
     ensures result.count <= out.length
-    terminates by group_len - idx
-{
+    terminates by group_len - idx {
     transition idx < group_len {
         true -> {
             let exp: ByteInterval = expand_repetition_interval(scratch[idx], stride, rep_len);
@@ -425,8 +412,7 @@ machine process_groups_loop(
 ) -> CoverageResult
     requires len <= rows.length && idx <= len && out_written <= out.length
     ensures result.count <= out.length
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         true -> {
             let head: PrefixRepetitionRow = rows[idx];
@@ -474,8 +460,7 @@ public machine compute_repetition_coverage(
     out: @mutable [ByteInterval]
 ) -> CoverageResult
     requires len <= rows.length
-    ensures result.count <= out.length
-{
+    ensures result.count <= out.length {
     match len > 1u64 {
         true -> {
             sort_rows_heapsort(rows, len);

@@ -133,8 +133,7 @@ machine reset_body_scratch(
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     )
         requires index <= limit
-        terminates by limit - index
-    {
+        terminates by limit - index {
         transition index < limit && index < resolved.symbol_parent.length && index < typed.sym_types.length && index < prepared.sym_flags.length {
             false -> {},
             true -> {
@@ -161,8 +160,7 @@ machine build_manifest(
     manifest: @mutable StreamingManifest
 )
     requires index <= limit && limit <= roots.items.length
-    terminates by limit - index
-{
+    terminates by limit - index {
     transition index < limit {
         false -> {},
         true -> {
@@ -269,8 +267,7 @@ public machine stream_compile_file(
         program: @mutable |lpir|::LoweredProgram
     ) -> StreamResult
         requires index <= scratch.manifest.count && scratch.manifest.count <= scratch.manifest.entries.length && member_count <= parsed.roots.members.length
-        terminates by scratch.manifest.count - index
-    {
+        terminates by scratch.manifest.count - index {
         transition index < scratch.manifest.count {
             false -> StreamResult::Complete,
             true -> {

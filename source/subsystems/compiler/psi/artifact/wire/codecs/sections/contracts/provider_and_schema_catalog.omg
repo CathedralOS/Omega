@@ -322,8 +322,7 @@ machine all_zero_bytes(
     byte_index: u64
 ) -> bool
     requires byte_index <= slice.length
-    terminates by slice.length - byte_index
-{
+    terminates by slice.length - byte_index {
     transition byte_index < slice.length {
         true ->
             match slice[byte_index] == 0u8 {
@@ -341,8 +340,7 @@ machine same_bytes_equal_length(
 ) -> bool
     requires left.length == right.length
     requires byte_index <= left.length
-    terminates by left.length - byte_index
-{
+    terminates by left.length - byte_index {
     transition byte_index < left.length {
         true ->
             match left[byte_index] == right[byte_index] {
@@ -360,8 +358,7 @@ machine compare_byte_slices(
 ) -> u8
     requires byte_index <= left.length
     requires byte_index <= right.length
-    terminates by left.length - byte_index
-{
+    terminates by left.length - byte_index {
     transition {
         byte_index == left.length ->
             match byte_index == right.length {
@@ -393,8 +390,7 @@ machine copy_digest_32(
 )
     requires source.length == DIGEST_BYTES
     requires byte_index <= DIGEST_BYTES
-    terminates by DIGEST_BYTES - byte_index
-{
+    terminates by DIGEST_BYTES - byte_index {
     transition byte_index < DIGEST_BYTES {
         true -> {
             destination[byte_index] = source[byte_index];
@@ -547,8 +543,7 @@ machine skip_u32_entries(
     bytes: @[u8],
     remaining_entries: u64
 ) -> u8
-    terminates by remaining_entries
-{
+    terminates by remaining_entries {
     match remaining_entries == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -583,8 +578,7 @@ machine skip_id_entries(
     bytes: @[u8],
     remaining_entries: u64
 ) -> u8
-    terminates by remaining_entries
-{
+    terminates by remaining_entries {
     match remaining_entries == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -671,8 +665,7 @@ machine decode_service_schema_rows(
     row_count: u64
 ) -> u8
     requires row_index <= row_count && row_count <= output.length
-    terminates by row_count - row_index
-{
+    terminates by row_count - row_index {
     match row_index == row_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -754,8 +747,7 @@ machine decode_program_entry_contract_rows(
     row_count: u64
 ) -> u8
     requires row_index <= row_count && row_count <= output.length
-    terminates by row_count - row_index
-{
+    terminates by row_count - row_index {
     match row_index == row_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -847,8 +839,7 @@ machine decode_provider_selection_rows(
     row_count: u64
 ) -> u8
     requires row_index <= row_count && row_count <= output.length
-    terminates by row_count - row_index
-{
+    terminates by row_count - row_index {
     match row_index == row_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -986,8 +977,7 @@ machine decode_provider_export_rows(
     row_count: u64
 ) -> u8
     requires row_index <= row_count && row_count <= output.length
-    terminates by row_count - row_index
-{
+    terminates by row_count - row_index {
     match row_index == row_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -1063,8 +1053,7 @@ machine decode_export_members(
     has_previous: bool,
     previous_boundary: u64
 ) -> u8
-    terminates by remaining_members
-{
+    terminates by remaining_members {
     match remaining_members == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -1124,8 +1113,7 @@ machine decode_opaque_representation_rows(
     row_count: u64
 ) -> u8
     requires row_index <= row_count && row_count <= output.length
-    terminates by row_count - row_index
-{
+    terminates by row_count - row_index {
     match row_index == row_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -1284,8 +1272,7 @@ machine decode_unoptimized_behavior_rows(
     row_count: u64
 ) -> u8
     requires row_index <= row_count && row_count <= output.length
-    terminates by row_count - row_index
-{
+    terminates by row_count - row_index {
     match row_index == row_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -1343,8 +1330,7 @@ machine decode_unoptimized_operations(
     bytes: @[u8],
     remaining_operations: u64
 ) -> u8
-    terminates by remaining_operations
-{
+    terminates by remaining_operations {
     match remaining_operations == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -1538,8 +1524,7 @@ machine decode_external_provider_rows(
     row_count: u64
 ) -> u8
     requires row_index <= row_count && row_count <= output.length
-    terminates by row_count - row_index
-{
+    terminates by row_count - row_index {
     match row_index == row_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -1713,8 +1698,7 @@ machine decode_external_binding(
 machine valid_numeric_type_encoding(
     encoded: @[u8]
 ) -> bool
-    requires encoded.length == NUMERIC_TYPE_BYTES
-{
+    requires encoded.length == NUMERIC_TYPE_BYTES {
     transition {
         encoded[0] == 0u8 -> (encoded[1] == 0u8 || encoded[1] == 1u8) && !all_zero_bytes(@encoded[2..10], 0u64),
         encoded[0] == 1u8 || encoded[0] == 2u8 -> all_zero_bytes(@encoded[1..10], 0u64),
@@ -1726,8 +1710,7 @@ machine valid_numeric_type_encoding(
 machine valid_numeric_intrinsic_encoding(
     encoded: @[u8]
 ) -> bool
-    requires encoded.length == NUMERIC_INTRINSIC_BYTES
-{
+    requires encoded.length == NUMERIC_INTRINSIC_BYTES {
     let kind: u8 = encoded[0];
     let first_tag: u8 = encoded[1];
     let second_tag: u8 = encoded[2];
@@ -1991,8 +1974,7 @@ machine decode_provider_candidate_rows(
     row_count: u64
 ) -> u8
     requires row_index <= row_count && row_count <= output.length
-    terminates by row_count - row_index
-{
+    terminates by row_count - row_index {
     match row_index == row_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -2141,8 +2123,7 @@ machine decode_signature_parameters(
     bytes: @[u8],
     remaining_parameters: u64
 ) -> u8
-    terminates by remaining_parameters
-{
+    terminates by remaining_parameters {
     match remaining_parameters == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -2222,8 +2203,7 @@ machine decode_qualification_path_segments(
     bytes: @[u8],
     remaining_segments: u64
 ) -> u8
-    terminates by remaining_segments
-{
+    terminates by remaining_segments {
     match remaining_segments == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -2258,8 +2238,7 @@ machine decode_path_qualifications(
     bytes: @[u8],
     remaining_items: u64
 ) -> u8
-    terminates by remaining_items
-{
+    terminates by remaining_items {
     match remaining_items == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -2298,8 +2277,7 @@ machine decode_parameter_refinements(
     bytes: @[u8],
     remaining_items: u64
 ) -> u8
-    terminates by remaining_items
-{
+    terminates by remaining_items {
     match remaining_items == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -2338,8 +2316,7 @@ machine decode_domain_requirements(
     bytes: @[u8],
     remaining_items: u64
 ) -> u8
-    terminates by remaining_items
-{
+    terminates by remaining_items {
     match remaining_items == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -2442,8 +2419,7 @@ machine compare_u32_wire_lists(
     right_offset: u64,
     remaining_right: u64
 ) -> u8
-    terminates by remaining_left
-{
+    terminates by remaining_left {
     transition {
         remaining_left == 0u64 ->
             match remaining_right == 0u64 {
@@ -2499,8 +2475,7 @@ machine decode_instance_requirements_rows(
     row_count: u64
 ) -> u8
     requires row_index <= row_count && row_count <= output.length
-    terminates by row_count - row_index
-{
+    terminates by row_count - row_index {
     match row_index == row_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -2592,8 +2567,7 @@ machine decode_required_instances(
     has_previous: bool,
     previous_key: RequiredInstanceKey
 ) -> u8
-    terminates by remaining_instances
-{
+    terminates by remaining_instances {
     match remaining_instances == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {

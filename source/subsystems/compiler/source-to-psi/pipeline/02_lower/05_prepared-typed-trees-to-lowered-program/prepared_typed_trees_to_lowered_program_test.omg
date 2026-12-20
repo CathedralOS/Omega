@@ -13,8 +13,7 @@ public trait PreparedTypedTreesToLoweredProgramTests {
 machine require_ok(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         false -> {
@@ -25,8 +24,7 @@ machine require_ok(
 
 public machine test_stage05_lowering_envelope()
     satisfies PreparedTypedTreesToLoweredProgramTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ok_res: |stage05|::Stage05LoweringEnvelopeResult = |stage05|::validate_stage05_lowering_envelope(64u64, 0u64, 64u64);
     require_ok(ok_res.status == |stage05|::STAGE05_OK);
     require_ok(ok_res.extent_carrier_ok);
@@ -96,8 +94,7 @@ public machine test_stage05_lowering_envelope()
 
 public machine test_prepared_typed_trees_to_lowered_program_entrypoints_wiring()
     satisfies PreparedTypedTreesToLoweredProgramTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_ok(|stage05|::stage05_prepared_typed_trees_to_lowered_program_ready());
     let env: |stage05|::Stage05LoweringEnvelopeResult = |stage05|::validate_stage05_lowering_envelope(64u64, 0u64, 64u64);
     require_ok(env.status == |stage05|::STAGE05_OK);

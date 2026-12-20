@@ -42,8 +42,7 @@ machine name(
     text: @[u8]
 )
     requires id < f.names.length
-    crashes? Trap
-{
+    crashes? Trap {
     let start: u64 = f.writer.offset;
     |imports|::check(|wire|::write_bytes(@mutable f.writer, @mutable f.bytes[..], text) == |codec|::CODEC_OK);
     f.names[id] = |prefix|::IdentitySlot { start: start, end: f.writer.offset };
@@ -56,8 +55,7 @@ machine declaration(
 )
     requires row < 3
     requires ids.length <= 11
-    crashes? Trap
-{
+    crashes? Trap {
     f.records[row].header.type_id = 8 + row;
     f.records[row].header.shape.shape_tag = |types|::TAG_RECORD_PACKED;
     f.records[row].header.shape.offset = f.writer.offset;
@@ -74,8 +72,7 @@ machine encode(
 )
     requires index <= ids.length && ids.length <= 11
     terminates by ids.length - index
-    crashes? Trap
-{
+    crashes? Trap {
     transition index == ids.length {
         true -> {},
         false -> {
@@ -134,8 +131,7 @@ machine text(
     member: u64,
     offset: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let binding: |storage|::PlaceBinding = |storage|::PlaceBinding {
         type_id: 22,
         access: |tags|::ACCESS_SHARED_BORROW,
@@ -151,8 +147,7 @@ machine text(
 machine prepare(
     host: @mutable |tickets|::Activation
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let issuer: |tickets|::Owner = host.owner;
     let site: |tickets|::Site = |tickets|::Site { machine_id: 1, operation_id: 7, boundary_id: 3 };
     let args: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: host.original };
@@ -163,8 +158,7 @@ machine stage(
     f: @mutable Fixture,
     buffers: @mutable |fixtures|::Buffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     name(f, 1, "table");
     name(f, 2, "field");
     name(f, 3, "requirement_identity");
@@ -212,8 +206,7 @@ machine stage(
 machine pause(
     vm: @mutable |storage|::InterpreterState
 )
-    crashes? Trap
-{
+    crashes? Trap {
     vm.next_root_id = 5;
     vm.waiting.serial = 3;
     vm.waiting.call = |pending|::Pending {
@@ -278,8 +271,7 @@ public machine test_function_field_keeps_the_two_reflected_owners_and_their_exec
 )
     satisfies NativeFunctionFieldTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     mutable f: Fixture;
     stage(@mutable f, buffers);
     |imports|::check(commit(@f, buffers));
@@ -314,8 +306,7 @@ public machine test_function_field_commit_at_the_activation_byte_limit(
 )
     satisfies NativeFunctionFieldTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     mutable f: Fixture;
     stage(@mutable f, buffers);
     |imports|::check(commit(@f, buffers));
@@ -344,8 +335,7 @@ public machine test_function_field_refuses_wrong_owners_shapes_storage_and_ticke
 )
     satisfies NativeFunctionFieldTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     mutable f: Fixture;
     stage(@mutable f, buffers);
     let alias: |prefix|::IdentitySlot = f.names[3];

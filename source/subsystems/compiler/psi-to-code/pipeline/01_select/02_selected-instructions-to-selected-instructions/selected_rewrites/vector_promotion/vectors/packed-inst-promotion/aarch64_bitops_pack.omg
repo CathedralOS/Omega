@@ -244,8 +244,7 @@ machine scan_has_xor_and(
 ) -> bool
     requires instruction_count <= instructions.length
     requires scan_index <= instruction_count
-    terminates by instruction_count - scan_index
-{
+    terminates by instruction_count - scan_index {
     transition (has_xor && has_and) {
         true -> true,
         false -> {
@@ -273,8 +272,7 @@ machine reset_bitops_scratch(
     requires scratch_len <= ands_scratch.length
     requires scratch_len <= ones_scratch.length
     requires clear_index <= scratch_len
-    terminates by scratch_len - clear_index
-{
+    terminates by scratch_len - clear_index {
     transition (clear_index < scratch_len) {
         false -> done(),
         true -> {
@@ -334,8 +332,7 @@ machine append_transfer(
     target_instruction_index: u64
 ) -> u64
     requires transfer_count <= transfers_out.length
-    ensures result <= transfers_out.length
-{
+    ensures result <= transfers_out.length {
     match transfer_count < transfers_out.length {
         true -> {
             transfers_out[transfer_count] = BitopsTransferRecord {
@@ -369,8 +366,7 @@ machine fold_aarch64_bitops_step(
     requires instruction_count <= instructions.length
     requires inst_index <= instruction_count
     requires transfer_count <= transfers_out.length
-    terminates by instruction_count - inst_index
-{
+    terminates by instruction_count - inst_index {
     transition (inst_index < instruction_count) {
         false -> BitopsPackSummary {
                 bsl_folds: bsl_folds,
@@ -639,8 +635,7 @@ public machine fold_aarch64_bitops_block(
 ) -> BitopsPackSummary
     requires instruction_count <= instructions.length
     requires xors_scratch.length == ands_scratch.length
-    requires xors_scratch.length == ones_scratch.length
-{
+    requires xors_scratch.length == ones_scratch.length {
     let empty_summary: BitopsPackSummary = BitopsPackSummary { bsl_folds: 0u64, bic_folds: 0u64, transfer_count: 0u64 };
     transition (instruction_count < 2u64 || (!keys.has_bit_select_i16x8_reg && !keys.has_bit_andnot_i16x8_reg)) {
         true -> empty_summary,

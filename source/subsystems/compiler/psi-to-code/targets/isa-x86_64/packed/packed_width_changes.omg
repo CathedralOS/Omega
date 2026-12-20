@@ -22,8 +22,7 @@ machine append_vex_sequence(
     requires spec_index <= spec_count
     requires spec_count <= specs.length
     ensures result.next_len <= output.length
-    terminates by spec_count - spec_index
-{
+    terminates by spec_count - spec_index {
     transition spec_index < spec_count {
         false -> |sfe|::AppendResult { ok: true, next_len: position },
         true -> {
@@ -41,8 +40,7 @@ public machine encode_saturating_f32x4_to_i32x4(
     destination_xmm: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     transition destination_xmm < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
@@ -82,8 +80,7 @@ public machine encode_width_change_unary_reg(
     shift_count: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     transition source_xmm < 16u8 && destination_xmm < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true ->
@@ -203,8 +200,7 @@ public machine encode_round_and_pack_i32x4_pair_to_i16x8(
     shift_count: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     transition left_xmm < 16u8 && right_xmm < 16u8 && destination_xmm < 16u8 && shift_count >= 18u8 && shift_count <= 31u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
@@ -310,8 +306,7 @@ public machine encode_unary_reg_simd(
     immediate: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     transition source_xmm < 16u8 && destination_xmm < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true ->
@@ -404,8 +399,7 @@ public machine encode_unary_reg_simd(
         immediate: u8,
         output: @mutable [u8]
     ) -> |sfe|::AppendResult
-        ensures result.next_len <= output.length
-    {
+        ensures result.next_len <= output.length {
         match immediate < limit {
             false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
             true ->

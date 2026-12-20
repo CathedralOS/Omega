@@ -34,13 +34,13 @@ machine windows_path_encode(
     output_offset: u64,
     remaining: u64
 ) -> i64
-    terminates by remaining
-{
+    terminates by remaining {
     let step: WindowsPathStep = windows_path_step(path, output, input_offset, output_offset);
     transition step.status == 0 && remaining > 0 {
         true -> windows_path_encode(path, output, step.next_input, step.next_output, remaining - 1),
         false -> settle(step)
     }
+
     machine settle(
         step: WindowsPathStep
     ) -> i64 {
@@ -61,52 +61,52 @@ machine windows_path_step(
         true -> position(path, output, input_offset, output_offset),
         false -> bad()
     }
+
     machine position(
         path: @[u8],
         output: @mutable [u16; 32768],
         input_offset: u64,
         output_offset: u64
     ) -> WindowsPathStep
-        requires output_offset < output.length
-    {
+        requires output_offset < output.length {
         transition input_offset < path.length {
             true -> decode(path, output, input_offset, output_offset),
             false -> terminate(output, output_offset)
         }
     }
+
     machine decode(
         path: @[u8],
         output: @mutable [u16; 32768],
         input_offset: u64,
         output_offset: u64
     ) -> WindowsPathStep
-        requires output_offset < output.length
-    {
+        requires output_offset < output.length {
         let character: WindowsPathCharacter = windows_path_character(path, input_offset);
         transition character.valid {
             true -> emit(output, character, output_offset),
             false -> bad()
         }
     }
+
     machine emit(
         output: @mutable [u16; 32768],
         character: WindowsPathCharacter,
         output_offset: u64
     ) -> WindowsPathStep
-        requires output_offset < output.length
-    {
+        requires output_offset < output.length {
         transition character.point < 65536 {
             true -> single(output, character, output_offset),
             false -> pair(output, character, output_offset)
         }
     }
+
     machine single(
         output: @mutable [u16; 32768],
         character: WindowsPathCharacter,
         output_offset: u64
     ) -> WindowsPathStep
-        requires output_offset < output.length
-    {
+        requires output_offset < output.length {
         output[output_offset] = |numeric|::narrow_u32_to_u16_wrapping(character.point);
         WindowsPathStep {
             status: 0,
@@ -114,27 +114,27 @@ machine windows_path_step(
             next_output: output_offset + 1
         }
     }
+
     machine pair(
         output: @mutable [u16; 32768],
         character: WindowsPathCharacter,
         output_offset: u64
     ) -> WindowsPathStep
-        requires output_offset < output.length && character.point >= 65536
-    {
+        requires output_offset < output.length && character.point >= 65536 {
         let next_output: u64 = output_offset + 1;
         transition next_output < output.length {
             true -> emit_pair(output, character, output_offset, next_output),
             false -> bad()
         }
     }
+
     machine emit_pair(
         output: @mutable [u16; 32768],
         character: WindowsPathCharacter,
         output_offset: u64,
         next_output: u64
     ) -> WindowsPathStep
-        requires output_offset < output.length && next_output < output.length && character.point >= 65536
-    {
+        requires output_offset < output.length && next_output < output.length && character.point >= 65536 {
         let above: u32 = character.point - 65536;
         output[output_offset] = |numeric|::narrow_u32_to_u16_wrapping(55296 + (above / 1024));
         output[next_output] = |numeric|::narrow_u32_to_u16_wrapping(56320 + (above % 1024));
@@ -144,15 +144,16 @@ machine windows_path_step(
             next_output: next_output + 1
         }
     }
+
     machine terminate(
         output: @mutable [u16; 32768],
         output_offset: u64
     ) -> WindowsPathStep
-        requires output_offset < output.length
-    {
+        requires output_offset < output.length {
         output[output_offset] = 0;
         WindowsPathStep { status: 1, next_input: 0, next_output: output_offset + 1 }
     }
+
     machine bad(
     ) -> WindowsPathStep {
         WindowsPathStep { status: -1, next_input: 0, next_output: 0 }
@@ -169,44 +170,45 @@ machine windows_path_character(
         true -> lead(path, offset),
         false -> bad()
     }
+
     machine lead(
         path: @[u8],
         offset: u64
     ) -> WindowsPathCharacter
-        requires offset < path.length
-    {
+        requires offset < path.length {
         let first: u8 = path[offset];
         transition first > 0 && first < 128 {
             true -> valid(|numeric|::widen_u8_to_u32(first), offset + 1),
             false -> multibyte(path, offset, first)
         }
     }
+
     machine multibyte(
         path: @[u8],
         offset: u64,
         first: u8
     ) -> WindowsPathCharacter
-        requires offset < path.length
-    {
+        requires offset < path.length {
         let second_offset: u64 = offset + 1;
         transition first >= 194 && first <= 244 && second_offset < path.length {
             true -> second(path, first, second_offset),
             false -> bad()
         }
     }
+
     machine second(
         path: @[u8],
         first: u8,
         offset: u64
     ) -> WindowsPathCharacter
-        requires offset < path.length
-    {
+        requires offset < path.length {
         let second: u8 = path[offset];
         transition second >= 128 && second < 192 {
             true -> width(path, first, second, offset + 1),
             false -> bad()
         }
     }
+
     machine width(
         path: @[u8],
         first: u8,
@@ -218,6 +220,7 @@ machine windows_path_character(
             false -> third_room(path, first, second, next)
         }
     }
+
     machine third_room(
         path: @[u8],
         first: u8,
@@ -229,20 +232,21 @@ machine windows_path_character(
             false -> bad()
         }
     }
+
     machine third(
         path: @[u8],
         first: u8,
         second: u8,
         offset: u64
     ) -> WindowsPathCharacter
-        requires offset < path.length
-    {
+        requires offset < path.length {
         let third: u8 = path[offset];
         transition third >= 128 && third < 192 {
             true -> third_width(path, first, second, third, offset + 1),
             false -> bad()
         }
     }
+
     machine third_width(
         path: @[u8],
         first: u8,
@@ -255,6 +259,7 @@ machine windows_path_character(
             false -> fourth_room(path, first, second, third, next)
         }
     }
+
     machine three(
         first: u8,
         second: u8,
@@ -267,6 +272,7 @@ machine windows_path_character(
             false -> bad()
         }
     }
+
     machine fourth_room(
         path: @[u8],
         first: u8,
@@ -279,6 +285,7 @@ machine windows_path_character(
             false -> bad()
         }
     }
+
     machine fourth(
         path: @[u8],
         first: u8,
@@ -286,8 +293,7 @@ machine windows_path_character(
         third: u8,
         offset: u64
     ) -> WindowsPathCharacter
-        requires offset < path.length
-    {
+        requires offset < path.length {
         let fourth: u8 = path[offset];
         let point: u32 = (|numeric|::widen_u8_to_u32(first & 7) << 18) | (|numeric|::widen_u8_to_u32(second & 63) << 12) | (|numeric|::widen_u8_to_u32(third & 63) << 6) | |numeric|::widen_u8_to_u32(fourth & 63);
         transition fourth >= 128 && fourth < 192 && point >= 65536 && point <= 1114111 {
@@ -295,12 +301,14 @@ machine windows_path_character(
             false -> bad()
         }
     }
+
     machine valid(
         point: u32,
         next: u64
     ) -> WindowsPathCharacter {
         WindowsPathCharacter { valid: true, point: point, next_input: next }
     }
+
     machine bad(
     ) -> WindowsPathCharacter {
         WindowsPathCharacter { valid: false, point: 0, next_input: 0 }

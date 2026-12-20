@@ -44,8 +44,7 @@ public machine receipt_new(
         byte_index: u64
     )
         requires byte_index <= source_bytes.length && source_bytes.length <= RECEIPT_MAX_NAME
-        terminates by source_bytes.length - byte_index
-    {
+        terminates by source_bytes.length - byte_index {
         transition byte_index < source_bytes.length {
             true -> {
                 out.source_machine_name[byte_index] = source_bytes[byte_index];
@@ -208,8 +207,7 @@ public machine receipt_read(
         byte_index: u64
     )
         requires byte_index <= 32u64 && source_bytes.length == 32u64
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             true -> {
                 out.source_signature_identity[byte_index] = source_bytes[byte_index];
@@ -225,8 +223,7 @@ public machine receipt_read(
         byte_index: u64
     )
         requires byte_index <= 32u64 && source_bytes.length == 32u64
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             true -> {
                 out.program_fingerprint[byte_index] = source_bytes[byte_index];
@@ -244,8 +241,7 @@ public machine receipt_read(
         byte_index: u64
     )
         requires byte_index <= byte_length && byte_length <= RECEIPT_MAX_NAME && start <= bytes.length && byte_length <= bytes.length - start
-        terminates by byte_length - byte_index
-    {
+        terminates by byte_length - byte_index {
         transition byte_index < byte_length {
             true -> {
                 out.source_machine_name[byte_index] = bytes[start + byte_index];

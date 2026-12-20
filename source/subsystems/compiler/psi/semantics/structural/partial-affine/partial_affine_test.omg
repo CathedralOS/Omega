@@ -10,8 +10,7 @@ public trait PartialAffineTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -21,16 +20,14 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_prefix_free_and_syntax()
     satisfies PartialAffineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let segments: [|pa|::PathSeg; 7] = [
         |pa|::PathSeg { kind: |pa|::SEG_FIELD, id: 1u64 },
         |pa|::PathSeg { kind: |pa|::SEG_FIELD, id: 1u64 },
@@ -63,8 +60,7 @@ public machine test_prefix_free_and_syntax()
 
 public machine test_path_order_and_bounds()
     satisfies PartialAffineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let segments: [|pa|::PathSeg; 4] = [
         |pa|::PathSeg { kind: |pa|::SEG_CASE, id: 7u64 },
         |pa|::PathSeg { kind: |pa|::SEG_FIELD, id: 5u64 },
@@ -102,8 +98,7 @@ public machine test_path_order_and_bounds()
 
 public machine test_record_and_array_residuals()
     satisfies PartialAffineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Record with 4 fields:
     //   0: field 10 (structural, type 100)
     //   1: field 20 (scalar, no structural child)
@@ -184,8 +179,7 @@ public machine test_record_and_array_residuals()
 
 public machine test_sparse_field_cleanup()
     satisfies PartialAffineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable fields: [|pa|::RecordFieldDesc; 64];
     fields[0] = |pa|::RecordFieldDesc {
         field_id: 90u64,
@@ -224,8 +218,7 @@ public machine test_sparse_field_cleanup()
 
 public machine test_array_residual_mask_boundaries()
     satisfies PartialAffineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable output: [|pa|::ResidualItem; 3];
     let high: u64 = |pa|::bit_u64(63u64);
     let scope: u64 = high | 7u64;
@@ -248,8 +241,7 @@ public machine test_array_residual_mask_boundaries()
 
 public machine test_mixed_case_selection_reuses_the_selected_payload()
     satisfies PartialAffineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable cases: [|sum_vacancy|::SumCaseDescriptor; 64];
     cases[0].case_id = 10u64;
     cases[63].case_id = 90u64;
@@ -287,8 +279,7 @@ public machine test_mixed_case_selection_reuses_the_selected_payload()
 
 public machine test_vacancy_requires_complete_paths()
     satisfies PartialAffineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let segments: [|pa|::PathSeg; 2] = [
         |pa|::PathSeg { kind: |pa|::SEG_FIELD, id: 1u64 },
         |pa|::PathSeg { kind: |pa|::SEG_FIELD, id: 2u64 }
@@ -311,8 +302,7 @@ public machine test_vacancy_requires_complete_paths()
 
 public machine test_vacancy_preflight_and_sum_mixed_residuals()
     satisfies PartialAffineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Segments:
     //   ancestor = [Field(1)]                 (0..1)
     //   child_a  = [Field(1), Field(3)]       (1..3)
@@ -532,8 +522,7 @@ public machine test_vacancy_preflight_and_sum_mixed_residuals()
 
 public machine test_partial_affine_entrypoints_wiring()
     satisfies PartialAffineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let segs: [|pa|::PathSeg; 3] = [
         |pa|::PathSeg { kind: |pa|::SEG_FIELD, id: 1u64 },
         |pa|::PathSeg { kind: |pa|::SEG_FIELD, id: 2u64 },
@@ -553,8 +542,7 @@ public machine test_partial_affine_entrypoints_wiring()
 
 public machine test_unbounded_partial_affine_past_caps()
     satisfies PartialAffineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Segment buffers past legacy MAX_SEGMENT_BUFFER (256) work end-to-end.
     mutable segs: [|pa|::PathSeg; 280];
     segs[260] = |pa|::PathSeg { kind: |pa|::SEG_CASE, id: 750u64 };

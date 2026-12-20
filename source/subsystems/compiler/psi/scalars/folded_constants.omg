@@ -54,8 +54,7 @@ machine candidates_sorted_by_boundary(
     cand_count: u64
 ) -> bool
     requires idx >= 1u64 && idx <= cand_count && cand_count <= cands.length
-    terminates by cand_count - idx
-{
+    terminates by cand_count - idx {
     transition idx < cand_count {
         true ->
             match cands[idx - 1u64].boundary_id <= cands[idx].boundary_id {
@@ -72,8 +71,7 @@ machine lower_bound_candidate_boundary(
     boundary_id: u64
 ) -> u64
     requires cand_count <= cands.length
-    ensures result <= cand_count
-{
+    ensures result <= cand_count {
     match cand_count == 0u64 {
         true -> 0u64,
         false ->
@@ -102,8 +100,7 @@ machine lower_bound_candidate_boundary(
     ) -> u64
         requires cand_count <= cands.length && lo <= cand_count && span <= cand_count - lo
         ensures result <= cand_count
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             true -> {
                 let half: u64 = span / 2u64;
@@ -133,8 +130,7 @@ machine count_matching_candidates_sorted_loop(
 ) -> u64
     requires cand_count <= cands.length
     requires idx <= cand_count
-    terminates by cand_count - idx
-{
+    terminates by cand_count - idx {
     transition idx >= cand_count || acc >= 2u64 {
         true -> acc,
         false -> {
@@ -162,8 +158,7 @@ machine count_matching_candidates_loop(
 ) -> u64
     requires cand_count <= cands.length
     requires idx <= cand_count
-    terminates by cand_count - idx
-{
+    terminates by cand_count - idx {
     transition idx >= cand_count || acc >= 2u64 {
         true -> acc,
         false -> {
@@ -201,8 +196,7 @@ machine validate_deps_loop(
     requires dep_count <= deps.length
     requires cand_count <= cands.length
     requires idx <= dep_count
-    terminates by dep_count - idx
-{
+    terminates by dep_count - idx {
     transition idx >= dep_count {
         true -> FC_OK,
         false -> {
@@ -252,8 +246,7 @@ public machine validate_folded_constant_closure(
     cand_count: u64
 ) -> u8
     requires dep_count <= deps.length
-    requires cand_count <= cands.length
-{
+    requires cand_count <= cands.length {
     transition dep_count == 0u64 {
         true -> {
             transition !has_target {
@@ -284,8 +277,7 @@ machine contains_digest_loop(
     requires count <= lo_buf.length
     requires count <= hi_buf.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx >= count {
         true -> false,
         false -> {
@@ -315,8 +307,7 @@ machine collect_expected_digests_loop(
     requires exp_count <= exp_lo.length
     requires exp_count <= exp_hi.length
     requires idx <= dep_count
-    terminates by dep_count - idx
-{
+    terminates by dep_count - idx {
     transition idx >= dep_count {
         true -> CollectExpectedResult { ok: true, count: exp_count },
         false -> {
@@ -355,8 +346,7 @@ machine check_supplied_unique_and_expected(
     requires exp_count <= exp_lo.length
     requires exp_count <= exp_hi.length
     requires idx <= sup_count
-    terminates by sup_count - idx
-{
+    terminates by sup_count - idx {
     transition idx >= sup_count {
         true -> FC_OK,
         false -> {
@@ -386,8 +376,7 @@ public machine validate_folded_plan_inputs(
 ) -> u8
     requires dep_count <= deps.length
     requires sup_count <= sup_lo.length
-    requires sup_count <= sup_hi.length
-{
+    requires sup_count <= sup_hi.length {
     transition !has_target || closure_target_id != query_target_id {
         true -> FC_ERR_OTHER_TARGET,
         false -> {

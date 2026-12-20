@@ -55,8 +55,7 @@ public machine validate_foreign_locator(
             pos: u64
         ) -> bool
             requires pos <= bytes.length
-            terminates by bytes.length - pos
-        {
+            terminates by bytes.length - pos {
             transition pos < bytes.length {
                 false -> true,
                 true ->
@@ -150,8 +149,7 @@ public machine compare_permission_rows(
         pos: u64
     ) -> bool
         requires pos <= checked.length
-        terminates by checked.length - pos
-    {
+        terminates by checked.length - pos {
         transition pos < checked.length {
             false -> false,
             true -> {
@@ -170,8 +168,7 @@ public machine compare_permission_rows(
         pos: u64
     ) -> bool
         requires pos <= rows.length
-        terminates by rows.length - pos
-    {
+        terminates by rows.length - pos {
         transition pos < rows.length {
             false -> false,
             true ->
@@ -189,8 +186,7 @@ public machine compare_permission_rows(
     ) -> bool
         requires a.length == b.length
         requires pos <= a.length
-        terminates by a.length - pos
-    {
+        terminates by a.length - pos {
         transition pos < a.length {
             false -> true,
             true ->
@@ -207,8 +203,7 @@ public machine compare_permission_rows(
         len: u64
     ) -> bool
         requires len <= a.length
-        requires len <= b.length
-    {
+        requires len <= b.length {
         step(a, b, len, 0u64)
 
         machine step(
@@ -220,8 +215,7 @@ public machine compare_permission_rows(
             requires len <= a.length
             requires len <= b.length
             requires pos <= len
-            terminates by len - pos
-        {
+            terminates by len - pos {
             transition pos < len {
                 false -> true,
                 true ->
@@ -239,8 +233,7 @@ public machine compare_permission_rows(
         len: u64
     ) -> bool
         requires len <= a.length
-        requires len <= b.length
-    {
+        requires len <= b.length {
         step(a, b, len, 0u64)
 
         machine step(
@@ -252,8 +245,7 @@ public machine compare_permission_rows(
             requires len <= a.length
             requires len <= b.length
             requires pos <= len
-            terminates by len - pos
-        {
+            terminates by len - pos {
             transition pos < len {
                 false -> true,
                 true ->
@@ -278,8 +270,7 @@ public machine compare_permission_rows(
             idx: u64
         ) -> bool
             requires idx < rows.length
-            terminates by idx
-        {
+            terminates by idx {
             transition idx > 0u64 {
                 false -> true,
                 true -> {
@@ -299,8 +290,7 @@ public machine compare_permission_rows(
         len: u64
     )
         requires len <= src.length
-        requires len <= dst.length
-    {
+        requires len <= dst.length {
         step(src, dst, len, 0u64)
 
         machine step(
@@ -312,8 +302,7 @@ public machine compare_permission_rows(
             requires len <= src.length
             requires len <= dst.length
             requires pos <= len
-            terminates by len - pos
-        {
+            terminates by len - pos {
             transition pos < len {
                 false -> {},
                 true -> {
@@ -328,8 +317,7 @@ public machine compare_permission_rows(
         buf: @mutable [PermissionRowKey],
         len: u64
     )
-        requires len <= buf.length
-    {
+        requires len <= buf.length {
         match len <= 1u64 {
             true -> {},
             false -> sort_pass(buf, len, 1u64)
@@ -342,8 +330,7 @@ public machine compare_permission_rows(
         )
             requires len <= buf.length
             requires i <= len
-            terminates by len - i
-        {
+            terminates by len - i {
             transition i < len {
                 false -> {},
                 true -> {
@@ -360,8 +347,7 @@ public machine compare_permission_rows(
             key: PermissionRowKey
         )
             requires pos < buf.length
-            terminates by pos
-        {
+            terminates by pos {
             transition pos > 0u64 {
                 false -> {
                     buf[0u64] = key;

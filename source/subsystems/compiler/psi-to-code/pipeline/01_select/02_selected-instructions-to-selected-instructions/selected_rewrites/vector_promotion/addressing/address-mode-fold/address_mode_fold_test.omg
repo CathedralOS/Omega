@@ -10,16 +10,14 @@ public trait AddressModeFoldTests {
 public data AddressModeFoldTestFn = machine() crashes? Trap;
 
 public machine run_address_mode_fold_test<const Test: AddressModeFoldTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -29,16 +27,14 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_isa_offsets_frame_bounds_and_indexed_rules()
     satisfies AddressModeFoldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // AArch64 scaled & unscaled offset admission vs x86-64 & Wasm.
     require_true(|amf|::offset_admitted(|amf|::ARCH_AARCH64, 32760u32, 8u32, false));
     require_true(!|amf|::offset_admitted(|amf|::ARCH_AARCH64, 32768u32, 8u32, false));
@@ -81,8 +77,7 @@ public machine test_isa_offsets_frame_bounds_and_indexed_rules()
 
 public machine test_copy_propagation_and_x86_flag_scans()
     satisfies AddressModeFoldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Two-hop CopyI64 alias propagation: v1 = (base=0, off=24) -> v2 -> v3.
     let copies: [|amf|::CopyEdge; 2] = [
         |amf|::CopyEdge { src: 2u32, dst: 3u32 },
@@ -193,8 +188,7 @@ machine index_uses(
     count: u64
 ) -> u64
     requires pos <= rows.length
-    terminates by rows.length - pos
-{
+    terminates by rows.length - pos {
     transition pos < rows.length {
         true -> {
             let row: |cb|::Instruction = rows[pos];
@@ -268,15 +262,13 @@ machine check_memory(
     base: u32,
     offset: i64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(row.id == id && row.kind == kind && row.base == base && row.offset == offset);
 }
 
 public machine test_aarch64_common_base_folds_five_byte_loads()
     satisfies AddressModeFoldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let rows: [|cb|::Instruction; 10] = [
         index_add(0u32, 2u32, 1i64),
         indexed_access(1u32, 2u32, 1u8, 1u8, false),
@@ -303,8 +295,7 @@ public machine test_aarch64_common_base_folds_five_byte_loads()
 
 public machine test_aarch64_common_base_checks_scaled_offset_range_and_alignment()
     satisfies AddressModeFoldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let rows: [|cb|::Instruction; 12] = [
         index_add(0u32, 2u32, 1i64),
         indexed_access(1u32, 2u32, 2u8, 2u8, false),
@@ -335,8 +326,7 @@ public machine test_aarch64_common_base_checks_scaled_offset_range_and_alignment
 
 public machine test_aarch64_common_base_preserves_index_add_used_by_return()
     satisfies AddressModeFoldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let rows: [|cb|::Instruction; 4] = [
         index_add(0u32, 2u32, 1i64),
         indexed_access(1u32, 2u32, 1u8, 1u8, false),
@@ -358,8 +348,7 @@ public machine test_aarch64_common_base_preserves_index_add_used_by_return()
 
 public machine test_x86_memory_alu_compare_and_add_folds()
     satisfies AddressModeFoldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let caps: |xma|::X86MemAluCapabilities = |xma|::X86MemAluCapabilities {
         has_cmp_mem_i64: true,
         has_cmp_mem_i64_imm: true,
@@ -566,8 +555,7 @@ public machine test_x86_memory_alu_compare_and_add_folds()
 
 public machine test_x86_memory_alu_hazard_and_flag_guards()
     satisfies AddressModeFoldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let caps: |xma|::X86MemAluCapabilities = |xma|::X86MemAluCapabilities {
         has_cmp_mem_i64: true,
         has_cmp_mem_i64_imm: true,
@@ -771,8 +759,7 @@ public machine test_x86_memory_alu_hazard_and_flag_guards()
 
 public machine test_live_implicit_unit_masks_and_fusion_skip_gates()
     satisfies AddressModeFoldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 3-instruction block where terminator reads unit 0 (e.g. condition_flags):
     // inst 0: pure (uses 0, defs 0) -> live_after = {0} (killed by inst 1, re-seeded by inst 1? No: inst 1 defs unit 0!)
     // inst 1: compare (uses 0, defs unit 0 = 1u64) -> live_after = {0}, before inst 1 = {}
@@ -812,8 +799,7 @@ public machine test_live_implicit_unit_masks_and_fusion_skip_gates()
 
 public machine test_address_mode_and_x86_alu_fail_closed_guards()
     satisfies AddressModeFoldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. in_frame_range rejects zero width; frame_store8_admitted rejects zero x86 alignment.
     require_true(!|amf|::in_frame_range(|amf|::ARCH_AARCH64, true, 64u32, 0u32, 0u32));
     require_true(!|amf|::in_frame_range(|amf|::ARCH_X86_64, true, 64u32, 0u32, 0u32));
@@ -960,8 +946,7 @@ public machine test_address_mode_and_x86_alu_fail_closed_guards()
 // and settled blocks.
 public machine test_x86_memory_alu_settlement_spill_and_cross_block_flag_guards()
     satisfies AddressModeFoldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let caps: |xma|::X86MemAluCapabilities = |xma|::X86MemAluCapabilities {
         has_cmp_mem_i64: true,
         has_cmp_mem_i64_imm: true,
@@ -1087,8 +1072,7 @@ public machine test_x86_memory_alu_settlement_spill_and_cross_block_flag_guards(
 
 public machine test_wired_all_address_mode_fold_entrypoints()
     satisfies AddressModeFoldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|amf|::offset_admitted(|amf|::ARCH_AARCH64, 16u32, 8u32, false));
 
     let no_rows: [|cb|::Instruction; 0] = [];

@@ -221,8 +221,7 @@ machine bytes_equal_loop(
     requires left.length == right.length
     requires index <= left.length
     terminates by left.length - index
-    reaches none
-{
+    reaches none {
     match index < left.length {
         false -> true,
         true ->
@@ -237,8 +236,7 @@ machine bytes_equal(
     left: @[u8],
     right: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     match left.length == right.length {
         false -> false,
         true -> bytes_equal_loop(left, right, 0u64)
@@ -253,8 +251,7 @@ public machine matches_c_string_length_locator(
     symbol: @[u8],
     version: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     let libc: [u8; 9] = [108u8, 105u8, 98u8, 99u8, 46u8, 115u8, 111u8, 46u8, 54u8]; // "libc.so.6"
     let strlen_sym: [u8; 6] = [115u8, 116u8, 114u8, 108u8, 101u8, 110u8]; // "strlen"
     let underscore_strlen: [u8; 7] = [95u8, 115u8, 116u8, 114u8, 108u8, 101u8, 110u8]; // "_strlen"
@@ -370,8 +367,7 @@ public machine matches_integer_parsing_locator(
     symbol: @[u8],
     version: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     match !has_host_target || host_target != target {
         true -> false,
         false -> {
@@ -458,8 +454,7 @@ machine find_unique_layout_loop(
 ) -> UniqueLayoutLookup
     requires index <= layouts.length
     terminates by layouts.length - index
-    reaches none
-{
+    reaches none {
     match index < layouts.length {
         false -> UniqueLayoutLookup { match_count: match_count, layout_id: matched_layout_id },
         true -> {
@@ -478,8 +473,7 @@ machine find_unique_layout_loop(
 
 public machine empty_c_string_length_import(
 ) -> CStringLengthImport
-    reaches none
-{
+    reaches none {
     CStringLengthImport {
         has_input_layout: false,
         input_layout_id: 0u64,
@@ -494,8 +488,7 @@ public machine admit_c_string_length_import(
     input: CStringLengthAdmissionInput,
     layouts: @[NativeLayoutEntry]
 ) -> CStringLengthAdmissionOutcome
-    reaches none
-{
+    reaches none {
     match input.locator_matches {
         false -> CStringLengthAdmissionOutcome {
                 status: CSTR_STATUS_NOT_APPLICABLE,
@@ -585,8 +578,7 @@ public machine admit_c_string_length_import(
 public machine c_string_length_storage_requirements(
     import_state: CStringLengthImport
 ) -> StorageRequirementsSpec
-    reaches none
-{
+    reaches none {
     StorageRequirementsSpec {
         original: !import_state.has_input_layout,
         argument_count: 1u64,
@@ -608,8 +600,7 @@ machine path_segments_equal_loop(
     requires length <= segments.length - right_start
     requires offset <= length
     terminates by length - offset
-    reaches none
-{
+    reaches none {
     match offset < length {
         false -> true,
         true -> {
@@ -650,8 +641,7 @@ machine fast_scan_terminated_length_loop(
     requires cell_cursor <= cell_count
     requires contiguous_offset <= cell_cursor
     terminates by cell_count - cell_cursor
-    reaches none
-{
+    reaches none {
     match cell_cursor < cell_count {
         false -> FastScanOutcome {
                 strictly_ordered_and_contiguous: true,
@@ -815,8 +805,7 @@ machine collect_matching_cells_loop(
     requires written <= scratch.length
     ensures result.count <= scratch.length
     terminates by cell_count - cell_cursor
-    reaches none
-{
+    reaches none {
     match cell_cursor < cell_count {
         false -> CollectCellsOutcome { ok: true, count: written },
         true -> {
@@ -895,8 +884,7 @@ machine is_sorted_by_element_index_loop(
     requires index >= 1u64
     requires index <= count
     terminates by count - index
-    reaches none
-{
+    reaches none {
     match index < count {
         false -> true,
         true ->
@@ -915,8 +903,7 @@ machine sift_down_cells_loop(
     requires end <= scratch.length
     requires root < end
     terminates by end - root
-    reaches none
-{
+    reaches none {
     let remaining_after_root: u64 = (end - root) - 1u64;
     transition root < remaining_after_root {
         false -> {},
@@ -958,8 +945,7 @@ machine build_cells_heap_loop(
     requires count <= scratch.length
     requires next_start <= count
     terminates by next_start
-    reaches none
-{
+    reaches none {
     transition next_start == 0u64 {
         true -> {},
         false -> {
@@ -976,8 +962,7 @@ machine drain_cells_heap_loop(
 )
     requires end <= scratch.length
     terminates by end
-    reaches none
-{
+    reaches none {
     transition end <= 1u64 {
         true -> {},
         false -> {
@@ -996,8 +981,7 @@ machine sort_cells_by_element_index(
     count: u64
 )
     requires count <= scratch.length
-    reaches none
-{
+    reaches none {
     transition count > 1u64 {
         true -> {
             build_cells_heap_loop(scratch, count, count / 2u64);
@@ -1016,8 +1000,7 @@ machine scan_sorted_cells_loop(
     requires count <= scratch.length
     requires offset <= count
     terminates by count - offset
-    reaches none
-{
+    reaches none {
     match offset < count {
         false -> TerminatedLengthOutcome { status: CSTR_ERR_MISSING_NUL, length: 0u64 },
         true -> {
@@ -1044,8 +1027,7 @@ public machine terminated_length_from_original_cells(
     scratch: @mutable [IndexedByteCell]
 ) -> TerminatedLengthOutcome
     requires cell_count <= cells.length
-    reaches none
-{
+    reaches none {
     let start_valid: bool = start_path_len > 0u64 && start_path_start <= segments.length && start_path_len <= segments.length - start_path_start;
     match !start_valid {
         true -> TerminatedLengthOutcome { status: CSTR_ERR_NOT_ARRAY_ELEMENT, length: 0u64 },
@@ -1130,8 +1112,7 @@ public machine prepare_c_string_length_original_storage(
     scratch: @mutable [IndexedByteCell]
 ) -> TerminatedLengthOutcome
     requires cell_count <= cells.length
-    reaches none
-{
+    reaches none {
     match request_count != 1u64 {
         true -> TerminatedLengthOutcome { status: CSTR_ERR_ORIGINAL_REQUEST_COUNT, length: 0u64 },
         false ->
@@ -1176,8 +1157,7 @@ machine find_nul_byte_loop(
     requires count <= bytes.length
     requires index <= count
     terminates by count - index
-    reaches none
-{
+    reaches none {
     match index < count {
         false -> NulScanOutcome { found: false, nul_offset: 0u64 },
         true ->
@@ -1196,8 +1176,7 @@ public machine handle_c_string_length_effect(
     captured_len: u64
 ) -> CStringLengthEffectOutcome
     requires captured_len <= captured_bytes.length
-    reaches none
-{
+    reaches none {
     match effect.scalar_argument_count != 0u64 || !effect.result_matches_signature || effect.structural_argument_count != 1u64 || effect.byte_buffer_count != 0u64 {
         true -> CStringLengthEffectOutcome { status: CSTR_ERR_INVALID_EFFECT_OPERANDS, length: 0u64 },
         false ->
@@ -1225,8 +1204,7 @@ public machine handle_c_string_length_effect(
 
 public machine empty_integer_parsing_import(
 ) -> IntegerParsingImport
-    reaches none
-{
+    reaches none {
     IntegerParsingImport {
         has_input_layout: false,
         input_layout_id: 0u64,
@@ -1242,8 +1220,7 @@ public machine admit_integer_parsing_import(
     input: IntegerParsingAdmissionInput,
     layouts: @[NativeLayoutEntry]
 ) -> IntegerParsingAdmissionOutcome
-    reaches none
-{
+    reaches none {
     match input.locator_matches {
         false -> IntegerParsingAdmissionOutcome {
                 status: STRTOL_STATUS_NOT_APPLICABLE,
@@ -1354,8 +1331,7 @@ public machine admit_integer_parsing_import(
 // Mirrors `IntegerParsingImport::storage_requirements`.
 public machine integer_parsing_storage_requirements(
 ) -> StorageRequirementsSpec
-    reaches none
-{
+    reaches none {
     StorageRequirementsSpec {
         original: false,
         argument_count: 2u64,
@@ -1375,8 +1351,7 @@ public machine handle_integer_parsing_effect(
     host_parsed_offset: u64
 ) -> IntegerParsingEffectOutcome
     requires captured_len <= captured_bytes.length
-    reaches none
-{
+    reaches none {
     let base_fits_i32: bool = effect.base_value >= I32_MIN_VALUE && effect.base_value <= I32_MAX_VALUE;
     let operands_ok: bool = effect.scalar_argument_count == 1u64 && effect.scalar_argument_is_signed_32bit && base_fits_i32 && effect.result_matches_signature
         && effect.structural_argument_count == 2u64 && effect.byte_buffer_count == 0u64 && effect.storage_buffer_count == 2u64 && effect.output_buffer_is_structural

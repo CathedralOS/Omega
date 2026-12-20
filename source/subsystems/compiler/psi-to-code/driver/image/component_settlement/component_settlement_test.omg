@@ -8,16 +8,14 @@ public trait ComponentSettlementTests {
 public data ComponentSettlementTestFn = machine() crashes? Trap;
 
 public machine run_component_settlement_test<const Test: ComponentSettlementTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -28,8 +26,7 @@ machine assert_true(
 
 public machine test_join_component_call_and_compact_report()
     satisfies ComponentSettlementTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|cset|::compact_report(0u64) == 1u64);
     assert_true(|cset|::compact_report(42u64) == 42u64);
 
@@ -96,8 +93,7 @@ public machine test_join_component_call_and_compact_report()
 
 public machine test_slot_consistency_diamond_rejoin_and_reach_binding()
     satisfies ComponentSettlementTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable products: [|cset|::ComponentProductRow; 4];
 
     let p0: |cset|::ComponentProductRow = |cset|::ComponentProductRow {
@@ -187,8 +183,7 @@ public machine test_slot_consistency_diamond_rejoin_and_reach_binding()
 
 public machine test_sorted_settlement_rejoin_and_export_binding()
     satisfies ComponentSettlementTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. join_component_call_sorted agrees with linear join_component_call on hit and miss.
     let prod: |cset|::ComponentProductRow = |cset|::ComponentProductRow {
         slot_commitment: 1001u64,

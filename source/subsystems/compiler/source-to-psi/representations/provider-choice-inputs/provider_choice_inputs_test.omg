@@ -15,8 +15,7 @@ public data ProviderChoiceTestBufs {
 public data ProviderChoiceTestFn = machine(bufs: @mutable ProviderChoiceTestBufs) crashes? Trap;
 
 public machine with_provider_choice_bufs<const Test: ProviderChoiceTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: ProviderChoiceTestBufs;
     Test(@mutable bufs);
 }
@@ -25,8 +24,7 @@ machine assert_true(
     cond: bool
 )
     ensures cond
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         _ -> {
@@ -40,8 +38,7 @@ machine copy_bytes(
     dst: @mutable [u8],
     offset: u64
 ) -> |cu|::TextSpan
-    requires offset <= dst.length && src.length <= dst.length - offset
-{
+    requires offset <= dst.length && src.length <= dst.length - offset {
     loop (src, dst, offset, 0u64);
     |cu|::TextSpan { start: offset, len: src.length }
 
@@ -52,8 +49,7 @@ machine copy_bytes(
         idx: u64
     )
         requires offset <= dst.length && src.length <= dst.length - offset && idx <= src.length
-        terminates by src.length - idx
-    {
+        terminates by src.length - idx {
         transition idx < src.length {
             true -> {
                 dst[offset + idx] = src[idx];
@@ -67,16 +63,14 @@ machine copy_bytes(
 machine sym_h(
     raw: u32
 ) -> |sym|::SymbolHandle
-    reaches none
-{
+    reaches none {
     |sym|::SymbolHandle { raw: raw }
 }
 
 machine pkg_key(
     tag: u8
 ) -> |sp|::PackageKeyIdentity
-    reaches none
-{
+    reaches none {
     mutable d: [u8; 32];
     d[0] = tag;
     |sp|::PackageKeyIdentity { digest: d }
@@ -93,8 +87,7 @@ public machine test_application_id_and_materialization(
     bufs: @mutable ProviderChoiceTestBufs
 )
     satisfies ProviderChoiceInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let def_id: |pci|::ProviderApplicationId = |pci|::provider_application_id_default();
     assert_true(!|pci|::provider_application_id_is_valid(def_id));
     let id1: |pci|::ProviderApplicationId = |pci|::provider_application_id_from_parts(7u32, 3u32);
@@ -171,8 +164,7 @@ public machine test_operator_family_sorting_and_ambiguity(
     bufs: @mutable ProviderChoiceTestBufs
 )
     satisfies ProviderChoiceInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let id_c: |cu|::TextSpan = copy_bytes("op::c", @mutable bufs.text_pool[..], 0u64);
     let id_a: |cu|::TextSpan = copy_bytes("op::a", @mutable bufs.text_pool[..], 8u64);
     let id_b: |cu|::TextSpan = copy_bytes("op::b", @mutable bufs.text_pool[..], 16u64);
@@ -216,8 +208,7 @@ public machine test_subject_equivalence_and_accessors(
     bufs: @mutable ProviderChoiceTestBufs
 )
     satisfies ProviderChoiceInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let canon1: |cu|::TextSpan = copy_bytes("pkg::Clock", @mutable bufs.text_pool[..], 0u64);
     let canon2: |cu|::TextSpan = copy_bytes("pkg::Clock", @mutable bufs.text_pool[..], 16u64);
     let auth1: |cu|::TextSpan = copy_bytes("Clock", @mutable bufs.text_pool[..], 32u64);

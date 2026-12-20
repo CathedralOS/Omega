@@ -15,8 +15,7 @@ machine require_true(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         _ -> {
@@ -43,8 +42,7 @@ machine default_blk(
 
 public machine test_assembly_graph_reachability_and_unranked_loop_detection()
     satisfies Stage05LoweringControlTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // CFG with 5 blocks:
     //   0: Fallthrough -> 1
     //   1: ZeroFlag(target=3) + Fallthrough -> 2  (loop header, unranked initially)
@@ -194,8 +192,7 @@ public machine test_assembly_graph_reachability_and_unranked_loop_detection()
 
 public machine test_assembly_graph_must_init_dataflow_diamonds_and_loops()
     satisfies Stage05LoweringControlTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Scratch slots: bits 0, 1, 2 (mask = 7).
     // Diamond CFG (4 blocks):
     //   0: ZeroFlag(target=2) + Fallthrough -> 1; gen = {0} (bit 0)
@@ -295,8 +292,7 @@ public machine test_assembly_graph_must_init_dataflow_diamonds_and_loops()
 
 public machine test_assembly_graph_block_param_planning_and_rejections()
     satisfies Stage05LoweringControlTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Scratch slots: bits 0, 1 (mask = 3).
     // Outer scalars: bits 2, 3 (mask = 12), bit 2 immutable param (mask = 4), bit 3 mutable.
     // Block 0: writes outer bit 3, initializes scratch bit 0.
@@ -373,8 +369,7 @@ public machine test_assembly_graph_block_param_planning_and_rejections()
 
 public machine test_machine_order_scc_condensation_and_callee_first_waves()
     satisfies Stage05LoweringControlTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Call graph with 6 machines:
     //   0 -> 1, 2
     //   1 -> 3
@@ -444,8 +439,7 @@ public machine test_machine_order_scc_condensation_and_callee_first_waves()
 
 public machine test_distinct_case_arms_and_flat_scratch_bitset()
     satisfies Stage05LoweringControlTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // All-distinct arms take the fast path and preserve source order.
     let distinct: [u64; 3] = [30u64, 10u64, 20u64];
     mutable out_cases: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
@@ -472,8 +466,7 @@ public machine test_distinct_case_arms_and_flat_scratch_bitset()
 
 public machine test_flat_csr_case_arm_grouping()
     satisfies Stage05LoweringControlTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. All-distinct fast path: 3 distinct cases [30, 10, 20] -> offsets [0, 1, 2, 3], positions [0, 1, 2].
     let distinct: [u64; 3] = [30u64, 10u64, 20u64];
     mutable out_cases: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
@@ -516,8 +509,7 @@ public machine test_flat_csr_case_arm_grouping()
 
 public machine test_unranked_loop_and_must_init_fail_closed()
     satisfies Stage05LoweringControlTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Acyclic 3-block graph (0 -> 1 -> 2), all reachable and unranked.
     // On valid CSR with adequate stack, find_unranked_loop_block returns count = 3.
     let db: |ag|::AssemblyBlockSpec = default_blk();
@@ -624,8 +616,7 @@ machine fill_chain_graph(
     requires n - 1u64 <= edge_targets.length
     requires n <= is_active.length
     requires idx <= n
-    terminates by n - idx
-{
+    terminates by n - idx {
     transition idx == n {
         true -> {
             edge_offsets[n] = (n - 1u64) as u32;
@@ -649,8 +640,7 @@ machine fill_chain_graph(
 
 public machine test_machine_order_deep_call_chain_beyond_128()
     satisfies Stage05LoweringControlTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Linear call chain of 140 machines: 0 -> 1 -> ... -> 139.
     // Must schedule all 140 callee-first waves (wave 0 = [139], ..., wave 139 = [0]).
     mutable edge_offsets: [u32; 141];
@@ -694,8 +684,7 @@ public machine test_machine_order_deep_call_chain_beyond_128()
 
 public machine test_control_entrypoints_wiring()
     satisfies Stage05LoweringControlTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let cases: [u64; 2] = [1u64, 2u64];
     mutable out_cases: [u64; 2];
     let grp: |ag|::CaseGroupingSummary = |entry|::group_distinct_case_arms(@cases[..], 2u64, @mutable out_cases[..]);
@@ -707,8 +696,7 @@ public machine test_control_entrypoints_wiring()
 
 public machine test_assembly_block_slice_pool_and_fail_closed()
     satisfies Stage05LoweringControlTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable ranges: [|ag|::BlockParamRange; 4] = zero_value::<[|ag|::BlockParamRange; 4]>();
     mutable pool: [u64; 3] = [0u64, 0u64, 0u64];
 

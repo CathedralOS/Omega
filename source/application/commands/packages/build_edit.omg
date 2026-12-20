@@ -113,8 +113,7 @@ machine bytes_equal_loop(
 ) -> bool
     requires left_bytes.length == right_bytes.length
     requires byte_index <= left_bytes.length
-    terminates by left_bytes.length - byte_index
-{
+    terminates by left_bytes.length - byte_index {
     transition byte_index < left_bytes.length {
         false -> true,
         true ->
@@ -144,8 +143,7 @@ machine copy_bytes_loop(
     requires destination_offset <= destination.length
     requires source.length <= destination.length - destination_offset
     requires source_index <= source.length
-    terminates by source.length - source_index
-{
+    terminates by source.length - source_index {
     transition source_index < source.length {
         false -> {},
         true -> {
@@ -232,8 +230,7 @@ machine append_path_joined_loop(
     requires start_slot <= members.length
     requires count <= members.length - start_slot
     requires offset <= count
-    terminates by count - offset
-{
+    terminates by count - offset {
     transition offset < count {
         false -> {},
         true -> {
@@ -308,8 +305,7 @@ machine copy_struct_fields_loop(
     requires field_offset <= field_count
     requires out_start <= target.fields.length
     requires field_count <= target.fields.length - out_start
-    terminates by field_count - field_offset
-{
+    terminates by field_count - field_offset {
     transition field_offset < field_count {
         false -> !target.overflowed,
         true -> {
@@ -338,8 +334,7 @@ machine copy_call_args_loop(
     requires arg_offset <= arg_count
     requires out_start <= target.args.length
     requires arg_count <= target.args.length - out_start
-    terminates by arg_count - arg_offset
-{
+    terminates by arg_count - arg_offset {
     transition arg_offset < arg_count {
         false -> {},
         true -> {
@@ -362,8 +357,7 @@ machine translate_all_exprs_loop(
     requires expr_count <= target.exprs.length
     requires expr_count <= target.expr_source_spans.length
     requires expr_index <= expr_count
-    terminates by expr_count - expr_index
-{
+    terminates by expr_count - expr_index {
     transition expr_index < expr_count {
         false -> !target.overflowed,
         true -> {
@@ -496,8 +490,7 @@ machine translate_statements_loop(
     requires stmt_offset <= stmt_count
     requires out_start <= target.stmts.length
     requires stmt_count <= target.stmts.length - out_start
-    terminates by stmt_count - stmt_offset
-{
+    terminates by stmt_count - stmt_offset {
     transition stmt_offset < stmt_count {
         false -> !target.overflowed,
         true -> {
@@ -716,8 +709,7 @@ machine translate_roots_loop(
 ) -> bool
     requires root_index <= parsed.roots.count
     requires parsed.roots.count <= parsed.roots.items.length
-    terminates by parsed.roots.count - root_index
-{
+    terminates by parsed.roots.count - root_index {
     transition root_index < parsed.roots.count {
         false -> !target.overflowed,
         true -> {
@@ -773,8 +765,7 @@ machine parse_and_project(
     parsed: @mutable |syntax|::ParsedText,
     target: @mutable TranslatedBuild
 ) -> u8
-    crashes? Trap
-{
+    crashes? Trap {
     reset_translated(target);
     transition |syntax|::parse_text(source, parsed) {
         |syntax|::ParseResult::Complete -> {
@@ -850,8 +841,7 @@ machine find_build_machine_item_loop(
 ) -> TokenIndexLookup
     requires root_index <= parsed.roots.count
     requires parsed.roots.count <= parsed.roots.items.length
-    terminates by parsed.roots.count - root_index
-{
+    terminates by parsed.roots.count - root_index {
     transition root_index < parsed.roots.count {
         false -> TokenIndexLookup { found: false, index: 0u64 },
         true -> {
@@ -890,8 +880,7 @@ machine find_semantic_token_at_span_loop(
     requires token_index <= token_len
     requires !has_prev || prev_semantic < token_len
     ensures !result.found || result.index < token_len
-    terminates by token_len - token_index
-{
+    terminates by token_len - token_index {
     transition token_index < token_len {
         false -> TokenIndexLookup { found: false, index: 0u64 },
         true -> {
@@ -925,8 +914,7 @@ machine expect_semantic_spelling(
 ) -> TokenIndexLookup
     requires token_len <= toks.kinds.length
     requires after_index <= token_len
-    ensures !result.found || result.index < token_len
-{
+    ensures !result.found || result.index < token_len {
     let next_idx: u64 = |tokens|::next_semantic(@toks.kinds[0u64..token_len], after_index);
     transition next_idx < token_len && token_spelling_equals(source, toks, next_idx, expected) {
         true -> TokenIndexLookup { found: true, index: next_idx },
@@ -943,8 +931,7 @@ machine find_matching_brace_loop(
     requires token_len <= toks.kinds.length
     requires token_index <= token_len
     ensures !result.found || result.index < token_len
-    terminates by token_len - token_index
-{
+    terminates by token_len - token_index {
     transition token_index < token_len {
         false -> TokenIndexLookup { found: false, index: 0u64 },
         true -> {
@@ -976,8 +963,7 @@ machine rfind_newline_loop(
 ) -> u64
     requires offset <= source.length
     ensures result <= offset
-    terminates by offset
-{
+    terminates by offset {
     transition offset == 0u64 {
         true -> 0u64,
         false ->
@@ -994,8 +980,7 @@ machine all_horizontal_ws_loop(
     end: u64
 ) -> bool
     requires start <= end && end <= source.length
-    terminates by end - start
-{
+    terminates by end - start {
     transition start < end {
         false -> true,
         true -> {
@@ -1017,8 +1002,7 @@ machine first_control_boundary_loop(
     requires handle_base <= parsed.roots.tables.statements.handles.length
     requires stmt_count <= parsed.roots.tables.statements.handles.length - handle_base
     requires stmt_offset <= stmt_count
-    terminates by stmt_count - stmt_offset
-{
+    terminates by stmt_count - stmt_offset {
     transition stmt_offset < stmt_count {
         false -> BoundaryLookup { found: false, offset: 0u64 },
         true -> {
@@ -1078,8 +1062,7 @@ machine entry_insertion_start_loop(
 ) -> BoundaryLookup
     requires body_close <= toks.kinds.length
     requires token_index <= body_close
-    terminates by body_close - token_index
-{
+    terminates by body_close - token_index {
     transition token_index < body_close {
         false -> BoundaryLookup { found: false, offset: 0u64 },
         true -> {
@@ -1317,8 +1300,7 @@ machine find_revision_field_span_loop(
     requires field_start <= translated.fields.length
     requires field_len <= translated.fields.length - field_start
     requires field_offset <= field_len
-    terminates by field_len - field_offset
-{
+    terminates by field_len - field_offset {
     transition field_offset < field_len {
         false -> SpanLookup {
                 found: false,
@@ -1346,8 +1328,7 @@ machine find_matched_git_revision_span(
 ) -> SpanLookup
     requires row_index <= translated.projected_count
     requires translated.projected_count <= translated.projected_rows.length
-    terminates by translated.projected_count - row_index
-{
+    terminates by translated.projected_count - row_index {
     transition row_index < translated.projected_count {
         false -> SpanLookup {
                 found: false,
@@ -1390,8 +1371,7 @@ machine append_to_edges_pool(
     used: u64,
     src: @[u8]
 ) -> |views|::FieldSpan
-    requires used <= pool.length
-{
+    requires used <= pool.length {
     transition src.length <= pool.length - used {
         false -> |views|::FieldSpan { offset: 0u64, length: 0u64 },
         true -> {
@@ -1419,8 +1399,7 @@ machine plan_install_in_workspace(
     manual_proposal_out: @mutable [u8],
     replacement_out: @mutable [u8]
 ) -> BuildEditResult
-    crashes? Trap
-{
+    crashes? Trap {
     transition source.length > MAX_EDIT_SOURCE_BYTES {
         true -> BuildEditResult::Unavailable,
         false -> {
@@ -1588,8 +1567,7 @@ machine apply_root_git_edges_loop(
     requires edge_index <= edge_count
     requires current_source_len <= work.working_source.length
     terminates by edge_count - edge_index
-    crashes? Trap
-{
+    crashes? Trap {
     transition edge_index < edge_count {
         false -> {
             transition current_source_len <= replacement_out.length {
@@ -1726,8 +1704,7 @@ machine plan_update_revision_in_workspace(
     manual_proposal_out: @mutable [u8],
     replacement_out: @mutable [u8]
 ) -> BuildEditResult
-    crashes? Trap
-{
+    crashes? Trap {
     transition source.length > work.working_source.length {
         true -> BuildEditResult::Unavailable,
         false -> {
@@ -1772,8 +1749,7 @@ machine run_install_in_slots(
     replacement_out: @mutable [u8],
     slots: @mutable [EditWorkspace]
 ) -> BuildEditResult
-    crashes? Trap
-{
+    crashes? Trap {
     transition slots.length > 0u64 {
         false -> BuildEditResult::Unavailable,
         true -> plan_install_in_workspace(source, request_bytes, request, @mutable slots[0u64], manual_proposal_out, replacement_out)
@@ -1790,8 +1766,7 @@ machine run_update_revision_in_slots(
     replacement_out: @mutable [u8],
     slots: @mutable [EditWorkspace]
 ) -> BuildEditResult
-    crashes? Trap
-{
+    crashes? Trap {
     transition slots.length > 0u64 {
         false -> BuildEditResult::Unavailable,
         true ->
@@ -1817,8 +1792,7 @@ public machine plan_install_build_edit(
 ) -> BuildEditResult
     reaches |vm|::OsPageMemory
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let size: u64 = size_of::<EditWorkspace>();
     let rounded: u64 = |vm|::page_round_up_4k(size);
     transition rounded >= size && rounded > 0u64 {
@@ -1856,8 +1830,7 @@ public machine plan_update_revision_build_edit(
 ) -> BuildEditResult
     reaches |vm|::OsPageMemory
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let size: u64 = size_of::<EditWorkspace>();
     let rounded: u64 = |vm|::page_round_up_4k(size);
     transition rounded >= size && rounded > 0u64 {

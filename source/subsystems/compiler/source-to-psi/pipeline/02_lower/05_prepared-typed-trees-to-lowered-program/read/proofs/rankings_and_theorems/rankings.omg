@@ -93,8 +93,7 @@ machine match_segments_loop(
 ) -> bool
     requires idx <= owner_segments.length
     requires owner_segments.length <= measure_segments.length
-    terminates by owner_segments.length - idx
-{
+    terminates by owner_segments.length - idx {
     match idx < owner_segments.length {
         false -> true,
         true ->
@@ -149,8 +148,7 @@ machine subst_loop(
     requires vp <= val_stack.length
     requires free_out <= MAX_RANKING_OUT_NODES
     requires phase2_count <= MAX_RANKING_FRAMES
-    terminates by RANKING_FREE_OUT_WEIGHT * free_out + RANKING_PHASE2_WEIGHT * phase2_count + sp
-{
+    terminates by RANKING_FREE_OUT_WEIGHT * free_out + RANKING_PHASE2_WEIGHT * phase2_count + sp {
     match sp == 0u64 {
         true ->
             match vp > 0u64 {
@@ -379,8 +377,7 @@ public machine substitute_measure_slot(
     requires frame_node.length > 0u64
     requires frame_node.length == frame_phase.length
     requires frame_node.length == frame_child0.length
-    requires val_stack.length > 0u64
-{
+    requires val_stack.length > 0u64 {
     let out_cap: u64 = out.length;
     match frame_node.length <= MAX_RANKING_FRAMES && out_cap <= MAX_RANKING_OUT_NODES {
         false -> SubstResult { ok: false, root_id: 0u64, node_count: 0u64 },

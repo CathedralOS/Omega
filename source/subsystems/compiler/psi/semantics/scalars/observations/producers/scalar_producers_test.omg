@@ -11,8 +11,7 @@ public trait PsiSemanticsScalarProducersTests {
 machine expect(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         false -> {
@@ -23,8 +22,7 @@ machine expect(
 
 public machine atomic_rmw_width_wrapping_and_rejection_test()
     satisfies PsiSemanticsScalarProducersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let u8_250: |au|::AtomicScalarValue = |au|::AtomicScalarValue {
         is_integer: true,
         is_address: false,
@@ -81,8 +79,7 @@ public machine atomic_rmw_width_wrapping_and_rejection_test()
 
 public machine float_meaning_sources_collection_and_validation_test()
     satisfies PsiSemanticsScalarProducersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable mparams: [|fms|::ScalarParamRow; 2];
     mparams[0u64] = |fms|::ScalarParamRow { value_id: 10u32, float_format: |fms|::FLOAT_BINARY32 };
     mparams[1u64] = |fms|::ScalarParamRow { value_id: 11u32, float_format: |fms|::FLOAT_NONE };
@@ -195,8 +192,7 @@ public machine float_meaning_sources_collection_and_validation_test()
 
 public machine unchanged_scalar_identity_dag_cycle_and_mismatch_test()
     satisfies PsiSemanticsScalarProducersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable rows: [|us|::ScalarOriginRow; 7];
     rows[0u64] = |us|::ScalarOriginRow {
         value_id: 1u32,
@@ -275,8 +271,7 @@ public machine unchanged_scalar_identity_dag_cycle_and_mismatch_test()
 
 public machine scalar_producers_fail_closed_validation_test()
     satisfies PsiSemanticsScalarProducersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable mparams: [|fms|::ScalarParamRow; 1];
     mparams[0u64] = |fms|::ScalarParamRow { value_id: 1u32, float_format: 9u8 };
     mutable blocks: [|fms|::BlockParamRangeRow; 1];
@@ -371,8 +366,7 @@ public machine scalar_producers_fail_closed_validation_test()
 
 public machine test_wired_all_scalar_producers_entrypoints()
     satisfies PsiSemanticsScalarProducersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bad_val: |au|::AtomicScalarValue;
     let ar: |au|::AtomicUpdateResult = |entry|::scalar_producers_atomic_read_modify_write(0u8, bad_val, bad_val);
     expect(!ar.ok);
@@ -392,8 +386,7 @@ machine fill_dirty_scalar_scratch(
 )
     requires slot_cursor <= visit_marks.length
     requires visit_marks.length <= done_identities.length
-    terminates by visit_marks.length - slot_cursor
-{
+    terminates by visit_marks.length - slot_cursor {
     transition slot_cursor == visit_marks.length {
         true -> {},
         false -> {
@@ -417,8 +410,7 @@ machine build_deep_scalar_origin_chain(
     requires current_value_id <= 10000u32
     requires chain_len <= rows.length
     requires chain_len - 1u64 <= pool.length
-    terminates by chain_len - node_cursor
-{
+    terminates by chain_len - node_cursor {
     transition node_cursor == chain_len {
         true -> {},
         false -> {
@@ -454,8 +446,7 @@ machine build_deep_scalar_origin_chain(
 
 public machine unchanged_scalar_unbounded_scratch_test()
     satisfies PsiSemanticsScalarProducersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 100-node chain + 1 diamond join node exceeds both legacy 32-frame stack and 64-entry memo caps.
     mutable rows: [|us|::ScalarOriginRow; 102];
     mutable pool: [u32; 102];

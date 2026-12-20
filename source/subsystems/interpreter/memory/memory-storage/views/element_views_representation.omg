@@ -387,8 +387,7 @@ machine find_scalar_position_step(
     expected_steps_tag: u64
 ) -> LeafLookupOutcome
     requires idx <= leaves.length
-    terminates by leaves.length - idx
-{
+    terminates by leaves.length - idx {
     match idx < leaves.length {
         false -> LeafLookupOutcome {
                 status: EVR_ERR_MALFORMED,
@@ -433,8 +432,7 @@ machine search_rep_scalar_leaf(
     offset: u64
 ) -> LeafLookupOutcome
     requires idx <= leaves.length
-    terminates by leaves.length - idx
-{
+    terminates by leaves.length - idx {
     match idx < leaves.length {
         false -> LeafLookupOutcome {
                 status: EVR_ERR_MALFORMED,
@@ -528,8 +526,7 @@ machine read_le_step(
     requires base <= bytes.length
     requires width <= bytes.length - base
     requires idx <= width
-    terminates by width - idx
-{
+    terminates by width - idx {
     match idx < width {
         false -> acc,
         true -> {
@@ -562,8 +559,7 @@ machine write_le_step(
     requires base <= bytes.length
     requires width <= bytes.length - base
     requires idx <= width
-    terminates by width - idx
-{
+    terminates by width - idx {
     match idx < width {
         false -> {},
         true -> {
@@ -609,8 +605,7 @@ machine find_unique_typed_target_leaf(
     requires idx <= target_leaves.length
     requires count == 0u64 || found_idx < target_leaves.length
     ensures result.count != 1u64 || result.index < target_leaves.length
-    terminates by target_leaves.length - idx
-{
+    terminates by target_leaves.length - idx {
     match idx < target_leaves.length {
         false -> TypedMatchHit { count: count, index: found_idx },
         true -> {

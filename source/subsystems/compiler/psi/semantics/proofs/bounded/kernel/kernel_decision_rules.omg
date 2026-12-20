@@ -54,8 +54,7 @@ public data BoundEndpoint [copy] {
 machine width_mask_u64(
     width: u16
 ) -> u64
-    requires width >= 1u16 && width <= 64u16
-{
+    requires width >= 1u16 && width <= 64u16 {
     match width == 64u16 {
         true -> 18446744073709551615u64,
         _ -> {
@@ -69,8 +68,7 @@ machine sign_bias_u64(
     width: u16,
     signed: bool
 ) -> u64
-    requires width >= 1u16 && width <= 64u16
-{
+    requires width >= 1u16 && width <= 64u16 {
     match signed {
         true -> {
             let sh: u32 = (width - 1u16) as u32;
@@ -114,8 +112,7 @@ public machine decide_bitwise_relation_into(
         i: u64
     ) -> bool
         requires i <= tape.length
-        terminates by tape.length - i
-    {
+        terminates by tape.length - i {
         transition i < tape.length {
             true -> {
                 let op: BitwiseOp = tape[i];
@@ -143,8 +140,7 @@ public machine decide_bitwise_relation_into(
         i: u64
     )
         requires len <= buf.length && i <= len
-        terminates by len - i
-    {
+        terminates by len - i {
         transition i < len {
             true -> {
                 buf[i] = 0u64;
@@ -162,8 +158,7 @@ public machine decide_bitwise_relation_into(
         i: u64
     )
         requires tape.length >= 1u64 && tape.length <= values.length && i <= tape.length
-        terminates by tape.length - i
-    {
+        terminates by tape.length - i {
         transition i < tape.length {
             true -> {
                 let op: BitwiseOp = tape[i];
@@ -242,8 +237,7 @@ public machine decide_bitwise_relation_into(
     ) -> u8
         requires tape.length >= 1u64 && tape.length <= values.length
         requires left_idx < tape.length && right_idx < tape.length && rows <= 256u64 && row <= rows
-        terminates by rows - row
-    {
+        terminates by rows - row {
         transition row < rows {
             true -> {
                 eval_tape(tape, mask, row, values, 0u64);
@@ -365,8 +359,7 @@ public machine decide_additive_dfa_into(
         i: u64
     ) -> bool
         requires i <= terms.length
-        terminates by terms.length - i
-    {
+        terminates by terms.length - i {
         transition i < terms.length {
             true -> {
                 let op: AdditiveOp = terms[i];
@@ -393,8 +386,7 @@ public machine decide_additive_dfa_into(
         i: u64
     ) -> bool
         requires i <= cmps.length
-        terminates by cmps.length - i
-    {
+        terminates by cmps.length - i {
         transition i < cmps.length {
             true -> {
                 let c: AdditiveCmp = cmps[i];
@@ -413,8 +405,7 @@ public machine decide_additive_dfa_into(
         i: u64
     )
         requires i <= buf.length
-        terminates by buf.length - i
-    {
+        terminates by buf.length - i {
         transition i < buf.length {
             true -> {
                 buf[i] = 0u16;
@@ -429,8 +420,7 @@ public machine decide_additive_dfa_into(
         i: u64
     )
         requires i <= buf.length
-        terminates by buf.length - i
-    {
+        terminates by buf.length - i {
         transition i < buf.length {
             true -> {
                 buf[i] = 0u64;
@@ -446,8 +436,7 @@ public machine decide_additive_dfa_into(
         i: u64
     )
         requires len <= buf.length && i <= len
-        terminates by len - i
-    {
+        terminates by len - i {
         transition i < len {
             true -> {
                 buf[i] = false;
@@ -463,8 +452,7 @@ public machine decide_additive_dfa_into(
         acc: u16
     ) -> u16
         requires i <= cmps.length
-        terminates by cmps.length - i
-    {
+        terminates by cmps.length - i {
         transition i < cmps.length {
             true -> {
                 let c: AdditiveCmp = cmps[i];
@@ -487,8 +475,7 @@ public machine decide_additive_dfa_into(
         cmps: @[AdditiveCmp],
         vals: @mutable [bool]
     ) -> u16
-        requires pos < 64u16 && terms.length >= 1u64 && terms.length <= vals.length
-    {
+        requires pos < 64u16 && terms.length >= 1u64 && terms.length <= vals.length {
         let after_terms: u16 = eval_terms(pos, row, before, terms, vals, 0u64, 0u16);
         eval_cmps(sign_bit, before, cmps, terms.length, vals, 0u64, after_terms)
 
@@ -502,8 +489,7 @@ public machine decide_additive_dfa_into(
             after: u16
         ) -> u16
             requires pos < 64u16 && terms.length >= 1u64 && terms.length <= vals.length && i <= terms.length
-            terminates by terms.length - i
-        {
+            terminates by terms.length - i {
             transition i < terms.length {
                 true -> {
                     let op: AdditiveOp = terms[i];
@@ -561,8 +547,7 @@ public machine decide_additive_dfa_into(
             after: u16
         ) -> u16
             requires terms_len >= 1u64 && terms_len <= vals.length && i <= cmps.length
-            terminates by cmps.length - i
-        {
+            terminates by cmps.length - i {
             transition i < cmps.length {
                 true -> {
                     let cmp: AdditiveCmp = cmps[i];
@@ -613,8 +598,7 @@ public machine decide_additive_dfa_into(
         requires next_states.length == 1024u64 && seen_bits.length == 16u64
         requires rows <= 64u64 && row <= rows && next_len <= 1024u64
         ensures result <= 1024u64
-        terminates by rows - row
-    {
+        terminates by rows - row {
         transition row < rows {
             true -> {
                 let after: u16 = eval_step(pos, sign_bit, row, before, terms, cmps, vals);
@@ -656,8 +640,7 @@ public machine decide_additive_dfa_into(
         requires cur_states.length == 1024u64 && next_states.length == 1024u64 && seen_bits.length == 16u64
         requires rows <= 64u64 && cur_len <= 1024u64 && i <= cur_len && next_len <= 1024u64
         ensures result <= 1024u64
-        terminates by cur_len - i
-    {
+        terminates by cur_len - i {
         transition i < cur_len {
             true -> {
                 let updated_len: u64 = expand_rows(pos, sign_bit, cur_states[i], rows, 0u64, terms, cmps, next_states, next_len, seen_bits, vals);
@@ -676,8 +659,7 @@ public machine decide_additive_dfa_into(
     )
         requires src.length == 1024u64 && dst.length == 1024u64 && seen_bits.length == 16u64
         requires len <= 1024u64 && i <= len
-        terminates by len - i
-    {
+        terminates by len - i {
         transition i < len {
             true -> {
                 let st: u16 = src[i];
@@ -698,8 +680,7 @@ public machine decide_additive_dfa_into(
         goal_bit: u16
     ) -> u8
         requires states.length == 1024u64 && len <= 1024u64 && i <= len
-        terminates by len - i
-    {
+        terminates by len - i {
         transition i < len {
             true -> {
                 let s: u16 = states[i];
@@ -731,8 +712,7 @@ public machine decide_additive_dfa_into(
         requires terms.length >= 1u64 && terms.length <= vals.length
         requires cur_states.length == 1024u64 && next_states.length == 1024u64 && seen_bits.length == 16u64
         requires cur_len <= 1024u64
-        terminates by width - pos
-    {
+        terminates by width - pos {
         transition pos < width {
             true -> {
                 let sign_bit: bool = (pos + 1u16 == width) && signed;
@@ -769,8 +749,7 @@ machine abs_minus_one_i64(
     d: i64
 ) -> i64
     requires d != 0i64 && d > - 9223372036854775807i64
-    ensures result >= 0i64
-{
+    ensures result >= 0i64 {
     match d < 0i64 {
         true -> (0i64 - d) - 1i64,
         _ -> d - 1i64
@@ -1000,8 +979,7 @@ machine imt_equal(
     ) -> bool
         requires sa.length == 32u64 && sb.length == 32u64
         requires sp <= 32u64
-        terminates by steps_left
-    {
+        terminates by steps_left {
         transition sp == 0u64 {
             true -> true,
             false -> {
@@ -1170,8 +1148,7 @@ machine eval_closed_imt(
     ) -> ClosedEvalResult
         requires fnodes.length == 32u64 && fstages.length == 32u64 && flhs.length == 32u64
         requires sp <= 32u64
-        terminates by steps_left
-    {
+        terminates by steps_left {
         transition sp == 0u64 {
             true -> ClosedEvalResult { ok: has_child_val, value: child_val },
             false -> {

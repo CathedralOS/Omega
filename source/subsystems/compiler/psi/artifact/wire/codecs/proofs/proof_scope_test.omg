@@ -17,8 +17,7 @@ machine assert_ok(
     cond: bool
 )
     ensures cond
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         _ -> {
@@ -30,8 +29,7 @@ machine assert_ok(
 machine setup_valid_base(
     m: @mutable |ps|::ProofScopeModel
 )
-    reaches none
-{
+    reaches none {
     // 2 valid non-empty identities (1-based: 1 and 2).
     m.identity_nonempty[0] = true;
     m.identity_nonempty[1] = true;
@@ -176,8 +174,7 @@ machine setup_valid_base(
 
 public machine test_proof_scope_headers_and_recursion()
     satisfies ProofScopeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable storage: ProofScopeTestBufs;
     let bufs: @mutable ProofScopeTestBufs = @mutable storage;
     setup_valid_base(@mutable bufs.model);
@@ -220,8 +217,7 @@ public machine test_proof_scope_headers_and_recursion()
 
 public machine test_proof_scope_ownership_callables_and_bindings()
     satisfies ProofScopeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable storage: ProofScopeTestBufs;
     let bufs: @mutable ProofScopeTestBufs = @mutable storage;
     setup_valid_base(@mutable bufs.model);
@@ -278,8 +274,7 @@ public machine test_proof_scope_ownership_callables_and_bindings()
 
 public machine test_proof_scope_unbounded_slices()
     satisfies ProofScopeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable storage: ProofScopeTestBufs;
     let bufs: @mutable ProofScopeTestBufs = @mutable storage;
     bufs.model.decls_len = 0u64;
@@ -479,8 +474,7 @@ public machine test_proof_scope_unbounded_slices()
         idx: u64
     )
         requires idx <= flags.length && flags.length == 40u64 && owners.length == 40u64
-        terminates by flags.length - idx
-    {
+        terminates by flags.length - idx {
         match idx >= flags.length {
             true -> {},
             false -> {
@@ -496,8 +490,7 @@ public machine test_proof_scope_unbounded_slices()
         idx: u64
     )
         requires idx <= comps.length && comps.length == 20u64
-        terminates by comps.length - idx
-    {
+        terminates by comps.length - idx {
         match idx >= comps.length {
             true -> {},
             false -> {
@@ -549,8 +542,7 @@ public machine test_proof_scope_unbounded_slices()
             && graph_calls.length == 40u64
             && graph_bindings.length == 40u64
             && graph_cleanup.length == 40u64
-        terminates by 40u64 - idx
-    {
+        terminates by 40u64 - idx {
         match idx >= 40u64 {
             true -> {},
             false -> {

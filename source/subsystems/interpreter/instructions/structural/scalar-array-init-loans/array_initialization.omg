@@ -55,8 +55,7 @@ machine prefix_matches_slice_loop(
     requires prefix_len <= prefix.length
     requires prefix_len <= full.length
     requires idx <= prefix_len
-    terminates by prefix_len - idx
-{
+    terminates by prefix_len - idx {
     transition (idx >= prefix_len) {
         true -> true,
         false -> {
@@ -109,8 +108,7 @@ machine find_containing_slice_loop(
 ) -> ContainingMatch
     requires row_count <= rows.length
     requires idx <= row_count
-    terminates by row_count - idx
-{
+    terminates by row_count - idx {
     transition (idx >= row_count) {
         true -> best,
         false -> {
@@ -148,8 +146,7 @@ public machine find_containing_row_slice(
     home_segments: @[u64],
     strict: bool
 ) -> ContainingMatch
-    requires row_count <= rows.length
-{
+    requires row_count <= rows.length {
     let none_match: ContainingMatch = ContainingMatch {
         found: false,
         prefix_len: 0u64,
@@ -175,8 +172,7 @@ machine find_containing_csr_loop(
 ) -> ContainingMatch
     requires row_count <= rows.length
     requires idx <= row_count
-    terminates by row_count - idx
-{
+    terminates by row_count - idx {
     transition (idx >= row_count) {
         true -> best,
         false -> {
@@ -220,8 +216,7 @@ public machine find_containing_row_csr(
     home_segments: @[u64],
     strict: bool
 ) -> ContainingMatch
-    requires row_count <= rows.length
-{
+    requires row_count <= rows.length {
     let none_match: ContainingMatch = ContainingMatch {
         found: false,
         prefix_len: 0u64,
@@ -243,8 +238,7 @@ public machine find_containing_row(
     strict: bool
 ) -> ContainingMatch
     requires table.len <= 8u64
-    requires home.len <= 8u64
-{
+    requires home.len <= 8u64 {
     find_containing_row_slice(@table.rows[..], table.len, home.opaque_identity, @home.segments[0u64..home.len], strict)
 }
 
@@ -255,8 +249,7 @@ public machine is_zeroed_element_csr(
     home_identity: u64,
     home_segments: @[u64]
 ) -> bool
-    requires row_count <= rows.length
-{
+    requires row_count <= rows.length {
     let m: ContainingMatch = find_containing_row_csr(rows, row_count, row_segments, home_identity, home_segments, false);
     m.found && m.initialized && m.value_kind == VALUE_ZEROED_ELEMENTS
 }
@@ -267,8 +260,7 @@ public machine is_zeroed_element(
     home: InitPlace
 ) -> bool
     requires table.len <= 8u64
-    requires home.len <= 8u64
-{
+    requires home.len <= 8u64 {
     let m: ContainingMatch = find_containing_row(table, home, false);
     m.found && m.initialized && m.value_kind == VALUE_ZEROED_ELEMENTS
 }
@@ -289,8 +281,7 @@ public machine resolve_zero_byte_array_csr(
     is_byte_array: bool,
     declared_byte_length: u64
 ) -> ZeroByteArrayResult
-    requires row_count <= rows.length
-{
+    requires row_count <= rows.length {
     let zeroed: bool = is_zeroed_element_csr(rows, row_count, row_segments, home_identity, home_segments);
     transition (zeroed && is_byte_array && declared_byte_length > 0u64) {
         true -> ZeroByteArrayResult {
@@ -312,8 +303,7 @@ public machine resolve_zero_byte_array(
     declared_byte_length: u64
 ) -> ZeroByteArrayResult
     requires table.len <= 8u64
-    requires home.len <= 8u64
-{
+    requires home.len <= 8u64 {
     let zeroed: bool = is_zeroed_element(table, home);
     transition (zeroed && is_byte_array && declared_byte_length > 0u64) {
         true -> ZeroByteArrayResult {
@@ -335,8 +325,7 @@ public machine zero_primitive_allowed_csr(
     parent_is_byte_array: bool,
     parent_byte_length: u64
 ) -> bool
-    requires row_count <= rows.length
-{
+    requires row_count <= rows.length {
     transition (last_segment_is_fixed_index && home_segments.length > 0u64) {
         true -> {
             let parent_len: u64 = home_segments.length - 1u64;
@@ -369,8 +358,7 @@ public machine zero_primitive_allowed(
     parent_byte_length: u64
 ) -> bool
     requires table.len <= 8u64
-    requires home.len <= 8u64
-{
+    requires home.len <= 8u64 {
     transition (last_segment_is_fixed_index && home.len > 0u64) {
         true -> {
             let parent_place: InitPlace = InitPlace {
@@ -395,8 +383,7 @@ public machine prepare_retirement_vacancy_csr(
     root_identity: u64,
     root_segments: @[u64]
 ) -> VacancyResult
-    requires row_count <= rows.length
-{
+    requires row_count <= rows.length {
     let anc: ContainingMatch = find_containing_row_csr(rows, row_count, row_segments, root_identity, root_segments, true);
     transition (anc.found && anc.initialized) {
         true -> VacancyResult {
@@ -415,8 +402,7 @@ public machine prepare_retirement_vacancy(
     root: InitPlace
 ) -> VacancyResult
     requires table.len <= 8u64
-    requires root.len <= 8u64
-{
+    requires root.len <= 8u64 {
     let anc: ContainingMatch = find_containing_row(table, root, true);
     transition (anc.found && anc.initialized) {
         true -> VacancyResult {
@@ -446,8 +432,7 @@ machine fixed_array_indices_cover_extent_step(
     requires seen_count <= entry_index
     requires array_length >= 1u64
     requires array_length <= 64u64
-    terminates by entry_count - entry_index
-{
+    terminates by entry_count - entry_index {
     transition (entry_index >= entry_count) {
         true -> FixedArrayIndexCoverage { malformed: false, covered: seen_count == array_length },
         false -> {
@@ -485,8 +470,7 @@ public machine fixed_array_indices_cover_extent(
     array_length: u64
 ) -> FixedArrayIndexCoverage
     requires entry_count <= observed_indices.length
-    requires array_length <= 64u64
-{
+    requires array_length <= 64u64 {
     transition (array_length == 0u64) {
         true -> FixedArrayIndexCoverage { malformed: false, covered: false },
         false -> fixed_array_indices_cover_extent_step(observed_indices, entry_count, array_length, 0u64, 0u64, 0u64)
@@ -500,8 +484,7 @@ machine clear_bool_scratch_loop(
 )
     requires count <= seen.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx >= count) {
         true -> {},
         false -> {
@@ -523,8 +506,7 @@ machine fixed_array_indices_cover_scratch_step(
     requires array_length <= seen.length
     requires entry_index <= entry_count
     requires seen_count <= entry_index
-    terminates by entry_count - entry_index
-{
+    terminates by entry_count - entry_index {
     transition (entry_index >= entry_count) {
         true -> FixedArrayIndexCoverage { malformed: false, covered: seen_count == array_length },
         false -> {
@@ -553,8 +535,7 @@ public machine fixed_array_indices_cover_extent_with_scratch(
     array_length: u64,
     seen: @mutable [bool]
 ) -> FixedArrayIndexCoverage
-    requires entry_count <= observed_indices.length
-{
+    requires entry_count <= observed_indices.length {
     transition (array_length == 0u64) {
         true -> FixedArrayIndexCoverage { malformed: false, covered: false },
         false -> {

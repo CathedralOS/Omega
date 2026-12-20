@@ -30,8 +30,7 @@ machine probe_chain_loop(
     remaining: u64
 ) -> ChainProbe
     requires rows_len <= rows.length
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> ChainProbe { found: false, has_tail: has_last, tail_idx: last_idx },
         false ->
@@ -64,8 +63,7 @@ public machine scoped_insert(
     ref_gen: u32
 ) -> InsertOutcome
     requires rows_len <= rows.length && rows.length <= 4294967294u64
-    ensures result.rows_len <= rows.length
-{
+    ensures result.rows_len <= rows.length {
     let slot: u64 = ref_index as u64;
     match slot < heads.length {
         false -> InsertOutcome { inserted: false, rows_len: rows_len },
@@ -93,8 +91,7 @@ public machine scoped_insert(
                                 },
                                 true ->
                                     match probe.tail_idx < rows_len {
-                                        false -> {
-                                        },
+                                        false -> {},
                                         true -> {
                                             let tail_row: ScopedOccurrenceRow = rows[probe.tail_idx];
                                             rows[probe.tail_idx] = ScopedOccurrenceRow {
@@ -125,8 +122,7 @@ machine count_owners_loop(
     remaining: u64
 ) -> u64
     requires rows_len <= rows.length && acc <= rows_len
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> acc,
         false ->
@@ -161,8 +157,7 @@ public machine scoped_count_owners(
     ref_index: u32,
     ref_gen: u32
 ) -> u64
-    requires rows_len <= rows.length && rows_len <= 4294967294u64
-{
+    requires rows_len <= rows.length && rows_len <= 4294967294u64 {
     let slot: u64 = ref_index as u64;
     match slot < heads.length {
         false -> 0u64,
@@ -177,16 +172,13 @@ machine clear_heads_loop(
     idx: u64
 )
     requires idx <= rows_len && rows_len <= rows.length
-    terminates by rows_len - idx
-{
+    terminates by rows_len - idx {
     match idx < rows_len {
-        false -> {
-        },
+        false -> {},
         true -> {
             let slot: u64 = rows[idx].ref_index as u64;
             match slot < heads.length {
-                false -> {
-                },
+                false -> {},
                 true -> {
                     heads[slot] = 0u32;
                 }
@@ -201,7 +193,6 @@ public machine scoped_clear_heads(
     rows: @[ScopedOccurrenceRow],
     rows_len: u64
 )
-    requires rows_len <= rows.length
-{
+    requires rows_len <= rows.length {
     clear_heads_loop(heads, rows, rows_len, 0u64)
 }

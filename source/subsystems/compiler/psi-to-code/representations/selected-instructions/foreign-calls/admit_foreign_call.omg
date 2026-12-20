@@ -109,8 +109,7 @@ public machine digest32_eq(
     a: @[u8; 32],
     b: @[u8; 32]
 ) -> bool
-    reaches none
-{
+    reaches none {
     scan(a, b, 0u64)
 
     machine scan(
@@ -120,8 +119,7 @@ public machine digest32_eq(
     ) -> bool
         requires i <= 32u64
         reaches none
-        terminates by 32u64 - i
-    {
+        terminates by 32u64 - i {
         transition i < 32u64 {
             true ->
                 match a[i] == b[i] {
@@ -136,8 +134,7 @@ public machine digest32_eq(
 public machine fixup_header_of(
     f: @Fixup
 ) -> FixupHeader
-    reaches none
-{
+    reaches none {
     FixupHeader {
         kind: f.kind,
         state: f.state,
@@ -167,8 +164,7 @@ public machine template_init_slice(
     fixup: FixupHeader,
     callbacks: @[CallbackFixup]
 ) -> bool
-    reaches none
-{
+    reaches none {
     match operand_views.length <= operand_views_out.length && bytes.length <= bytes_out.length && callbacks.length <= callbacks_out.length {
         false -> false,
         true -> {
@@ -202,8 +198,7 @@ public machine template_init_slice(
     )
         requires i <= src.length && src.length <= dst.length
         reaches none
-        terminates by src.length - i
-    {
+        terminates by src.length - i {
         transition i < src.length {
             true -> {
                 dst[i] = src[i];
@@ -220,8 +215,7 @@ public machine template_init_slice(
     )
         requires i <= src.length && src.length <= dst.length
         reaches none
-        terminates by src.length - i
-    {
+        terminates by src.length - i {
         transition i < src.length {
             true -> {
                 dst[i] = src[i];
@@ -238,8 +232,7 @@ public machine template_init_slice(
     )
         requires i <= src.length && src.length <= dst.length
         reaches none
-        terminates by src.length - i
-    {
+        terminates by src.length - i {
         transition i < src.length {
             true -> {
                 dst[i] = src[i];
@@ -259,8 +252,7 @@ public machine template_init(
     bytes: @[u8],
     fixup: @Fixup
 ) -> bool
-    reaches none
-{
+    reaches none {
     match fixup.callback_count <= NFC_MAX_CALLBACKS {
         false -> false,
         true -> {
@@ -381,8 +373,7 @@ public machine admit_foreign_call(
         i: u64
     ) -> bool
         requires i <= constraints.length && constraints.length == views.length && constraints.length == accesses.length
-        terminates by constraints.length - i
-    {
+        terminates by constraints.length - i {
         transition i < constraints.length {
             true -> {
                 let c: OperandConstraint = constraints[i];

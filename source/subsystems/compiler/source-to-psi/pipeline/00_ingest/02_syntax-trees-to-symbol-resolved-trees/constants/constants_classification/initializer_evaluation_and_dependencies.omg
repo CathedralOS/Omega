@@ -56,8 +56,7 @@ machine data_has_payloadless_variant(
     remaining_count: u64,
     case_name_hash: u64
 ) -> bool
-    terminates by remaining_count
-{
+    terminates by remaining_count {
     transition remaining_count == 0u64 || variant_offset >= variants.length {
         true -> false,
         false -> {
@@ -91,8 +90,7 @@ public machine is_payloadless_case_literal_single_pass(
         found_matching_data: bool
     ) -> bool
         requires item_index <= root_items.length
-        terminates by root_items.length - item_index
-    {
+        terminates by root_items.length - item_index {
         transition item_index >= root_items.length {
             true -> found_matching_data,
             false -> {
@@ -180,8 +178,7 @@ public machine requires_const_initializer_evaluation_with_visited(
         idx: u64
     )
         requires idx <= bm.length
-        terminates by bm.length - idx
-    {
+        terminates by bm.length - idx {
         transition idx == bm.length {
             true -> {},
             false -> {
@@ -198,8 +195,7 @@ public machine requires_const_initializer_evaluation_with_visited(
         work_stack: @mutable [u32],
         stack_depth: u64
     ) -> StackPushResult
-        terminates by child_remaining
-    {
+        terminates by child_remaining {
         transition child_remaining == 0u64 {
             true -> StackPushResult { depth: stack_depth, overflow: false },
             false -> {
@@ -228,8 +224,7 @@ public machine requires_const_initializer_evaluation_with_visited(
         requires visited.length <= 16384u64
         requires visited_cap <= 1048576u64
         requires rem_unvisited <= visited_cap
-        terminates by 1048577u64 * rem_unvisited + stack_depth
-    {
+        terminates by 1048577u64 * rem_unvisited + stack_depth {
         transition stack_depth == 0u64 {
             true -> false,
             false -> {
@@ -298,8 +293,7 @@ machine clear_bitmap(
     word_index: u64
 )
     requires word_index <= bitmap.length
-    terminates by bitmap.length - word_index
-{
+    terminates by bitmap.length - word_index {
     transition word_index >= bitmap.length {
         true -> {},
         false -> {
@@ -339,8 +333,7 @@ machine span_hash_already_recorded(
     scan_index: u64
 ) -> bool
     requires scan_index <= recorded_count
-    terminates by recorded_count - scan_index
-{
+    terminates by recorded_count - scan_index {
     transition scan_index >= recorded_count || scan_index >= recorded.length {
         true -> false,
         false ->
@@ -381,8 +374,7 @@ public machine collect_unique_call_target_spans(
         root_index: u64
     ) -> StackPushResult
         requires root_index <= roots.length
-        terminates by roots.length - root_index
-    {
+        terminates by roots.length - root_index {
         transition root_index >= roots.length {
             true -> StackPushResult { depth: root_index, overflow: false },
             false -> {
@@ -404,8 +396,7 @@ public machine collect_unique_call_target_spans(
         work_stack: @mutable [u32],
         stack_depth: u64
     ) -> StackPushResult
-        terminates by child_remaining
-    {
+        terminates by child_remaining {
         transition child_remaining == 0u64 {
             true -> StackPushResult { depth: stack_depth, overflow: false },
             false -> {
@@ -433,8 +424,7 @@ public machine collect_unique_call_target_spans(
         requires work_stack.length <= 1048576u64
         requires stack_depth <= work_stack.length
         requires rem_unvisited <= 1048576u64
-        terminates by 1048577u64 * rem_unvisited + stack_depth
-    {
+        terminates by 1048577u64 * rem_unvisited + stack_depth {
         transition stack_depth == 0u64 {
             true -> CallTargetSpanCollectionResult { count: clamp_u64_to_u32(recorded_count), overflow: false },
             false -> {

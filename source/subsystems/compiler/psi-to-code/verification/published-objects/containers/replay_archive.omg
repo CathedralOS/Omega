@@ -41,8 +41,7 @@ public machine cmp_key32(
         i: u64
     ) -> i8
         requires i <= 32
-        terminates by 32 - i
-    {
+        terminates by 32 - i {
         transition i < 32 {
             true ->
                 match x[i] < y[i] {
@@ -71,8 +70,7 @@ public machine validate_sorted_private_bodies(
         i: u64
     ) -> u8
         requires i >= 1u64 && i <= es.length
-        terminates by es.length - i
-    {
+        terminates by es.length - i {
         transition i < es.length {
             true -> {
                 let cmp: i8 = cmp_key32(@es[i - 1].identity, @es[i].identity);
@@ -104,8 +102,7 @@ public machine lookup_private_body(
     ) -> LookupResult
         requires low_index <= es.length
         requires remaining_span <= es.length - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
@@ -153,8 +150,7 @@ public machine validate_sorted_components(
         i: u64
     ) -> u8
         requires i >= 1u64 && i <= es.length
-        terminates by es.length - i
-    {
+        terminates by es.length - i {
         transition i < es.length {
             true -> {
                 let cmp: i8 = cmp_key32(@es[i - 1].slot, @es[i].slot);
@@ -179,8 +175,7 @@ public machine validate_sorted_components(
     ) -> bool
         requires cur < es.length
         requires k <= cur
-        terminates by k
-    {
+        terminates by k {
         transition k > 0 {
             true -> {
                 let prev: u64 = k - 1;
@@ -218,8 +213,7 @@ public machine lookup_component_body(
     ) -> u64
         requires low_index <= es.length
         requires remaining_span <= es.length - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
@@ -253,8 +247,7 @@ public machine lookup_component_body(
         i: u64
     ) -> LookupResult
         requires i <= es.length
-        terminates by es.length - i
-    {
+        terminates by es.length - i {
         transition i < es.length {
             true ->
                 match cmp_key32(@es[i].slot, key) == 0i8 {

@@ -19,16 +19,14 @@ public trait ImagePeTests {
 public data ImagePeTestFn = machine() crashes? Trap;
 
 public machine run_image_pe_test<const Test: ImagePeTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -38,8 +36,7 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -48,8 +45,7 @@ machine read_u16_le(
     buf: @[u8],
     pos: u64
 ) -> u16
-    requires pos <= 18446744073709551613u64 && pos + 1u64 < buf.length
-{
+    requires pos <= 18446744073709551613u64 && pos + 1u64 < buf.length {
     |cb|::u16_from_le_bytes(buf[pos], buf[pos + 1u64])
 }
 
@@ -57,15 +53,13 @@ machine read_u32_le(
     buf: @[u8],
     pos: u64
 ) -> u32
-    requires pos <= 18446744073709551611u64 && pos + 3u64 < buf.length
-{
+    requires pos <= 18446744073709551611u64 && pos + 3u64 < buf.length {
     |cb|::u32_from_le_bytes(buf[pos], buf[pos + 1u64], buf[pos + 2u64], buf[pos + 3u64])
 }
 
 public machine test_pe_headers_and_dll_characteristics()
     satisfies ImagePeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // DLL characteristics: NX_COMPAT always set; DYNAMIC_BASE when has_reloc OR AArch64.
     require_true(|hdr|::pe_dll_characteristics(|hdr|::PE_ISA_X86_64, false) == 256u16);
     require_true(|hdr|::pe_dll_characteristics(|hdr|::PE_ISA_X86_64, true) == 320u16);
@@ -136,8 +130,7 @@ public machine test_pe_headers_and_dll_characteristics()
 
 public machine test_pe_section_layout_and_base_relocations()
     satisfies ImagePeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Plan sections with .text (100B), .rdata (600B), .data (16B), .reloc (28B), .bss (8192B).
     let plan: |sec|::PeSectionsPlan = |sec|::plan_pe_sections(100u64, 600u64, 16u64, 28u64, 8192u64);
     require_true(plan.ok);
@@ -198,8 +191,7 @@ public machine test_pe_section_layout_and_base_relocations()
 
 public machine test_pe_unwind_and_imports()
     satisfies ImagePeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Sorted non-overlapping function range check.
     let good_ranges: [|unw|::FunctionRangeSpan; 2] = [
         |unw|::FunctionRangeSpan { begin: 4096u32, end: 4160u32 },
@@ -320,8 +312,7 @@ public machine test_pe_unwind_and_imports()
 
 public machine test_pe_exports_provider_and_unwind_decode()
     satisfies ImagePeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Deterministic ordinal assignment with explicit gap at ordinal 2:
     // explicit=[0, 2, 0], named_order=[2, 0] -> index 2 gets 1, index 0 gets 3 (skipping 2).
     let explicit: [u16; 3] = [0u16, 2u16, 0u16];
@@ -413,8 +404,7 @@ public machine test_pe_exports_provider_and_unwind_decode()
 
 public machine test_windows_internet_provider_dll_emission()
     satisfies ImagePeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let make_code: [u8; 4] = [0x89u8, 0xc8u8, 0xc3u8, 0x90u8];
     let host_code: [u8; 4] = [0x89u8, 0xd0u8, 0xc3u8, 0x90u8];
     mutable out: [u8; 2048];
@@ -454,8 +444,7 @@ public machine test_windows_internet_provider_dll_emission()
 
 public machine test_emit_pe_executable_and_dll_end_to_end()
     satisfies ImagePeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Emit a 5-section x86-64 PE32+ executable (.text, .rdata, .data, .reloc, .bss).
     let text_bytes: [u8; 8] = [0x90u8, 0x90u8, 0x90u8, 0x90u8, 0x31u8, 0xc0u8, 0xc3u8, 0x90u8];
     let rdata_bytes: [u8; 16] = [
@@ -559,8 +548,7 @@ public machine test_emit_pe_executable_and_dll_end_to_end()
 
 public machine test_pe_import_library_grouping_and_offsets()
     satisfies ImagePeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Pool: "kernel32.dll" (0..12) + "ws2_32.dll" (12..22)
     let pool: [u8; 22] = "kernel32.dllws2_32.dll";
     let k32: |imp|::PeImportNameSpan = |imp|::PeImportNameSpan { offset: 0u64, length: 12u64 };
@@ -585,8 +573,7 @@ public machine test_pe_import_library_grouping_and_offsets()
 
 public machine test_arm64_xdata_extended_header_and_cap()
     satisfies ImagePeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let step: |unw|::FrameProtocolStep = |unw|::FrameProtocolStep {
         end_offset: 4u32,
         effect_kind: |unw|::EFFECT_ADJUST_STACK,
@@ -703,8 +690,7 @@ public machine test_arm64_xdata_extended_header_and_cap()
         val: |unw|::FrameProtocolStep
     )
         requires idx <= dst.length
-        terminates by dst.length - idx
-    {
+        terminates by dst.length - idx {
         transition idx < dst.length {
             true -> {
                 dst[idx] = val;
@@ -720,8 +706,7 @@ public machine test_arm64_xdata_extended_header_and_cap()
 
 public machine test_image_pe_fail_closed_unwind_and_exports()
     satisfies ImagePeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. ranges_sorted_non_overlapping rejects single inverted/empty spans and final inverted spans.
     let single_ok: [|unw|::FunctionRangeSpan; 1] = [|unw|::FunctionRangeSpan { begin: 4096u32, end: 4128u32 }];
     let single_empty: [|unw|::FunctionRangeSpan; 1] = [|unw|::FunctionRangeSpan { begin: 4096u32, end: 4096u32 }];
@@ -874,8 +859,7 @@ public machine test_image_pe_fail_closed_unwind_and_exports()
 
 public machine test_x64_chained_and_split_alloc_saved_register_offsets()
     satisfies ImagePeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Single-row split allocation: push RBX(3), alloc 32, save RSI(6) at [RSP+16], save XMM6(6) at [RSP+32], alloc 64.
     //    After post-prologue RSP is lowered by 64, RtlVirtualUnwind sees:
     //    - XMM6 saved at 64 + 32 = 96
@@ -1003,8 +987,7 @@ public machine test_x64_chained_and_split_alloc_saved_register_offsets()
 
 public machine test_foreign_export_directory_emission()
     satisfies ImagePeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let dll_name: [u8; 7] = [102u8, 111u8, 111u8, 46u8, 100u8, 108u8, 108u8]; // "foo.dll"
     let name_pool: [u8; 9] = [122u8, 101u8, 116u8, 97u8, 97u8, 108u8, 112u8, 104u8, 97u8]; // "zeta" + "alpha"
     let exports: [|sc|::SharedExportSpec; 3] = [
@@ -1142,8 +1125,7 @@ public machine test_foreign_export_directory_emission()
 
 public machine test_pe_import_table_emission_and_plan_validation()
     satisfies ImagePeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Pool: "a.dll" (0..5), "b.dll" (5..10), "Sleep" (10..15), "Exit" (15..19), "bad\0x" (19..24).
     let pool: [u8; 24] = [
         97u8,
@@ -1373,8 +1355,7 @@ public machine test_pe_import_table_emission_and_plan_validation()
 
 public machine test_component_export_directory_emission_and_custody_refusals()
     satisfies ImagePeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Pool: "beta" (0..4), "alpha" (4..9), "a\0b" (9..12)
     let pool: [u8; 12] = [
         98u8,
@@ -1498,8 +1479,7 @@ public machine test_component_export_directory_emission_and_custody_refusals()
 
 public machine test_wired_all_image_pe_entrypoints()
     satisfies ImagePeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let spec: |epe|::PeContainerSpec = |epe|::PeContainerSpec {
         isa: |hdr|::PE_ISA_X86_64,
         kind: |epe|::PE_KIND_EXECUTABLE,
@@ -1549,8 +1529,7 @@ public machine test_wired_all_image_pe_entrypoints()
 
 public machine test_pe_data_export_patches_and_import_thunks()
     satisfies ImagePeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Positive: apply_data_export_patches writes `data_rva + symbol_offset` at `export_dir_off + eat_offset`.
     mutable rdata: [u8; 32];
     let patches: [|sc|::DataExportPatch; 2] = [
@@ -1597,8 +1576,7 @@ machine fill_reverse_component_exports(
     slot_index: u64
 )
     requires exports.length <= 64u64 && slot_index <= exports.length && pool.length >= 256u64
-    terminates by exports.length - slot_index
-{
+    terminates by exports.length - slot_index {
     transition slot_index < exports.length {
         false -> {},
         true -> {
@@ -1630,8 +1608,7 @@ machine fill_reverse_component_exports(
 
 public machine test_component_export_heapsort_large_table()
     satisfies ImagePeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable pool: [u8; 256];
     mutable exports: [|sc|::ComponentExportSpec; 48];
     fill_reverse_component_exports(@mutable pool[..], @mutable exports[..], 0u64);
@@ -1665,8 +1642,7 @@ public machine test_component_export_heapsort_large_table()
 
 public machine test_pe_executable_with_imports_and_iat_call_patching()
     satisfies ImagePeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Pool: "kernel32.dll" (0..12), "WriteFile" (12..21), "ExitProcess" (21..32), "ws2_32.dll" (32..42).
     let pool: [u8; 42] = "kernel32.dllWriteFileExitProcessws2_32.dll";
     let imports: [|imp|::PeImportSpec; 3] = [

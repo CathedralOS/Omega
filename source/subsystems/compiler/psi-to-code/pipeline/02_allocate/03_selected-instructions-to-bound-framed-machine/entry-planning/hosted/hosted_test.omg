@@ -12,16 +12,14 @@ public trait EntryHostedTests {
 public data EntryHostedTestFn = machine() crashes? Trap;
 
 public machine run_entry_hosted_test<const Test: EntryHostedTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -32,8 +30,7 @@ machine assert_true(
 
 public machine test_hosted_loader_and_linux_arguments_all_targets()
     satisfies EntryHostedTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_storage: [|he|::ReceiverStorageSpec; 1] = [|he|::ReceiverStorageSpec { contents_len: 0u64, observation_header_len: 0u64, runtime_position: 0u32 }];
     mutable ops: [|he|::HostedOpRow; 32];
 
@@ -129,8 +126,7 @@ public machine test_hosted_loader_and_linux_arguments_all_targets()
 
 public machine test_hosted_receiver_linux_darwin_and_windows_plans()
     satisfies EntryHostedTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let two_slots: [|he|::ReceiverStorageSpec; 2] = [
         |he|::ReceiverStorageSpec {
             contents_len: 16u64,
@@ -204,8 +200,7 @@ public machine test_hosted_receiver_linux_darwin_and_windows_plans()
 
 public machine test_runtime_order_permutations_and_rejections()
     satisfies EntryHostedTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let valid: [|he|::ReceiverStorageSpec; 3] = [
         |he|::ReceiverStorageSpec {
             contents_len: 8u64,
@@ -277,8 +272,7 @@ public machine test_runtime_order_permutations_and_rejections()
 
 public machine test_windows_internet_exports_and_effects()
     satisfies EntryHostedTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable make_steps: [|wi|::AuxStepRow; 32];
     let make_res: |wi|::AuxExportResult = |wi|::plan_windows_internet_make_address(@mutable make_steps[..]);
     assert_true(make_res.status == |wi|::WI_STATUS_OK);
@@ -307,8 +301,7 @@ public machine test_windows_internet_exports_and_effects()
 
 public machine test_hosted_entrypoints_wiring()
     satisfies EntryHostedTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|ep|::hosted_supports_unit_entry(|he|::TARGET_LINUX_X64));
     assert_true(|ep|::hosted_target_arch(|he|::TARGET_LINUX_ARM64) == |he|::ARCH_AARCH64);
     assert_true(|ep|::hosted_returns_to_loader(|he|::TARGET_WINDOWS_X64));

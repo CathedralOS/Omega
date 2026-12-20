@@ -178,8 +178,7 @@ machine edge_conjunct(
     right: u32,
     depth: u64
 ) -> bool
-    terminates by depth
-{
+    terminates by depth {
     transition {
         op != |ir|::OP_LOG_AND -> proved_on_edge(program, history, verdict, call, guard, op, left, right),
         depth == 0 -> false,
@@ -205,8 +204,7 @@ machine dominates(
     positive: @|bounds|::BlockSet,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0 && remaining <= branches.length {
         false -> false,
         true -> {
@@ -302,8 +300,7 @@ machine record_alternative(
         slot_one_based: u64,
         budget: u64
     ) -> bool
-        terminates by budget
-    {
+        terminates by budget {
         transition slot_one_based == 0u64 || budget == 0u64 || slot_one_based > program.field_bounds.length {
             true -> false,
             false -> {
@@ -337,8 +334,7 @@ machine record_alternative(
         right_max: u64,
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0 && remaining <= program.field_bounds.length {
             false -> false,
             true -> {
@@ -529,8 +525,7 @@ public machine admits(
         slot_one_based: u64,
         budget: u64
     ) -> bool
-        terminates by budget
-    {
+        terminates by budget {
         transition slot_one_based == 0u64 || budget == 0u64 || slot_one_based > program.guards.length {
             true -> true,
             false -> {
@@ -568,8 +563,7 @@ public machine admits(
         positive: @|bounds|::BlockSet,
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 -> true,
             remaining > program.guards.length -> false,
@@ -629,8 +623,7 @@ public machine ordered_difference(
         slot_one_based: u64,
         budget: u64
     ) -> bool
-        terminates by budget
-    {
+        terminates by budget {
         transition slot_one_based == 0u64 || budget == 0u64 || slot_one_based > program.guards.length {
             true -> false,
             false -> {
@@ -651,8 +644,7 @@ public machine ordered_difference(
         subtraction: |ir|::LoweredInst,
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0 && remaining <= program.guards.length {
             false -> false,
             true -> {
@@ -676,8 +668,7 @@ machine excludes(
     maximum: u64,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0 && remaining <= branches.length {
         false -> false,
         true -> {
@@ -776,8 +767,7 @@ public machine refine(
         slot_one_based: u64,
         budget: u64
     ) -> |checks|::Interval
-        terminates by budget
-    {
+        terminates by budget {
         transition slot_one_based == 0u64 || budget == 0u64 || slot_one_based > program.guards.length {
             true -> prior,
             false -> {
@@ -819,8 +809,7 @@ public machine refine(
         prior: |checks|::Interval,
         remaining: u64
     ) -> |checks|::Interval
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0 && remaining <= program.guards.length {
             false -> prior,
             true -> {
@@ -867,8 +856,7 @@ public machine payload_equal(
         slot_one_based: u64,
         budget: u64
     ) -> bool
-        terminates by budget
-    {
+        terminates by budget {
         transition slot_one_based == 0u64 || budget == 0u64 || slot_one_based > program.field_bounds.length {
             true -> false,
             false -> {
@@ -890,8 +878,7 @@ public machine payload_equal(
         second: u32,
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0 && remaining <= program.field_bounds.length {
             false -> false,
             true -> {
@@ -954,8 +941,7 @@ machine branch_proves_difference(
     positive: @|bounds|::BlockSet,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true -> false,
         false -> {
@@ -987,8 +973,7 @@ machine inherited_difference_bound(
     upper_local: u32,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 || remaining > program.guards.length || machine_idx == 0u32 || val_local == 0u32 || lower_local == 0u32 || upper_local == 0u32 {
         true -> false,
         false -> {
@@ -1099,8 +1084,7 @@ public machine difference_bound_fits_sum(
         b_local: u32,
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 || remaining > program.guards.length || machine_idx == 0u32 || a_local == 0u32 || b_local == 0u32 {
             true -> false,
             false -> {
@@ -1129,8 +1113,7 @@ public machine difference_bound_fits_sum(
         positive: @|bounds|::BlockSet,
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> false,
             false -> {

@@ -6,8 +6,7 @@ use storage_locations.omg as locations;
 
 public machine private_storage_unrestricted_conds(
 ) -> |branch_conds|::ActiveCondSet
-    ensures result.len <= 16u64
-{
+    ensures result.len <= 16u64 {
     |branch_conds|::unrestricted_conds()
 }
 
@@ -25,8 +24,7 @@ public machine private_storage_witness_include_in_place(
     when: |branch_conds|::GuardConj
 ) -> |branch_conds|::ActiveCondSliceResult
     requires current_len <= pos_masks.length && pos_masks.length == neg_masks.length
-    ensures result.len <= pos_masks.length
-{
+    ensures result.len <= pos_masks.length {
     |branch_conds|::witness_include_in_place(pos_masks, neg_masks, current_len, when)
 }
 
@@ -36,8 +34,7 @@ public machine private_storage_active_permits_slice(
     cond_len: u64,
     guards: |branch_conds|::GuardConj
 ) -> bool
-    requires cond_len <= pos_masks.length && cond_len <= neg_masks.length
-{
+    requires cond_len <= pos_masks.length && cond_len <= neg_masks.length {
     |branch_conds|::active_permits_slice(pos_masks, neg_masks, cond_len, guards)
 }
 
@@ -46,8 +43,7 @@ public machine private_storage_active_common_slice(
     neg_masks: @[u64],
     cond_len: u64
 ) -> |branch_conds|::GuardConj
-    requires cond_len <= pos_masks.length && cond_len <= neg_masks.length
-{
+    requires cond_len <= pos_masks.length && cond_len <= neg_masks.length {
     |branch_conds|::active_common_slice(pos_masks, neg_masks, cond_len)
 }
 
@@ -64,8 +60,7 @@ public machine private_storage_active_join_with_scratch(
     requires left_len <= left_pos.length && left_len <= left_neg.length
     requires right_len <= right_pos.length && right_len <= right_neg.length
     requires out_pos.length == out_neg.length
-    ensures result.len <= out_pos.length
-{
+    ensures result.len <= out_pos.length {
     |branch_conds|::active_join_with_scratch(left_pos, left_neg, left_len, right_pos, right_neg, right_len, out_pos, out_neg)
 }
 
@@ -79,8 +74,7 @@ public machine private_storage_active_select_with_scratch(
 ) -> |branch_conds|::ActiveCondSliceResult
     requires prior_len <= prior_pos.length && prior_len <= prior_neg.length
     requires out_pos.length == out_neg.length
-    ensures result.len <= out_pos.length
-{
+    ensures result.len <= out_pos.length {
     |branch_conds|::active_select_with_scratch(prior_pos, prior_neg, prior_len, explanations, out_pos, out_neg)
 }
 

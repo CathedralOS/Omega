@@ -76,8 +76,7 @@ public machine verify_machine_control_graph(
 ) -> |ref|::AspectVerifyOutcome
     requires block_count <= 64u64
     requires block_count <= sorted_block_ids.length
-    requires block_count <= successor_masks.length
-{
+    requires block_count <= successor_masks.length {
     |ver|::verify_machine_control_graph(sorted_block_ids, entry_block_id, successor_masks, block_count, machine_id)
 }
 
@@ -201,8 +200,7 @@ public machine verify_proof_evidence_bundle(
     expected_root_node: u64
 ) -> |ref|::AspectVerifyOutcome
     requires scalar_param_count <= 1000000u64
-    requires type_params.length <= 1000000u64
-{
+    requires type_params.length <= 1000000u64 {
     |asp|::verify_proof_evidence_bundle(
         proof_envelope,
         declaration_count,

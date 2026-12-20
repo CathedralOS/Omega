@@ -107,8 +107,7 @@ public machine prep_place_is_read_only_for_pool_csr_bfs(
     requires is_alias.length >= place_count
     requires event_touched.length >= event_count
     requires touched_events.length >= event_count
-    requires bfs_queue.length >= place_count
-{
+    requires bfs_queue.length >= place_count {
     |sp|::place_is_read_only_for_pool_csr_bfs(
         place_count,
         root_place,
@@ -168,8 +167,7 @@ public machine prep_resolve_constant_aggregate_kahn_worklist_csr(
     ready_queue: @mutable [u32],
     resolved_flags: @mutable [bool]
 ) -> u64
-    ensures result <= candidate_count
-{
+    ensures result <= candidate_count {
     |sp|::resolve_constant_aggregate_kahn_worklist_csr(
         candidate_count,
         dep_edges,

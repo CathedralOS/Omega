@@ -24,8 +24,7 @@ public trait BitwiseAndBinaryBridgeTests {
 public data BitwiseBridgeTestFn = machine(buffers: @mutable BitwiseBridgeTestBufs) crashes? Trap;
 
 public machine with_bitwise_bridge_bufs<const Test: BitwiseBridgeTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buffers: BitwiseBridgeTestBufs;
     Test(@mutable buffers);
 }
@@ -34,8 +33,7 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     match condition {
         true -> {},
         _ -> {
@@ -48,8 +46,7 @@ public machine test_bitwise_and_binary_bridge_layers_emit_with_zero_assumptions(
     buffers: @mutable BitwiseBridgeTestBufs
 )
     satisfies BitwiseAndBinaryBridgeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |bol|::bridge_arena_init(@mutable buffers.arena);
     |bol|::bridge_theory_reset(@mutable buffers.theory);
 
@@ -147,8 +144,7 @@ public machine test_executable_twos_complement_bitwise_laws_and_split_pow2(
     buffers: @mutable BitwiseBridgeTestBufs
 )
     satisfies BitwiseAndBinaryBridgeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |bol|::bridge_arena_init(@mutable buffers.arena);
 
     // Two's complement AND & OR across all 4 sign quadrants.
@@ -191,8 +187,7 @@ public machine test_executable_binary_bridge_div_and_64bit_isqrt_witnesses(
     buffers: @mutable BitwiseBridgeTestBufs
 )
     satisfies BitwiseAndBinaryBridgeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |bol|::bridge_arena_init(@mutable buffers.arena);
 
     // BinaryIntBridge roundtrip and double/odd/neg homomorphisms.
@@ -249,8 +244,7 @@ public machine test_bitwise_and_binary_bridge_entrypoints_wiring(
     buffers: @mutable BitwiseBridgeTestBufs
 )
     satisfies BitwiseAndBinaryBridgeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |bol|::bridge_theory_reset(@mutable buffers.theory);
     let dr: |bbds|::BinDivRemResult = |entry|::eval_pos_div_rem(17u64, 5u64);
     require_true(dr.ok && (dr.quotient == 3u64) && (dr.remainder == 2u64));
@@ -264,8 +258,7 @@ public machine test_bridge_proof_arena_unbounded_scratch_and_pi_peel(
     buffers: @mutable BitwiseBridgeTestBufs
 )
     satisfies BitwiseAndBinaryBridgeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |bol|::bridge_arena_init(@mutable buffers.arena);
     |bol|::bridge_theory_reset(@mutable buffers.theory);
     let type0: u32 = |bol|::bterm_sort(@mutable buffers.arena, 0u32);
@@ -345,8 +338,7 @@ public machine test_bridge_proof_arena_unbounded_scratch_and_pi_peel(
         cur: u32,
         rem: u64
     ) -> u32
-        terminates by rem
-    {
+        terminates by rem {
         transition rem == 0u64 {
             true -> cur,
             false -> {
@@ -362,8 +354,7 @@ public machine test_bridge_proof_arena_unbounded_scratch_and_pi_peel(
         cur: u32,
         rem: u64
     ) -> u32
-        terminates by rem
-    {
+        terminates by rem {
         transition rem == 0u64 {
             true -> cur,
             false -> {

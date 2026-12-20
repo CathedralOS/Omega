@@ -8,8 +8,7 @@ public trait PackageReturnedTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -19,16 +18,14 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_witness_reachability_opening_and_hidden_ref()
     satisfies PackageReturnedTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Types:
     // 1: Witness W
     // 2: Reference(&W) (access=1)
@@ -245,8 +242,7 @@ public machine test_witness_reachability_opening_and_hidden_ref()
         i: u64
     )
         requires i <= dst.length && dst.length <= 1000000u64
-        terminates by dst.length - i
-    {
+        terminates by dst.length - i {
         match i < dst.length {
             false -> {},
             true -> {
@@ -265,8 +261,7 @@ public machine test_witness_reachability_opening_and_hidden_ref()
 
 public machine test_lender_resolution_and_sorted_referent_lookup()
     satisfies PackageReturnedTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Lender graph 1: 0 -> {1, 2}, 1 -> fixed(42) + back-edge to 0, 2 -> fixed(42)
     let nodes_ok: [|pr|::LenderNode; 3] = [
         |pr|::LenderNode {
@@ -350,8 +345,7 @@ machine fill_returned_refs_loop(
 )
     requires step <= limit && limit <= 64u64
     terminates by limit - step
-    crashes? Trap
-{
+    crashes? Trap {
     transition step == limit {
         true -> {},
         false -> {
@@ -363,8 +357,7 @@ machine fill_returned_refs_loop(
 
 public machine test_returned_references_table_promotes_past_inline_threshold()
     satisfies PackageReturnedTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable table: |pr|::ReturnedReferencesTable = |pr|::returned_references_table_new();
     fill_returned_refs_loop(@mutable table, 0u64, 16u64);
     require_true(!table.promoted && table.entry_count == 16u64);
@@ -382,8 +375,7 @@ public machine test_returned_references_table_promotes_past_inline_threshold()
 
 public machine test_package_returned_unbounded_slices()
     satisfies PackageReturnedTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Witness reachability, field opening, and hidden reference over 40 fields / 40 types (> MAX_WORK = 32).
     // Types 1..41:
     // - id 1: Witness W (empty record)
@@ -579,8 +571,7 @@ public machine test_package_returned_unbounded_slices()
         idx: u64
     )
         requires types.length == 41u64 && fields_pool.length == 77u64 && idx <= 41u64
-        terminates by 41u64 - idx
-    {
+        terminates by 41u64 - idx {
         transition idx < 41u64 {
             true -> {
                 match idx == 0u64 {
@@ -674,8 +665,7 @@ public machine test_package_returned_unbounded_slices()
         i: u64
     )
         requires fields_pool.length == 77u64 && i <= 40u64
-        terminates by 40u64 - i
-    {
+        terminates by 40u64 - i {
         transition i < 40u64 {
             true -> {
                 fields_pool[37u64 + i] = |pr|::FieldSpec {
@@ -696,8 +686,7 @@ public machine test_package_returned_unbounded_slices()
         i: u64
     )
         requires path.length == 38u64 && i <= 38u64
-        terminates by 38u64 - i
-    {
+        terminates by 38u64 - i {
         transition i < 38u64 {
             true -> {
                 match i == 0u64 {
@@ -721,8 +710,7 @@ public machine test_package_returned_unbounded_slices()
         i: u64
     )
         requires nodes.length == 40u64 && deps.length == 40u64 && i <= 40u64
-        terminates by 40u64 - i
-    {
+        terminates by 40u64 - i {
         transition i < 40u64 {
             true -> {
                 match i < 39u64 {
@@ -761,8 +749,7 @@ public machine test_package_returned_unbounded_slices()
     )
         requires step <= limit && limit <= 96u64
         terminates by limit - step
-        crashes? Trap
-    {
+        crashes? Trap {
         transition step == limit {
             true -> {},
             false -> {

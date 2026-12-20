@@ -127,8 +127,7 @@ machine inline_prefix_len_loop(
 ) -> InlinePrefixResult
     requires off <= segs.length
     ensures result.len <= segs.length
-    terminates by segs.length - off
-{
+    terminates by segs.length - off {
     match off == segs.length {
         true -> InlinePrefixResult { ok: true, len: off },
         false -> {
@@ -151,8 +150,7 @@ machine paths_overlap_loop(
     off: u64
 ) -> bool
     requires off <= a_segs.length
-    terminates by a_segs.length - off
-{
+    terminates by a_segs.length - off {
     match off < a_segs.length && off < b_segs.length {
         false -> true,
         true -> {
@@ -190,8 +188,7 @@ machine lower_bound_governed(
     hi: u64
 ) -> u64
     requires lo <= hi && hi <= governed.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     match lo == hi {
         true -> lo,
         false -> {
@@ -221,8 +218,7 @@ machine separate_from_place_loop(
     idx: u64
 ) -> bool
     requires idx <= governed.length
-    terminates by governed.length - idx
-{
+    terminates by governed.length - idx {
     match idx < governed.length {
         false -> true,
         true ->
@@ -304,8 +300,7 @@ machine bsearch_reach(
     hi: u64
 ) -> bool
     requires lo <= hi && hi <= bindings.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     match lo == hi {
         true -> false,
         false -> {
@@ -341,8 +336,7 @@ machine check_args_separate_loop(
 ) -> bool
     requires formals.length == args.length
     requires off <= formals.length
-    terminates by formals.length - off
-{
+    terminates by formals.length - off {
     match off == formals.length {
         true -> true,
         false -> {
@@ -402,8 +396,7 @@ machine touches_governed(
     index: u64
 ) -> bool
     requires index <= uses.length
-    terminates by uses.length - index
-{
+    terminates by uses.length - index {
     match index == uses.length {
         true -> false,
         false -> {
@@ -430,8 +423,7 @@ machine expose_step(
     work: ExposureWork
 ) -> ExposureWork
     requires work.count <= pending.length
-    ensures result.count <= pending.length
-{
+    ensures result.count <= pending.length {
     let invalid: ExposureWork = ExposureWork { valid: false, count: work.count };
     match {
         !should_expose -> work,
@@ -455,8 +447,7 @@ machine expose_successors(
     work: ExposureWork
 ) -> ExposureWork
     requires work.count <= pending.length
-    ensures result.count <= pending.length
-{
+    ensures result.count <= pending.length {
     let invalid: ExposureWork = ExposureWork { valid: false, count: work.count };
     match {
         step.edges_len == 0u64 || !work.valid -> work,
@@ -478,8 +469,7 @@ machine expose_successors(
     ) -> ExposureWork
         requires index <= edges.length && work.count <= pending.length
         ensures result.count <= pending.length
-        terminates by edges.length - index
-    {
+        terminates by edges.length - index {
         match !work.valid || index == edges.length {
             true -> work,
             false -> {
@@ -500,8 +490,7 @@ machine propagate_exposure(
     remaining: u64
 ) -> bool
     requires work.count <= pending.length
-    terminates by remaining
-{
+    terminates by remaining {
     match {
         !work.valid -> false,
         work.count == 0u64 -> true,
@@ -535,8 +524,7 @@ machine scan_steps(
     index: u64
 ) -> u64
     requires index <= steps.length && candidate_count <= candidates.length && work.count <= pending.length
-    terminates by steps.length - index
-{
+    terminates by steps.length - index {
     match {
         !work.valid -> 0u64,
         index == steps.length ->
@@ -583,8 +571,7 @@ machine filter_exposed_candidates(
     write_idx: u64
 ) -> u64
     requires read_idx <= cand_len
-    terminates by cand_len - read_idx
-{
+    terminates by cand_len - read_idx {
     match read_idx < cand_len {
         false -> write_idx,
         true ->
@@ -609,8 +596,7 @@ machine clear_bools_loop(
     idx: u64
 )
     requires idx <= buf.length
-    terminates by buf.length - idx
-{
+    terminates by buf.length - idx {
     match idx < buf.length {
         false -> {},
         true -> {
@@ -651,8 +637,7 @@ machine inline_type_handle(
     index: u64
 ) -> u64
     requires index <= types.length
-    terminates by types.length - index
-{
+    terminates by types.length - index {
     match {
         index == types.length -> 0u64,
         types[index].id == identity -> index + 1u64,
@@ -673,8 +658,7 @@ machine enqueue_inline_type(
     count: u64
 ) -> InlineWork
     requires count <= stack.length
-    ensures result.count <= stack.length
-{
+    ensures result.count <= stack.length {
     let unchanged: InlineWork = InlineWork { valid: true, count: count };
     let invalid: InlineWork = InlineWork { valid: false, count: count };
     // Adjacent fields of the same type share the last catalog lookup.
@@ -708,8 +692,7 @@ machine check_inline_fields(
 ) -> InlineWork
     requires index <= fields.length && work.count <= stack.length
     ensures result.count <= stack.length
-    terminates by fields.length - index
-{
+    terminates by fields.length - index {
     match !work.valid || index == fields.length {
         true -> work,
         false -> {
@@ -734,8 +717,7 @@ machine check_inline_types(
     remaining: u64
 ) -> bool
     requires work.count <= stack.length
-    terminates by remaining
-{
+    terminates by remaining {
     match {
         !work.valid -> false,
         work.count == 0u64 -> true,

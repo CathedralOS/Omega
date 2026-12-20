@@ -155,8 +155,7 @@ machine adopt_step(
     index: u64
 )
     requires index <= decls.length && decls.length <= vals.length
-    terminates by decls.length - index
-{
+    terminates by decls.length - index {
     match index == decls.length {
         true -> {},
         false -> {

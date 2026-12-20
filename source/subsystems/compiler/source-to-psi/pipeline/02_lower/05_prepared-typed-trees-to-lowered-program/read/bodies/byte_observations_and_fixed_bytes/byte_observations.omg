@@ -96,8 +96,7 @@ machine find_decl_loop(
     idx: u64
 ) -> DeclLookup
     requires idx <= decls.length
-    terminates by decls.length - idx
-{
+    terminates by decls.length - idx {
     match idx < decls.length {
         false -> DeclLookup { found: false, index: 0u64 },
         true -> {

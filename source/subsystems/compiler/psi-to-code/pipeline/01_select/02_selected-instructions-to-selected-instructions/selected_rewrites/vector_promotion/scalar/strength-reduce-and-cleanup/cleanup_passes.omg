@@ -49,8 +49,7 @@ public machine fuse_packed_reg_ops_in_block(
     producers: @mutable [ProducerEntry],
     gen: u32
 ) -> PackedFusionStats
-    requires gen > 0u32
-{
+    requires gen > 0u32 {
     walk(is_aarch64, insts, producers, gen, 0u64, 0u32, 0u32)
 
     machine walk(
@@ -64,8 +63,7 @@ public machine fuse_packed_reg_ops_in_block(
     ) -> PackedFusionStats
         requires gen > 0u32
         requires pos <= insts.length
-        terminates by insts.length - pos
-    {
+        terminates by insts.length - pos {
         transition pos < insts.length {
             true -> {
                 let row: PackedInstRow = insts[pos];

@@ -64,6 +64,7 @@ public data FrameCallRow [copy] {
 
 public data CallableDescRow [copy] {
     contract: u64;
+
     machine: u64;
 }
 
@@ -140,8 +141,7 @@ machine push_dynamic_descriptors_loop(
     children_len: @mutable [u64]
 ) -> u64
     requires idx <= descs.length
-    terminates by descs.length - idx
-{
+    terminates by descs.length - idx {
     match idx < descs.length {
         false ->
             match found_any {
@@ -158,7 +158,9 @@ machine push_dynamic_descriptors_loop(
                         true -> {
                             let pos: u64 = children_len[0u64];
                             children[pos] = d.
+
                             machine;
+
                             children_len[0u64] = pos + 1u64;
                             push_dynamic_descriptors_loop(descs, contract, idx + 1u64, true, children, children_len)
                         }
@@ -180,8 +182,7 @@ machine collect_frame_calls_loop(
     requires start <= calls.length
     requires len <= calls.length - start
     requires off <= len
-    terminates by len - off
-{
+    terminates by len - off {
     match off < len {
         false -> DEMAND_OK,
         true -> {
@@ -233,8 +234,7 @@ machine collect_frame_crossings_loop(
     requires start <= crossings.length
     requires len <= crossings.length - start
     requires off <= len
-    terminates by len - off
-{
+    terminates by len - off {
     match off < len {
         false -> DEMAND_OK,
         true -> {
@@ -264,8 +264,7 @@ machine sift_down_u64(
 )
     requires heap_length <= buf.length
     requires root_index < heap_length
-    terminates by heap_length - root_index
-{
+    terminates by heap_length - root_index {
     let tail_count: u64 = heap_length - root_index;
     transition tail_count > root_index + 1u64 {
         false -> {},
@@ -306,8 +305,7 @@ machine build_u64_heap(
 )
     requires heap_length <= buf.length
     requires next_root <= heap_length
-    terminates by next_root
-{
+    terminates by next_root {
     transition next_root == 0u64 {
         true -> {},
         false -> {
@@ -323,8 +321,7 @@ machine extract_u64_heap(
     heap_length: u64
 )
     requires heap_length <= buf.length
-    terminates by heap_length
-{
+    terminates by heap_length {
     transition heap_length <= 1u64 {
         true -> {},
         false -> {
@@ -342,8 +339,7 @@ machine sort_u64_heapsort(
     buf: @mutable [u64],
     value_count: u64
 )
-    requires value_count <= buf.length
-{
+    requires value_count <= buf.length {
     match value_count <= 1u64 {
         true -> {},
         false -> {
@@ -359,8 +355,7 @@ machine has_dup_sorted_u64_loop(
     idx: u64
 ) -> bool
     requires idx <= len && len <= buf.length
-    terminates by len - idx
-{
+    terminates by len - idx {
     match len > 1u64 && idx < len - 1u64 {
         false -> false,
         true ->
@@ -377,8 +372,7 @@ machine push_children_rev_loop(
     queue: @mutable [u64],
     queue_len: @mutable [u64]
 ) -> u64
-    terminates by rem
-{
+    terminates by rem {
     match rem == 0u64 {
         true -> DEMAND_OK,
         false -> {
@@ -401,8 +395,7 @@ machine clear_seen_loop(
     idx: u64
 )
     requires idx <= seen.length
-    terminates by seen.length - idx
-{
+    terminates by seen.length - idx {
     match idx < seen.length {
         false -> {},
         true -> {
@@ -431,8 +424,7 @@ machine demand_dfs_loop(
 ) -> u64
     requires q_len <= queue.length
     requires steps <= max_steps
-    terminates by max_steps - steps
-{
+    terminates by max_steps - steps {
     match queue_len.length == 0u64 || q_len == 0u64 {
         true -> DEMAND_OK,
         false ->

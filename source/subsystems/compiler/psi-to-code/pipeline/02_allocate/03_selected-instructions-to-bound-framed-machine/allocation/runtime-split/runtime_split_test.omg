@@ -13,8 +13,7 @@ public trait Stage03RuntimeSplitTests {
 public data Stage03RuntimeSplitTestFn = machine() crashes? Trap;
 
 public machine run_runtime_split_test<const Test: Stage03RuntimeSplitTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
@@ -22,8 +21,7 @@ machine assert_true(
     cond: bool
 )
     ensures cond
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -35,8 +33,7 @@ machine assert_true(
 // Test 1: Post-def split admission validates scalar/float copy rows and rejects structural/address values.
 public machine test_def_split_admission_payload_and_structural_rejection()
     satisfies Stage03RuntimeSplitTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let copy_i64: |ad|::CopyRowSpec = |ad|::CopyRowSpec {
         available: true,
         valid_use_def_pair: true,
@@ -166,8 +163,7 @@ public machine test_def_split_admission_payload_and_structural_rejection()
 // Test 2: Dominance check and edge-parameter rejection enforce split soundness.
 public machine test_def_split_dominance_and_edge_parameter_rejection()
     satisfies Stage03RuntimeSplitTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let copy_i64: |ad|::CopyRowSpec = |ad|::CopyRowSpec {
         available: true,
         valid_use_def_pair: true,
@@ -297,8 +293,7 @@ public machine test_def_split_dominance_and_edge_parameter_rejection()
 // Test 3: Post-def rewrite updates dominated uses & edge bindings and shifts only settlements > def_idx.
 public machine test_def_split_rewrite_and_settlement_shift()
     satisfies Stage03RuntimeSplitTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let admitted: |ad|::SplitAdmissionResult = |ad|::SplitAdmissionResult {
         status: |ad|::SPLIT_OK,
         copy_kind: |ad|::COPY_I64,
@@ -382,8 +377,7 @@ public machine test_def_split_rewrite_and_settlement_shift()
 // Test 4: Before-fixed-use split rebinds single use, shifts settlements >= insertion, and rejects tied operands.
 public machine test_before_fixed_use_split_and_tied_rejection()
     satisfies Stage03RuntimeSplitTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let copy_i64: |ad|::CopyRowSpec = |ad|::CopyRowSpec {
         available: true,
         valid_use_def_pair: true,
@@ -499,8 +493,7 @@ public machine test_before_fixed_use_split_and_tied_rejection()
 // Test 5: Admission and rewriters fail closed on fresh-ID overflow, aliasing vregs, failed admissions, and overflowing settlements without mutating state.
 public machine test_fail_closed_identity_overflow_and_invalid_admission_guards()
     satisfies Stage03RuntimeSplitTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let copy_i64: |ad|::CopyRowSpec = |ad|::CopyRowSpec {
         available: true,
         valid_use_def_pair: true,
@@ -684,8 +677,7 @@ public machine test_fail_closed_identity_overflow_and_invalid_admission_guards()
 
 public machine test_runtime_split_entrypoints_wiring()
     satisfies Stage03RuntimeSplitTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ok_copy: |ad|::CopyRowSpec = |ad|::CopyRowSpec {
         available: true,
         valid_use_def_pair: true,
@@ -724,8 +716,7 @@ public machine test_runtime_split_entrypoints_wiring()
 
 public machine test_admit_def_split_euler_1200_blocks_above_1024()
     satisfies Stage03RuntimeSplitTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1,200 blocks (> legacy 1,024-block O(B^2) matrix cap):
     // - Block 500: [501, 1898] dominates block 1199 [1200, 1201] and itself.
     // - Block 1198: disjoint sibling [2397, 2398] (not dominated by 500).
@@ -884,8 +875,7 @@ public machine test_admit_def_split_euler_1200_blocks_above_1024()
         idx: u64
     )
         requires tin.length == 1200u64 && tout.length == 1200u64 && idx <= 1200u64
-        terminates by 1200u64 - idx
-    {
+        terminates by 1200u64 - idx {
         transition idx == 1200u64 {
             true -> {},
             false -> {

@@ -118,12 +118,12 @@ machine args_slice_eq(
     b: @[u32]
 ) -> bool
     requires a.length <= 1048576u64
-    requires b.length <= 1048576u64
-{
+    requires b.length <= 1048576u64 {
     transition a.length == b.length {
         false -> false,
         true -> walk(a, b, 0u64)
     }
+
     machine walk(
         a: @[u32],
         b: @[u32],
@@ -132,8 +132,7 @@ machine args_slice_eq(
         requires a.length <= 1048576u64
         requires b.length == a.length
         requires i <= a.length
-        terminates by a.length - i
-    {
+        terminates by a.length - i {
         transition i == a.length {
             true -> true,
             false ->
@@ -152,8 +151,7 @@ public machine validate_existing_prepared(
     cur_method_args: @[u32]
 ) -> u8
     requires prev_method_args.length <= 1048576u64
-    requires cur_method_args.length <= 1048576u64
-{
+    requires cur_method_args.length <= 1048576u64 {
     let scope_bad: bool = input.prev_supplying_owner != input.caller_sym || input.prev_timer_slot != input.timer_slot || !input.prev_scope_same_app;
     let app_mismatch: bool = input.prev_app_owner != input.caller_sym || input.prev_app_reg_op != input.target_sym || !args_slice_eq(
         prev_method_args,
@@ -213,8 +211,7 @@ machine push_children_rev(
     requires work_stack.length <= 1048576u64
     requires sp <= work_stack.length
     ensures result.sp <= work_stack.length
-    terminates by rem
-{
+    terminates by rem {
     transition rem == 0u64 {
         true -> IrqPushResult { sp: sp, overflow: false },
         false -> {
@@ -242,8 +239,7 @@ machine clear_visited_bools(
 )
     requires count <= visited.length
     requires i <= count
-    terminates by count - i
-{
+    terminates by count - i {
     transition i < count {
         false -> {},
         true -> {
@@ -274,8 +270,7 @@ public machine collect_late_static_selections_with_scratch(
     requires nodes.length <= 1048576u64
     requires arg_children.length <= 1048576u64
     requires work_stack.length <= 1048576u64
-    requires out_pairs.length <= 1048576u64
-{
+    requires out_pairs.length <= 1048576u64 {
     transition work_stack.length < 2u64 || visited.length < nodes.length {
         true -> LateSelectionCollectResult { status: IRQ_ERR_CAPACITY, count: 0u64 },
         false -> {
@@ -302,6 +297,7 @@ public machine collect_late_static_selections_with_scratch(
             }
         }
     }
+
     machine drain_indexed(
         nodes: @[StaticArgNode],
         arg_children: @[u32],
@@ -320,8 +316,7 @@ public machine collect_late_static_selections_with_scratch(
         requires count <= out_pairs.length
         requires nodes.length <= visited.length
         requires unvisited <= nodes.length
-        terminates by 1048577u64 * unvisited + sp
-    {
+        terminates by 1048577u64 * unvisited + sp {
         transition sp == 0u64 {
             true -> LateSelectionCollectResult { status: IRQ_STATUS_OK, count: count },
             false -> {
@@ -404,8 +399,7 @@ public machine collect_late_static_selections(
     requires arg_children.length <= 1048576u64
     requires work_stack.length >= 2u64
     requires work_stack.length <= 1048576u64
-    requires out_pairs.length <= 1048576u64
-{
+    requires out_pairs.length <= 1048576u64 {
     let init_res: LateSelectionCollectResult = match has_registrar_selection {
         true ->
             match out_pairs.length > 0u64 {
@@ -427,6 +421,7 @@ public machine collect_late_static_selections(
             drain(nodes, arg_children, work_stack, 2u64, out_pairs, init_res.count, @mutable seen[..], 0u64)
         }
     }
+
     machine seen_node(
         seen: @[u32],
         seen_len: u64,
@@ -435,8 +430,7 @@ public machine collect_late_static_selections(
     ) -> bool
         requires seen_len <= seen.length
         requires idx <= seen_len
-        terminates by seen_len - idx
-    {
+        terminates by seen_len - idx {
         transition idx == seen_len {
             true -> false,
             false -> {
@@ -447,6 +441,7 @@ public machine collect_late_static_selections(
             }
         }
     }
+
     machine drain(
         nodes: @[StaticArgNode],
         arg_children: @[u32],
@@ -465,8 +460,7 @@ public machine collect_late_static_selections(
         requires count <= out_pairs.length
         requires 256u64 <= seen.length
         requires seen_len <= 256u64
-        terminates by 1048577u64 * (256u64 - seen_len) + sp
-    {
+        terminates by 1048577u64 * (256u64 - seen_len) + sp {
         transition sp == 0u64 {
             true -> LateSelectionCollectResult { status: IRQ_STATUS_OK, count: count },
             false -> {
@@ -539,9 +533,9 @@ public machine filter_finalizable_late_selections(
     requires pair_count <= pairs.length
     requires symbol_valid.length <= 1048576u64
     requires selection_row_kind.length <= 1048576u64
-    requires out_finalized.length <= 1048576u64
-{
+    requires out_finalized.length <= 1048576u64 {
     walk(pairs, pair_count, symbol_valid, selection_row_kind, out_finalized, 0u64, 0u64)
+
     machine walk(
         pairs: @[LateSelectionPair],
         pair_count: u64,
@@ -558,8 +552,7 @@ public machine filter_finalizable_late_selections(
         requires out_finalized.length <= 1048576u64
         requires i <= pair_count
         requires count <= out_finalized.length
-        terminates by pair_count - i
-    {
+        terminates by pair_count - i {
         transition i == pair_count {
             true -> LateSelectionCollectResult { status: IRQ_STATUS_OK, count: count },
             false -> {

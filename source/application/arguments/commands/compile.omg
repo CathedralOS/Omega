@@ -23,8 +23,7 @@ public machine parse_build(
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery
     blocks?
-    terminates?
-{
+    terminates? {
     mutable options: |compile|::BuildOptions = |compile|::BuildOptions { bare: bare, .. };
     blocks? build_arguments(args, output, names, inputs, @mutable options, !bare)
 }
@@ -37,8 +36,7 @@ machine finish_build(
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery
     blocks?
-    terminates?
-{
+    terminates? {
     options.verbose = verbose;
     options.has_test_selectors = inputs.test_selection.count != 0;
     let decision: |compile|::BuildDecision = |compile|::finish_build_arguments(options);
@@ -76,8 +74,7 @@ machine parse_list_profiles(
     output: @mutable [u8]
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments
-    terminates?
-{
+    terminates? {
     let value_index: u64 = args.index;
     transition |cursor|::next_value(args, output) {
         |argv|::ArgumentRead::End -> |request|::Invocation::ListProfilesUsage,
@@ -105,8 +102,7 @@ machine parse_program_binding(
     output: @mutable [u8],
     options: @mutable |compile|::BuildOptions
 ) -> BuildStep
-    reaches |process|::ProcessArguments
-{
+    reaches |process|::ProcessArguments {
     transition |cursor|::next_value(args, output) {
         |argv|::ArgumentRead::End -> BuildStep::Stop {
                 command: |request|::Invocation::BuildUsage { reason: |compile|::BuildRefusal::MissingGrantValue }
@@ -164,8 +160,7 @@ machine build_arguments(
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery
     blocks?
-    terminates?
-{
+    terminates? {
     transition |cursor|::next_argument(args, output, false) {
         |argv|::ArgumentRead::End -> blocks? finish_build(args.verbose, output, inputs, options),
         |argv|::ArgumentRead::Ok { length } -> {

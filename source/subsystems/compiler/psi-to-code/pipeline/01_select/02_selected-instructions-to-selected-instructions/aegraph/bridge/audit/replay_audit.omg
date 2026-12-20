@@ -136,8 +136,7 @@ machine index_in_bounds(
     offset: u64,
     limit: u64
 ) -> u64
-    ensures result <= limit
-{
+    ensures result <= limit {
     match start <= limit {
         true -> {
             let remaining: u64 = limit - start;
@@ -263,8 +262,7 @@ machine fill_identity_order(
     slot_index: u64
 )
     requires slot_index <= item_count
-    terminates by item_count - slot_index
-{
+    terminates by item_count - slot_index {
     transition slot_index < item_count && slot_index < order.length {
         true -> {
             order[slot_index] = slot_index;
@@ -281,8 +279,7 @@ machine collect_output_stages_loop(
     stage_count: @mutable u64
 )
     requires plan_index <= plans.length
-    terminates by plans.length - plan_index
-{
+    terminates by plans.length - plan_index {
     transition plan_index < plans.length {
         true -> {
             let stage: StagePlanRecord = plans[plan_index];
@@ -339,8 +336,7 @@ machine stage_order_is_sorted_loop(
 ) -> bool
     requires count <= stage_order.length
     requires idx > 0u64 && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> true,
         true ->
@@ -359,8 +355,7 @@ machine stage_order_sift_down(
 )
     requires heap_size <= stage_order.length
     requires root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -398,8 +393,7 @@ machine stage_order_heapify_loop(
 )
     requires heap_size <= stage_order.length
     requires next_root <= heap_size
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -416,8 +410,7 @@ machine stage_order_extract_loop(
     heap_size: u64
 )
     requires heap_size <= stage_order.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -437,8 +430,7 @@ machine sort_stage_order_loop(
     stage_count: u64,
     slot_index: u64
 )
-    requires slot_index <= stage_count
-{
+    requires slot_index <= stage_count {
     let count: u64 = match stage_count <= stage_order.length {
         true -> stage_count,
         false -> stage_order.length
@@ -497,8 +489,7 @@ machine output_order_is_sorted_loop(
 ) -> bool
     requires count <= output_order.length
     requires idx > 0u64 && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> true,
         true ->
@@ -517,8 +508,7 @@ machine output_order_sift_down(
 )
     requires heap_len <= output_order.length
     requires root < heap_len
-    terminates by heap_len - root
-{
+    terminates by heap_len - root {
     let tail_count: u64 = heap_len - root;
     transition tail_count > root + 1u64 {
         false -> {},
@@ -556,8 +546,7 @@ machine output_order_heapify_loop(
 )
     requires heap_len <= output_order.length
     requires next_root <= heap_len
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -574,8 +563,7 @@ machine output_order_extract_loop(
     heap_len: u64
 )
     requires heap_len <= output_order.length
-    terminates by heap_len
-{
+    terminates by heap_len {
     match heap_len <= 1u64 {
         true -> {},
         false -> {
@@ -595,8 +583,7 @@ machine sort_output_order_loop(
     output_count: u64,
     slot_index: u64
 )
-    requires slot_index <= output_count
-{
+    requires slot_index <= output_count {
     let count: u64 = match output_count <= output_order.length {
         true -> output_count,
         false -> output_order.length
@@ -622,8 +609,7 @@ machine collect_stage_visits_loop(
     visit_count: @mutable u64
 )
     requires visit_index <= visits.length
-    terminates by visits.length - visit_index
-{
+    terminates by visits.length - visit_index {
     transition visit_index < visits.length {
         true -> {
             let visit: FunctionObservationRecord = visits[visit_index];
@@ -657,8 +643,7 @@ machine find_latest_prior_visit_loop(
     best_visit_index: u64
 ) -> u64
     requires slot_index <= visit_count
-    terminates by visit_count - slot_index
-{
+    terminates by visit_count - slot_index {
     match slot_index < visit_count && slot_index < visit_order.length {
         false ->
             match best_found {
@@ -712,8 +697,7 @@ machine compare_observation_slots_loop(
     totals: @mutable FinalAuditTotals
 )
     requires slot_index <= slot_count
-    terminates by slot_count - slot_index
-{
+    terminates by slot_count - slot_index {
     transition slot_index < slot_count && !totals.word_mismatch {
         true -> {
             let before_pos: u64 = index_in_bounds(before_start, slot_index, visit_values.length);
@@ -745,8 +729,7 @@ machine check_stage_output_rows_loop(
     checked_functions: @mutable u64
 ) -> u8
     requires offset <= stage.function_count
-    terminates by stage.function_count - offset
-{
+    terminates by stage.function_count - offset {
     match offset < stage.function_count {
         false -> AUDIT_STATUS_OK,
         true -> {
@@ -854,8 +837,7 @@ machine reconcile_stages_loop(
     checked_functions: @mutable u64
 ) -> u8
     requires stage_slot <= stage_count
-    terminates by stage_count - stage_slot
-{
+    terminates by stage_count - stage_slot {
     match stage_slot < stage_count && stage_slot < stage_order.length {
         false -> AUDIT_STATUS_OK,
         true -> {
@@ -1058,8 +1040,7 @@ machine compare_hop_slices_loop(
     hop_offset: u64
 ) -> i8
     requires hop_offset <= len_a
-    terminates by len_a - hop_offset
-{
+    terminates by len_a - hop_offset {
     match hop_offset < len_a && hop_offset < len_b {
         false -> cmp_u64(len_a, len_b),
         true -> {
@@ -1096,8 +1077,7 @@ machine hop_slice_is_prefix_loop(
     hop_offset: u64
 ) -> bool
     requires hop_offset <= prefix_len
-    terminates by prefix_len - hop_offset
-{
+    terminates by prefix_len - hop_offset {
     match prefix_len > full_len {
         true -> false,
         false ->
@@ -1198,8 +1178,7 @@ machine contract_order_is_sorted_loop(
 ) -> bool
     requires count <= order.length
     requires idx > 0u64 && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> true,
         true ->
@@ -1219,8 +1198,7 @@ machine contract_order_sift_down(
 )
     requires heap_size <= order.length
     requires root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -1259,8 +1237,7 @@ machine contract_order_heapify_loop(
 )
     requires heap_size <= order.length
     requires next_root <= heap_size
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -1278,8 +1255,7 @@ machine contract_order_extract_loop(
     heap_size: u64
 )
     requires heap_size <= order.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -1300,8 +1276,7 @@ machine sort_contract_order_loop(
     count: u64,
     slot_index: u64
 )
-    requires slot_index <= count
-{
+    requires slot_index <= count {
     let n: u64 = match count <= order.length {
         true -> count,
         false -> order.length
@@ -1326,8 +1301,7 @@ machine check_contract_spans_loop(
     contract_index: u64
 ) -> u8
     requires contract_index <= contracts.length
-    terminates by contracts.length - contract_index
-{
+    terminates by contracts.length - contract_index {
     match contract_index < contracts.length {
         false -> AUDIT_STATUS_OK,
         true -> {
@@ -1353,8 +1327,7 @@ machine check_disjoint_adjacent_loop(
     slot_index: u64
 ) -> u8
     requires slot_index <= count
-    terminates by count - slot_index
-{
+    terminates by count - slot_index {
     match count > 1u64 && slot_index < count - 1u64 && slot_index + 1u64 < order.length {
         false -> AUDIT_STATUS_OK,
         true -> {
@@ -1416,8 +1389,7 @@ machine find_input_contract_binary_loop(
     remaining_span: u64
 ) -> u64
     requires low_index <= inputs.length && remaining_span <= inputs.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     match remaining_span == 0u64 {
         true -> inputs.length,
         false -> {
@@ -1510,8 +1482,7 @@ machine walk_inline_hops_loop(
     expected_hi: u64
 ) -> u8
     requires hop_offset <= path_len
-    terminates by path_len - hop_offset
-{
+    terminates by path_len - hop_offset {
     match current_source_index < inputs.length {
         false -> AUDIT_STATUS_MISSING_SOURCE_CONTRACT,
         true -> {
@@ -1607,8 +1578,7 @@ machine contract_range_lower_bound(
 ) -> u64
     requires low_index <= contracts.length && remaining_span <= contracts.length - low_index
     ensures result <= contracts.length
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     match remaining_span == 0u64 {
         true -> low_index,
         false -> {
@@ -1658,8 +1628,7 @@ machine contract_range_upper_bound(
 ) -> u64
     requires low_index <= contracts.length && remaining_span <= contracts.length - low_index
     ensures result <= contracts.length
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     match remaining_span == 0u64 {
         true -> low_index,
         false -> {
@@ -1713,8 +1682,7 @@ machine check_visit_contracts_range_loop(
     hop_count: @mutable u64
 ) -> u8
     requires cursor <= end_pos
-    terminates by end_pos - cursor
-{
+    terminates by end_pos - cursor {
     match cursor < end_pos && cursor < visit_order.length {
         false -> AUDIT_STATUS_OK,
         true -> {
@@ -1788,8 +1756,7 @@ machine compare_last_visit_to_output_loop(
     published_count: @mutable u64
 ) -> u8
     requires offset <= pair_count
-    terminates by pair_count - offset
-{
+    terminates by pair_count - offset {
     match offset < pair_count {
         false -> AUDIT_STATUS_OK,
         true -> {
@@ -1859,8 +1826,7 @@ machine collect_stage_passes_loop(
     pass_count: @mutable u64
 )
     requires pass_index <= passes.length
-    terminates by passes.length - pass_index
-{
+    terminates by passes.length - pass_index {
     transition pass_index < passes.length {
         true -> {
             let pass_row: VisitPassRecord = passes[pass_index];
@@ -1924,8 +1890,7 @@ machine pass_order_is_sorted_loop(
 ) -> bool
     requires count <= pass_order.length
     requires idx > 0u64 && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> true,
         true ->
@@ -1944,8 +1909,7 @@ machine pass_order_sift_down(
 )
     requires heap_size <= pass_order.length
     requires root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -1983,8 +1947,7 @@ machine pass_order_heapify_loop(
 )
     requires heap_size <= pass_order.length
     requires next_root <= heap_size
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -2001,8 +1964,7 @@ machine pass_order_extract_loop(
     heap_size: u64
 )
     requires heap_size <= pass_order.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -2022,8 +1984,7 @@ machine sort_pass_order_loop(
     pass_count: u64,
     slot_index: u64
 )
-    requires slot_index <= pass_count
-{
+    requires slot_index <= pass_count {
     let n: u64 = match pass_count <= pass_order.length {
         true -> pass_count,
         false -> pass_order.length
@@ -2062,8 +2023,7 @@ machine process_stage_passes_loop(
     published_count: @mutable u64
 ) -> u8
     requires pass_slot <= pass_count
-    terminates by pass_count - pass_slot
-{
+    terminates by pass_count - pass_slot {
     match pass_slot < pass_count && pass_slot < pass_order.length {
         false -> AUDIT_STATUS_OK,
         true -> {
@@ -2202,8 +2162,7 @@ machine reconcile_origin_pairs_loop(
     pass_order: @mutable [u64]
 ) -> u8
     requires pair_slot <= plans.length
-    terminates by plans.length - pair_slot
-{
+    terminates by plans.length - pair_slot {
     match plans.length >= 2u64 && pair_slot <= plans.length - 2u64 {
         false -> AUDIT_STATUS_OK,
         true -> {

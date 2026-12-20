@@ -11,8 +11,7 @@ public machine write(
     unmatched: @[bool],
     prefix: @[u8]
 )
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     visit(registrations, unmatched, prefix, 0)
 
     machine visit(
@@ -23,8 +22,7 @@ public machine write(
     )
         reaches |process|::StandardError
         requires index <= unmatched.length
-        terminates by unmatched.length - index
-    {
+        terminates by unmatched.length - index {
         transition {
             index >= unmatched.length || index >= groups.count || index >= groups.rows.length -> {},
             _ -> {

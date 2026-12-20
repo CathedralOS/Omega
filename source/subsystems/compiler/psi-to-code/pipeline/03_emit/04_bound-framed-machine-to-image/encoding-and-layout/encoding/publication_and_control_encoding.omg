@@ -68,8 +68,7 @@ machine copy_byte_slice(
 )
     requires source.length <= destination.length
     requires byte_index <= source.length
-    terminates by source.length - byte_index
-{
+    terminates by source.length - byte_index {
     transition byte_index < source.length {
         false -> {},
         true -> {
@@ -529,8 +528,7 @@ machine patch_windows_fixups(
     requires label_offsets.length == 4u64
     requires fixup_count <= fixups.length
     requires fixup_index <= fixup_count
-    terminates by fixup_count - fixup_index
-{
+    terminates by fixup_count - fixup_index {
     transition fixup_index < fixup_count {
         false -> WIN_ENC_OK,
         true -> {
@@ -598,8 +596,7 @@ public machine encode_windows_internet_steps(
         requires step_index <= steps.length
         requires byte_pos <= out_bytes.length
         requires fixup_count <= fixups.length
-        terminates by steps.length - step_index
-    {
+        terminates by steps.length - step_index {
         transition step_index < steps.length {
             false -> {
                 let patch_status: u8 = patch_windows_fixups(@label_set[..], @label_offsets[..], @fixups[..], fixup_count, 0u64, out_bytes);

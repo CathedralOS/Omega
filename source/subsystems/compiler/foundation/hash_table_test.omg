@@ -17,8 +17,7 @@ public data FoundationHashTableTestBufs {
 public data FoundationHashTableTestFn = machine(bufs: @mutable FoundationHashTableTestBufs) crashes? Trap;
 
 public machine with_foundation_hash_table_bufs<const Test: FoundationHashTableTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: FoundationHashTableTestBufs;
     Test(@mutable bufs);
 }
@@ -33,8 +32,7 @@ public trait FoundationHashTableTests {
 machine require_ok(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -47,8 +45,7 @@ public machine test_wired_foundation_hash_table_insert_rehash_reset_and_refusals
     bufs: @mutable FoundationHashTableTestBufs
 )
     satisfies FoundationHashTableTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let pool: @[u8] = "k0k1k2k3k4k5k0";
     mutable state: |fnv_ht|::FnvTableState = |ht|::init_span_hash_table();
 

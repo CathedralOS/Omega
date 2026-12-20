@@ -14,8 +14,7 @@ public trait TerminalWorkTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -25,16 +24,14 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_budget_only_meter()
     satisfies TerminalWorkTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable m: |mtr|::WorkMeter;
     |mtr|::meter_init_budget_only(@mutable m, 7u64);
     let site: |sch|::WorkChargeSite = |sch|::site_operation(401u64);
@@ -52,8 +49,7 @@ public machine test_budget_only_meter()
 
 public machine test_schedule_and_meter_budget()
     satisfies TerminalWorkTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Schedule identity rejects zero and distinguishes markers.
     let zero_id: |sch|::WorkScheduleIdentity = |sch|::work_schedule_identity_new(0u64);
     require_true(!zero_id.valid);
@@ -117,8 +113,7 @@ public machine test_schedule_and_meter_budget()
 
 public machine test_payment_refusal_sparse_and_wire_roundtrip()
     satisfies TerminalWorkTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Payment source with limit 4 allows 4 charges across dense + sparse sites, then refuses 5th.
     mutable m: |mtr|::WorkMeter;
     |mtr|::meter_init_with_payment(@mutable m, |mtr|::payment_with_limit(4u64), true, 10u64);
@@ -188,8 +183,7 @@ public machine test_payment_refusal_sparse_and_wire_roundtrip()
         buf: @[u8],
         written: u64
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         transition written <= buf.length {
             true -> {
                 mutable r: |rr|::RecordReader;
@@ -208,8 +202,7 @@ public machine test_payment_refusal_sparse_and_wire_roundtrip()
 
 public machine test_wired_work_entrypoints()
     satisfies TerminalWorkTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable attr_map: |attr|::WorkAttributionMap;
     |attr|::attr_map_init(@mutable attr_map);
     require_true(|ep|::work_attr_map_is_empty(@attr_map));
@@ -223,8 +216,7 @@ public machine test_wired_work_entrypoints()
 
 public machine test_unbounded_work_attribution_slices_past_caps()
     satisfies TerminalWorkTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Dense slices of 160 (> DENSE_SITE_CAP = 128) and sparse slices of 40 (> SPARSE_SITE_CAP = 32).
     mutable hdr: |attr|::WorkAttributionHeader = |ep|::work_attr_header_empty();
     mutable ops: [|sch|::WorkAttribution; 160];
@@ -350,8 +342,7 @@ public machine test_unbounded_work_attribution_slices_past_caps()
     )
         requires step <= total && total == 40u64
         terminates by total - step
-        crashes? Trap
-    {
+        crashes? Trap {
         transition step == total {
             true -> {},
             false -> {
@@ -382,8 +373,7 @@ public machine test_unbounded_work_attribution_slices_past_caps()
     )
         requires step <= total && total == 36u64
         terminates by total - step
-        crashes? Trap
-    {
+        crashes? Trap {
         transition step == total {
             true -> {},
             false -> {
@@ -412,8 +402,7 @@ public machine test_unbounded_work_attribution_slices_past_caps()
         buf: @[u8],
         written: u64
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         transition written <= buf.length {
             true -> {
                 // Undersized 32-slot sparse buffer fails closed with ATTR_ERR_CAPACITY.

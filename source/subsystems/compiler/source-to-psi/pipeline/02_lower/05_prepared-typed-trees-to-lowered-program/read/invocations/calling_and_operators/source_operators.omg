@@ -65,8 +65,7 @@ machine collect_or_loop(
     requires sp <= work.length
     requires out_len <= out_ors.length
     ensures result <= out_ors.length
-    terminates by steps_left
-{
+    terminates by steps_left {
     match sp == 0u64 || steps_left == 0u64 {
         true -> out_len,
         false -> {
@@ -115,8 +114,7 @@ public machine collect_vacuous_or_nodes(
     work: @mutable [u64],
     out_ors: @mutable [u64]
 ) -> u64
-    ensures result <= out_ors.length
-{
+    ensures result <= out_ors.length {
     match root < nodes.length {
         false -> 0u64,
         true -> {
@@ -204,8 +202,7 @@ machine scan_selections_loop(
     pending: bool
 ) -> SelectionScanResult
     requires idx <= selections.length
-    terminates by selections.length - idx
-{
+    terminates by selections.length - idx {
     match idx < selections.length {
         false -> SelectionScanResult { status: OP_OK, saw_operator: saw_operator, pending: pending },
         true -> {

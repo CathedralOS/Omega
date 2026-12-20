@@ -43,8 +43,7 @@ public machine direct_bit_address(
     requires byte_offset <= 1000000u64
     requires width_bits >= 1u64
     requires width_bits <= 128u64
-    requires bit < width_bits
-{
+    requires bit < width_bits {
     let byte_count: u64 = (width_bits + 7u64) / 8u64;
     let bit_byte: u64 = bit / 8u64;
     let shift: u64 = bit % 8u64;
@@ -74,8 +73,7 @@ machine compute_fragment_bit_address(
 ) -> u64
     requires cbo <= 1000000u64
     requires dst_lsb <= 1000000u64
-    requires rel <= 1000000u64
-{
+    requires rel <= 1000000u64 {
     let dst: u64 = dst_lsb + rel;
     let dst_byte: u64 = dst / 8u64;
     let dst_bit: u64 = dst % 8u64;
@@ -92,8 +90,7 @@ machine fragmented_bit_step(
 ) -> u64
     requires fragment_index <= len
     requires len <= frags.length
-    terminates by len - fragment_index
-{
+    terminates by len - fragment_index {
     transition fragment_index == len {
         true -> ADDR_INVALID,
         false -> {
@@ -134,8 +131,7 @@ public machine fragmented_bit_address(
     len: u64,
     bit: u64
 ) -> u64
-    requires len <= frags.length
-{
+    requires len <= frags.length {
     fragmented_bit_step(frags, 0u64, len, bit)
 }
 
@@ -147,8 +143,7 @@ machine find_field_value_step(
 ) -> FieldValueEntry
     requires value_index <= len
     requires len <= values.length
-    terminates by len - value_index
-{
+    terminates by len - value_index {
     transition value_index == len {
         true -> FieldValueEntry { field_id: field_id, known: false, value: 0u64 },
         false -> {
@@ -173,8 +168,7 @@ machine check_pair_inner_bits(
     requires first_bit < 16u64
     requires second_bit <= second_bit_len
     requires second_bit_len <= 16u64
-    terminates by second_bit_len - second_bit
-{
+    terminates by second_bit_len - second_bit {
     transition second_bit == second_bit_len {
         true -> OVERLAY_OK,
         false -> {
@@ -211,8 +205,7 @@ machine check_pair_bits_step(
     requires first_bit <= first_bit_len
     requires first_bit_len <= 16u64
     requires second_bit_len <= 16u64
-    terminates by first_bit_len - first_bit
-{
+    terminates by first_bit_len - first_bit {
     transition first_bit == first_bit_len {
         true -> OVERLAY_OK,
         false -> {
@@ -237,8 +230,7 @@ machine check_group_second_field(
     requires second_index <= fields_len
     requires fields_len <= fields.length
     requires values_len <= values.length
-    terminates by fields_len - second_index
-{
+    terminates by fields_len - second_index {
     transition second_index == fields_len {
         true -> OVERLAY_OK,
         false -> {
@@ -270,8 +262,7 @@ machine check_group_pairs_step(
     requires first_index <= fields_len
     requires fields_len <= fields.length
     requires values_len <= values.length
-    terminates by fields_len - first_index
-{
+    terminates by fields_len - first_index {
     transition first_index == fields_len {
         true -> OVERLAY_OK,
         false -> {
@@ -291,8 +282,7 @@ public machine overlay_check_group_values(
     values_len: u64
 ) -> u8
     requires fields_len <= fields.length
-    requires values_len <= values.length
-{
+    requires values_len <= values.length {
     transition fields_len <= 1u64 {
         true -> OVERLAY_OK,
         false -> check_group_pairs_step(fields, 0u64, fields_len, values, values_len)
@@ -309,8 +299,7 @@ machine member_bsearch_step(
 ) -> u64
     requires low_index <= rows.length
     requires remaining_span <= rows.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> GROUP_NOT_FOUND,
         false -> {
@@ -347,8 +336,7 @@ public machine overlay_member_group_lookup(
     record: u32,
     field: u32
 ) -> u64
-    requires len <= rows.length
-{
+    requires len <= rows.length {
     match len == 0u64 {
         true -> GROUP_NOT_FOUND,
         false -> {

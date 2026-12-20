@@ -222,8 +222,7 @@ machine count_subtree_step(
     acc: u64
 ) -> u64
     requires idx <= rows.length && acc <= idx
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     match idx == rows.length {
         true -> acc,
         false -> {
@@ -251,8 +250,7 @@ machine prune_subtree_step(
     removed: u64
 ) -> u64
     requires idx <= rows.length && removed <= idx
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     match idx == rows.length {
         true -> removed,
         false -> {
@@ -288,8 +286,7 @@ machine identity_span_step(
     cur: IdentitySpan
 ) -> IdentitySpan
     requires idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     match idx == rows.length {
         true -> cur,
         false -> {
@@ -334,8 +331,7 @@ machine guest_mutation_check_step(
     idx: u64
 ) -> u32
     requires idx <= lent_atoms.length
-    terminates by lent_atoms.length - idx
-{
+    terminates by lent_atoms.length - idx {
     match idx == lent_atoms.length {
         true -> SS_OK,
         false -> {
@@ -366,8 +362,7 @@ machine invalidate_host_atoms_step(
     idx: u64
 )
     requires idx <= atoms.length
-    terminates by atoms.length - idx
-{
+    terminates by atoms.length - idx {
     match idx == atoms.length {
         true -> {},
         false -> {
@@ -401,8 +396,7 @@ machine export_host_atom_exact_step(
     idx: u64
 ) -> HostExportOutcome
     requires idx <= atoms.length
-    terminates by atoms.length - idx
-{
+    terminates by atoms.length - idx {
     match idx == atoms.length {
         true -> HostExportOutcome { status: SS_OK, rewritten: false, exported_identity: 0u64 },
         false -> {
@@ -427,8 +421,7 @@ machine has_modified_ancestor_step(
     idx: u64
 ) -> bool
     requires idx <= atoms.length
-    terminates by atoms.length - idx
-{
+    terminates by atoms.length - idx {
     match idx == atoms.length {
         true -> false,
         false -> {
@@ -512,8 +505,7 @@ machine scan_owned_allocs_step(
     competing: bool
 ) -> OriginalAllocOutcome
     requires idx <= candidates.length && (!has_best || best_idx < candidates.length)
-    terminates by candidates.length - idx
-{
+    terminates by candidates.length - idx {
     match idx == candidates.length {
         true -> {
             transition {
@@ -582,8 +574,7 @@ machine bsearch_sorted_keys_step(
     span: u64
 ) -> KeyLookupOutcome
     requires limit_idx <= keys.length && low_idx <= limit_idx && span <= limit_idx - low_idx
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> KeyLookupOutcome { found: false, index: 0u64 },
         false -> {
@@ -742,8 +733,7 @@ machine match_steps_loop(
     seg_idx: u32
 ) -> SuffixMatchOutcome
     requires step_idx <= region.step_len && region.step_len <= 2u32 && seg_idx <= query.len && query.len <= 3u32
-    terminates by region.step_len - step_idx
-{
+    terminates by region.step_len - step_idx {
     transition {
         step_idx == region.step_len -> SuffixMatchOutcome {
                 matched: true,
@@ -843,8 +833,7 @@ public machine clear_whole_slots(
     slot_cursor: u64
 )
     requires slot_cursor <= whole_slots.length
-    terminates by whole_slots.length - slot_cursor
-{
+    terminates by whole_slots.length - slot_cursor {
     transition slot_cursor < whole_slots.length {
         false -> {},
         true -> {
@@ -875,8 +864,7 @@ machine whole_hash_bucket(
     slot_capacity: u64
 ) -> u64
     requires slot_capacity > 0u64
-    ensures result < slot_capacity
-{
+    ensures result < slot_capacity {
     let mixed: u64 = identity ^ (identity >> 32u64) ^ (identity >> 16u64);
     mixed % slot_capacity
 }
@@ -888,8 +876,7 @@ machine whole_contains_probe(
     steps: u64
 ) -> bool
     requires slots.length > 0u64 && bucket < slots.length && steps <= slots.length
-    terminates by steps
-{
+    terminates by steps {
     match steps == 0u64 {
         true -> false,
         false -> {
@@ -939,8 +926,7 @@ machine whole_insert_probe(
     steps: u64
 ) -> bool
     requires slots.length > 0u64 && bucket < slots.length && steps <= slots.length
-    terminates by steps
-{
+    terminates by steps {
     match steps == 0u64 {
         true -> false,
         false -> {
@@ -1037,8 +1023,7 @@ machine region_exists_step(
     region_cursor: u64
 ) -> bool
     requires count <= regions.length && region_cursor <= count
-    terminates by count - region_cursor
-{
+    terminates by count - region_cursor {
     match region_cursor == count {
         true -> false,
         false ->
@@ -1101,8 +1086,7 @@ machine any_region_matches_id_step(
     region_cursor: u64
 ) -> bool
     requires count <= regions.length && region_cursor <= count
-    terminates by count - region_cursor
-{
+    terminates by count - region_cursor {
     match region_cursor == count {
         true -> false,
         false ->
@@ -1146,8 +1130,7 @@ machine ref_retained_step(
     region_cursor: u64
 ) -> bool
     requires count <= regions.length && region_cursor <= count
-    terminates by count - region_cursor
-{
+    terminates by count - region_cursor {
     match region_cursor == count {
         true -> false,
         false -> {
@@ -1194,8 +1177,7 @@ machine view_retained_step(
     region_cursor: u64
 ) -> bool
     requires count <= regions.length && region_cursor <= count
-    terminates by count - region_cursor
-{
+    terminates by count - region_cursor {
     match region_cursor == count {
         true -> false,
         false -> {
@@ -1243,8 +1225,7 @@ machine frame_array_contains_step(
     entry_cursor: u64
 ) -> bool
     requires count <= entries.length && entry_cursor <= count
-    terminates by count - entry_cursor
-{
+    terminates by count - entry_cursor {
     match entry_cursor == count {
         true -> false,
         false ->

@@ -11,8 +11,7 @@ machine assert_equal_u32(
     actual: u32,
     expected: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition actual == expected {
         true -> {},
         false -> {
@@ -25,8 +24,7 @@ machine assert_equal_bool(
     actual: bool,
     expected: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition actual == expected {
         true -> {},
         false -> {
@@ -38,8 +36,7 @@ machine assert_equal_bool(
 // 1. Place overlap fast-rejects distinct roots and distinguishes sibling fields vs dynamic indices.
 public machine test_place_overlap_root_and_segments()
     satisfies Stage05PlaceOverlapAndWavesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable places: [|place_overlap|::ExactPlaceNode; 5];
     // 0: root 10
     places[0u64] = |place_overlap|::ExactPlaceNode {
@@ -118,8 +115,7 @@ machine init_deep_chain(
     parent: u32
 )
     requires places.length >= 19u64 && index <= 19u64
-    terminates by 19u64 - index
-{
+    terminates by 19u64 - index {
     match index < 19u64 {
         false -> {},
         true -> {
@@ -138,8 +134,7 @@ machine init_deep_chain(
 // 2. Dispatch invalidation clears only overlapping active payload selections.
 public machine test_dispatch_payload_invalidation()
     satisfies Stage05PlaceOverlapAndWavesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable places: [|place_overlap|::ExactPlaceNode; 3];
     places[0u64] = |place_overlap|::ExactPlaceNode {
         is_root: true,
@@ -175,8 +170,7 @@ public machine test_dispatch_payload_invalidation()
 // 3. Specialization wave partitioning separates direct and polymorphic applications in order.
 public machine test_specialization_wave_partition_and_boundary_gate()
     satisfies Stage05PlaceOverlapAndWavesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_equal_u32(|specialization_waves|::classify_boundary_publish_gate(0u32, 0u32), |specialization_waves|::BOUNDARY_GATE_SKIP_EMPTY);
     assert_equal_u32(|specialization_waves|::classify_boundary_publish_gate(1u32, 0u32), |specialization_waves|::BOUNDARY_GATE_CONFLICT_ALREADY_PUBLISHED);
     assert_equal_u32(|specialization_waves|::classify_boundary_publish_gate(0u32, 2u32), |specialization_waves|::BOUNDARY_GATE_PUBLISH);
@@ -211,8 +205,7 @@ public machine test_specialization_wave_partition_and_boundary_gate()
 // 4. Polymorphic instance merging joins effects and rejects template commitment mismatches.
 public machine test_polymorphic_effect_merging()
     satisfies Stage05PlaceOverlapAndWavesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable instances: [|specialization_waves|::PolymorphicInstanceEffects; 2];
     instances[0u64] = |specialization_waves|::PolymorphicInstanceEffects {
         template_commitment_hash: 999u64,
@@ -256,8 +249,7 @@ public machine test_polymorphic_effect_merging()
 // 5. TemplateCommitments uses O(1) monotonic-tail fast path and falls back to sorted insert on out-of-order keys.
 public machine test_template_commitments_monotonic_tail_and_empty_staged_gate()
     satisfies Stage05PlaceOverlapAndWavesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_equal_bool(|specialization_waves|::should_run_specialization_fixpoint(0u64), false);
     assert_equal_bool(|specialization_waves|::should_run_specialization_fixpoint(2u64), true);
 
@@ -314,8 +306,7 @@ public machine test_template_commitments_monotonic_tail_and_empty_staged_gate()
 
 public machine test_place_touch_and_waves_entrypoints_wiring()
     satisfies Stage05PlaceOverlapAndWavesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let places: [|place_overlap|::ExactPlaceNode; 1] = [|place_overlap|::ExactPlaceNode { is_root: true, root_identifier: 0u32, parent_place: |place_overlap|::PLACE_ABSENT, segment_kind: 0u32, segment_value: 0u32 }];
     assert_equal_u32(|entry|::root_place_of(@places[..], 0u32), 0u32);
     assert_equal_bool(|entry|::places_may_touch(@places[..], 0u32, 0u32), true);
@@ -329,8 +320,7 @@ machine fill_deep_place_chain_loop(
     end_idx: u64
 )
     requires end_idx <= places.length && idx >= 1u64 && idx <= end_idx && end_idx <= 128u64
-    terminates by end_idx - idx
-{
+    terminates by end_idx - idx {
     transition idx < end_idx {
         false -> {},
         true -> {
@@ -349,8 +339,7 @@ machine fill_deep_place_chain_loop(
 
 public machine test_unbounded_deep_place_root_and_scratch_overlap()
     satisfies Stage05PlaceOverlapAndWavesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 80-segment deep place chain (> old 64-step root_place_of cap and > old 16-segment buffer).
     // 0: root 10; 1..80: field(1) repeated 80 times; 81: child of 79 with field(2) (diverges at depth 80).
     mutable places: [|place_overlap|::ExactPlaceNode; 82];

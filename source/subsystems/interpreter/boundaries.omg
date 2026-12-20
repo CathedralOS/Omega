@@ -50,8 +50,7 @@ machine find_boundary_loop(
     idx: u64
 ) -> BoundaryLookup
     requires idx <= boundaries.length
-    terminates by boundaries.length - idx
-{
+    terminates by boundaries.length - idx {
     transition idx >= boundaries.length {
         true -> BoundaryLookup { found: false, index: 0u64 },
         false ->
@@ -76,8 +75,7 @@ machine slice_matches_at(
     i: u64
 ) -> bool
     requires start <= haystack.length, needle.length <= haystack.length - start, i <= needle.length
-    terminates by needle.length - i
-{
+    terminates by needle.length - i {
     transition i >= needle.length {
         true -> true,
         false ->
@@ -94,8 +92,7 @@ machine contains_subslice_loop(
     pos: u64
 ) -> bool
     requires needle.length <= haystack.length, pos <= haystack.length
-    terminates by haystack.length - pos
-{
+    terminates by haystack.length - pos {
     transition pos > haystack.length - needle.length {
         true -> false,
         false ->
@@ -173,8 +170,7 @@ machine scan_export_members(
     boundary_id: u64,
     remaining: u64
 ) -> ProviderMachineLookup
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true -> ProviderMachineLookup { found: false, machine_id: 0u64 },
         false -> {
@@ -199,8 +195,7 @@ machine scan_provider_exports(
     idx: u64
 ) -> ProviderMachineLookup
     requires idx <= exports.length
-    terminates by exports.length - idx
-{
+    terminates by exports.length - idx {
     transition idx >= exports.length {
         true -> ProviderMachineLookup { found: false, machine_id: 0u64 },
         false -> {

@@ -56,8 +56,7 @@ machine find_declared_field_index(
     remaining_span: u64
 ) -> u64
     requires low_index <= sorted_declared_hashes.length && remaining_span <= sorted_declared_hashes.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> sorted_declared_hashes.length,
         false -> {
@@ -92,8 +91,7 @@ machine clear_counts(
     slot_index: u64
 )
     requires slot_index <= counts.length
-    terminates by counts.length - slot_index
-{
+    terminates by counts.length - slot_index {
     transition slot_index >= counts.length {
         true -> {},
         false -> {
@@ -110,8 +108,7 @@ machine count_hash_occurrences(
     matched_count: u32
 ) -> u32
     requires scan_index <= hashes.length
-    terminates by hashes.length - scan_index
-{
+    terminates by hashes.length - scan_index {
     transition scan_index >= hashes.length {
         true -> matched_count,
         false ->
@@ -149,8 +146,7 @@ public machine validate_struct_literal_field_roster(
         authored_index: u64
     )
         requires authored_index <= authored_field_hashes.length
-        terminates by authored_field_hashes.length - authored_index
-    {
+        terminates by authored_field_hashes.length - authored_index {
         transition authored_index >= authored_field_hashes.length {
             true -> {},
             false -> {
@@ -178,8 +174,7 @@ public machine validate_struct_literal_field_roster(
         authored_index: u64
     ) -> u32
         requires authored_index <= authored_field_hashes.length
-        terminates by authored_field_hashes.length - authored_index
-    {
+        terminates by authored_field_hashes.length - authored_index {
         transition authored_index >= authored_field_hashes.length {
             true -> ROSTER_STATUS_OK,
             false -> {

@@ -34,16 +34,14 @@ public machine inline_bitset_new(
 machine bit_mask_u64(
     offset: u64
 ) -> u64
-    requires offset < 64u64
-{
+    requires offset < 64u64 {
     1u64 << offset
 }
 
 machine low_bits_mask(
     bit_count: u64
 ) -> u64
-    requires bit_count <= 64u64
-{
+    requires bit_count <= 64u64 {
     match bit_count == 0u64 {
         true -> 0u64,
         false ->
@@ -62,8 +60,7 @@ machine fill_u64_range(
 )
     requires end <= buf.length
     requires start <= end
-    terminates by end - start
-{
+    terminates by end - start {
     match start == end {
         true -> {},
         false -> {
@@ -285,8 +282,7 @@ machine check_full_words_all_ones(
 ) -> bool
     requires full_words <= spill.length
     requires index <= full_words
-    terminates by full_words - index
-{
+    terminates by full_words - index {
     match index == full_words {
         true -> true,
         false ->
@@ -374,8 +370,7 @@ machine spill_words_all_zero(
 ) -> bool
     requires limit <= spill.length
     requires index <= limit
-    terminates by limit - index
-{
+    terminates by limit - index {
     match index == limit {
         true -> true,
         false ->
@@ -412,8 +407,7 @@ machine ctz_u64(
 ) -> u64
     requires bit <= 64u64
     ensures result <= 64u64
-    terminates by 64u64 - bit
-{
+    terminates by 64u64 - bit {
     match bit == 64u64 {
         true -> 64u64,
         false ->
@@ -439,8 +433,7 @@ machine scan_spill_singleton(
 ) -> InlineBitsetSingleton
     requires limit <= spill.length
     requires index <= limit
-    terminates by limit - index
-{
+    terminates by limit - index {
     match index == limit {
         true -> InlineBitsetSingleton { found: found_already, bit_index: found_bit },
         false -> {
@@ -501,8 +494,7 @@ machine spill_intersects_loop(
 ) -> bool
     requires limit <= left.length && limit <= right.length
     requires index <= limit
-    terminates by limit - index
-{
+    terminates by limit - index {
     match index == limit {
         true -> false,
         false ->

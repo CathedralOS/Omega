@@ -365,8 +365,7 @@ machine decode_word(
 machine bl_displacement_bytes(
     word: u32
 ) -> i64
-    ensures result >= -134217728i64 && result <= 134217724i64
-{
+    ensures result >= -134217728i64 && result <= 134217724i64 {
     let imm26: u32 = word & 67108863u32;
     transition imm26 < 33554432u32 {
         true -> {
@@ -464,8 +463,7 @@ public machine decode_aarch64_generated_entry(
     ) -> u64
         requires count <= src.length && reg_index <= count && pos <= dst.length
         ensures result <= dst.length
-        terminates by count - reg_index
-    {
+        terminates by count - reg_index {
         transition reg_index < count && pos < dst.length {
             true -> {
                 dst[pos] = src[reg_index];
@@ -486,8 +484,7 @@ public machine decode_aarch64_generated_entry(
         reg_len: u64
     ) -> LoopOut
         requires bytes.length <= 4294967295u64 && offset <= bytes.length && inst_len <= insts_out.length && reg_len <= reg_pool_out.length
-        terminates by bytes.length - offset
-    {
+        terminates by bytes.length - offset {
         transition offset < bytes.length {
             true -> {
                 transition bytes.length < 4u64 || offset > bytes.length - 4u64 {

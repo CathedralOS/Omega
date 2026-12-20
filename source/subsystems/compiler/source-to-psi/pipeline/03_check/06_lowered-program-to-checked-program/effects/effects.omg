@@ -17,8 +17,7 @@ public machine stage06_effects_find_service_decl(
     service_count: u64,
     target_id: u64
 ) -> u64
-    requires service_count <= services.length
-{
+    requires service_count <= services.length {
     |ceil|::find_service_decl(services, service_count, target_id)
 }
 
@@ -59,8 +58,7 @@ public machine stage06_effects_validate_static_reach_module(
     requires app_root_count <= app_roots.length
     requires app_arg_count <= app_args.length
     requires conformance_count <= conformances.length
-    requires generic_decl_count <= generic_decls.length
-{
+    requires generic_decl_count <= generic_decls.length {
     |sreach|::validate_static_reach_module(
         machines,
         machine_count,

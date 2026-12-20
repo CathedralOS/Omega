@@ -114,8 +114,7 @@ machine path_eq(
     requires path_len <= path.length
     requires t_start <= t_end && t_end <= target.length
     requires idx <= path_len
-    terminates by path_len - idx
-{
+    terminates by path_len - idx {
     match path_len != t_end - t_start {
         true -> false,
         false ->
@@ -140,8 +139,7 @@ machine path_in_table(
 ) -> bool
     requires path_len <= path.length
     requires entry_idx <= entry_count && entry_count < offsets.length
-    terminates by entry_count - entry_idx
-{
+    terminates by entry_count - entry_idx {
     match entry_idx < entry_count {
         false -> false,
         true -> {
@@ -177,8 +175,7 @@ machine inline_dfs_step(
 ) -> InlineCheckResult
     requires decls.length <= memo.length
     requires sp <= stack.length
-    terminates by steps_remaining
-{
+    terminates by steps_remaining {
     match steps_remaining == 0u64 {
         true -> InlineCheckResult { status: |lin|::STATUS_OK, is_inline: false },
         false ->
@@ -603,8 +600,7 @@ public machine inline_array_element_into(
     memo: @mutable [u8],
     stack: @mutable [InlineFrame]
 ) -> InlineCheckResult
-    requires decls.length <= memo.length
-{
+    requires decls.length <= memo.length {
     inline_dfs_step(decls, fields, cases, memo, stack, 0u64, true, elem_type, false, false, 1048576u64)
 }
 
@@ -615,8 +611,7 @@ public machine inline_array_element(
     elem_type: u64,
     memo: @mutable [u8]
 ) -> InlineCheckResult
-    requires decls.length <= memo.length
-{
+    requires decls.length <= memo.length {
     mutable stack: [InlineFrame; 64];
     inline_array_element_into(decls, fields, cases, elem_type, memo, @mutable stack[..])
 }
@@ -627,8 +622,7 @@ machine zero_memo(
     end: u64
 )
     requires at <= end && end <= memo.length
-    terminates by end - at
-{
+    terminates by end - at {
     match at < end {
         false -> {},
         true -> {
@@ -647,8 +641,7 @@ machine visit_leaf(
     acc: LeafWalkResult
 ) -> LeafWalkResult
     requires path_len <= path_buf.length
-    requires target_count < target_offsets.length
-{
+    requires target_count < target_offsets.length {
     let now_matched: bool = match acc.matched {
         true -> true,
         false -> path_in_table(path_buf, path_len, target_offsets, target_segs, 0u64, target_count)
@@ -686,8 +679,7 @@ machine walk_stack_step(
     requires est_count < est_offsets.length
     requires target_count < target_offsets.length
     requires sp <= stack.length
-    terminates by steps_remaining
-{
+    terminates by steps_remaining {
     match sp == 0u64 {
         true -> acc,
         false ->
@@ -1362,8 +1354,7 @@ public machine walk_any_leaf_into(
     requires initial_len <= path_buf.length
     requires decls.length <= memo.length
     requires est_count < est_offsets.length
-    requires target_count < target_offsets.length
-{
+    requires target_count < target_offsets.length {
     zero_memo(memo, 0u64, decls.length);
     let init: LeafWalkResult = LeafWalkResult {
         status: |lin|::STATUS_OK,
@@ -1542,8 +1533,7 @@ public machine walk_any_leaf(
     requires initial_len <= path_buf.length
     requires decls.length <= memo.length
     requires est_count < est_offsets.length
-    requires target_count < target_offsets.length
-{
+    requires target_count < target_offsets.length {
     mutable inline_stack: [InlineFrame; 64];
     mutable walk_stack: [WalkFrame; 64];
     walk_any_leaf_into(

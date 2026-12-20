@@ -10,8 +10,7 @@ public trait Stage04ReflectionTargetsTests {
 machine assert_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -33,8 +32,7 @@ machine make_symbol(
 
 public machine test_prepare_and_lookup_reflection_targets_handles_unsorted_ranges_and_generations()
     satisfies Stage04ReflectionTargetsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable entries: [|targets|::ReflectionTargetEntry; 4] = [
         |targets|::ReflectionTargetEntry {
             symbol: make_symbol(50u32, 2u32),
@@ -74,8 +72,7 @@ public machine test_prepare_and_lookup_reflection_targets_handles_unsorted_range
 
 public machine test_find_reflection_site_from_resumes_after_rewritten_prefix()
     satisfies Stage04ReflectionTargetsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable entries: [|targets|::ReflectionTargetEntry; 2] = [
         |targets|::ReflectionTargetEntry {
             symbol: make_symbol(12u32, 1u32),
@@ -126,8 +123,7 @@ public machine test_find_reflection_site_from_resumes_after_rewritten_prefix()
 
 public machine test_statement_replacement_in_place_fast_path()
     satisfies Stage04ReflectionTargetsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Single Call sharing original arguments overwrites in place in O(1).
     assert_true(|targets|::classify_statement_replacement_strategy(1u64, true, true) == |targets|::REPLACE_IN_PLACE_SHARED_CALL);
     // Multi-statement record expansion or non-shared arguments rebuild body span.
@@ -138,8 +134,7 @@ public machine test_statement_replacement_in_place_fast_path()
 
 public machine test_case_info_schema_field_validation()
     satisfies Stage04ReflectionTargetsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|targets|::validate_case_info_schema_fields(7u64, true, 127u8, false) == |targets|::CASE_INFO_SCHEMA_OK);
     assert_true(|targets|::validate_case_info_schema_fields(7u64, false, 127u8, false) == |targets|::CASE_INFO_SCHEMA_NOT_RECORD);
     assert_true(|targets|::validate_case_info_schema_fields(6u64, false, 63u8, false) == |targets|::CASE_INFO_SCHEMA_NOT_RECORD);

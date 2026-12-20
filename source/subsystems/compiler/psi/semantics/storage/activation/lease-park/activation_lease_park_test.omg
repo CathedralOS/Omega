@@ -8,25 +8,24 @@ public trait ActivationLeaseParkTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
     }
+
     machine ok() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_preparation_matching_and_forwarded_quals()
     satisfies ActivationLeaseParkTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|alp|::transfers_owner(|alp|::OP_PREPARE));
     require_true(|alp|::transfers_owner(|alp|::OP_OPEN_LEASE));
     require_true(|alp|::transfers_owner(|alp|::OP_RESUME_LEASE));
@@ -121,8 +120,7 @@ public machine test_preparation_matching_and_forwarded_quals()
 
 public machine test_publication_and_lease_shapes()
     satisfies ActivationLeaseParkTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let routes_ok: [u64; 2] = [|alp|::ROUTE_REPLY_ISSUER, |alp|::ROUTE_LEASE_ISSUER];
     let routes_bad: [u64; 2] = [|alp|::ROUTE_REPLY_ISSUER, |alp|::ROUTE_OTHER];
     let routes_dup: [u64; 2] = [|alp|::ROUTE_REPLY_ISSUER, |alp|::ROUTE_REPLY_ISSUER];

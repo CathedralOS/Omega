@@ -48,8 +48,7 @@ public machine register_scalar_application(
     source: |cv|::ScalarApplicationRow
 ) -> |cv|::RegisterAppResult
     requires count <= rows.length
-    ensures result.new_count <= rows.length
-{
+    ensures result.new_count <= rows.length {
     |cv|::register_scalar_application(rows, count, source)
 }
 
@@ -58,8 +57,7 @@ public machine lookup_scalar_application_type(
     count: u64,
     app_id: u64
 ) -> u64
-    requires count <= rows.length
-{
+    requires count <= rows.length {
     |cv|::lookup_scalar_application_type(rows, count, app_id)
 }
 

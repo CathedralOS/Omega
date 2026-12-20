@@ -115,8 +115,7 @@ public machine require_acyclic_relevant_into(
         idx: u64
     )
         requires len <= buf.length && idx <= len
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx < len {
             false -> {},
             true -> {
@@ -135,8 +134,7 @@ public machine require_acyclic_relevant_into(
         requires node_count <= relevant_nodes.length
         requires idx <= node_count
         requires acc <= idx
-        terminates by node_count - idx
-    {
+        terminates by node_count - idx {
         transition idx < node_count {
             false -> acc,
             true -> {
@@ -161,8 +159,7 @@ public machine require_acyclic_relevant_into(
         requires node_count <= indegree.length
         requires edges.length <= relevant_edges.length
         requires ei <= edges.length
-        terminates by edges.length - ei
-    {
+        terminates by edges.length - ei {
         transition ei < edges.length {
             false -> true,
             true ->
@@ -208,8 +205,7 @@ public machine require_acyclic_relevant_into(
         requires ei <= edges.length
         requires work_len <= node_count
         ensures result <= node_count
-        terminates by edges.length - ei
-    {
+        terminates by edges.length - ei {
         transition ei < edges.length {
             false -> work_len,
             true -> {
@@ -253,8 +249,7 @@ public machine require_acyclic_relevant_into(
         requires edges.length <= relevant_edges.length
         requires head <= work_len
         requires work_len <= node_count
-        terminates by node_count - head
-    {
+        terminates by node_count - head {
         transition head < work_len {
             false -> head,
             true -> {
@@ -277,8 +272,7 @@ machine expand_mask_bits(
     idx: u64
 )
     requires len <= out.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         false -> {},
         true -> {
@@ -406,8 +400,7 @@ public machine check_value_identity_into(
     ) -> u8
         requires steps.length <= relevant_nodes.length
         requires idx <= steps.length
-        terminates by steps.length - idx
-    {
+        terminates by steps.length - idx {
         transition idx < steps.length {
             false -> ID_OK,
             true ->
@@ -440,8 +433,7 @@ public machine check_value_identity_into(
     ) -> u8
         requires edges.length <= relevant_edges.length
         requires ei <= edges.length
-        terminates by edges.length - ei
-    {
+        terminates by edges.length - ei {
         transition ei < edges.length {
             false -> ID_OK,
             true -> {
@@ -496,8 +488,7 @@ public machine check_value_identity_into(
         idx: u64
     )
         requires len <= before_masks.length && len <= initialized.length && idx <= len
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx < len {
             false -> {},
             true -> {
@@ -524,8 +515,7 @@ public machine check_value_identity_into(
         requires steps.length <= initialized.length
         requires edges.length <= relevant_edges.length
         requires ei <= edges.length
-        terminates by edges.length - ei
-    {
+        terminates by edges.length - ei {
         transition ei < edges.length {
             false -> changed,
             true -> {
@@ -573,8 +563,7 @@ public machine check_value_identity_into(
         requires steps.length <= before_masks.length
         requires steps.length <= initialized.length
         requires edges.length <= relevant_edges.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             false -> {},
             true -> {
@@ -605,8 +594,7 @@ public machine check_value_identity_into(
         requires edges.length <= relevant_edges.length
         requires entry < steps.length
         requires establishment < steps.length
-        requires observation < steps.length
-    {
+        requires observation < steps.length {
         init_prop_buffers(before_masks, initialized, steps.length, 0u64);
         // Always start propagation at `entry` so paths bypassing `establishment` propagate 0 and fail the meet.
         initialized[entry] = true;

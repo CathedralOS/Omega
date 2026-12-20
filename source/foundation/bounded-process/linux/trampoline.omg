@@ -69,8 +69,7 @@ machine read_u32_le(
     input: @[u8],
     offset: u64
 ) -> u32
-    requires input.length >= 4u64 && offset <= input.length - 4u64
-{
+    requires input.length >= 4u64 && offset <= input.length - 4u64 {
     let b0: u32 = input[offset] as u32;
     let b1: u32 = (input[offset + 1u64] as u32) << 8u32;
     let b2: u32 = (input[offset + 2u64] as u32) << 16u32;
@@ -82,8 +81,7 @@ machine read_u64_le(
     input: @[u8],
     offset: u64
 ) -> u64
-    requires input.length >= 8u64 && offset <= input.length - 8u64
-{
+    requires input.length >= 8u64 && offset <= input.length - 8u64 {
     let low: u64 = read_u32_le(input, offset) as u64;
     let high: u64 = read_u32_le(input, offset + 4u64) as u64;
     low | (high << 32u64)
@@ -94,8 +92,7 @@ machine write_u32_le(
     offset: u64,
     value: u32
 )
-    requires output.length >= 4u64 && offset <= output.length - 4u64
-{
+    requires output.length >= 4u64 && offset <= output.length - 4u64 {
     output[offset] = (value & 255u32) as u8;
     output[offset + 1u64] = ((value >> 8u32) & 255u32) as u8;
     output[offset + 2u64] = ((value >> 16u32) & 255u32) as u8;
@@ -183,8 +180,7 @@ public machine decode_launch_header_and_rlimits(
         requires limit_count <= output_rlimits.length
         requires limit_index <= limit_count
         requires read_offset <= payload.length
-        terminates by limit_count - limit_index
-    {
+        terminates by limit_count - limit_index {
         transition limit_index < limit_count {
             true ->
                 match payload.length - read_offset < 20u64 {
@@ -267,8 +263,7 @@ public machine parse_scm_rights_cmsg_buffer(
     ) -> ScmRightsParseResult
         requires byte_offset <= control_bytes.length
         requires written_count <= output_descriptors.length
-        terminates by control_bytes.length - byte_offset
-    {
+        terminates by control_bytes.length - byte_offset {
         transition control_bytes.length - byte_offset >= CMSG_HEADER_BYTES_64 {
             true -> {
                 let header_slice: @[u8] = @control_bytes[byte_offset..byte_offset + CMSG_HEADER_BYTES_64];
@@ -333,8 +328,7 @@ public machine parse_scm_rights_cmsg_buffer(
     ) -> u64
         requires base <= limit
         requires delta <= limit - base
-        ensures result >= base && result <= limit
-    {
+        ensures result >= base && result <= limit {
         base + delta
     }
 
@@ -348,8 +342,7 @@ public machine parse_scm_rights_cmsg_buffer(
         requires byte_offset <= payload.length
         requires written_count <= output_descriptors.length
         ensures result.descriptors_parsed <= output_descriptors.length
-        terminates by payload.length - byte_offset
-    {
+        terminates by payload.length - byte_offset {
         transition payload.length - byte_offset >= 4u64 {
             true -> {
                 let received_descriptor: i32 = u32_bits_to_i32(read_u32_le(payload, byte_offset));
@@ -376,8 +369,7 @@ public machine plan_child_descriptor_relocation(
     received_descriptors: @[i32],
     err_write_descriptor: i32
 ) -> ChildRelocationPlan
-    requires target_descriptors.length == received_descriptors.length
-{
+    requires target_descriptors.length == received_descriptors.length {
     let max_target: i32 = find_max_target(target_descriptors, 0u64, CTRL_FD);
     let err_write_needs_relocation: bool = err_write_descriptor <= max_target;
     let effective_err_descriptor: i32 = match err_write_needs_relocation {
@@ -411,8 +403,7 @@ public machine plan_child_descriptor_relocation(
         current_max: i32
     ) -> i32
         requires descriptor_index <= target_descriptors.length
-        terminates by target_descriptors.length - descriptor_index
-    {
+        terminates by target_descriptors.length - descriptor_index {
         transition descriptor_index < target_descriptors.length {
             true -> {
                 let candidate: i32 = target_descriptors[descriptor_index];
@@ -436,8 +427,7 @@ public machine plan_child_descriptor_relocation(
         requires descriptor_index <= received_descriptors.length
         requires in_place_count <= descriptor_index
         ensures result <= received_descriptors.length
-        terminates by received_descriptors.length - descriptor_index
-    {
+        terminates by received_descriptors.length - descriptor_index {
         transition descriptor_index < received_descriptors.length {
             true -> {
                 let received: i32 = received_descriptors[descriptor_index];
@@ -491,8 +481,7 @@ public machine encode_completion_frame(
         byte_index: u64
     )
         requires destination.length == 144u64 && byte_index <= 144u64
-        terminates by 144u64 - byte_index
-    {
+        terminates by 144u64 - byte_index {
         transition byte_index < 144u64 {
             true -> {
                 destination[byte_index] = source[byte_index];
@@ -516,8 +505,7 @@ public machine select_execve_failure_errno(
         candidate_index: u64
     ) -> i32
         requires candidate_index <= candidate_errnos.length
-        terminates by candidate_errnos.length - candidate_index
-    {
+        terminates by candidate_errnos.length - candidate_index {
         transition candidate_index < candidate_errnos.length {
             true -> {
                 let error_number: i32 = candidate_errnos[candidate_index];

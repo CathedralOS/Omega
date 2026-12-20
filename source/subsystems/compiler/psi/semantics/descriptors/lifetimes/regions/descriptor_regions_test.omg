@@ -8,25 +8,24 @@ public trait DescriptorRegionsTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
     }
+
     machine ok() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_retained_projection_extent()
     satisfies DescriptorRegionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let raw: [|dr|::PathSegmentRow; 4] = [
         |dr|::PathSegmentRow { kind: |dr|::SEG_FIELD, payload: 7 },
         |dr|::PathSegmentRow { kind: |dr|::SEG_RUNTIME_INDEX, payload: 0 },
@@ -108,8 +107,7 @@ public machine test_retained_projection_extent()
 
 public machine test_literal_regions()
     satisfies DescriptorRegionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Equal paths can live in different parts of the pool.
     let segments: [|dr|::PathSegmentRow; 5] = [
         |dr|::PathSegmentRow { kind: |dr|::SEG_FIELD, payload: 7 },
@@ -158,8 +156,7 @@ public machine test_literal_regions()
 
 public machine test_unresolved_slots_require_exact_resolved_view_paths()
     satisfies DescriptorRegionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Resolved fields carry nonzero 64-bit IDs. Index zero remains a valid element.
     let segments: [|dr|::PathSegmentRow; 9] = [
         |dr|::PathSegmentRow { kind: |dr|::SEG_FIELD, payload: 2 },
@@ -216,8 +213,7 @@ public machine test_unresolved_slots_require_exact_resolved_view_paths()
 
 public machine test_reference_storage_and_referent_access()
     satisfies DescriptorRegionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let owned: u8 = |dr|::ACCESS_OWNED;
     let shared: u8 = |dr|::ACCESS_SHARED_BORROW;
     let writable: u8 = |dr|::ACCESS_MUTABLE_BORROW;
@@ -266,8 +262,7 @@ public machine test_reference_storage_and_referent_access()
 
 public machine test_unknown_contents_extent_and_escape_checks()
     satisfies DescriptorRegionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Unknown contents packet validation.
     let origins: [|dr|::PacketOriginRow; 2] = [
         |dr|::PacketOriginRow {
@@ -352,8 +347,7 @@ public machine test_unknown_contents_extent_and_escape_checks()
 
 public machine test_unknown_packets_match_each_carrier_once()
     satisfies DescriptorRegionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let high: u64 = 18446744073709551615u64;
     let types: [u64; 3] = [high, 1, high];
     let origins: [|dr|::PacketOriginRow; 3] = [
@@ -397,8 +391,7 @@ public machine test_unknown_packets_match_each_carrier_once()
 
 public machine test_unknown_packet_spans_and_custody()
     satisfies DescriptorRegionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable packet: |dr|::UnknownPacketRow = |dr|::UnknownPacketRow {
         path_handle: 1,
         origin_start: 1,
@@ -442,8 +435,7 @@ public machine test_unknown_packet_spans_and_custody()
 
 public machine test_unique_leaf_slot_matching()
     satisfies DescriptorRegionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Case precedes Field in structural order. Segment kinds and full-width
     // indices distinguish paths even when their payloads or prefixes agree.
     let segments: [|dr|::PathSegmentRow; 8] = [

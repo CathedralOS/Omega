@@ -165,8 +165,7 @@ machine walk(
     index: u64
 ) -> bool
     requires index <= roots.count && roots.count <= roots.items.length && roots.count <= binding.root_syms.length && roots.count <= output.length
-    terminates by roots.count - index
-{
+    terminates by roots.count - index {
     transition index == roots.count {
         true -> true,
         false -> {

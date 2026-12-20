@@ -71,8 +71,7 @@ machine peek_token_end(
 ) -> u64
     requires pos <= text.length
     ensures result >= pos
-    ensures result <= text.length
-{
+    ensures result <= text.length {
     scan(text, pos)
 
     machine scan(
@@ -82,8 +81,7 @@ machine peek_token_end(
         requires idx <= text.length
         ensures result >= idx
         ensures result <= text.length
-        terminates by text.length - idx
-    {
+        terminates by text.length - idx {
         match idx >= text.length {
             true -> idx,
             false ->
@@ -106,8 +104,7 @@ machine slice_eq(
     requires a_start <= a_end
     requires a_end <= a.length
     requires b_start <= b_end
-    requires b_end <= b.length
-{
+    requires b_end <= b.length {
     let len_a: u64 = a_end - a_start;
     let len_b: u64 = b_end - b_start;
     match len_a != len_b {
@@ -127,8 +124,7 @@ machine slice_eq(
         requires a_end <= a.length
         requires b_idx <= b_end
         requires b_end <= b.length
-        terminates by a_end - a_idx
-    {
+        terminates by a_end - a_idx {
         match a_idx >= a_end || b_idx >= b_end {
             true -> a_idx == a_end && b_idx == b_end,
             false ->
@@ -147,8 +143,7 @@ machine token_eq(
     pat: @[u8]
 ) -> bool
     requires start <= end
-    requires end <= text.length
-{
+    requires end <= text.length {
     slice_eq(text, start, end, pat, 0u64, pat.length)
 }
 
@@ -159,8 +154,7 @@ machine scan_raw_value(
     requires pos <= text.length
     ensures result.start <= result.end
     ensures result.end <= text.length
-    ensures result.next_pos <= text.length
-{
+    ensures result.next_pos <= text.length {
     match pos >= text.length {
         true -> RawValueResult { status: ERR_MALFORMED, start: pos, end: pos, next_pos: pos },
         false ->
@@ -180,8 +174,7 @@ machine scan_raw_value(
         ensures result.start <= result.end
         ensures result.end <= text.length
         ensures result.next_pos <= text.length
-        terminates by text.length - idx
-    {
+        terminates by text.length - idx {
         match idx >= text.length {
             true -> RawValueResult { status: ERR_MALFORMED, start: start, end: idx, next_pos: idx },
             false -> {
@@ -221,8 +214,7 @@ machine expect_tagged_atom(
     requires pos <= text.length
     ensures result.start <= result.end
     ensures result.end <= text.length
-    ensures result.next_pos <= text.length
-{
+    ensures result.next_pos <= text.length {
     let tok_end: u64 = peek_token_end(text, pos);
     match token_eq(text, pos, tok_end, tag) {
         false -> RawValueResult { status: ERR_MALFORMED, start: pos, end: pos, next_pos: pos },
@@ -236,8 +228,7 @@ machine validate_byte_atom(
     pos: u64
 ) -> ParseResult
     requires pos <= text.length
-    ensures result.position <= text.length
-{
+    ensures result.position <= text.length {
     let raw: RawValueResult = scan_raw_value(text, pos);
     match raw.status != ERR_OK {
         true -> ParseResult {
@@ -301,8 +292,7 @@ machine validate_byte_atom(
         requires end <= text.length
         ensures result >= idx
         ensures result <= end
-        terminates by end - idx
-    {
+        terminates by end - idx {
         match idx >= end {
             true -> end,
             false ->
@@ -321,8 +311,7 @@ machine validate_byte_atom(
     ) -> u64
         requires idx <= end
         requires end <= text.length
-        terminates by end - idx
-    {
+        terminates by end - idx {
         match idx >= end {
             true -> acc,
             false -> {
@@ -342,8 +331,7 @@ machine validate_byte_atom(
     ) -> bool
         requires idx <= end
         requires end <= text.length
-        terminates by end - idx
-    {
+        terminates by end - idx {
         match idx >= end {
             true -> true,
             false ->
@@ -361,8 +349,7 @@ machine is_arithmetic_domain(
     end: u64
 ) -> bool
     requires start <= end
-    requires end <= text.length
-{
+    requires end <= text.length {
     token_eq(text, start, end, "wrapping") || token_eq(text, start, end, "saturating") || token_eq(text, start, end, "trapping") || token_eq(
         text,
         start,
@@ -378,8 +365,7 @@ machine is_fixed_integer_spelling(
     end: u64
 ) -> bool
     requires start <= end
-    requires end <= text.length
-{
+    requires end <= text.length {
     token_eq(text, start, end, "u8") || token_eq(text, start, end, "u16") || token_eq(text, start, end, "u32") || token_eq(text, start, end, "u64")
         || token_eq(text, start, end, "u128") || token_eq(text, start, end, "i8") || token_eq(text, start, end, "i16") || token_eq(text, start, end, "i32")
         || token_eq(text, start, end, "i64") || token_eq(text, start, end, "i128")
@@ -391,8 +377,7 @@ machine is_unary_op(
     end: u64
 ) -> bool
     requires start <= end
-    requires end <= text.length
-{
+    requires end <= text.length {
     token_eq(text, start, end, "bitwise-not") || token_eq(text, start, end, "logical-not") || token_eq(text, start, end, "deref") || token_eq(
         text,
         start,
@@ -407,8 +392,7 @@ machine is_domain_arith_op(
     end: u64
 ) -> bool
     requires start <= end
-    requires end <= text.length
-{
+    requires end <= text.length {
     token_eq(text, start, end, "add") || token_eq(text, start, end, "subtract") || token_eq(text, start, end, "multiply") || token_eq(
         text,
         start,
@@ -423,8 +407,7 @@ machine is_binary_op(
     end: u64
 ) -> bool
     requires start <= end
-    requires end <= text.length
-{
+    requires end <= text.length {
     is_domain_arith_op(text, start, end) || token_eq(text, start, end, "and") || token_eq(text, start, end, "bitwise-and") || token_eq(
         text,
         start,
@@ -450,8 +433,7 @@ machine parse_proof_selectors_group(
     pos: u64
 ) -> ParseResult
     requires pos <= text.length
-    ensures result.position <= text.length
-{
+    ensures result.position <= text.length {
     let tok_end: u64 = peek_token_end(text, pos);
     match !token_eq(text, pos, tok_end, "proof-selectors") || tok_end >= text.length {
         true -> ParseResult { status: ERR_MALFORMED, position: pos, static_arg_count: 0u32 },
@@ -491,8 +473,7 @@ machine parse_proof_selectors_group(
     ) -> ParseResult
         requires p <= text.length
         ensures result.position <= text.length
-        terminates by text.length - p
-    {
+        terminates by text.length - p {
         match p >= text.length {
             true -> ParseResult { status: ERR_MALFORMED, position: p, static_arg_count: 0u32 },
             false ->
@@ -589,8 +570,7 @@ machine index_parser_rank(
     requires text_len <= 1000000000000u64
     requires pos <= text_len
     requires sp <= 128u64
-    requires mode <= 3u32
-{
+    requires mode <= 3u32 {
     1024u64 * (text_len - pos) + 4u64 * sp + (mode as u64)
 }
 
@@ -600,8 +580,7 @@ machine run_index_parser(
     start_pos: u64,
     start_mode: u32
 ) -> ParseResult
-    requires start_pos <= text.length
-{
+    requires start_pos <= text.length {
     match text.length > 1000000000000u64 || start_mode > 3u32 {
         true -> ParseResult {
                 status: ERR_RESOURCE_LIMIT,
@@ -628,8 +607,7 @@ machine run_index_parser(
         requires frames.length == 128u64
         requires sp <= frames.length
         requires mode <= 3u32
-        terminates by cur_rank
-    {
+        terminates by cur_rank {
         match mode == MODE_STATIC_ARG {
             true -> {
                 let tok_end: u64 = peek_token_end(text, pos);
@@ -3269,8 +3247,7 @@ machine run_index_parser(
         requires pos <= text.length
         requires frames.length == 128u64
         requires sp <= frames.length
-        terminates by cur_rank
-    {
+        terminates by cur_rank {
         let te: u64 = peek_token_end(text, pos);
         match !token_eq(text, pos, te, "field") || te >= text.length {
             true -> ParseResult {
@@ -3400,8 +3377,7 @@ machine run_index_parser(
     ) -> ParseResult
         requires p <= text.length
         ensures result.position <= text.length
-        terminates by text.length - p
-    {
+        terminates by text.length - p {
         match p >= text.length {
             true -> ParseResult { status: ERR_OK, position: p, static_arg_count: 0u32 },
             false ->

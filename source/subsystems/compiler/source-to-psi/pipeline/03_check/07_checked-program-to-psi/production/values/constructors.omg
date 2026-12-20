@@ -93,8 +93,7 @@ machine append_fields(
     i: u64
 ) -> bool
     requires i <= fields.count
-    terminates by fields.count - i
-{
+    terminates by fields.count - i {
     let source: u64 = fields.source +| i;
     let field: u64 = fields.published +| i;
     let target: u64 = input.record_field_init_count;
@@ -142,8 +141,7 @@ machine append_value(
     place: u64,
     target: u64
 ) -> bool
-    requires target < input.record_field_inits.length
-{
+    requires target < input.record_field_inits.length {
     let arg: u64 = input.struct_arg_count;
     transition {
         (place == 0) == (value == 0) || (place != 0 && arg >= input.struct_args.length) -> false,

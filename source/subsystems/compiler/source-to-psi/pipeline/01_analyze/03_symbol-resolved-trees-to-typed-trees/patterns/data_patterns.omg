@@ -146,8 +146,7 @@ public machine check_defined_record(
         found: u8
     ) -> u8
         requires idx <= defs.length
-        terminates by defs.length - idx
-    {
+        terminates by defs.length - idx {
         transition idx < defs.length {
             true ->
                 match defs[idx].symbol == target_symbol {
@@ -169,8 +168,7 @@ public machine check_defined_record(
         idx: u64
     ) -> DefinedRecordCheck
         requires start <= 4294967295u64 && len <= 4294967295u64 && idx <= len
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx < len {
             true -> {
                 let pos: u64 = start + idx;
@@ -215,8 +213,7 @@ machine find_named_field(
         first_sym: u32
     ) -> NameLookup
         requires idx <= fields.length
-        terminates by fields.length - idx
-    {
+        terminates by fields.length - idx {
         transition idx < fields.length {
             true ->
                 match fields[idx].name_id == name_id {
@@ -249,8 +246,7 @@ machine classify_rows_shape(
         positional: bool
     ) -> RowShape
         requires idx <= rows.length
-        terminates by rows.length - idx
-    {
+        terminates by rows.length - idx {
         transition idx < rows.length {
             true -> {
                 let sel: u8 = rows[idx].selector;
@@ -270,8 +266,7 @@ machine append_waived_fields(
     out_len: u64
 ) -> u64
     requires out_len <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     walk(fields, selected_mask, 0u64, out, out_len)
 
     machine walk(
@@ -283,8 +278,7 @@ machine append_waived_fields(
     ) -> u64
         requires idx <= fields.length && out_len <= out.length
         ensures result <= out.length
-        terminates by fields.length - idx
-    {
+        terminates by fields.length - idx {
         transition idx < fields.length {
             true -> {
                 let next_len: u64 = match !bit_is_set(selected_mask, idx) && out_len < out.length {
@@ -314,8 +308,7 @@ public machine resolve_record_field_rows(
     rows: @[PatternRowInput],
     out: @mutable [ResolvedFieldRow]
 ) -> FieldRowsResult
-    ensures result.row_count <= out.length
-{
+    ensures result.row_count <= out.length {
     let shape: RowShape = classify_rows_shape(rows);
     match subject_kind != SUBJECT_RECORD {
         true ->
@@ -359,8 +352,7 @@ public machine resolve_record_field_rows(
     ) -> FieldRowsResult
         requires idx <= rows.length && out_len <= out.length
         ensures result.row_count <= out.length
-        terminates by rows.length - idx
-    {
+        terminates by rows.length - idx {
         transition idx < rows.length {
             true -> {
                 let row: PatternRowInput = rows[idx];
@@ -474,8 +466,7 @@ public machine resolve_case_field_rows(
     rows: @[PatternRowInput],
     out: @mutable [ResolvedFieldRow]
 ) -> FieldRowsResult
-    ensures result.row_count <= out.length
-{
+    ensures result.row_count <= out.length {
     walk(variant_symbol, payload_fields, rows, 0u64, 0u64, false, out, 0u64)
 
     machine walk(
@@ -490,8 +481,7 @@ public machine resolve_case_field_rows(
     ) -> FieldRowsResult
         requires idx <= rows.length && out_len <= out.length
         ensures result.row_count <= out.length
-        terminates by rows.length - idx
-    {
+        terminates by rows.length - idx {
         transition idx < rows.length {
             true -> {
                 let row: PatternRowInput = rows[idx];
@@ -641,8 +631,7 @@ machine scan_defined_members_indexed(
     member_offset: u64
 ) -> DefinedRecordCheck
     requires member_start <= 4294967295u64 && member_length <= 4294967295u64 && member_offset <= member_length
-    terminates by member_length - member_offset
-{
+    terminates by member_length - member_offset {
     transition member_offset < member_length {
         true -> {
             let member_index: u64 = member_start + member_offset;
@@ -699,8 +688,7 @@ machine count_variant_in_definition(
     matches_found: u8
 ) -> u8
     requires member_start <= 4294967295u64 && member_length <= 4294967295u64 && member_offset <= member_length
-    terminates by member_length - member_offset
-{
+    terminates by member_length - member_offset {
     transition member_offset < member_length {
         true -> {
             let member_index: u64 = member_start + member_offset;
@@ -732,8 +720,7 @@ machine fallback_scan_variant_definitions(
     matched_sum_symbol: u32
 ) -> VariantLookupResult
     requires definition_index <= definitions.length
-    terminates by definitions.length - definition_index
-{
+    terminates by definitions.length - definition_index {
     transition definition_index < definitions.length {
         true -> {
             let definition: DataDefSummary = definitions[definition_index];
@@ -854,8 +841,7 @@ machine generic_instance_lower_bound(
 ) -> u64
     requires low_index <= sorted_entries.length && remaining_span <= sorted_entries.length - low_index
     ensures result >= low_index && result <= sorted_entries.length
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> low_index,
         false -> {
@@ -894,8 +880,7 @@ public machine find_generic_data_instance_indexed(
     ) -> GenericInstanceLookup
         requires slot_index <= sorted_entries.length
         requires inspected <= slot_index
-        terminates by sorted_entries.length - slot_index
-    {
+        terminates by sorted_entries.length - slot_index {
         transition slot_index < sorted_entries.length {
             true -> {
                 let entry: GenericInstanceEntry = sorted_entries[slot_index];

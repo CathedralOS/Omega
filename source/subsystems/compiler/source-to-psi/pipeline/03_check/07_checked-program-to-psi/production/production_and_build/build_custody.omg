@@ -175,8 +175,7 @@ machine scan_source_records(
         accumulated: SourceRecordScanOutcome
     ) -> SourceRecordScanOutcome
         requires record_index <= records.length
-        terminates by records.length - record_index
-    {
+        terminates by records.length - record_index {
         transition record_index >= records.length {
             true -> accumulated,
             false -> {
@@ -368,8 +367,7 @@ machine sort_companion_sites(
         idx: u64
     ) -> bool
         requires limit <= buffer.length && idx <= limit
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         transition idx >= limit {
             true -> true,
             false ->
@@ -386,8 +384,7 @@ machine sort_companion_sites(
         heap_len: u64
     )
         requires heap_len <= buffer.length && root < heap_len
-        terminates by heap_len - root
-    {
+        terminates by heap_len - root {
         let remaining_after_root: u64 = (heap_len - root) - 1u64;
         transition root < remaining_after_root {
             true -> {
@@ -427,8 +424,7 @@ machine sort_companion_sites(
         limit: u64
     )
         requires limit <= buffer.length && idx <= limit
-        terminates by idx
-    {
+        terminates by idx {
         transition idx > 0u64 {
             true -> {
                 let parent: u64 = idx - 1u64;
@@ -444,8 +440,7 @@ machine sort_companion_sites(
         end: u64
     )
         requires end <= buffer.length
-        terminates by end
-    {
+        terminates by end {
         transition end > 1u64 {
             true -> {
                 let last: u64 = end - 1u64;
@@ -475,8 +470,7 @@ machine collect_emitted_boundary_calls(
         collected_count: u64
     ) -> EmittedCollectOutcome
         requires emitted_index <= calls.length
-        terminates by calls.length - emitted_index
-    {
+        terminates by calls.length - emitted_index {
         transition emitted_index >= calls.length {
             true -> EmittedCollectOutcome { status: BUILD_CUSTODY_OK, emitted_count: collected_count },
             false -> {
@@ -518,8 +512,7 @@ machine copy_companion_sites(
         companion_index: u64
     ) -> u64
         requires companion_index <= source.length
-        terminates by source.length - companion_index
-    {
+        terminates by source.length - companion_index {
         transition companion_index >= source.length || companion_index >= destination.length {
             true -> companion_index,
             false -> {
@@ -545,8 +538,7 @@ machine has_duplicate_companion_site(
         pair_index: u64
     ) -> bool
         requires pair_index <= sites.length
-        terminates by sites.length - pair_index
-    {
+        terminates by sites.length - pair_index {
         transition pair_index == 0u64 || pair_index >= limit || pair_index >= sites.length {
             true -> false,
             false -> {
@@ -583,8 +575,7 @@ machine binary_search_companion_site(
         requires upper_bound <= sites.length
         requires low_index <= upper_bound
         requires remaining_span <= upper_bound - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span == 0u64 {
             true -> false,
             false -> {
@@ -633,8 +624,7 @@ machine all_companions_emitted(
         check_index: u64
     ) -> bool
         requires check_index <= companions.length
-        terminates by companions.length - check_index
-    {
+        terminates by companions.length - check_index {
         transition check_index >= companion_limit || check_index >= companions.length {
             true -> true,
             false -> {
@@ -707,8 +697,7 @@ public machine verify_provider_from_distribution(
         candidate_index: u64
     ) -> u32
         requires candidate_index <= candidates.length
-        terminates by candidates.length - candidate_index
-    {
+        terminates by candidates.length - candidate_index {
         transition candidate_index >= candidates.length {
             true -> BUILD_ERR_DISTRIBUTION_MISSING_PROVIDER,
             false -> {

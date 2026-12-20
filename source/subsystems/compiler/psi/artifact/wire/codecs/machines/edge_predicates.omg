@@ -47,8 +47,7 @@ public machine proves(
         total: u64,
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0 {
             true -> true,
             false -> {
@@ -96,8 +95,7 @@ machine rows(
     stack: @mutable |terms|::TermTableStack,
     remaining: u32
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     let start: u64 = reader.offset;
     let live: u64 = stack.len;
     mutable operands: |proposition|::Operands;
@@ -129,8 +127,7 @@ machine reduce(
     base: u64,
     live: u64
 ) -> bool
-    requires start < bytes.length && live <= values.length
-{
+    requires start < bytes.length && live <= values.length {
     transition {
         base > live || base >= values.length -> false,
         tag == |proposition|::TRUTH || tag == |proposition|::FALSEHOOD -> {
@@ -193,8 +190,7 @@ machine combine(
     values: @[bool],
     all: bool
 ) -> bool
-    terminates by values.length
-{
+    terminates by values.length {
     transition {
         values.length == 0 -> all,
         values[0] != all -> !all,

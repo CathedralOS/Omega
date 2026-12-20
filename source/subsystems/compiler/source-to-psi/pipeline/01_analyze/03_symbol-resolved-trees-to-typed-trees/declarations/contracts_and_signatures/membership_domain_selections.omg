@@ -44,8 +44,7 @@ public machine validate_holder_carrier_identities(
         saw_missing: bool
     ) -> u32
         requires holder_index <= holders.length
-        terminates by holders.length - holder_index
-    {
+        terminates by holders.length - holder_index {
         transition holder_index >= holders.length {
             true ->
                 match saw_missing || (has_first_identity == false) {
@@ -87,8 +86,7 @@ public machine select_membership_domain_across_carriers(
         selected_symbol: u32
     ) -> MembershipSelectionOutcome
         requires lookup_index <= lookups.length
-        terminates by lookups.length - lookup_index
-    {
+        terminates by lookups.length - lookup_index {
         transition lookup_index >= lookups.length {
             true ->
                 match selected_symbol == MEMBERSHIP_ABSENT {

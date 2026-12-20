@@ -86,8 +86,7 @@ machine parse_remote_format_slice_loop(
     selected: u64
 ) -> FormatDiscoveryResult
     requires idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     transition (idx >= rows.length) {
         true -> {
             transition (selected == ALGO_NONE) {
@@ -162,8 +161,7 @@ machine verify_repo_tree_slice_loop(
     observed: u64
 ) -> TreeCustodyOutcome
     requires idx <= entries.length
-    terminates by entries.length - idx
-{
+    terminates by entries.length - idx {
     transition (idx >= entries.length) {
         true -> TreeCustodyOutcome { status: STATUS_OK, observed_entries: observed },
         false -> {

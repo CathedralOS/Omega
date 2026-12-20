@@ -23,8 +23,7 @@ public trait ProviderRequestTests {
 machine check(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> {},
         false -> {
@@ -70,8 +69,7 @@ public machine test_provider_option_uses_the_owned_active_case_at_the_published_
 )
     satisfies ProviderRequestTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     let row: |providers|::Binding = stage(@mutable buffers.vm);
     let invalid: bool = |adapter|::arguments(@row, @buffers.vm) in |tickets|::Arguments::Invalid;
     check(invalid);
@@ -114,8 +112,7 @@ public machine test_provider_target_and_mode_use_distinct_argument_shapes(
 )
     satisfies ProviderRequestTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     mutable row: |providers|::Binding = stage(@mutable buffers.vm);
     check(|storage|::case_set(@mutable buffers.vm, 5, |storage|::empty_path(), 47));
     row.option.target = false;
@@ -146,8 +143,7 @@ public machine test_group_option_requires_a_whole_mutable_settings_loan(
 )
     satisfies ProviderRequestTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     mutable row: |providers|::Binding = stage(@mutable buffers.vm);
     row.option.target = false;
     row.option.storage = 0;
@@ -179,8 +175,7 @@ public machine test_returned_providers_keep_paths_and_repeated_targets_until_res
 )
     satisfies ProviderRequestTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     mutable row: |providers|::Binding = stage(@mutable buffers.vm);
     buffers.companion.refused = false;
     buffers.companion.providers.names.count = 0;
@@ -243,8 +238,7 @@ machine choose(
     start: u64,
     args: |tickets|::Arguments
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let prepare: |tickets|::Site = |tickets|::Site { machine_id: 1, operation_id: start, boundary_id: 3 };
     let select: |tickets|::Site = |tickets|::Site { machine_id: 1, operation_id: start +| 1, boundary_id: 4 };
     check(|tickets|::dispatch(host, owner, prepare, |tickets|::Arguments::Original { receiver: original }) in |tickets|::Result::Ticket);
@@ -274,8 +268,7 @@ public machine test_child_providers_follow_the_returned_tickets_before_target_se
 )
     satisfies ProviderRequestTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     |installed|::clear(@mutable buffers.session);
     buffers.companion.refused = false;
     buffers.companion.fingerprint[0] = 17;

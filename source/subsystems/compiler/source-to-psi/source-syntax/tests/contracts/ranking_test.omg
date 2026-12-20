@@ -12,8 +12,7 @@ public trait RankingTests {
 machine check(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match ok {
         true -> {},
         false -> {
@@ -24,8 +23,7 @@ machine check(
 
 public machine test_subject_and_view_argument_order_survives_nested_calls()
     satisfies RankingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "machine walk() terminates by (index, size(first, second)) -> |nat|::Nat :: IncreasingTo(limit) in 0..=limit {} use nat.omg;";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -58,8 +56,7 @@ public machine test_subject_and_view_argument_order_survives_nested_calls()
 
 public machine test_ranking_lists_keep_nested_calls_in_source_order()
     satisfies RankingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "machine walk() terminates by (index, size(first, second)) -> Order::IncreasingTo(limit, distance(lower, upper)) in 0..=limit {}";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -79,8 +76,7 @@ public machine test_ranking_lists_keep_nested_calls_in_source_order()
 
 public machine test_ranking_lists_accept_more_than_128_subjects()
     satisfies RankingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     mutable source: [u8; 1536];
     let start: u64 = |source_text|::append_bytes(@mutable source[..], 0, "machine walk() terminates by (");
@@ -102,8 +98,7 @@ public machine test_ranking_lists_accept_more_than_128_subjects()
     ) -> u64
         requires start <= output.length
         ensures result <= output.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0 {
             true -> start,
             false -> append_subjects(output, |source_text|::append_bytes(output, start, "remaining, "), remaining - 1)
@@ -113,8 +108,7 @@ public machine test_ranking_lists_accept_more_than_128_subjects()
 
 public machine test_witness_stops_before_contracts_body_and_final_semicolon()
     satisfies RankingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "machine walk() requires index < limit terminates by limit - index ensures ready {} machine finish() terminates by remaining;";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -133,8 +127,7 @@ public machine test_witness_stops_before_contracts_body_and_final_semicolon()
 
 public machine test_failed_witness_does_not_publish_partial_lists()
     satisfies RankingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine walk() terminates by (limit, index,) {}", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.count == 0 && file.roots.tables.expressions.count == 0 && file.roots.tables.expressions.handle_count == 0);

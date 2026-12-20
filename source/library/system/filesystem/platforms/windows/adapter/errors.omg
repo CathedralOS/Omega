@@ -44,11 +44,11 @@ machine windows_filesystem_status_error(
         true -> native(status),
         false -> |filesystem|::ErrorKind::Other
     }
+
     machine native(
         status: i64
     ) -> |filesystem|::ErrorKind
-        requires status < 0 && status >= -4294967295
-    {
+        requires status < 0 && status >= -4294967295 {
         windows_filesystem_error(|numeric|::narrow_i64_to_u32_exact(0 - status))
     }
 }
@@ -70,12 +70,12 @@ public machine windows_filesystem_transferred(
         true -> nonnegative(status, requested),
         false -> (|filesystem|::IoResult::Error { kind: windows_filesystem_status_error(status) })
     }
+
     machine nonnegative(
         status: i64,
         requested: u64
     ) -> |filesystem|::IoResult
-        requires status >= 0
-    {
+        requires status >= 0 {
         let count: u64 = |numeric|::narrow_i64_to_u64_exact(status);
         transition count <= requested {
             true -> (|filesystem|::IoResult::Ok { count: count }),

@@ -53,8 +53,7 @@ machine bytes_equal(
         index: u64
     ) -> bool
         requires left.length == right.length && index <= left.length
-        terminates by left.length - index
-    {
+        terminates by left.length - index {
         transition {
             index == left.length -> true,
             left[index] != right[index] -> false,
@@ -69,8 +68,7 @@ machine has_any_field_child(
     index: u64
 ) -> bool
     requires index <= |rside|::MAX_SYMBOLS
-    terminates by |rside|::MAX_SYMBOLS - index
-{
+    terminates by |rside|::MAX_SYMBOLS - index {
     let limit: u64 = resolved.symbol_count as u64;
     transition index < limit && index < |rside|::MAX_SYMBOLS {
         false -> false,
@@ -353,8 +351,7 @@ public machine emit_prelude_variant_literal(
             && base <= tables.expressions.fields.length
             && count <= tables.expressions.fields.length - base
             && field_count <= ordered.length
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset == count {
             true -> true,
             false -> {
@@ -383,8 +380,7 @@ public machine emit_prelude_variant_literal(
         program: @mutable |lpir|::LoweredProgram
     )
         requires index <= field_count && field_count <= MAX_PRELUDE_VARIANT_FIELDS
-        terminates by field_count - index
-    {
+        terminates by field_count - index {
         transition index == field_count || !|lpir|::is_ok(program) {
             true -> {},
             false -> {
@@ -535,8 +531,7 @@ public machine ensure_called_prelude_machines(
         program: @mutable |lpir|::LoweredProgram
     )
         requires slot <= limit && limit <= |rside|::MAX_SYMBOLS
-        terminates by limit - slot
-    {
+        terminates by limit - slot {
         transition slot == limit || !|lpir|::is_ok(program) {
             true -> {},
             false -> {
@@ -580,8 +575,7 @@ public machine ensure_called_prelude_machines(
         program: @mutable |lpir|::LoweredProgram
     )
         requires slot <= limit && limit <= |rside|::MAX_SYMBOLS
-        terminates by limit - slot
-    {
+        terminates by limit - slot {
         transition slot == limit || !|lpir|::is_ok(program) {
             true -> {},
             false -> {
@@ -623,8 +617,7 @@ public machine ensure_called_prelude_machines(
         program: @mutable |lpir|::LoweredProgram
     )
         requires slot <= limit && limit <= |rside|::MAX_SYMBOLS
-        terminates by limit - slot
-    {
+        terminates by limit - slot {
         transition slot == limit || !|lpir|::is_ok(program) {
             true -> {},
             false -> {
@@ -663,8 +656,7 @@ public machine ensure_called_prelude_machines(
         program: @mutable |lpir|::LoweredProgram
     )
         requires index <= limit && limit <= program.insts.length
-        terminates by limit - index
-    {
+        terminates by limit - index {
         transition index == limit || !|lpir|::is_ok(program) {
             true -> {},
             false -> {
@@ -751,8 +743,7 @@ public machine ensure_called_prelude_machines(
         program: @mutable |lpir|::LoweredProgram
     ) -> u32
         requires offset <= count
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset == count || !|lpir|::is_ok(program) {
             true -> first_val,
             false -> {

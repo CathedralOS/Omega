@@ -32,12 +32,14 @@ public data OwnerParamRosterRow [copy] {
 
 public data SourceCallRow [copy] {
     machine: u64;
+
     site_id: u64;
     source_member: u64;
 }
 
 public data CallSiteBindingRow [copy] {
     machine: u64;
+
     site_id: u64;
     callee: u64;
     is_call_op: bool;
@@ -77,8 +79,7 @@ machine find_roster_param_loop(
 ) -> FoundRoster
     requires pos <= roster.length
     ensures result.found == false || result.index < roster.length
-    terminates by roster.length - pos
-{
+    terminates by roster.length - pos {
     match pos == roster.length {
         true -> FoundRoster { found: false, index: 0u64 },
         false -> {
@@ -101,8 +102,7 @@ machine check_existing_origin_loop(
 ) -> bool
     requires origin_count <= origins.length
     requires pos <= origin_count
-    terminates by origin_count - pos
-{
+    terminates by origin_count - pos {
     match pos == origin_count {
         true -> true,
         false -> {
@@ -134,8 +134,7 @@ machine collect_origins_loop(
     requires pos <= reach_params.length
     requires origin_count <= origins.length
     ensures result.origin_count <= origins.length
-    terminates by reach_params.length - pos
-{
+    terminates by reach_params.length - pos {
     match pos == reach_params.length {
         true -> CollectOriginsOutcome { status: STATIC_OK, origin_count: origin_count },
         false -> {
@@ -184,8 +183,7 @@ machine published_contains_loop(
 ) -> bool
     requires count <= published.length
     requires pos <= count
-    terminates by count - pos
-{
+    terminates by count - pos {
     match pos == count {
         true -> false,
         false -> {
@@ -217,8 +215,7 @@ machine propagate_one_roster_entry_loop(
     requires orig_pos <= origin_count
     requires pub_count <= published_out.length
     ensures result.published_count <= published_out.length
-    terminates by origin_count - orig_pos
-{
+    terminates by origin_count - orig_pos {
     match orig_pos == origin_count {
         true -> PropagateRosterStep {
                 status: STATIC_OK,
@@ -292,8 +289,7 @@ machine propagate_all_roster_loop(
     requires pos_count <= positions_out.length
     ensures result.published_count <= published_out.length
     ensures result.positions_count <= positions_out.length
-    terminates by roster.length - pos
-{
+    terminates by roster.length - pos {
     match pos == roster.length {
         true -> PropagateAllOutcome {
                 status: STATIC_OK,
@@ -351,8 +347,7 @@ machine source_call_dup_inner_loop(
     pos: u64
 ) -> bool
     requires pos <= calls.length
-    terminates by calls.length - pos
-{
+    terminates by calls.length - pos {
     match pos == calls.length {
         true -> false,
         false -> {
@@ -370,8 +365,7 @@ machine has_duplicate_source_call_loop(
     pos: u64
 ) -> bool
     requires pos <= calls.length
-    terminates by calls.length - pos
-{
+    terminates by calls.length - pos {
     match pos == calls.length {
         true -> false,
         false -> {
@@ -392,8 +386,7 @@ machine find_source_call_loop(
 ) -> FoundRoster
     requires pos <= calls.length
     ensures result.found == false || result.index < calls.length
-    terminates by calls.length - pos
-{
+    terminates by calls.length - pos {
     match pos == calls.length {
         true -> FoundRoster { found: false, index: 0u64 },
         false -> {
@@ -412,8 +405,7 @@ machine requirement_present_loop(
     pos: u64
 ) -> bool
     requires pos <= reach_params.length
-    terminates by reach_params.length - pos
-{
+    terminates by reach_params.length - pos {
     match pos == reach_params.length {
         true -> false,
         false ->
@@ -432,8 +424,7 @@ machine reach_param_present_loop(
     pos: u64
 ) -> bool
     requires pos <= reach_params.length
-    terminates by reach_params.length - pos
-{
+    terminates by reach_params.length - pos {
     match pos == reach_params.length {
         true -> false,
         false -> {
@@ -456,8 +447,7 @@ machine find_position_map_loop(
     requires pos_count <= positions.length
     requires pos <= pos_count
     ensures result.found == false || result.index < positions.length
-    terminates by pos_count - pos
-{
+    terminates by pos_count - pos {
     match pos == pos_count {
         true -> FoundRoster { found: false, index: 0u64 },
         false -> {
@@ -483,8 +473,7 @@ machine normalize_call_sites_loop(
 ) -> StaticReachContextsOutcome
     requires pos <= call_sites.length
     requires pos_count <= positions.length
-    terminates by call_sites.length - pos
-{
+    terminates by call_sites.length - pos {
     match pos == call_sites.length {
         true -> StaticReachContextsOutcome {
                 status: STATIC_OK,
@@ -726,8 +715,7 @@ machine bsearch_binding_pos(
     requires low <= high
     requires high <= entries.length
     ensures result <= high
-    terminates by high - low
-{
+    terminates by high - low {
     match low >= high {
         true -> low,
         false -> {
@@ -758,8 +746,7 @@ machine shift_bindings_right(
 ) -> bool
     requires pos <= cursor
     requires cursor < entries.length
-    terminates by cursor - pos
-{
+    terminates by cursor - pos {
     match cursor == pos {
         true -> true,
         false -> {
@@ -778,8 +765,7 @@ public machine insert_retained_binding(
     binding_id: u64
 ) -> BindingInsertOutcome
     requires count <= entries.length
-    ensures result.new_count <= entries.length
-{
+    ensures result.new_count <= entries.length {
     match count == 0u64 {
         true ->
             match count < entries.length {
@@ -897,8 +883,7 @@ machine targets_sorted_loop(
 ) -> bool
     requires count <= rows.length
     requires pos <= count
-    terminates by count - pos
-{
+    terminates by count - pos {
     match pos >= count {
         true -> true,
         false ->
@@ -920,8 +905,7 @@ machine insert_target_stable_loop(
     pos: u64
 ) -> bool
     requires pos < rows.length
-    terminates by pos
-{
+    terminates by pos {
     match pos == 0u64 {
         true -> {
             rows[0u64] = key;
@@ -950,8 +934,7 @@ machine sort_targets_stable_loop(
 ) -> bool
     requires count <= rows.length
     requires pos <= count
-    terminates by count - pos
-{
+    terminates by count - pos {
     match pos == count {
         true -> true,
         false -> {
@@ -973,8 +956,7 @@ machine compact_keep_last_loop(
     requires write_pos <= count
     requires write_pos > 0u64
     ensures result <= count
-    terminates by count - read_pos
-{
+    terminates by count - read_pos {
     match read_pos == count {
         true -> write_pos,
         false -> {
@@ -1004,8 +986,7 @@ public machine dedup_keep_last_targets(
     count: u64
 ) -> u64
     requires count <= rows.length
-    ensures result <= count
-{
+    ensures result <= count {
     match count <= 1u64 {
         true -> count,
         false -> {
@@ -1027,8 +1008,7 @@ machine copy_targets_range(
     end: u64
 )
     requires pos <= end && end <= src.length && end <= dst.length
-    terminates by end - pos
-{
+    terminates by end - pos {
     transition pos < end {
         false -> {},
         true -> {
@@ -1049,8 +1029,7 @@ machine merge_targets_run(
 )
     requires mid <= right && right <= src.length && right <= dst.length
     requires li <= mid && mid <= ri && ri <= right && out <= right
-    terminates by right - out
-{
+    terminates by right - out {
     transition out < right {
         false -> {},
         true ->
@@ -1094,8 +1073,7 @@ machine merge_targets_pass(
 )
     requires len <= src.length && len <= dst.length
     requires width > 0u64 && width <= len && pos <= len
-    terminates by len - pos
-{
+    terminates by len - pos {
     let remaining_after_pos: u64 = len - pos;
     transition remaining_after_pos <= width {
         true -> copy_targets_range(src, dst, pos, len),
@@ -1134,8 +1112,7 @@ machine mergesort_targets_rounds(
 )
     requires len <= a.length && len <= b.length
     requires width > 0u64 && width <= len
-    terminates by len - width
-{
+    terminates by len - width {
     transition width >= len {
         true ->
             match in_b {
@@ -1168,8 +1145,7 @@ public machine dedup_keep_last_targets_with_scratch(
     scratch: @mutable [CallSiteTargetRow]
 ) -> u64
     requires count <= rows.length && count <= scratch.length
-    ensures result <= count
-{
+    ensures result <= count {
     transition count <= 1u64 {
         true -> count,
         false -> {

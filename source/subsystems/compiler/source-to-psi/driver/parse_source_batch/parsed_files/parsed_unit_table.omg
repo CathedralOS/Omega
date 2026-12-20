@@ -25,8 +25,7 @@ public data SharedParsePlan [copy] {
 public machine fork_source_catalogue(
     base_admitted_count: u64
 ) -> ForkedSourceCatalogue
-    reaches none
-{
+    reaches none {
     ForkedSourceCatalogue {
         base_admitted_count: base_admitted_count,
         admitted_count: base_admitted_count
@@ -36,8 +35,7 @@ public machine fork_source_catalogue(
 public machine admit_forked_source_id(
     catalogue: @mutable ForkedSourceCatalogue
 ) -> u64
-    reaches none
-{
+    reaches none {
     let assigned_index: u64 = catalogue.admitted_count;
     match assigned_index < 18446744073709551615u64 {
         false -> 0,
@@ -73,8 +71,7 @@ machine same_key(
     left: @RetainedUnitKey,
     right: @RetainedUnitKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     left.hash == right.hash && left.path_id == right.path_id && left.byte_length == right.byte_length && left.origin_tag == right.origin_tag && |source_bytes|::compare_bytes(
         @left.digest[..],
         @right.digest[..],
@@ -89,8 +86,7 @@ machine find_slot(
     key: @RetainedUnitKey
 ) -> u64
     reaches none
-    requires buckets.length > 0
-{
+    requires buckets.length > 0 {
     probe(entries, buckets, key, key.hash % buckets.length, buckets.length)
 
     machine probe(
@@ -101,8 +97,7 @@ machine find_slot(
         remaining: u64
     ) -> u64
         requires index < buckets.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0 {
             false -> buckets.length,
             true -> {
@@ -137,8 +132,7 @@ public machine cached_parse(
     sources: @[u8],
     source: @[u8]
 ) -> u64
-    reaches none
-{
+    reaches none {
     let count: u64 = table.entry_count;
     let capacity: u64 = table.bucket_count;
     match count > 0 && count <= entries.length && capacity > 0 && capacity <= buckets.length && key.byte_length == source.length {
@@ -161,8 +155,7 @@ public machine reset_for_batch(
     entry_count: u64,
     misses: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     misses > 0 && (entry_count > MAX_RETAINED_UNITS || misses > MAX_RETAINED_UNITS - entry_count)
 }
 
@@ -174,8 +167,7 @@ public machine prepare_batch(
     buckets: @mutable [u32],
     misses: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     let reset: bool = reset_for_batch(table.entry_count, misses);
     let kept: u64 = match reset {
         true -> 0,
@@ -207,8 +199,7 @@ public machine prepare_batch(
         index: u64
     )
         requires index <= buckets.length
-        terminates by buckets.length - index
-    {
+        terminates by buckets.length - index {
         transition index < buckets.length {
             false -> {},
             true -> {
@@ -224,8 +215,7 @@ public machine prepare_batch(
         index: u64
     )
         requires index <= entries.length, entries.length <= 4294967295u64, buckets.length > 0
-        terminates by entries.length - index
-    {
+        terminates by entries.length - index {
         transition index < entries.length {
             false -> {},
             true -> {
@@ -248,8 +238,7 @@ public machine insert_retained(
     buckets: @mutable [u32],
     entry: RetainedUnitEntry
 ) -> bool
-    reaches none
-{
+    reaches none {
     let count: u64 = table.entry_count;
     let capacity: u64 = table.bucket_count;
     match entry.unit_id != 0 && count <= entries.length && capacity > 0 && capacity <= buckets.length {
@@ -297,8 +286,7 @@ public machine plan_shared_parse_batch(
     sources: @[u8],
     plan_slots: @mutable [SharedParseLookup]
 ) -> SharedParsePlan
-    reaches none
-{
+    reaches none {
     match requested_keys.length == requested_source_starts.length && requested_keys.length == plan_slots.length {
         false -> SharedParsePlan { miss_count: 0, valid: false },
         true -> probe_all(table, entries, buckets, requested_keys, requested_source_starts, sources, plan_slots, 0, 0)
@@ -319,8 +307,7 @@ public machine plan_shared_parse_batch(
         requires requested_keys.length == requested_source_starts.length
         requires requested_keys.length == plan_slots.length
         requires miss_count <= index
-        terminates by requested_keys.length - index
-    {
+        terminates by requested_keys.length - index {
         transition index < requested_keys.length {
             false -> SharedParsePlan { miss_count: miss_count, valid: true },
             true -> {
@@ -379,8 +366,7 @@ public machine commit_shared_parse_misses(
     fresh_miss_entries: @[RetainedUnitEntry],
     resolved_unit_ids: @mutable [u64]
 ) -> bool
-    reaches none
-{
+    reaches none {
     match plan_slots.length == resolved_unit_ids.length {
         false -> false,
         true -> {
@@ -410,8 +396,7 @@ public machine commit_shared_parse_misses(
     ) -> u64
         requires index <= plan_slots.length
         requires total <= index
-        terminates by plan_slots.length - index
-    {
+        terminates by plan_slots.length - index {
         transition index < plan_slots.length {
             false -> total,
             true -> {
@@ -431,8 +416,7 @@ public machine commit_shared_parse_misses(
     )
         requires index <= plan_slots.length
         requires plan_slots.length == resolved_unit_ids.length
-        terminates by plan_slots.length - index
-    {
+        terminates by plan_slots.length - index {
         transition index < plan_slots.length {
             false -> {},
             true -> {
@@ -456,8 +440,7 @@ public machine commit_shared_parse_misses(
         requires index <= plan_slots.length
         requires plan_slots.length == resolved_unit_ids.length
         requires miss_cursor <= fresh_miss_entries.length
-        terminates by plan_slots.length - index
-    {
+        terminates by plan_slots.length - index {
         transition index < plan_slots.length {
             false -> miss_cursor == fresh_miss_entries.length,
             true ->

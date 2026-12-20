@@ -69,8 +69,7 @@ public machine collect_unique_span_keys(
         requires count <= rows.length
         requires index <= count
         requires counts.written_count <= out.length
-        terminates by count - index
-    {
+        terminates by count - index {
         transition index >= count {
             true -> {
                 let status: u8 = match |out_counts|::complete(counts) {

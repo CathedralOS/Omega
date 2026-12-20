@@ -45,8 +45,7 @@ public machine compare_path_slices(
     left: |core|::PathSlice,
     right: |core|::PathSlice
 ) -> i8
-    reaches none
-{
+    reaches none {
     |core|::compare_paths(segments, left, right).order
 }
 
@@ -54,8 +53,7 @@ public machine is_strictly_sorted_prefix_free(
     segments: @[|core|::PathSeg],
     paths: @[|core|::PathSlice]
 ) -> bool
-    reaches none
-{
+    reaches none {
     |core|::is_prefix_free_sorted(segments, paths)
 }
 
@@ -65,8 +63,7 @@ public machine static_paths_overlap(
     left: |core|::PathSlice,
     right: |core|::PathSlice
 ) -> bool
-    reaches none
-{
+    reaches none {
     |core|::compare_paths(segments, left, right).prefix_overlap
 }
 
@@ -77,8 +74,7 @@ public machine check_region_vacancy_preflight(
     missing_paths: @[|core|::PathSlice],
     region: |core|::PathSlice
 ) -> u32
-    reaches none
-{
+    reaches none {
     transition {
         region.start > segments.length -> VACANCY_REFUSED_OVERLAP,
         region.len > segments.length - region.start -> VACANCY_REFUSED_OVERLAP,
@@ -95,8 +91,7 @@ public machine check_region_vacancy_preflight(
         requires path_index <= missing_paths.length
         requires region.start <= segments.length && region.len <= segments.length - region.start
         reaches none
-        terminates by missing_paths.length - path_index
-    {
+        terminates by missing_paths.length - path_index {
         transition {
             path_index < missing_paths.length -> {
                 let absent: |core|::PathSlice = missing_paths[path_index];
@@ -127,8 +122,7 @@ public machine check_region_vacancy_preflight(
         requires absent.start <= segments.length && absent.len <= segments.length - absent.start
         requires depth <= region.len && depth <= absent.len
         reaches none
-        terminates by region.len - depth
-    {
+        terminates by region.len - depth {
         transition {
             depth == region.len && depth == absent.len -> VACANCY_EXACT_MATCH,
             depth == absent.len -> VACANCY_REFUSED_OVERLAP,
@@ -155,8 +149,7 @@ machine find_case_index_by_id(
     requires case_index <= cases.length
     reaches none
     ensures result <= cases.length
-    terminates by cases.length - case_index
-{
+    terminates by cases.length - case_index {
     transition case_index < cases.length {
         true -> {
             transition cases[case_index].case_id == target_case_id {
@@ -177,8 +170,7 @@ public machine select_active_sum_case_slices(
     has_direct_fields: bool,
     admitted_case_words: @[u64]
 ) -> CaseSelectionResult
-    reaches none
-{
+    reaches none {
     // Zero means no move has selected a payload. Common fields preserve
     // the one-based case position without another declaration lookup.
     scan_moved_cases(segments, moved_paths, cases, has_direct_fields, admitted_case_words, 0u64, 0u64)
@@ -194,8 +186,7 @@ public machine select_active_sum_case_slices(
     ) -> CaseSelectionResult
         requires path_index <= moved_paths.length && selected <= cases.length
         reaches none
-        terminates by moved_paths.length - path_index
-    {
+        terminates by moved_paths.length - path_index {
         let invalid: CaseSelectionResult = CaseSelectionResult {
             status: CASE_SELECT_INVALID_MOVE,
             selected_case_id: 0u64,
@@ -246,8 +237,7 @@ public machine select_active_sum_case_slices(
         cases: @[SumCaseDescriptor],
         admitted_case_words: @[u64]
     ) -> CaseSelectionResult
-        reaches none
-    {
+        reaches none {
         let needed_words: u64 = |core|::bitset_words_needed(cases.length);
         let scan_limit: u64 = match admitted_case_words.length < needed_words {
             true -> admitted_case_words.length,
@@ -266,8 +256,7 @@ public machine select_active_sum_case_slices(
             requires word_index <= scan_limit && scan_limit <= admitted_case_words.length
             requires (!found) || found_index < cases.length
             reaches none
-            terminates by scan_limit - word_index
-        {
+            terminates by scan_limit - word_index {
             let ambiguous: CaseSelectionResult = CaseSelectionResult {
                 status: CASE_SELECT_AMBIGUOUS_OR_NONE,
                 selected_case_id: 0u64,
@@ -323,8 +312,7 @@ public machine select_active_sum_case(
     admitted_case_mask: u64
 ) -> CaseSelectionResult
     requires cases.length <= MAX_SUM_CASES
-    reaches none
-{
+    reaches none {
     let admitted_words: [u64; 1] = [admitted_case_mask];
     select_active_sum_case_slices(segments, moved_paths, cases, has_direct_fields, @admitted_words[..])
 }
@@ -351,8 +339,7 @@ public machine sum_and_mixed_residuals_slices(
     output_residuals: @mutable [SumResidualItem]
 ) -> |core|::ResidualResult
     requires max_residuals <= output_residuals.length
-    reaches none
-{
+    reaches none {
     let needs_payload: bool = (!has_regions) || requests_payload_region;
     let payload_result: |core|::ResidualResult = match needs_payload {
         false -> |core|::ResidualResult { status: |core|::PART_OK, count: 0u64 },
@@ -427,8 +414,7 @@ public machine sum_and_mixed_residuals_slices(
     ) -> |core|::ResidualResult
         requires remaining_fields <= fields.length && max_residuals <= output_residuals.length && emitted_count <= max_residuals
         reaches none
-        terminates by remaining_fields
-    {
+        terminates by remaining_fields {
         let position: u64 = |core|::next_cleanup_field_slices(fields, remaining_fields, moved_words, has_regions, region_words);
         transition {
             position > remaining_fields -> |core|::ResidualResult { status: |core|::PART_ERR_INVALID, count: 0u64 },
@@ -486,8 +472,7 @@ public machine sum_and_mixed_residuals(
     output_residuals: @mutable [SumResidualItem]
 ) -> |core|::ResidualResult
     requires cases.length <= MAX_SUM_CASES && common_fields.length <= 64u64 && max_residuals <= output_residuals.length
-    reaches none
-{
+    reaches none {
     let admitted_words: [u64; 1] = [admitted_case_mask];
     let payload_moved_words: [u64; 1] = [payload_moved_mask];
     let common_moved_words: [u64; 1] = [common_moved_mask];

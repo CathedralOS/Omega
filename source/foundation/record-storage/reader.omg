@@ -97,8 +97,7 @@ public data RecordReader {
 public machine rr_header_of(
     r: @RecordReader
 ) -> RecordReaderHeader
-    reaches none
-{
+    reaches none {
     RecordReaderHeader {
         limits: r.limits,
         position: r.position,
@@ -115,8 +114,7 @@ machine rr_header_write(
     r: @mutable RecordReader,
     h: RecordReaderHeader
 )
-    reaches none
-{
+    reaches none {
     r.limits = h.limits;
     r.position = h.position;
     r.remaining_allocation = h.remaining_allocation;
@@ -132,8 +130,7 @@ public machine rr_init_header(
     bytes_len: u64,
     limits: |lim|::RecordLimits
 ) -> |lim|::RecordStatus
-    reaches none
-{
+    reaches none {
     match bytes_len > limits.bytes {
         true -> |lim|::status_err(|lim|::REC_ERR_BYTE_LIMIT, 0),
         _ -> {
@@ -155,8 +152,7 @@ public machine rr_init(
     bytes_len: u64,
     limits: |lim|::RecordLimits
 ) -> |lim|::RecordStatus
-    reaches none
-{
+    reaches none {
     mutable h: RecordReaderHeader = rr_header_of(r);
     let st: |lim|::RecordStatus = rr_init_header(@mutable h, bytes_len, limits);
     match st.code == |lim|::REC_OK {
@@ -177,8 +173,7 @@ public machine rr_init_beside_slice(
     external_type_tag: u64,
     external_value_id: u64
 ) -> |lim|::RecordStatus
-    reaches none
-{
+    reaches none {
     let st: |lim|::RecordStatus = rr_init_header(h, bytes_len, limits);
     match st.code == |lim|::REC_OK {
         true ->
@@ -206,8 +201,7 @@ public machine rr_init_beside(
     external_type_tag: u64,
     external_value_id: u64
 ) -> |lim|::RecordStatus
-    reaches none
-{
+    reaches none {
     mutable h: RecordReaderHeader = rr_header_of(r);
     let st: |lim|::RecordStatus = rr_init_beside_slice(@mutable h, @mutable r.shared_slots[..], bytes_len, limits, external_type_tag, external_value_id);
     match st.code == |lim|::REC_OK {
@@ -477,8 +471,7 @@ public machine rr_read_var_u64(
         value: u64
     ) -> ReadU64Res
         requires shift <= 63u64
-        terminates by 63u64 - shift
-    {
+        terminates by 63u64 - shift {
         let next_byte: ReadU8Res = rr_read_u8(reader, bytes);
         transition {
             next_byte.status.code != |lim|::REC_OK -> ReadU64Res { status: next_byte.status, value: 0u64 },
@@ -588,8 +581,7 @@ machine charge_sequence(
         len: u64,
         elem_size: u64
     ) -> ReadU64Res
-        requires elem_size > 0
-    {
+        requires elem_size > 0 {
         match len <= r.remaining_allocation / elem_size {
             true -> {
                 let lw: u64 in |numeric_policy|::Wrapping = len as + |numeric_policy|::Wrapping;
@@ -706,8 +698,7 @@ machine rr_allocate_header(
     h: @mutable RecordReaderHeader,
     amount: u64
 ) -> |lim|::RecordStatus
-    reaches none
-{
+    reaches none {
     match amount <= h.remaining_allocation {
         true -> {
             h.remaining_allocation = h.remaining_allocation - amount;
@@ -723,8 +714,7 @@ public machine rr_begin_shared_slice(
     shared_slots: @mutable [SharedSlot],
     identity: u64
 ) -> |lim|::RecordStatus
-    reaches none
-{
+    reaches none {
     match h.shared_count < shared_slots.length && h.shared_count < 18446744073709551615u64 && identity == h.shared_count + 1u64 {
         true ->
             match h.remaining_elements > 0u64 {
@@ -752,8 +742,7 @@ public machine rr_begin_shared(
     r: @mutable RecordReader,
     identity: u64
 ) -> |lim|::RecordStatus
-    reaches none
-{
+    reaches none {
     mutable h: RecordReaderHeader = rr_header_of(r);
     let st: |lim|::RecordStatus = rr_begin_shared_slice(@mutable h, @mutable r.shared_slots[..], identity);
     rr_header_write(r, h);
@@ -768,8 +757,7 @@ public machine rr_finish_shared_slice(
     value_id: u64,
     value_bytes: u64
 ) -> |lim|::RecordStatus
-    reaches none
-{
+    reaches none {
     match identity > 0u64 && identity <= h.shared_count && identity <= shared_slots.length {
         true -> {
             let slot_index: u64 = identity - 1u64;
@@ -798,8 +786,7 @@ public machine rr_finish_shared(
     value_id: u64,
     value_bytes: u64
 ) -> |lim|::RecordStatus
-    reaches none
-{
+    reaches none {
     mutable h: RecordReaderHeader = rr_header_of(r);
     let st: |lim|::RecordStatus = rr_finish_shared_slice(@mutable h, @mutable r.shared_slots[..], identity, type_tag, value_id, value_bytes);
     rr_header_write(r, h);
@@ -813,8 +800,7 @@ public machine rr_shared_slice(
     identity: u64,
     expected_type_tag: u64
 ) -> ReadU64Res
-    reaches none
-{
+    reaches none {
     match identity > 0u64 && identity <= h.shared_count && identity <= shared_slots.length {
         true -> {
             let slot: SharedSlot = shared_slots[identity - 1u64];
@@ -839,8 +825,7 @@ public machine rr_shared(
     identity: u64,
     expected_type_tag: u64
 ) -> ReadU64Res
-    reaches none
-{
+    reaches none {
     let h: RecordReaderHeader = rr_header_of(r);
     rr_shared_slice(@h, @r.shared_slots[..], identity, expected_type_tag)
 }
@@ -853,8 +838,7 @@ machine rr_has_domain_slice_loop(
 ) -> bool
     requires domain_index <= domain_count && domain_count <= gen_domains.length
     reaches none
-    terminates by domain_count - domain_index
-{
+    terminates by domain_count - domain_index {
     transition domain_index < domain_count {
         true -> {
             match gen_domains[domain_index] == domain_tag {
@@ -872,8 +856,7 @@ public machine rr_remap_generations_slice(
     gen_domains: @mutable [u64],
     domain_tag: u64
 ) -> |lim|::RecordStatus
-    reaches none
-{
+    reaches none {
     let domain_count: u64 = h.gen_domain_count;
     match domain_count <= gen_domains.length {
         false -> |lim|::status_err(|lim|::REC_ERR_ELEM_LIMIT, h.position),
@@ -899,8 +882,7 @@ public machine rr_remap_generations(
     r: @mutable RecordReader,
     domain_tag: u64
 ) -> |lim|::RecordStatus
-    reaches none
-{
+    reaches none {
     mutable h: RecordReaderHeader = rr_header_of(r);
     let st: |lim|::RecordStatus = rr_remap_generations_slice(@mutable h, @mutable r.gen_domains[..], domain_tag);
     rr_header_write(r, h);
@@ -912,8 +894,7 @@ machine rr_gen_less(
     domain_tag: u64,
     original: u32
 ) -> bool
-    reaches none
-{
+    reaches none {
     entry.domain_tag < domain_tag || (entry.domain_tag == domain_tag && entry.original < original)
 }
 
@@ -927,8 +908,7 @@ machine rr_gen_lower_bound_slice(
     requires low <= high && high <= gen_entries.length
     ensures result >= low, result <= high
     reaches none
-    terminates by high - low
-{
+    terminates by high - low {
     transition low < high {
         true -> {
             let mid: u64 = low + ((high - low) / 2u64);
@@ -960,8 +940,7 @@ machine rr_gen_lookup_slot_slice(
 ) -> u64
     requires count <= gen_entries.length
     ensures result <= count
-    reaches none
-{
+    reaches none {
     transition count == 0u64 {
         true -> 0u64,
         false -> {
@@ -1002,8 +981,7 @@ machine rr_gen_shift_right_slice(
 )
     requires insert_position <= current_index && current_index < gen_entries.length
     reaches none
-    terminates by current_index - insert_position
-{
+    terminates by current_index - insert_position {
     transition current_index > insert_position {
         true -> {
             gen_entries[current_index] = gen_entries[current_index - 1u64];
@@ -1024,8 +1002,7 @@ public machine rr_define_generation_slice(
     restored: u32,
     payload_hash: u64
 ) -> ReadU32Res
-    reaches none
-{
+    reaches none {
     let count: u64 = h.gen_count;
     match count <= gen_entries.length {
         false -> ReadU32Res {
@@ -1095,8 +1072,7 @@ public machine rr_define_generation(
     restored: u32,
     payload_hash: u64
 ) -> ReadU32Res
-    reaches none
-{
+    reaches none {
     mutable h: RecordReaderHeader = rr_header_of(r);
     let res: ReadU32Res = rr_define_generation_slice(
         @mutable h,
@@ -1119,8 +1095,7 @@ public machine rr_generation_slice(
     domain_tag: u64,
     original: u32
 ) -> ReadU32Res
-    reaches none
-{
+    reaches none {
     let domain_count: u64 = h.gen_domain_count;
     match domain_count == 0u64 {
         true -> ReadU32Res { status: |lim|::status_ok(h.position), value: original },
@@ -1164,8 +1139,7 @@ public machine rr_generation(
     domain_tag: u64,
     original: u32
 ) -> ReadU32Res
-    reaches none
-{
+    reaches none {
     let h: RecordReaderHeader = rr_header_of(r);
     rr_generation_slice(@h, @r.gen_domains[..], @r.gen_entries[..], domain_tag, original)
 }

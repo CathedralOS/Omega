@@ -52,8 +52,7 @@ public machine place_record_field_offset(
     requires storage_bytes <= 1073741824u64
     requires storage_align >= 1u64
     requires storage_align <= 4096u64
-    ensures result.next_cursor <= record_total_bytes
-{
+    ensures result.next_cursor <= record_total_bytes {
     let aligned_offset: u64 = match mode {
         FieldLayoutMode::AuthoredDirectOffset -> authored_offset,
         FieldLayoutMode::AuthoredFragmentedEnvelope -> authored_offset,

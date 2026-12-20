@@ -345,8 +345,7 @@ machine binary_search_u64(
 ) -> u64
     requires low_index <= high_index && high_index <= items.length
     ensures result <= high_index
-    terminates by high_index - low_index
-{
+    terminates by high_index - low_index {
     transition low_index < high_index {
         true -> {
             let mid_index: u64 = low_index + (high_index - low_index) / 2;
@@ -369,8 +368,7 @@ machine shift_u64_right(
     item_index: u64
 )
     requires position_index <= item_index && item_index < items.length
-    terminates by item_index - position_index
-{
+    terminates by item_index - position_index {
     transition item_index > position_index {
         true -> {
             items[item_index] = items[item_index - 1];
@@ -436,8 +434,7 @@ machine binary_search_operation_site(
     target: OperationSite
 ) -> bool
     requires low_index <= high_index && high_index <= items.length
-    terminates by high_index - low_index
-{
+    terminates by high_index - low_index {
     transition low_index < high_index {
         true -> {
             let mid_index: u64 = low_index + (high_index - low_index) / 2;
@@ -464,8 +461,7 @@ machine operation_sites_are_sorted(
     item_count: u64
 ) -> bool
     requires item_index <= item_count && item_count <= items.length
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_index < item_count {
         true ->
             match item_index > 0 && operation_site_less_than(items[item_index], items[item_index - 1]) {
@@ -484,8 +480,7 @@ machine deduplicate_operation_sites(
 ) -> u64
     requires read_index <= item_count && write_index <= read_index && item_count <= items.length
     ensures result <= item_count
-    terminates by item_count - read_index
-{
+    terminates by item_count - read_index {
     transition read_index < item_count {
         true ->
             match write_index > 0 && operation_site_equals(items[read_index], items[write_index - 1]) {
@@ -509,8 +504,7 @@ machine operations_are_sorted(
     item_count: u64
 ) -> bool
     requires item_index <= item_count && item_count <= items.length
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_index < item_count {
         true -> {
             let left_item: OperationSite = OperationSite {
@@ -557,8 +551,7 @@ machine sift_down_operations(
     root_index: u64
 )
     requires heap_length <= operations.length && root_index < heap_length
-    terminates by heap_length - root_index
-{
+    terminates by heap_length - root_index {
     let tail_count: u64 = heap_length - root_index;
     transition tail_count > root_index + 1u64 {
         false -> {},
@@ -597,8 +590,7 @@ machine heapify_operations(
     next_root: u64
 )
     requires heap_length <= operations.length && next_root <= heap_length
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -614,8 +606,7 @@ machine extract_sorted_operations(
     heap_length: u64
 )
     requires heap_length <= operations.length
-    terminates by heap_length
-{
+    terminates by heap_length {
     match heap_length <= 1u64 {
         true -> {},
         false -> {
@@ -634,8 +625,7 @@ machine sort_operations(
     item_index: u64,
     item_count: u64
 )
-    requires item_index <= item_count && item_count <= items.length
-{
+    requires item_index <= item_count && item_count <= items.length {
     match item_count <= 1u64 {
         true -> {},
         false ->
@@ -655,8 +645,7 @@ machine operations_have_duplicate_site(
     item_count: u64
 ) -> bool
     requires item_index <= item_count && item_count <= items.length
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_index < item_count {
         true ->
             match item_index > 0 && items[item_index].machine_id == items[item_index - 1].machine_id && items[item_index].operation_id == items[item_index - 1].operation_id {
@@ -675,8 +664,7 @@ machine binary_search_operation(
 ) -> u64
     requires low_index <= high_index && high_index <= items.length
     ensures result <= items.length
-    terminates by high_index - low_index
-{
+    terminates by high_index - low_index {
     transition low_index < high_index {
         true -> {
             let mid_index: u64 = low_index + (high_index - low_index) / 2;
@@ -708,8 +696,7 @@ machine registrations_are_sorted(
     item_count: u64
 ) -> bool
     requires item_index <= item_count && item_count <= items.length
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_index < item_count {
         true ->
             match item_index > 0 {
@@ -755,8 +742,7 @@ machine sift_down_registrations(
     root_index: u64
 )
     requires heap_length <= registrations.length && root_index < heap_length
-    terminates by heap_length - root_index
-{
+    terminates by heap_length - root_index {
     let tail_count: u64 = heap_length - root_index;
     transition tail_count > root_index + 1u64 {
         false -> {},
@@ -795,8 +781,7 @@ machine heapify_registrations(
     next_root: u64
 )
     requires heap_length <= registrations.length && next_root <= heap_length
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -812,8 +797,7 @@ machine extract_sorted_registrations(
     heap_length: u64
 )
     requires heap_length <= registrations.length
-    terminates by heap_length
-{
+    terminates by heap_length {
     match heap_length <= 1u64 {
         true -> {},
         false -> {
@@ -832,8 +816,7 @@ machine sort_registrations(
     item_index: u64,
     item_count: u64
 )
-    requires item_index <= item_count && item_count <= items.length
-{
+    requires item_index <= item_count && item_count <= items.length {
     match item_count <= 1u64 {
         true -> {},
         false ->
@@ -853,8 +836,7 @@ machine registrations_have_duplicate_site(
     item_count: u64
 ) -> bool
     requires item_index <= item_count && item_count <= items.length
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_index < item_count {
         true ->
             match item_index > 0 && items[item_index].machine_id == items[item_index - 1].machine_id && items[item_index].operation_id == items[item_index - 1].operation_id {
@@ -873,8 +855,7 @@ machine binary_search_registration(
 ) -> u64
     requires low_index <= high_index && high_index <= items.length
     ensures result <= items.length
-    terminates by high_index - low_index
-{
+    terminates by high_index - low_index {
     transition low_index < high_index {
         true -> {
             let mid_index: u64 = low_index + (high_index - low_index) / 2;
@@ -906,8 +887,7 @@ machine callbacks_are_sorted(
     item_count: u64
 ) -> bool
     requires item_index <= item_count && item_count <= items.length
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_index < item_count {
         true ->
             match item_index > 0 && callback_key_less_than(items[item_index], items[item_index - 1]) {
@@ -924,8 +904,7 @@ machine sift_down_callbacks(
     root_index: u64
 )
     requires heap_length <= callbacks.length && root_index < heap_length
-    terminates by heap_length - root_index
-{
+    terminates by heap_length - root_index {
     let tail_count: u64 = heap_length - root_index;
     transition tail_count > root_index + 1u64 {
         false -> {},
@@ -964,8 +943,7 @@ machine heapify_callbacks(
     next_root: u64
 )
     requires heap_length <= callbacks.length && next_root <= heap_length
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -981,8 +959,7 @@ machine extract_sorted_callbacks(
     heap_length: u64
 )
     requires heap_length <= callbacks.length
-    terminates by heap_length
-{
+    terminates by heap_length {
     match heap_length <= 1u64 {
         true -> {},
         false -> {
@@ -1001,8 +978,7 @@ machine sort_callbacks(
     item_index: u64,
     item_count: u64
 )
-    requires item_index <= item_count && item_count <= items.length
-{
+    requires item_index <= item_count && item_count <= items.length {
     match item_count <= 1u64 {
         true -> {},
         false ->
@@ -1022,8 +998,7 @@ machine callbacks_have_duplicate_key(
     item_count: u64
 ) -> bool
     requires item_index <= item_count && item_count <= items.length
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_index < item_count {
         true ->
             match item_index > 0 && callback_key_equals(items[item_index], items[item_index - 1]) {
@@ -1042,8 +1017,7 @@ machine binary_search_callback(
 ) -> u64
     requires low_index <= high_index && high_index <= items.length
     ensures result <= items.length
-    terminates by high_index - low_index
-{
+    terminates by high_index - low_index {
     transition low_index < high_index {
         true -> {
             let mid_index: u64 = low_index + (high_index - low_index) / 2;
@@ -1074,8 +1048,7 @@ machine has_non_install_static_interrupt_boundary(
     item_count: u64
 ) -> bool
     requires item_index <= item_count && item_count <= boundaries.length
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_index < item_count {
         true ->
             match boundaries[item_index].static_interrupt_op != SI_OP_NONE && boundaries[item_index].static_interrupt_op != SI_OP_INSTALL {
@@ -1093,8 +1066,7 @@ machine fill_covered_loop(
     item_count: u64
 )
     requires item_index <= item_count && item_count <= helpers.length && item_count <= covered.length
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_index < item_count {
         true -> {
             covered[item_index] = OperationSite {
@@ -1113,8 +1085,7 @@ machine all_boundaries_valid_static_interrupt_op(
     item_count: u64
 ) -> bool
     requires item_index <= item_count && item_count <= boundaries.length
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_index < item_count {
         true ->
             match boundaries[item_index].static_interrupt_op > SI_OP_ENABLE {
@@ -1131,8 +1102,7 @@ machine all_helpers_valid_static_interrupt_op(
     item_count: u64
 ) -> bool
     requires item_index <= item_count && item_count <= helpers.length
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_index < item_count {
         true ->
             match helpers[item_index].kind < SI_OP_READ_VECTOR || helpers[item_index].kind > SI_OP_ENABLE {
@@ -1159,8 +1129,7 @@ machine check_reached_helpers_loop(
         && reached_count <= reached.length
         && boundary_count <= bounds.length
         && covered_count <= covered.length
-    terminates by operation_count - item_index
-{
+    terminates by operation_count - item_index {
     transition item_index < operation_count {
         true -> {
             let operation_record: ModuleOperation = input.operations[item_index];
@@ -1326,8 +1295,7 @@ machine any_registration_reached(
     reached_count: u64
 ) -> bool
     requires item_index <= item_count && item_count <= registrations.length && reached_count <= reached.length
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_index < item_count {
         true -> {
             let site: OperationSite = OperationSite {
@@ -1352,8 +1320,7 @@ machine find_selected_registrar(
 ) -> u64
     requires item_index <= item_count && item_count <= registrars.length
     ensures result <= registrars.length
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_index < item_count {
         true ->
             match registrars[item_index].present && registrars[item_index].boundary_id == boundary_id && registrars[item_index].application_id == app_id {
@@ -1375,8 +1342,7 @@ machine find_matching_binders(
     accumulated_search: BinderSearch
 ) -> BinderSearch
     requires item_index <= item_count && item_count <= binders.length && accumulated_search.count <= item_index
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_index < item_count {
         true -> {
             let row: RegistrarBinder = binders[item_index];
@@ -1435,8 +1401,7 @@ machine check_single_proposal(
         && callback_count <= callbacks.length
         && reached_count <= reached.length
         && selected_registration_count <= 16
-        && binder_count <= 16
-{
+        && binder_count <= 16 {
     let site: OperationSite = OperationSite {
         machine_id: proposal.machine_id,
         operation_id: proposal.operation_id
@@ -1590,8 +1555,7 @@ machine verify_proposals_loop(
         && reached_count <= reached.length
         && selected_registration_count <= 16
         && binder_count <= 16
-    terminates by proposal_count - item_index
-{
+    terminates by proposal_count - item_index {
     transition item_index < proposal_count {
         true -> {
             let proposal: InstalledInterruptProposal = input.proposals[item_index];
@@ -1657,8 +1621,7 @@ machine check_reached_handlers_complete(
     application_count: u64
 ) -> u64
     requires item_index <= callback_count && callback_count <= callbacks.length && reached_count <= reached.length
-    terminates by callback_count - item_index
-{
+    terminates by callback_count - item_index {
     transition item_index < callback_count {
         true -> {
             let site: OperationSite = OperationSite {
@@ -1868,8 +1831,7 @@ machine scopes_are_sorted(
     item_count: u64
 ) -> bool
     requires item_index <= item_count && item_count <= items.length
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_index < item_count {
         true ->
             match item_index > 0 {
@@ -1915,8 +1877,7 @@ machine sift_down_scopes(
     root_index: u64
 )
     requires heap_length <= scopes.length && root_index < heap_length
-    terminates by heap_length - root_index
-{
+    terminates by heap_length - root_index {
     let tail_count: u64 = heap_length - root_index;
     transition tail_count > root_index + 1u64 {
         false -> {},
@@ -1955,8 +1916,7 @@ machine heapify_scopes(
     next_root: u64
 )
     requires heap_length <= scopes.length && next_root <= heap_length
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -1972,8 +1932,7 @@ machine extract_sorted_scopes(
     heap_length: u64
 )
     requires heap_length <= scopes.length
-    terminates by heap_length
-{
+    terminates by heap_length {
     match heap_length <= 1u64 {
         true -> {},
         false -> {
@@ -1992,8 +1951,7 @@ machine sort_scopes(
     item_index: u64,
     item_count: u64
 )
-    requires item_index <= item_count && item_count <= items.length
-{
+    requires item_index <= item_count && item_count <= items.length {
     match item_count <= 1u64 {
         true -> {},
         false ->
@@ -2013,8 +1971,7 @@ machine scopes_have_duplicate_site(
     item_count: u64
 ) -> bool
     requires item_index <= item_count && item_count <= items.length
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_index < item_count {
         true ->
             match item_index > 0 && items[item_index].machine_id == items[item_index - 1].machine_id && items[item_index].operation_id == items[item_index - 1].operation_id {
@@ -2033,8 +1990,7 @@ machine binary_search_scope(
 ) -> u64
     requires low_index <= high_index && high_index <= items.length
     ensures result <= items.length
-    terminates by high_index - low_index
-{
+    terminates by high_index - low_index {
     transition low_index < high_index {
         true -> {
             let mid_index: u64 = low_index + (high_index - low_index) / 2;
@@ -2066,8 +2022,7 @@ machine helpers_are_sorted(
     item_count: u64
 ) -> bool
     requires item_index <= item_count && item_count <= items.length
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_index < item_count {
         true ->
             match item_index > 0 && helper_association_less_than(items[item_index], items[item_index - 1]) {
@@ -2084,8 +2039,7 @@ machine helpers_has_conflict(
     item_count: u64
 ) -> bool
     requires item_index <= item_count && item_count <= items.length
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_index < item_count {
         true ->
             match item_index > 0 && items[item_index].machine_id == items[item_index - 1].machine_id && items[item_index].operation_id == items[item_index - 1].operation_id
@@ -2105,8 +2059,7 @@ machine deduplicate_helpers(
 ) -> u64
     requires read_index <= item_count && write_index <= read_index && item_count <= items.length
     ensures result <= item_count
-    terminates by item_count - read_index
-{
+    terminates by item_count - read_index {
     transition read_index < item_count {
         true ->
             match write_index > 0 && items[read_index].machine_id == items[write_index - 1].machine_id && items[read_index].operation_id == items[write_index - 1].operation_id
@@ -2129,8 +2082,7 @@ machine binary_search_helper(
 ) -> u64
     requires low_index <= high_index && high_index <= items.length
     ensures result <= items.length
-    terminates by high_index - low_index
-{
+    terminates by high_index - low_index {
     transition low_index < high_index {
         true -> {
             let mid_index: u64 = low_index + (high_index - low_index) / 2;
@@ -2162,8 +2114,7 @@ machine boundaries_are_sorted(
     item_count: u64
 ) -> bool
     requires item_index <= item_count && item_count <= items.length
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_index < item_count {
         true ->
             match item_index > 0 && items[item_index].boundary_id < items[item_index - 1].boundary_id {
@@ -2180,8 +2131,7 @@ machine sift_down_boundaries(
     root_index: u64
 )
     requires heap_length <= boundaries.length && root_index < heap_length
-    terminates by heap_length - root_index
-{
+    terminates by heap_length - root_index {
     let tail_count: u64 = heap_length - root_index;
     transition tail_count > root_index + 1u64 {
         false -> {},
@@ -2217,8 +2167,7 @@ machine heapify_boundaries(
     next_root: u64
 )
     requires heap_length <= boundaries.length && next_root <= heap_length
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -2234,8 +2183,7 @@ machine extract_sorted_boundaries(
     heap_length: u64
 )
     requires heap_length <= boundaries.length
-    terminates by heap_length
-{
+    terminates by heap_length {
     match heap_length <= 1u64 {
         true -> {},
         false -> {
@@ -2254,8 +2202,7 @@ machine sort_boundaries(
     item_index: u64,
     item_count: u64
 )
-    requires item_index <= item_count && item_count <= items.length
-{
+    requires item_index <= item_count && item_count <= items.length {
     match item_count <= 1u64 {
         true -> {},
         false ->
@@ -2275,8 +2222,7 @@ machine boundaries_have_duplicate_id(
     item_count: u64
 ) -> bool
     requires item_index <= item_count && item_count <= items.length
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_index < item_count {
         true ->
             match item_index > 0 && items[item_index].boundary_id == items[item_index - 1].boundary_id {
@@ -2293,8 +2239,7 @@ machine boundaries_have_any_static_interrupt(
     item_count: u64
 ) -> bool
     requires item_index <= item_count && item_count <= items.length
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_index < item_count {
         true ->
             match items[item_index].static_interrupt_op != SI_OP_NONE {
@@ -2313,8 +2258,7 @@ machine binary_search_boundary(
 ) -> u64
     requires low_index <= high_index && high_index <= items.length
     ensures result <= items.length
-    terminates by high_index - low_index
-{
+    terminates by high_index - low_index {
     transition low_index < high_index {
         true -> {
             let mid_index: u64 = low_index + (high_index - low_index) / 2;
@@ -2341,8 +2285,7 @@ machine executions_are_sorted(
     item_count: u64
 ) -> bool
     requires item_index <= item_count && item_count <= items.length
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_index < item_count {
         true ->
             match item_index > 0 && execution_record_less_than(items[item_index], items[item_index - 1]) {
@@ -2359,8 +2302,7 @@ machine executions_have_conflict(
     item_count: u64
 ) -> bool
     requires item_index <= item_count && item_count <= items.length
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_index < item_count {
         true ->
             match item_index > 0 && items[item_index].boundary_id == items[item_index - 1].boundary_id && items[item_index].operation_kind != items[item_index - 1].operation_kind {
@@ -2379,8 +2321,7 @@ machine deduplicate_executions(
 ) -> u64
     requires read_index <= item_count && write_index <= read_index && item_count <= items.length
     ensures result <= item_count
-    terminates by item_count - read_index
-{
+    terminates by item_count - read_index {
     transition read_index < item_count {
         true ->
             match write_index > 0 && items[read_index].boundary_id == items[write_index - 1].boundary_id && items[read_index].operation_kind == items[write_index - 1].operation_kind {
@@ -2412,8 +2353,7 @@ machine collect_settle_executions(
         && boundary_count <= bounds.length
         && scope_count <= scopes.length
         && helper_count <= helpers.length
-    terminates by operation_count - item_index
-{
+    terminates by operation_count - item_index {
     transition item_index < operation_count {
         true -> {
             let operation_record: PlanOperation = plan_ops[item_index];
@@ -2550,8 +2490,7 @@ machine classify_executions_loop(
     boundary_count: u64
 ) -> u64
     requires item_index <= item_count && item_count <= executions.length && boundary_count <= bounds.length
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_index < item_count {
         true -> {
             let boundary_index: u64 = binary_search_boundary(bounds, 0, boundary_count, executions[item_index].boundary_id);
@@ -2890,8 +2829,7 @@ public machine compute_pre_install_reachability_csr(
         edge_index: u64
     ) -> bool
         requires edge_index <= edges.length
-        terminates by edges.length - edge_index
-    {
+        terminates by edges.length - edge_index {
         transition edge_index < edges.length {
             true -> {
                 let edge: CfgEdge = edges[edge_index];
@@ -2909,8 +2847,7 @@ public machine compute_pre_install_reachability_csr(
         slot_index: u64
     )
         requires slot_index <= flags.length
-        terminates by flags.length - slot_index
-    {
+        terminates by flags.length - slot_index {
         transition slot_index < flags.length {
             true -> {
                 flags[slot_index] = false;
@@ -2926,8 +2863,7 @@ public machine compute_pre_install_reachability_csr(
         slot_index: u64
     )
         requires limit_count <= offsets.length && slot_index <= limit_count
-        terminates by limit_count - slot_index
-    {
+        terminates by limit_count - slot_index {
         transition slot_index < limit_count {
             true -> {
                 offsets[slot_index] = 0u64;
@@ -2949,8 +2885,7 @@ public machine compute_pre_install_reachability_csr(
             && block_count < reverse_offsets.length
             && edges.length <= CFG_MAX_EDGES
             && edge_index <= edges.length
-        terminates by edges.length - edge_index
-    {
+        terminates by edges.length - edge_index {
         transition edge_index < edges.length {
             true -> {
                 let edge: CfgEdge = edges[edge_index];
@@ -2981,8 +2916,7 @@ public machine compute_pre_install_reachability_csr(
         block_index: u64
     ) -> bool
         requires block_count <= CFG_MAX_BLOCKS && block_count < offsets.length && block_count <= cursors.length && block_index <= block_count
-        terminates by block_count - block_index
-    {
+        terminates by block_count - block_index {
         transition block_index < block_count {
             true -> {
                 let running_total: u64 = offsets[block_index];
@@ -3014,8 +2948,7 @@ public machine compute_pre_install_reachability_csr(
             && block_count <= reverse_cursors.length
             && edges.length <= CFG_MAX_EDGES
             && edge_index <= edges.length
-        terminates by edges.length - edge_index
-    {
+        terminates by edges.length - edge_index {
         transition edge_index < edges.length {
             true -> {
                 let edge: CfgEdge = edges[edge_index];
@@ -3057,8 +2990,7 @@ public machine compute_pre_install_reachability_csr(
             && edge_end <= neighbors.length
             && tail_index <= block_count
         ensures result <= block_count
-        terminates by edge_end - edge_cursor
-    {
+        terminates by edge_end - edge_cursor {
         transition edge_cursor < edge_end {
             true -> {
                 let neighbor_block: u64 = neighbors[edge_cursor];
@@ -3094,8 +3026,7 @@ public machine compute_pre_install_reachability_csr(
             && block_count <= queue.length
             && head_index <= tail_index
             && tail_index <= block_count
-        terminates by block_count - head_index
-    {
+        terminates by block_count - head_index {
         transition head_index < tail_index {
             true -> {
                 let block_index: u64 = queue[head_index];
@@ -3159,8 +3090,7 @@ machine unbounded_boundaries_strictly_sorted(
     item_count: u64
 ) -> bool
     requires item_index <= item_count && item_count <= items.length
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_index < item_count {
         true ->
             match item_index > 0 && items[item_index - 1].boundary_id >= items[item_index].boundary_id {
@@ -3177,8 +3107,7 @@ machine unbounded_scopes_strictly_sorted(
     item_count: u64
 ) -> bool
     requires item_index <= item_count && item_count <= items.length
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_index < item_count {
         true ->
             match item_index > 0 && !unbounded_site_less_than(
@@ -3200,8 +3129,7 @@ machine unbounded_helpers_strictly_sorted_sites(
     item_count: u64
 ) -> bool
     requires item_index <= item_count && item_count <= items.length
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_index < item_count {
         true ->
             match item_index > 0 && !unbounded_site_less_than(
@@ -3224,8 +3152,7 @@ machine unbounded_fill_boundary_indices(
     item_count: u64
 )
     requires boundary_index <= item_count && item_count <= bounds.length && item_count <= boundary_indices.length
-    terminates by item_count - boundary_index
-{
+    terminates by item_count - boundary_index {
     transition boundary_index < item_count {
         true -> {
             boundary_indices[boundary_index] = SiKeyIndex {
@@ -3244,8 +3171,7 @@ machine unbounded_sift_down_key_indices(
     heap_end: u64
 )
     requires root_index <= heap_end && heap_end <= items.length
-    terminates by heap_end - root_index
-{
+    terminates by heap_end - root_index {
     transition root_index < heap_end {
         true -> {
             let remaining_after_root: u64 = (heap_end - root_index) - 1u64;
@@ -3286,8 +3212,7 @@ machine unbounded_heapify_key_indices(
     item_count: u64
 )
     requires remaining <= item_count && item_count <= items.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0 {
         true -> {
             let root_index: u64 = remaining - 1;
@@ -3303,8 +3228,7 @@ machine unbounded_drain_key_indices(
     heap_end: u64
 )
     requires heap_end <= items.length
-    terminates by heap_end
-{
+    terminates by heap_end {
     transition heap_end > 1 {
         true -> {
             let last_index: u64 = heap_end - 1;
@@ -3322,8 +3246,7 @@ machine unbounded_heapsort_key_indices(
     items: @mutable [SiKeyIndex],
     item_count: u64
 )
-    requires item_count <= items.length
-{
+    requires item_count <= items.length {
     match item_count > 1 {
         true -> {
             unbounded_heapify_key_indices(items, item_count / 2, item_count);
@@ -3339,8 +3262,7 @@ machine unbounded_key_indices_have_duplicate(
     item_count: u64
 ) -> bool
     requires item_index <= item_count && item_count <= items.length
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_index < item_count {
         true ->
             match item_index > 0 && items[item_index].key == items[item_index - 1].key {
@@ -3359,8 +3281,7 @@ machine unbounded_binary_search_key_index(
 ) -> u64
     requires low_index <= high_index && high_index <= items.length
     ensures result <= items.length
-    terminates by high_index - low_index
-{
+    terminates by high_index - low_index {
     transition low_index < high_index {
         true -> {
             let mid_index: u64 = low_index + (high_index - low_index) / 2;
@@ -3388,8 +3309,7 @@ machine unbounded_lookup_boundary_row(
     target: u64
 ) -> u64
     requires bounds_direct || bounds.length <= boundary_indices.length
-    ensures result <= bounds.length
-{
+    ensures result <= bounds.length {
     match bounds_direct {
         true -> binary_search_boundary(bounds, 0, bounds.length, target),
         _ -> {
@@ -3415,8 +3335,7 @@ machine unbounded_copy_operation_sites(
     item_count: u64
 )
     requires item_index <= item_count && item_count <= source_items.length && item_count <= destination.length
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_index < item_count {
         true -> {
             destination[item_index] = source_items[item_index];
@@ -3432,8 +3351,7 @@ machine unbounded_sift_down_operation_sites(
     heap_end: u64
 )
     requires root_index <= heap_end && heap_end <= items.length
-    terminates by heap_end - root_index
-{
+    terminates by heap_end - root_index {
     transition root_index < heap_end {
         true -> {
             let remaining_after_root: u64 = (heap_end - root_index) - 1u64;
@@ -3477,8 +3395,7 @@ machine unbounded_heapify_operation_sites(
     item_count: u64
 )
     requires remaining <= item_count && item_count <= items.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0 {
         true -> {
             let root_index: u64 = remaining - 1;
@@ -3494,8 +3411,7 @@ machine unbounded_drain_operation_sites(
     heap_end: u64
 )
     requires heap_end <= items.length
-    terminates by heap_end
-{
+    terminates by heap_end {
     transition heap_end > 1 {
         true -> {
             let last_index: u64 = heap_end - 1;
@@ -3513,8 +3429,7 @@ machine unbounded_heapsort_operation_sites(
     items: @mutable [OperationSite],
     item_count: u64
 )
-    requires item_count <= items.length
-{
+    requires item_count <= items.length {
     match item_count > 1 {
         true -> {
             unbounded_heapify_operation_sites(items, item_count / 2, item_count);
@@ -3531,8 +3446,7 @@ machine unbounded_fill_scope_indices(
     item_count: u64
 )
     requires scope_index <= item_count && item_count <= scopes.length && item_count <= scope_indices.length
-    terminates by item_count - scope_index
-{
+    terminates by item_count - scope_index {
     transition scope_index < item_count {
         true -> {
             scope_indices[scope_index] = SiSiteIndex {
@@ -3552,8 +3466,7 @@ machine unbounded_sift_down_site_indices(
     heap_end: u64
 )
     requires root_index <= heap_end && heap_end <= items.length
-    terminates by heap_end - root_index
-{
+    terminates by heap_end - root_index {
     transition root_index < heap_end {
         true -> {
             let remaining_after_root: u64 = (heap_end - root_index) - 1u64;
@@ -3604,8 +3517,7 @@ machine unbounded_heapify_site_indices(
     item_count: u64
 )
     requires remaining <= item_count && item_count <= items.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0 {
         true -> {
             let root_index: u64 = remaining - 1;
@@ -3621,8 +3533,7 @@ machine unbounded_drain_site_indices(
     heap_end: u64
 )
     requires heap_end <= items.length
-    terminates by heap_end
-{
+    terminates by heap_end {
     transition heap_end > 1 {
         true -> {
             let last_index: u64 = heap_end - 1;
@@ -3640,8 +3551,7 @@ machine unbounded_heapsort_site_indices(
     items: @mutable [SiSiteIndex],
     item_count: u64
 )
-    requires item_count <= items.length
-{
+    requires item_count <= items.length {
     match item_count > 1 {
         true -> {
             unbounded_heapify_site_indices(items, item_count / 2, item_count);
@@ -3657,8 +3567,7 @@ machine unbounded_site_indices_have_duplicate(
     item_count: u64
 ) -> bool
     requires item_index <= item_count && item_count <= items.length
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_index < item_count {
         true ->
             match item_index > 0 && items[item_index].machine_id == items[item_index - 1].machine_id && items[item_index].operation_id == items[item_index - 1].operation_id {
@@ -3677,8 +3586,7 @@ machine unbounded_binary_search_site_index(
 ) -> u64
     requires low_index <= high_index && high_index <= items.length
     ensures result <= items.length
-    terminates by high_index - low_index
-{
+    terminates by high_index - low_index {
     transition low_index < high_index {
         true -> {
             let mid_index: u64 = low_index + (high_index - low_index) / 2;
@@ -3711,8 +3619,7 @@ machine unbounded_copy_helpers(
     item_count: u64
 )
     requires item_index <= item_count && item_count <= source_items.length && item_count <= destination.length
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_index < item_count {
         true -> {
             destination[item_index] = source_items[item_index];
@@ -3728,8 +3635,7 @@ machine unbounded_sift_down_helpers(
     heap_end: u64
 )
     requires root_index <= heap_end && heap_end <= items.length
-    terminates by heap_end - root_index
-{
+    terminates by heap_end - root_index {
     transition root_index < heap_end {
         true -> {
             let remaining_after_root: u64 = (heap_end - root_index) - 1u64;
@@ -3773,8 +3679,7 @@ machine unbounded_heapify_helpers(
     item_count: u64
 )
     requires remaining <= item_count && item_count <= items.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0 {
         true -> {
             let root_index: u64 = remaining - 1;
@@ -3790,8 +3695,7 @@ machine unbounded_drain_helpers(
     heap_end: u64
 )
     requires heap_end <= items.length
-    terminates by heap_end
-{
+    terminates by heap_end {
     transition heap_end > 1 {
         true -> {
             let last_index: u64 = heap_end - 1;
@@ -3809,8 +3713,7 @@ machine unbounded_heapsort_helpers(
     items: @mutable [AdmittedHelperRow],
     item_count: u64
 )
-    requires item_count <= items.length
-{
+    requires item_count <= items.length {
     match item_count > 1 {
         true -> {
             unbounded_heapify_helpers(items, item_count / 2, item_count);
@@ -3826,8 +3729,7 @@ machine unbounded_sift_down_executions(
     heap_end: u64
 )
     requires root_index <= heap_end && heap_end <= items.length
-    terminates by heap_end - root_index
-{
+    terminates by heap_end - root_index {
     transition root_index < heap_end {
         true -> {
             let remaining_after_root: u64 = (heap_end - root_index) - 1u64;
@@ -3871,8 +3773,7 @@ machine unbounded_heapify_executions(
     item_count: u64
 )
     requires remaining <= item_count && item_count <= items.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0 {
         true -> {
             let root_index: u64 = remaining - 1;
@@ -3888,8 +3789,7 @@ machine unbounded_drain_executions(
     heap_end: u64
 )
     requires heap_end <= items.length
-    terminates by heap_end
-{
+    terminates by heap_end {
     transition heap_end > 1 {
         true -> {
             let last_index: u64 = heap_end - 1;
@@ -3907,8 +3807,7 @@ machine unbounded_heapsort_executions(
     items: @mutable [ExecutionPair],
     item_count: u64
 )
-    requires item_count <= items.length
-{
+    requires item_count <= items.length {
     match item_count > 1 {
         true -> {
             unbounded_heapify_executions(items, item_count / 2, item_count);
@@ -3936,8 +3835,7 @@ machine check_reached_helpers_unbounded(
         && (reached_direct || reached.length <= reached_sorted.length)
         && (bounds_direct || boundaries.length <= boundary_indices.length)
         && covered_count <= covered_sorted.length
-    terminates by operations.length - item_index
-{
+    terminates by operations.length - item_index {
     transition item_index < operations.length {
         true -> {
             let operation_record: ModuleOperation = operations[item_index];
@@ -4184,8 +4082,7 @@ machine collect_settle_executions_unbounded(
         && (bounds_direct || boundaries.length <= boundary_indices.length)
         && (scopes_direct || scopes.length <= scope_indices.length)
         && sorted_helper_count <= helpers_sorted.length
-    terminates by plan_ops.length - item_index
-{
+    terminates by plan_ops.length - item_index {
     transition item_index < plan_ops.length {
         true -> {
             let operation_record: PlanOperation = plan_ops[item_index];
@@ -4379,8 +4276,7 @@ machine classify_executions_unbounded(
     boundary_indices: @[SiKeyIndex]
 ) -> u64
     requires item_index <= item_count && item_count <= executions.length && (bounds_direct || boundaries.length <= boundary_indices.length)
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_index < item_count {
         true -> {
             let boundary_row: u64 = unbounded_lookup_boundary_row(boundaries, bounds_direct, boundary_indices, executions[item_index].boundary_id);
@@ -4707,8 +4603,7 @@ public machine compute_pre_install_reachability_csr_unbounded(
         edge_index: u64
     ) -> bool
         requires edge_index <= edges.length
-        terminates by edges.length - edge_index
-    {
+        terminates by edges.length - edge_index {
         transition edge_index < edges.length {
             true -> {
                 let edge: CfgEdge = edges[edge_index];
@@ -4727,8 +4622,7 @@ public machine compute_pre_install_reachability_csr_unbounded(
         slot_index: u64
     )
         requires limit_count <= flags.length && slot_index <= limit_count
-        terminates by limit_count - slot_index
-    {
+        terminates by limit_count - slot_index {
         transition slot_index < limit_count {
             true -> {
                 flags[slot_index] = false;
@@ -4744,8 +4638,7 @@ public machine compute_pre_install_reachability_csr_unbounded(
         slot_index: u64
     )
         requires limit_count <= values.length && slot_index <= limit_count
-        terminates by limit_count - slot_index
-    {
+        terminates by limit_count - slot_index {
         transition slot_index < limit_count {
             true -> {
                 values[slot_index] = 0u64;
@@ -4769,8 +4662,7 @@ public machine compute_pre_install_reachability_csr_unbounded(
             && block_count < reverse_offsets.length
             && edges.length <= edge_limit
             && edge_index <= edges.length
-        terminates by edges.length - edge_index
-    {
+        terminates by edges.length - edge_index {
         transition edge_index < edges.length {
             true -> {
                 let edge: CfgEdge = edges[edge_index];
@@ -4806,8 +4698,7 @@ public machine compute_pre_install_reachability_csr_unbounded(
             && block_count < offsets.length
             && block_count <= cursors.length
             && block_index <= block_count
-        terminates by block_count - block_index
-    {
+        terminates by block_count - block_index {
         transition block_index < block_count {
             true -> {
                 let running_total: u64 = offsets[block_index];
@@ -4835,8 +4726,7 @@ public machine compute_pre_install_reachability_csr_unbounded(
         edge_index: u64
     ) -> bool
         requires block_count <= forward_cursors.length && block_count <= reverse_cursors.length && edge_index <= edges.length
-        terminates by edges.length - edge_index
-    {
+        terminates by edges.length - edge_index {
         transition edge_index < edges.length {
             true -> {
                 let edge: CfgEdge = edges[edge_index];
@@ -4886,8 +4776,7 @@ public machine compute_pre_install_reachability_csr_unbounded(
             && edge_end <= neighbors.length
             && tail_index <= block_count
         ensures result <= block_count
-        terminates by edge_end - edge_cursor
-    {
+        terminates by edge_end - edge_cursor {
         transition edge_cursor < edge_end {
             true -> {
                 let neighbor_block: u64 = neighbors[edge_cursor];
@@ -4922,8 +4811,7 @@ public machine compute_pre_install_reachability_csr_unbounded(
             && block_count <= queue.length
             && head_index <= tail_index
             && tail_index <= block_count
-        terminates by block_count - head_index
-    {
+        terminates by block_count - head_index {
         transition head_index < tail_index {
             true -> {
                 let block_index: u64 = queue[head_index];
@@ -5002,8 +4890,7 @@ machine unbounded_fill_operation_indices(
     row_count: u64
 )
     requires row_index <= row_count && row_count <= operations.length && row_count <= dest_indices.length
-    terminates by row_count - row_index
-{
+    terminates by row_count - row_index {
     transition row_index < row_count {
         true -> {
             dest_indices[row_index] = SiSiteIndex {
@@ -5024,8 +4911,7 @@ machine unbounded_fill_registration_indices(
     row_count: u64
 )
     requires row_index <= row_count && row_count <= registrations.length && row_count <= dest_indices.length
-    terminates by row_count - row_index
-{
+    terminates by row_count - row_index {
     transition row_index < row_count {
         true -> {
             dest_indices[row_index] = SiSiteIndex {
@@ -5046,8 +4932,7 @@ machine unbounded_fill_callback_indices(
     row_count: u64
 )
     requires row_index <= row_count && row_count <= callbacks.length && row_count <= dest_indices.length
-    terminates by row_count - row_index
-{
+    terminates by row_count - row_index {
     transition row_index < row_count {
         true -> {
             dest_indices[row_index] = SiCallbackIndex {
@@ -5068,8 +4953,7 @@ machine unbounded_sift_down_callback_indices(
     heap_end: u64
 )
     requires root_index <= heap_end && heap_end <= entries.length
-    terminates by heap_end - root_index
-{
+    terminates by heap_end - root_index {
     transition root_index < heap_end {
         true -> {
             let remaining_after_root: u64 = (heap_end - root_index) - 1u64;
@@ -5113,8 +4997,7 @@ machine unbounded_heapify_callback_indices(
     entry_count: u64
 )
     requires remaining_roots <= entry_count && entry_count <= entries.length
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     transition remaining_roots > 0u64 {
         true -> {
             let root_index: u64 = remaining_roots - 1u64;
@@ -5130,8 +5013,7 @@ machine unbounded_drain_callback_indices(
     heap_end: u64
 )
     requires heap_end <= entries.length
-    terminates by heap_end
-{
+    terminates by heap_end {
     transition heap_end > 1u64 {
         true -> {
             let last_index: u64 = heap_end - 1u64;
@@ -5149,8 +5031,7 @@ machine unbounded_heapsort_callback_indices(
     entries: @mutable [SiCallbackIndex],
     entry_count: u64
 )
-    requires entry_count <= entries.length
-{
+    requires entry_count <= entries.length {
     match entry_count > 1u64 {
         true -> {
             unbounded_heapify_callback_indices(entries, entry_count / 2u64, entry_count);
@@ -5166,8 +5047,7 @@ machine unbounded_callback_indices_have_duplicate(
     entry_count: u64
 ) -> bool
     requires entry_index <= entry_count && entry_count <= entries.length
-    terminates by entry_count - entry_index
-{
+    terminates by entry_count - entry_index {
     transition entry_index < entry_count {
         true ->
             match entry_index > 0u64 && entries[entry_index].machine_id == entries[entry_index - 1u64].machine_id && entries[entry_index].operation_id == entries[entry_index - 1u64].operation_id
@@ -5189,8 +5069,7 @@ machine unbounded_binary_search_callback_index(
 ) -> u64
     requires low_index <= high_index && high_index <= entries.length
     ensures result <= entries.length
-    terminates by high_index - low_index
-{
+    terminates by high_index - low_index {
     transition low_index < high_index {
         true -> {
             let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
@@ -5228,8 +5107,7 @@ machine unbounded_lookup_operation_row(
     target_site: OperationSite
 ) -> u64
     requires operations_direct || operations.length <= op_indices.length
-    ensures result <= operations.length
-{
+    ensures result <= operations.length {
     match operations_direct {
         true -> binary_search_operation(operations, 0u64, operations.length, target_site),
         _ -> {
@@ -5255,8 +5133,7 @@ machine unbounded_lookup_registration_row(
     target_site: OperationSite
 ) -> u64
     requires registrations_direct || registrations.length <= reg_indices.length
-    ensures result <= registrations.length
-{
+    ensures result <= registrations.length {
     match registrations_direct {
         true -> binary_search_registration(registrations, 0u64, registrations.length, target_site),
         _ -> {
@@ -5284,8 +5161,7 @@ machine unbounded_lookup_callback_row(
     target_application: u64
 ) -> u64
     requires callbacks_direct || callbacks.length <= cb_indices.length
-    ensures result <= callbacks.length
-{
+    ensures result <= callbacks.length {
     match callbacks_direct {
         true -> {
             mutable callback_needle: CheckedCallback;
@@ -5316,8 +5192,7 @@ machine unbounded_site_is_reached(
     reached_sorted: @[OperationSite],
     target_site: OperationSite
 ) -> bool
-    requires reached_direct || reached.length <= reached_sorted.length
-{
+    requires reached_direct || reached.length <= reached_sorted.length {
     match reached_direct {
         true -> binary_search_operation_site(reached, 0u64, reached.length, target_site),
         _ -> binary_search_operation_site(reached_sorted, 0u64, reached.length, target_site)
@@ -5333,8 +5208,7 @@ machine any_registration_reached_unbounded(
 ) -> bool
     requires registration_index <= registrations.length
     requires reached_direct || reached.length <= reached_sorted.length
-    terminates by registrations.length - registration_index
-{
+    terminates by registrations.length - registration_index {
     transition registration_index < registrations.length {
         true -> {
             let site: OperationSite = OperationSite {
@@ -5373,8 +5247,7 @@ machine check_single_proposal_unbounded(
     requires operations_direct || operations.length <= op_indices.length
     requires registrations_direct || registrations.length <= reg_indices.length
     requires callbacks_direct || callbacks.length <= cb_indices.length
-    requires reached_direct || reached.length <= reached_sorted.length
-{
+    requires reached_direct || reached.length <= reached_sorted.length {
     let site: OperationSite = OperationSite {
         machine_id: proposal.machine_id,
         operation_id: proposal.operation_id
@@ -5538,8 +5411,7 @@ machine verify_proposals_loop_unbounded(
     requires registrations_direct || registrations.length <= reg_indices.length
     requires callbacks_direct || callbacks.length <= cb_indices.length
     requires reached_direct || reached.length <= reached_sorted.length
-    terminates by proposals.length - proposal_index
-{
+    terminates by proposals.length - proposal_index {
     transition proposal_index < proposals.length {
         true -> {
             let proposal: InstalledInterruptProposal = proposals[proposal_index];
@@ -5618,8 +5490,7 @@ machine check_reached_handlers_complete_unbounded(
 ) -> u64
     requires callback_index <= callbacks.length
     requires reached_direct || reached.length <= reached_sorted.length
-    terminates by callbacks.length - callback_index
-{
+    terminates by callbacks.length - callback_index {
     transition callback_index < callbacks.length {
         true -> {
             let site: OperationSite = OperationSite {

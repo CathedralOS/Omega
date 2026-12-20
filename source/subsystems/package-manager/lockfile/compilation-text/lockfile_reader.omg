@@ -82,8 +82,7 @@ machine parse_canonical_u64_loop(
     accumulated: u64
 ) -> ParsedCanonicalIndex
     requires byte_index <= bytes.length
-    terminates by bytes.length - byte_index
-{
+    terminates by bytes.length - byte_index {
     transition byte_index >= bytes.length {
         true -> ParsedCanonicalIndex { valid: true, value: accumulated },
         false -> {
@@ -130,8 +129,7 @@ machine scan_target_occurrences_loop(
     requires occurrence_start <= occurrences.length && occurrence_count <= occurrences.length - occurrence_start
     requires occurrence_offset <= occurrence_count
     requires hash_count <= MAX_SAFE_ACCUMULATED
-    terminates by occurrence_count - occurrence_offset
-{
+    terminates by occurrence_count - occurrence_offset {
     transition occurrence_offset >= occurrence_count {
         true -> OccurrenceScanResult {
                 verdict: LockReaderVerdict::Ok,
@@ -217,8 +215,7 @@ machine recover_targets_loop(
     requires total_requests <= MAX_SAFE_ACCUMULATED
     requires total_decisions <= MAX_SAFE_ACCUMULATED
     requires per_target_requests <= MAX_SAFE_ACCUMULATED
-    terminates by target_count - target_index
-{
+    terminates by target_count - target_index {
     transition target_index >= target_count {
         true ->
             match total_packages > limits.maximum_packages || total_requests > limits.maximum_dependency_requests || total_decisions > limits.maximum_decisions {
@@ -320,8 +317,7 @@ public machine recover_lock_targets_and_aggregate_limits(
     occurrences: @[LockOccurrenceInput],
     limits: LockRecoveryLimits
 ) -> LockRecoveryOutcome
-    requires target_count <= targets.length
-{
+    requires target_count <= targets.length {
     match target_count == 0u64 {
         true -> failed_recovery(LockReaderVerdict::EmptyTargets),
         false ->

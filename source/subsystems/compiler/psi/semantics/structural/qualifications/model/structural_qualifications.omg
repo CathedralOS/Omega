@@ -102,8 +102,7 @@ public machine path_slices_eq_loop(
     idx: u64
 ) -> bool
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx >= len) {
         true -> true,
         false -> {
@@ -155,8 +154,7 @@ public machine qualification_prefix_matches_loop(
     idx: u64
 ) -> bool
     requires idx <= query_len
-    terminates by query_len - idx
-{
+    terminates by query_len - idx {
     transition (idx >= query_len) {
         true -> true,
         false -> {
@@ -213,8 +211,7 @@ public machine any_writes_default_storage_loop(
     idx: u64
 ) -> bool
     requires idx <= effects.length
-    terminates by effects.length - idx
-{
+    terminates by effects.length - idx {
     transition (idx >= count || idx >= effects.length) {
         true -> false,
         false -> {
@@ -232,8 +229,7 @@ public machine any_exclusive_borrow_loop(
     idx: u64
 ) -> bool
     requires idx <= accesses.length
-    terminates by accesses.length - idx
-{
+    terminates by accesses.length - idx {
     transition (idx >= count || idx >= accesses.length) {
         true -> false,
         false -> {
@@ -262,8 +258,7 @@ public machine u64_slice_contains_loop(
     idx: u64
 ) -> bool
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx >= len || start >= items.length || len > items.length - start) {
         true -> false,
         false -> {
@@ -294,8 +289,7 @@ public machine declared_find_row_loop(
     idx: u64
 ) -> u64
     requires idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     transition (idx >= count || idx >= rows.length) {
         true -> count,
         false -> {
@@ -316,8 +310,7 @@ machine declared_find_row_unique_scan(
     match_count: u64
 ) -> u64
     requires count <= rows.length && idx <= count && found_idx <= count && match_count <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx == count) {
         true ->
             match match_count == 1u64 {
@@ -359,8 +352,7 @@ public machine memberships_has_any_at_loop(
     idx: u64
 ) -> bool
     requires idx <= proj_len
-    terminates by proj_len - idx
-{
+    terminates by proj_len - idx {
     transition (idx >= proj_len || proj_start >= projected.length || proj_len > projected.length - proj_start) {
         true -> false,
         false -> {
@@ -409,8 +401,7 @@ public machine memberships_whole_at_copy_loop(
     out_count: u64
 ) -> u64
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx >= len || start >= whole_pool.length || len > whole_pool.length - start || out_count >= out_domains.length) {
         true -> out_count,
         false -> {
@@ -433,8 +424,7 @@ public machine memberships_whole_at_projected_loop(
     out_count: u64
 ) -> u64
     requires idx <= proj_len
-    terminates by proj_len - idx
-{
+    terminates by proj_len - idx {
     transition (idx >= proj_len || proj_start >= projected.length || proj_len > projected.length - proj_start || out_count >= out_domains.length) {
         true -> out_count,
         false -> {
@@ -520,8 +510,7 @@ public machine projected_contains_exact_loop(
     idx: u64
 ) -> bool
     requires idx <= proj_len
-    terminates by proj_len - idx
-{
+    terminates by proj_len - idx {
     transition (idx >= proj_len || proj_start >= projected.length || proj_len > projected.length - proj_start) {
         true -> false,
         false -> {
@@ -571,8 +560,7 @@ public machine formal_domains_cover_requirements_loop(
     idx: u64
 ) -> bool
     requires idx <= reqs.length
-    terminates by reqs.length - idx
-{
+    terminates by reqs.length - idx {
     transition (idx >= req_count || idx >= reqs.length) {
         true -> true,
         false -> {
@@ -631,8 +619,7 @@ public machine sorted_u64_find(
     count: u64,
     target: u64
 ) -> u64
-    ensures result <= count
-{
+    ensures result <= count {
     match count == 0u64 || count > sorted.length {
         true -> count,
         false -> {
@@ -678,8 +665,7 @@ public machine sorted_u64_find(
     ) -> u64
         requires count <= sorted.length && lo <= hi
         ensures result <= count
-        terminates by hi - lo
-    {
+        terminates by hi - lo {
         match lo >= hi {
             true -> count,
             false -> {
@@ -710,8 +696,7 @@ public machine declared_find_row_sorted(
     count: u64,
     place: u64
 ) -> u64
-    ensures result <= count
-{
+    ensures result <= count {
     match count == 0u64 || count > rows.length {
         true -> count,
         false -> {
@@ -736,8 +721,7 @@ public machine declared_find_row_sorted(
         place: u64
     ) -> u64
         requires count >= 1u64 && count <= rows.length
-        ensures result <= count
-    {
+        ensures result <= count {
         let first: u64 = rows[0u64].place;
         match place < first {
             true -> count,
@@ -779,8 +763,7 @@ public machine declared_find_row_sorted(
     ) -> u64
         requires count <= rows.length && lo <= hi
         ensures result <= count
-        terminates by hi - lo
-    {
+        terminates by hi - lo {
         match lo >= hi {
             true -> count,
             false -> {
@@ -822,8 +805,7 @@ public machine collect_borrowed_block_params(
     scratch_place_matches: @mutable [bool],
     out_places: @mutable [u64]
 ) -> u64
-    ensures result <= out_places.length
-{
+    ensures result <= out_places.length {
     let n: u64 = candidates.length;
     transition n == 0u64 || n > scratch_blocks.length || n > scratch_block_counts.length || n > scratch_candidates.length || n > scratch_place_counts.length
             || n > scratch_place_matches.length || n > out_places.length {
@@ -862,8 +844,7 @@ public machine collect_borrowed_block_params(
         idx: u64
     )
         requires src.length <= dst.length && idx <= src.length
-        terminates by src.length - idx
-    {
+        terminates by src.length - idx {
         match idx >= src.length {
             true -> {},
             false -> {
@@ -877,8 +858,7 @@ public machine collect_borrowed_block_params(
         values: @mutable [u64],
         count: u64
     )
-        requires count <= values.length
-    {
+        requires count <= values.length {
         transition count <= 1u64 {
             true -> {},
             false -> {
@@ -894,8 +874,7 @@ public machine collect_borrowed_block_params(
             root_index: u64
         )
             requires heap_size <= heap.length && root_index < heap_size
-            terminates by heap_size - root_index
-        {
+            terminates by heap_size - root_index {
             let tail_count: u64 = heap_size - root_index;
             transition tail_count > root_index + 1u64 {
                 true -> {
@@ -931,8 +910,7 @@ public machine collect_borrowed_block_params(
             parent_index: u64
         )
             requires heap_size <= heap.length && parent_index < heap_size
-            terminates by parent_index
-        {
+            terminates by parent_index {
             sift_down(heap, heap_size, parent_index);
             transition parent_index > 0u64 {
                 false -> {},
@@ -945,8 +923,7 @@ public machine collect_borrowed_block_params(
             heap_size: u64
         )
             requires heap_size <= heap.length && heap_size >= 1u64
-            terminates by heap_size
-        {
+            terminates by heap_size {
             transition heap_size > 1u64 {
                 false -> {},
                 true -> {
@@ -969,8 +946,7 @@ public machine collect_borrowed_block_params(
     ) -> u64
         requires len <= buf.length && len >= 1u64 && read_idx <= len && write_idx >= 1u64 && write_idx <= read_idx
         ensures result <= len
-        terminates by len - read_idx
-    {
+        terminates by len - read_idx {
         match read_idx >= len {
             true -> write_idx,
             false -> {
@@ -992,8 +968,7 @@ public machine collect_borrowed_block_params(
         idx: u64
     )
         requires len <= buf.length && idx <= len
-        terminates by len - idx
-    {
+        terminates by len - idx {
         match idx >= len {
             true -> {},
             false -> {
@@ -1009,8 +984,7 @@ public machine collect_borrowed_block_params(
         idx: u64
     )
         requires len <= buf.length && idx <= len
-        terminates by len - idx
-    {
+        terminates by len - idx {
         match idx >= len {
             true -> {},
             false -> {
@@ -1028,8 +1002,7 @@ public machine collect_borrowed_block_params(
         idx: u64
     )
         requires unique_len <= unique_blocks.length && unique_len <= counts.length && idx <= block_ids.length
-        terminates by block_ids.length - idx
-    {
+        terminates by block_ids.length - idx {
         match idx >= block_ids.length {
             true -> {},
             false -> {
@@ -1057,8 +1030,7 @@ public machine collect_borrowed_block_params(
         idx: u64
     )
         requires src.length <= dst.length && idx <= src.length
-        terminates by src.length - idx
-    {
+        terminates by src.length - idx {
         match idx >= src.length {
             true -> {},
             false -> {
@@ -1072,8 +1044,7 @@ public machine collect_borrowed_block_params(
         values: @mutable [BorrowedBlockParamCandidate],
         count: u64
     )
-        requires count <= values.length
-    {
+        requires count <= values.length {
         transition count <= 1u64 {
             true -> {},
             false -> {
@@ -1089,8 +1060,7 @@ public machine collect_borrowed_block_params(
             root_index: u64
         )
             requires heap_size <= heap.length && root_index < heap_size
-            terminates by heap_size - root_index
-        {
+            terminates by heap_size - root_index {
             let tail_count: u64 = heap_size - root_index;
             transition tail_count > root_index + 1u64 {
                 true -> {
@@ -1126,8 +1096,7 @@ public machine collect_borrowed_block_params(
             parent_index: u64
         )
             requires heap_size <= heap.length && parent_index < heap_size
-            terminates by parent_index
-        {
+            terminates by parent_index {
             sift_down(heap, heap_size, parent_index);
             transition parent_index > 0u64 {
                 false -> {},
@@ -1140,8 +1109,7 @@ public machine collect_borrowed_block_params(
             heap_size: u64
         )
             requires heap_size <= heap.length && heap_size >= 1u64
-            terminates by heap_size
-        {
+            terminates by heap_size {
             transition heap_size > 1u64 {
                 false -> {},
                 true -> {
@@ -1162,8 +1130,7 @@ public machine collect_borrowed_block_params(
         place: u64
     ) -> u64
         requires len >= 1u64 && len <= sorted.length
-        ensures result <= len
-    {
+        ensures result <= len {
         let first: u64 = sorted[0u64].place;
         match place < first {
             true -> len,
@@ -1199,8 +1166,7 @@ public machine collect_borrowed_block_params(
     ) -> u64
         requires len <= sorted.length && lo <= hi
         ensures result <= len
-        terminates by hi - lo
-    {
+        terminates by hi - lo {
         match lo >= hi {
             true -> len,
             false -> {
@@ -1232,8 +1198,7 @@ public machine collect_borrowed_block_params(
         idx: u64
     )
         requires n >= 1u64 && n <= cands.length && n <= place_counts.length && n <= place_matches.length && idx <= rows.length
-        terminates by rows.length - idx
-    {
+        terminates by rows.length - idx {
         match idx >= rows.length {
             true -> {},
             false -> {
@@ -1278,8 +1243,7 @@ public machine collect_borrowed_block_params(
         requires n <= cands.length && unique_len <= unique_blocks.length && unique_len <= block_counts.length && n <= place_counts.length
         requires n <= place_matches.length && n <= out_places.length && idx <= n && written <= idx
         ensures result <= out_places.length
-        terminates by n - idx
-    {
+        terminates by n - idx {
         match idx >= n {
             true -> written,
             false -> {

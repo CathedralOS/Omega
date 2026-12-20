@@ -42,8 +42,7 @@ public machine num_evaluate_host_integer_division(
 public machine num_closed_scalar_extent(
     spec: |scnw|::ScalarCarrierSpec
 ) -> |scnw|::CodecExtentResult
-    ensures !result.ok || (result.byte_extent >= 1u64 && result.byte_extent <= 16u64)
-{
+    ensures !result.ok || (result.byte_extent >= 1u64 && result.byte_extent <= 16u64) {
     |scnw|::closed_scalar_extent(spec)
 }
 
@@ -63,7 +62,6 @@ public machine num_resolve_scalar_payload_path_with_scratch(
     visited_marks: @mutable [u8]
 ) -> |scnw|::ScalarPayloadPathResult
     requires decl_count <= decls.length
-    ensures result.status != |scnw|::PAYLOAD_PATH_OK || result.path_len <= out_field_ids.length
-{
+    ensures result.status != |scnw|::PAYLOAD_PATH_OK || result.path_len <= out_field_ids.length {
     |scnw|::resolve_scalar_payload_path_with_scratch(decls, decl_count, fields, root_type_id, expected_scalar_tag, out_field_ids, visited_marks)
 }

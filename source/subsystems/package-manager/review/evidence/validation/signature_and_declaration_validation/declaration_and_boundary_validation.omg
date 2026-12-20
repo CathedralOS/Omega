@@ -105,8 +105,7 @@ public machine validate_boundary_realization(
         count: u64
     ) -> bool
         requires base <= rows.length
-        requires count <= rows.length - base
-    {
+        requires count <= rows.length - base {
         step(rows, base, base + count)
 
         machine step(
@@ -116,8 +115,7 @@ public machine validate_boundary_realization(
         ) -> bool
             requires idx <= end
             requires end <= rows.length
-            terminates by end - idx
-        {
+            terminates by end - idx {
             transition idx < end {
                 false -> true,
                 true -> {
@@ -147,8 +145,7 @@ public machine validate_boundary_realization(
         target_path: u32
     ) -> u64
         requires base <= rows.length
-        requires count <= rows.length - base
-    {
+        requires count <= rows.length - base {
         search(rows, base, base + count, target_owner, target_path)
 
         machine search(
@@ -160,8 +157,7 @@ public machine validate_boundary_realization(
         ) -> u64
             requires lo <= hi
             requires hi <= rows.length
-            terminates by hi - lo
-        {
+            terminates by hi - lo {
             transition lo < hi {
                 false -> rows.length,
                 true -> {
@@ -224,8 +220,7 @@ public machine validate_projected_returned_borrows(
         count: u64
     ) -> u8
         requires start <= src.length
-        requires count <= src.length - start
-    {
+        requires count <= src.length - start {
         step(src, start, start + count, false, 0u32, false)
 
         machine step(
@@ -238,8 +233,7 @@ public machine validate_projected_returned_borrows(
         ) -> u8
             requires src_idx <= src_end
             requires src_end <= src.length
-            terminates by src_end - src_idx
-        {
+            terminates by src_end - src_idx {
             transition src_idx < src_end {
                 false ->
                     match saw_empty {
@@ -270,8 +264,7 @@ public machine validate_projected_returned_borrows(
     ) -> u8
         requires idx <= origins.length
         requires scratch_len <= scratch_cap
-        terminates by origins.length - idx
-    {
+        terminates by origins.length - idx {
         transition idx < origins.length {
             false ->
                 match scratch_len > 0u64 && has_root && has_empty_proj {
@@ -349,8 +342,7 @@ public machine validate_projected_returned_borrows(
     ) -> u8
         requires idx <= origins.length
         requires scratch_len <= scratch.length
-        terminates by origins.length - idx
-    {
+        terminates by origins.length - idx {
         transition idx < origins.length {
             false ->
                 match scratch_len == 0u64 {
@@ -446,8 +438,7 @@ public machine validate_projected_returned_borrows(
         requires start <= src.length
         requires count <= src.length - start
         requires dst_start <= dst.length
-        requires count <= dst.length - dst_start
-    {
+        requires count <= dst.length - dst_start {
         step(src, start, start + count, dst, dst_start, false, 0u32, false)
 
         machine step(
@@ -462,8 +453,7 @@ public machine validate_projected_returned_borrows(
         ) -> u8
             requires src_idx <= src_end
             requires src_end <= src.length
-            terminates by src_end - src_idx
-        {
+            terminates by src_end - src_idx {
             transition src_idx < src_end {
                 false ->
                     match saw_empty {
@@ -492,8 +482,7 @@ public machine validate_projected_returned_borrows(
         buf: @mutable [u32],
         len: u64
     ) -> bool
-        requires len <= buf.length
-    {
+        requires len <= buf.length {
         match len <= 1u64 {
             true -> true,
             false -> {
@@ -509,8 +498,7 @@ public machine validate_projected_returned_borrows(
         )
             requires len <= buf.length
             requires i <= len
-            terminates by len - i
-        {
+            terminates by len - i {
             transition i < len {
                 false -> {},
                 true -> {
@@ -527,8 +515,7 @@ public machine validate_projected_returned_borrows(
             key: u32
         )
             requires pos < buf.length
-            terminates by pos
-        {
+            terminates by pos {
             transition pos > 0u64 {
                 false -> {
                     buf[0u64] = key;
@@ -554,8 +541,7 @@ public machine validate_projected_returned_borrows(
             idx: u64
         ) -> bool
             requires idx < buf.length
-            terminates by idx
-        {
+            terminates by idx {
             transition idx > 0u64 {
                 false -> true,
                 true -> {
@@ -600,8 +586,7 @@ public machine validate_data_members(
             idx: u64
         ) -> bool
             requires idx < values.length
-            terminates by idx
-        {
+            terminates by idx {
             transition idx > 0u64 {
                 false -> true,
                 true -> {
@@ -629,8 +614,7 @@ public machine validate_data_members(
         ) -> bool
             requires lo <= hi
             requires hi <= values.length
-            terminates by hi - lo
-        {
+            terminates by hi - lo {
             transition lo < hi {
                 false -> false,
                 true -> {
@@ -663,8 +647,7 @@ public machine validate_data_members(
         idx: u64
     ) -> u8
         requires idx <= members.length
-        terminates by members.length - idx
-    {
+        terminates by members.length - idx {
         transition idx < members.length {
             false -> 0u8,
             true -> {
@@ -691,8 +674,7 @@ public machine validate_data_members(
         len: u64
     ) -> bool
         requires len <= members.length
-        terminates by len
-    {
+        terminates by len {
         transition len > 0u64 {
             false -> false,
             true -> {

@@ -90,8 +90,7 @@ machine range_mask_loop(
     acc_mask: u64
 ) -> u64
     requires remaining <= MAX_TRACKED_BYTES
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         true -> {
             let offset: u64 = remaining - 1u64;
@@ -308,8 +307,7 @@ machine summarize_block_insts_rev(
     state: BlockGenKill
 ) -> BlockGenKill
     requires remaining <= MAX_BLOCK_INSTRUCTIONS
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         true -> {
             let inst_index: u64 = remaining - 1u64;
@@ -338,8 +336,7 @@ machine summarize_all_blocks_loop(
     summaries_out: @mutable [BlockGenKill]
 )
     requires block_count <= MAX_CFG_BLOCKS && block_count <= summaries_out.length && block_index <= block_count
-    terminates by block_count - block_index
-{
+    terminates by block_count - block_index {
     transition block_index < block_count {
         true -> {
             summaries_out[block_index] = summarize_block_gen_and_not_kill(@function.blocks[block_index], slots);
@@ -371,8 +368,7 @@ machine fill_u64_prefix(
     value: u64
 )
     requires idx <= count && count <= buf.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -390,8 +386,7 @@ machine fill_live_masks(
     live_out: @mutable [u64]
 )
     requires block_count <= live_in.length && block_count <= live_out.length && block_index <= block_count
-    terminates by block_count - block_index
-{
+    terminates by block_count - block_index {
     transition block_index < block_count {
         false -> {},
         true -> {
@@ -410,8 +405,7 @@ machine union_successor_live_in_loop(
     acc_live: u64
 ) -> u64
     requires block_count <= 64u64 && block_count <= live_in.length && succ_index <= block_count
-    terminates by block_count - succ_index
-{
+    terminates by block_count - succ_index {
     let has_oob_succ: bool = (successor_mask & invert_u64(valid_blocks_mask(block_count))) != 0u64;
     match has_oob_succ {
         true -> 18446744073709551615u64,
@@ -438,8 +432,7 @@ machine transpose_predecessor_masks_for_block(
     pred_masks: @mutable [u64]
 )
     requires block_count <= 64u64 && block_count <= pred_masks.length && pred_block_index < block_count && target_block_index <= block_count
-    terminates by block_count - target_block_index
-{
+    terminates by block_count - target_block_index {
     transition target_block_index < block_count {
         false -> {},
         true -> {
@@ -461,8 +454,7 @@ machine build_function_predecessor_masks(
     pred_masks: @mutable [u64]
 )
     requires block_count <= MAX_CFG_BLOCKS && block_count <= pred_masks.length && block_index <= block_count
-    terminates by block_count - block_index
-{
+    terminates by block_count - block_index {
     transition block_index < block_count {
         false -> {},
         true -> {
@@ -479,8 +471,7 @@ machine build_array_predecessor_masks(
     pred_masks: @mutable [u64]
 )
     requires block_count <= 64u64 && block_count <= successor_masks.length && block_count <= pred_masks.length && block_index <= block_count
-    terminates by block_count - block_index
-{
+    terminates by block_count - block_index {
     transition block_index < block_count {
         false -> {},
         true -> {
@@ -497,8 +488,7 @@ machine seed_liveness_worklist(
     in_worklist: @mutable [bool]
 )
     requires block_count <= worklist.length && block_count <= in_worklist.length && block_index <= block_count
-    terminates by block_count - block_index
-{
+    terminates by block_count - block_index {
     transition block_index < block_count {
         false -> {},
         true -> {
@@ -523,8 +513,7 @@ machine enqueue_predecessors_from_mask(
         && pred_index <= block_count
         && worklist_len <= worklist.length
     ensures result <= worklist.length
-    terminates by block_count - pred_index
-{
+    terminates by block_count - pred_index {
     transition pred_index < block_count {
         false -> worklist_len,
         true -> {
@@ -558,8 +547,7 @@ machine drain_dead_store_liveness_worklist(
     requires block_count <= worklist.length && block_count <= in_worklist.length
     requires block_count <= live_in.length && block_count <= live_out.length
     requires worklist_len <= worklist.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition remaining_steps > 0u64 && worklist_len > 0u64 {
         false -> {
             match worklist_len > 0u64 {
@@ -611,8 +599,7 @@ public machine solve_dead_local_store_liveness_worklist(
     live_in: @mutable [u64],
     live_out: @mutable [u64]
 )
-    requires summaries.length <= MAX_CFG_BLOCKS && summaries.length <= live_in.length && summaries.length <= live_out.length
-{
+    requires summaries.length <= MAX_CFG_BLOCKS && summaries.length <= live_in.length && summaries.length <= live_out.length {
     let block_count: u64 = summaries.length;
     fill_live_masks(block_count, 0u64, 0u64, live_in, live_out);
     mutable pred_masks: [u64; 8];
@@ -644,8 +631,7 @@ machine union_protected_successor_live_in_loop(
     acc_live: u64
 ) -> u64
     requires block_count <= 64u64 && block_count <= block_params.length && block_count <= live_in.length && target_block_index <= block_count
-    terminates by block_count - target_block_index
-{
+    terminates by block_count - target_block_index {
     let has_oob_succ: bool = (successor_mask & invert_u64(valid_blocks_mask(block_count))) != 0u64;
     match has_oob_succ {
         true -> 18446744073709551615u64,
@@ -684,8 +670,7 @@ machine drain_protected_liveness_worklist(
     requires block_count <= worklist.length && block_count <= in_worklist.length
     requires block_count <= live_in.length && block_count <= live_out.length
     requires worklist_len <= worklist.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition remaining_steps > 0u64 && worklist_len > 0u64 {
         false -> {
             match worklist_len > 0u64 {
@@ -812,8 +797,7 @@ machine block_has_non_store_transfer_host_loop(
     instruction_index: u64
 ) -> bool
     requires instruction_count <= MAX_BLOCK_INSTRUCTIONS && instruction_index <= instruction_count
-    terminates by instruction_count - instruction_index
-{
+    terminates by instruction_count - instruction_index {
     transition instruction_index < instruction_count {
         true -> {
             let inst: StoreCleanInstruction = block.instructions[instruction_index];
@@ -846,8 +830,7 @@ machine mark_dead_stores_rev(
     transferred_work_units: u64
 ) -> MarkDeadStoresResult
     requires remaining <= MAX_BLOCK_INSTRUCTIONS
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         true -> {
             let inst_index: u64 = remaining - 1u64;
@@ -928,8 +911,7 @@ machine compact_block_insts_loop(
 ) -> u64
     requires instruction_index <= source_insts.length && source_insts.length <= dest_insts.length && out_count <= instruction_index
     ensures result <= dest_insts.length
-    terminates by source_insts.length - instruction_index
-{
+    terminates by source_insts.length - instruction_index {
     transition instruction_index < source_insts.length {
         true -> {
             match (removed_mask & bit_at_u64(instruction_index)) != 0u64 {
@@ -949,8 +931,7 @@ machine find_last_transfer_host_rev(
     remaining: u64
 ) -> u64
     requires remaining <= insts.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         true -> {
             let idx: u64 = remaining - 1u64;
@@ -970,8 +951,7 @@ machine all_blocks_valid_cfg(
     block_index: u64
 ) -> bool
     requires block_count <= MAX_CFG_BLOCKS && block_index <= block_count
-    terminates by block_count - block_index
-{
+    terminates by block_count - block_index {
     transition block_index < block_count {
         false -> true,
         true -> {
@@ -992,8 +972,7 @@ machine tracked_slots_disjoint(
     seen_mask: u64
 ) -> bool
     requires slot_count <= MAX_SLOTS && slot_index <= slot_count
-    terminates by slot_count - slot_index
-{
+    terminates by slot_count - slot_index {
     transition slot_index < slot_count {
         false -> true,
         true -> {
@@ -1021,8 +1000,7 @@ machine rewrite_blocks_dead_stores_loop(
     total_removed: u64
 ) -> u64
     requires block_count <= MAX_CFG_BLOCKS && block_count <= live_out.length && block_index <= block_count && slot_count <= MAX_SLOTS
-    terminates by block_count - block_index
-{
+    terminates by block_count - block_index {
     transition block_index < block_count {
         true -> {
             let block_snapshot: StoreCleanBlock = function.blocks[block_index];
@@ -1162,8 +1140,7 @@ machine tracked_slots_disjoint_slice(
     seen_mask: u64
 ) -> bool
     requires slot_index <= slots.length
-    terminates by slots.length - slot_index
-{
+    terminates by slots.length - slot_index {
     match slot_index < slots.length {
         false -> true,
         true -> {
@@ -1188,8 +1165,7 @@ machine zero_u64_slice_dls(
     idx: u64
 )
     requires limit <= buf.length && idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     match idx < limit {
         false -> {},
         true -> {
@@ -1211,8 +1187,7 @@ machine validate_csr_succs_and_count_preds(
     blocks.length < pred_offsets.length &&
     blocks.length <= 1073741824u64
     terminates by
-    blocks.length - block_idx
-{
+    blocks.length - block_idx {
     match block_idx < blocks.length {
         false -> true,
         true -> {
@@ -1241,8 +1216,7 @@ machine validate_csr_succs_and_count_preds(
     ) -> bool
         requires start <= targets.length && count <= targets.length - start && offset <= count
         requires block_count < offsets.length && block_count <= 1073741824u64
-        terminates by count - offset
-    {
+        terminates by count - offset {
         match offset < count {
             false -> true,
             true -> {
@@ -1280,8 +1254,7 @@ machine prefix_sum_pred_offsets(
     running: u64
 ) -> bool
     requires block_count < pred_offsets.length && block_count <= pred_cursor.length && idx <= block_count && running <= 1073741824u64
-    terminates by block_count - idx
-{
+    terminates by block_count - idx {
     match idx < block_count {
         false -> {
             pred_offsets[block_count] = running;
@@ -1310,8 +1283,7 @@ machine scatter_csr_preds(
     blocks.length &&
     blocks.length <= pred_cursor.length
     terminates by
-    blocks.length - block_idx
-{
+    blocks.length - block_idx {
     match block_idx < blocks.length {
         false -> true,
         true -> {
@@ -1340,8 +1312,7 @@ machine scatter_csr_preds(
         sources: @mutable [u64]
     ) -> bool
         requires start <= targets.length && count <= targets.length - start && offset <= count && block_count <= cursor.length
-        terminates by count - offset
-    {
+        terminates by count - offset {
         match offset < count {
             false -> true,
             true -> {
@@ -1375,8 +1346,7 @@ machine union_csr_succ_live_in(
     acc: u64
 ) -> u64
     requires start <= succ_targets.length && count <= succ_targets.length - start && offset <= count && block_count <= live_in.length
-    terminates by count - offset
-{
+    terminates by count - offset {
     match offset < count {
         false -> acc,
         true -> {
@@ -1402,8 +1372,7 @@ machine enqueue_csr_preds(
     requires start <= end && end <= pred_sources.length && pos >= start && pos <= end
     requires block_count <= worklist.length && block_count <= in_worklist.length && worklist_len <= worklist.length
     ensures result <= worklist.length
-    terminates by end - pos
-{
+    terminates by end - pos {
     match pos < end {
         false -> worklist_len,
         true -> {
@@ -1443,8 +1412,7 @@ machine drain_dead_store_liveness_csr(
     requires
     blocks.length <= live_in.length &&
     blocks.length <= live_out.length && worklist_len <= worklist.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     match remaining_steps > 0u64 && worklist_len > 0u64 {
         false -> {
             match worklist_len > 0u64 {
@@ -1564,8 +1532,7 @@ machine summarize_inst_slice_gen_and_not_kill(
     state: BlockGenKill
 ) -> BlockGenKill
     requires remaining <= insts.length
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining > 0u64 {
         false -> state,
         true -> {
@@ -1587,8 +1554,7 @@ machine validate_and_summarize_csr_blocks(
     blocks.length &&
     blocks.length <= summaries.length
     terminates by
-    blocks.length - b_idx
-{
+    blocks.length - b_idx {
     match b_idx < blocks.length {
         false -> true,
         true -> {
@@ -1616,8 +1582,7 @@ machine block_slice_has_non_store_transfer_host(
     offset: u64
 ) -> bool
     requires start <= insts.length && count <= insts.length - start && offset <= count
-    terminates by count - offset
-{
+    terminates by count - offset {
     match offset < count {
         false -> false,
         true -> {
@@ -1651,8 +1616,7 @@ machine mark_dead_stores_csr_rev(
 ) -> MarkDeadStoresCsrResult
     requires inst_start <= insts.length && remaining <= insts.length - inst_start
     requires inst_start <= removed_flags.length && remaining <= removed_flags.length - inst_start
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining > 0u64 {
         false ->
             MarkDeadStoresCsrResult {
@@ -1750,8 +1714,7 @@ machine compact_csr_block_insts_in_place(
     requires inst_start <= removed_flags.length && inst_count <= removed_flags.length - inst_start
     requires write_offset <= read_offset && read_offset <= inst_count
     ensures result <= inst_count
-    terminates by inst_count - read_offset
-{
+    terminates by inst_count - read_offset {
     match read_offset < inst_count {
         false -> write_offset,
         true ->
@@ -1783,8 +1746,7 @@ machine rewrite_csr_blocks_dead_stores_loop(
     blocks.length <= live_out.length && b_idx <=
     blocks.length && insts.length <= removed_flags.length
     terminates by
-    blocks.length - b_idx
-{
+    blocks.length - b_idx {
     match b_idx < blocks.length {
         false -> total_removed,
         true -> {

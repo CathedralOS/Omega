@@ -109,8 +109,7 @@ machine clear_sources_loop(
     idx: u64
 )
     requires idx <= sources.length
-    terminates by sources.length - idx
-{
+    terminates by sources.length - idx {
     match idx >= sources.length {
         true -> {},
         false -> {
@@ -130,8 +129,7 @@ machine clear_aliases_loop(
     idx: u64
 )
     requires idx <= aliases.length
-    terminates by aliases.length - idx
-{
+    terminates by aliases.length - idx {
     match idx >= aliases.length {
         true -> {},
         false -> {
@@ -153,8 +151,7 @@ machine clear_bool_loop(
     idx: u64
 )
     requires idx <= buf.length
-    terminates by buf.length - idx
-{
+    terminates by buf.length - idx {
     match idx >= buf.length {
         true -> {},
         false -> {
@@ -172,8 +169,7 @@ machine has_conflicting_source_loop(
     mask: u64
 ) -> bool
     requires idx <= sources.length
-    terminates by sources.length - idx
-{
+    terminates by sources.length - idx {
     match idx >= sources.length {
         true -> false,
         false -> {
@@ -194,8 +190,7 @@ machine insert_source_loop(
     mask: u64
 )
     requires idx <= sources.length
-    terminates by sources.length - idx
-{
+    terminates by sources.length - idx {
     match idx >= sources.length {
         true -> {},
         false ->
@@ -216,8 +211,7 @@ machine has_conflicting_alias_loop(
     mask: u64
 ) -> bool
     requires idx <= aliases.length
-    terminates by aliases.length - idx
-{
+    terminates by aliases.length - idx {
     match idx >= aliases.length {
         true -> false,
         false -> {
@@ -236,8 +230,7 @@ machine insert_alias_loop(
     entry: FixedAliasEntry
 )
     requires idx <= aliases.length
-    terminates by aliases.length - idx
-{
+    terminates by aliases.length - idx {
     match idx >= aliases.length {
         true -> {},
         false ->
@@ -256,8 +249,7 @@ machine find_source_by_reg_loop(
     reg: u64
 ) -> u64
     requires idx <= sources.length
-    terminates by sources.length - idx
-{
+    terminates by sources.length - idx {
     match idx >= sources.length {
         true -> NO_IDX,
         false ->
@@ -274,8 +266,7 @@ machine find_alias_by_copy_reg_loop(
     copy_reg: u64
 ) -> u64
     requires idx <= aliases.length
-    terminates by aliases.length - idx
-{
+    terminates by aliases.length - idx {
     match idx >= aliases.length {
         true -> NO_IDX,
         false ->
@@ -295,8 +286,7 @@ machine path_clear_loop(
     view_mask: u64
 ) -> bool
     requires limit <= insts.length && cur_idx <= limit
-    terminates by limit - cur_idx
-{
+    terminates by limit - cur_idx {
     match cur_idx >= limit {
         true -> true,
         false -> {
@@ -320,8 +310,7 @@ machine invalidate_sources_by_mask_loop(
     mask: u64
 )
     requires idx <= sources.length
-    terminates by sources.length - idx
-{
+    terminates by sources.length - idx {
     match idx >= sources.length {
         true -> {},
         false -> {
@@ -349,8 +338,7 @@ machine invalidate_aliases_by_mask_loop(
     mask: u64
 )
     requires idx <= aliases.length
-    terminates by aliases.length - idx
-{
+    terminates by aliases.length - idx {
     match idx >= aliases.length {
         true -> {},
         false -> {
@@ -380,8 +368,7 @@ machine invalidate_by_def_reg_loop(
     def_reg: u64
 )
     requires idx <= sources.length && sources.length == aliases.length
-    terminates by sources.length - idx
-{
+    terminates by sources.length - idx {
     match idx >= sources.length {
         true -> {},
         false -> {
@@ -420,8 +407,7 @@ machine seed_entry_sources_loop(
     sources: @mutable [FixedSourceEntry]
 )
     requires idx <= vregs.length
-    terminates by vregs.length - idx
-{
+    terminates by vregs.length - idx {
     match idx >= vregs.length {
         true -> {},
         false -> {
@@ -447,8 +433,7 @@ machine dec_uses_sat(
     vregs: @mutable [VregInfo],
     idx: u64
 )
-    requires idx < vregs.length
-{
+    requires idx < vregs.length {
     let v: VregInfo = vregs[idx];
     let next_uses: u64 = match v.total_uses > 0u64 {
         true -> v.total_uses - 1u64,
@@ -477,8 +462,7 @@ machine bump_source_use(
     idx: u64,
     use_pos: u64
 )
-    requires idx < vregs.length
-{
+    requires idx < vregs.length {
     let v: VregInfo = vregs[idx];
     let next_uses: u64 = match v.total_uses < 18446744073709551615u64 {
         true -> v.total_uses + 1u64,
@@ -517,8 +501,7 @@ machine forward_step_loop(
     rewritten: u64
 ) -> u64
     requires len <= insts.length && len <= dead_copies.length && idx <= len && sources.length == aliases.length
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx >= len {
         true -> rewritten,
         false -> {
@@ -720,8 +703,7 @@ machine build_prefix_loop(
     prefix: @mutable [u64]
 )
     requires len <= dead_copies.length && len < prefix.length && idx <= len && kept <= idx
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx >= len {
         true -> {
             prefix[idx] = kept;
@@ -745,8 +727,7 @@ machine compact_block_loop(
     write_idx: u64
 ) -> u64
     requires len <= insts.length && len <= dead_copies.length && read_idx <= len && write_idx <= read_idx
-    terminates by len - read_idx
-{
+    terminates by len - read_idx {
     match read_idx >= len {
         true -> write_idx,
         false ->
@@ -770,8 +751,7 @@ public machine forward_fixed_views_block(
     dead_copies: @mutable [bool],
     settlement_prefix: @mutable [u64]
 ) -> ForwardSummary
-    requires len <= insts.length && len <= dead_copies.length && len < settlement_prefix.length && sources.length == aliases.length
-{
+    requires len <= insts.length && len <= dead_copies.length && len < settlement_prefix.length && sources.length == aliases.length {
     clear_sources_loop(sources, 0u64);
     clear_aliases_loop(aliases, 0u64);
     clear_bool_loop(dead_copies, 0u64);

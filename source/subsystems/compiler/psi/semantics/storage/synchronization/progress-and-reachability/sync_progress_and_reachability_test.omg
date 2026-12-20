@@ -10,8 +10,7 @@ public trait SyncProgressAndReachabilityTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -63,8 +62,7 @@ machine bounded_u64(
 
 public machine test_comparison_and_conditions()
     satisfies SyncProgressAndReachabilityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let a0: |pcc|::ScalarFact = entry_u64(1u64);
     let b0: |pcc|::ScalarFact = entry_u64(2u64);
     let l5: |pcc|::ScalarFact = lit_u64(5u64);
@@ -202,8 +200,7 @@ public machine test_comparison_and_conditions()
 
 public machine test_spin_condition_failure_and_equalities()
     satisfies SyncProgressAndReachabilityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let a0: |pcc|::ScalarFact = entry_u64(1u64);
     let l0: |pcc|::ScalarFact = lit_u64(0u64);
     let l1: |pcc|::ScalarFact = lit_u64(1u64);
@@ -267,8 +264,7 @@ public machine test_spin_condition_failure_and_equalities()
 
 public machine test_atomic_type_walk_checks_the_last_child_after_repeated_back_edges()
     satisfies SyncProgressAndReachabilityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable types: [|srb|::TypeNode; 33];
     fill_chain(@mutable types[..32], 0u64);
     // Each row refers back to the root before pointing at the next type.
@@ -293,8 +289,7 @@ public machine test_atomic_type_walk_checks_the_last_child_after_repeated_back_e
         index: u64
     )
         requires types.length == 32u64 && index <= types.length
-        terminates by types.length - index
-    {
+        terminates by types.length - index {
         transition index < types.length {
             true -> {
                 types[index] = |srb|::TypeNode {
@@ -314,8 +309,7 @@ public machine test_atomic_type_walk_checks_the_last_child_after_repeated_back_e
 
 public machine test_atomic_parameter_positions_require_a_complete_boundary()
     satisfies SyncProgressAndReachabilityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable types: [|srb|::TypeNode; 3];
     types[1].type_id = 1;
     types[1].shape = |srb|::SHAPE_SCALAR;
@@ -348,8 +342,7 @@ public machine test_atomic_parameter_positions_require_a_complete_boundary()
         boundaries: @[|srb|::BoundaryDecl],
         expected: u64
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         assert_true(|srb|::pure_external_boundary_atomic_param_mask(types, boundaries, 7) == expected);
         assert_true(|srb|::is_non_atomic_external_boundary(types, boundaries, 7) == (expected == 0u64));
     }
@@ -357,8 +350,7 @@ public machine test_atomic_parameter_positions_require_a_complete_boundary()
 
 public machine test_boundary_classification()
     satisfies SyncProgressAndReachabilityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Types: 1=scalar, 2=atomic, 3=record(child=1), 4=record(child=2), 5=cyclic ref(5)
     mutable types: [|srb|::TypeNode; 5];
     types[0u64] = |srb|::TypeNode {
@@ -469,8 +461,7 @@ public machine test_boundary_classification()
 
 public machine test_disconnected_observer_outside_the_entry_component()
     satisfies SyncProgressAndReachabilityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable machines: [|srb|::MachineNode; 66];
     machines[65].direct_atomic = true;
     mutable edges: [|srb|::CallEdge; 195];
@@ -492,8 +483,7 @@ public machine test_disconnected_observer_outside_the_entry_component()
         index: u64
     )
         requires index <= edges.length
-        terminates by edges.length - index
-    {
+        terminates by edges.length - index {
         match index < edges.length {
             true -> {
                 edges[index].callee_slot = 1;
@@ -508,8 +498,7 @@ public machine test_disconnected_observer_outside_the_entry_component()
         slot: u64
     )
         requires slot <= edges.length
-        terminates by edges.length - slot
-    {
+        terminates by edges.length - slot {
         match slot < edges.length {
             true -> {
                 edges[slot].caller_slot = slot;
@@ -523,8 +512,7 @@ public machine test_disconnected_observer_outside_the_entry_component()
 
 public machine test_local_observation_across_sparse_pages()
     satisfies SyncProgressAndReachabilityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable machines: [|srb|::MachineNode; 4098];
     mutable edges: [|srb|::CallEdge; 64];
     link_pages(@mutable edges[..], 0);
@@ -541,8 +529,7 @@ public machine test_local_observation_across_sparse_pages()
         index: u64
     )
         requires index <= edges.length && edges.length <= 64u64
-        terminates by edges.length - index
-    {
+        terminates by edges.length - index {
         match index < edges.length {
             true -> {
                 edges[index].caller_slot = index * 64u64;
@@ -556,8 +543,7 @@ public machine test_local_observation_across_sparse_pages()
 
 public machine test_spin_edges_preserve_high_slots_and_only_peel_observer_roots()
     satisfies SyncProgressAndReachabilityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable machines: [|srb|::MachineNode; 65];
     machines[32].direct_atomic = true;
     machines[63].has_backedge = true;
@@ -597,8 +583,7 @@ public machine test_spin_edges_preserve_high_slots_and_only_peel_observer_roots(
 
 public machine test_spin_graph_uses_the_last_bit_and_checks_endpoint_capacity()
     satisfies SyncProgressAndReachabilityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable machines: [|srb|::MachineNode; 65];
     mutable edges: [|srb|::CallEdge; 64];
     chain(@mutable edges[..], 0);
@@ -617,8 +602,7 @@ public machine test_spin_graph_uses_the_last_bit_and_checks_endpoint_capacity()
         slot: u64
     )
         requires slot <= edges.length
-        terminates by edges.length - slot
-    {
+        terminates by edges.length - slot {
         match slot < edges.length {
             true -> {
                 edges[slot].caller_slot = slot;
@@ -632,8 +616,7 @@ public machine test_spin_graph_uses_the_last_bit_and_checks_endpoint_capacity()
 
 public machine test_spin_reachability()
     satisfies SyncProgressAndReachabilityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Whole-module spin reachability:
     // Case A: DAG m0 -> m1 (direct_atomic), neither has backedge => no spin!
     mutable m_dag: [|srb|::MachineNode; 2];
@@ -687,8 +670,7 @@ public machine test_spin_reachability()
 
 public machine test_wired_all_sync_progress_and_reachability_entrypoints()
     satisfies SyncProgressAndReachabilityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|entrypoints|::sync_progress_reverse_order(|pcc|::ORDER_LESS) == |pcc|::ORDER_GREATER);
     assert_true(|entrypoints|::sync_progress_compare_u64(3u64, 5u64) == |pcc|::ORDER_LESS);
 
@@ -702,8 +684,7 @@ public machine test_wired_all_sync_progress_and_reachability_entrypoints()
 
 public machine test_spin_reachability_and_boundaries_unbounded_slices()
     satisfies SyncProgressAndReachabilityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 72-type chain (> 32-type cap) for structural_type_may_contain_atomic_into.
     mutable types72: [|srb|::TypeNode; 72] = zero_value::<[|srb|::TypeNode; 72]>();
     fill_type_chain(@mutable types72[..], 0u64);
@@ -883,8 +864,7 @@ public machine test_spin_reachability_and_boundaries_unbounded_slices()
         i: u64
     )
         requires types.length >= 72u64 && i <= 71u64
-        terminates by 71u64 - i
-    {
+        terminates by 71u64 - i {
         transition i < 71u64 {
             false -> {},
             true -> {
@@ -906,8 +886,7 @@ public machine test_spin_reachability_and_boundaries_unbounded_slices()
         i: u64
     )
         requires m.length >= 80u64 && i <= 80u64
-        terminates by 80u64 - i
-    {
+        terminates by 80u64 - i {
         transition i < 80u64 {
             false -> {},
             true -> {
@@ -929,8 +908,7 @@ public machine test_spin_reachability_and_boundaries_unbounded_slices()
         i: u64
     )
         requires e.length >= 79u64 && i <= 79u64
-        terminates by 79u64 - i
-    {
+        terminates by 79u64 - i {
         transition i < 79u64 {
             false -> {},
             true -> {

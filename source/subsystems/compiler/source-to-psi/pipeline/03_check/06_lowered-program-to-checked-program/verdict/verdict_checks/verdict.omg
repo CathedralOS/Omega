@@ -32,13 +32,16 @@ public const REF_END_BROKEN_PATH: u8 = 5u8;
 public data Refusal [copy] {
     reason: u8;
     site_kind: u8;
+
     machine: u64;
+
     construct: u64;
     detail_code: u64;
 }
 
 public data UnprovedObligation [copy] {
     machine: u64;
+
     kind: u8;
     source_obligation: u64;
     published_target: u64;
@@ -59,6 +62,7 @@ public data VerdictSummary [copy] {
 
 public data UnsupportedEntry [copy] {
     machine: u64;
+
     refusal: Refusal;
 }
 
@@ -163,8 +167,7 @@ machine is_restated_by_any(
     idx: u64
 ) -> bool
     requires idx <= count && count <= unproved.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> false,
         true -> {
@@ -200,8 +203,7 @@ machine filter_restated_summary_step(
     requires total_kept <= idx
     requires written <= out.length
     ensures result.written <= out.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> RestatedSummary {
                 total_kept: total_kept,
@@ -257,8 +259,7 @@ machine copy_unproved_summary_step(
     requires idx <= count && count <= unproved.length
     requires written <= out.length
     ensures result.written <= out.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> RestatedSummary {
                 total_kept: count,
@@ -291,8 +292,7 @@ machine summarize_without_restated(
     out: @mutable [UnprovedObligation]
 ) -> RestatedSummary
     requires count <= unproved.length
-    ensures result.written <= out.length
-{
+    ensures result.written <= out.length {
     match count <= 1u64 || !has_obligation_kind(unproved, count, OBL_PUBLISHED_GUARANTEE, 0u64) || !has_obligation_kind(
             unproved,
             count,
@@ -311,8 +311,7 @@ machine has_obligation_kind(
     obligation_index: u64
 ) -> bool
     requires obligation_index <= count && count <= unproved.length
-    terminates by count - obligation_index
-{
+    terminates by count - obligation_index {
     match obligation_index < count {
         false -> false,
         true ->
@@ -330,8 +329,7 @@ public machine without_restated_clauses(
     out: @mutable [UnprovedObligation]
 ) -> u64
     requires count <= unproved.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     summarize_without_restated(unproved, count, out).written
 }
 
@@ -352,8 +350,7 @@ public machine conclude_verdict(
     unproved_count: u64,
     filtered_out: @mutable [UnprovedObligation]
 ) -> VerdictSummary
-    requires unproved_count <= unproved.length
-{
+    requires unproved_count <= unproved.length {
     match has_unsupported {
         true ->
             VerdictSummary {
@@ -438,8 +435,7 @@ machine contains_unsupported_machine(
     idx: u64
 ) -> bool
     requires idx <= count && count <= entries.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> false,
         true ->
@@ -458,8 +454,7 @@ public machine note_unsupported(
     refused: Refusal
 ) -> u64
     requires count <= entries.length
-    ensures result <= entries.length
-{
+    ensures result <= entries.length {
     match contains_unsupported_machine(entries, count, machine_id, 0u64) {
         true -> count,
         false ->
@@ -499,8 +494,7 @@ machine copy_further_unsupported(
     requires idx <= count && count <= entries.length
     requires written <= further.length
     ensures result <= further.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count && written < further.length {
         false -> written,
         true -> {
@@ -517,8 +511,7 @@ public machine unsupported_verdict(
     count: u64,
     further: @mutable [Refusal]
 ) -> UnsupportedVerdictResult
-    requires count <= entries.length
-{
+    requires count <= entries.length {
     match count == 0u64 {
         true ->
             UnsupportedVerdictResult {

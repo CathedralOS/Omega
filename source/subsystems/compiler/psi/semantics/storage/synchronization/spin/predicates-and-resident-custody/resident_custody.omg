@@ -83,8 +83,7 @@ machine expose_loop(
     target_exact: bool
 ) -> u64
     requires idx <= entries.length
-    terminates by entries.length - idx
-{
+    terminates by entries.length - idx {
     transition (idx < entries.length) {
         false -> RES_OK,
         true -> {

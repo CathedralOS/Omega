@@ -271,8 +271,7 @@ public machine encode_wide_integer_observation(
         word_index: u64
     ) -> EncodeIdentityResult
         requires word_index <= words.length
-        terminates by words.length - word_index
-    {
+        terminates by words.length - word_index {
         transition word_index < words.length {
             true -> {
                 let w: |cb|::WriteResult = |cb|::write_u64(buf, cur, words[word_index]);
@@ -298,8 +297,7 @@ public machine all_selected_discharged(
         position_index: u64
     ) -> bool
         requires position_index <= selected_positions.length
-        terminates by selected_positions.length - position_index
-    {
+        terminates by selected_positions.length - position_index {
         transition position_index < selected_positions.length {
             true -> {
                 let pos: u64 = selected_positions[position_index];

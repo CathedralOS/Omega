@@ -119,8 +119,7 @@ machine is_dense_blocks_loop(
     requires idx <=
     blocks.length
     terminates by
-    blocks.length - idx
-{
+    blocks.length - idx {
     match idx >= blocks.length {
         true -> true,
         false ->
@@ -154,8 +153,7 @@ machine resolve_block_slot_linear(
     requires idx <=
     blocks.length
     terminates by
-    blocks.length - idx
-{
+    blocks.length - idx {
     match idx >= blocks.length {
         true -> LookupSlot { found: false, slot: 0u64 },
         false ->
@@ -180,8 +178,7 @@ machine count_cfg_edges_loop(
     requires idx <=
     blocks.length
     terminates by
-    blocks.length - idx
-{
+    blocks.length - idx {
     match idx >= blocks.length {
         true -> EdgeCountResult { ok: true, count: acc },
         false -> {
@@ -211,8 +208,7 @@ public machine has_control_cycle(
     requires
     blocks.length <= colors.length
     requires
-    blocks.length <= stack.length
-{
+    blocks.length <= stack.length {
     match blocks.length == 0u64 {
         true -> false,
         false -> {
@@ -237,8 +233,7 @@ machine clear_colors_loop(
 )
     requires len <= colors.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx >= len {
         true -> {},
         false -> {
@@ -264,8 +259,7 @@ machine has_control_cycle_outer(
     requires start <=
     blocks.length
     terminates by
-    blocks.length - start
-{
+    blocks.length - start {
     match start >= blocks.length {
         true -> false,
         false ->
@@ -297,8 +291,7 @@ machine dfs_cycle_loop(
     requires
     blocks.length <= stack.length
     requires sp <= stack.length
-    terminates by rem_steps
-{
+    terminates by rem_steps {
     match sp == 0u64 {
         true -> false,
         false ->
@@ -394,8 +387,7 @@ public machine block_reaches(
     requires
     blocks.length <= visited.length
     requires
-    blocks.length <= worklist.length
-{
+    blocks.length <= worklist.length {
     match start_id == goal_id {
         true -> true,
         false ->
@@ -425,8 +417,7 @@ machine clear_bools_loop(
 )
     requires len <= visited.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx >= len {
         true -> {},
         false -> {
@@ -459,8 +450,7 @@ machine push_successors_loop(
     requires sp <= worklist.length
     requires edge_idx <= edge_count
     ensures result.sp <= worklist.length
-    terminates by edge_count - edge_idx
-{
+    terminates by edge_count - edge_idx {
     match edge_idx >= edge_count {
         true -> PushSuccessorsResult { ok: true, reached: false, sp: sp },
         false -> {
@@ -534,8 +524,7 @@ machine reach_dfs_loop(
     requires
     blocks.length <= worklist.length
     requires sp <= worklist.length
-    terminates by rem_pops
-{
+    terminates by rem_pops {
     match sp == 0u64 {
         true -> false,
         false ->
@@ -605,8 +594,7 @@ public machine cycle_deferred_to_pending_provider(
     requires
     blocks.length <= visited.length
     requires
-    blocks.length <= worklist.length
-{
+    blocks.length <= worklist.length {
     match branch_root_mask == 0u64 {
         true -> false,
         false -> !block_reaches(blocks, case_targets, start_id, goal_id, true, visited, worklist)
@@ -687,8 +675,7 @@ public machine classify_atomic_cycles(
     requires
     blocks.length <= visited.length
     requires
-    blocks.length <= worklist.length
-{
+    blocks.length <= worklist.length {
     match machine_terminates {
         true -> CycleStatusResult { kind: CYCLE_NONE, shared_param_mask: 0u64 },
         false -> classify_atomic_cycles_loop(blocks, case_targets, tainted_branches, visited, worklist, 0u64, 0u64)
@@ -717,8 +704,7 @@ machine inspect_branch_targets_loop(
     requires
     blocks.length <= worklist.length
     requires edge_idx <= edge_count
-    terminates by edge_count - edge_idx
-{
+    terminates by edge_count - edge_idx {
     match edge_idx >= edge_count {
         true -> BranchCycleCheck { has_cyclic_target: has_cyclic, all_deferred: all_deferred },
         false -> {
@@ -785,8 +771,7 @@ machine classify_atomic_cycles_loop(
     requires
     blocks.length <= worklist.length
     requires idx <= tainted_branches.length
-    terminates by tainted_branches.length - idx
-{
+    terminates by tainted_branches.length - idx {
     match idx >= tainted_branches.length {
         true ->
             match shared_mask == 0u64 {

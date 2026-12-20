@@ -174,8 +174,7 @@ machine is_homes_sorted_loop(
     idx: u64
 ) -> bool
     requires idx <= homes.length
-    terminates by homes.length - idx
-{
+    terminates by homes.length - idx {
     transition homes.length > 0u64 && idx < homes.length - 1u64 {
         true -> {
             match homes[idx].virtual_register <= homes[idx + 1u64].virtual_register {
@@ -201,8 +200,7 @@ machine insert_home_step(
     key: VirtualRegisterHome
 )
     requires pos < homes.length
-    terminates by pos
-{
+    terminates by pos {
     transition pos > 0u64 {
         true -> {
             let prev: VirtualRegisterHome = homes[pos - 1u64];
@@ -227,8 +225,7 @@ machine sort_homes_loop(
     idx: u64
 )
     requires idx <= homes.length
-    terminates by homes.length - idx
-{
+    terminates by homes.length - idx {
     transition idx < homes.length {
         true -> {
             let key: VirtualRegisterHome = homes[idx];
@@ -285,8 +282,7 @@ machine init_home_scratch_loop(
     idx: u64
 )
     requires n <= homes.length && n <= order_scratch.length && n <= copy_scratch.length && idx <= n
-    terminates by n - idx
-{
+    terminates by n - idx {
     match idx < n {
         false -> {},
         true -> {
@@ -304,8 +300,7 @@ machine sift_down_home_order(
     root_index: u64
 )
     requires heap_len <= order_scratch.length && root_index < heap_len
-    terminates by heap_len - root_index
-{
+    terminates by heap_len - root_index {
     let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -342,8 +337,7 @@ machine build_home_order_heap(
     next_root: u64
 )
     requires heap_len <= order_scratch.length && next_root <= heap_len
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -360,8 +354,7 @@ machine extract_home_order_heap(
     heap_len: u64
 )
     requires heap_len <= order_scratch.length
-    terminates by heap_len
-{
+    terminates by heap_len {
     match heap_len <= 1u64 {
         true -> {},
         false -> {
@@ -383,8 +376,7 @@ machine scatter_homes_loop(
     idx: u64
 ) -> bool
     requires n <= homes.length && n <= order_scratch.length && n <= copy_scratch.length && idx <= n
-    terminates by n - idx
-{
+    terminates by n - idx {
     match idx < n {
         false -> true,
         true -> {
@@ -431,8 +423,7 @@ machine homes_partition_point(
 ) -> u64
     requires lo <= homes.length && span <= homes.length - lo
     ensures result <= homes.length
-    terminates by span
-{
+    terminates by span {
     transition span > 0u64 {
         true -> {
             let half: u64 = span / 2u64;
@@ -531,8 +522,7 @@ machine find_unique_view_loop(
     matched: PhysicalViewDesc
 ) -> ViewLookupResult
     requires idx <= views.length
-    terminates by views.length - idx
-{
+    terminates by views.length - idx {
     transition idx < views.length {
         true -> {
             match views[idx].view_id == view_id {
@@ -760,8 +750,7 @@ machine find_unique_operand_view_loop(
     matched_view: u16
 ) -> OperandViewLookup
     requires idx <= operands.length
-    terminates by operands.length - idx
-{
+    terminates by operands.length - idx {
     transition idx < operands.length {
         true -> {
             match operands[idx].operand == operand_num {
@@ -974,8 +963,7 @@ machine choose_alternative_loop(
     ambiguous: bool
 ) -> AlternativeChoiceResult
     requires idx <= alternatives.length
-    terminates by alternatives.length - idx
-{
+    terminates by alternatives.length - idx {
     transition idx < alternatives.length {
         true -> {
             let alt: AlternativeDesc = alternatives[idx];
@@ -1251,8 +1239,7 @@ machine resolve_operands_loop(
     out_footprints: @mutable [PhysicalOperandFootprint]
 ) -> ResolveOperandsAcc
     requires idx <= selected_ops.length && selected_ops.length <= out_footprints.length
-    terminates by selected_ops.length - idx
-{
+    terminates by selected_ops.length - idx {
     transition idx < selected_ops.length {
         true -> {
             let res: OperandResolutionResult = resolve_operand_footprint(selected_ops[idx], sorted_homes, views);
@@ -1306,8 +1293,7 @@ public machine build_instruction_plan(
     views: @[PhysicalViewDesc],
     out_footprints: @mutable [PhysicalOperandFootprint]
 ) -> BuiltInstructionPlan
-    requires selected_ops.length <= out_footprints.length
-{
+    requires selected_ops.length <= out_footprints.length {
     match effect_hdr.instruction_id != instruction_id || effect_hdr.kind_tag != addr_input.kind_tag {
         true -> empty_built_plan(plan_err(ERR_INSTRUCTION_MISMATCH, instruction_id, 0u32)),
         _ -> {

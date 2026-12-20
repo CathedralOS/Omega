@@ -15,8 +15,7 @@ machine assert_true(
     condition: bool
 )
     ensures condition
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -113,8 +112,7 @@ machine make_default_source_lender_input(
 
 public machine test_stored_input_view_sparing_and_reborrow_carrier_match_rust()
     satisfies SourcesAndFormationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Contents steps pool:
     // [0..2]: Referent, Field(3) (for borrows_stored_input_through)
     // [2..5]: Field(1), FixedIndex(0), Element (valid stored_view_slot with 2 inline steps)
@@ -430,8 +428,7 @@ public machine test_stored_input_view_sparing_and_reborrow_carrier_match_rust()
 
 public machine test_origin_capture_external_referent_source_lender_and_release_validation()
     satisfies SourcesAndFormationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Segment pool:
     // [0..2]: Field(1), Referent (exact static reference parent)
     // [2..4]: RuntimeIndex(0), Referent (runtime-selected reference parent)
@@ -754,8 +751,7 @@ public machine test_origin_capture_external_referent_source_lender_and_release_v
 
 public machine test_call_loans_formation_raw_address_and_immediate_subslice()
     satisfies SourcesAndFormationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Segment pool for call argument [0..1] (Field(1)) and narrower retained [1..3] (Field(1), Field(2)), plus outside [3..4] (Field(9)).
     let segments: [|conflicts_mod|::PathSegment; 4] = [
         |conflicts_mod|::PathSegment { kind: |conflicts_mod|::SEG_FIELD, index_or_field: 1u64 },
@@ -1084,8 +1080,7 @@ public machine test_call_loans_formation_raw_address_and_immediate_subslice()
 
 public machine test_site_effects_indices_concurrent_earlier_and_touch_classification()
     satisfies SourcesAndFormationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Live positions pool:
     // [0..2]: (1, 1), (1, 2) for loan 0
     // [2..3]: (1, 2) for loan 1
@@ -1633,8 +1628,7 @@ public machine test_site_effects_indices_concurrent_earlier_and_touch_classifica
 
 public machine test_borrow_backing_replays_selector_captures_for_returned_refs()
     satisfies SourcesAndFormationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let exact_storage: |sources_formation_mod|::PayloadCaptureResult = |sources_formation_mod|::PayloadCaptureResult {
         status: |sources_formation_mod|::STATUS_OK,
         region_kind: |conflicts_mod|::REGION_STORAGE,

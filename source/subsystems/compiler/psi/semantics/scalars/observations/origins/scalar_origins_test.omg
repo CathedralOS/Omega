@@ -12,8 +12,7 @@ public trait PsiSemanticsScalarOriginsTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -24,8 +23,7 @@ machine assert_true(
 
 public machine atomic_update_rmw_test()
     satisfies PsiSemanticsScalarOriginsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let u8_250: |atomic|::AtomicScalarValue = |atomic|::AtomicScalarValue {
         carrier_kind: |atomic|::CARRIER_INTEGER,
         is_signed: false,
@@ -80,8 +78,7 @@ public machine atomic_update_rmw_test()
 
 public machine float_meaning_sources_test()
     satisfies PsiSemanticsScalarOriginsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let machine_params: [|floats|::ValueParamDecl; 2] = [
         |floats|::ValueParamDecl { value_id: 1u64, float_format: |floats|::FORMAT_BINARY64 },
         |floats|::ValueParamDecl { value_id: 2u64, float_format: |floats|::FORMAT_NON_FLOAT }
@@ -179,8 +176,7 @@ public machine float_meaning_sources_test()
 
 public machine unchanged_scalar_and_conditions_test()
     satisfies PsiSemanticsScalarOriginsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1 -> Known(42), 2 -> Incoming([1]) (1-hop fast path), 3 -> Incoming([2, 1]) (join -> 42), 4 -> Incoming([4]) (cycle -> None)
     let nodes: [|unchanged|::ScalarOriginNode; 4] = [
         |unchanged|::ScalarOriginNode {
@@ -392,8 +388,7 @@ public machine unchanged_scalar_and_conditions_test()
 
 public machine test_wired_scalar_origins_entrypoints()
     satisfies PsiSemanticsScalarOriginsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|soe|::so_width_mask(8u8) == 255u64);
     assert_true(|soe|::so_width_mask(0u8) == 0u64);
     let fs: |floats|::FloatSourceEntry = |soe|::so_empty_source();
@@ -416,8 +411,7 @@ data LargeOriginScratch {
 
 public machine test_unchanged_scalar_4200_nodes_300_depth_and_fast_path()
     satisfies PsiSemanticsScalarOriginsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable scratch: LargeOriginScratch;
     fill_origin_chain(@mutable scratch.nodes[..], @mutable scratch.incoming[..], 0u64);
 
@@ -509,8 +503,7 @@ public machine test_unchanged_scalar_4200_nodes_300_depth_and_fast_path()
         idx: u64
     )
         requires nodes.length == 4200u64 && incoming.length == 300u64 && idx <= 4200u64
-        terminates by 4200u64 - idx
-    {
+        terminates by 4200u64 - idx {
         transition idx < 4200u64 {
             false -> {},
             true -> {

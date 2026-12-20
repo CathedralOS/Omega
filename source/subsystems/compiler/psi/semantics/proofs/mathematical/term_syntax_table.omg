@@ -43,8 +43,7 @@ public machine tst_init_slice(
         bucket_index: u64
     )
         requires bucket_index <= buckets.length
-        terminates by buckets.length - bucket_index
-    {
+        terminates by buckets.length - bucket_index {
         transition bucket_index < buckets.length {
             true -> {
                 buckets[bucket_index] = 0u32;
@@ -141,8 +140,7 @@ public machine tst_intern_slice(
         steps: u64
     ) -> InternResult
         requires eff_terms <= nodes.length && eff_entries <= entries.length && buckets.length > 0u64 && slot < buckets.length && steps <= buckets.length
-        terminates by buckets.length - steps
-    {
+        terminates by buckets.length - steps {
         transition steps < buckets.length {
             true -> {
                 let entry_raw: u32 = buckets[slot];

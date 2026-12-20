@@ -102,8 +102,7 @@ public machine lookup_scalar_application(
     cur_len: u64,
     app_id: u64
 ) -> LookupAppResult
-    requires cur_len <= decls.length
-{
+    requires cur_len <= decls.length {
     transition app_id == 0u64 || app_id > cur_len {
         true -> LookupAppResult { found: false, app: missing_application() },
         false -> LookupAppResult { found: true, app: decls[app_id - 1u64] }

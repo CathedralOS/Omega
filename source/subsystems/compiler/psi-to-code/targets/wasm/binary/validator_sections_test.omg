@@ -13,8 +13,7 @@ public data ValidatorSectionsTestBufs {
 public data ValidatorSectionsTestFn = machine(bufs: @mutable ValidatorSectionsTestBufs) crashes? Trap;
 
 public machine with_validator_sections_bufs<const Test: ValidatorSectionsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: ValidatorSectionsTestBufs;
     Test(@mutable bufs);
 }
@@ -29,8 +28,7 @@ public trait WasmValidatorSectionsTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         _ -> {
@@ -43,8 +41,7 @@ public machine test_wasm_validator_type_import_func_table_mem_sections(
     bufs: @mutable ValidatorSectionsTestBufs
 )
     satisfies WasmValidatorSectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let st0: |vs|::ModuleSectionState = |vs|::empty_module_section_state();
 
     // 1. Type section: 2 types: `() -> ()` and `(i32) -> (i64)`.
@@ -126,8 +123,7 @@ public machine test_wasm_validator_const_global_export_start_elem_data(
     bufs: @mutable ValidatorSectionsTestBufs
 )
     satisfies WasmValidatorSectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let st0: |vs|::ModuleSectionState = |vs|::empty_module_section_state();
     let type_sec: [u8; 9] = [2u8, 0x60u8, 0u8, 0u8, 0x60u8, 1u8, 0x7Fu8, 1u8, 0x7Eu8];
     let r_type: |vs|::SectionDecodeResult = |entry|::wasm_decode_type_section(

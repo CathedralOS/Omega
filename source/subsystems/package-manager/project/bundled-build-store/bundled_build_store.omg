@@ -37,8 +37,7 @@ public machine canonicalize_targets_into(
     targets: @[u32],
     out: @mutable [u32]
 ) -> |bs|::StoreCountResult
-    ensures result.len <= out.length
-{
+    ensures result.len <= out.length {
     |bs|::canonicalize_targets_into(targets, out)
 }
 
@@ -48,8 +47,7 @@ public machine encode_verified_envelope_into(
     payload: @[u8],
     out: @mutable [u8]
 ) -> |bs|::EnvelopeEncodeResult
-    ensures result.total_len <= out.length
-{
+    ensures result.total_len <= out.length {
     |bs|::encode_verified_envelope_into(h, key, payload, out)
 }
 
@@ -76,8 +74,7 @@ public machine encode_verified_envelope_v4_into(
     payload: @[u8],
     out: @mutable [u8]
 ) -> |bs|::EnvelopeEncodeResult
-    ensures result.total_len <= out.length
-{
+    ensures result.total_len <= out.length {
     |bs|::encode_verified_envelope_v4_into(enc, key, payload, out)
 }
 
@@ -87,8 +84,7 @@ public machine verify_envelope_v4(
     envelope: @[u8],
     envelope_len: u64
 ) -> u8
-    requires envelope_len <= envelope.length
-{
+    requires envelope_len <= envelope.length {
     |bs|::verify_envelope_v4(enc, expected_key, envelope, envelope_len)
 }
 
@@ -106,8 +102,7 @@ public machine load_retained_revision_slice(
     len: u64,
     key_tag: u64
 ) -> |bs|::RetainedLookup
-    requires len <= entries.length
-{
+    requires len <= entries.length {
     |bs|::load_retained_revision_slice(entries, len, key_tag)
 }
 
@@ -118,8 +113,7 @@ public machine retain_in_memory_slice(
     revision: u64
 ) -> |bs|::StoreCountResult
     requires len <= entries.length
-    ensures result.len <= entries.length
-{
+    ensures result.len <= entries.length {
     |bs|::retain_in_memory_slice(entries, len, key_tag, revision)
 }
 
@@ -131,8 +125,7 @@ public machine begin_preparation_targets_into(
     current_compiler: u64,
     rows_out: @mutable [|bs|::TargetPrepRow]
 ) -> u8
-    requires lock_targets.length == lock_compilers.length
-{
+    requires lock_targets.length == lock_compilers.length {
     |bs|::begin_preparation_targets_into(req_targets, has_lock, lock_targets, lock_compilers, current_compiler, rows_out)
 }
 
@@ -141,8 +134,7 @@ public machine collect_policy_targets_into(
     lock_targets: @[u32],
     out: @mutable [u32]
 ) -> |bs|::StoreCountResult
-    ensures result.len <= out.length
-{
+    ensures result.len <= out.length {
     |bs|::collect_policy_targets_into(req_targets, lock_targets, out)
 }
 

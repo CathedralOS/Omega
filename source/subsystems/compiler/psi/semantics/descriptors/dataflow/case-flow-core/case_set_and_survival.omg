@@ -18,8 +18,7 @@ public data CaseSetUnionResult [copy] {
 
 public machine case_set_empty(
 ) -> CaseSet8
-    ensures result.len == 0u64
-{
+    ensures result.len == 0u64 {
     CaseSet8 {
         len: 0u64,
         items: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
@@ -29,8 +28,7 @@ public machine case_set_empty(
 public machine case_set_singleton(
     id: u64
 ) -> CaseSet8
-    ensures result.len == 1u64
-{
+    ensures result.len == 1u64 {
     CaseSet8 {
         len: 1u64,
         items: [id, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
@@ -44,8 +42,7 @@ machine case_set_bsearch(
     target: u64
 ) -> bool
     requires lo <= items.length && span <= items.length - lo
-    terminates by span
-{
+    terminates by span {
     transition (span == 0u64) {
         true -> false,
         false -> {
@@ -77,8 +74,7 @@ public machine case_set_contains_slice(
     len: u64,
     target: u64
 ) -> bool
-    requires len <= items.length
-{
+    requires len <= items.length {
     case_set_bsearch(items, 0u64, len, target)
 }
 
@@ -86,8 +82,7 @@ public machine case_set_contains(
     cs: CaseSet8,
     target: u64
 ) -> bool
-    requires cs.len <= 8u64
-{
+    requires cs.len <= 8u64 {
     case_set_contains_slice(@cs.items[..], cs.len, target)
 }
 
@@ -95,8 +90,7 @@ public machine case_set_unique_slice(
     items: @[u64],
     len: u64
 ) -> UniqueCase
-    requires len <= items.length
-{
+    requires len <= items.length {
     transition (len == 1u64) {
         true -> UniqueCase { has_unique: true, case_id: items[0u64] },
         false -> UniqueCase { has_unique: false, case_id: 0u64 }
@@ -106,8 +100,7 @@ public machine case_set_unique_slice(
 public machine case_set_unique(
     cs: CaseSet8
 ) -> UniqueCase
-    requires cs.len <= 8u64
-{
+    requires cs.len <= 8u64 {
     case_set_unique_slice(@cs.items[..], cs.len)
 }
 
@@ -127,8 +120,7 @@ machine merge_case_sets_slice(
     requires bi <= b_len
     requires olen <= out.length
     ensures result.len <= out.length
-    terminates by out.length - olen
-{
+    terminates by out.length - olen {
     transition (ai >= a_len && bi >= b_len) {
         true -> CaseSetUnionResult { len: olen, overflowed: false },
         false -> {
@@ -188,8 +180,7 @@ public machine case_set_union_slices(
 ) -> CaseSetUnionResult
     requires a_len <= a.length
     requires b_len <= b.length
-    ensures result.len <= out.length
-{
+    ensures result.len <= out.length {
     merge_case_sets_slice(a, a_len, b, b_len, 0u64, 0u64, out, 0u64)
 }
 
@@ -199,8 +190,7 @@ public machine case_set_union(
 ) -> CaseSet8
     requires a.len <= 8u64
     requires b.len <= 8u64
-    ensures result.len <= 8u64
-{
+    ensures result.len <= 8u64 {
     mutable out: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     let res: CaseSetUnionResult = case_set_union_slices(@a.items[..], a.len, @b.items[..], b.len, @mutable out[..]);
     CaseSet8 { len: res.len, items: out }
@@ -253,8 +243,7 @@ public machine membership_feasibility_slice(
     len: u64,
     predicate_case: u64
 ) -> u64
-    requires len <= items.length
-{
+    requires len <= items.length {
     transition (has_known_cases) {
         false -> 0u64,
         true -> {
@@ -271,8 +260,7 @@ public machine membership_feasibility(
     cases: CaseSet8,
     predicate_case: u64
 ) -> u64
-    requires cases.len <= 8u64
-{
+    requires cases.len <= 8u64 {
     membership_feasibility_slice(has_known_cases, @cases.items[..], cases.len, predicate_case)
 }
 

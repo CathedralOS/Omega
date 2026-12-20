@@ -68,8 +68,7 @@ machine is_deps_already_sorted(
     entry_index: u64
 ) -> bool
     requires n <= deps.length && entry_index <= n
-    terminates by n - entry_index
-{
+    terminates by n - entry_index {
     transition entry_index < n && entry_index > 0u64 {
         true ->
             match binding_cmp(@deps[entry_index - 1u64], @deps[entry_index]) <= 0i8 {
@@ -101,8 +100,7 @@ machine sort_dep_indices_u32(
     n: u64,
     order: @mutable [u32]
 )
-    requires n <= MAX_U32_DEPS && n <= deps.length && n <= order.length
-{
+    requires n <= MAX_U32_DEPS && n <= deps.length && n <= order.length {
     init_order(order, n, 0u64);
     match n > 1u64 {
         true -> {
@@ -118,8 +116,7 @@ machine sort_dep_indices_u32(
         i: u64
     )
         requires n <= MAX_U32_DEPS && n <= order.length && i <= n
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true -> {
                 order[i] = i as u32;
@@ -136,8 +133,7 @@ machine sort_dep_indices_u32(
         end: u64
     )
         requires root < end && end <= order.length
-        terminates by end - root
-    {
+        terminates by end - root {
         let tail_count: u64 = end - root;
         transition tail_count > root + 1u64 {
             true -> {
@@ -174,8 +170,7 @@ machine sort_dep_indices_u32(
         pos: u64
     )
         requires n <= order.length && pos <= n
-        terminates by pos
-    {
+        terminates by pos {
         transition pos > 0u64 {
             true -> {
                 sift_down(deps, order, pos - 1u64, n);
@@ -191,8 +186,7 @@ machine sort_dep_indices_u32(
         end: u64
     )
         requires end <= order.length
-        terminates by end
-    {
+        terminates by end {
         transition end > 1u64 {
             true -> {
                 let last: u64 = end - 1u64;
@@ -212,8 +206,7 @@ machine deps_valid(
     i: u64
 ) -> bool
     requires i <= deps.length
-    terminates by deps.length - i
-{
+    terminates by deps.length - i {
     transition i < deps.length {
         true ->
             match deps[i].alias_len <= MAX_ALIAS_LEN {
@@ -229,8 +222,7 @@ machine prepare_dep_order_u32(
     budget: @mutable |lim|::Budget,
     ord: @mutable [u32]
 ) -> u8
-    requires deps.length <= MAX_U32_DEPS && deps.length <= ord.length
-{
+    requires deps.length <= MAX_U32_DEPS && deps.length <= ord.length {
     let sorted: bool = deps.length <= 1u64 || is_deps_already_sorted(deps, deps.length, 1u64);
     match sorted {
         true -> {
@@ -255,8 +247,7 @@ machine prepare_dep_order_u32(
         i: u64
     )
         requires n <= MAX_U32_DEPS && n <= order.length && i <= n
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true -> {
                 order[i] = i as u32;
@@ -401,8 +392,7 @@ public machine compare_replacements_unbounded(
     ) -> u64
         requires old_deps.length <= MAX_U32_DEPS && new_deps.length <= MAX_U32_DEPS
         requires old_deps.length <= old_ord.length && new_deps.length <= new_ord.length && oi <= old_deps.length && ni <= new_deps.length
-        terminates by old_deps.length - oi + new_deps.length - ni
-    {
+        terminates by old_deps.length - oi + new_deps.length - ni {
         transition oi < old_deps.length && ni < new_deps.length {
             true -> {
                 let o_idx: u64 = old_ord[oi] as u64;
@@ -451,8 +441,7 @@ public machine compare_replacements_unbounded(
             && oi <= old_deps.length
             && ni <= new_deps.length
             && written <= out.length
-        terminates by old_deps.length - oi + new_deps.length - ni
-    {
+        terminates by old_deps.length - oi + new_deps.length - ni {
         transition oi < old_deps.length && ni < new_deps.length {
             true -> {
                 let o_idx: u64 = old_ord[oi] as u64;

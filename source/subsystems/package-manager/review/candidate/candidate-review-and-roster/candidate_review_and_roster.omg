@@ -121,8 +121,7 @@ machine zero_u8_prefix(
     idx: u64
 ) -> u64
     requires len <= buf.length, idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         true -> {
             buf[idx] = 0;
@@ -135,8 +134,7 @@ machine zero_u8_prefix(
 machine mask_bit_count(
     mask: u8
 ) -> u64
-    ensures result <= 2
-{
+    ensures result <= 2 {
     match mask == 3 {
         true -> 2,
         false ->
@@ -159,8 +157,7 @@ machine validate_edges_loop(
     edge_idx: u64
 ) -> u8
     requires edge_idx <= edges.length
-    terminates by edges.length - edge_idx
-{
+    terminates by edges.length - edge_idx {
     transition edge_idx < edges.length {
         true -> {
             let edge: DependencyEdge = edges[edge_idx];
@@ -190,8 +187,7 @@ machine propagate_edges_for_requester(
 ) -> WorklistStep
     requires package_count <= masks.length, edge_idx <= edges.length, worklist_len <= worklist.length, worklist_len <= 2000000, unpopulated_bits <= 2000000, worklist_len + unpopulated_bits <= 2000000
     ensures result.worklist_len <= worklist.length, result.worklist_len <= 2000000, result.unpopulated_bits <= unpopulated_bits
-    terminates by edges.length - edge_idx
-{
+    terminates by edges.length - edge_idx {
     transition edge_idx < edges.length {
         true -> {
             let edge: DependencyEdge = edges[edge_idx];
@@ -291,8 +287,7 @@ machine run_roster_worklist(
     unpopulated_bits: u64
 ) -> u8
     requires package_count <= masks.length, worklist_len <= worklist.length, worklist_len <= 2000000, unpopulated_bits <= 2000000, worklist_len + unpopulated_bits <= 2000000
-    terminates by 2 * unpopulated_bits + worklist_len
-{
+    terminates by 2 * unpopulated_bits + worklist_len {
     transition worklist_len > 0 {
         true -> {
             let next_len: u64 = worklist_len - 1;
@@ -334,8 +329,7 @@ machine validate_and_count_masks(
     acc: u64
 ) -> RosterResult
     requires package_count <= masks.length, idx <= package_count, package_count <= 1000000, acc <= idx + idx
-    terminates by package_count - idx
-{
+    terminates by package_count - idx {
     transition idx < package_count {
         true -> {
             let m: u8 = masks[idx];
@@ -358,8 +352,7 @@ public machine derive_occurrence_roster(
     out_masks: @mutable [u8],
     worklist: @mutable [u64]
 ) -> RosterResult
-    requires package_count <= out_masks.length, package_count <= 1000000
-{
+    requires package_count <= out_masks.length, package_count <= 1000000 {
     transition root_idx < package_count {
         true -> {
             let edge_status: u8 = validate_edges_loop(package_count, edges, 0);
@@ -412,8 +405,7 @@ machine find_build_purpose_pkg(
     idx: u64
 ) -> AdmitResult
     requires package_count <= masks.length, idx <= package_count
-    terminates by package_count - idx
-{
+    terminates by package_count - idx {
     transition idx < package_count {
         true -> {
             match (masks[idx] & PURPOSE_BUILD_BIT) != 0 {
@@ -433,8 +425,7 @@ public machine check_build_activation_admitted(
     masks: @[u8],
     package_count: u64
 ) -> AdmitResult
-    requires package_count <= masks.length
-{
+    requires package_count <= masks.length {
     match has_execution_profile {
         true -> AdmitResult { status: ADMIT_OK, offending_pkg_idx: 0 },
         false -> find_build_purpose_pkg(masks, package_count, 0)
@@ -507,8 +498,7 @@ machine all_audits_match_loop(
     idx: u64
 ) -> bool
     requires idx <= review_audit_hashes.length
-    terminates by review_audit_hashes.length - idx
-{
+    terminates by review_audit_hashes.length - idx {
     transition idx < review_audit_hashes.length {
         true -> {
             match review_audit_hashes[idx] == root_audit_hash {
@@ -566,8 +556,7 @@ machine binding_role_prefix_contains(
 ) -> bool
     requires prefix_count <= entries.length
     requires probe_index <= prefix_count
-    terminates by prefix_count - probe_index
-{
+    terminates by prefix_count - probe_index {
     transition probe_index < prefix_count {
         false -> false,
         true -> {
@@ -588,8 +577,7 @@ machine consumer_group_prefix_contains(
 ) -> bool
     requires prefix_count <= entries.length
     requires probe_index <= prefix_count
-    terminates by prefix_count - probe_index
-{
+    terminates by prefix_count - probe_index {
     transition probe_index < prefix_count {
         false -> false,
         true -> {
@@ -613,8 +601,7 @@ machine scan_semantic_binding_roles(
     requires entry_index >= 1u64
     requires entry_index <= entry_count
     requires group_count <= entry_index
-    terminates by entry_count - entry_index
-{
+    terminates by entry_count - entry_index {
     transition entry_index < entry_count {
         false -> {
             SemanticBindingValidationResult {
@@ -694,8 +681,7 @@ public machine validate_semantic_binding_roles_monotonic(
     entries: @[SemanticBindingRoleKey],
     entry_count: u64
 ) -> SemanticBindingValidationResult
-    requires entry_count <= entries.length
-{
+    requires entry_count <= entries.length {
     transition entry_count == 0u64 {
         true -> {
             SemanticBindingValidationResult {

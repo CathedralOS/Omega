@@ -7,8 +7,7 @@ machine bytes_eq(
     a: @[u8],
     b: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition a.length != b.length {
         true -> false,
         _ -> cmp(a, b, 0u64)
@@ -21,8 +20,7 @@ machine bytes_eq(
     ) -> bool
         requires a.length == b.length, byte_index <= a.length
         reaches none
-        terminates by a.length - byte_index
-    {
+        terminates by a.length - byte_index {
         transition {
             byte_index >= a.length -> true,
             a[byte_index] != b[byte_index] -> false,
@@ -41,8 +39,7 @@ public const CARRIER_U64: u8 = 3u8;
 public machine asm_carrier_bits(
     carrier: u8
 ) -> u16
-    reaches none
-{
+    reaches none {
     match carrier {
         0u8 -> 8u16,
         1u8 -> 16u16,
@@ -54,8 +51,7 @@ public machine asm_carrier_bits(
 public machine asm_carrier_name(
     carrier: u8
 ) -> @[u8]
-    reaches none
-{
+    reaches none {
     match carrier {
         0u8 -> "u8",
         1u8 -> "u16",
@@ -91,8 +87,7 @@ public data SysRegResult [copy] {
 public machine sysreg_from_catalog_id(
     id: u8
 ) -> SysRegResult
-    reaches none
-{
+    reaches none {
     transition id <= SYSREG_CR4 {
         true -> SysRegResult { found: true, catalog_id: id },
         _ -> SysRegResult { found: false, catalog_id: 0u8 }
@@ -102,16 +97,14 @@ public machine sysreg_from_catalog_id(
 public machine sysreg_is_writable(
     id: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     id <= SYSREG_CR4 && id != SYSREG_ESR_EL1 && id != SYSREG_FAR_EL1 && id != SYSREG_CR2
 }
 
 public machine sysreg_target_applicability(
     id: u8
 ) -> u8
-    reaches none
-{
+    reaches none {
     transition id >= SYSREG_RFLAGS && id <= SYSREG_CR4 {
         true -> |sr|::ASM_TARGET_X86_64,
         _ -> |sr|::ASM_TARGET_AARCH64
@@ -121,8 +114,7 @@ public machine sysreg_target_applicability(
 public machine sysreg_read_intrinsic_name(
     id: u8
 ) -> @[u8]
-    reaches none
-{
+    reaches none {
     match id {
         0u8 -> "asm#read_sctlr_el1",
         1u8 -> "asm#read_tcr_el1",
@@ -145,8 +137,7 @@ public machine sysreg_read_intrinsic_name(
 public machine sysreg_write_intrinsic_name(
     id: u8
 ) -> @[u8]
-    reaches none
-{
+    reaches none {
     match id {
         0u8 -> "asm#write_sctlr_el1",
         1u8 -> "asm#write_tcr_el1",
@@ -166,8 +157,7 @@ public machine sysreg_write_intrinsic_name(
 public machine sysreg_from_read_intrinsic_name(
     name: @[u8]
 ) -> SysRegResult
-    reaches none
-{
+    reaches none {
     let miss: SysRegResult = SysRegResult { found: false, catalog_id: 0u8 };
     match name.length {
         10u64 ->
@@ -215,8 +205,7 @@ public machine sysreg_from_read_intrinsic_name(
 public machine sysreg_from_write_intrinsic_name(
     name: @[u8]
 ) -> SysRegResult
-    reaches none
-{
+    reaches none {
     let miss: SysRegResult = SysRegResult { found: false, catalog_id: 0u8 };
     match name.length {
         9u64 ->
@@ -327,8 +316,7 @@ public data AsmRegisterOpResult [copy] {
 public machine regop_simple(
     kind: u8
 ) -> AsmRegisterOperation
-    reaches none
-{
+    reaches none {
     AsmRegisterOperation { kind: kind, sub: 0u8 }
 }
 
@@ -336,8 +324,7 @@ public machine regop_with_sub(
     kind: u8,
     sub: u8
 ) -> AsmRegisterOperation
-    reaches none
-{
+    reaches none {
     AsmRegisterOperation { kind: kind, sub: sub }
 }
 
@@ -345,16 +332,14 @@ public machine regop_same(
     a: AsmRegisterOperation,
     b: AsmRegisterOperation
 ) -> bool
-    reaches none
-{
+    reaches none {
     a.kind == b.kind && a.sub == b.sub
 }
 
 public machine regop_catalog_tag(
     op: AsmRegisterOperation
 ) -> u16
-    reaches none
-{
+    reaches none {
     let sub16: u16 = op.sub as u16;
     match op.kind {
         0u8 -> 0x400u16,
@@ -400,8 +385,7 @@ public machine regop_catalog_tag(
 public machine regop_from_catalog_tag(
     tag: u16
 ) -> AsmRegisterOpResult
-    reaches none
-{
+    reaches none {
     let low8: u8 = (tag & 0xffu16) as u8;
     let miss: AsmRegisterOpResult = AsmRegisterOpResult { found: false, op: regop_simple(0u8) };
     match tag >> 8u16 {
@@ -499,8 +483,7 @@ public machine regop_from_catalog_tag(
 public machine regop_from_intrinsic_name(
     name: @[u8]
 ) -> AsmRegisterOpResult
-    reaches none
-{
+    reaches none {
     let miss: AsmRegisterOpResult = AsmRegisterOpResult { found: false, op: regop_simple(0u8) };
     match name.length {
         7u64 -> {
@@ -631,8 +614,7 @@ public machine regop_from_intrinsic_name(
 public machine regop_requires_service_authority(
     op: AsmRegisterOperation
 ) -> bool
-    reaches none
-{
+    reaches none {
     match op.kind {
         3u8 -> false,
         4u8 -> op.sub != SYSREG_RFLAGS,
@@ -654,8 +636,7 @@ public data CarrierResult [copy] {
 public machine regop_result_carrier(
     op: AsmRegisterOperation
 ) -> CarrierResult
-    reaches none
-{
+    reaches none {
     match op.kind {
         4u8 -> CarrierResult { found: true, carrier: CARRIER_U64 },
         6u8 -> CarrierResult { found: true, carrier: CARRIER_U8 },
@@ -676,8 +657,7 @@ public machine regop_result_carrier(
 public machine regop_input_count(
     op: AsmRegisterOperation
 ) -> u64
-    reaches none
-{
+    reaches none {
     match op.kind {
         5u8 -> 1u64,
         6u8 -> 1u64,
@@ -709,8 +689,7 @@ public machine regop_input_count(
 public machine regop_target_applicability(
     op: AsmRegisterOperation
 ) -> u8
-    reaches none
-{
+    reaches none {
     match op.kind {
         3u8 ->
             match op.sub >= FENCE_AARCH64_LOAD {
@@ -729,8 +708,7 @@ public machine regop_target_applicability(
 public machine regop_is_admitted(
     op: AsmRegisterOperation
 ) -> bool
-    reaches none
-{
+    reaches none {
     match op.kind {
         5u8 -> sysreg_is_writable(op.sub),
         26u8 -> false,
@@ -748,8 +726,7 @@ public const HW_ENTRY_SYSCALL: u8 = 3u8;
 public machine hw_entry_frame_bytes(
     entry: u8
 ) -> u32
-    reaches none
-{
+    reaches none {
     match entry {
         1u8 -> 40u32,
         2u8 -> 48u32,
@@ -760,8 +737,7 @@ public machine hw_entry_frame_bytes(
 public machine hw_entry_enters_with_user_gs(
     entry: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     entry == HW_ENTRY_SYSCALL
 }
 
@@ -781,24 +757,21 @@ public const X86_MXCSR_CONTROL_MASK: u32 = 0xffffffc0u32;
 public machine is_valid_x86_cr3_root(
     value: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     (value & X86_CR3_PAGE_ALIGNMENT_MASK) == 0u64 && value <= X86_CR3_MAX_PHYSICAL_ADDRESS
 }
 
 public machine is_canonical_x86_address(
     value: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     value <= X86_CANONICAL_LOW_MAX || value >= X86_CANONICAL_HIGH_MIN
 }
 
 public machine is_safe_x86_trap_rflags(
     rflags: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     (rflags & 2u64) == 2u64 && (rflags & ~X86_SAFE_TRAP_RFLAGS_MASK) == 0u64
 }
 
@@ -806,8 +779,7 @@ public machine is_valid_x86_iret_selectors(
     cs: u64,
     ss: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition cs > 0xffffu64 || ss > 0xffffu64 || (cs & 4u64) != 0u64 || (ss & 4u64) != 0u64 || (cs & 0xfff8u64) == 0u64 {
         true -> false,
         _ -> {
@@ -821,8 +793,7 @@ public machine is_valid_x86_iret_selectors(
 public machine is_valid_x86_star_msr(
     star: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     let kernel_cs: u64 = (star >> 32u64) & 0xffffu64;
     let sysret_base: u64 = (star >> 48u64) & 0xffffu64;
     (kernel_cs & 7u64) == 0u64 && (kernel_cs & 0xfff8u64) != 0u64 && (sysret_base & 4u64) == 0u64 && sysret_base <= 0xffefu64
@@ -831,8 +802,7 @@ public machine is_valid_x86_star_msr(
 public machine is_valid_x86_lstar_msr(
     lstar: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     lstar != 0u64 && is_canonical_x86_address(lstar)
 }
 
@@ -840,8 +810,7 @@ public machine is_canonical_fxsave_control_state(
     bytes: @[u8]
 ) -> bool
     requires bytes.length >= 28u64
-    reaches none
-{
+    reaches none {
     let fcw: u16 = (bytes[0] as u16) | ((bytes[1] as u16) << 8u16);
     let mxcsr: u32 = (bytes[24] as u32) | ((bytes[25] as u32) << 8u32) | ((bytes[26] as u32) << 16u32) | ((bytes[27] as u32) << 24u32);
     fcw == X86_CANONICAL_X87_FCW && (mxcsr & X86_MXCSR_CONTROL_MASK) == X86_CANONICAL_MXCSR

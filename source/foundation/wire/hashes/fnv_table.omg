@@ -30,8 +30,7 @@ machine fnv_bucket_slot(
     bucket_count: u64
 ) -> u64
     requires bucket_count > 0u64
-    ensures result < bucket_count
-{
+    ensures result < bucket_count {
     let candidate: u64 = hash & (bucket_count - 1u64);
     match candidate < bucket_count {
         true -> candidate,
@@ -44,8 +43,7 @@ machine fnv_next_slot(
     bucket_count: u64
 ) -> u64
     requires bucket_count > 0u64 && slot_index < bucket_count
-    ensures result < bucket_count
-{
+    ensures result < bucket_count {
     let next: u64 = slot_index + 1u64;
     match next < bucket_count {
         true -> next,
@@ -77,8 +75,7 @@ public machine fnv_recommended_buckets(
         target: u64
     ) -> u64
         requires current >= 1u64 && current <= target
-        terminates by target -current
-    {
+        terminates by target -current {
         transition current >= target || current >= 9223372036854775808u64 {
             true -> current,
             false -> {
@@ -119,8 +116,7 @@ public machine fnv_clear_buckets(
         slot_index: u64
     )
         requires slot_index <= buckets.length
-        terminates by buckets.length - slot_index
-    {
+        terminates by buckets.length - slot_index {
         transition slot_index < buckets.length {
             false -> {},
             true -> {
@@ -177,8 +173,7 @@ public machine fnv1a_mix_bytes(
         byte_index: u64
     ) -> u64
         requires byte_index <= bytes.length
-        terminates by bytes.length - byte_index
-    {
+        terminates by bytes.length - byte_index {
         transition byte_index < bytes.length {
             false -> state,
             true -> mix_loop((state ^ (bytes[byte_index] as u64)) *% FNV1A_64_PRIME, bytes, byte_index + 1u64)
@@ -293,8 +288,7 @@ machine byte_slice_equals_pool(
         byte_index: u64
     ) -> bool
         requires text_start <= text_pool.length && query.length <= text_pool.length - text_start && byte_index <= query.length
-        terminates by query.length - byte_index
-    {
+        terminates by query.length - byte_index {
         transition byte_index < query.length {
             false -> true,
             true ->
@@ -351,8 +345,7 @@ public machine flat_fnv_u64_get(
         probes_remaining: u64
     ) -> FlatFnvLookup
         requires buckets.length > 0u64 && slot_index < buckets.length && entry_count <= entries.length
-        terminates by probes_remaining
-    {
+        terminates by probes_remaining {
         transition probes_remaining == 0u64 {
             true -> lookup_absent(),
             false -> {
@@ -412,8 +405,7 @@ public machine flat_fnv_u64_rehash(
         probes_remaining: u64
     ) -> bool
         requires new_buckets.length > 0u64 && slot_index < new_buckets.length
-        terminates by probes_remaining
-    {
+        terminates by probes_remaining {
         transition {
             probes_remaining == 0u64 -> false,
             new_buckets[slot_index] == FNV_BUCKET_EMPTY -> {
@@ -431,8 +423,7 @@ public machine flat_fnv_u64_rehash(
         entry_index: u64
     ) -> u8
         requires new_buckets.length > 0u64 && entry_count <= entries.length && entry_count <= FNV_MAX_U32_ENCODED_ENTRIES && entry_index <= entry_count
-        terminates by entry_count - entry_index
-    {
+        terminates by entry_count - entry_index {
         transition entry_index < entry_count {
             false -> FNV_INSERT_OK,
             true -> {
@@ -476,8 +467,7 @@ public machine flat_fnv_u64_insert(
         probes_remaining: u64
     ) -> FlatFnvInsertOutcome
         requires buckets.length > 0u64 && slot_index < buckets.length && header.entry_count <= entries.length
-        terminates by probes_remaining
-    {
+        terminates by probes_remaining {
         transition probes_remaining == 0u64 {
             true -> insert_failed(FNV_INSERT_CAPACITY),
             false -> {
@@ -575,8 +565,7 @@ public machine flat_fnv_pair_u32_get(
         probes_remaining: u64
     ) -> FlatFnvLookup
         requires buckets.length > 0u64 && slot_index < buckets.length && entry_count <= entries.length
-        terminates by probes_remaining
-    {
+        terminates by probes_remaining {
         transition probes_remaining == 0u64 {
             true -> lookup_absent(),
             false -> {
@@ -637,8 +626,7 @@ public machine flat_fnv_pair_u32_rehash(
         probes_remaining: u64
     ) -> bool
         requires new_buckets.length > 0u64 && slot_index < new_buckets.length
-        terminates by probes_remaining
-    {
+        terminates by probes_remaining {
         transition {
             probes_remaining == 0u64 -> false,
             new_buckets[slot_index] == FNV_BUCKET_EMPTY -> {
@@ -656,8 +644,7 @@ public machine flat_fnv_pair_u32_rehash(
         entry_index: u64
     ) -> u8
         requires new_buckets.length > 0u64 && entry_count <= entries.length && entry_count <= FNV_MAX_U32_ENCODED_ENTRIES && entry_index <= entry_count
-        terminates by entry_count - entry_index
-    {
+        terminates by entry_count - entry_index {
         transition entry_index < entry_count {
             false -> FNV_INSERT_OK,
             true -> {
@@ -701,8 +688,7 @@ public machine flat_fnv_pair_u32_insert(
         probes_remaining: u64
     ) -> FlatFnvInsertOutcome
         requires buckets.length > 0u64 && slot_index < buckets.length && header.entry_count <= entries.length
-        terminates by probes_remaining
-    {
+        terminates by probes_remaining {
         transition probes_remaining == 0u64 {
             true -> insert_failed(FNV_INSERT_CAPACITY),
             false -> {
@@ -814,8 +800,7 @@ public machine flat_fnv_bytes_get(
         probes_remaining: u64
     ) -> FlatFnvLookup
         requires buckets.length > 0u64 && slot_index < buckets.length && entry_count <= entries.length
-        terminates by probes_remaining
-    {
+        terminates by probes_remaining {
         transition probes_remaining == 0u64 {
             true -> lookup_absent(),
             false -> {
@@ -885,8 +870,7 @@ public machine flat_fnv_bytes_rehash(
         probes_remaining: u64
     ) -> bool
         requires new_buckets.length > 0u64 && slot_index < new_buckets.length
-        terminates by probes_remaining
-    {
+        terminates by probes_remaining {
         transition {
             probes_remaining == 0u64 -> false,
             new_buckets[slot_index] == FNV_BUCKET_EMPTY -> {
@@ -905,8 +889,7 @@ public machine flat_fnv_bytes_rehash(
         entry_index: u64
     ) -> u8
         requires new_buckets.length > 0u64 && entry_count <= entries.length && entry_count <= FNV_MAX_U32_ENCODED_ENTRIES && entry_index <= entry_count
-        terminates by entry_count - entry_index
-    {
+        terminates by entry_count - entry_index {
         transition entry_index < entry_count {
             false -> FNV_INSERT_OK,
             true -> {
@@ -965,8 +948,7 @@ public machine flat_fnv_bytes_insert(
         probes_remaining: u64
     ) -> FlatFnvInsertOutcome
         requires buckets.length > 0u64 && slot_index < buckets.length && header.entry_count <= entries.length
-        terminates by probes_remaining
-    {
+        terminates by probes_remaining {
         transition probes_remaining == 0u64 {
             true -> insert_failed(FNV_INSERT_CAPACITY),
             false -> {

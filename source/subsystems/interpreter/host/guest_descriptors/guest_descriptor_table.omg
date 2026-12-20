@@ -59,8 +59,7 @@ machine find_lowest_free_fd(
     cursor: u64
 ) -> u64
     requires cursor <= slots.length
-    terminates by slots.length - cursor
-{
+    terminates by slots.length - cursor {
     match cursor < slots.length {
         true -> {
             let is_std: bool = match cursor < 3u64 {
@@ -82,8 +81,7 @@ public machine issue_descriptor(
     native_fd: i32,
     access: u8
 ) -> IssueFdResult
-    requires slots.length <= 2147483647u64
-{
+    requires slots.length <= 2147483647u64 {
     let cap: u64 = slots.length;
     let free_idx: u64 = find_lowest_free_fd(modeled_std, @slots[..], 0u64);
     match free_idx < cap {

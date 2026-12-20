@@ -82,8 +82,7 @@ machine bsearch_policy_field_step(
     span: u64,
     member_id: u32
 ) -> u64
-    terminates by span
-{
+    terminates by span {
     transition span == 0u64 {
         true -> fields.length,
         false -> {
@@ -130,8 +129,7 @@ machine check_governed_fields_step(
     requires carrier_len <= carrier_fields.length
     requires idx <= gov_len
     requires gov_len <= governed.length
-    terminates by gov_len - idx
-{
+    terminates by gov_len - idx {
     transition idx == gov_len {
         true -> POLICY_OK,
         false -> {
@@ -166,8 +164,7 @@ machine check_region_coords_step(
     requires carrier_len <= carrier_fields.length
     requires idx <= coord_len
     requires coord_len <= coords.length
-    terminates by coord_len - idx
-{
+    terminates by coord_len - idx {
     transition idx == coord_len {
         true -> POLICY_OK,
         false -> {
@@ -220,8 +217,7 @@ public machine validate_access_policy_members(
 ) -> u8
     requires carrier_len <= carrier_fields.length
     requires gov_len <= governed.length
-    requires coord_len <= coords.length
-{
+    requires coord_len <= coords.length {
     transition gov_len != carrier_len {
         true -> POLICY_FIELD_ROSTER_MISMATCH,
         false -> {
@@ -241,8 +237,7 @@ machine check_caller_routes_step(
 ) -> u8
     requires idx <= len
     requires len <= routes.length
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx == len {
         true -> POLICY_OK,
         false -> {
@@ -260,7 +255,6 @@ public machine validate_access_caller_routes(
     routes: @[CallerRouteRow],
     len: u64
 ) -> u8
-    requires len <= routes.length
-{
+    requires len <= routes.length {
     check_caller_routes_step(routes, 0u64, len)
 }

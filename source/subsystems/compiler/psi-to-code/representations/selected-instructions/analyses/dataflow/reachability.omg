@@ -20,8 +20,7 @@ public machine mark_reachable_blocks(
     requires spans.length <= 1048576u64
     requires successor_pool.length <= 1048576u64
     requires reachable.length == spans.length
-    requires worklist.length >= spans.length
-{
+    requires worklist.length >= spans.length {
     clear_reachable(reachable, 0u64);
     transition entry_block_index < spans.length {
         false -> 0u64,
@@ -38,8 +37,7 @@ public machine mark_reachable_blocks(
         block_index: u64
     )
         requires block_index <= flags.length
-        terminates by flags.length - block_index
-    {
+        terminates by flags.length - block_index {
         transition block_index < flags.length {
             false -> {},
             true -> {
@@ -62,8 +60,7 @@ public machine mark_reachable_blocks(
         requires worklist_len <= worklist.length
         requires reachable_count <= reachable.length
         requires worklist.length >= reachable.length
-        terminates by pool_end - pool_index
-    {
+        terminates by pool_end - pool_index {
         transition pool_index < pool_end {
             false -> WorklistPushState { worklist_len: worklist_len, reachable_count: reachable_count },
             true -> {
@@ -118,8 +115,7 @@ public machine mark_reachable_blocks(
         requires worklist.length >= spans.length
         requires worklist_len <= worklist.length
         requires reachable_count <= reachable.length
-        terminates by budget
-    {
+        terminates by budget {
         transition budget > 0u64 {
             false -> reachable_count,
             true -> {

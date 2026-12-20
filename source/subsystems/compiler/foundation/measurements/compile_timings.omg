@@ -124,8 +124,7 @@ machine slices_eq(
         byte_index: u64
     ) -> bool
         requires a_off <= a.length && len <= a.length - a_off && b_off <= b.length && len <= b.length - b_off && byte_index <= len
-        terminates by len - byte_index
-    {
+        terminates by len - byte_index {
         match byte_index < len {
             true ->
                 match a[a_off + byte_index] == b[b_off + byte_index] {
@@ -166,8 +165,7 @@ machine copy_into_kind_pool(
             && k_off <= kind.length
             && len <= kind.length - k_off
             && byte_index <= len
-        terminates by len - byte_index
-    {
+        terminates by len - byte_index {
         match byte_index < len {
             true -> {
                 t.kind_pool[dst_off + byte_index] = kind[k_off + byte_index];
@@ -207,8 +205,7 @@ machine copy_into_label_pool(
             && l_off <= label.length
             && len <= label.length - l_off
             && byte_index <= len
-        terminates by len - byte_index
-    {
+        terminates by len - byte_index {
         match byte_index < len {
             true -> {
                 t.label_pool[dst_off + byte_index] = label[l_off + byte_index];
@@ -236,8 +233,7 @@ machine find_phase_by_stage_prefix(
         phase_index: u64
     ) -> u64
         requires count <= TIMINGS_MAX_PHASES && phase_index <= count
-        terminates by count - phase_index
-    {
+        terminates by count - phase_index {
         match phase_index < count {
             true -> {
                 let p: PhaseTiming = t.phases[phase_index];
@@ -283,8 +279,7 @@ machine find_phase_by_slice_prefix(
         phase_index: u64
     ) -> u64
         requires count <= TIMINGS_MAX_PHASES && phase_index <= count
-        terminates by count - phase_index
-    {
+        terminates by count - phase_index {
         match phase_index < count {
             true -> {
                 let p: PhaseTiming = t.phases[phase_index];
@@ -315,8 +310,7 @@ machine merge_phase_input(
     in_off: u64,
     in_len: u64
 )
-    requires phase_index < TIMINGS_MAX_PHASES
-{
+    requires phase_index < TIMINGS_MAX_PHASES {
     let cur: PhaseTiming = t.phases[phase_index];
     match cur.has_input {
         false -> {
@@ -354,8 +348,7 @@ machine merge_phase_output(
     out_off: u64,
     out_len: u64
 )
-    requires phase_index < TIMINGS_MAX_PHASES
-{
+    requires phase_index < TIMINGS_MAX_PHASES {
     let cur: PhaseTiming = t.phases[phase_index];
     match cur.has_output {
         false -> {
@@ -401,8 +394,7 @@ machine update_existing_phase(
     out_off: u64,
     out_len: u64
 )
-    requires phase_index < TIMINGS_MAX_PHASES
-{
+    requires phase_index < TIMINGS_MAX_PHASES {
     t.phases[phase_index].microseconds = sat_add_u64(t.phases[phase_index].microseconds, microseconds);
     t.phases[phase_index].measurements = sat_add_u64(t.phases[phase_index].measurements, measurements);
     match has_input {
@@ -680,8 +672,7 @@ public machine timings_extend(
         phase_index: u64
     )
         requires initial_count <= TIMINGS_MAX_PHASES && count <= TIMINGS_MAX_PHASES && phase_index <= count
-        terminates by count - phase_index
-    {
+        terminates by count - phase_index {
         match phase_index < count {
             true -> {
                 let p: PhaseTiming = shared.phases[phase_index];

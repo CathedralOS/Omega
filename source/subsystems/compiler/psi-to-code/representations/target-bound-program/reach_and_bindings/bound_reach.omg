@@ -213,8 +213,7 @@ machine contains_u32_iter(
     idx: u64
 ) -> bool
     requires idx <= items.length
-    terminates by items.length - idx
-{
+    terminates by items.length - idx {
     transition (idx >= items.length) {
         true -> false,
         false -> {
@@ -232,8 +231,7 @@ machine all_candidates_in_range_iter(
     idx: u64
 ) -> bool
     requires idx <= positions.length
-    terminates by positions.length - idx
-{
+    terminates by positions.length - idx {
     transition (idx >= positions.length) {
         true -> true,
         false -> {
@@ -315,8 +313,7 @@ machine has_prior_worker_boundary(
     idx: u64
 ) -> bool
     requires limit <= workers.length && idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition (idx >= limit) {
         true -> false,
         false -> {
@@ -336,8 +333,7 @@ public machine validate_prepared_workers_in_scope(
     idx: u64
 ) -> u32
     requires idx <= workers.length
-    terminates by workers.length - idx
-{
+    terminates by workers.length - idx {
     transition (idx >= workers.length) {
         true -> TBP_OK,
         false -> {

@@ -149,8 +149,7 @@ public machine block_dominates(
         curr: u64,
         budget: u64
     ) -> bool
-        terminates by budget
-    {
+        terminates by budget {
         transition curr < idom.length && idom[curr] != UNREACHABLE_BLOCK {
             false -> false,
             true ->
@@ -179,8 +178,7 @@ machine intersect_idom(
     budget: u64
 ) -> u64
     requires idom.length == rpo_num.length
-    terminates by budget
-{
+    terminates by budget {
     match a == b {
         true -> a,
         false -> {
@@ -225,8 +223,7 @@ public machine compute_dominators_and_loops(
     blocks.length == in_loop.length
     requires
     blocks.length <= worklist.length
-    requires rpo_count <= rpo_order.length
-{
+    requires rpo_count <= rpo_order.length {
     init_arrays(idom, in_loop, 0u64);
     transition entry_block < idom.length && blocks.length <= 1048576u64 {
         false -> 0u64,
@@ -244,8 +241,7 @@ public machine compute_dominators_and_loops(
         block_index: u64
     )
         requires idom.length == in_loop.length && block_index <= idom.length
-        terminates by idom.length - block_index
-    {
+        terminates by idom.length - block_index {
         transition block_index < idom.length {
             false -> {},
             true -> {
@@ -268,8 +264,7 @@ public machine compute_dominators_and_loops(
         requires idom.length == rpo_num.length && idom.length <= 1048576u64
         requires pred_start <= pred_pool.length && pred_count <= pred_pool.length - pred_start
         requires edge_index <= pred_count
-        terminates by pred_count - edge_index
-    {
+        terminates by pred_count - edge_index {
         transition edge_index < pred_count {
             false -> acc,
             true -> {
@@ -302,8 +297,7 @@ public machine compute_dominators_and_loops(
         blocks.length == idom.length &&
         blocks.length <= 1048576u64
         requires rpo_count <= rpo_order.length && rpo_pos <= rpo_count
-        terminates by rpo_count - rpo_pos
-    {
+        terminates by rpo_count - rpo_pos {
         transition rpo_pos < rpo_count {
             false -> changed,
             true -> {
@@ -349,8 +343,7 @@ public machine compute_dominators_and_loops(
         blocks.length == idom.length &&
         blocks.length <= 1048576u64
         requires rpo_count <= rpo_order.length && iters_done <= 2097152u64
-        terminates by budget
-    {
+        terminates by budget {
         transition budget > 0u64 && rpo_count > 1u64 && iters_done < 2097152u64 {
             false -> iters_done,
             true -> {
@@ -376,8 +369,7 @@ public machine compute_dominators_and_loops(
         requires idom.length == in_loop.length
         requires pred_start <= pred_pool.length && pred_count <= pred_pool.length - pred_start
         requires edge_index <= pred_count && work_len <= worklist.length
-        terminates by pred_count - edge_index
-    {
+        terminates by pred_count - edge_index {
         transition edge_index < pred_count {
             false -> work_len,
             true -> {
@@ -407,8 +399,7 @@ public machine compute_dominators_and_loops(
         blocks.length == idom.length &&
         blocks.length == in_loop.length
         requires work_len <= worklist.length
-        terminates by budget
-    {
+        terminates by budget {
         transition work_len > 0u64 && budget > 0u64 {
             false -> {},
             true -> {
@@ -461,8 +452,7 @@ public machine compute_dominators_and_loops(
         blocks.length
         requires succ_start <= succ_pool.length && succ_count <= succ_pool.length - succ_start
         requires edge_index <= succ_count
-        terminates by succ_count - edge_index
-    {
+        terminates by succ_count - edge_index {
         transition edge_index < succ_count {
             false -> {},
             true -> {
@@ -540,8 +530,7 @@ public machine compute_dominators_and_loops(
         requires block_index <=
         blocks.length
         terminates by
-        blocks.length - block_index
-    {
+        blocks.length - block_index {
         transition block_index < blocks.length {
             false -> {},
             true -> {
@@ -601,8 +590,7 @@ public machine is_call_free_from_idom(
     requires
     blocks.length == reach_marks.length
     requires
-    blocks.length <= reach_stack.length
-{
+    blocks.length <= reach_stack.length {
     match any_block_has_call {
         false -> true,
         true -> {
@@ -668,8 +656,7 @@ public machine is_call_free_from_idom(
     ) -> PushPredsResult
         requires start <= pred_pool.length && count <= pred_pool.length - start
         requires edge_index <= count && stack_len <= stack.length
-        terminates by count - edge_index
-    {
+        terminates by count - edge_index {
         transition edge_index < count {
             false -> PushPredsResult { ok: true, stack_len: stack_len },
             true -> {
@@ -709,8 +696,7 @@ public machine is_call_free_from_idom(
         blocks.length == block_has_call.length &&
         blocks.length == marks.length
         requires stack_len <= stack.length
-        terminates by budget
-    {
+        terminates by budget {
         transition stack_len == 0u64 {
             true -> true,
             false -> {
@@ -804,8 +790,7 @@ public machine invalidate_descriptor_words(
     ) -> u64
         requires count <= entries.length
         requires write_index <= read_index && read_index <= count
-        terminates by count - read_index
-    {
+        terminates by count - read_index {
         transition read_index < count {
             false -> write_index,
             true -> {
@@ -870,8 +855,7 @@ public machine has_any_loop_block(
         block_index: u64
     ) -> bool
         requires block_index <= flags.length
-        terminates by flags.length - block_index
-    {
+        terminates by flags.length - block_index {
         transition block_index < flags.length {
             false -> false,
             true ->
@@ -901,8 +885,7 @@ public machine euler_block_dominates(
     ancestor_block: u64,
     target_block: u64
 ) -> bool
-    requires dom_tin.length == dom_tout.length
-{
+    requires dom_tin.length == dom_tout.length {
     transition ancestor_block < dom_tin.length && target_block < dom_tin.length {
         false -> false,
         true -> {
@@ -933,8 +916,7 @@ public machine build_dominator_euler_tour_from_idom(
     requires dom_tin.length == idom.length
     requires dom_tout.length == idom.length
     requires walk_nodes.length >= idom.length
-    requires walk_cursors.length == walk_nodes.length
-{
+    requires walk_cursors.length == walk_nodes.length {
     zero_block_arrays(dom_child_counts, dom_tin, dom_tout, 0u64);
     dom_child_offsets[0u64] = 0u64;
     transition entry_block < idom.length && idom[entry_block] != UNREACHABLE_BLOCK {
@@ -959,8 +941,7 @@ public machine build_dominator_euler_tour_from_idom(
     )
         requires counts.length == tin.length && tin.length == tout.length
         requires block_index <= counts.length
-        terminates by counts.length - block_index
-    {
+        terminates by counts.length - block_index {
         transition block_index < counts.length {
             false -> {},
             true -> {
@@ -980,8 +961,7 @@ public machine build_dominator_euler_tour_from_idom(
     )
         requires idom_slice.length == counts.length && idom_slice.length <= 1048576u64
         requires block_index <= idom_slice.length
-        terminates by idom_slice.length - block_index
-    {
+        terminates by idom_slice.length - block_index {
         transition block_index < idom_slice.length {
             false -> {},
             true -> {
@@ -1010,8 +990,7 @@ public machine build_dominator_euler_tour_from_idom(
     )
         requires counts.length <= 1048576u64 && offsets.length == counts.length + 1u64
         requires block_index <= counts.length
-        terminates by counts.length - block_index
-    {
+        terminates by counts.length - block_index {
         transition block_index < counts.length {
             false -> {},
             true -> {
@@ -1038,8 +1017,7 @@ public machine build_dominator_euler_tour_from_idom(
     )
         requires cursors.length <= 1048576u64 && offsets.length == cursors.length + 1u64
         requires block_index <= cursors.length
-        terminates by cursors.length - block_index
-    {
+        terminates by cursors.length - block_index {
         transition block_index < cursors.length {
             false -> {},
             true -> {
@@ -1058,8 +1036,7 @@ public machine build_dominator_euler_tour_from_idom(
     )
         requires idom_slice.length == cursors.length && idom_slice.length <= 1048576u64
         requires block_index <= idom_slice.length
-        terminates by idom_slice.length - block_index
-    {
+        terminates by idom_slice.length - block_index {
         transition block_index < idom_slice.length {
             false -> {},
             true -> {
@@ -1096,8 +1073,7 @@ public machine build_dominator_euler_tour_from_idom(
         requires tin.length <= 1048576u64 && tin.length == tout.length && offsets.length == tin.length + 1u64
         requires stack_nodes.length == stack_cursors.length && stack_len <= stack_nodes.length
         requires timer <= 4294967295u64
-        terminates by budget
-    {
+        terminates by budget {
         transition stack_len == 0u64 || budget == 0u64 {
             true -> timer,
             false -> {
@@ -1190,8 +1166,7 @@ machine seed_base_view_worklist_loop(
     requires vreg_count <= worklist.length
     requires vreg_index <= vreg_count
     requires queue_tail <= vreg_index
-    terminates by vreg_count - vreg_index
-{
+    terminates by vreg_count - vreg_index {
     match vreg_index >= vreg_count {
         true -> queue_tail,
         false ->
@@ -1225,8 +1200,7 @@ machine propagate_view_copies_step(
     requires edge_end <= copy_targets.length
     requires edge_pos <= edge_end
     requires queue_tail <= worklist.length
-    terminates by edge_end - edge_pos
-{
+    terminates by edge_end - edge_pos {
     match edge_pos >= edge_end {
         true -> queue_tail,
         false -> {
@@ -1331,8 +1305,7 @@ machine propagate_view_param_watchers_step(
     requires watch_end <= arg_watchers.length
     requires watch_pos <= watch_end
     requires queue_tail <= worklist.length
-    terminates by watch_end - watch_pos
-{
+    terminates by watch_end - watch_pos {
     match watch_pos >= watch_end {
         true -> queue_tail,
         false -> {
@@ -1537,8 +1510,7 @@ machine drain_base_view_bfs_loop(
     requires param_count <= param_conflicted.length
     requires queue_tail <= worklist.length
     requires queue_head <= queue_tail
-    terminates by worklist.length - queue_head
-{
+    terminates by worklist.length - queue_head {
     match queue_head >= queue_tail {
         true -> {},
         false -> {
@@ -1681,8 +1653,7 @@ public machine propagate_base_view_worklist_csr(
     requires param_count <= param_vregs.length
     requires param_count <= param_remaining.length
     requires param_count <= param_agreed.length
-    requires param_count <= param_conflicted.length
-{
+    requires param_count <= param_conflicted.length {
     let seeded_tail: u64 = seed_base_view_worklist_loop(0u64, vreg_count, @base_views[..], copy_offsets, arg_offsets, worklist, 0u64);
     match seeded_tail <= worklist.length {
         true ->
@@ -1720,8 +1691,7 @@ machine seed_exit_blocks_loop(
     requires block_count <= worklist.length
     requires block_index <= block_count
     requires queue_tail <= block_index
-    terminates by block_count - block_index
-{
+    terminates by block_count - block_index {
     match block_index >= block_count {
         true -> queue_tail,
         false ->
@@ -1752,8 +1722,7 @@ machine mark_jump_preds_step(
     requires edge_end <= jump_pred_blocks.length
     requires edge_pos <= edge_end
     requires queue_tail <= worklist.length
-    terminates by edge_end - edge_pos
-{
+    terminates by edge_end - edge_pos {
     match edge_pos >= edge_end {
         true -> queue_tail,
         false -> {
@@ -1813,8 +1782,7 @@ machine drain_exit_jump_bfs_loop(
     requires block_count <= worklist.length
     requires queue_tail <= worklist.length
     requires queue_head <= queue_tail
-    terminates by worklist.length - queue_head
-{
+    terminates by worklist.length - queue_head {
     match queue_head >= queue_tail {
         true -> {},
         false -> {
@@ -1862,8 +1830,7 @@ public machine mark_exit_jump_blocks_bfs(
     requires block_count <= MAX_VDL_ITEMS
     requires block_count + 1u64 <= jump_pred_offsets.length
     requires block_count <= exits.length
-    requires block_count <= worklist.length
-{
+    requires block_count <= worklist.length {
     let seeded_tail: u64 = seed_exit_blocks_loop(0u64, block_count, @exits[..], jump_pred_offsets, worklist, 0u64);
     match seeded_tail <= worklist.length {
         true -> drain_exit_jump_bfs_loop(block_count, jump_pred_offsets, jump_pred_blocks, exits, worklist, 0u64, seeded_tail),
@@ -1927,8 +1894,7 @@ public machine vdl_collect_register_usage(
     fixed_operand: @mutable [bool]
 )
     requires defs.length == inst_defs.length && defs.length == edge_defs.length && defs.length == uses.length
-    requires defs.length == use_def.length && defs.length == tied_use.length && defs.length == fixed_operand.length
-{
+    requires defs.length == use_def.length && defs.length == tied_use.length && defs.length == fixed_operand.length {
     clear_usage_loop(defs, inst_defs, edge_defs, uses, use_def, tied_use, fixed_operand, 0u64);
     seed_vregs_loop(vregs, defs, uses, 0u64);
     record_ops_loop(inst_operands, true, defs, inst_defs, uses, use_def, tied_use, fixed_operand, 0u64);
@@ -1948,8 +1914,7 @@ public machine vdl_collect_register_usage(
         requires defs.length == inst_defs.length && defs.length == edge_defs.length && defs.length == uses.length
         requires defs.length == use_def.length && defs.length == tied_use.length && defs.length == fixed_operand.length
         requires index <= defs.length
-        terminates by defs.length - index
-    {
+        terminates by defs.length - index {
         transition index < defs.length {
             false -> {},
             true -> {
@@ -1985,8 +1950,7 @@ public machine vdl_collect_register_usage(
         index: u64
     )
         requires index <= rows.length
-        terminates by rows.length - index
-    {
+        terminates by rows.length - index {
         transition index < rows.length {
             false -> {},
             true -> {
@@ -2021,8 +1985,7 @@ public machine vdl_collect_register_usage(
         requires defs.length == inst_defs.length && defs.length == uses.length
         requires defs.length == use_def.length && defs.length == tied_use.length && defs.length == fixed_operand.length
         requires index <= ops.length
-        terminates by ops.length - index
-    {
+        terminates by ops.length - index {
         transition index < ops.length {
             false -> {},
             true -> {
@@ -2087,8 +2050,7 @@ public machine vdl_collect_register_usage(
     )
         requires defs.length == edge_defs.length && defs.length == uses.length
         requires index <= edges.length
-        terminates by edges.length - index
-    {
+        terminates by edges.length - index {
         transition index < edges.length {
             false -> {},
             true -> {
@@ -2112,8 +2074,7 @@ public machine vdl_is_ssa_value(
     use_def: @[bool],
     vreg_id: u32
 ) -> bool
-    requires defs.length == use_def.length
-{
+    requires defs.length == use_def.length {
     let slot: u64 = vreg_id as u64;
     match slot < defs.length {
         true -> defs[slot] == 1u32 && !use_def[slot],
@@ -2130,8 +2091,7 @@ public machine vdl_is_edge_only_parameter(
     use_def: @[bool],
     vreg_id: u32
 ) -> bool
-    requires defs.length == inst_defs.length && defs.length == edge_defs.length && defs.length == use_def.length
-{
+    requires defs.length == inst_defs.length && defs.length == edge_defs.length && defs.length == use_def.length {
     let slot: u64 = vreg_id as u64;
     match slot < defs.length {
         true -> inst_defs[slot] == 0u32 && edge_defs[slot] > 0u32 && edge_defs[slot] == defs[slot] && !use_def[slot],

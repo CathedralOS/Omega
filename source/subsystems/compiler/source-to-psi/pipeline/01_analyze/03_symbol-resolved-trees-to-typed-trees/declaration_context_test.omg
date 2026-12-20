@@ -28,8 +28,7 @@ machine check(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     transition condition {
         true -> {},
         false -> {
@@ -63,8 +62,7 @@ machine declare(
 
 public machine test_mathematical_identity_preserves_rigid_indices()
     satisfies DeclarationContextTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable resolved: |symbols|::ResolvedSyntaxSideTable;
     |symbols|::init_side_table(@mutable resolved);
     let family: u32 = declare(@mutable resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, "Family", 0);
@@ -132,8 +130,7 @@ public machine test_mathematical_identity_preserves_rigid_indices()
 
 public machine test_dependent_payload_keeps_its_subject_and_field()
     satisfies DeclarationContextTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable resolved: |symbols|::ResolvedSyntaxSideTable;
     |symbols|::init_side_table(@mutable resolved);
     let family: u32 = declare(@mutable resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, "Tree", 0);
@@ -180,8 +177,7 @@ public machine test_dependent_payload_keeps_its_subject_and_field()
 
 public machine test_member_inherits_const_array_carrier()
     satisfies DeclarationContextTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable resolved: |symbols|::ResolvedSyntaxSideTable;
     |symbols|::init_side_table(@mutable resolved);
     let owner: u32 = declare(@mutable resolved, |symbols|::KIND_CONFORMANCE, |symbols|::ROOT_SYMBOL, "Selected", 0);
@@ -228,8 +224,7 @@ public machine test_member_inherits_const_array_carrier()
 
 public machine test_data_predicate_embeds_only_integer_values()
     satisfies DeclarationContextTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable resolved: |symbols|::ResolvedSyntaxSideTable;
     |symbols|::init_side_table(@mutable resolved);
     let builtin: u32 = declare(@mutable resolved, |symbols|::KIND_BUILTIN_FUNCTION, |symbols|::ROOT_SYMBOL, "embed", 0);
@@ -273,8 +268,7 @@ public machine test_data_predicate_embeds_only_integer_values()
 
 public machine test_open_values_distinguish_operands_and_operators()
     satisfies DeclarationContextTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable resolved: |symbols|::ResolvedSyntaxSideTable;
     |symbols|::init_side_table(@mutable resolved);
     let owner: u32 = declare(@mutable resolved, |symbols|::KIND_MACHINE, |symbols|::ROOT_SYMBOL, "construct", 0);
@@ -326,8 +320,7 @@ public machine test_open_values_distinguish_operands_and_operators()
 
 public machine test_type_syntax_entrypoints()
     satisfies DeclarationContextTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // build_root_operands: empty application with zero member succeeds; non-zero member without application fails closed
     mutable expr_table: |expressions|::ExpressionTable;
     mutable app: |expressions|::StaticSymbolApplication;
@@ -347,8 +340,7 @@ machine fill_80_not_predicate_chain(
     index: u64
 )
     requires nodes.length >= 81u64 && index <= 80u64
-    terminates by 80u64 - index
-{
+    terminates by 80u64 - index {
     transition index < 80u64 {
         true -> {
             nodes[index] = |expressions|::ExpressionNode::Unary {
@@ -367,8 +359,7 @@ machine fill_80_not_predicate_chain(
 
 public machine test_check_predicate_above_64_depth_and_scratch_twins()
     satisfies DeclarationContextTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable tables: |trees|::SyntaxTreeTables;
     mutable resolved: |symbols|::ResolvedSyntaxSideTable;
     mutable typed: |types|::TypedSyntaxSideTable;
@@ -394,8 +385,7 @@ machine fill_20_finite_axes(
     index: u64
 )
     requires axes.length == 20u64 && index <= 20u64
-    terminates by 20u64 - index
-{
+    terminates by 20u64 - index {
     transition index < 20u64 {
         true -> {
             axes[index] = |exh_mat|::FiniteAxis {
@@ -415,8 +405,7 @@ machine fill_80_pure_guard_chain(
     index: u64
 )
     requires nodes.length == 81u64 && index <= 80u64
-    terminates by 80u64 - index
-{
+    terminates by 80u64 - index {
     transition index < 80u64 {
         true -> {
             nodes[index] = |exh_subj|::GuardExprNode {
@@ -438,8 +427,7 @@ machine fill_80_pure_guard_chain(
 
 public machine test_check_matrix_exhaustiveness_with_scratch_above_caps()
     satisfies DeclarationContextTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable axes: [|exh_mat|::FiniteAxis; 20];
     fill_20_finite_axes(@mutable axes[..], 0u64);
     let arm_ranges: [|exh_mat|::ArmRange; 1] = [|exh_mat|::ArmRange { start: 0u64, end: 0u64 }];

@@ -9,8 +9,7 @@ machine require_true(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         _ -> {
@@ -21,8 +20,7 @@ machine require_true(
 
 public machine test_integer_float_exact_and_closed_conversion()
     satisfies FloatIntegerConversionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Carrier-wide exactness: u24 & i25 fit in binary32 (prec=24), u25 does not; i32 fits in binary64 (prec=53)
     let u24: |fic|::IntegerCarrier = |fic|::IntegerCarrier { is_signed: false, bits: 24u32 };
     let i25: |fic|::IntegerCarrier = |fic|::IntegerCarrier { is_signed: true, bits: 25u32 };
@@ -73,8 +71,7 @@ public machine test_integer_float_exact_and_closed_conversion()
 
 public machine test_mini_float_oracle_embeddings_and_specials()
     satisfies FloatIntegerConversionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // +0.0 (enc 0) and -0.0 (enc 16) have distinct IEEE sign bits yet compare equal!
     let pzero: |fic|::MiniFloatValue = |fic|::mini_value_from_encoding(0u8);
     let nzero: |fic|::MiniFloatValue = |fic|::mini_value_from_encoding(16u8);
@@ -114,8 +111,7 @@ machine verify_chain_soundness_inner(
 ) -> bool
     requires c_enc <= 32u8
     reaches none
-    terminates by 32u8 - c_enc
-{
+    terminates by 32u8 - c_enc {
     match c_enc >= 32u8 {
         true -> true,
         _ -> {
@@ -145,8 +141,7 @@ machine verify_chain_soundness_mid(
 ) -> bool
     requires b_enc <= 32u8
     reaches none
-    terminates by 32u8 - b_enc
-{
+    terminates by 32u8 - b_enc {
     match b_enc >= 32u8 {
         true -> true,
         _ -> {
@@ -164,8 +159,7 @@ machine verify_chain_soundness_outer(
 ) -> bool
     requires a_enc <= 32u8
     reaches none
-    terminates by 32u8 - a_enc
-{
+    terminates by 32u8 - a_enc {
     match a_enc >= 32u8 {
         true -> true,
         _ -> {
@@ -180,8 +174,7 @@ machine verify_chain_soundness_outer(
 
 public machine test_exhaustive_mini_float_order_chains()
     satisfies FloatIntegerConversionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Exhaustively verifies all 32 x 32 x 32 = 32,768 triples x 4 order chain laws!
     require_true(verify_chain_soundness_outer(0u8));
 }
@@ -191,8 +184,7 @@ machine verify_fic_bitops_loop(
 )
     requires bit <= 64u64
     terminates by 64u64 - bit
-    crashes? Trap
-{
+    crashes? Trap {
     match bit < 64u64 {
         false -> {},
         true -> {
@@ -215,8 +207,7 @@ machine verify_fic_bitops_loop(
 
 public machine test_float_integer_conversion_binary_search_bitops()
     satisfies FloatIntegerConversionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|fic|::trailing_zeros_u64(0u64) == 64u32);
     require_true(|fic|::bit_length_u64(0u64) == 0u32);
     require_true(|fic|::trailing_zeros_u64(18446744073709551615u64) == 0u32);

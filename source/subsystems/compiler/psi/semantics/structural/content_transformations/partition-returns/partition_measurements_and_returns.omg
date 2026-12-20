@@ -33,8 +33,7 @@ machine sum_natural_quantities_loop(
     acc: u64
 ) -> SumResult
     requires idx <= values.length
-    terminates by values.length - idx
-{
+    terminates by values.length - idx {
     transition (idx >= values.length) {
         true -> SumResult { ok: true, total: acc },
         false -> {
@@ -99,8 +98,7 @@ machine find_disposal_machine_loop(
     idx: u64
 ) -> MachineLookup
     requires idx <= machines.length
-    terminates by machines.length - idx
-{
+    terminates by machines.length - idx {
     transition (idx >= machines.length) {
         true -> MachineLookup { found: false, idx: 0u64 },
         false -> {
@@ -117,8 +115,7 @@ machine disposal_machines_sorted_by_id_loop(
     idx: u64
 ) -> bool
     requires idx <= machines.length
-    terminates by machines.length - idx
-{
+    terminates by machines.length - idx {
     transition (idx >= machines.length) {
         true -> true,
         false -> {
@@ -141,8 +138,7 @@ machine bsearch_disposal_machine_loop(
     span: u64
 ) -> MachineLookup
     requires lo <= machines.length && span <= machines.length - lo
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> MachineLookup { found: false, idx: 0u64 },
         false -> {
@@ -184,8 +180,7 @@ machine clear_visited_bool_loop(
     idx: u64
 )
     requires idx <= limit && limit <= visited.length
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition (idx < limit) {
         false -> {},
         true -> {
@@ -209,8 +204,7 @@ machine opens_parameter_scratch_loop(
     visited: @mutable [bool],
     rem_unvisited: u64
 ) -> OpensResult
-    terminates by rem_unvisited
-{
+    terminates by rem_unvisited {
     transition (rem_unvisited == 0u64) {
         true -> OpensResult { ok: false, opens: false },
         false -> {
@@ -335,8 +329,7 @@ machine find_held_loop(
     idx: u64
 ) -> MachineLookup
     requires idx <= held.length
-    terminates by held.length - idx
-{
+    terminates by held.length - idx {
     transition (idx >= held.length) {
         true -> MachineLookup { found: false, idx: 0u64 },
         false -> {
@@ -356,8 +349,7 @@ machine earlier_same_origin_or_key(
 ) -> bool
     requires idx < outputs.length
     requires prior <= idx
-    terminates by idx - prior
-{
+    terminates by idx - prior {
     transition (prior >= idx) {
         true -> false,
         false -> {
@@ -381,8 +373,7 @@ machine check_return_outputs_loop(
     requires idx <= outputs.length
     requires built_count <= idx
     requires forwarded_count <= idx
-    terminates by outputs.length - idx
-{
+    terminates by outputs.length - idx {
     transition (idx >= outputs.length) {
         true -> {
             transition (forwarded_count == held.length) {
@@ -492,8 +483,7 @@ machine held_key_in_prefix(
 ) -> bool
     requires end_idx <= held.length
     requires scan_idx <= end_idx
-    terminates by end_idx - scan_idx
-{
+    terminates by end_idx - scan_idx {
     match scan_idx >= end_idx {
         true -> false,
         false ->
@@ -509,8 +499,7 @@ machine held_has_duplicate_keys(
     idx: u64
 ) -> bool
     requires idx <= held.length
-    terminates by held.length - idx
-{
+    terminates by held.length - idx {
     match idx >= held.length {
         true -> false,
         false ->
@@ -568,8 +557,7 @@ machine slices_equal_u64_loop(
     requires offset_index <= forwarded_keys.length
     requires start_index <= separated_keys.length
     requires forwarded_keys.length <= separated_keys.length - start_index
-    terminates by forwarded_keys.length - offset_index
-{
+    terminates by forwarded_keys.length - offset_index {
     transition offset_index >= forwarded_keys.length {
         true -> true,
         false -> {
@@ -587,8 +575,7 @@ machine all_separated_spans_valid(
     span_index: u64
 ) -> bool
     requires span_index <= separated_spans.length
-    terminates by separated_spans.length - span_index
-{
+    terminates by separated_spans.length - span_index {
     match span_index >= separated_spans.length {
         true -> true,
         false -> {
@@ -608,8 +595,7 @@ machine scan_separated_spans_loop(
     span_index: u64
 ) -> bool
     requires span_index <= separated_spans.length
-    terminates by separated_spans.length - span_index
-{
+    terminates by separated_spans.length - span_index {
     match span_index >= separated_spans.length {
         true -> false,
         false -> {
@@ -696,8 +682,7 @@ machine clear_u64_words_loop(
     idx: u64
 )
     requires idx <= words.length
-    terminates by words.length - idx
-{
+    terminates by words.length - idx {
     transition (idx < words.length) {
         false -> {},
         true -> {

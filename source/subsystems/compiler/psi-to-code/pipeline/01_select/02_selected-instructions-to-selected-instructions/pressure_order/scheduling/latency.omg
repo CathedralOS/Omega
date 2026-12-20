@@ -104,8 +104,7 @@ public machine clamp_latency_budget(
 public machine row_latency(
     row: LatencyRow
 ) -> u64
-    ensures result <= 3u64
-{
+    ensures result <= 3u64 {
     match row.kind == |po|::KIND_WRAPPING_MULTIPLY_I64 || row.kind == KIND_WRAPPING_MULTIPLY_I64_IMM {
         true -> 3u64,
         false -> 1u64
@@ -140,8 +139,7 @@ public machine schedulable_prefix_len(
     row_count: u64
 ) -> u64
     requires row_start <= rows.length && row_count <= rows.length - row_start
-    ensures result <= row_count
-{
+    ensures result <= row_count {
     match row_count <= 1u64 {
         true -> 0u64,
         false -> scan_reverse(rows, row_start, row_count, row_count, 0u64, row_count - 1u64)
@@ -157,8 +155,7 @@ public machine schedulable_prefix_len(
     ) -> u64
         requires row_start <= rows.length && row_count <= rows.length - row_start && remaining <= row_count && earliest_boundary <= row_count
         ensures result <= row_count
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> earliest_boundary,
             false -> {
@@ -186,8 +183,7 @@ machine window_has_multicycle_op(
     index: u64
 ) -> bool
     requires row_start <= rows.length && row_count <= rows.length - row_start && index <= row_count
-    terminates by row_count - index
-{
+    terminates by row_count - index {
     transition index < row_count {
         false -> false,
         true ->
@@ -206,8 +202,7 @@ public machine plan_latency_window(
     out_order: @mutable [u64]
 ) -> LatencyPlanOutcome
     requires row_start <= rows.length && row_count <= rows.length - row_start && row_count <= out_order.length
-    ensures result.order_len <= row_count
-{
+    ensures result.order_len <= row_count {
     let unchanged: LatencyPlanOutcome = LatencyPlanOutcome { changed: false, order_len: 0u64 };
     match row_count < 4u64 || row_count > LATENCY_WIDTH {
         true -> unchanged,
@@ -391,8 +386,7 @@ public machine plan_latency_window(
             && predecessors.length >= LATENCY_WIDTH
             && successors.length >= LATENCY_WIDTH
             && heights.length >= LATENCY_WIDTH
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> {},
             false -> {
@@ -433,8 +427,7 @@ public machine plan_latency_window(
             && predecessors.length >= LATENCY_WIDTH
             && successors.length >= LATENCY_WIDTH
             && heights.length >= LATENCY_WIDTH
-        terminates by row_count - succ
-    {
+        terminates by row_count - succ {
         transition succ < row_count {
             false -> tail,
             true -> {
@@ -462,8 +455,7 @@ public machine plan_latency_window(
     ) -> u64
         requires row_count <= LATENCY_WIDTH && index <= row_count
         ensures result <= row_count
-        terminates by row_count - index
-    {
+        terminates by row_count - index {
         transition index < row_count {
             false -> row_count,
             true ->
@@ -494,8 +486,7 @@ public machine plan_latency_window(
             && ready.length >= LATENCY_WIDTH
             && (!found || best_pos < limit)
         ensures result <= limit
-        terminates by limit - pos
-    {
+        terminates by limit - pos {
         transition pos < limit {
             false ->
                 match found {
@@ -532,8 +523,7 @@ public machine plan_latency_window(
         ready: @mutable [u64]
     )
         requires row_count <= LATENCY_WIDTH && succ <= row_count && ready.length >= LATENCY_WIDTH
-        terminates by row_count - succ
-    {
+        terminates by row_count - succ {
         transition succ < row_count {
             false -> {},
             true -> {
@@ -572,8 +562,7 @@ public machine plan_latency_window(
             && successors.length >= LATENCY_WIDTH
             && heights.length >= LATENCY_WIDTH
             && ready.length >= LATENCY_WIDTH
-        terminates by row_count - step
-    {
+        terminates by row_count - step {
         transition step < row_count {
             false -> pending == 0u64,
             true -> {
@@ -637,8 +626,7 @@ public machine plan_latency_window(
         index: u64
     ) -> bool
         requires row_count <= order.length && index <= row_count
-        terminates by row_count - index
-    {
+        terminates by row_count - index {
         transition index < row_count {
             false -> false,
             true ->
@@ -658,8 +646,7 @@ public machine validate_latency_order(
     order: @[u64],
     order_len: u64
 ) -> bool
-    requires row_start <= rows.length && row_count <= rows.length - row_start && order_len <= order.length
-{
+    requires row_start <= rows.length && row_count <= rows.length - row_start && order_len <= order.length {
     match row_count != order_len || row_count > LATENCY_WIDTH {
         true -> false,
         false -> walk_order(rows, row_start, row_count, order, 0u64, 0u64)
@@ -674,8 +661,7 @@ public machine validate_latency_order(
         idx: u64
     ) -> bool
         requires row_start <= rows.length && pos <= rows.length - row_start && idx <= pos && pos < LATENCY_WIDTH
-        terminates by pos - idx
-    {
+        terminates by pos - idx {
         transition idx < pos {
             false -> true,
             true ->
@@ -699,8 +685,7 @@ public machine validate_latency_order(
             && row_count <= LATENCY_WIDTH
             && row_count <= order.length
             && step <= row_count
-        terminates by row_count - step
-    {
+        terminates by row_count - step {
         transition step < row_count {
             false -> true,
             true -> {
@@ -749,8 +734,7 @@ public machine apply_latency_schedule_block_slices(
     budget: LatencyBudget,
     trial: LatencyTrial
 ) -> LatencyApplyOutcome
-    requires row_count <= rows.length
-{
+    requires row_count <= rows.length {
     match budget.remaining_commits == 0u64 || budget.remaining_candidates == 0u64 || budget.remaining_visits == 0u64 {
         true -> LatencyApplyOutcome { windows_changed: 0u64, next_budget: budget },
         false -> {
@@ -806,8 +790,7 @@ public machine apply_latency_schedule_block_slices(
     ) -> u64
         requires row_count <= rows.length && start <= end && end <= row_count
         ensures result >= end && result <= row_count
-        terminates by row_count - end
-    {
+        terminates by row_count - end {
         transition end < row_count && end - start <= LATENCY_WIDTH {
             false -> end,
             true ->
@@ -829,8 +812,7 @@ public machine apply_latency_schedule_block_slices(
         steps_remaining: u64
     ) -> u64
         requires start <= rows.length && win_len <= rows.length - start && win_len <= LATENCY_WIDTH && win_len <= order.length && dst < win_len
-        terminates by steps_remaining
-    {
+        terminates by steps_remaining {
         transition steps_remaining > 0u64 {
             false -> placed,
             true -> {
@@ -864,8 +846,7 @@ public machine apply_latency_schedule_block_slices(
         placed: u64
     )
         requires start <= rows.length && win_len <= rows.length - start && win_len <= LATENCY_WIDTH && win_len <= order.length && slot_idx <= win_len
-        terminates by win_len - slot_idx
-    {
+        terminates by win_len - slot_idx {
         transition slot_idx < win_len {
             false -> {},
             true ->
@@ -885,8 +866,7 @@ public machine apply_latency_schedule_block_slices(
         index: u64
     )
         requires row_count <= rows.length && row_count <= 4294967295u64 && index <= row_count
-        terminates by row_count - index
-    {
+        terminates by row_count - index {
         transition index < row_count {
             false -> {},
             true -> {
@@ -905,8 +885,7 @@ public machine apply_latency_schedule_block_slices(
         windows_changed: u64
     ) -> LatencyApplyOutcome
         requires row_count <= rows.length && row_count <= 4294967295u64 && start <= row_count && windows_changed <= start
-        terminates by row_count - start
-    {
+        terminates by row_count - start {
         transition start < row_count && budget.remaining_candidates > 0u64 {
             false -> LatencyApplyOutcome { windows_changed: windows_changed, next_budget: budget },
             true ->
@@ -983,8 +962,7 @@ public machine apply_latency_schedule_block(
     budget: LatencyBudget,
     trial: LatencyTrial
 ) -> LatencyApplyOutcome
-    requires row_count <= rows.length
-{
+    requires row_count <= rows.length {
     match budget.remaining_commits == 0u64 || budget.remaining_candidates == 0u64 || budget.remaining_visits == 0u64 {
         true -> LatencyApplyOutcome { windows_changed: 0u64, next_budget: budget },
         false ->

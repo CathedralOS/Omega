@@ -18,8 +18,7 @@ machine contains_from(
     row_index: u64
 ) -> bool
     requires row_index <= 31u64
-    terminates by 31u64 - row_index
-{
+    terminates by 31u64 - row_index {
     transition {
         row_index >= roster.count || row_index >= 31u64 -> false,
         roster.values[row_index] == wanted -> true,

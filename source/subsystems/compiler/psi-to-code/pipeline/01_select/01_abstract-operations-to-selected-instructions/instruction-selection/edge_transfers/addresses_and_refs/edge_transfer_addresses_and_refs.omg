@@ -73,8 +73,7 @@ machine count_function_instructions_loop(
     acc: u64
 ) -> u64
     requires idx <= block_lens.length
-    terminates by block_lens.length - idx
-{
+    terminates by block_lens.length - idx {
     match idx >= block_lens.length {
         true -> acc,
         false -> {
@@ -174,8 +173,7 @@ machine preflight_address_stores_loop(
 ) -> bool
     requires idx <= bindings.length
     requires counted <= cap
-    terminates by bindings.length - idx
-{
+    terminates by bindings.length - idx {
     match idx >= bindings.length {
         true -> true,
         false -> {
@@ -204,8 +202,7 @@ machine plan_address_stores_loop(
 ) -> u64
     requires idx <= bindings.length
     requires out_len <= out_ops.length
-    terminates by bindings.length - idx
-{
+    terminates by bindings.length - idx {
     match idx >= bindings.length {
         true -> out_len,
         false -> {
@@ -268,8 +265,7 @@ machine preflight_scalar_ref_stores_loop(
     state: EdgeEmissionState,
     rem: u64
 ) -> bool
-    terminates by rem
-{
+    terminates by rem {
     match rem == 0u64 {
         true -> true,
         false ->
@@ -295,8 +291,7 @@ machine preflight_scalar_ref_snapshots_loop(
 ) -> bool
     requires idx <= bindings.length
     requires counted <= cap
-    terminates by bindings.length - idx
-{
+    terminates by bindings.length - idx {
     match idx >= bindings.length {
         true -> counted <= 1073741824u64 && preflight_scalar_ref_stores_loop(state, counted),
         false -> {
@@ -370,8 +365,7 @@ machine emit_scalar_ref_stores_loop(
     state: EdgeEmissionState,
     rem: u64
 ) -> EdgeEmissionState
-    terminates by rem
-{
+    terminates by rem {
     match rem == 0u64 {
         true -> state,
         false -> {
@@ -391,8 +385,7 @@ machine plan_scalar_ref_snapshots_loop(
 ) -> ScalarRefSnapshotSummary
     requires idx <= bindings.length
     requires out_len <= out_snaps.length
-    terminates by bindings.length - idx
-{
+    terminates by bindings.length - idx {
     match idx >= bindings.length {
         true -> {
             let final_state: EdgeEmissionState = emit_scalar_ref_stores_loop(state, out_len);

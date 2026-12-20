@@ -124,8 +124,7 @@ machine validate_slots(
     prev_end: u64
 ) -> u8
     requires slot_index <= slots.length
-    terminates by slots.length - slot_index
-{
+    terminates by slots.length - slot_index {
     transition slot_index < slots.length {
         true -> {
             let s: Aarch64FrameSlot = slots[slot_index];
@@ -172,8 +171,7 @@ machine all_direct_scaled(
     slot_index: u64
 ) -> bool
     requires slot_index <= slots.length
-    terminates by slots.length - slot_index
-{
+    terminates by slots.length - slot_index {
     transition slot_index < slots.length {
         true -> {
             let off: u64 = slots[slot_index].offset_bytes;
@@ -194,8 +192,7 @@ machine find_scratch(
     x17_free: bool
 ) -> Aarch64FramePlanResult
     requires slot_index <= slots.length
-    terminates by slots.length - slot_index
-{
+    terminates by slots.length - slot_index {
     transition slot_index < slots.length {
         true -> {
             let dec: Aarch64RegDecode = decode_canonical_frame_register(slots[slot_index].view_id);

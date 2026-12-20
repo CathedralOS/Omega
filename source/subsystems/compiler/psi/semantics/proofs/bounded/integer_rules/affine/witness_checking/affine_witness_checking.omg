@@ -189,8 +189,7 @@ machine check_order_slice_loop(
     idx: u64
 ) -> u64
     requires def_indices.length == lit_present.length && def_indices.length == lit_indices.length && idx <= def_indices.length
-    terminates by def_indices.length - idx
-{
+    terminates by def_indices.length - idx {
     transition idx == def_indices.length {
         true -> ORDER_OK,
         false -> {
@@ -291,8 +290,7 @@ machine fold_chain_slice_loop(
     off: i64
 ) -> AffineFoldResult
     requires step_kinds.length == literals.length && idx <= step_kinds.length
-    terminates by step_kinds.length - idx
-{
+    terminates by step_kinds.length - idx {
     transition idx == step_kinds.length {
         true -> AffineFoldResult {
                 status: CHAIN_OK,

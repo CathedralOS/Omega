@@ -8,16 +8,14 @@ public trait FragmentEmissionTests {
 public data FragmentEmissionTestFn = machine() crashes? Trap;
 
 public machine run_fragment_emission_test<const Test: FragmentEmissionTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -28,8 +26,7 @@ machine assert_true(
 
 public machine test_roster_alignment_and_callback_translation()
     satisfies FragmentEmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let aligned_a: [u64; 3] = [1u64, 2u64, 5u64];
     let aligned_b: [u64; 3] = [1u64, 2u64, 5u64];
     let aligned_c: [u64; 3] = [1u64, 2u64, 5u64];
@@ -72,8 +69,7 @@ public machine test_roster_alignment_and_callback_translation()
 
 public machine test_emit_and_validate_fragment_roundtrip()
     satisfies FragmentEmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let no_int: |fe|::InternalFixupRow = |fe|::InternalFixupRow {
         present: false,
         kind: 0u8,
@@ -262,8 +258,7 @@ public machine test_emit_and_validate_fragment_roundtrip()
 
 public machine test_fragment_emission_fail_closed()
     satisfies FragmentEmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let no_int: |fe|::InternalFixupRow = |fe|::InternalFixupRow {
         present: false,
         kind: 0u8,
@@ -650,8 +645,7 @@ public machine test_fragment_emission_fail_closed()
 
 public machine test_block_origin_lookup_aligned_sorted_and_unsorted()
     satisfies FragmentEmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Sparse sorted block IDs (including a duplicate to verify first-match lower bound).
     let sorted_ids: [u32; 6] = [10u32, 20u32, 20u32, 30u32, 40u32, 50u32];
     assert_true(|fe|::block_origin_ids_sorted(@sorted_ids[..]));

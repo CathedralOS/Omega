@@ -36,8 +36,7 @@ machine right_matches_left_loop(
     ridx: u64
 ) -> bool
     requires ridx <= right.length
-    terminates by right.length - ridx
-{
+    terminates by right.length - ridx {
     transition ridx < right.length {
         true -> {
             transition observations_same_value(left_item, right[ridx]) {
@@ -55,8 +54,7 @@ machine related_pairs_loop(
     right: @[ObservationPoint]
 ) -> bool
     requires lidx <= left.length
-    terminates by left.length - lidx
-{
+    terminates by left.length - lidx {
     transition lidx < left.length {
         true -> {
             transition right_matches_left_loop(left[lidx], right, 0u64) {
@@ -92,8 +90,7 @@ machine field_ids_identical_loop(
 ) -> bool
     requires fields.length == supplied.length
     requires idx <= fields.length
-    terminates by fields.length - idx
-{
+    terminates by fields.length - idx {
     transition idx < fields.length {
         true -> {
             transition fields[idx] == supplied[idx] {
@@ -112,8 +109,7 @@ machine clauses_equal_direct_loop(
 ) -> bool
     requires public_clauses.length == actual_clauses.length
     requires idx <= public_clauses.length
-    terminates by public_clauses.length - idx
-{
+    terminates by public_clauses.length - idx {
     transition idx < public_clauses.length {
         true -> {
             let p: ClauseFieldRef = public_clauses[idx];
@@ -134,8 +130,7 @@ machine find_field_index_loop(
 ) -> u64
     requires idx <= fields.length
     ensures result <= fields.length
-    terminates by fields.length - idx
-{
+    terminates by fields.length - idx {
     transition idx < fields.length {
         true -> {
             transition fields[idx] == target {
@@ -191,8 +186,7 @@ machine clear_used_loop(
 )
     requires count <= used.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             used[idx] = false;
@@ -210,8 +204,7 @@ machine consume_matching_actual_loop(
 ) -> bool
     requires actual.length <= used.length
     requires idx <= actual.length
-    terminates by actual.length - idx
-{
+    terminates by actual.length - idx {
     transition idx < actual.length {
         true -> {
             let a: ClauseFieldRef = actual[idx];
@@ -237,8 +230,7 @@ machine match_rebound_clauses_loop(
 ) -> bool
     requires idx <= public_clauses.length
     requires actual_clauses.length <= used.length
-    terminates by public_clauses.length - idx
-{
+    terminates by public_clauses.length - idx {
     transition idx < public_clauses.length {
         true -> {
             let mapped: MappedClauseResult = rebind_clause(public_clauses[idx], fields, supplied);
@@ -264,8 +256,7 @@ public machine requirements_same_with_rebind(
     supplied: @[u64],
     used_scratch: @mutable [bool]
 ) -> bool
-    requires actual_clauses.length <= used_scratch.length
-{
+    requires actual_clauses.length <= used_scratch.length {
     transition public_clauses.length != actual_clauses.length {
         true -> false,
         false -> {

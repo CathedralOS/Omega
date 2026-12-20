@@ -67,8 +67,7 @@ machine find_owner_at_depth(
 ) -> OwnerRemapResult
     requires owner_count <= MAX_OWNERS
     requires pos <= owner_count
-    terminates by owner_count - pos
-{
+    terminates by owner_count - pos {
     transition (pos >= owner_count) {
         true -> OwnerRemapResult { status: OBS_OUT_OF_BOUNDS, field_id: public_field },
         false -> {
@@ -100,8 +99,7 @@ machine walk_owner_ancestors(
     public_field: u64
 ) -> OwnerRemapResult
     requires owner_count <= MAX_OWNERS
-    terminates by depth
-{
+    terminates by depth {
     let hit: OwnerRemapResult = find_owner_at_depth(owners, owner_count, 0u64, identity, depth, public_type, public_field);
     transition (hit.status != OBS_OUT_OF_BOUNDS) {
         true -> hit,
@@ -148,8 +146,7 @@ machine read_seq_le_loop(
     requires offset <= 8u64
     requires width <= 8u64
     requires start <= MAX_SEQ_BYTES
-    terminates by 8u64 - offset
-{
+    terminates by 8u64 - offset {
     transition (offset >= width || offset >= 8u64) {
         true -> acc,
         false -> {
@@ -169,8 +166,7 @@ machine read_seq_le_loop(
 machine byte_width_for_bits(
     result_bits: u64
 ) -> u64
-    ensures result <= 8u64
-{
+    ensures result <= 8u64 {
     transition (result_bits == 8u64) {
         true -> 1u64,
         false -> {
@@ -225,8 +221,7 @@ machine find_owner_at_depth_slice(
 ) -> OwnerRemapResult
     requires owner_count <= owners.length
     requires row_index <= owner_count
-    terminates by owner_count - row_index
-{
+    terminates by owner_count - row_index {
     transition (row_index >= owner_count) {
         true -> OwnerRemapResult { status: OBS_OUT_OF_BOUNDS, field_id: public_field },
         false -> {
@@ -258,8 +253,7 @@ machine walk_owner_ancestors_slice(
     public_field: u64
 ) -> OwnerRemapResult
     requires owner_count <= owners.length
-    terminates by depth
-{
+    terminates by depth {
     let hit: OwnerRemapResult = find_owner_at_depth_slice(owners, owner_count, 0u64, identity, depth, public_type, public_field);
     transition (hit.status != OBS_OUT_OF_BOUNDS) {
         true -> hit,
@@ -304,8 +298,7 @@ machine read_seq_le_slice_loop(
     requires byte_width <= 8u64
     requires start_offset <= byte_length
     requires byte_width <= byte_length - start_offset
-    terminates by byte_width - byte_offset
-{
+    terminates by byte_width - byte_offset {
     transition (byte_offset >= byte_width) {
         true -> accumulated,
         false -> {

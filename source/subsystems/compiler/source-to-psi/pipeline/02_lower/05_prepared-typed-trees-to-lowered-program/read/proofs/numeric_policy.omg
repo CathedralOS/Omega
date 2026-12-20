@@ -21,8 +21,7 @@ public machine policy_bytes_eq(
         index: u64
     ) -> bool
         requires left.length == right.length && index <= left.length
-        terminates by left.length - index
-    {
+        terminates by left.length - index {
         transition {
             index == left.length -> true,
             left[index] != right[index] -> false,
@@ -79,8 +78,7 @@ public machine numeric_policy_from_type_ref(
         handle: |rel|::PageHandle,
         fuel: u64
     ) -> u8
-        terminates by fuel
-    {
+        terminates by fuel {
         let index: u64 = handle.arena_index as u64;
         transition fuel == 0u64 || index == 0u64 || index > tables.type_references.count || index > tables.type_references.nodes.length {
             true -> 0u8,
@@ -110,8 +108,7 @@ public machine numeric_policy_from_type_ref(
         slot: u64,
         remaining: u64
     ) -> u8
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0u64 || slot >= page.constraints.length -> 0u8,
             _ -> {

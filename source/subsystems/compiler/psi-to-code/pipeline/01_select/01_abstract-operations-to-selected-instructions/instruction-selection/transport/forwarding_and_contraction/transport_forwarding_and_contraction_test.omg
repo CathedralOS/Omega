@@ -8,16 +8,14 @@ public trait TransportForwardingAndContractionTests {
 public data TransportForwardingAndContractionTestFn = machine() crashes? Trap;
 
 public machine run_transport_forwarding_and_contraction_test<const Test: TransportForwardingAndContractionTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -28,8 +26,7 @@ machine assert_true(
 
 public machine test_local_slot_forwarding_and_dead_view_cleanup()
     satisfies TransportForwardingAndContractionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|tfc|::zero_extended_width_for_constant(false, 0u64) == 1u64);
     assert_true(|tfc|::zero_extended_width_for_constant(false, 255u64) == 1u64);
     assert_true(|tfc|::zero_extended_width_for_constant(false, 256u64) == 2u64);
@@ -67,8 +64,7 @@ public machine test_local_slot_forwarding_and_dead_view_cleanup()
 
 public machine test_dominator_intersection_and_jump_contraction()
     satisfies TransportForwardingAndContractionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let c_gpr: |tfc|::CopyKind = |tfc|::select_copy_kind(1u64, 1u64, true, 2u64, true, 3u64);
     match c_gpr {
         |tfc|::CopyKind::CopyI64 -> {},
@@ -114,8 +110,7 @@ public machine test_dominator_intersection_and_jump_contraction()
 
 public machine test_csr_width_and_local_addr_propagation()
     satisfies TransportForwardingAndContractionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Zero-extended width CSR worklist over 4 vregs:
     //    v0 (width 1) -> v2 (width 8) -> v3 (width 8); v1 (width 2) -> v2.
     //    Result: v2 = 1, v3 = 1 (minimum across incoming copies).

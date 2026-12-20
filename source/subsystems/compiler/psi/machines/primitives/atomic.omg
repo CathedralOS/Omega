@@ -214,8 +214,7 @@ public machine atomic_map_operands_add(
 )
     requires delta <= 1000000u64
     requires ev.op0 <= 1000000u64
-    requires ev.op1 <= 1000000u64
-{
+    requires ev.op1 <= 1000000u64 {
     transition ev.kind == ATOMIC_LOAD {
         true -> {},
         false -> {

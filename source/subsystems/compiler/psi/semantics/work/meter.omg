@@ -306,8 +306,7 @@ public machine meter_charge_edge(
         edge_index: u64
     ) -> bool
         requires edge_index <= edges.length
-        terminates by edges.length - edge_index
-    {
+        terminates by edges.length - edge_index {
         transition edge_index < edges.length {
             true -> {
                 transition edges[edge_index] == target {
@@ -396,8 +395,7 @@ public machine meter_charge_site(
         raw: u64,
         units: u64
     ) -> u8
-        requires m.usage.attribution.populated < 1000000u64
-    {
+        requires m.usage.attribution.populated < 1000000u64 {
         transition raw < |attr|::DENSE_SITE_CAP {
             true -> {
                 transition raw < m.usage.attribution.op_len && m.usage.attribution.operations[raw].executions > 0u64 {
@@ -441,8 +439,7 @@ public machine meter_charge_site(
         m: @mutable WorkMeter,
         needed: u64
     ) -> u8
-        requires needed <= |attr|::DENSE_SITE_CAP
-    {
+        requires needed <= |attr|::DENSE_SITE_CAP {
         transition m.usage.attribution.op_len < needed {
             true -> {
                 |attr|::zero_dense_range(@mutable m.usage.attribution.operations[..], m.usage.attribution.op_len, needed);
@@ -458,8 +455,7 @@ public machine meter_charge_site(
         id: u64,
         units: u64
     ) -> u8
-        requires m.usage.attribution.populated < 1000000u64
-    {
+        requires m.usage.attribution.populated < 1000000u64 {
         let len: u64 = m.usage.attribution.sparse_op_len;
         transition len > |attr|::SPARSE_SITE_CAP {
             true -> WORK_ERR_CAPACITY,
@@ -605,8 +601,7 @@ public machine meter_charge_site(
         raw: u64,
         units: u64
     ) -> u8
-        requires m.usage.attribution.populated < 1000000u64
-    {
+        requires m.usage.attribution.populated < 1000000u64 {
         transition raw < |attr|::DENSE_SITE_CAP {
             true -> {
                 transition raw < m.usage.attribution.edge_len && m.usage.attribution.edges[raw].executions > 0u64 {
@@ -647,8 +642,7 @@ public machine meter_charge_site(
         m: @mutable WorkMeter,
         needed: u64
     ) -> u8
-        requires needed <= |attr|::DENSE_SITE_CAP
-    {
+        requires needed <= |attr|::DENSE_SITE_CAP {
         transition m.usage.attribution.edge_len < needed {
             true -> {
                 |attr|::zero_dense_range(@mutable m.usage.attribution.edges[..], m.usage.attribution.edge_len, needed);
@@ -664,8 +658,7 @@ public machine meter_charge_site(
         id: u64,
         units: u64
     ) -> u8
-        requires m.usage.attribution.populated < 1000000u64
-    {
+        requires m.usage.attribution.populated < 1000000u64 {
         let len: u64 = m.usage.attribution.sparse_edge_len;
         transition len > |attr|::SPARSE_SITE_CAP {
             true -> WORK_ERR_CAPACITY,

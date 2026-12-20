@@ -102,8 +102,7 @@ machine clear_u8_slice_loop(
 )
     requires count <= buf.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> {},
         false -> {
@@ -120,8 +119,7 @@ machine sum_csr_step_budget_loop(
     acc: u64
 ) -> StepBudgetOutcome
     requires idx <= nodes.length
-    terminates by nodes.length - idx
-{
+    terminates by nodes.length - idx {
     transition idx == nodes.length {
         true -> StepBudgetOutcome { ok: true, steps: acc },
         false -> {
@@ -146,8 +144,7 @@ machine walk_claims_csr_loop(
     requires nodes.length <= path.length
     requires nodes.length <= color.length
     requires depth <= path.length
-    terminates by remaining
-{
+    terminates by remaining {
     let invalid: RosterOutcome = RosterOutcome { ok: false, has_claim: false };
     transition {
         depth == 0u64 -> RosterOutcome { ok: true, has_claim: found },
@@ -244,8 +241,7 @@ machine enqueue_zero_children_loop(
     requires offset <= child_len
     requires tail <= node_count
     ensures result.tail >= tail && result.tail <= node_count
-    terminates by child_len - offset
-{
+    terminates by child_len - offset {
     transition offset == child_len {
         true -> ZeroEnqueueOutcome { fail_closed: false, tail: tail },
         false -> {
@@ -283,8 +279,7 @@ machine zero_claim_bfs_csr_loop(
     requires node_count == worklist.length
     requires node_count == seen.length
     requires head <= tail && tail <= node_count
-    terminates by node_count - head
-{
+    terminates by node_count - head {
     transition head == tail {
         true -> false,
         false -> {
@@ -357,8 +352,7 @@ machine legacy_nodes_to_csr_loop(
     requires count <= out_nodes.length
     requires out_children.length == 16u64
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> {},
         false -> {
@@ -412,8 +406,7 @@ public machine type_contains_claim(
     count: u64,
     root: u64
 ) -> RosterOutcome
-    requires count <= 8u64 && root < count
-{
+    requires count <= 8u64 && root < count {
     mutable csr_nodes: [TypeNodeSpan; 8];
     mutable csr_children: [u64; 16];
     legacy_nodes_to_csr_loop(@nodes[..], count, 0u64, @mutable csr_nodes[..], @mutable csr_children[..]);
@@ -427,8 +420,7 @@ public machine zero_establishes_linear(
     count: u64,
     root: u64
 ) -> bool
-    requires count <= 8u64 && root < count
-{
+    requires count <= 8u64 && root < count {
     mutable csr_nodes: [TypeNodeSpan; 8];
     mutable csr_children: [u64; 16];
     legacy_nodes_to_csr_loop(@nodes[..], count, 0u64, @mutable csr_nodes[..], @mutable csr_children[..]);

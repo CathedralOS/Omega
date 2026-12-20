@@ -52,8 +52,7 @@ machine eval_single_node_slice(
     res_kinds: @[u64],
     res_blks: @[u64]
 ) -> BoolEvalResult
-    requires idx < res_kinds.length && idx < res_blks.length
-{
+    requires idx < res_kinds.length && idx < res_blks.length {
     transition k == NODE_FALSE {
         true -> BoolEvalResult { kind: EVAL_LITERAL_FALSE, blocked_node: 0u64 },
         false -> {
@@ -119,8 +118,7 @@ machine eval_dag_slice_loop(
 ) -> BoolEvalResult
     requires kinds.length == lefts.length && kinds.length == rights.length
     requires root < kinds.length && root < res_kinds.length && root < res_blks.length && idx <= root
-    terminates by root - idx
-{
+    terminates by root - idx {
     let eval_cur: BoolEvalResult = eval_single_node_slice(kinds[idx], lefts[idx], rights[idx], idx, res_kinds, res_blks);
     transition idx == root {
         true -> eval_cur,

@@ -120,8 +120,7 @@ machine seen_contains_loop(
     requires count <= seen_places.length
     requires count <= seen_cuts.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             transition seen_places[idx] == place && seen_cuts[idx] == cut {
@@ -144,8 +143,7 @@ machine find_edge_loop(
     requires idx <= edges.length
     requires !found_any || found_idx < edges.length
     ensures result <= edges.length
-    terminates by edges.length - idx
-{
+    terminates by edges.length - idx {
     transition idx < edges.length {
         true -> {
             let e: ReachingEdge = edges[idx];
@@ -179,8 +177,7 @@ machine trace_origin_loop(
 ) -> OriginTraceResult
     requires seen_len <= seen_places.length
     requires seen_len <= seen_cuts.length
-    terminates by budget
-{
+    terminates by budget {
     transition budget == 0u64 {
         true -> OriginTraceResult { found: false, opening_index: 0u32, producer_op: 0u64 },
         false -> {

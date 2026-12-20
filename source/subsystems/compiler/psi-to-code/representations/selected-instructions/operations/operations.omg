@@ -65,8 +65,7 @@ public machine ops_inline_path_len_slices(
     node_count: u64,
     path: |op_ch|::InlineCallPath
 ) -> u32
-    requires node_count <= nodes.length
-{
+    requires node_count <= nodes.length {
     |op_ch|::inline_path_len_slices(nodes, node_count, path)
 }
 
@@ -79,8 +78,7 @@ public machine ops_inline_path_through_slices(
     nested: |op_ch|::InlineCallPath
 ) -> |op_ch|::InlinePathPushResult
     requires node_count <= nodes.length
-    ensures result.node_count <= nodes.length
-{
+    ensures result.node_count <= nodes.length {
     |op_ch|::inline_path_through_slices(nodes, node_count, prefix, machine_id, operation_id, nested)
 }
 
@@ -93,8 +91,7 @@ public machine ops_inline_path_flatten_slices(
 ) -> |op_ch|::InlinePathFlattenResult
     requires node_count <= nodes.length
     requires stack_pending.length <= 1048576u64 && out_entries.length <= 1048576u64
-    ensures result.count <= out_entries.length
-{
+    ensures result.count <= out_entries.length {
     |op_ch|::inline_path_flatten_slices(nodes, node_count, path, stack_pending, out_entries)
 }
 
@@ -108,8 +105,7 @@ public machine ops_inline_path_eq_slices(
     scratch_right: @mutable [|op_ch|::InlinePathEntry]
 ) -> bool
     requires node_count <= nodes.length
-    requires stack_pending.length <= 1048576u64 && scratch_left.length <= 1048576u64 && scratch_right.length <= 1048576u64
-{
+    requires stack_pending.length <= 1048576u64 && scratch_left.length <= 1048576u64 && scratch_right.length <= 1048576u64 {
     |op_ch|::inline_path_eq_slices(nodes, node_count, left, right, stack_pending, scratch_left, scratch_right)
 }
 

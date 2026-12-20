@@ -152,8 +152,7 @@ machine all_ops_allowed_loop(
     idx: u64
 ) -> bool
     requires idx <= ops.length
-    terminates by ops.length - idx
-{
+    terminates by ops.length - idx {
     transition (idx >= ops.length) {
         true -> true,
         false -> {
@@ -190,8 +189,7 @@ machine find_unique_entry_claim_loop(
     count: u64
 ) -> ClaimLookup
     requires idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     transition (idx >= rows.length) {
         true -> ClaimLookup { count: count, claim: found_claim },
         false -> {
@@ -235,8 +233,7 @@ machine check_blocks_loop(
     requires idx <=
     blocks.length
     terminates by
-    blocks.length - idx
-{
+    blocks.length - idx {
     transition (idx >= blocks.length) {
         true -> {
             transition (saw_return) {
@@ -331,8 +328,7 @@ machine select_call_input_loop(
     found_claim: u64
 ) -> ForwardingOutcome
     requires idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     transition (idx >= rows.length) {
         true -> {
             transition (has_found) {

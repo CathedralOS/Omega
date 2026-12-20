@@ -77,6 +77,7 @@ public data CustodyDeriveResult [copy] {
 
 public data PhysicalFunctionCpuOrigins [copy] {
     machine: u64;
+
     unmasks_interrupts: |lay|::SliceRange;
     indirect_calls: |lay|::SliceRange;
     model_specific_registers: |lay|::SliceRange;
@@ -84,12 +85,14 @@ public data PhysicalFunctionCpuOrigins [copy] {
 
 public data PhysicalBoundarySettlementFunction [copy] {
     machine: u64;
+
     rows_ok: bool;
     rows: |lay|::SliceRange;
 }
 
 public data ImageAddressOrigin [copy] {
     machine: u64;
+
     operation: u64;
     ref_id: u64;
     block: u32;
@@ -100,6 +103,7 @@ public data ImageAddressOrigin [copy] {
 
 public data PlacedImageAddressLookup [copy] {
     machine: u64;
+
     block: u32;
     instruction: u32;
     operation: u64;
@@ -163,8 +167,7 @@ public machine derive_completion_provider_custody(
         source_index: u64
     ) -> bool
         requires sources.length >= 1u64 && source_index >= 1u64 && source_index <= sources.length
-        terminates by sources.length - source_index
-    {
+        terminates by sources.length - source_index {
         transition source_index < sources.length {
             true ->
                 match sources[source_index - 1u64].claim_id <= sources[source_index].claim_id {
@@ -185,8 +188,7 @@ public machine derive_completion_provider_custody(
     ) -> CustodyDeriveResult
         requires receipt_index <= receipts.length
         requires receipts.length <= out_bindings.length
-        terminates by receipts.length - receipt_index
-    {
+        terminates by receipts.length - receipt_index {
         transition receipt_index < receipts.length {
             true -> {
                 let claim_id: u64 = receipts[receipt_index].claim_id;
@@ -217,8 +219,7 @@ public machine derive_completion_provider_custody(
         hi: u64
     ) -> |lay|::OptIndex
         requires lo <= hi && hi <= sources.length
-        terminates by hi - lo
-    {
+        terminates by hi - lo {
         transition lo < hi {
             true -> {
                 let mid: u64 = lo + (hi - lo) / 2u64;
@@ -249,8 +250,7 @@ public machine derive_completion_provider_custody(
         source_index: u64
     ) -> |lay|::OptIndex
         requires source_index <= sources.length
-        terminates by sources.length - source_index
-    {
+        terminates by sources.length - source_index {
         transition source_index < sources.length {
             true ->
                 match sources[source_index].claim_id == claim_id {
@@ -283,8 +283,7 @@ public machine cpu_origins_find_unique_function(
         found_idx: u64
     ) -> |lay|::OptIndex
         requires i <= functions.length
-        terminates by functions.length - i
-    {
+        terminates by functions.length - i {
         transition i < functions.length {
             true ->
                 match functions[i].machine == machine {
@@ -315,8 +314,7 @@ public machine boundary_settlements_find_unique_function(
         found_idx: u64
     ) -> |cl|::UniqueFunctionResult
         requires i <= functions.length
-        terminates by functions.length - i
-    {
+        terminates by functions.length - i {
         transition i < functions.length {
             true ->
                 match functions[i].machine == machine {
@@ -404,8 +402,7 @@ public machine image_address_origins_require(
     ) -> |lay|::OptIndex
         requires low_index <= rows.length
         requires remaining_span <= rows.length - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;

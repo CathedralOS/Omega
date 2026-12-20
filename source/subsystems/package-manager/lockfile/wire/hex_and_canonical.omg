@@ -42,8 +42,7 @@ machine encode_hex_step(
     out_pos: u64
 ) -> u64
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     match index >= count || index >= src.length {
         true -> out_pos,
         false ->
@@ -74,8 +73,7 @@ machine decode_hex_digest_step(
     slot: u64
 ) -> bool
     requires slot <= 32u64
-    terminates by 32u64 - slot
-{
+    terminates by 32u64 - slot {
     match slot >= 32u64 {
         true -> true,
         false -> {
@@ -116,8 +114,7 @@ machine parse_canonical_u64_step(
     acc: u64
 ) -> CanonicalU64Result
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     match index >= count || index >= text.length {
         true -> CanonicalU64Result { ok: true, value: acc },
         false -> {

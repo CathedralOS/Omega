@@ -13,8 +13,7 @@ machine require_true(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         _ -> {
@@ -25,8 +24,7 @@ machine require_true(
 
 public machine test_domain_cast_run_extraction_and_accounting()
     satisfies DomainCastsAndQueriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Run extraction: chain expr 1 (first, op=0) -> expr 2 (non-first, op=1) -> expr 3 (non-first, op=2).
     // Only expr 3 is outermost; expr 1 and expr 2 are inner.
     let sites: [|dca|::CastSite; 3] = [
@@ -125,8 +123,7 @@ public machine test_domain_cast_run_extraction_and_accounting()
 
 public machine test_typing_queries_match_join_and_arithmetic()
     satisfies DomainCastsAndQueriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let anonymous: |typing_queries|::MatchArmType = |typing_queries|::MatchArmType { is_anonymous_numeric: true, .. };
     let integer: |typing_queries|::MatchArmType = |typing_queries|::MatchArmType { has_type: true, type_id: 7, is_numeric_builtin: true, .. };
     let boolean: |typing_queries|::MatchArmType = |typing_queries|::MatchArmType { has_type: true, type_id: 9, .. };
@@ -181,8 +178,7 @@ public machine test_typing_queries_match_join_and_arithmetic()
 
 public machine test_domain_cast_operand_walk_zero_alloc()
     satisfies DomainCastsAndQueriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 0: plain expr, 1: first entry (value=0), 2: second entry (value=1), 3: plain cast (not domain entry)
     let nodes: [|cov|::CastChainNode; 4] = [
         |cov|::CastChainNode {
@@ -216,8 +212,7 @@ public machine test_domain_cast_operand_walk_zero_alloc()
 
 public machine test_domain_cast_constrained_peeling_and_view_unwrap()
     satisfies DomainCastsAndQueriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 0: Plain(u8), 1: Slice([u8]), 2: Constrained(Slice), 3: Reference(@Constrained(Slice)), 4: Constrained(@Constrained(Slice))
     let nodes: [|cov|::CastTypeNode; 5] = [
         |cov|::CastTypeNode { kind: |cov|::TNODE_PLAIN, inner: 0u32 },
@@ -245,8 +240,7 @@ public machine test_domain_cast_constrained_peeling_and_view_unwrap()
 
 public machine test_domain_cast_keep_reuse_and_policy_conflict_scan()
     satisfies DomainCastsAndQueriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|cov|::entry_reuses_before_type(|cov|::ENTRY_KIND_KEEP));
     require_true(!|cov|::entry_reuses_before_type(|cov|::ENTRY_KIND_REMOVE));
     require_true(!|cov|::entry_reuses_before_type(|cov|::ENTRY_KIND_ADD));
@@ -263,8 +257,7 @@ public machine test_domain_cast_keep_reuse_and_policy_conflict_scan()
 
 public machine test_unique_cast_owner_and_non_exact_precheck()
     satisfies DomainCastsAndQueriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let init_map: [|osa|::InitializerOwnerMap; 2] = [
         |osa|::InitializerOwnerMap { eval_entry_symbol: 90u32, const_decl_symbol: 12u32 },
         |osa|::InitializerOwnerMap { eval_entry_symbol: 91u32, const_decl_symbol: 15u32 }
@@ -295,8 +288,7 @@ public machine test_unique_cast_owner_and_non_exact_precheck()
 
 public machine test_incremental_domain_cast_step_type_reuse()
     satisfies DomainCastsAndQueriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let kinds: [u8; 4] = [
         |osa|::STEP_KIND_KEEP,
         |osa|::STEP_KIND_REMOVE,
@@ -329,8 +321,7 @@ public machine test_incremental_domain_cast_step_type_reuse()
 
 public machine test_cast_run_fast_paths_keep_remove_and_add()
     satisfies DomainCastsAndQueriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let keep_only: [u8; 2] = [|osa|::STEP_KIND_KEEP, |osa|::STEP_KIND_KEEP];
     let p_keep: |osa|::CastRunFastPaths = |osa|::plan_cast_run_fast_paths(@keep_only[..]);
     require_true(!p_keep.has_add && !p_keep.has_remove);
@@ -349,8 +340,7 @@ public machine test_cast_run_fast_paths_keep_remove_and_add()
 
 public machine test_cast_before_view_wrap_and_domain_label_prefix_gate()
     satisfies DomainCastsAndQueriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Position 0 always wraps `before` for `first_before`.
     require_true(|osa|::step_needs_before_view_wrap(0u64, |osa|::STEP_KIND_KEEP));
     require_true(|osa|::step_needs_before_view_wrap(0u64, |osa|::STEP_KIND_REMOVE));
@@ -367,8 +357,7 @@ public machine test_cast_before_view_wrap_and_domain_label_prefix_gate()
 
 public machine test_wired_all_domain_casts_and_queries_entrypoints()
     satisfies DomainCastsAndQueriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. cast_operand_and_view_accounting.omg (empty chain fails closed)
     let empty_nodes: [|cov|::CastChainNode; 0] = [];
     let walk: |cov|::CastOperandResult = |dcqe|::dcq_walk_domain_cast_operand(@empty_nodes[..], 0u32);
@@ -396,8 +385,7 @@ machine init_sorted_init_map_4200(
     idx: u64
 )
     requires entries.length == 4200u64 && idx <= 4200u64
-    terminates by 4200u64 - idx
-{
+    terminates by 4200u64 - idx {
     transition idx < 4200u64 {
         false -> {},
         true -> {
@@ -415,8 +403,7 @@ machine init_raw_owners_4200(
     idx: u64
 )
     requires owners.length == 4200u64 && idx <= 4200u64
-    terminates by 4200u64 - idx
-{
+    terminates by 4200u64 - idx {
     transition idx < 4200u64 {
         false -> {},
         true -> {
@@ -436,8 +423,7 @@ machine init_unsorted_init_map_24(
     idx: u64
 )
     requires entries.length == 24u64 && idx <= 24u64
-    terminates by 24u64 - idx
-{
+    terminates by 24u64 - idx {
     transition idx < 24u64 {
         false -> {},
         true -> {
@@ -456,8 +442,7 @@ machine init_bytes_const_4200(
     idx: u64
 )
     requires buf.length == 4200u64 && idx <= 4200u64
-    terminates by 4200u64 - idx
-{
+    terminates by 4200u64 - idx {
     transition idx < 4200u64 {
         false -> {},
         true -> {
@@ -472,8 +457,7 @@ machine init_step_kinds_4200(
     idx: u64
 )
     requires kinds.length == 4200u64 && idx <= 4200u64
-    terminates by 4200u64 - idx
-{
+    terminates by 4200u64 - idx {
     transition idx < 4200u64 {
         false -> {},
         true -> {
@@ -490,8 +474,7 @@ machine init_step_kinds_4200(
 
 public machine test_owner_and_step_accounting_above_4096_and_sorted_init_map()
     satisfies DomainCastsAndQueriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. `resolve_unique_cast_owner` with 4,200 owners + 4,200 strictly sorted init_map entries (O(M + N log M)).
     mutable init_map: [|osa|::InitializerOwnerMap; 4200];
     mutable raw_owners: [u32; 4200];

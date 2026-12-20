@@ -362,8 +362,7 @@ machine find_slot_loop(
 ) -> bool
     requires count <= slots.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> false,
         false -> {
@@ -386,8 +385,7 @@ machine find_ptr_rev_loop(
     place: u64
 ) -> PtrLookup
     requires rem <= ptrs.length
-    terminates by rem
-{
+    terminates by rem {
     transition rem == 0u64 {
         true -> PtrLookup { found: false, vreg: 0u32 },
         false -> {
@@ -921,8 +919,7 @@ machine emit_inline_zero_chunks_loop(
 ) -> u8
     requires total <= 255u32
     requires offset <= total
-    terminates by total - offset
-{
+    terminates by total - offset {
     transition offset == total {
         true -> ST_OK,
         false -> {
@@ -1228,8 +1225,7 @@ machine emit_establish_activation_tail(
     backing_offset: u32,
     payload_offset: u32
 ) -> u8
-    requires spec.descriptor_offset <= 4294967287u32
-{
+    requires spec.descriptor_offset <= 4294967287u32 {
     let k_mat: u32 = st.keys.materialize_i64;
     let k_cmp: u32 = st.keys.compare_i64;
     let k_bool: u32 = st.keys.materialize_boolean;
@@ -1413,8 +1409,7 @@ machine emit_division_fields_loop(
 ) -> u8
     requires count <= field_offsets.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> ST_OK,
         false -> {
@@ -1519,8 +1514,7 @@ machine emit_activation_division_body(
     pointer: u32,
     claim_vreg: u32
 ) -> u8
-    requires case0_field_offsets.length >= 1u64
-{
+    requires case0_field_offsets.length >= 1u64 {
     let k_mat: u32 = st.keys.materialize_i64;
     let k_zb: u32 = st.keys.zero_bytes;
     let k_st: u32 = st.keys.store_mem;

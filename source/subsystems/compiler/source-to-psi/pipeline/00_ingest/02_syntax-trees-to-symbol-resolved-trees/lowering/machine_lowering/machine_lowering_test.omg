@@ -10,8 +10,7 @@ machine assert_equal_u32(
     actual: u32,
     expected: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition actual == expected {
         true -> {},
         false -> {
@@ -24,8 +23,7 @@ machine assert_equal_u8(
     actual: u8,
     expected: u8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition actual == expected {
         true -> {},
         false -> {
@@ -38,8 +36,7 @@ machine assert_equal_u64(
     actual: u64,
     expected: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition actual == expected {
         true -> {},
         false -> {
@@ -52,8 +49,7 @@ machine assert_equal_bool(
     actual: bool,
     expected: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition actual == expected {
         true -> {},
         false -> {
@@ -65,8 +61,7 @@ machine assert_equal_bool(
 // 1. Interface exposure and nested-machine header validation.
 public machine test_exposure_and_nested_header()
     satisfies Stage02MachineLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let private_fn: |ml|::MachineHeaderFlags = |ml|::MachineHeaderFlags {
         is_public: false,
         is_boundary: false,
@@ -141,8 +136,7 @@ public machine test_exposure_and_nested_header()
 // 2. Machine supply-mode classification across compiler-provided, boundary, external, and checked bodies.
 public machine test_supply_mode_classification()
     satisfies Stage02MachineLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let bare_bodyless: |ml|::MachineHeaderFlags = |ml|::MachineHeaderFlags {
         is_public: true,
         is_boundary: false,
@@ -253,8 +247,7 @@ public machine test_supply_mode_classification()
 // 3. Compiler-derived selection partition inheritance and synthetic conformance gating.
 public machine test_compiler_selection_partition()
     satisfies Stage02MachineLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let inherited: |ml|::PartitionResult = |ml|::resolve_compiler_selection_partition(|ml|::PartitionClassificationInput {
         parent_has_partition: true,
         parent_partition_ordinal: 7u64,
@@ -329,8 +322,7 @@ public machine test_compiler_selection_partition()
 // 4. Termination plan summary, body deferral status, structural equations, and assembly targets.
 public machine test_termination_body_status_and_asm_targets()
     satisfies Stage02MachineLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let plan_term: |ml|::TerminationPlanSummary = |ml|::build_termination_plan_summary(true, false, false, 2u32, true);
     assert_equal_u8(plan_term.interface_kind, |ml|::TERM_PUBLISHED_TERMINATES);
     assert_equal_bool(plan_term.has_implementation_witness, true);
@@ -363,8 +355,7 @@ public machine test_termination_body_status_and_asm_targets()
 // 5. State signature exposure, boundary reference-struct classification, and outcome ensures validation.
 public machine test_state_exposure_and_outcome_contracts()
     satisfies Stage02MachineLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_equal_u8(|sl|::state_signature_exposure(true), |sl|::STATE_EXPOSURE_PUBLIC);
     assert_equal_u8(|sl|::state_signature_exposure(false), |sl|::STATE_EXPOSURE_PRIVATE);
 
@@ -383,8 +374,7 @@ public machine test_state_exposure_and_outcome_contracts()
 // 6. Transition-run hoisting shifts origin offsets monotonically while preserving non-run statements.
 public machine test_transition_run_hoisting_and_origin_offsets()
     satisfies Stage02MachineLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable offsets: [u32; 4];
     mutable ids: [u32; 4];
     offsets[0u64] = 0u32;
@@ -477,8 +467,7 @@ public machine test_transition_run_hoisting_and_origin_offsets()
 // 7. Linear cursor origin matcher locates exact origins in O(N) without quadratic scans.
 public machine test_origin_cursor_linear_matching()
     satisfies Stage02MachineLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable offsets: [u32; 3];
     mutable ids: [u32; 3];
     offsets[0u64] = 0u32;
@@ -511,8 +500,7 @@ public machine test_origin_cursor_linear_matching()
 // 8. Single-pass satisfies external-via summary retains the first binding and detects via expressions.
 public machine test_single_pass_external_via_summary()
     satisfies Stage02MachineLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_ids: [u32; 0] = [];
     let empty_exprs: [bool; 0] = [];
     let s_empty: |ml|::ExternalViaSummary = |ml|::collect_first_external_via(@empty_ids[..], @empty_exprs[..]);
@@ -537,8 +525,7 @@ public machine test_single_pass_external_via_summary()
 // 9. Empty-body states skip entering state scope and copying boundary parameter names.
 public machine test_state_body_scope_empty_fast_path()
     satisfies Stage02MachineLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_equal_bool(|ml|::should_enter_state_scope_for_body(0u64), false);
     assert_equal_bool(|ml|::should_enter_state_scope_for_body(1u64), true);
     assert_equal_bool(|ml|::should_enter_state_scope_for_body(5u64), true);
@@ -546,8 +533,7 @@ public machine test_state_body_scope_empty_fast_path()
 
 public machine test_wired_all_machine_lowering_entrypoints()
     satisfies Stage02MachineLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_equal_bool(|ml|::should_enter_state_scope_for_body(0u64), false);
     assert_equal_bool(|ml|::should_enter_state_scope_for_body(2u64), true);
     assert_equal_u8(|ml|::intersect_asm_target_applicability(|ml|::ASM_TARGET_X86_64, |ml|::ASM_TARGET_AARCH64), |ml|::ASM_TARGET_CONFLICT);

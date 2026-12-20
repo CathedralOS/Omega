@@ -111,8 +111,7 @@ machine parse_run_loop(
     state: @mutable RunParseState
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments
-    terminates?
-{
+    terminates? {
     let next: |argv|::ArgumentRead = |cursor|::next_argument(args, scratch, false);
     transition next {
         |argv|::ArgumentRead::End -> finalize_run(state, inputs),
@@ -590,8 +589,7 @@ public machine parse_run(
     inputs: @mutable |capture|::Inventory
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments
-    terminates?
-{
+    terminates? {
     mutable scratch: [u8; 4096];
     mutable state: RunParseState = RunParseState {
         help: false,

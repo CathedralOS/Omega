@@ -56,8 +56,7 @@ machine find_exact_name_substitution(
     index: u64
 ) -> RemapDecision
     requires index <= substitutions.length
-    terminates by substitutions.length - index
-{
+    terminates by substitutions.length - index {
     match index < substitutions.length {
         false -> RemapDecision { .. },
         true -> {
@@ -79,8 +78,7 @@ machine find_scoped_binder(
     index: u64
 ) -> RemapDecision
     requires index <= scoped.length
-    terminates by scoped.length - index
-{
+    terminates by scoped.length - index {
     match index < scoped.length {
         false -> RemapDecision { .. },
         true -> {

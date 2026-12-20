@@ -21,8 +21,7 @@ public data EaTestBufs {
 public data EaTestFn = machine(bufs: @mutable EaTestBufs) crashes? Trap;
 
 public machine with_ea_bufs<const Test: EaTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: EaTestBufs;
     Test(@mutable bufs);
 }
@@ -37,8 +36,7 @@ public trait EncodingAdmissionTests {
 machine require_ok(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         _ -> {
@@ -51,8 +49,7 @@ public machine test_layout_geometry_and_trampolines(
     bufs: @mutable EaTestBufs
 )
     satisfies EncodingAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let bx: |cb|::OptU64 = |lg|::branch_size(|tp|::ARCH_X86_64);
     let ba: |cb|::OptU64 = |lg|::branch_size(|tp|::ARCH_AARCH64);
     let bw: |cb|::OptU64 = |lg|::branch_size(|tp|::ARCH_WASM32);
@@ -188,8 +185,7 @@ public machine test_frame_layout_validation(
     bufs: @mutable EaTestBufs
 )
     satisfies EncodingAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let _touch: u64 = bufs.offsets.count;
     // Over-aligned 32B local slot reserves size + (32 - 16) = 48 bytes.
     require_ok(|fa|::reserved_size_bytes(32u32, 32u16, 16u16) == 48u64);
@@ -257,8 +253,7 @@ public machine test_frame_address_displacements_and_loans(
     bufs: @mutable EaTestBufs
 )
     satisfies EncodingAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let _touch: u64 = bufs.tramps.count;
     // Red-zone resident slot yields negative displacement below unadjusted RSP.
     let rz: |lg|::OptI64 = |fa|::frame_displacement(16u64, 64u64);
@@ -283,8 +278,7 @@ public machine test_frame_address_padding_reuse(
     bufs: @mutable EaTestBufs
 )
     satisfies EncodingAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let _touch: u64 = bufs.tramps.count;
     // Mirrors `encoding-admission/src/frame_address.rs::padding_requires_an_exact_aligned_reservation` (#17143).
     let skip_align: |fa|::PaddingUseResult = |fa|::check_padding_use(8u64, 16u64, 32u64, 4u64, 8u64);
@@ -368,8 +362,7 @@ public machine test_wired_current_encoding_and_resolved_layout_admission(
     bufs: @mutable EaTestBufs
 )
     satisfies EncodingAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_ok(bufs.tramps.count <= |lg|::MAX_BLOCKS);
 
     // 1. End-to-end current selected-form encoding admission across 6 sub-packages + frame_address + layout_geometry.
@@ -748,8 +741,7 @@ public machine test_wired_encoding_admission_entrypoints(
     bufs: @mutable EaTestBufs
 )
     satisfies EncodingAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_ok(|ep|::encoding_admission_reserved_size_bytes(8u32, 8u16, 16u16) == 8u64);
     require_ok(|ep|::encoding_admission_reserved_size_bytes(8u32, 32u16, 16u16) == 24u64);
     require_ok(|ep|::encoding_admission_aarch64_cond_branch_in_range(16i64));
@@ -811,8 +803,7 @@ machine fill_trampoline_chain(
 )
     requires chain_end <=
     blocks.length && block_index <= chain_end && chain_end <= 65536u64
-    terminates by chain_end - block_index
-{
+    terminates by chain_end - block_index {
     transition block_index < chain_end {
         false -> {},
         true -> {
@@ -835,8 +826,7 @@ machine verify_trampoline_chain(
 )
     requires chain_end <= exits.length && block_index <= chain_end
     terminates by chain_end - block_index
-    crashes? Trap
-{
+    crashes? Trap {
     transition block_index < chain_end {
         false -> {},
         true -> {
@@ -855,8 +845,7 @@ machine insert_even_offsets(
 ) -> u64
     requires step_index <= total_steps && total_steps <= 65536u64
     terminates by total_steps - step_index
-    crashes? Trap
-{
+    crashes? Trap {
     transition step_index < total_steps {
         false -> entry_count,
         true -> {
@@ -875,8 +864,7 @@ machine insert_odd_offsets_descending(
 ) -> u64
     requires remaining_steps <= 65536u64
     terminates by remaining_steps
-    crashes? Trap
-{
+    crashes? Trap {
     transition remaining_steps > 0u64 {
         false -> entry_count,
         true -> {
@@ -897,8 +885,7 @@ machine verify_block_offsets(
 )
     requires block_index <= total_blocks && total_blocks <= 65536u64
     terminates by total_blocks - block_index
-    crashes? Trap
-{
+    crashes? Trap {
     transition block_index < total_blocks {
         false -> {},
         true -> {
@@ -913,8 +900,7 @@ public machine test_layout_geometry_unbounded_slices_exceed_legacy_cap(
     bufs: @mutable EaTestBufs
 )
     satisfies EncodingAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 48 blocks (> 32 legacy cap): 0..44 trampoline chain -> 45 end, 46 <-> 47 cycle.
     mutable blocks: [|lg|::TrampolineBlock; 48];
     fill_trampoline_chain(@mutable blocks[..], 0u64, 45u64);
@@ -1011,8 +997,7 @@ machine fill_frame_locals_descending_ids(
     total_locals: u64
 )
     requires total_locals <= locals.length && local_index <= total_locals && total_locals <= 65536u64
-    terminates by total_locals - local_index
-{
+    terminates by total_locals - local_index {
     transition local_index < total_locals {
         false -> {},
         true -> {
@@ -1032,8 +1017,7 @@ public machine test_frame_layout_validation_unbounded_scratch_exceeds_legacy_cap
     bufs: @mutable EaTestBufs
 )
     satisfies EncodingAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let _unused: u64 = bufs.offsets.count;
     // 48 locals (> legacy 32-local cap) at 8-byte slots starting at offset 16..400, plus 16-byte callee save at 400..416.
     let spec: |fa|::FrameLayoutSpec = |fa|::FrameLayoutSpec {

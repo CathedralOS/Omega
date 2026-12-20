@@ -29,8 +29,7 @@ machine find_machine_by_decl_id(
     target_decl_id: u64
 ) -> |imp|::ImportedLookupResult
     reaches none
-    requires range_start <= range_end && range_end <= machines.length
-{
+    requires range_start <= range_end && range_end <= machines.length {
     search_loop(machines, target_decl_id, range_start, range_end)
 
     machine search_loop(
@@ -41,8 +40,7 @@ machine find_machine_by_decl_id(
     ) -> |imp|::ImportedLookupResult
         reaches none
         requires lower_bound <= upper_bound && upper_bound <= machines.length
-        terminates by upper_bound - lower_bound
-    {
+        terminates by upper_bound - lower_bound {
         transition lower_bound < upper_bound {
             false -> |imp|::ImportedLookupResult { found: false, index: 0u64 },
             true -> {
@@ -71,8 +69,7 @@ machine machines_canonical(
 ) -> bool
     reaches none
     requires cursor <= range_end && range_end <= machines.length
-    terminates by range_end - cursor
-{
+    terminates by range_end - cursor {
     transition cursor < range_end {
         false -> true,
         true -> {
@@ -95,8 +92,7 @@ machine declarations_canonical(
 ) -> bool
     reaches none
     requires cursor <= range_end && range_end <= declarations.length
-    terminates by range_end - cursor
-{
+    terminates by range_end - cursor {
     transition cursor < range_end {
         false -> true,
         true -> {
@@ -118,8 +114,7 @@ machine clear_bound_flags(
 )
     reaches none
     requires cursor <= count && count <= bound_flags.length
-    terminates by count - cursor
-{
+    terminates by count - cursor {
     transition cursor < count {
         false -> {},
         true -> {
@@ -203,8 +198,7 @@ public machine resolve_imported_interfaces_into_side_table(
             && machine_end - machine_start <= bound_machine_flags.length
             && bindings_written <= out_bindings.length
             && machines_written <= out_machines.length
-        terminates by decl_end - decl_cursor
-    {
+        terminates by decl_end - decl_cursor {
         transition decl_cursor < decl_end {
             false ->
                 ImportedInterfaceLoadResult {
@@ -337,8 +331,7 @@ public machine resolve_imported_interfaces_into_side_table(
             && machine_end <= machines.length
             && machine_end - machine_start <= bound_machine_flags.length
             && machines_written <= out_machines.length
-        terminates by machine_end - machine_cursor
-    {
+        terminates by machine_end - machine_cursor {
         transition machine_cursor < machine_end {
             false ->
                 ImportedInterfaceLoadResult {
@@ -430,8 +423,7 @@ public machine resolve_imported_interfaces_into_side_table(
             && loaded_count <= interface_cursor
             && bindings_written <= out_bindings.length
             && machines_written <= out_machines.length
-        terminates by interfaces.length - interface_cursor
-    {
+        terminates by interfaces.length - interface_cursor {
         transition interface_cursor < interfaces.length {
             false ->
                 ImportedInterfaceLoadResult {

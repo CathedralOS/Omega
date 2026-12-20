@@ -15,8 +15,7 @@ public machine report(
     requires operand <=
     selectors.length
     terminates by
-    selectors.length - operand
-{
+    selectors.length - operand {
     transition operand < selectors.length {
         false -> {},
         true -> {
@@ -36,8 +35,7 @@ machine unknown(
     groups: @[|selection|::Group],
     tags: @[|selection|::Text]
 )
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     let span: |selection|::Text = match selector {
         |selection|::Selector::GroupName { value } -> value,
         |selection|::Selector::Tag { value } -> value,
@@ -74,8 +72,7 @@ machine quoted(
     text: @[u8],
     span: |selection|::Text
 )
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     match span.start < span.end && span.end <= text.length {
         true -> {
             |err|::ErrorConsole::write("`");
@@ -96,8 +93,7 @@ machine available(
     remaining: u64
 )
     reaches |process|::StandardError
-    terminates by remaining
-{
+    terminates by remaining {
     let count: u64 = match names {
         true -> groups.length,
         false -> tags.length
@@ -125,8 +121,7 @@ machine least_after(
     best: |selection|::Text,
     end: u64
 ) -> |selection|::Text
-    terminates by end
-{
+    terminates by end {
     transition end == 0 {
         true -> best,
         false -> {
@@ -161,8 +156,7 @@ machine before(
         index: u64
     ) -> bool
         requires index <= a.length
-        terminates by a.length - index
-    {
+        terminates by a.length - index {
         transition {
             index >= b.length -> false,
             index == a.length -> true,

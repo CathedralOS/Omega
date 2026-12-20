@@ -21,8 +21,7 @@ public trait ServiceSurfaceTests {
 public data ServiceSurfaceTestFn = machine(bufs: @mutable ServiceSurfaceTestBufs) crashes? Trap;
 
 public machine with_service_surface_bufs<const Test: ServiceSurfaceTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: ServiceSurfaceTestBufs;
     Test(@mutable bufs);
 }
@@ -30,17 +29,17 @@ public machine with_service_surface_bufs<const Test: ServiceSurfaceTestFn>()
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -57,8 +56,7 @@ machine digest_eq(
         byte_index: u64
     ) -> bool
         requires byte_index <= 32u64
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             true ->
                 match left[byte_index] == right[byte_index] {
@@ -74,8 +72,7 @@ public machine test_provider_identity_table(
     bufs: @mutable ServiceSurfaceTestBufs
 )
     satisfies ServiceSurfaceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |id|::provider_table_init(@mutable bufs.table);
     let read_name: [u8; 8] = "Fs::Read";
     let write_name: [u8; 9] = "Fs::Write";
@@ -96,8 +93,7 @@ public machine test_service_wire_order_and_membership_validation(
     bufs: @mutable ServiceSurfaceTestBufs
 )
     satisfies ServiceSurfaceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Wire order: Field("z") < Case("a") < FixedIndex(2) < FixedIndex(10).
     let names: [u8; 7] = "zarootz";
     let segments: [|ss|::ServiceMembershipSegment; 4] = [
@@ -187,8 +183,7 @@ public machine test_declared_type_signature_framing(
     bufs: @mutable ServiceSurfaceTestBufs
 )
     satisfies ServiceSurfaceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Parameter framing separates ("a","bc") from ("ab","c") and ("a","b") from ("b","a").
     let pool: [u8; 3] = "abc";
     let result_d: [u8; 1] = "d";
@@ -216,8 +211,7 @@ public machine test_validate_receiver_applications(
     bufs: @mutable ServiceSurfaceTestBufs
 )
     satisfies ServiceSurfaceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |id|::provider_table_init(@mutable bufs.table);
     let trait_root_id: |id|::ProviderIdentityId = |id|::provider_table_intern(@mutable bufs.table, "Service::Io");
     let trait_base_id: |id|::ProviderIdentityId = |id|::provider_table_intern(@mutable bufs.table, "Service::Base");
@@ -327,8 +321,7 @@ public machine test_wired_service_surface_entrypoints(
     bufs: @mutable ServiceSurfaceTestBufs
 )
     satisfies ServiceSurfaceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let inv: |id|::ProviderIdentityId = |sse|::ss_provider_id_invalid();
     require_true(!|sse|::ss_provider_id_is_valid(inv));
     let pool: [u8; 6] = [97u8, 98u8, 99u8, 97u8, 98u8, 100u8];
@@ -348,8 +341,7 @@ machine intern_distinct_loop(
     requires cursors.count <= starts.length && cursors.count <= lens.length && cursors.pool_len <= pool.length && idx <= count && count <= 200u64
     ensures cursors.count <= starts.length && cursors.count <= lens.length && cursors.pool_len <= pool.length
     terminates by count - idx
-    crashes? Trap
-{
+    crashes? Trap {
     transition idx < count {
         false -> {},
         true -> {
@@ -368,8 +360,7 @@ public machine test_provider_identity_slices_unbounded(
     bufs: @mutable ServiceSurfaceTestBufs
 )
     satisfies ServiceSurfaceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Intern 140 distinct 5-byte provider names (exceeding legacy MAX_PROVIDER_IDENTITIES = 128).
     mutable starts: [u64; 140];
     mutable lens: [u64; 140];

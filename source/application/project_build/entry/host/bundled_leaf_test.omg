@@ -34,8 +34,7 @@ public trait BundledLeafTests {
 machine check(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match ok {
         true -> {},
         false -> {
@@ -48,8 +47,7 @@ public machine test_bundled_leaf_requires_the_original_marker_member_and_profile
     buffers: @mutable |staged|::Buffers
 )
     satisfies BundledLeafTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     buffers.host.receiver_type = 8;
     buffers.host.registrations.owner.activation_id = 7;
     _ = |registrations|::issue(@mutable buffers.host.registrations, @mutable buffers.host.issued[..], |registrations|::Purpose::Product, 8);
@@ -278,8 +276,7 @@ public machine test_separate_leaf_excludes_an_embedded_main_and_request_effects(
     buffers: @mutable |staged|::Buffers
 )
     satisfies BundledLeafTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable roots: |planner|::EntryDeclarations;
     check(!|leaf|::separate(roots));
     roots.free_build_machine_count = 1;

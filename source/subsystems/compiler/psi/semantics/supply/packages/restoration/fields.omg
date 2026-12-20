@@ -77,8 +77,7 @@ machine check_uses_loop(
     has_checked_store_type: bool
 ) -> u8
     requires idx <= uses.length
-    terminates by uses.length - idx
-{
+    terminates by uses.length - idx {
     transition idx < uses.length {
         true -> {
             let u: StorageUseRow = uses[idx];

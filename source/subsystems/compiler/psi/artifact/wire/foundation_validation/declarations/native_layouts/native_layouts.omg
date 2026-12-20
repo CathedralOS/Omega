@@ -73,8 +73,7 @@ public machine validate_ordered_record_inventory(
     ) -> u32
         requires expected.length == observed.length
         requires idx <= expected.length
-        terminates by expected.length - idx
-    {
+        terminates by expected.length - idx {
         match idx >= expected.length {
             true -> ERR_OK,
             false -> {
@@ -119,8 +118,7 @@ public machine slot_identity_matches(
     ) -> bool
         requires decl_bytes.length <= slot_bytes.length
         requires idx <= decl_bytes.length
-        terminates by decl_bytes.length - idx
-    {
+        terminates by decl_bytes.length - idx {
         match idx >= decl_bytes.length {
             true -> true,
             false ->
@@ -150,8 +148,7 @@ public machine slot_identity_matches(
         requires base <= slot_bytes.length
         requires 16u64 <= slot_bytes.length - base
         requires rem <= 16u64
-        terminates by rem
-    {
+        terminates by rem {
         match rem == 0u64 {
             true -> true,
             false -> {
@@ -238,8 +235,7 @@ public machine validate_native_layout_record(
     ) -> bool
         requires a.length == b.length
         requires idx <= a.length
-        terminates by a.length - idx
-    {
+        terminates by a.length - idx {
         match idx >= a.length {
             true -> true,
             false ->
@@ -257,8 +253,7 @@ public machine validate_native_layout_record(
     ) -> bool
         requires expected.length == actual.length
         requires idx <= expected.length
-        terminates by expected.length - idx
-    {
+        terminates by expected.length - idx {
         match idx >= expected.length {
             true -> true,
             false -> {
@@ -278,8 +273,7 @@ public machine validate_native_layout_record(
     ) -> u32
         requires expected.length == actual.length
         requires idx <= expected.length
-        terminates by expected.length - idx
-    {
+        terminates by expected.length - idx {
         match idx >= expected.length {
             true -> ERR_OK,
             false -> {
@@ -318,8 +312,7 @@ public machine validate_slot_placements(
     ) -> bool
         requires idx >= 1u64
         requires idx <= placements.length
-        terminates by placements.length - idx
-    {
+        terminates by placements.length - idx {
         match idx >= placements.length {
             true -> true,
             false ->
@@ -336,8 +329,7 @@ public machine validate_slot_placements(
         idx: u64
     ) -> u32
         requires idx <= placements.length
-        terminates by placements.length - idx
-    {
+        terminates by placements.length - idx {
         match idx >= placements.length {
             true -> ERR_OK,
             false -> {

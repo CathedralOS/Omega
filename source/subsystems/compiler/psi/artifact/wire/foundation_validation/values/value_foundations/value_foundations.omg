@@ -161,8 +161,7 @@ machine validate_packed_operands_loop(
     idx: u64
 ) -> u32
     requires idx <= operands.length
-    terminates by operands.length - idx
-{
+    terminates by operands.length - idx {
     match idx >= operands.length {
         true -> OK,
         false -> {
@@ -260,8 +259,7 @@ machine all_proj_inactive_sibling(
     idx: u64
 ) -> bool
     requires idx <= projs.length
-    terminates by projs.length - idx
-{
+    terminates by projs.length - idx {
     match idx >= projs.length {
         true -> true,
         false -> {
@@ -285,8 +283,7 @@ machine check_scalar_case_fields(
 ) -> u32
     requires idx <= decls.length
     requires decls.length == inits.length
-    terminates by decls.length - idx
-{
+    terminates by decls.length - idx {
     match idx >= decls.length {
         true -> OK,
         false -> {
@@ -354,8 +351,7 @@ machine claims_strictly_increasing(
     prev: u64
 ) -> bool
     requires idx <= claims.length
-    terminates by claims.length - idx
-{
+    terminates by claims.length - idx {
     match idx >= claims.length {
         true -> true,
         false ->
@@ -371,8 +367,7 @@ machine claims_all_static(
     idx: u64
 ) -> bool
     requires idx <= claims.length
-    terminates by claims.length - idx
-{
+    terminates by claims.length - idx {
     match idx >= claims.length {
         true -> true,
         false ->
@@ -389,8 +384,7 @@ machine claim_disjoint_from_tail(
     idx: u64
 ) -> bool
     requires idx <= claims.length
-    terminates by claims.length - idx
-{
+    terminates by claims.length - idx {
     match idx >= claims.length {
         true -> true,
         false ->
@@ -406,8 +400,7 @@ machine claims_all_disjoint(
     idx: u64
 ) -> bool
     requires idx <= claims.length
-    terminates by claims.length - idx
-{
+    terminates by claims.length - idx {
     match idx >= claims.length {
         true -> true,
         false ->
@@ -507,8 +500,7 @@ machine validate_streaming_fields(
 ) -> u32
     requires d_idx <= decls.length
     requires i_idx <= inits.length
-    terminates by decls.length - d_idx
-{
+    terminates by decls.length - d_idx {
     match d_idx >= decls.length {
         true ->
             match i_idx == inits.length {
@@ -779,8 +771,7 @@ machine check_array_elements_loop(
     idx: u64
 ) -> u32
     requires idx <= elements.length
-    terminates by elements.length - idx
-{
+    terminates by elements.length - idx {
     match idx >= elements.length {
         true -> OK,
         false -> {

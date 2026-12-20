@@ -9,8 +9,7 @@ machine assert_eq(
     actual: u64,
     expected: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (actual == expected) {
         true -> {},
         false -> {
@@ -100,8 +99,7 @@ machine fill_hex64_loop(
     end: u64
 )
     requires idx <= end
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition (idx < end && idx < 64u64) {
         true -> {
             buf[idx] = ch;
@@ -237,8 +235,7 @@ machine fill_payload_oid_loop(
     end: u64
 )
     requires idx <= end
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition (idx < end && idx < 80u64) {
         true -> {
             buf[idx] = ch;
@@ -250,8 +247,7 @@ machine fill_payload_oid_loop(
 
 public machine test_revision_and_commit_header_validation()
     satisfies GitCommitAndTreeAuthTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Exact Git revision verification: branch name passes; OID matches case-insensitively; mismatch fails.
     let branch_name: [u8; 64] = fill_hex64(109u8, 4u64); // "mmmm"
     let sha1_lower: [u8; 64] = fill_hex64(97u8, 40u64); // "aaa...a"
@@ -315,8 +311,7 @@ public machine test_revision_and_commit_header_validation()
 
 public machine test_tree_insertion_fast_paths_and_two_phase_auth()
     satisfies GitCommitAndTreeAuthTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Canonical mode lengths and binary tree entry wire sizes.
     assert_eq(|auth|::git_tree_mode_length(|auth|::TreeEntryKind::Tree), 5u64);
     assert_eq(|auth|::git_tree_mode_length(|auth|::TreeEntryKind::FileReadOnly), 6u64);
@@ -441,8 +436,7 @@ machine fill_slice_bytes_loop(
     count: u64
 )
     requires idx <= count && start <= buf.length && count <= buf.length - start
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx < count) {
         true -> {
             buf[start + idx] = ch;
@@ -459,8 +453,7 @@ machine insert_ascending_even_32_loop(
 ) -> |auth|::DirectoryTableHeader
     requires idx <= 32u64
     terminates by 32u64 - idx
-    crashes? Trap
-{
+    crashes? Trap {
     transition (idx < 32u64) {
         false -> hdr,
         true -> {
@@ -481,8 +474,7 @@ machine insert_interleaved_8_loop(
 ) -> |auth|::DirectoryTableHeader
     requires idx <= 8u64
     terminates by 8u64 - idx
-    crashes? Trap
-{
+    crashes? Trap {
     transition (idx < 8u64) {
         false -> hdr,
         true -> {
@@ -500,8 +492,7 @@ machine verify_strictly_ascending_40_loop(
 )
     requires slots.length >= 40u64 && idx <= 39u64
     terminates by 39u64 - idx
-    crashes? Trap
-{
+    crashes? Trap {
     transition (idx < 39u64) {
         false -> {},
         true -> {
@@ -517,8 +508,7 @@ machine verify_strictly_ascending_40_loop(
 
 public machine test_unbounded_slice_commit_and_directory_table_40()
     satisfies GitCommitAndTreeAuthTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Long branch ref name (> 64 bytes) passes verify_exact_git_revision_slice; SHA-256 matches case-insensitively.
     mutable long_ref: [u8; 80];
     fill_slice_bytes_loop(@mutable long_ref[..], 114u8, 0u64, 0u64, 80u64);
@@ -584,8 +574,7 @@ public machine test_unbounded_slice_commit_and_directory_table_40()
 
 public machine test_trusted_slice_ops_and_heapsort_directory_builder()
     satisfies GitCommitAndTreeAuthTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Bulk O(N log N) heapsort builder on 40 reverse-ordered entries.
     mutable rev_slots: [|auth|::DirectorySlot; 40] = zero_value::<[|auth|::DirectorySlot; 40]>();
     seed_rev_40(@mutable rev_slots[..], 0u64, 40u64);
@@ -642,8 +631,7 @@ public machine test_trusted_slice_ops_and_heapsort_directory_builder()
         n: u64
     )
         requires n <= 40u64 && i <= n && dst.length >= 40u64
-        terminates by n - i
-    {
+        terminates by n - i {
         transition (i < n) {
             false -> {},
             true -> {
@@ -661,8 +649,7 @@ public machine test_trusted_slice_ops_and_heapsort_directory_builder()
     )
         requires n <= 40u64 && i <= n && src.length >= 40u64
         crashes? Trap
-        terminates by n - i
-    {
+        terminates by n - i {
         transition (i < n) {
             false -> {},
             true -> {

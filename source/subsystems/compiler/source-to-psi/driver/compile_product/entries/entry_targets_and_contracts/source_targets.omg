@@ -79,8 +79,7 @@ public data TargetLookupResult [copy] {
 public machine entry_schema_uses_target_arrival(
     schema_kind: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     schema_kind == ENTRY_SCHEMA_UEFI_PHYSICAL_IMAGE || schema_kind == ENTRY_SCHEMA_LINUX_CLI_APPLICATION
 }
 
@@ -89,8 +88,7 @@ public machine entry_contract_owns_file(
     source_file: EntryContractSourceFile,
     input: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     let package_owner_matches: bool = source_file.has_package_identity == contract.has_package_owner && (!contract.has_package_owner || source_file.package_identity_id == contract.package_owner_id);
     let origin_matches_owner: bool = (source_file.origin_kind == |custody|::SOURCE_ORIGIN_TOOLCHAIN_CONTRACT && !source_file.has_package_identity)
         || (source_file.origin_kind == |custody|::SOURCE_ORIGIN_USER && source_file.has_package_identity);
@@ -128,8 +126,7 @@ public machine target_entry_slot_named_in_slice(
     alternate_slots: @[SourceEntrySlotDescriptor],
     slot_name_id: u64
 ) -> SlotLookupResult
-    reaches none
-{
+    reaches none {
     match primary_slot.slot_name_id == slot_name_id {
         true -> SlotLookupResult { found: true, slot: primary_slot },
         false -> scan_alternates(primary_slot, alternate_slots, slot_name_id, 0u64)
@@ -143,8 +140,7 @@ public machine target_entry_slot_named_in_slice(
     ) -> SlotLookupResult
         reaches none
         requires slot_index <= alternate_slots.length
-        terminates by alternate_slots.length - slot_index
-    {
+        terminates by alternate_slots.length - slot_index {
         match slot_index == alternate_slots.length {
             true -> SlotLookupResult { found: false, slot: primary_slot },
             false ->
@@ -160,8 +156,7 @@ public machine target_entry_slot_named(
     profile: SourceTargetProfile,
     slot_name_id: u64
 ) -> SlotLookupResult
-    reaches none
-{
+    reaches none {
     let bounded_count: u64 = match profile.alternate_slot_count <= MAX_ALTERNATE_SLOTS {
         true -> profile.alternate_slot_count,
         false -> MAX_ALTERNATE_SLOTS
@@ -175,8 +170,7 @@ public machine target_entry_slot_for_binding_in_slice(
     binding_owner_id: u64,
     binding_slot_name_id: u64
 ) -> SlotLookupResult
-    reaches none
-{
+    reaches none {
     match binding_owner_id == primary_slot.owner_id {
         true -> target_entry_slot_named_in_slice(primary_slot, alternate_slots, binding_slot_name_id),
         false -> SlotLookupResult { found: false, slot: primary_slot }
@@ -188,8 +182,7 @@ public machine target_entry_slot_for_binding(
     binding_owner_id: u64,
     binding_slot_name_id: u64
 ) -> SlotLookupResult
-    reaches none
-{
+    reaches none {
     match binding_owner_id == profile.primary_slot.owner_id {
         true -> target_entry_slot_named(profile, binding_slot_name_id),
         false -> SlotLookupResult { found: false, slot: profile.primary_slot }
@@ -201,8 +194,7 @@ public machine target_owns_boundary_schema_in_slice(
     alternate_slots: @[SourceEntrySlotDescriptor],
     schema_id: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     match primary_slot.has_boundary_schema && primary_slot.boundary_schema_id == schema_id {
         true -> true,
         false -> scan_schemas(alternate_slots, schema_id, 0u64)
@@ -215,8 +207,7 @@ public machine target_owns_boundary_schema_in_slice(
     ) -> bool
         reaches none
         requires slot_index <= alternate_slots.length
-        terminates by alternate_slots.length - slot_index
-    {
+        terminates by alternate_slots.length - slot_index {
         match slot_index == alternate_slots.length {
             true -> false,
             false -> {
@@ -234,8 +225,7 @@ public machine target_owns_boundary_schema(
     profile: SourceTargetProfile,
     schema_id: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     let bounded_count: u64 = match profile.alternate_slot_count <= MAX_ALTERNATE_SLOTS {
         true -> profile.alternate_slot_count,
         false -> MAX_ALTERNATE_SLOTS
@@ -247,8 +237,7 @@ public machine find_target_by_name(
     targets: @[SourceTargetProfile],
     target_name_id: u64
 ) -> TargetLookupResult
-    reaches none
-{
+    reaches none {
     scan(targets, target_name_id, 0u64)
 
     machine scan(
@@ -258,8 +247,7 @@ public machine find_target_by_name(
     ) -> TargetLookupResult
         reaches none
         requires target_index <= targets.length
-        terminates by targets.length - target_index
-    {
+        terminates by targets.length - target_index {
         match target_index == targets.length {
             true -> TargetLookupResult { found: false, target_index: 0u64 },
             false ->
@@ -275,8 +263,7 @@ public machine find_target_by_owner(
     targets: @[SourceTargetProfile],
     owner_id: u64
 ) -> TargetLookupResult
-    reaches none
-{
+    reaches none {
     scan(targets, owner_id, 0u64)
 
     machine scan(
@@ -286,8 +273,7 @@ public machine find_target_by_owner(
     ) -> TargetLookupResult
         reaches none
         requires target_index <= targets.length
-        terminates by targets.length - target_index
-    {
+        terminates by targets.length - target_index {
         match target_index == targets.length {
             true -> TargetLookupResult { found: false, target_index: 0u64 },
             false ->

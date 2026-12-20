@@ -90,8 +90,7 @@ machine describe_params(
     i: u64
 ) -> bool
     requires i <= params.length
-    terminates by params.length - i
-{
+    terminates by params.length - i {
     transition {
         i == params.length -> true,
         i >= signature.params.length || i >= 100 -> false,
@@ -175,8 +174,7 @@ machine write_params(
     cursor: |leb|::EncodeResult
 ) -> |leb|::EncodeResult
     requires i <= signature.params.length
-    terminates by signature.params.length - i
-{
+    terminates by signature.params.length - i {
     transition {
         cursor.status != |leb|::CODEC_OK || i == signature.count -> cursor,
         i >= signature.params.length -> |leb|::EncodeResult { status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL, .. },

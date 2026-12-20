@@ -78,8 +78,7 @@ public machine classify_direct_external_binding_merge(
     ) -> u64
         requires entry_index <= entries.length
         requires slot_match_count <= entry_index
-        terminates by (entries.length - entry_index) -> |nat|::Nat::Descending
-    {
+        terminates by (entries.length - entry_index) -> |nat|::Nat::Descending {
         transition entry_index == entries.length {
             true -> {
                 transition slot_match_count == 0u64 {
@@ -195,8 +194,7 @@ public machine resolve_shared_library_export(
         leaf_match: ExportMatchRecord
     ) -> ExportMatchRecord
         requires machine_index <= entries.length
-        terminates by (entries.length - machine_index) -> |nat|::Nat::Descending
-    {
+        terminates by (entries.length - machine_index) -> |nat|::Nat::Descending {
         transition machine_index == entries.length {
             true -> {
                 transition exact_match.match_state != MATCH_STATE_NONE {
@@ -253,8 +251,7 @@ public machine select_data_only_library_anchor_checked(
         first_machine_id: u64
     ) -> DataOnlyAnchorSelection
         requires machine_index <= entries.length
-        terminates by (entries.length - machine_index) -> |nat|::Nat::Descending
-    {
+        terminates by (entries.length - machine_index) -> |nat|::Nat::Descending {
         transition machine_index == entries.length {
             true -> {
                 transition has_explicit_anchor {
@@ -419,8 +416,7 @@ public machine resolve_selected_intrinsic_provenance(
         idx: u64
     ) -> PlanProvenanceResult
         requires idx <= originals.length
-        terminates by (originals.length - idx) -> |nat|::Nat::Descending
-    {
+        terminates by (originals.length - idx) -> |nat|::Nat::Descending {
         transition idx == originals.length {
             true -> scan_leaves(plan, leaves, 0u64),
             false -> {
@@ -455,8 +451,7 @@ public machine resolve_selected_intrinsic_provenance(
         idx: u64
     ) -> PlanProvenanceResult
         requires idx <= leaves.length
-        terminates by (leaves.length - idx) -> |nat|::Nat::Descending
-    {
+        terminates by (leaves.length - idx) -> |nat|::Nat::Descending {
         transition idx == leaves.length {
             true -> PlanProvenanceResult {
                     verdict: PROVENANCE_REFUSE_UNOWNED_DIRECT_PLAN,
@@ -538,8 +533,7 @@ public machine lookup_reachable_provider_candidate(
         idx: u64
     ) -> CandidateLookupResult
         requires idx <= rows.length
-        terminates by (rows.length - idx) -> |nat|::Nat::Descending
-    {
+        terminates by (rows.length - idx) -> |nat|::Nat::Descending {
         transition idx == rows.length {
             true -> CandidateLookupResult { found: false, candidate_id: 0u64 },
             false -> {
@@ -569,8 +563,7 @@ public machine admit_reachable_boundary_demands(
         idx: u64
     ) -> bool
         requires idx <= rows.length
-        terminates by (rows.length - idx) -> |nat|::Nat::Descending
-    {
+        terminates by (rows.length - idx) -> |nat|::Nat::Descending {
         transition idx == rows.length {
             true -> false,
             false -> {
@@ -593,8 +586,7 @@ public machine admit_reachable_boundary_demands(
     ) -> u64
         requires limit <= leaves.length
         requires idx <= limit
-        terminates by (limit - idx) -> |nat|::Nat::Descending
-    {
+        terminates by (limit - idx) -> |nat|::Nat::Descending {
         transition idx < limit {
             false -> {
                 transition found_exact_match {
@@ -641,8 +633,7 @@ public machine admit_reachable_boundary_demands(
         requires reachable_count <= idx
         requires direct_count <= idx
         requires direct_count <= reachable_count
-        terminates by (rows.length - idx) -> |nat|::Nat::Descending
-    {
+        terminates by (rows.length - idx) -> |nat|::Nat::Descending {
         transition idx < rows.length {
             false -> {
                 transition direct_count == 0u64 {
@@ -699,8 +690,7 @@ public machine admit_reachable_boundary_demands(
         requires matched_count <= idx
         requires new_ext_count <= idx
         requires new_ext_count <= matched_count
-        terminates by (leaves.length - idx) -> |nat|::Nat::Descending
-    {
+        terminates by (leaves.length - idx) -> |nat|::Nat::Descending {
         transition idx < leaves.length {
             false ->
                 BoundaryDemandAdmission {

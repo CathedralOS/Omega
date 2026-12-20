@@ -156,8 +156,7 @@ public machine match_boolean_join_block(
         scan_index: u64
     ) -> CopyWalkResult
         requires scan_index <= instructions.length
-        terminates by scan_index
-    {
+        terminates by scan_index {
         transition (scan_index == 0u64) {
             true -> CopyWalkResult { valid: true, current_register: current_reg, stop_index: 0u64 },
             false -> {
@@ -221,8 +220,7 @@ public machine match_constant_join_predecessor(
     ) -> CopyWalkResult
         requires scan_index <= instructions.length
         ensures result.stop_index <= instructions.length
-        terminates by scan_index
-    {
+        terminates by scan_index {
         transition (scan_index == 0u64) {
             true -> CopyWalkResult { valid: true, current_register: current_reg, stop_index: 0u64 },
             false -> {
@@ -327,8 +325,7 @@ public machine plan_materialized_boolean_branch_fusion(
     ) -> CopyWalkResult
         requires scan_index <= instructions.length
         ensures result.stop_index <= scan_index
-        terminates by scan_index
-    {
+        terminates by scan_index {
         transition (scan_index == 0u64) {
             true -> CopyWalkResult { valid: true, current_register: current_reg, stop_index: 0u64 },
             false -> {
@@ -358,8 +355,7 @@ public machine plan_materialized_boolean_branch_fusion(
     ) -> DeadCopyCountResult
         requires copy_start <= cursor && cursor <= instructions.length
         requires dead_so_far <= instructions.length
-        terminates by cursor - copy_start
-    {
+        terminates by cursor - copy_start {
         transition (cursor == copy_start) {
             true -> DeadCopyCountResult {
                     dead_copies: dead_so_far,
@@ -399,8 +395,7 @@ public machine plan_materialized_boolean_branch_fusion(
         remove_from: u64,
         fallthrough_is_true: bool
     ) -> BooleanBranchFusionPlan
-        requires mat_index < instructions.length
-    {
+        requires mat_index < instructions.length {
         let empty_plan: BooleanBranchFusionPlan = BooleanBranchFusionPlan {
             matched: false,
             rewrite_kind: REWRITE_NONE,

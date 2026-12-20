@@ -56,8 +56,7 @@ machine collect(
     limit: u64
 ) -> bool
     requires index <= limit
-    terminates by limit - index
-{
+    terminates by limit - index {
     transition {
         index == limit -> graph.found_entry,
         index >= graph.rows.length || index >= checked.parsed.roots.items.length -> false,
@@ -135,8 +134,7 @@ machine follow(
     limit: u64
 ) -> bool
     requires index <= limit
-    terminates by limit - index
-{
+    terminates by limit - index {
     transition {
         index == limit -> true,
         index >= checked.parsed.roots.tables.expressions.spans.length || index >= checked.resolved.expr_syms.length || index >= checked.typed.call_targets.length ->
@@ -162,8 +160,7 @@ machine visit(
     limit: u64
 ) -> bool
     requires index <= limit
-    terminates by limit - index
-{
+    terminates by limit - index {
     transition {
         index == graph.count -> true,
         index == limit || index >= graph.queue.length -> false,
@@ -192,8 +189,7 @@ machine report(
 )
     reaches |process|::StandardError
     requires index <= rows.length
-    terminates by rows.length - index
-{
+    terminates by rows.length - index {
     transition index < rows.length {
         false -> {},
         true -> {
@@ -221,8 +217,7 @@ public machine warn(
     prefix: @[u8],
     product: @|bound|::Workspace
 )
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     let captured: |custody|::SourceFile = |bound|::captured_file(product, product.primary);
     let path: u64 = captured.path.start;
     let length: u64 = captured.path.len;

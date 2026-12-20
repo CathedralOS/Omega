@@ -87,8 +87,7 @@ machine u64_slice_contains(
 ) -> bool
     requires len <= values.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx >= len {
         true -> false,
         false ->
@@ -122,8 +121,7 @@ machine homes_any_shared_loop(
 ) -> bool
     requires start <= homes.length && count <= homes.length - start
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> false,
         false -> {
@@ -168,8 +166,7 @@ machine homes_all_async_shared_loop(
 ) -> bool
     requires start <= homes.length && count <= homes.length - start
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> true,
         false -> {
@@ -191,8 +188,7 @@ public machine collect_location_local_ids(
     out_len: u64
 ) -> LocalIdCollectResult
     requires out_len <= out.length
-    ensures result.len <= out.length
-{
+    ensures result.len <= out.length {
     match !loc.is_choice {
         true ->
             match loc.single_alloc.kind > ALLOC_SHARED_INPUT {
@@ -233,8 +229,7 @@ machine collect_home_local_ids_loop(
     requires out_len <= out.length
     requires idx <= count
     ensures result.len <= out.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> LocalIdCollectResult { ok: true, len: out_len },
         false -> {
@@ -288,8 +283,7 @@ machine homes_all_range_count_loop(
 ) -> bool
     requires start <= homes.length && count <= homes.length - start
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> true,
         false ->
@@ -369,8 +363,7 @@ machine paths_overlap_loop(
     requires a_start <= segs.length && min_len <= segs.length - a_start
     requires b_start <= segs.length && min_len <= segs.length - b_start
     requires idx <= min_len
-    terminates by min_len - idx
-{
+    terminates by min_len - idx {
     match idx >= min_len {
         true -> true,
         false ->
@@ -455,8 +448,7 @@ machine choice_overlaps_single_loop(
 ) -> bool
     requires c_start <= homes.length && c_count <= homes.length - c_start
     requires idx <= c_count
-    terminates by c_count - idx
-{
+    terminates by c_count - idx {
     match idx >= c_count {
         true -> false,
         false -> {
@@ -481,8 +473,7 @@ machine choice_overlaps_choice_outer(
     requires l_start <= homes.length && l_count <= homes.length - l_start
     requires r_start <= homes.length && r_count <= homes.length - r_start
     requires idx <= l_count
-    terminates by l_count - idx
-{
+    terminates by l_count - idx {
     match idx >= l_count {
         true -> false,
         false -> {
@@ -511,8 +502,7 @@ machine segments_equal_loop(
     requires a_start <= segs.length && len <= segs.length - a_start
     requires b_start <= segs.length && len <= segs.length - b_start
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx >= len {
         true -> true,
         false -> {

@@ -66,8 +66,7 @@ machine zero_open_visited(
 )
     requires word_count <= visited.length
     requires idx <= word_count
-    terminates by word_count - idx
-{
+    terminates by word_count - idx {
     match idx < word_count {
         false -> {},
         true -> {
@@ -87,8 +86,7 @@ machine peel_open_param_loop(
     visited: @mutable [u64],
     rem_unvisited: u64
 ) -> OpenParamResult
-    terminates by rem_unvisited
-{
+    terminates by rem_unvisited {
     match exp_idx >= leaves.length || found_idx >= leaves.length {
         true -> OpenParamResult { matched: false, parameter_expected: false, param_id: 0u64 },
         false -> {
@@ -209,8 +207,7 @@ machine scan_region_rejection(
 ) -> u64
     requires expected_regs.length == found_regs.length
     requires idx <= expected_regs.length
-    terminates by expected_regs.length - idx
-{
+    terminates by expected_regs.length - idx {
     match idx < expected_regs.length {
         false -> REJ_UNSERVED,
         true -> {

@@ -36,8 +36,7 @@ machine min_u64(
     a: u64,
     b: u64
 ) -> u64
-    ensures result <= b
-{
+    ensures result <= b {
     transition (a <= b) {
         true -> a,
         false -> b
@@ -152,8 +151,7 @@ machine verify_sorted_names_slice_loop(
 ) -> u64
     requires listed.length == closed.length
     requires idx <= listed.length
-    terminates by listed.length - idx
-{
+    terminates by listed.length - idx {
     transition (idx >= listed.length) {
         true -> STATUS_OK,
         false -> {
@@ -230,8 +228,7 @@ machine advance_directory_cursor_loop(
     requires directory_count <= directory_paths.length
     requires directory_cursor <= directory_count
     ensures result <= directory_count
-    terminates by directory_count - directory_cursor
-{
+    terminates by directory_count - directory_cursor {
     transition directory_cursor < directory_count {
         false -> directory_cursor,
         true -> {
@@ -257,8 +254,7 @@ machine count_orphan_parents_loop(
     requires directory_count <= directory_paths.length
     requires directory_cursor <= directory_count
     requires orphan_count <= member_index
-    terminates by member_parent_count - member_index
-{
+    terminates by member_parent_count - member_index {
     transition member_index < member_parent_count {
         false -> orphan_count,
         true -> {
@@ -285,7 +281,6 @@ public machine count_orphan_member_parents_sorted_merge(
     directory_count: u64
 ) -> u64
     requires member_parent_count <= member_parents.length
-    requires directory_count <= directory_paths.length
-{
+    requires directory_count <= directory_paths.length {
     count_orphan_parents_loop(member_parents, member_parent_count, 0u64, directory_paths, directory_count, 0u64, 0u64)
 }

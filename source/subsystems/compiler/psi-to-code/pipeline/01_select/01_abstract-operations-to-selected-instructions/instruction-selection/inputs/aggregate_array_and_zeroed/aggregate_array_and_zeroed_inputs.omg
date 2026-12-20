@@ -83,8 +83,7 @@ machine validate_array_offsets_loop(
 ) -> bool
     requires idx <= args.length
     requires stride <= 1073741824u64
-    terminates by args.length - idx
-{
+    terminates by args.length - idx {
     match idx >= args.length {
         true -> true,
         false -> {
@@ -115,8 +114,7 @@ machine plan_array_offsets_loop(
     requires args.length <= out_offsets.length
     requires base <= 1073741824u64
     requires stride <= 1073741824u64
-    terminates by args.length - idx
-{
+    terminates by args.length - idx {
     match idx >= args.length {
         true -> true,
         false -> {
@@ -224,8 +222,7 @@ machine tag_chunk_count(
     tag_bytes: u64
 ) -> u64
     requires tag_bytes >= 1u64 && tag_bytes <= 8u64
-    ensures result <= 3u64
-{
+    ensures result <= 3u64 {
     match {
         tag_bytes == 1u64 || tag_bytes == 2u64 || tag_bytes == 4u64 || tag_bytes == 8u64 -> 1u64,
         tag_bytes == 7u64 -> 3u64,
@@ -241,8 +238,7 @@ machine validate_zeroed_stores_loop(
 ) -> ZeroedStorePlan
     requires idx <= leaves.length
     requires acc <= capacity
-    terminates by leaves.length - idx
-{
+    terminates by leaves.length - idx {
     let invalid: ZeroedStorePlan = ZeroedStorePlan { valid: false, store_count: 0u64 };
     match idx >= leaves.length {
         true -> ZeroedStorePlan { valid: true, store_count: acc },
@@ -309,8 +305,7 @@ machine emit_byte_array_rev_loop(
     requires rem <= 65536u64
     requires out_len <= out_stores.length
     ensures result <= out_stores.length
-    terminates by rem
-{
+    terminates by rem {
     match rem == 0u64 {
         true -> out_len,
         false -> {
@@ -339,8 +334,7 @@ machine emit_tag_chunks_loop(
     requires tag_bytes <= 8u64
     requires out_len <= out_stores.length
     ensures result <= out_stores.length
-    terminates by tag_bytes - cursor
-{
+    terminates by tag_bytes - cursor {
     match cursor >= tag_bytes {
         true -> out_len,
         false -> {
@@ -377,8 +371,7 @@ machine plan_zeroed_stores_loop(
 ) -> ZeroedStorePlan
     requires idx <= leaves.length
     requires out_len <= out_stores.length
-    terminates by leaves.length - idx
-{
+    terminates by leaves.length - idx {
     let invalid: ZeroedStorePlan = ZeroedStorePlan { valid: false, store_count: 0u64 };
     match idx >= leaves.length {
         true -> ZeroedStorePlan { valid: true, store_count: out_len },

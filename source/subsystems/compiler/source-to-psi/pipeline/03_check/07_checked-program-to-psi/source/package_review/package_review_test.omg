@@ -13,8 +13,7 @@ public trait Stage07PackageReviewTests {
 machine require_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -25,8 +24,7 @@ machine require_true(
 
 public machine test_canonicalize_review_roots_sorted_and_unsorted()
     satisfies Stage07PackageReviewTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_providers: [u64; 1] = [0u64];
     mutable out_roots: [u64; 8];
     let empty_count: u64 = |rev|::canonicalize_review_roots(false, 0u64, @empty_providers[..], 0u64, @mutable out_roots[..]);
@@ -49,8 +47,7 @@ public machine test_canonicalize_review_roots_sorted_and_unsorted()
 
 public machine test_numeric_requirements_fallback_without_closure()
     satisfies Stage07PackageReviewTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let boundaries: [|rev|::BoundaryExecutionRow; 3] = [
         |rev|::BoundaryExecutionRow {
             boundary_id: 9u64,
@@ -110,8 +107,7 @@ public machine test_numeric_requirements_fallback_without_closure()
 
 public machine test_numeric_requirements_with_closure_saturation_and_missing_table()
     satisfies Stage07PackageReviewTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let boundaries: [|rev|::BoundaryExecutionRow; 3] = [
         |rev|::BoundaryExecutionRow {
             boundary_id: 10u64,
@@ -224,8 +220,7 @@ machine fill_review_inventory_loop(
 )
     requires step <= limit && limit <= 48u64
     crashes? Trap
-    terminates by limit - step
-{
+    terminates by limit - step {
     transition step == limit {
         true -> {},
         false -> {
@@ -248,8 +243,7 @@ machine verify_review_inventory_loop(
 )
     requires step <= limit && limit <= 48u64
     crashes? Trap
-    terminates by limit - step
-{
+    terminates by limit - step {
     transition step == limit {
         true -> {},
         false -> {
@@ -268,8 +262,7 @@ machine verify_review_inventory_loop(
 
 public machine test_review_inventory_table_rehashes_and_matches_roots()
     satisfies Stage07PackageReviewTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable inventory: |rev|::ReviewInventoryTable = |rev|::review_inventory_empty();
     fill_review_inventory_loop(@mutable inventory, 0u64, 30u64);
     require_true(inventory.use_slots && inventory.entry_count == 30u64);
@@ -285,8 +278,7 @@ public machine test_review_inventory_table_rehashes_and_matches_roots()
 
 public machine test_heapsort_roots_sorted_spans_and_unbounded_inventory_slice()
     satisfies Stage07PackageReviewTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 32 reverse-ordered roots with duplicates canonicalized via O(N log N) heapsort.
     mutable raw_providers: [u64; 32];
     init_rev_roots(@mutable raw_providers[..], 0u64);
@@ -325,8 +317,16 @@ public machine test_heapsort_roots_sorted_spans_and_unbounded_inventory_slice()
     // 3. Unsorted machine_spans fallback in compute_numeric_requirements.
     let boundaries: [|rev|::BoundaryExecutionRow; 1] = [|rev|::BoundaryExecutionRow { boundary_id: 42u64, execution_kind: |rev|::EXECUTION_NUMERIC_PRIMITIVE }];
     let unsorted_spans: [|rev|::MachineInvocationSpan; 2] = [
-        |rev|::MachineInvocationSpan { machine_id: 20u64, invocation_start: 0u64, invocation_count: 1u64 },
-        |rev|::MachineInvocationSpan { machine_id: 10u64, invocation_start: 1u64, invocation_count: 0u64 }
+        |rev|::MachineInvocationSpan {
+            machine_id: 20u64,
+            invocation_start: 0u64,
+            invocation_count: 1u64
+        },
+        |rev|::MachineInvocationSpan {
+            machine_id: 10u64,
+            invocation_start: 1u64,
+            invocation_count: 0u64
+        }
     ];
     let calls: [|rev|::InvocationCalleeRow; 1] = [|rev|::InvocationCalleeRow { callee_kind: |rev|::CALLEE_DECLARED_BOUNDARY, boundary_id: 42u64 }];
     let reached: [u64; 2] = [10u64, 20u64];
@@ -355,8 +355,7 @@ public machine test_heapsort_roots_sorted_spans_and_unbounded_inventory_slice()
     )
         requires out.length == 32u64
         requires idx <= 32u64
-        terminates by 32u64 - idx
-    {
+        terminates by 32u64 - idx {
         match idx < 32u64 {
             false -> {},
             true -> {
@@ -374,8 +373,7 @@ public machine test_heapsort_roots_sorted_spans_and_unbounded_inventory_slice()
         idx: u64
     )
         requires idx <= slots.length
-        terminates by slots.length - idx
-    {
+        terminates by slots.length - idx {
         match idx < slots.length {
             false -> {},
             true -> {
@@ -394,8 +392,7 @@ public machine test_heapsort_roots_sorted_spans_and_unbounded_inventory_slice()
     )
         requires step <= limit && limit <= 80u64
         crashes? Trap
-        terminates by limit - step
-    {
+        terminates by limit - step {
         match step == limit {
             true -> {},
             false -> {
@@ -420,8 +417,7 @@ public machine test_heapsort_roots_sorted_spans_and_unbounded_inventory_slice()
     )
         requires step <= limit && limit <= 80u64
         crashes? Trap
-        terminates by limit - step
-    {
+        terminates by limit - step {
         match step == limit {
             true -> {},
             false -> {

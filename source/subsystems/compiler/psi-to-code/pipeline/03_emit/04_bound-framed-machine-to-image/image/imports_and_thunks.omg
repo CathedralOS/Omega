@@ -62,8 +62,7 @@ public data ImageImportRecord [copy] {
 public machine slot_thunk_byte_count(
     arch: u8
 ) -> u64
-    reaches none
-{
+    reaches none {
     match arch == |tp|::ARCH_X86_64 {
         true -> X86_64_SLOT_THUNK_BYTES,
         false ->
@@ -77,8 +76,7 @@ public machine slot_thunk_byte_count(
 public machine slot_thunk_alignment(
     arch: u8
 ) -> u64
-    reaches none
-{
+    reaches none {
     match arch == |tp|::ARCH_X86_64 {
         true -> 1u64,
         false ->
@@ -94,8 +92,7 @@ public machine slot_thunk_range_ok(
     text_offset: u64,
     text_len: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     let width: u64 = slot_thunk_byte_count(arch);
     let align: u64 = slot_thunk_alignment(arch);
     match width == 0u64 || align == 0u64 {
@@ -120,8 +117,7 @@ public machine is_canonical_slot_thunk(
     text: @[u8],
     text_offset: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     match arch == |tp|::ARCH_X86_64 {
         true ->
             match text.length >= 6u64 && text_offset <= text.length - 6u64 {
@@ -169,8 +165,7 @@ public machine patch_slot_thunk(
     thunk_address: u64,
     slot_address: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     let rng: u8 = slot_thunk_range_ok(arch, text_offset, text.length);
     match rng != THUNK_OK {
         true -> rng,
@@ -191,8 +186,7 @@ public machine patch_slot_thunk(
         thunk_addr: u64,
         slot_addr: u64
     ) -> u8
-        reaches none
-    {
+        reaches none {
         match buf.length >= 6u64 && off <= buf.length - 6u64 && thunk_addr <= 18446744073709551609u64 {
             false -> THUNK_ERR_BOUNDS,
             true ->
@@ -242,8 +236,7 @@ public machine patch_slot_thunk(
         thunk_addr: u64,
         slot_addr: u64
     ) -> u8
-        reaches none
-    {
+        reaches none {
         match buf.length >= 12u64 && off <= buf.length - 12u64 && thunk_addr % 4u64 == 0u64 && slot_addr % 8u64 == 0u64 {
             false -> THUNK_ERR_ALIGNMENT,
             true -> {
@@ -295,8 +288,7 @@ public machine patch_slot_thunk(
         ldr_out: u32
     ) -> u8
         requires buf.length >= 12u64 && off <= buf.length - 12u64
-        reaches none
-    {
+        reaches none {
         let immlo: u32 = (imm21 & 3u32) << 29u32;
         let immhi: u32 = ((imm21 >> 2u32) & 0x7ffffu32) << 5u32;
         let adrp_out: u32 = (adrp_in & 0x9f00001fu32) | immlo | immhi;
@@ -324,8 +316,7 @@ public machine validate_slot_thunk(
     expected_footprint_hash: u64,
     regions: @[ThunkRegionRecord]
 ) -> u8
-    reaches none
-{
+    reaches none {
     let rng: u8 = slot_thunk_range_ok(arch, text_offset, text.length);
     match rng != THUNK_OK {
         true -> rng,
@@ -355,8 +346,7 @@ public machine validate_slot_thunk(
     ) -> u64
         requires lo <= regs.length && span <= regs.length - lo
         reaches none
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             false -> lo,
             true -> {
@@ -397,8 +387,7 @@ public machine validate_slot_thunk(
     ) -> u8
         requires idx <= regs.length
         reaches none
-        terminates by regs.length - idx
-    {
+        terminates by regs.length - idx {
         transition idx < regs.length {
             false -> THUNK_ERR_MISSING_REGION,
             true -> {
@@ -429,8 +418,7 @@ public machine validate_slot_thunk(
     ) -> u8
         requires remaining <= regs.length
         reaches none
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             false -> THUNK_ERR_MISSING_REGION,
             true -> {
@@ -463,8 +451,7 @@ public machine validate_import_program(
     prog_locators: @[u64],
     seen_slot: @mutable [u8]
 ) -> u8
-    reaches none
-{
+    reaches none {
     let known_arch: bool = image_arch == |tp|::ARCH_X86_64 || image_arch == |tp|::ARCH_AARCH64;
     let known_format: bool = image_format == OBJ_FMT_ELF || image_format == OBJ_FMT_MACHO || image_format == OBJ_FMT_COFF;
     match !known_arch || !known_format || prog_arch != image_arch || prog_format != image_format {
@@ -500,8 +487,7 @@ public machine validate_import_program(
     ) -> u64
         requires count <= buf.length && idx <= count
         reaches none
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             false -> idx,
             true -> {
@@ -519,8 +505,7 @@ public machine validate_import_program(
     ) -> u64
         requires idx <= locs.length && acc <= idx
         reaches none
-        terminates by locs.length - idx
-    {
+        terminates by locs.length - idx {
         transition idx < locs.length && acc < 2u64 {
             false -> acc,
             true -> {
@@ -541,8 +526,7 @@ public machine validate_import_program(
     ) -> bool
         requires limit <= imps.length && idx <= limit
         reaches none
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         transition idx < limit {
             false -> false,
             true ->
@@ -562,8 +546,7 @@ public machine validate_import_program(
     ) -> u8
         requires seen.length >= syms.length && idx <= imps.length
         reaches none
-        terminates by imps.length - idx
-    {
+        terminates by imps.length - idx {
         transition idx < imps.length {
             false -> PROG_OK,
             true -> {

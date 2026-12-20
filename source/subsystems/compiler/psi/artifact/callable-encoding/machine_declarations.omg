@@ -43,6 +43,7 @@ public data CheckedMachineSpecialization {
 
 public data CheckedMachineDeclaration {
     machine: u32;
+
     state: u32;
     semantic_declaration: u32;
     parameter_count: u64;
@@ -77,8 +78,7 @@ public machine is_zero_digest(
         i: u64
     ) -> bool
         requires i <= 32u64
-        terminates by 32u64 - i
-    {
+        terminates by 32u64 - i {
         transition i < 32u64 {
             true ->
                 match d[i] != 0u8 {
@@ -176,8 +176,7 @@ machine put_u32_slice(
     i: u64
 ) -> EncodeResult
     requires i <= items.length
-    terminates by items.length - i
-{
+    terminates by items.length - i {
     transition i < items.length {
         true -> {
             let r: EncodeResult = put_u32(buf, off, items[i]);
@@ -418,8 +417,7 @@ machine get_digest(
     )
         requires src.length == 32u64
         requires i <= 32u64
-        terminates by 32u64 - i
-    {
+        terminates by 32u64 - i {
         transition i < 32u64 {
             true -> {
                 out[i] = src[i];
@@ -427,6 +425,7 @@ machine get_digest(
             },
             _ -> done()
         }
+
         machine done() {
         }
     }
@@ -441,8 +440,7 @@ machine read_u32_list(
 ) -> EncodeResult
     requires count <= out_items.length
     requires i <= count
-    terminates by count - i
-{
+    terminates by count - i {
     transition i < count {
         true -> {
             let r: GetU32Result = get_u32(bytes, off);

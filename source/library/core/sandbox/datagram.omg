@@ -3,10 +3,11 @@ use authority/network_authority.omg as authority;
 // The invocation supplies the peer. A true result means the local transport
 // accepted the entire datagram. It does not acknowledge receipt by the peer.
 public boundary trait Datagram {
-    machine send(bytes: @[u8]) -> bool
+    machine send(
+        bytes: @[u8]
+    ) -> bool
         reaches |authority|::NetworkSend
-        blocks?
-;
+        blocks?;
 }
 
 public data ReceiveResult [copy] {
@@ -18,8 +19,9 @@ public data ReceiveResult [copy] {
 // Receive a reply from the installed peer into the caller's existing window.
 // TooLarge discards one datagram. Only Received changes the window.
 public boundary trait DatagramReplies {
-    machine receive(bytes: @mutable [u8]) -> ReceiveResult
+    machine receive(
+        bytes: @mutable [u8]
+    ) -> ReceiveResult
         reaches |authority|::NetworkReceive
-        blocks?
-;
+        blocks?;
 }

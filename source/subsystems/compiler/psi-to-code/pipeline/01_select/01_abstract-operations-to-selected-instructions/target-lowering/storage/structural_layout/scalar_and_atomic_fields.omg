@@ -25,8 +25,7 @@ machine find_live_field_by_identifier_loop(
 ) -> |storage_projection|::LiveFieldLookupResult
     requires field_start <= field_rows.length && field_count <= field_rows.length - field_start
     requires cursor_index <= field_count
-    terminates by field_count - cursor_index
-{
+    terminates by field_count - cursor_index {
     match cursor_index == field_count {
         true -> |storage_projection|::LiveFieldLookupResult { found: false, field_row_index: 0u64, live_position: 0u64 },
         false -> {
@@ -77,8 +76,7 @@ machine field_is_fragmented_by_identifier_loop(
 ) -> bool
     requires field_start <= field_rows.length && field_count <= field_rows.length - field_start
     requires cursor_index <= field_count
-    terminates by field_count - cursor_index
-{
+    terminates by field_count - cursor_index {
     match cursor_index == field_count {
         true -> false,
         false -> {
@@ -106,8 +104,7 @@ machine direct_record_scalar_walk_loop(
 ) -> ScalarFieldGeometryResult
     requires field_start <= field_rows.length && field_count <= field_rows.length - field_start
     requires cursor_index <= field_count
-    terminates by field_count - cursor_index
-{
+    terminates by field_count - cursor_index {
     match cursor_index == field_count {
         true ->
             ScalarFieldGeometryResult {

@@ -220,8 +220,7 @@ machine expand_storage_equations_loop(
 ) -> bool
     requires eq_idx <= equations.length
     requires count <= entries.length
-    terminates by equations.length - eq_idx
-{
+    terminates by equations.length - eq_idx {
     transition eq_idx == equations.length {
         true -> true,
         false -> {
@@ -251,8 +250,7 @@ machine insert_write_locations_loop(
 ) -> WriteBatchResult
     requires idx <= locations.length
     requires count <= entries.length
-    terminates by locations.length - idx
-{
+    terminates by locations.length - idx {
     transition idx == locations.length {
         true -> WriteBatchResult { ok: true, count: count },
         false -> {

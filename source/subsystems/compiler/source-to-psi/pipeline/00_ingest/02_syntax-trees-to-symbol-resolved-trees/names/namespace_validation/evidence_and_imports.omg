@@ -66,8 +66,7 @@ public machine select_machine_entry_state(
         fallback_entry_symbol: u32
     ) -> u32
         requires state_index <= state_table.length
-        terminates by state_table.length - state_index
-    {
+        terminates by state_table.length - state_index {
         transition state_index == state_table.length {
             true -> fallback_entry_symbol,
             false -> {
@@ -181,8 +180,7 @@ public machine collect_evidence_requirements(
         word_index: u64
     )
         requires word_index <= bitmap.length
-        terminates by bitmap.length - word_index
-    {
+        terminates by bitmap.length - word_index {
         transition word_index == bitmap.length {
             true -> {},
             false -> {
@@ -199,8 +197,7 @@ public machine collect_evidence_requirements(
         destination: @mutable [EvidenceRequirementRow],
         written_count: u64
     ) -> EvidenceWriteResult
-        terminates by remaining_count
-    {
+        terminates by remaining_count {
         transition remaining_count == 0u64 {
             true -> EvidenceWriteResult { written_count: written_count, overflow: false },
             false ->
@@ -224,8 +221,7 @@ public machine collect_evidence_requirements(
         requires edge_start <= 4294967295u64 && remaining_count <= 4294967295u64
         requires stack_depth <= stack.length
         ensures result.stack_depth <= stack.length
-        terminates by remaining_count
-    {
+        terminates by remaining_count {
         transition remaining_count == 0u64 {
             true -> EvidencePushResult { stack_depth: stack_depth, overflow: false },
             false -> {
@@ -256,8 +252,7 @@ public machine collect_evidence_requirements(
         requires stack.length <= 1048576u64
         requires stack_depth <= stack.length
         requires rem_unvisited <= 1048576u64
-        terminates by 1048577u64 * rem_unvisited + stack_depth
-    {
+        terminates by 1048577u64 * rem_unvisited + stack_depth {
         transition stack_depth == 0u64 {
             true -> EvidenceWriteResult { written_count: written_count, overflow: false },
             false -> {
@@ -382,8 +377,7 @@ public machine align_evidence_child_to_requirement(
         matched_requirement: u32
     ) -> EvidenceAlignmentResult
         requires member_index <= member_total
-        terminates by member_total - member_index
-    {
+        terminates by member_total - member_index {
         transition member_index >= member_total || member_index >= children.length || member_index >= requirements.length {
             true ->
                 match matched_requirement != EVIDENCE_ABSENT {

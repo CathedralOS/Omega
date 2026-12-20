@@ -142,8 +142,7 @@ machine init_intervals(
     requires i <= var_count
     requires var_count <= var_bits.length
     requires var_count <= intervals.length
-    terminates by var_count - i
-{
+    terminates by var_count - i {
     match i >= var_count {
         true -> {},
         false -> {
@@ -163,8 +162,7 @@ machine apply_literal_constraints(
     requires i <= cons_count
     requires cons_count <= constraints.length
     requires var_count <= intervals.length
-    terminates by cons_count - i
-{
+    terminates by cons_count - i {
     match i >= cons_count {
         true -> {},
         false -> {
@@ -222,8 +220,7 @@ machine is_literal_excluded(
 ) -> bool
     requires i <= cons_count
     requires cons_count <= constraints.length
-    terminates by cons_count - i
-{
+    terminates by cons_count - i {
     match i >= cons_count {
         true -> false,
         false -> {
@@ -245,8 +242,7 @@ machine step_up_excluded(
     constraints: @[RangeConstraint]
 ) -> OptionalU64
     requires cons_count <= constraints.length
-    terminates by steps_left
-{
+    terminates by steps_left {
     match !is_literal_excluded(0u64, cons_count, var_slot, val, constraints) {
         true ->
             match val <= limit_hi {
@@ -270,8 +266,7 @@ machine step_down_excluded(
     constraints: @[RangeConstraint]
 ) -> OptionalU64
     requires cons_count <= constraints.length
-    terminates by steps_left
-{
+    terminates by steps_left {
     match !is_literal_excluded(0u64, cons_count, var_slot, val, constraints) {
         true ->
             match val >= limit_lo {
@@ -297,8 +292,7 @@ machine tighten_exclusions_loop(
     requires v <= var_count
     requires var_count <= intervals.length
     requires cons_count <= constraints.length
-    terminates by var_count - v
-{
+    terminates by var_count - v {
     match v >= var_count {
         true -> {},
         false -> {
@@ -334,8 +328,7 @@ machine relax_var_orders_pass(
     requires i <= cons_count
     requires cons_count <= constraints.length
     requires var_count <= intervals.length
-    terminates by cons_count - i
-{
+    terminates by cons_count - i {
     match i >= cons_count {
         true -> changed,
         false -> {
@@ -406,8 +399,7 @@ machine relax_var_orders_rounds(
 )
     requires cons_count <= constraints.length
     requires var_count <= intervals.length
-    terminates by rounds_left
-{
+    terminates by rounds_left {
     match rounds_left == 0u64 {
         true -> {},
         false -> {
@@ -435,8 +427,7 @@ machine emit_seeds_loop(
     requires var_count <= intervals.length
     requires cons_count <= constraints.length
     requires out_cursor <= out_seeds.length
-    terminates by var_count - v
-{
+    terminates by var_count - v {
     match v >= var_count {
         true -> out_cursor,
         false -> {
@@ -481,8 +472,7 @@ public machine compute_integer_seeds(
     requires var_count <= var_bits.length
     requires var_count <= is_defined.length
     requires var_count <= intervals.length
-    requires cons_count <= constraints.length
-{
+    requires cons_count <= constraints.length {
     match var_count == 0u64 {
         true -> 0u64,
         false -> {
@@ -516,8 +506,7 @@ machine is_excluded_sorted_step(
 ) -> bool
     requires low_index <= entries.length
     requires remaining_span <= entries.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> false,
         false -> {
@@ -547,8 +536,7 @@ public machine is_literal_excluded_sorted(
     candidate: u64,
     entries: @[ExcludedEntry]
 ) -> bool
-    requires entry_count <= entries.length
-{
+    requires entry_count <= entries.length {
     is_excluded_sorted_step(0u64, entry_count, var_slot, candidate, entries)
 }
 
@@ -568,8 +556,7 @@ machine seed_csr_worklist_vars(
     requires var_count <= worklist.length
     requires var_index <= var_count
     requires queue_len <= var_index
-    terminates by var_count - var_index
-{
+    terminates by var_count - var_index {
     match var_index >= var_count {
         true -> queue_len,
         false -> {
@@ -613,8 +600,7 @@ machine relax_lower_edges_step(
     requires edge_pos <= edge_end
     requires queue_head < worklist.length
     requires queue_len <= worklist.length
-    terminates by edge_end - edge_pos
-{
+    terminates by edge_end - edge_pos {
     match edge_pos >= edge_end {
         true -> queue_len,
         false -> {
@@ -761,8 +747,7 @@ machine drain_lower_worklist(
     requires var_count <= worklist.length
     requires queue_head < worklist.length
     requires queue_len <= worklist.length
-    terminates by fuel
-{
+    terminates by fuel {
     match queue_len == 0u64 || fuel == 0u64 {
         true -> {},
         false -> {
@@ -889,8 +874,7 @@ machine relax_upper_edges_step(
     requires edge_pos <= edge_end
     requires queue_head < worklist.length
     requires queue_len <= worklist.length
-    terminates by edge_end - edge_pos
-{
+    terminates by edge_end - edge_pos {
     match edge_pos >= edge_end {
         true -> queue_len,
         false -> {
@@ -1037,8 +1021,7 @@ machine drain_upper_worklist(
     requires var_count <= worklist.length
     requires queue_head < worklist.length
     requires queue_len <= worklist.length
-    terminates by fuel
-{
+    terminates by fuel {
     match queue_len == 0u64 || fuel == 0u64 {
         true -> {},
         false -> {
@@ -1162,8 +1145,7 @@ public machine relax_var_orders_csr_worklist(
     requires var_count <= intervals.length
     requires var_count <= in_worklist.length
     requires var_count <= pop_counts.length
-    requires var_count <= worklist.length
-{
+    requires var_count <= worklist.length {
     let fuel: u64 = var_count * 4u64;
     let lower_seed_len: u64 = seed_csr_worklist_vars(0u64, var_count, lower_offsets, in_worklist, pop_counts, worklist, 0u64);
     match lower_seed_len <= worklist.length {
@@ -1210,8 +1192,7 @@ public machine propagate_determined_equations_kahn(
     requires remaining_inputs.length >= rules.length
     requires queue.length >= value_count
     requires queued.length >= value_count
-    ensures result <= value_count
-{
+    ensures result <= value_count {
     zero_u64_slice(watcher_offsets, value_count + 1u64, 0u64);
     zero_bool_slice(queued, value_count, 0u64);
     count_rule_watchers(value_count, rules, rule_inputs, watcher_offsets, 0u64);
@@ -1256,8 +1237,7 @@ public machine propagate_determined_equations_kahn(
         item_index: u64
     )
         requires limit_count <= items.length && item_index <= limit_count
-        terminates by limit_count - item_index
-    {
+        terminates by limit_count - item_index {
         transition item_index < limit_count {
             false -> {},
             true -> {
@@ -1273,8 +1253,7 @@ public machine propagate_determined_equations_kahn(
         item_index: u64
     )
         requires limit_count <= items.length && item_index <= limit_count
-        terminates by limit_count - item_index
-    {
+        terminates by limit_count - item_index {
         transition item_index < limit_count {
             false -> {},
             true -> {
@@ -1293,8 +1272,7 @@ public machine propagate_determined_equations_kahn(
     )
         requires v_count <= MAX_COUNTEREXAMPLE_VARS && offsets.length >= v_count + 1u64
         requires end_pos <= inputs.length && pos <= end_pos
-        terminates by end_pos - pos
-    {
+        terminates by end_pos - pos {
         transition pos < end_pos {
             false -> {},
             true -> {
@@ -1323,8 +1301,7 @@ public machine propagate_determined_equations_kahn(
         rule_index: u64
     )
         requires v_count <= MAX_COUNTEREXAMPLE_VARS && offsets.length >= v_count + 1u64 && rule_index <= eq_rules.length
-        terminates by eq_rules.length - rule_index
-    {
+        terminates by eq_rules.length - rule_index {
         transition rule_index < eq_rules.length {
             false -> {},
             true -> {
@@ -1345,8 +1322,7 @@ public machine propagate_determined_equations_kahn(
         running_sum: u64
     )
         requires v_count <= MAX_COUNTEREXAMPLE_VARS && offsets.length >= v_count + 1u64 && slot_index <= v_count
-        terminates by v_count - slot_index
-    {
+        terminates by v_count - slot_index {
         transition slot_index < v_count {
             false -> {
                 offsets[v_count] = running_sum;
@@ -1374,8 +1350,7 @@ public machine propagate_determined_equations_kahn(
     )
         requires v_count <= MAX_COUNTEREXAMPLE_VARS && cursors.length >= v_count + 1u64
         requires end_pos <= inputs.length && pos <= end_pos
-        terminates by end_pos - pos
-    {
+        terminates by end_pos - pos {
         transition pos < end_pos {
             false -> {},
             true -> {
@@ -1407,8 +1382,7 @@ public machine propagate_determined_equations_kahn(
         rule_index: u64
     )
         requires v_count <= MAX_COUNTEREXAMPLE_VARS && cursors.length >= v_count + 1u64 && rule_index <= eq_rules.length
-        terminates by eq_rules.length - rule_index
-    {
+        terminates by eq_rules.length - rule_index {
         transition rule_index < eq_rules.length {
             false -> {},
             true -> {
@@ -1426,8 +1400,7 @@ public machine propagate_determined_equations_kahn(
         offsets: @mutable [u64],
         v_count: u64
     )
-        requires v_count <= MAX_COUNTEREXAMPLE_VARS && offsets.length >= v_count + 1u64
-    {
+        requires v_count <= MAX_COUNTEREXAMPLE_VARS && offsets.length >= v_count + 1u64 {
         shift_back(offsets, v_count)
 
         machine shift_back(
@@ -1435,8 +1408,7 @@ public machine propagate_determined_equations_kahn(
             cursor: u64
         )
             requires cursor < rows.length
-            terminates by cursor
-        {
+            terminates by cursor {
             transition cursor > 0u64 {
                 false -> {
                     rows[0u64] = 0u64;
@@ -1456,8 +1428,7 @@ public machine propagate_determined_equations_kahn(
         has_ovr: bool,
         ovr_slot: u64
     ) -> bool
-        requires v_count <= unreached_flags.length
-    {
+        requires v_count <= unreached_flags.length {
         slot < v_count && ((has_ovr && slot == ovr_slot) || !unreached_flags[slot])
     }
 
@@ -1474,8 +1445,7 @@ public machine propagate_determined_equations_kahn(
     ) -> u64
         requires v_count <= unreached_flags.length && v_count <= det_flags.length
         requires end_pos <= inputs.length && pos <= end_pos
-        terminates by end_pos - pos
-    {
+        terminates by end_pos - pos {
         transition pos < end_pos {
             false -> missing_acc,
             true -> {
@@ -1518,8 +1488,7 @@ public machine propagate_determined_equations_kahn(
         requires rem_inputs.length >= eq_rules.length && wl.length >= v_count && in_wl.length >= v_count
         requires rule_index <= eq_rules.length && tail <= wl.length
         ensures result <= wl.length
-        terminates by eq_rules.length - rule_index
-    {
+        terminates by eq_rules.length - rule_index {
         transition rule_index < eq_rules.length {
             false -> tail,
             true -> {
@@ -1585,8 +1554,7 @@ public machine propagate_determined_equations_kahn(
         requires rem_inputs.length >= eq_rules.length && wl.length >= v_count && in_wl.length >= v_count
         requires end_pos <= watch_list.length && pos <= end_pos && tail <= wl.length
         ensures result <= wl.length
-        terminates by end_pos - pos
-    {
+        terminates by end_pos - pos {
         transition pos < end_pos {
             false -> tail,
             true -> {
@@ -1669,8 +1637,7 @@ public machine propagate_determined_equations_kahn(
         requires offsets.length >= v_count + 1u64 && rem_inputs.length >= eq_rules.length
         requires wl.length >= v_count && in_wl.length >= v_count
         requires head <= tail && tail <= wl.length
-        terminates by budget
-    {
+        terminates by budget {
         transition head >= tail || budget == 0u64 {
             true -> {},
             false -> {
@@ -1749,8 +1716,7 @@ public machine propagate_determined_equations_kahn(
     ) -> u64
         requires v_count <= det_flags.length && slot_index <= v_count && acc <= slot_index
         ensures result <= v_count
-        terminates by v_count - slot_index
-    {
+        terminates by v_count - slot_index {
         transition slot_index < v_count {
             false -> acc,
             true ->

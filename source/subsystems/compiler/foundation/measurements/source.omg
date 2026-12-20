@@ -232,8 +232,7 @@ machine copy_pool_slice(
     out: @mutable [u8],
     dst_pos: u64
 ) -> u64
-    requires src_off <= 945u64 && src_len <= 945u64 - src_off && dst_pos <= out.length && src_len <= out.length - dst_pos
-{
+    requires src_off <= 945u64 && src_len <= 945u64 - src_off && dst_pos <= out.length && src_len <= out.length - dst_pos {
     copy_loop(src_off, src_len, out, dst_pos, 0u64);
     dst_pos + src_len
 
@@ -245,15 +244,13 @@ machine copy_pool_slice(
         byte_index: u64
     )
         requires src_off <= 945u64 && src_len <= 945u64 - src_off && dst_pos <= out.length && src_len <= out.length - dst_pos && byte_index <= src_len
-        terminates by src_len - byte_index
-    {
+        terminates by src_len - byte_index {
         match byte_index < src_len {
             true -> {
                 out[dst_pos + byte_index] = STAGE_POOL[src_off + byte_index];
                 copy_loop(src_off, src_len, out, dst_pos, byte_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -331,8 +328,7 @@ machine pool_eq_slice(
     buf: @[u8],
     buf_off: u64
 ) -> bool
-    requires src_off <= 945u64 && src_len <= 945u64 - src_off && buf_off <= buf.length && src_len <= buf.length - buf_off
-{
+    requires src_off <= 945u64 && src_len <= 945u64 - src_off && buf_off <= buf.length && src_len <= buf.length - buf_off {
     cmp_loop(src_off, src_len, buf, buf_off, 0u64)
 
     machine cmp_loop(
@@ -343,8 +339,7 @@ machine pool_eq_slice(
         byte_index: u64
     ) -> bool
         requires src_off <= 945u64 && src_len <= 945u64 - src_off && buf_off <= buf.length && src_len <= buf.length - buf_off && byte_index <= src_len
-        terminates by src_len - byte_index
-    {
+        terminates by src_len - byte_index {
         match byte_index < src_len {
             true ->
                 match STAGE_POOL[src_off + byte_index] == buf[buf_off + byte_index] {

@@ -25,8 +25,7 @@ public machine nested_data_classify_body_member_start(
     start: u64,
     end: u64
 ) -> u8
-    requires stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS
-{
+    requires stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS {
     |machine_bodies|::classify_machine_body_member_start(source, stream, start, end)
 }
 

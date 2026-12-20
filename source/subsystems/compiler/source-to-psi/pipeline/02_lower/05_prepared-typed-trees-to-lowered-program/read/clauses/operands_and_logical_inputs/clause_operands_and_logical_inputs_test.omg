@@ -9,8 +9,7 @@ public trait Stage05ClauseOperandsAndLogicalInputsTests {
 
 public machine test_formal_operand_and_envelope_rules()
     satisfies Stage05ClauseOperandsAndLogicalInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable slots: [|op|::FormalSlot; 8];
     slots[0u64] = |op|::FormalSlot {
         symbol: 10u64,
@@ -88,8 +87,7 @@ public machine test_formal_operand_and_envelope_rules()
 
 public machine test_struct_literal_and_applied_op_dedup()
     satisfies Stage05ClauseOperandsAndLogicalInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable authored: [|op|::AuthoredField; 8];
     authored[0u64] = |op|::AuthoredField { field_pos: 1u64, belongs_to_case: true, term_id: 44u64 };
     authored[1u64] = |op|::AuthoredField { field_pos: 0u64, belongs_to_case: true, term_id: 33u64 };
@@ -135,8 +133,7 @@ public machine test_struct_literal_and_applied_op_dedup()
 
 public machine test_logical_subject_path_and_domain_validation()
     satisfies Stage05ClauseOperandsAndLogicalInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable origins: [|inp|::InputOrigin; 8];
     origins[0u64] = |inp|::InputOrigin {
         ordinal: 0u64,
@@ -224,8 +221,7 @@ public machine test_logical_subject_path_and_domain_validation()
 
 public machine test_projected_arrival_validation()
     satisfies Stage05ClauseOperandsAndLogicalInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable req_syms: [u64; 8];
     req_syms[0u64] = 10u64;
     req_syms[1u64] = 20u64;
@@ -252,8 +248,7 @@ public machine test_projected_arrival_validation()
 
 public machine test_mathematical_prefix_validation()
     satisfies Stage05ClauseOperandsAndLogicalInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Transparent non-generic mathematical definition with 3 ordinary parameters:
     // (state: 100, scale: 101, index: 102) -> 200; supplying first 2 leaves (102) -> 200.
     mutable formals: [|op|::MathFormalParam; 8];
@@ -397,8 +392,7 @@ public machine test_mathematical_prefix_validation()
 
 public machine test_operands_and_logical_inputs_entrypoints_wiring()
     satisfies Stage05ClauseOperandsAndLogicalInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let m: bool = |entry|::is_mutable_reference(|inp|::ref_mutable());
     let rec: |op|::AppliedOpRecord = |op|::AppliedOpRecord {
         decl_member: 1u64,

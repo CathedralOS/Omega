@@ -9,16 +9,14 @@ public trait PackedIntegerAndFloatLoweringTests {
 public data PackedIntegerAndFloatLoweringTestFn = machine() crashes? Trap;
 
 public machine run_packed_integer_and_float_lowering_test<const Test: PackedIntegerAndFloatLoweringTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -31,8 +29,7 @@ machine instruction_at(
     instructions: @[|pif|::EmittedInstruction],
     index: u64
 ) -> |pif|::EmittedInstruction
-    crashes? Trap
-{
+    crashes? Trap {
     match index < instructions.length {
         true -> instructions[index],
         false -> {
@@ -45,8 +42,7 @@ machine access_at(
     memory_accesses: @[|pif|::EmittedMemoryAccess],
     index: u64
 ) -> |pif|::EmittedMemoryAccess
-    crashes? Trap
-{
+    crashes? Trap {
     match index < memory_accesses.length {
         true -> memory_accesses[index],
         false -> {
@@ -69,8 +65,7 @@ machine fill_blank_instructions(
     index: u64
 )
     requires index <= instructions.length
-    terminates by instructions.length - index
-{
+    terminates by instructions.length - index {
     transition (index < instructions.length) {
         false -> done(),
         true -> {
@@ -88,8 +83,7 @@ machine fill_blank_accesses(
     index: u64
 )
     requires index <= memory_accesses.length
-    terminates by memory_accesses.length - index
-{
+    terminates by memory_accesses.length - index {
     transition (index < memory_accesses.length) {
         false -> done(),
         true -> {
@@ -104,8 +98,7 @@ machine fill_blank_accesses(
 
 public machine test_lane_geometry_shuffle_patterns_and_feature_gates()
     satisfies PackedIntegerAndFloatLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let info_i8x16: |pif|::PackedLaneFormatInfo = |pif|::packed_lane_format_info(|pif|::PackedLaneFormat::I8x16);
     require_true(info_i8x16.lane_bits == 8u32 && info_i8x16.lane_count == 16u32 && info_i8x16.byte_size == 16u32 && info_i8x16.is_signed && !info_i8x16.is_float);
 
@@ -161,8 +154,7 @@ public machine test_lane_geometry_shuffle_patterns_and_feature_gates()
 
 public machine test_packed_128_integer_and_float_lowering_routes()
     satisfies PackedIntegerAndFloatLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let x86_base: |pif|::TargetSimdCapabilities = |pif|::x86_64_baseline_capabilities();
     let x86_avx2: |pif|::TargetSimdCapabilities = |pif|::x86_64_avx2_fma_capabilities();
     let blank_input: |pif|::PackedInputOperand = |pif|::blank_packed_input();
@@ -545,8 +537,7 @@ public machine test_packed_128_integer_and_float_lowering_routes()
 
 public machine test_checked_crypto_round_lowering()
     satisfies PackedIntegerAndFloatLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let x86_avx2: |pif|::TargetSimdCapabilities = |pif|::x86_64_avx2_fma_capabilities();
     let x86_base: |pif|::TargetSimdCapabilities = |pif|::x86_64_baseline_capabilities();
     let blank_input: |pif|::PackedInputOperand = |pif|::blank_packed_input();
@@ -707,8 +698,7 @@ public machine test_checked_crypto_round_lowering()
 
 public machine test_packed_f32x8_and_f32x16_lowering_tiers()
     satisfies PackedIntegerAndFloatLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let x86_avx512: |pif|::TargetSimdCapabilities = |pif|::x86_64_avx512_capabilities();
     let x86_avx2: |pif|::TargetSimdCapabilities = |pif|::x86_64_avx2_fma_capabilities();
     let arm_base: |pif|::TargetSimdCapabilities = |pif|::aarch64_baseline_capabilities();
@@ -1019,8 +1009,7 @@ public machine test_packed_f32x8_and_f32x16_lowering_tiers()
 
 public machine test_fragmented_scalar_lowering_and_masks()
     satisfies PackedIntegerAndFloatLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Mask planning across AArch64, x86-64, and Wasm64.
     let mask_id: |pif|::MaskLoweringPlan = |pif|::plan_mask_low_bits(|pif|::TargetArchitecture::X86_64, 64u64);
     require_true(diagnostic_matches_ok(mask_id.diagnostic) && mask_id.is_identity && mask_id.mask_bits == |pif|::MAX_U64);
@@ -1294,8 +1283,7 @@ public machine test_fragmented_scalar_lowering_and_masks()
 
 public machine test_convert_f16x8_to_f32x8_paired_and_fallback_selection()
     satisfies PackedIntegerAndFloatLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let zero_ins: |pif|::EmittedInstruction = |pif|::blank_emitted_instruction();
     let zero_acc: |pif|::EmittedMemoryAccess = |pif|::blank_memory_access();
     mutable instructions: [|pif|::EmittedInstruction; 24] = [

@@ -39,8 +39,7 @@ public machine attach_native_bindings_into(
 ) -> NativeBuildSupplyOutcome
     reaches none
     requires count <= out_rows.length
-    ensures result.count <= out_rows.length
-{
+    ensures result.count <= out_rows.length {
     match selection_ids.length == 0u64 {
         true -> NativeBuildSupplyOutcome { status: NATIVE_ATTACH_OK, count: count },
         false ->
@@ -61,8 +60,7 @@ public machine attach_native_bindings_into(
         requires selection_index <= selection_ids.length
         requires count <= out_rows.length
         ensures result.count <= out_rows.length
-        terminates by selection_ids.length - selection_index
-    {
+        terminates by selection_ids.length - selection_index {
         match selection_index == selection_ids.length {
             true -> NativeBuildSupplyOutcome { status: NATIVE_ATTACH_OK, count: count },
             false ->
@@ -86,8 +84,7 @@ public machine attach_native_bindings(
     evaluation_id: u64,
     output: @mutable NativeBuildSupplyTable
 ) -> u8
-    reaches none
-{
+    reaches none {
     let bounded_count: u64 = match output.count <= MAX_NATIVE_SUPPLIES {
         true -> output.count,
         false -> MAX_NATIVE_SUPPLIES

@@ -455,8 +455,7 @@ machine read_entries(
     kind: ListKind,
     remaining: u64
 ) -> u32
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0 {
         true -> OK,
         false -> {

@@ -20,8 +20,7 @@ public machine psi_types_values_take_opaque_storage_shapes(
 ) -> |opq|::SavedOpaqueShapes
     requires types_len <= types.length
     requires opaque_len <= opaque_ids.length
-    requires opaque_len <= 16u64
-{
+    requires opaque_len <= 16u64 {
     |opq|::take_opaque_storage_shapes(types, types_len, opaque_ids, opaque_len)
 }
 
@@ -33,8 +32,7 @@ public machine psi_types_values_take_opaque_storage_shapes_into(
     out_items: @mutable [|opq|::SavedOpaqueShape]
 ) -> |opq|::SavedOpaqueShapesHeader
     requires types_len <= types.length
-    requires opaque_len <= opaque_ids.length
-{
+    requires opaque_len <= opaque_ids.length {
     |opq|::take_opaque_storage_shapes_into(types, types_len, opaque_ids, opaque_len, out_items)
 }
 
@@ -45,8 +43,7 @@ public machine psi_types_values_restore_opaque_storage_shapes_into(
     types_len: u64,
     seen_slots: @mutable [bool]
 ) -> u8
-    requires types_len <= types.length
-{
+    requires types_len <= types.length {
     |opq|::restore_opaque_storage_shapes_into(header, saved, types, types_len, seen_slots)
 }
 

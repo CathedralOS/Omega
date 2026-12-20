@@ -12,8 +12,7 @@ machine require_true(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         _ -> {
@@ -24,8 +23,7 @@ machine require_true(
 
 public machine test_matrix_search_and_short_circuit_clause_pruning()
     satisfies ExhaustivenessTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 2 axes: axis 0 is Bool (arity 2), axis 1 is 3-case sum (arity 3).
     let axes: [|ms|::FiniteAxis; 2] = [
         |ms|::FiniteAxis { subject_id: 1u32, epoch: 0u32, is_bool: true, arity: 2u64 },
@@ -178,8 +176,7 @@ public machine test_matrix_search_and_short_circuit_clause_pruning()
 
 public machine test_arm_dispatch_default_fast_path_compare_pair_and_storage_epochs()
     satisfies ExhaustivenessTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_c: |ad|::CompareRecord = |ad|::CompareRecord {
         left_id: 0u32,
         right_id: 0u32,
@@ -307,8 +304,7 @@ public machine test_arm_dispatch_default_fast_path_compare_pair_and_storage_epoc
 
 public machine test_shared_read_scalar_and_index_element_types()
     satisfies ExhaustivenessTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 0: SharedRef -> 1 (Constrained -> 2: NamedOrdinaryData)
     // 3: ExclusiveRef -> 2 (NamedOrdinaryData)
     // 4: Constrained -> 5 (NamedPrimitive)
@@ -365,8 +361,7 @@ public machine test_shared_read_scalar_and_index_element_types()
 
 public machine test_unique_coverage_compaction_and_guard_mutation_risk()
     satisfies ExhaustivenessTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable rows: [|ss|::CoverageBindingRow; 5] = [
         |ss|::CoverageBindingRow {
             symbol_key: 10u64,
@@ -450,8 +445,7 @@ public machine test_unique_coverage_compaction_and_guard_mutation_risk()
 
 public machine test_indexed_data_positions_and_binding_pass_convergence()
     satisfies ExhaustivenessTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_slot: |ss|::DataPositionSlot = |ss|::DataPositionSlot { present: false, data_index: 0u32 };
     let slots: [|ss|::DataPositionSlot; 4] = [
         empty_slot,
@@ -475,8 +469,7 @@ public machine test_indexed_data_positions_and_binding_pass_convergence()
 
 public machine test_wired_all_exhaustiveness_entrypoints()
     satisfies ExhaustivenessTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let no_arms: [|ad|::GuardArm; 0] = [];
     mutable no_cmp: [|ad|::CompareRecord; 0] = [];
     let dv: |ad|::DispatchVerdict = |entry|::exhaustiveness_check_single_subject_dispatch(@no_arms[..], 0u64, @mutable no_cmp[..]);

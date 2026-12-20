@@ -234,8 +234,7 @@ machine scan_largest_placed_local(
 ) -> FunctionFrameLayoutResult
     requires local_count <= out_locals.length
     requires local_index <= local_count
-    terminates by local_count - local_index
-{
+    terminates by local_count - local_index {
     match local_index < local_count {
         false ->
             FunctionFrameLayoutResult {
@@ -290,8 +289,7 @@ public machine plan_function_frame_layout(
     requires local_count <= local_slots.length
     requires stable_loan_count <= stable_loans.length
     requires callee_save_count <= callee_save_slots.length
-    requires local_count <= out_locals.length
-{
+    requires local_count <= out_locals.length {
     let stack_align: u64 = contract.stack_alignment_bytes as u64;
     let invalid_contract: bool = contract.abi > ABI_DARWIN_ARM64 || contract.continuation_kind > CUSTODY_LINK_REGISTER || contract.preservation_placement > PRESERVE_BELOW_LOCALS
         || policy > POLICY_CANONICAL_SAVED_RETURN || stack_align == 0u64 || !is_power_of_two_u64(stack_align) || contract.commit_granule_bytes == 0u64
@@ -405,8 +403,7 @@ machine scan_outgoing_args(
     requires idx <= count
     requires count <= outgoing_args.length
     requires stack_align > 0u64
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> OutgoingScan { status: LAYOUT_OK, extent: extent },
         false -> {
@@ -471,8 +468,7 @@ machine outgoing_overlaps_earlier(
 ) -> bool
     requires j <= limit
     requires limit <= outgoing_args.length
-    terminates by limit - j
-{
+    terminates by limit - j {
     match j >= limit {
         true -> false,
         false -> {
@@ -515,8 +511,7 @@ machine callee_save_conflicts_earlier(
 ) -> bool
     requires j <= limit
     requires limit <= slots.length
-    terminates by limit - j
-{
+    terminates by limit - j {
     match j >= limit {
         true -> false,
         false -> {
@@ -543,8 +538,7 @@ machine validate_callee_save_slots(
 ) -> bool
     requires idx <= count
     requires count <= slots.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> true,
         false -> {
@@ -574,8 +568,7 @@ machine max_callee_save_alignment(
 ) -> u64
     requires idx <= count
     requires count <= slots.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> cur_max,
         false -> {
@@ -660,8 +653,7 @@ machine place_local_slots(
     requires count <= out_locals.length
     requires pad_start <= pad_end
     requires stack_align > 0u64
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> LocalPlaceRes { status: LAYOUT_OK, extent: extent },
         false -> {
@@ -741,8 +733,7 @@ machine local_id_seen_earlier(
 ) -> bool
     requires j <= limit
     requires limit <= local_slots.length
-    terminates by limit - j
-{
+    terminates by limit - j {
     match j >= limit {
         true -> false,
         false -> {
@@ -764,8 +755,7 @@ machine check_stable_loans(
     requires idx <= loan_count
     requires loan_count <= stable_loans.length
     requires local_count <= placed_locals.length
-    terminates by loan_count - idx
-{
+    terminates by loan_count - idx {
     match idx >= loan_count {
         true -> true,
         false -> {
@@ -786,8 +776,7 @@ machine placed_contains_id(
 ) -> bool
     requires idx <= count
     requires count <= placed_locals.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> false,
         false -> {
@@ -808,8 +797,7 @@ machine can_shift_callee_save_slots(
 ) -> bool
     requires idx <= count
     requires count <= slots.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> true,
         false -> {
@@ -836,8 +824,7 @@ machine shift_callee_save_slots(
 ) -> bool
     requires idx <= count
     requires count <= slots.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> true,
         false -> {
@@ -867,8 +854,7 @@ machine any_local_needs_aligned_activation(
 ) -> bool
     requires idx <= count
     requires count <= local_slots.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> false,
         false -> {
@@ -888,8 +874,7 @@ machine all_locals_are_spills(
 ) -> bool
     requires idx <= count
     requires count <= local_slots.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> true,
         false -> {
@@ -905,8 +890,7 @@ machine compute_probe_touches(
     committed: u64,
     granule: u64
 ) -> u64
-    requires granule > 0u64
-{
+    requires granule > 0u64 {
     match committed > granule {
         true -> {
             let q: u64 = committed / granule;
@@ -940,8 +924,7 @@ machine verify_locals_disjoint_and_in_bounds(
     requires count <= placed_locals.length
     requires frame_size <= MAX_FRAME_BYTES
     requires stack_align > 0u64
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> true,
         false -> {
@@ -978,8 +961,7 @@ machine local_overlaps_earlier(
     requires j <= limit
     requires limit <= placed_locals.length
     requires stack_align > 0u64
-    terminates by limit - j
-{
+    terminates by limit - j {
     match j >= limit {
         true -> false,
         false -> {
@@ -1026,8 +1008,7 @@ machine finalize_frame_geometry(
     requires local_count <= out_locals.length
     requires callee_save_count <= callee_save_slots.length
     requires contract.stack_alignment_bytes > 0u32
-    requires contract.commit_granule_bytes > 0u64
-{
+    requires contract.commit_granule_bytes > 0u64 {
     let stack_align: u64 = contract.stack_alignment_bytes as u64;
     let is_low_pres: bool = contract.preservation_placement == PRESERVE_BELOW_LOCALS;
     let pres_off_res: CheckedU64 = match is_low_pres {
@@ -1121,8 +1102,7 @@ machine finalize_custody_and_probe(
     requires local_count <= out_locals.length
     requires callee_save_count <= callee_save_slots.length
     requires stack_align > 0u64
-    requires contract.commit_granule_bytes > 0u64
-{
+    requires contract.commit_granule_bytes > 0u64 {
     match contract.continuation_kind {
         0u8 -> {
             let locals_need_aligned: bool = any_local_needs_aligned_activation(0u64, local_count, contract.entry_residue_bytes, local_slots);
@@ -1277,8 +1257,7 @@ machine finish_layout_checks(
     requires granule > 0u64
     requires stack_align > 0u64
     requires local_count <= out_locals.length
-    requires callee_save_count <= callee_save_slots.length
-{
+    requires callee_save_count <= callee_save_slots.length {
     match frame_size > MAX_FRAME_BYTES {
         true -> scan_largest_placed_local(0u64, local_count, out_locals, false, 0u64, 0u32, outgoing_extent, frame_size),
         false -> {

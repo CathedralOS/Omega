@@ -145,8 +145,7 @@ machine occupied(
     index: u64
 ) -> bool
     requires index <= bindings.length
-    terminates by bindings.length - index
-{
+    terminates by bindings.length - index {
     transition {
         index == bindings.length -> false,
         bindings[index].importer_source_id == source && bindings[index].import_ordinal == ordinal -> true,

@@ -15,8 +15,7 @@ machine require_true(
     condition: bool
 )
     ensures condition
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -30,8 +29,7 @@ machine put_u8(
     buffer: @mutable [u8],
     value: u8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|wire|::write_u8(writer, buffer, value) == |codec|::CODEC_OK);
 }
 
@@ -40,8 +38,7 @@ machine put_bool(
     buffer: @mutable [u8],
     value: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|wire|::write_bool(writer, buffer, value) == |codec|::CODEC_OK);
 }
 
@@ -50,8 +47,7 @@ machine put_u16(
     buffer: @mutable [u8],
     value: u16
 )
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|wire|::write_u16(writer, buffer, value) == |codec|::CODEC_OK);
 }
 
@@ -60,8 +56,7 @@ machine put_u32(
     buffer: @mutable [u8],
     value: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|wire|::write_u32(writer, buffer, value) == |codec|::CODEC_OK);
 }
 
@@ -70,8 +65,7 @@ machine put_u64(
     buffer: @mutable [u8],
     value: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|wire|::write_u64(writer, buffer, value) == |codec|::CODEC_OK);
 }
 
@@ -80,8 +74,7 @@ machine put_id(
     buffer: @mutable [u8],
     identity: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|wire|::write_id(writer, buffer, identity) == |codec|::CODEC_OK);
 }
 
@@ -90,8 +83,7 @@ machine put_string(
     buffer: @mutable [u8],
     text: @[u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|wire|::write_string(writer, buffer, text) == |codec|::CODEC_OK);
 }
 
@@ -100,8 +92,7 @@ machine put_bytes_span(
     buffer: @mutable [u8],
     payload: @[u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|wire|::write_len(writer, buffer, payload.length) == |codec|::CODEC_OK);
     require_true(|wire|::write_bytes(writer, buffer, payload) == |codec|::CODEC_OK);
 }
@@ -111,8 +102,7 @@ machine put_digest(
     buffer: @mutable [u8],
     seed: u8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     write_digest_bytes(writer, buffer, seed, 0u64);
 
     machine write_digest_bytes(
@@ -123,8 +113,7 @@ machine put_digest(
     )
         requires byte_index <= |layouts|::DIGEST_BYTE_LENGTH
         terminates by |layouts|::DIGEST_BYTE_LENGTH - byte_index
-        crashes? Trap
-    {
+        crashes? Trap {
         transition byte_index == |layouts|::DIGEST_BYTE_LENGTH {
             true -> {},
             false -> {
@@ -145,8 +134,7 @@ machine put_target_input(
     case_tag_alignment: u64,
     little_endian: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     put_string(writer, buffer, target_name);
     put_u64(writer, buffer, pointer_size);
     put_u64(writer, buffer, pointer_alignment);
@@ -168,8 +156,7 @@ machine put_schema_field(
     field_kind: u8,
     layout_source: u8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     put_id(writer, buffer, record_field);
     put_id(writer, buffer, schema_field);
     put_u64(writer, buffer, field_key);
@@ -189,8 +176,7 @@ machine put_layout_slot_at(
     buffer: @mutable [u8],
     byte_offset: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     put_u8(writer, buffer, |layouts|::LAYOUT_SLOT_AT);
     put_u64(writer, buffer, byte_offset);
 }
@@ -204,8 +190,7 @@ machine put_layout_slot_bits(
     source_lsb: u64,
     width: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     put_u8(writer, buffer, |layouts|::LAYOUT_SLOT_BITS);
     put_u64(writer, buffer, container);
     put_u64(writer, buffer, container_width);
@@ -218,8 +203,7 @@ machine assert_target_status(
     bytes: @[u8],
     expected_status: u8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     mutable target_rows: [|layouts|::TargetLayoutApplicationRow; 2];
     let decoded: |layouts|::TargetLayoutCatalogResult = |layouts|::decode_target_layout_applications(bytes, 0u64, @mutable target_rows[..]);
     require_true(decoded.status == expected_status);
@@ -233,8 +217,7 @@ machine assert_native_status(
     bytes: @[u8],
     expected_status: u8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     mutable native_rows: [|layouts|::NativeLayoutRecordRow; 2];
     let decoded: |layouts|::NativeLayoutCatalogResult = |layouts|::decode_native_layouts(bytes, 0u64, @mutable native_rows[..]);
     require_true(decoded.status == expected_status);
@@ -246,8 +229,7 @@ machine assert_native_status(
 
 public machine test_empty_layout_catalogs_and_offset_handling()
     satisfies LayoutCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_pair: @[u8] = "\xff\0\0\0\0\0\0\0\0\xaa";
     mutable target_rows: [|layouts|::TargetLayoutApplicationRow; 1];
     mutable native_rows: [|layouts|::NativeLayoutRecordRow; 1];
@@ -276,8 +258,7 @@ public machine test_empty_layout_catalogs_and_offset_handling()
 
 public machine test_target_layout_applications_abi_four_five_six()
     satisfies LayoutCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buffer: [u8; 1024];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
 
@@ -481,8 +462,7 @@ public machine test_target_layout_applications_abi_four_five_six()
 
 public machine test_native_layouts_placements_optionals_and_demands()
     satisfies LayoutCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buffer: [u8; 1024];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
 
@@ -599,8 +579,7 @@ public machine test_native_layouts_placements_optionals_and_demands()
 
 public machine test_combined_layout_catalogs_sequential_and_rollback()
     satisfies LayoutCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buffer: [u8; 512];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
 
@@ -690,8 +669,7 @@ public machine test_combined_layout_catalogs_sequential_and_rollback()
 
 public machine test_target_layout_negative_rejections()
     satisfies LayoutCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buffer: [u8; 512];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
 
@@ -885,8 +863,7 @@ public machine test_target_layout_negative_rejections()
 
 public machine test_native_layout_negative_rejections()
     satisfies LayoutCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buffer: [u8; 512];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
 
@@ -1008,8 +985,7 @@ public machine test_native_layout_negative_rejections()
 
 public machine test_encode_natural_native_layout_record_round_trip()
     satisfies LayoutCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buffer: [u8; 128];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     put_u32(@mutable writer, @mutable buffer[..], 1u32);

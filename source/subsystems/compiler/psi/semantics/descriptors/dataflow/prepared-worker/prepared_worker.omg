@@ -39,8 +39,7 @@ public data BodyResultSlot [copy] {
 public machine origin_allowed_in_prepared_worker(
     origin: BodyOriginEntry
 ) -> bool
-    reaches none
-{
+    reaches none {
     match origin {
         BodyOriginEntry::IncomingSlot { position as incoming_position } -> incoming_position == 0u32,
         BodyOriginEntry::Literal -> true,
@@ -52,8 +51,7 @@ public machine origin_allowed_in_prepared_worker(
 machine carries_activation_backing(
     origin: BodyOriginEntry
 ) -> bool
-    reaches none
-{
+    reaches none {
     match origin {
         BodyOriginEntry::ProducedContents { has_activation_backing as present } -> present,
         _ -> false
@@ -66,8 +64,7 @@ public machine find_activation_backing_coordinate(
     slots: @[BodyResultSlot],
     origins: @[BodyOriginEntry]
 ) -> ActivationBackingCoordinate
-    reaches none
-{
+    reaches none {
     walk(slots, origins, 0u64)
 
     machine walk(
@@ -77,8 +74,7 @@ public machine find_activation_backing_coordinate(
     ) -> ActivationBackingCoordinate
         reaches none
         requires slot_index <= slots.length
-        terminates by slots.length - slot_index
-    {
+        terminates by slots.length - slot_index {
         let missing: ActivationBackingCoordinate = ActivationBackingCoordinate { found: false, slot_index: 0u64, origin_index: 0u64 };
         transition slot_index < slots.length {
             false -> missing,
@@ -109,8 +105,7 @@ public machine find_activation_backing_coordinate(
     ) -> u64
         reaches none
         requires index <= origins.length
-        terminates by origins.length - index
-    {
+        terminates by origins.length - index {
         transition index < origins.length {
             false -> origins.length,
             true ->
@@ -131,8 +126,7 @@ machine worker_path_lower_bound(
     reaches none
     requires start <= paths.length && span <= paths.length - start
     ensures result <= paths.length
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> start,
         false -> {
@@ -158,8 +152,7 @@ public machine worker_result_handle(
     target_path_id: u64
 ) -> u64
     reaches none
-    ensures result <= worker_result_paths.length
-{
+    ensures result <= worker_result_paths.length {
     let position: u64 = worker_path_lower_bound(worker_result_paths, 0u64, worker_result_paths.length, target_path_id);
     match position < worker_result_paths.length && worker_result_paths[position] == target_path_id {
         true -> position + 1u64,
@@ -179,8 +172,7 @@ public machine build_sorted_worker_result_paths(
     out_paths: @mutable [u64]
 ) -> WorkerResultPaths
     reaches none
-    ensures result.count <= out_paths.length
-{
+    ensures result.count <= out_paths.length {
     insert_loop(raw_paths, 0u64, out_paths, 0u64)
 
     machine shift_right(
@@ -190,8 +182,7 @@ public machine build_sorted_worker_result_paths(
     )
         reaches none
         requires position <= cursor && cursor < paths.length
-        terminates by cursor - position
-    {
+        terminates by cursor - position {
         match cursor == position {
             true -> {},
             false -> {
@@ -212,8 +203,7 @@ public machine build_sorted_worker_result_paths(
         requires index <= input.length
         requires count <= paths.length
         ensures result.count <= paths.length
-        terminates by input.length - index
-    {
+        terminates by input.length - index {
         match index >= input.length {
             true -> WorkerResultPaths { ok: true, count: count },
             false -> {
@@ -249,8 +239,7 @@ machine all_slot_origins_allowed(
 ) -> bool
     reaches none
     requires index <= origins.length
-    terminates by origins.length - index
-{
+    terminates by origins.length - index {
     transition index < origins.length {
         false -> true,
         true ->
@@ -264,8 +253,7 @@ machine all_slot_origins_allowed(
 machine all_entries_non_empty(
     entry_has_origins: @[bool]
 ) -> bool
-    reaches none
-{
+    reaches none {
     walk(entry_has_origins, 0u64)
 
     machine walk(
@@ -274,8 +262,7 @@ machine all_entries_non_empty(
     ) -> bool
         reaches none
         requires entry_index <= entry_has_origins.length
-        terminates by entry_has_origins.length - entry_index
-    {
+        terminates by entry_has_origins.length - entry_index {
         transition entry_index < entry_has_origins.length {
             false -> true,
             true ->
@@ -295,8 +282,7 @@ machine copy_coverage(
     reaches none
     requires source.length == destination.length
     requires index <= source.length
-    terminates by source.length - index
-{
+    terminates by source.length - index {
     transition index < source.length {
         false -> index,
         true -> {
@@ -319,8 +305,7 @@ public machine validate_prepared_worker_summary(
 ) -> u8
     reaches none
     requires worker_result_paths.length == worker_result_non_empty.length
-    requires worker_result_paths.length == coverage.length
-{
+    requires worker_result_paths.length == coverage.length {
     transition body_has_unknown {
         true -> WORKER_SUMMARY_UNKNOWN_RESULT,
         false -> {
@@ -351,8 +336,7 @@ public machine validate_prepared_worker_summary(
         reaches none
         requires worker_result_paths.length == covered.length
         requires slot_index <= body_slots.length
-        terminates by body_slots.length - slot_index
-    {
+        terminates by body_slots.length - slot_index {
         transition slot_index < body_slots.length {
             false ->
                 match all_entries_non_empty(@covered[..]) {

@@ -99,8 +99,7 @@ machine verify_public_intervals_loop(
 ) -> u8
     requires interval_count <= intervals.length
     requires interval_index <= interval_count
-    terminates by interval_count - interval_index
-{
+    terminates by interval_count - interval_index {
     match interval_index == interval_count {
         true -> RECORD_INTERVAL_OK,
         false -> {
@@ -160,8 +159,7 @@ machine find_completed_schema_loop(
     requires count <= entries.length
     requires low_index <= count
     requires span <= count - low_index
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> SCHEMA_NODE_NOT_FOUND,
         false -> {
@@ -251,8 +249,7 @@ machine find_field_index_by_offset_loop(
     requires count <= fields_by_offset.length
     requires low_index <= count
     requires span <= count - low_index
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> SCHEMA_NODE_NOT_FOUND,
         false -> {
@@ -283,8 +280,7 @@ machine find_field_index_by_offset(
     hint: u64,
     target_offset: u64
 ) -> u64
-    requires count <= fields_by_offset.length
-{
+    requires count <= fields_by_offset.length {
     match hint < count && fields_by_offset[hint].byte_offset == target_offset {
         true -> hint,
         false ->
@@ -311,8 +307,7 @@ machine find_reference_index_by_offset_loop(
     requires count <= references_by_offset.length
     requires low_index <= count
     requires span <= count - low_index
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> SCHEMA_NODE_NOT_FOUND,
         false -> {
@@ -343,8 +338,7 @@ machine find_reference_index_by_offset(
     hint: u64,
     target_offset: u64
 ) -> u64
-    requires count <= references_by_offset.length
-{
+    requires count <= references_by_offset.length {
     match hint < count && references_by_offset[hint].byte_offset == target_offset {
         true -> hint,
         false ->
@@ -403,8 +397,7 @@ machine match_array_elements_loop(
     requires field_count <= fields_by_offset.length
     requires element_index <= element_count
     requires start_field_index <= field_count
-    terminates by element_count - element_index
-{
+    terminates by element_count - element_index {
     match element_index == element_count {
         true -> true,
         false -> {
@@ -476,8 +469,7 @@ machine checked_mul_u64_loop(
     right: u64,
     accumulator: u64
 ) -> CheckedU64
-    terminates by right
-{
+    terminates by right {
     match right == 0u64 {
         true -> CheckedU64 { ok: true, value: accumulator },
         false -> {
@@ -524,8 +516,7 @@ machine match_integer_record_loop(
     requires contract_index <= contract_count
     requires field_count <= fields_by_offset.length
     requires reference_count <= references_by_offset.length
-    terminates by contract_count - contract_index
-{
+    terminates by contract_count - contract_index {
     match contract_index == contract_count {
         true -> {
             let aligned_extent: CheckedU64 = checked_align_up(current_offset, required_alignment);
@@ -728,8 +719,7 @@ machine find_dimension_for_position(
 ) -> u64
     requires dimension_count <= dimensions.length
     requires dimension_index <= dimension_count
-    terminates by dimension_count - dimension_index
-{
+    terminates by dimension_count - dimension_index {
     match dimension_index == dimension_count {
         true -> SCHEMA_NODE_NOT_FOUND,
         false ->
@@ -748,8 +738,7 @@ machine dimension_position_seen_before(
 ) -> bool
     requires limit_index <= dimensions.length
     requires scan_index <= limit_index
-    terminates by limit_index - scan_index
-{
+    terminates by limit_index - scan_index {
     match scan_index < limit_index {
         false -> false,
         true ->
@@ -768,8 +757,7 @@ machine validate_scalar_dimensions_loop(
 ) -> bool
     requires dimension_count <= dimensions.length
     requires dimension_index <= dimension_count
-    terminates by dimension_count - dimension_index
-{
+    terminates by dimension_count - dimension_index {
     match dimension_index == dimension_count {
         true -> true,
         false -> {
@@ -802,8 +790,7 @@ machine resolve_scalar_repetition_loop(
     requires segment_count <= actual_segments.length
     requires segment_index <= segment_count
     requires dimension_count <= dimensions.length
-    terminates by segment_count - segment_index
-{
+    terminates by segment_count - segment_index {
     match segment_index == segment_count {
         true -> {
             let fits: bool = (current_offset <= allocation_byte_size) && (scalar_byte_extent <= (allocation_byte_size - current_offset));
@@ -971,8 +958,7 @@ machine completed_shape_hash_slot(
     semantic_type_id: u64,
     public_shape_id: u16
 ) -> u64
-    ensures result < COMPLETED_SHAPE_SLOT_COUNT
-{
+    ensures result < COMPLETED_SHAPE_SLOT_COUNT {
     let low_half: u64 = semantic_type_id & 4294967295u64;
     let high_half: u64 = (semantic_type_id >> 32u64) & 4294967295u64;
     let shape_mix: u64 = (public_shape_id as u64) * 3266489917u64;
@@ -989,8 +975,7 @@ machine completed_shape_linear_find(
 ) -> u64
     requires entry_index <= COMPLETED_SHAPE_MAX_ENTRIES
     ensures result <= COMPLETED_SHAPE_MAX_ENTRIES
-    terminates by COMPLETED_SHAPE_MAX_ENTRIES - entry_index
-{
+    terminates by COMPLETED_SHAPE_MAX_ENTRIES - entry_index {
     match entry_index < table.entry_count && entry_index < COMPLETED_SHAPE_MAX_ENTRIES {
         false -> COMPLETED_SHAPE_MAX_ENTRIES,
         true ->
@@ -1011,8 +996,7 @@ machine completed_shape_probe_find(
     requires slot_position < COMPLETED_SHAPE_SLOT_COUNT
     requires probe_step <= COMPLETED_SHAPE_SLOT_COUNT
     ensures result <= COMPLETED_SHAPE_MAX_ENTRIES
-    terminates by COMPLETED_SHAPE_SLOT_COUNT - probe_step
-{
+    terminates by COMPLETED_SHAPE_SLOT_COUNT - probe_step {
     match probe_step < COMPLETED_SHAPE_SLOT_COUNT {
         false -> COMPLETED_SHAPE_MAX_ENTRIES,
         true -> {
@@ -1047,8 +1031,7 @@ machine completed_shape_place_slot(
     requires entry_index < COMPLETED_SHAPE_MAX_ENTRIES
     requires slot_position < COMPLETED_SHAPE_SLOT_COUNT
     requires probe_step <= COMPLETED_SHAPE_SLOT_COUNT
-    terminates by COMPLETED_SHAPE_SLOT_COUNT - probe_step
-{
+    terminates by COMPLETED_SHAPE_SLOT_COUNT - probe_step {
     transition probe_step < COMPLETED_SHAPE_SLOT_COUNT {
         false -> {},
         true -> {
@@ -1068,8 +1051,7 @@ machine completed_shape_rebuild_slots(
     entry_index: u64
 )
     requires entry_index <= COMPLETED_SHAPE_MAX_ENTRIES
-    terminates by COMPLETED_SHAPE_MAX_ENTRIES - entry_index
-{
+    terminates by COMPLETED_SHAPE_MAX_ENTRIES - entry_index {
     transition entry_index < table.entry_count && entry_index < COMPLETED_SHAPE_MAX_ENTRIES {
         false -> {},
         true -> {
@@ -1172,8 +1154,7 @@ machine clear_shape_u32_slots_loop(
     index: u64
 )
     requires index <= slots.length
-    terminates by slots.length - index
-{
+    terminates by slots.length - index {
     transition index == slots.length {
         true -> {},
         false -> {
@@ -1193,8 +1174,7 @@ machine completed_shape_linear_find_slice(
     requires limit <= entries.length
     requires entry_index <= limit
     ensures result <= limit
-    terminates by limit - entry_index
-{
+    terminates by limit - entry_index {
     match entry_index < limit {
         false -> limit,
         true ->
@@ -1217,8 +1197,7 @@ machine completed_shape_probe_find_slice(
     requires limit <= entries.length
     requires slot_position < slots.length
     ensures result <= limit
-    terminates by probes_left
-{
+    terminates by probes_left {
     match probes_left == 0u64 {
         true -> limit,
         false -> {
@@ -1251,8 +1230,7 @@ machine completed_shape_place_slot_slice(
 )
     requires entry_index < 4294967295u64
     requires slot_position < slots.length
-    terminates by probes_left
-{
+    terminates by probes_left {
     transition probes_left == 0u64 {
         true -> {},
         false -> {
@@ -1282,8 +1260,7 @@ machine completed_shape_rebuild_slots_slice(
     requires limit <= 4294967295u64
     requires slots.length > 0u64
     requires entry_index <= limit
-    terminates by limit - entry_index
-{
+    terminates by limit - entry_index {
     transition entry_index == limit {
         true -> {},
         false -> {

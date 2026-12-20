@@ -8,16 +8,14 @@ public trait ComponentSuppliersTests {
 public data ComponentSuppliersTestFn = machine() crashes? Trap;
 
 public machine run_component_suppliers_test<const Test: ComponentSuppliersTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -28,8 +26,7 @@ machine assert_true(
 
 public machine test_diamond_closure_and_sorted_lookup()
     satisfies ComponentSuppliersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Diamond: 100 -> [30, 20], 30 -> [10], 20 -> [10], 10 -> [].
     let roots: [u64; 1] = [100u64];
     let pub_req: [u64; 4] = [100u64, 30u64, 20u64, 10u64];
@@ -77,8 +74,7 @@ public machine test_diamond_closure_and_sorted_lookup()
 
 public machine test_cycle_and_owner_mismatch_refusals()
     satisfies ComponentSuppliersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable stack_kind: [u8; 16];
     mutable stack_pkg: [u64; 16];
     mutable stack_pub: [u64; 16];
@@ -179,8 +175,7 @@ machine init_sorted_dag(
     requires count <= dep_tgt.length
     requires count <= 1000000u64
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> {
             dep_off[count] = count;
@@ -214,8 +209,7 @@ machine fill_u8_slice(
     idx: u64
 ) -> u64
     requires idx <= buf.length
-    terminates by buf.length - idx
-{
+    terminates by buf.length - idx {
     match idx < buf.length {
         false -> buf.length,
         true -> {
@@ -232,8 +226,7 @@ machine verify_sorted_keys_ascending(
 ) -> bool
     requires count <= keys.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> true,
         true -> {
@@ -251,8 +244,7 @@ machine verify_sorted_keys_ascending(
 
 public machine test_verify_suppliers_sorted_and_heapsort()
     satisfies ComponentSuppliersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 32-node chain where root 3200 finishes last and leaf 100 finishes first;
     // also add a second root 1600 to test shared diamond reuse and heapsort ordering.
     mutable pub_req: [u64; 32];

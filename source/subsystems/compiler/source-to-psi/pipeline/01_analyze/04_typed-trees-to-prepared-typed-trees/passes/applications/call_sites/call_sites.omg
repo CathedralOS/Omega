@@ -164,8 +164,7 @@ machine unwrap_constrained_family_loop(
     depth: u64
 ) -> bool
     requires depth <= nodes.length
-    terminates by nodes.length - depth
-{
+    terminates by nodes.length - depth {
     transition depth < nodes.length && carrier < nodes.length {
         false -> false,
         true -> {
@@ -204,8 +203,7 @@ public machine append_body_expression_sites(
     site_count: |output|::OutputCounts
 ) -> |output|::OutputCounts
     requires expression_count <= expressions.length, site_count.written_count <= sites_out.length
-    ensures result.written_count <= sites_out.length
-{
+    ensures result.written_count <= sites_out.length {
     append_body_expression_sites_loop(expressions, expression_count, 0u64, type_nodes, sites_out, site_count)
 }
 
@@ -219,8 +217,7 @@ machine append_body_expression_sites_loop(
 ) -> |output|::OutputCounts
     requires expression_index <= expression_count, expression_count <= expressions.length, site_count.written_count <= sites_out.length
     ensures result.written_count <= sites_out.length
-    terminates by expression_count - expression_index
-{
+    terminates by expression_count - expression_index {
     transition expression_index < expression_count {
         false -> site_count,
         true -> {
@@ -269,8 +266,7 @@ machine find_machine_param_range_loop(
 ) -> u64
     requires machine_index <= machine_count, machine_count <= machines.length
     ensures result <= machine_count
-    terminates by machine_count - machine_index
-{
+    terminates by machine_count - machine_index {
     transition machine_index < machine_count {
         false -> machine_count,
         true ->
@@ -290,8 +286,7 @@ machine all_clause_params_computational_loop(
     requires parameter_offset <= parameter_kinds.length
     requires parameter_count <= parameter_kinds.length - parameter_offset
     requires parameter_index <= parameter_count
-    terminates by parameter_count - parameter_index
-{
+    terminates by parameter_count - parameter_index {
     transition parameter_index < parameter_count {
         false -> true,
         true -> {
@@ -317,8 +312,7 @@ public machine append_clause_sites(
     site_count: |output|::OutputCounts
 ) -> |output|::OutputCounts
     requires expression_count <= expressions.length, machine_count <= machines.length, site_count.written_count <= sites_out.length
-    ensures result.written_count <= sites_out.length
-{
+    ensures result.written_count <= sites_out.length {
     append_clause_sites_loop(expressions, expression_count, 0u64, symbols, machines, machine_count, parameter_kinds, sites_out, site_count)
 }
 
@@ -335,8 +329,7 @@ machine append_clause_sites_loop(
 ) -> |output|::OutputCounts
     requires expression_index <= expression_count, expression_count <= expressions.length, machine_count <= machines.length, site_count.written_count <= sites_out.length
     ensures result.written_count <= sites_out.length
-    terminates by expression_count - expression_index
-{
+    terminates by expression_count - expression_index {
     transition expression_index < expression_count {
         false -> site_count,
         true -> {
@@ -396,8 +389,7 @@ machine count_runtime_bindings_loop(
 ) -> u64
     requires binding_index <= binding_count, binding_count <= bindings.length, found_count <= binding_index
     ensures result <= binding_count
-    terminates by binding_count - binding_index
-{
+    terminates by binding_count - binding_index {
     transition binding_index < binding_count {
         false -> found_count,
         true -> {
@@ -420,8 +412,7 @@ machine write_runtime_prefix_loop(
 ) -> EnterRuntimeOutcome
     requires binding_index <= binding_count, binding_count <= bindings.length, synthesized_count <= write_count, write_count <= merged_arguments.length
     ensures result.new_argument_count <= merged_arguments.length
-    terminates by binding_count - binding_index
-{
+    terminates by binding_count - binding_index {
     transition binding_index < binding_count {
         false -> EnterRuntimeOutcome {
                 rewritten: true,
@@ -459,8 +450,7 @@ machine append_existing_arguments_loop(
 ) -> u64
     requires existing_index <= existing_count, existing_count <= existing_arguments.length, write_count <= merged_arguments.length
     ensures result <= merged_arguments.length
-    terminates by existing_count - existing_index
-{
+    terminates by existing_count - existing_index {
     transition existing_index < existing_count {
         false -> write_count,
         true -> {
@@ -488,8 +478,7 @@ public machine build_runtime_entered_arguments(
     merged_arguments: @mutable [u64]
 ) -> EnterRuntimeOutcome
     requires binding_count <= bindings.length, existing_count <= existing_arguments.length
-    ensures result.new_argument_count <= merged_arguments.length
-{
+    ensures result.new_argument_count <= merged_arguments.length {
     match site_kind == SITE_KIND_MACHINE_VALUE {
         true -> EnterRuntimeOutcome { .. },
         false -> {
@@ -531,8 +520,7 @@ machine has_generic_runtime_callable_contract_loop(
     contract_index: u64
 ) -> bool
     requires contract_index <= contracts.length
-    terminates by contracts.length - contract_index
-{
+    terminates by contracts.length - contract_index {
     transition contract_index < contracts.length {
         false -> false,
         true -> {

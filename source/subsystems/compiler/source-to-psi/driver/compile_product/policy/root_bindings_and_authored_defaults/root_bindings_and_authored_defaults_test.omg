@@ -12,8 +12,7 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     match condition {
         true -> {},
         _ -> {
@@ -24,8 +23,7 @@ machine require_true(
 
 public machine test_root_binding_resolution_narrowing_and_duplicate_slot_refusal()
     satisfies CompilerDriverRootBindingsAndAuthoredDefaultsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let candidates: [|bindings|::MachineBindingCandidate; 3] = [
         |bindings|::MachineBindingCandidate {
             symbol_id: 10u64,
@@ -98,8 +96,7 @@ public machine test_root_binding_resolution_narrowing_and_duplicate_slot_refusal
 
 public machine test_authored_defaults_harvest_and_conflict_refusals()
     satisfies CompilerDriverRootBindingsAndAuthoredDefaultsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let good_stmts: [|defaults|::AuthoredDefaultStatement; 2] = [
         |defaults|::AuthoredDefaultStatement {
             is_call_statement: true,
@@ -160,8 +157,7 @@ public machine test_authored_defaults_harvest_and_conflict_refusals()
 
 public machine test_authored_bindings_use_their_own_visibility()
     satisfies CompilerDriverRootBindingsAndAuthoredDefaultsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Two file aliases expose identically named machines. Each occurrence
     // sees one machine. The last row keeps the hidden name for diagnostics.
     let rows: [|bindings|::MachineBindingCandidate; 3] = [
@@ -223,8 +219,7 @@ public machine test_authored_bindings_use_their_own_visibility()
 
 public machine test_wired_all_root_bindings_and_authored_defaults_entrypoints()
     satisfies CompilerDriverRootBindingsAndAuthoredDefaultsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable stmt: |defaults|::AuthoredDefaultStatement;
     require_true(|entry|::root_bindings_validate_authored_default_statement(stmt) == |defaults|::DEFAULT_NOT_SELECT_PROVIDER_CALL);
 
@@ -241,8 +236,7 @@ public machine test_wired_all_root_bindings_and_authored_defaults_entrypoints()
 
 public machine test_root_bindings_and_authored_defaults_into_exceed_legacy_caps()
     satisfies CompilerDriverRootBindingsAndAuthoredDefaultsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 24 root binding requests (> MAX_ROOT_BINDINGS = 16).
     mutable binding_reqs: [|bindings|::RootBindingRequest; 24];
     fill_root_binding_requests(@mutable binding_reqs[..], 0u64);
@@ -313,8 +307,7 @@ public machine test_root_bindings_and_authored_defaults_into_exceed_legacy_caps(
         reaches none
         requires idx <= reqs.length
         requires reqs.length <= 24u64
-        terminates by reqs.length - idx
-    {
+        terminates by reqs.length - idx {
         match idx == reqs.length {
             true -> {},
             false -> {
@@ -343,8 +336,7 @@ public machine test_root_bindings_and_authored_defaults_into_exceed_legacy_caps(
         reaches none
         requires idx <= stmts.length
         requires stmts.length <= 24u64
-        terminates by stmts.length - idx
-    {
+        terminates by stmts.length - idx {
         match idx == stmts.length {
             true -> {},
             false -> {

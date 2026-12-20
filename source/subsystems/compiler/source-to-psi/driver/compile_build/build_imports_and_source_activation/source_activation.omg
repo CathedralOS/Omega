@@ -47,8 +47,7 @@ public machine check_snapshot_compatibility(
     current_build_helper_identity_id: u64,
     candidate: RetainedSnapshotCandidate
 ) -> u8
-    reaches none
-{
+    reaches none {
     match candidate.purpose != current_purpose || candidate.build_helper_identity_id != current_build_helper_identity_id {
         true -> COMPAT_BUILD_HELPER_SELECTION,
         false ->
@@ -88,8 +87,7 @@ public machine select_best_retained_snapshot(
     current_build_helper_identity_id: u64,
     candidates: @[RetainedSnapshotCandidate]
 ) -> SourceActivationSelection
-    reaches none
-{
+    reaches none {
     scan(current_purpose, current_build_helper_identity_id, candidates, 0u64, false, 0u64, 0u64)
 
     machine scan(
@@ -103,8 +101,7 @@ public machine select_best_retained_snapshot(
     ) -> SourceActivationSelection
         reaches none
         requires candidate_index <= candidates.length
-        terminates by candidates.length - candidate_index
-    {
+        terminates by candidates.length - candidate_index {
         match candidate_index == candidates.length {
             true -> SourceActivationSelection {
                     found: found_any,

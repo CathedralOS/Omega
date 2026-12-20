@@ -28,8 +28,7 @@ public machine aarch64_encode_el1_cpu_feature(
     destination: u8,
     output: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     |el1|::encode_el1_cpu_feature(feature, destination, output)
 }
 
@@ -37,8 +36,7 @@ public machine aarch64_encode_save_fpcr_to_sp_displacement(
     byte_offset: u32,
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     |fc|::encode_save_fpcr_to_sp_displacement(byte_offset, out)
 }
 
@@ -53,8 +51,7 @@ public machine aarch64_word_mov(
     rd: u8,
     rm: u8
 ) -> u32
-    requires rd < 32u8 && rm < 32u8
-{
+    requires rd < 32u8 && rm < 32u8 {
     |sfe|::word_mov(rd, rm)
 }
 
@@ -68,8 +65,7 @@ public machine aarch64_append_callback_field_fragment(
     placement: |sf|::LayoutPlacementReport
 ) -> |io|::AppendBytesResult
     requires position <= output.length
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     |cfe|::append_aarch64_callback_field_fragment(output, position, source_register, root_register, fragment_register, container_register, placement)
 }
 
@@ -77,8 +73,7 @@ public machine aarch64_encode_direct_call_template(
     is_tail: bool,
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     |cjm|::encode_direct_call_template(is_tail, out)
 }
 
@@ -91,8 +86,7 @@ public machine aarch64_macho_sysctl_name_for_feature(
 public machine aarch64_address_word_count(
     amount: u64
 ) -> u64
-    ensures result <= 4503599627370497u64
-{
+    ensures result <= 4503599627370497u64 {
     |io|::address_word_count(amount)
 }
 
@@ -101,8 +95,7 @@ public machine aarch64_word_rr(
     rd: u8,
     rn: u8
 ) -> u32
-    requires rd < 32u8 && rn < 32u8
-{
+    requires rd < 32u8 && rn < 32u8 {
     |sfs|::word_rr(op, rd, rn)
 }
 
@@ -113,8 +106,7 @@ public machine aarch64_word_fmadd(
     vm: u8,
     va: u8
 ) -> u32
-    requires vd < 32u8 && vn < 32u8 && vm < 32u8 && va < 32u8
-{
+    requires vd < 32u8 && vn < 32u8 && vm < 32u8 && va < 32u8 {
     |blf|::word_fmadd(double, vd, vn, vm, va)
 }
 
@@ -143,8 +135,7 @@ public machine aarch64_word_neon_rrr(
     vn: u8,
     vm: u8
 ) -> u32
-    requires vd < 32u8 && vn < 32u8 && vm < 32u8
-{
+    requires vd < 32u8 && vn < 32u8 && vm < 32u8 {
     |pn|::word_neon_rrr(base, vd, vn, vm)
 }
 
@@ -155,8 +146,7 @@ public machine aarch64_encode_packed_mem_align_right_bytes(
     destination_pointer: u8,
     output: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     |pnmo|::encode_packed_mem_align_right_bytes(byte_count, left_pointer, right_pointer, destination_pointer, output)
 }
 
@@ -166,8 +156,7 @@ public machine aarch64_encode_table_lookup_raw_u8x16_reg(
     destination_vec: u8,
     output: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     |pnro|::encode_table_lookup_raw_u8x16_reg(table_vec, indices_vec, destination_vec, output)
 }
 
@@ -178,8 +167,7 @@ public machine aarch64_encode_fused_cbnz(
     byte_displacement: i64
 ) -> |io|::AppendBytesResult
     requires position <= output.length
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     |sfe|::encode_fused_compare_i64_zero_branch_nonzero_to_cbnz(output, position, register, byte_displacement)
 }
 
@@ -187,8 +175,7 @@ public machine aarch64_assemble_plan_words(
     plan: @[|sfe|::PlanStep],
     output: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     |sfe|::assemble_plan_words(plan, output)
 }
 
@@ -197,8 +184,7 @@ public machine aarch64_encode_prefetch_read(
     streaming: bool,
     output: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     |sfs|::encode_prefetch_read(base_register, streaming, output)
 }
 
@@ -208,8 +194,7 @@ public machine aarch64_encode_materialize_scalar_float_immediate(
     destination_vec: u8,
     output: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     |pnro|::encode_materialize_scalar_float_immediate(is_binary64, bits, destination_vec, output)
 }
 
@@ -219,7 +204,6 @@ public machine aarch64_encode_packed_from_gpr64_pair(
     destination_vec: u8,
     output: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     |pnro|::encode_packed_from_gpr64_pair(low_gpr, high_gpr, destination_vec, output)
 }

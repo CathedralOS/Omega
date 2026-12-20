@@ -65,8 +65,7 @@ machine digest32_eq_loop(
     i: u64
 ) -> bool
     requires i <= 32u64
-    terminates by 32u64 - i
-{
+    terminates by 32u64 - i {
     match i < 32u64 {
         false -> true,
         _ ->
@@ -85,8 +84,7 @@ machine find_field_by_id(
     found_idx: u64
 ) -> |sch|::OptIndex
     requires i <= fields.length
-    terminates by fields.length - i
-{
+    terminates by fields.length - i {
     match i < fields.length {
         false -> |sch|::OptIndex { found: seen, index: found_idx },
         _ ->
@@ -186,8 +184,7 @@ machine find_lifecycle_by_boundary(
     found_idx: u64
 ) -> |sch|::OptIndex
     requires i <= plans.length
-    terminates by plans.length - i
-{
+    terminates by plans.length - i {
     match i < plans.length {
         false -> |sch|::OptIndex { found: seen, index: found_idx },
         _ ->
@@ -210,8 +207,7 @@ machine find_view_plan_by_carrier(
     found_idx: u64
 ) -> |sch|::OptIndex
     requires i <= views.length
-    terminates by views.length - i
-{
+    terminates by views.length - i {
     match i < views.length {
         false -> |sch|::OptIndex { found: seen, index: found_idx },
         _ ->
@@ -235,8 +231,7 @@ machine find_view_slot_in_record(
     found_idx: u64
 ) -> |sch|::OptIndex
     requires i <= slice.length
-    terminates by slice.length - i
-{
+    terminates by slice.length - i {
     match i < slice.length {
         false -> |sch|::OptIndex { found: seen, index: found_idx },
         _ -> {

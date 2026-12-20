@@ -11,8 +11,7 @@ public trait ResultProofTests {
 machine require_ok(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition condition {
         true -> {},
         false -> {
@@ -23,8 +22,7 @@ machine require_ok(
 
 public machine test_forwarded_binary_result_preserves_argument_order_and_policy()
     satisfies ResultProofTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |types|::TypedSyntaxSideTable;
     |types|::init_typed_side_table(@mutable typed);
     mutable program: |ir|::LoweredProgram;
@@ -101,8 +99,7 @@ public machine test_forwarded_binary_result_preserves_argument_order_and_policy(
 
 public machine test_join_preserves_only_common_remainder_bits()
     satisfies ResultProofTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |types|::TypedSyntaxSideTable;
     |types|::init_typed_side_table(@mutable typed);
     let record: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, 1, 0, 0);
@@ -181,8 +178,7 @@ public machine test_join_preserves_only_common_remainder_bits()
 
 public machine test_forwarded_result_uses_the_declared_argument()
     satisfies ResultProofTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |types|::TypedSyntaxSideTable;
     |types|::init_typed_side_table(@mutable typed);
     mutable program: |ir|::LoweredProgram;

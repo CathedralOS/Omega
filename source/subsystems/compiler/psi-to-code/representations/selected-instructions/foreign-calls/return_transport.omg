@@ -324,8 +324,7 @@ machine u32_array4_eq(
     ) -> bool
         requires len <= MAX_IMPLICIT_REGS
         requires idx <= len
-        terminates by len - idx
-    {
+        terminates by len - idx {
         match idx < len {
             false -> true,
             true ->
@@ -355,8 +354,7 @@ machine contains_u32_4(
     ) -> bool
         requires count <= MAX_PROVENANCE_ITEMS
         requires idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         match idx < count {
             false -> false,
             true ->
@@ -386,8 +384,7 @@ machine contains_u32_8(
     ) -> bool
         requires count <= MAX_RESULT_REGISTERS
         requires idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         match idx < count {
             false -> false,
             true ->
@@ -417,8 +414,7 @@ machine find_u32_8(
     ) -> LookupU64
         requires count <= MAX_RESULT_REGISTERS
         requires idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         match idx < count {
             false -> LookupU64 { found: false, value: 0u64 },
             true ->
@@ -442,8 +438,7 @@ machine contains_u32_slice(
         idx: u64
     ) -> bool
         requires idx <= items.length
-        terminates by items.length - idx
-    {
+        terminates by items.length - idx {
         match idx < items.length {
             false -> false,
             true ->
@@ -467,8 +462,7 @@ machine find_u32_slice(
         idx: u64
     ) -> LookupU64
         requires idx <= items.length
-        terminates by items.length - idx
-    {
+        terminates by items.length - idx {
         match idx < items.length {
             false -> LookupU64 { found: false, value: 0u64 },
             true ->
@@ -492,8 +486,7 @@ machine has_memory_access_slice(
         idx: u64
     ) -> bool
         requires idx <= memory_access_instructions.length
-        terminates by memory_access_instructions.length - idx
-    {
+        terminates by memory_access_instructions.length - idx {
         match idx < memory_access_instructions.length {
             false -> false,
             true ->
@@ -520,8 +513,7 @@ machine word_spill_slice(
         idx: u64
     ) -> bool
         requires idx <= local_storage_slots.length
-        terminates by local_storage_slots.length - idx
-    {
+        terminates by local_storage_slots.length - idx {
         match idx < local_storage_slots.length {
             false -> false,
             true -> {
@@ -547,8 +539,7 @@ machine instruction_index_slice(
         idx: u64
     ) -> LookupU64
         requires idx <= instructions.length
-        terminates by instructions.length - idx
-    {
+        terminates by instructions.length - idx {
         match idx < instructions.length {
             false -> LookupU64 { found: false, value: 0u64 },
             true ->
@@ -574,8 +565,7 @@ machine find_unique_instruction_by_id_slice(
         found_pos: u64
     ) -> LookupU64
         requires idx <= instructions.length
-        terminates by instructions.length - idx
-    {
+        terminates by instructions.length - idx {
         match idx < instructions.length {
             false -> LookupU64 { found: found, value: found_pos },
             true ->
@@ -619,8 +609,7 @@ machine operands_clean_for_copy(
     ) -> bool
         requires instruction.operand_count <= MAX_OPERANDS
         requires idx <= instruction.operand_count
-        terminates by instruction.operand_count - idx
-    {
+        terminates by instruction.operand_count - idx {
         match idx < instruction.operand_count {
             false -> true,
             true -> {
@@ -680,8 +669,7 @@ machine matches_row(
     ) -> bool
         requires instruction.operand_count <= MAX_OPERANDS
         requires idx <= instruction.operand_count
-        terminates by instruction.operand_count - idx
-    {
+        terminates by instruction.operand_count - idx {
         match idx < instruction.operand_count {
             false -> true,
             true -> {
@@ -737,8 +725,7 @@ machine find_last_slot_write_slice(
     slot: FrameSlotRef
 ) -> LookupU64
     requires before <= instructions.length
-    terminates by before
-{
+    terminates by before {
     match before == 0u64 {
         true -> LookupU64 { found: false, value: 0u64 },
         false -> {
@@ -801,8 +788,7 @@ machine private_transport_slice(
     position: u64,
     rows: @SpillRows
 ) -> bool
-    requires position < instructions.length
-{
+    requires position < instructions.length {
     let instruction: @SelectedInstruction = @instructions[position];
     match private_transport_leaf_slice(virtual_registers, local_storage_slots, memory_access_instructions, instruction, rows) {
         true -> true,
@@ -1034,8 +1020,7 @@ machine instruction_defines_register(
     ) -> bool
         requires instruction.operand_count <= MAX_OPERANDS
         requires idx <= instruction.operand_count
-        terminates by instruction.operand_count - idx
-    {
+        terminates by instruction.operand_count - idx {
         match idx < instruction.operand_count {
             false -> false,
             true -> {
@@ -1055,8 +1040,7 @@ machine find_last_def_slice(
     reg: u32
 ) -> LookupU64
     requires before <= instructions.length
-    terminates by before
-{
+    terminates by before {
     match before == 0u64 {
         true -> LookupU64 { found: false, value: 0u64 },
         false -> {
@@ -1083,8 +1067,7 @@ machine find_unique_boundary_result_slot_slice(
         found_idx: u64
     ) -> LookupU64
         requires idx <= local_storage_slots.length
-        terminates by local_storage_slots.length - idx
-    {
+        terminates by local_storage_slots.length - idx {
         match idx < local_storage_slots.length {
             false -> LookupU64 { found: found, value: found_idx },
             true -> {
@@ -1139,8 +1122,7 @@ machine validate_indirect_destination_op_slice(
         before: u64
     ) -> bool
         requires before <= instructions.length
-        terminates by before
-    {
+        terminates by before {
         let def_lookup: LookupU64 = find_last_def_slice(instructions, before, pointer);
         match def_lookup.found && def_lookup.value < before {
             false -> false,
@@ -1265,8 +1247,7 @@ machine follow_copies_slice(
     ) -> bool
         requires cursor <= instructions.length
         requires state.result_register_count <= MAX_RESULT_REGISTERS
-        terminates by instructions.length - cursor
-    {
+        terminates by instructions.length - cursor {
         match cursor < instructions.length {
             false -> {
                 state.cursor = cursor;
@@ -1343,8 +1324,7 @@ machine collect_structural_registers_slice(
         requires base <= MAX_OPERANDS
         requires base + loc_count <= MAX_OPERANDS
         requires state.result_register_count == idx
-        terminates by loc_count - idx
-    {
+        terminates by loc_count - idx {
         match idx < loc_count {
             false -> true,
             true -> {
@@ -1451,8 +1431,7 @@ machine resolve_operation_call_slice(
     call_position: u64,
     call: @SelectedInstruction
 ) -> ReturnTransport
-    requires call_position < instructions.length
-{
+    requires call_position < instructions.length {
     let operation: u32 = record.invocation_site_operation;
     let indirect_scalar: bool = record.result_kind == RESULT_KIND_SCALAR && record.has_result_placement && record.result_placement.location_count == 1u64
         && record.result_placement.locations[0u64].kind == LOCATION_INDIRECT;
@@ -1627,8 +1606,7 @@ machine follow_copies_into_slice(
     result_registers_out: @mutable [u32],
     result_register_count: u64
 ) -> LookupU64
-    requires result_register_count <= result_registers_out.length
-{
+    requires result_register_count <= result_registers_out.length {
     match cursor_in <= instructions.length {
         false -> LookupU64 { found: false, value: 0u64 },
         true ->
@@ -1647,8 +1625,7 @@ machine follow_copies_into_slice(
     ) -> LookupU64
         requires cursor <= instructions.length
         requires result_register_count <= result_registers_out.length
-        terminates by instructions.length - cursor
-    {
+        terminates by instructions.length - cursor {
         match cursor < instructions.length {
             false -> LookupU64 { found: true, value: cursor },
             true -> {
@@ -1714,8 +1691,7 @@ machine collect_structural_registers_into_slice(
         requires base <= call_operands.length
         requires loc_count <= call_operands.length - base
         requires idx <= loc_count
-        terminates by loc_count - idx
-    {
+        terminates by loc_count - idx {
         match idx < loc_count {
             false -> true,
             true -> {
@@ -1822,8 +1798,7 @@ machine resolve_operation_call_into_slice(
     call_id: u32,
     result_registers_out: @mutable [u32]
 ) -> ReturnTransportHeader
-    requires call_position < instructions.length
-{
+    requires call_position < instructions.length {
     let operation: u32 = record.invocation_site_operation;
     let indirect_scalar: bool = record.result_kind == RESULT_KIND_SCALAR && record.has_result_placement && placement_locations.length == 1u64
         && placement_locations[0u64].kind == LOCATION_INDIRECT;
@@ -2088,8 +2063,7 @@ public machine save_position_slice(
         operation: u32,
         limit: u64
     ) -> LookupU64
-        requires limit <= instructions.length
-    {
+        requires limit <= instructions.length {
         loop (instructions, operation, limit, 0u64, false, 0u64)
 
         machine loop(
@@ -2102,8 +2076,7 @@ public machine save_position_slice(
         ) -> LookupU64
             requires limit <= instructions.length
             requires idx <= limit
-            terminates by limit - idx
-        {
+            terminates by limit - idx {
             match idx < limit {
                 false -> LookupU64 { found: found, value: found_pos },
                 true -> {
@@ -2126,8 +2099,7 @@ public machine save_position_slice(
         operation: u32,
         start: u64
     ) -> bool
-        requires start <= instructions.length
-    {
+        requires start <= instructions.length {
         loop (instructions, operation, start)
 
         machine loop(
@@ -2136,8 +2108,7 @@ public machine save_position_slice(
             idx: u64
         ) -> bool
             requires idx <= instructions.length
-            terminates by instructions.length - idx
-        {
+            terminates by instructions.length - idx {
             match idx < instructions.length {
                 false -> false,
                 true -> {
@@ -2163,8 +2134,7 @@ public machine save_position_slice(
     ) -> bool
         requires call_position < instructions.length
         requires idx <= call_position
-        terminates by call_position - idx
-    {
+        terminates by call_position - idx {
         match idx < call_position {
             false -> true,
             true -> {

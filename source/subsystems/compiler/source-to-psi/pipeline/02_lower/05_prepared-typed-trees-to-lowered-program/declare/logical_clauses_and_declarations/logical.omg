@@ -141,8 +141,7 @@ machine count_non_exact_loop(
     acc: u64
 ) -> u64
     requires pos <= policies.length
-    terminates by policies.length - pos
-{
+    terminates by policies.length - pos {
     match (pos < count) && (pos < policies.length) && (acc < 1000u64) {
         false -> acc,
         true -> {
@@ -163,8 +162,7 @@ machine expanding_contains(
     pos: u64
 ) -> bool
     requires pos <= expanding.length
-    terminates by expanding.length - pos
-{
+    terminates by expanding.length - pos {
     match (pos < len) && (pos < expanding.length) {
         false -> false,
         true ->
@@ -192,8 +190,7 @@ machine unwrap_carrier_loop(
     rem_unvisited: u64
 ) -> UnwrapCarrierResult
     requires rem_unvisited <= 16u64
-    terminates by rem_unvisited
-{
+    terminates by rem_unvisited {
     match (rem_unvisited > 0u64) && (current < node_count) && (current < nodes.length) && (current < 64u64) {
         false -> UnwrapCarrierResult {
                 status: policy_err_invalid_handle(),
@@ -423,8 +420,7 @@ machine find_leaf_loop(
     pos: u64
 ) -> u64
     requires pos <= leaves.length
-    terminates by leaves.length - pos
-{
+    terminates by leaves.length - pos {
     match (pos < leaf_count) && (pos < leaves.length) {
         false -> leaves.length,
         true -> {
@@ -473,8 +469,7 @@ machine has_dup_in_slice_loop(
     pos: u64
 ) -> bool
     requires pos <= items.length
-    terminates by items.length - pos
-{
+    terminates by items.length - pos {
     match (pos < len) && (pos < items.length) {
         false -> false,
         true ->
@@ -491,8 +486,7 @@ machine check_pairwise_dups_loop(
     pos: u64
 ) -> bool
     requires pos <= items.length
-    terminates by items.length - pos
-{
+    terminates by items.length - pos {
     match (pos < len) && (pos < items.length) {
         false -> false,
         true ->
@@ -511,8 +505,7 @@ machine check_cross_dups_loop(
     pos: u64
 ) -> bool
     requires pos <= left.length
-    terminates by left.length - pos
-{
+    terminates by left.length - pos {
     match (pos < left_len) && (pos < left.length) {
         false -> false,
         true ->

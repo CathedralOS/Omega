@@ -64,8 +64,7 @@ public machine parse_data_definition(
     storage: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> DataResult
-    crashes? Trap
-{
+    crashes? Trap {
     transition parse_header(source, stream, cursor, generation, is_public, boundary, storage, stack) {
         Header::Incomplete -> DataResult::Incomplete,
         Header::Refused { error } -> DataResult::Refused { error: error },
@@ -124,8 +123,7 @@ machine parse_header(
     storage: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Header
-    crashes? Trap
-{
+    crashes? Trap {
     transition |input|::take_identifier(stream, cursor, generation) {
         |input|::IdentifierResult::Refused { refusal } -> Header::Refused { error: |expected|::identifier(refusal) },
         |input|::IdentifierResult::Taken { member, rest } -> {
@@ -167,8 +165,7 @@ machine parse_properties(
     storage: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Header
-    crashes? Trap
-{
+    crashes? Trap {
     transition |props|::parse_property_brackets(source, stream, cursor) {
         |props|::PropertyResult::Expected { site, code } -> Header::Refused { error: |expected|::token(stream, site, code) },
         |props|::PropertyResult::Refused { site, issue } ->
@@ -226,8 +223,7 @@ machine parse_default_domain(
     remaining: u64
 ) -> DataResult
     terminates by remaining
-    crashes? Trap
-{
+    crashes? Trap {
     let start: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
     transition {
         |input|::cursor_code(stream, cursor) == |input|::PUNCT_LEFT_BRACE -> {
@@ -271,8 +267,7 @@ machine has_some(
     parameters: |spans|::PageHandleSpan,
     at: u32
 ) -> bool
-    terminates by 4294967295u32 - at
-{
+    terminates by 4294967295u32 - at {
     let start: u64 = parameters.start.arena_index as u64;
     transition at >= parameters.count || start == 0 {
         true -> false,
@@ -295,8 +290,7 @@ machine finish_carrier(
     storage: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> DataResult
-    crashes? Trap
-{
+    crashes? Trap {
     transition target {
         |aliases|::Result::Incomplete -> DataResult::Incomplete,
         |aliases|::Result::Refused { error } -> DataResult::Refused { error: error },
@@ -457,8 +451,7 @@ machine parse_data_members(
     remaining: u64
 ) -> DataResult
     terminates by remaining
-    crashes? Trap
-{
+    crashes? Trap {
     let slot: u64 = storage.data_member_count;
     let retired: u64 = storage.retired_members.count;
     let code: u8 = |input|::cursor_code(stream, cursor);
@@ -547,8 +540,7 @@ machine parse_member(
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> MemberResult
-    crashes? Trap
-{
+    crashes? Trap {
     let span: |spans|::SyntaxSpan = member.source_span.span;
     let word: @[u8] = match span.start < span.end && span.end <= source.length {
         true -> @source[span.start..span.end],
@@ -608,8 +600,7 @@ machine parse_case(
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> MemberResult
-    crashes? Trap
-{
+    crashes? Trap {
     transition |input|::take_identifier(stream, cursor, generation) {
         |input|::IdentifierResult::Refused { refusal } -> MemberResult::Refused { error: |expected|::identifier(refusal) },
         |input|::IdentifierResult::Taken { member, rest } -> {
@@ -655,8 +646,7 @@ machine payload_fields(
     remaining: u64
 ) -> MemberResult
     terminates by remaining
-    crashes? Trap
-{
+    crashes? Trap {
     let slot: u64 = table.payload_field_count;
     let end: u64 = table.retired_payload_fields.count;
     let code: u8 = |input|::cursor_code(stream, cursor);
@@ -754,8 +744,7 @@ machine check_retired_payload(
     end: u64
 ) -> |members|::Scope
     requires slot <= end
-    terminates by (end - slot)
-{
+    terminates by (end - slot) {
     transition slot < end && slot < table.retired_payload_fields.values.length {
         false -> scope,
         true -> {
@@ -810,8 +799,7 @@ machine parse_field(
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> FieldResult
-    crashes? Trap
-{
+    crashes? Trap {
     transition |callable|::parse_relevance(source, stream, cursor) {
         |callable|::Relevance::Refused { error, site } ->
             FieldResult::Refused {
@@ -868,8 +856,7 @@ machine parse_inline_data_field(
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> FieldResult
-    crashes? Trap
-{
+    crashes? Trap {
     let name_cursor: |input|::ParserCursor = |input|::cursor_advance(stream, data_cursor);
     transition parse_header(source, stream, name_cursor, generation, false, false, table, stack) {
         Header::Incomplete -> FieldResult::Incomplete,
@@ -1006,8 +993,7 @@ machine copy_inline_members(
         && count <= table.data_members.length - source_start
         && dest_start <= table.inline_data_members.length
         && count <= table.inline_data_members.length - dest_start
-    terminates by count - offset
-{
+    terminates by count - offset {
     transition offset < count {
         true -> {
             table.inline_data_members[dest_start + offset] = table.data_members[source_start + offset];
@@ -1028,8 +1014,7 @@ machine parse_inline_default_domain(
     remaining: u64
 ) -> InlineDomainResult
     terminates by remaining
-    crashes? Trap
-{
+    crashes? Trap {
     let start: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
     transition {
         |input|::cursor_code(stream, cursor) == |input|::PUNCT_LEFT_BRACE -> InlineDomainResult::Ready { brace: cursor },
@@ -1061,8 +1046,7 @@ machine parse_inline_data_members(
     remaining: u64
 ) -> DataResult
     terminates by remaining
-    crashes? Trap
-{
+    crashes? Trap {
     let slot: u64 = storage.data_member_count;
     let retired: u64 = storage.retired_members.count;
     let code: u8 = |input|::cursor_code(stream, cursor);
@@ -1149,8 +1133,7 @@ machine parse_inline_member(
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> MemberResult
-    crashes? Trap
-{
+    crashes? Trap {
     let span: |spans|::SyntaxSpan = member.source_span.span;
     let word: @[u8] = match span.start < span.end && span.end <= source.length {
         true -> @source[span.start..span.end],

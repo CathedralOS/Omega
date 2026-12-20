@@ -43,8 +43,7 @@ machine find_insert_pos_step(
     requires pair_index <= len
     requires len <= pairs.length
     ensures result <= len
-    terminates by len - pair_index
-{
+    terminates by len - pair_index {
     transition pair_index == len {
         true -> len,
         false -> {
@@ -63,8 +62,7 @@ machine shift_right_step(
 )
     requires insert_pos <= cursor
     requires cursor < pairs.length
-    terminates by cursor - insert_pos
-{
+    terminates by cursor - insert_pos {
     transition cursor == insert_pos {
         true -> {},
         false -> {
@@ -85,8 +83,7 @@ machine insert_pair_sorted(
     item: OverlapPair
 ) -> OverlapSweepResult
     requires len <= pairs.length
-    ensures result.count <= pairs.length
-{
+    ensures result.count <= pairs.length {
     let pos: u64 = find_insert_pos_step(pairs, 0u64, len, item);
     transition pos < len && pair_eq(pairs[pos], item) {
         true -> OverlapSweepResult { ok: true, count: len },
@@ -117,8 +114,7 @@ machine sweep_inner_step(
     requires right_index <= len
     requires out_len <= out.length
     ensures result.count <= out.length
-    terminates by len - right_index
-{
+    terminates by len - right_index {
     transition right_index == len {
         true -> OverlapSweepResult { ok: true, count: out_len },
         false -> {
@@ -181,8 +177,7 @@ machine sweep_outer_step(
     requires len <= intervals.length
     requires out_len <= out.length
     ensures result.count <= out.length
-    terminates by len - left_index
-{
+    terminates by len - left_index {
     transition left_index == len {
         true -> OverlapSweepResult { ok: true, count: out_len },
         false -> {
@@ -202,8 +197,7 @@ public machine overlapping_fields_from_sorted_intervals(
     out: @mutable [OverlapPair]
 ) -> OverlapSweepResult
     requires len <= intervals.length
-    ensures result.count <= out.length
-{
+    ensures result.count <= out.length {
     sweep_outer_step(intervals, 0u64, len, out, 0u64)
 }
 
@@ -215,8 +209,7 @@ machine pair_bsearch_step(
 ) -> bool
     requires low_index <= pairs.length
     requires remaining_span <= pairs.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> false,
         false -> {
@@ -253,8 +246,7 @@ public machine overlapping_fields_intersects(
     a: u32,
     b: u32
 ) -> bool
-    requires len <= pairs.length
-{
+    requires len <= pairs.length {
     match len == 0u64 {
         true -> false,
         false -> {
@@ -295,8 +287,7 @@ machine siblings_partition_point(
 ) -> u64
     requires low_index <= pairs.length
     requires remaining_span <= pairs.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> low_index,
         false -> {
@@ -331,8 +322,7 @@ machine count_siblings_step(
     requires pair_index <= len
     requires len <= pairs.length
     requires acc <= pair_index
-    terminates by len - pair_index
-{
+    terminates by len - pair_index {
     transition pair_index == len {
         true -> acc,
         false -> {
@@ -354,8 +344,7 @@ public machine overlapping_fields_siblings_count(
     len: u64,
     field: u32
 ) -> u64
-    requires len <= pairs.length
-{
+    requires len <= pairs.length {
     match len == 0u64 {
         true -> 0u64,
         false -> {
@@ -390,8 +379,7 @@ machine overlay_group_bsearch_step(
 ) -> u64
     requires low_index <= members.length
     requires remaining_span <= members.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> TARGET_GROUP_NOT_FOUND,
         false -> {
@@ -427,8 +415,7 @@ public machine realization_overlay_group(
     len: u64,
     field: u32
 ) -> u64
-    requires len <= members.length
-{
+    requires len <= members.length {
     match len == 0u64 {
         true -> TARGET_GROUP_NOT_FOUND,
         false -> {

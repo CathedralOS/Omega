@@ -138,8 +138,7 @@ public machine fe_cmov_mask(
 machine bound_limb(
     x: i64
 ) -> i64
-    ensures result >= -134217728i64 && result <= 134217727i64
-{
+    ensures result >= -134217728i64 && result <= 134217727i64 {
     let high: i64 = ((x as + |np|::Wrapping) << (36i64 as + |np|::Wrapping)) as - |np|::Wrapping;
     high >> 36i64
 }
@@ -259,23 +258,27 @@ machine sub_shl26(
 ) -> i64 {
     ((h as + |np|::Wrapping) - ((c as + |np|::Wrapping) << (26i64 as + |np|::Wrapping))) as - |np|::Wrapping
 }
+
 machine sub_shl25(
     h: i64,
     c: i64
 ) -> i64 {
     ((h as + |np|::Wrapping) - ((c as + |np|::Wrapping) << (25i64 as + |np|::Wrapping))) as - |np|::Wrapping
 }
+
 machine add_w(
     a: i64,
     b: i64
 ) -> i64 {
     ((a as + |np|::Wrapping) + (b as + |np|::Wrapping)) as - |np|::Wrapping
 }
+
 machine add_shr26(
     h: i64
 ) -> i64 {
     (((h as + |np|::Wrapping) + (33554432i64 as + |np|::Wrapping)) >>(26i64 as + |np|::Wrapping)) as - |np|::Wrapping
 }
+
 machine add_mul19(
     h: i64,
     c: i64
@@ -297,8 +300,7 @@ public machine fe_mul_shared(
         out: @mutable [i64; 10],
         k: u64
     )
-        terminates by k
-    {
+        terminates by k {
         transition (k > 0u64) {
             true -> {
                 fe_mul(f, g, out);
@@ -411,8 +413,7 @@ machine fe_sq_n(
         tmp: @mutable [i64; 10],
         rem: u64
     )
-        terminates by rem
-    {
+        terminates by rem {
         transition {
             rem >= 2u64 -> {
                 fe_sq(x, tmp);

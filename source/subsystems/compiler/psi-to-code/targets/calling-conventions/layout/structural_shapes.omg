@@ -47,8 +47,7 @@ public data LeafClassificationResult [copy] {
 public machine policy_is_aapcs64(
     policy: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     policy == |voc|::POLICY_AAPCS64 || policy == |voc|::POLICY_DARWIN_AAPCS64
 }
 
@@ -56,8 +55,7 @@ public machine leaf_classifier_new(
     referent: |voc|::ValueShape,
     policy: u8
 ) -> LeafClassifierState
-    reaches none
-{
+    reaches none {
     LeafClassifierState {
         referent_byte_size: referent.byte_size,
         referent_alignment: referent.alignment,
@@ -75,8 +73,7 @@ machine merge_eightbyte_state(
     existing_state: u8,
     leaf_is_float: bool
 ) -> u8
-    reaches none
-{
+    reaches none {
     match existing_state == EIGHTBYTE_UNSET {
         true ->
             match leaf_is_float {
@@ -97,8 +94,7 @@ public machine leaf_classifier_push(
     byte_size: u32,
     is_float: bool
 ) -> LeafClassifierState
-    reaches none
-{
+    reaches none {
     let mut_hfa_possible: bool = match
     state.hfa_possible {
         false -> false, true -> match
@@ -196,8 +192,7 @@ public machine leaf_classifier_push_byte_run(
     start_offset: u32,
     byte_size: u32
 ) -> LeafClassifierState
-    reaches none
-{
+    reaches none {
     match byte_size == 0u32 {
         true -> state,
         false ->
@@ -276,8 +271,7 @@ public machine leaf_classifier_push_byte_run(
 public machine leaf_classifier_finish(
     state: LeafClassifierState
 ) -> LeafClassificationResult
-    reaches none
-{
+    reaches none {
     let int_shape: |voc|::ValueShape = |voc|::ValueShape {
         class_kind: |voc|::VAL_CLASS_INTEGER,
         aux_a: 0u8,
@@ -401,8 +395,7 @@ public machine classify_scalar_leaves(
     referent: |voc|::ValueShape,
     policy: u8
 ) -> LeafClassificationResult
-    reaches none
-{
+    reaches none {
     let initial: LeafClassifierState = leaf_classifier_new(referent, policy);
     let final_state: LeafClassifierState = feed_leaves(leaves, 0u64, initial);
     leaf_classifier_finish(final_state)
@@ -414,8 +407,7 @@ public machine classify_scalar_leaves(
     ) -> LeafClassifierState
         requires leaf_index <= items.length
         reaches none
-        terminates by items.length - leaf_index
-    {
+        terminates by items.length - leaf_index {
         transition leaf_index < items.length {
             false -> acc,
             true -> {

@@ -79,8 +79,7 @@ machine find_root_place(
     idx: u64
 ) -> u64
     requires idx <= roots.length
-    terminates by roots.length - idx
-{
+    terminates by roots.length - idx {
     match idx < roots.length {
         false -> NOT_FOUND,
         true ->
@@ -97,8 +96,7 @@ machine verify_roots_step(
     idx: u64
 ) -> bool
     requires idx <= roots.length
-    terminates by roots.length - idx
-{
+    terminates by roots.length - idx {
     match idx < roots.length {
         false -> true,
         true -> {
@@ -122,8 +120,7 @@ machine clear_indexed_flags(
     idx: u64
 )
     requires idx <= indexed.length
-    terminates by indexed.length - idx
-{
+    terminates by indexed.length - idx {
     match idx < indexed.length {
         false -> {},
         true -> {
@@ -147,8 +144,7 @@ machine verify_children_step(
 ) -> u64
     requires base_offset <= children_pool.length && child_len <= children_pool.length - base_offset
     requires offset <= child_len
-    terminates by child_len - offset
-{
+    terminates by child_len - offset {
     match offset < child_len {
         false -> INTERN_OK,
         true -> {
@@ -196,8 +192,7 @@ machine verify_places_step(
 ) -> u64
     requires places.length <= indexed.length
     requires place_id <= places.length
-    terminates by places.length - place_id
-{
+    terminates by places.length - place_id {
     match place_id < places.length {
         false -> INTERN_OK,
         true -> {
@@ -270,8 +265,7 @@ machine sorted_contains_step(
     hi: u64
 ) -> bool
     requires lo <= hi && hi <= sorted.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     match lo < hi {
         false -> false,
         true -> {
@@ -348,8 +342,7 @@ machine reset_ranges_step(
     idx: u64
 )
     requires idx <= ranges.length
-    terminates by ranges.length - idx
-{
+    terminates by ranges.length - idx {
     match idx < ranges.length {
         false -> {},
         true -> {
@@ -365,8 +358,7 @@ machine fill_ranges_step(
     idx: u64
 )
     requires idx <= log.length
-    terminates by log.length - idx
-{
+    terminates by log.length - idx {
     match idx < log.length {
         false -> {},
         true -> {
@@ -397,8 +389,7 @@ public machine partition_log_range_by_pos(
     end: u64,
     up_to: u64
 ) -> u64
-    requires start <= end && end <= log.length
-{
+    requires start <= end && end <= log.length {
     partition_log_range_step(log, start, end, up_to)
 }
 
@@ -409,8 +400,7 @@ machine partition_log_range_step(
     up_to: u64
 ) -> u64
     requires lo <= hi && hi <= log.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     match lo < hi {
         false -> lo,
         true -> {
@@ -441,8 +431,7 @@ public machine partition_bucket_by_pos(
     end: u64,
     up_to: u64
 ) -> u64
-    requires start <= end && end <= bucket_indices.length
-{
+    requires start <= end && end <= bucket_indices.length {
     partition_bucket_step(log, bucket_indices, start, end, up_to)
 }
 
@@ -454,8 +443,7 @@ machine partition_bucket_step(
     up_to: u64
 ) -> u64
     requires lo <= hi && hi <= bucket_indices.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     match lo < hi {
         false -> lo,
         true -> {
@@ -496,8 +484,7 @@ machine find_root_bucket_linear(
     idx: u64
 ) -> u64
     requires idx <= buckets.length
-    terminates by buckets.length - idx
-{
+    terminates by buckets.length - idx {
     match idx < buckets.length {
         false -> NOT_FOUND,
         true ->
@@ -515,8 +502,7 @@ machine find_root_bucket_binary(
     hi: u64
 ) -> u64
     requires lo <= hi && hi <= buckets.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     match lo < hi {
         false -> NOT_FOUND,
         true -> {
@@ -602,8 +588,7 @@ machine clear_written_roots_step(
     pos: u64
 )
     requires pos <= words.length
-    terminates by words.length - pos
-{
+    terminates by words.length - pos {
     match pos < words.length {
         false -> {},
         true -> {
@@ -621,8 +606,7 @@ machine mark_written_roots_step(
     words: @mutable [u64]
 ) -> u64
     requires pos <= written_root_ids.length
-    terminates by written_root_ids.length - pos
-{
+    terminates by written_root_ids.length - pos {
     match pos < written_root_ids.length {
         false -> 0u64,
         true -> {

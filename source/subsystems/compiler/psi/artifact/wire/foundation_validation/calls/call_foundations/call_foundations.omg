@@ -155,8 +155,7 @@ machine has_duplicate_from(
     idx: u64
 ) -> bool
     requires idx <= items.length
-    terminates by items.length - idx
-{
+    terminates by items.length - idx {
     match idx >= items.length {
         true -> false,
         false ->
@@ -172,8 +171,7 @@ machine all_distinct_loop(
     idx: u64
 ) -> bool
     requires idx <= items.length
-    terminates by items.length - idx
-{
+    terminates by items.length - idx {
     match idx >= items.length {
         true -> true,
         false ->
@@ -201,8 +199,7 @@ machine slices_equal_u64_loop(
     requires a_start <= a.length && len <= a.length - a_start
     requires b_start <= b.length && len <= b.length - b_start
     requires off <= len
-    terminates by len - off
-{
+    terminates by len - off {
     match off < len {
         false -> true,
         true ->
@@ -234,8 +231,7 @@ machine slice_contains_u64_loop(
     needle: u64
 ) -> bool
     requires start <= items.length && len <= items.length - start && off <= len
-    terminates by len - off
-{
+    terminates by len - off {
     match off < len {
         false -> false,
         true ->
@@ -264,8 +260,7 @@ machine strictly_increasing_u64(
     prev: u64
 ) -> bool
     requires idx <= items.length
-    terminates by items.length - idx
-{
+    terminates by items.length - idx {
     match idx >= items.length {
         true -> true,
         false ->
@@ -284,8 +279,7 @@ machine binary_search_u64(
 ) -> bool
     requires lo <= hi
     requires hi <= items.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     match lo >= hi {
         true -> false,
         false -> {
@@ -314,8 +308,7 @@ machine check_transfers_in_bounds(
     idx: u64
 ) -> bool
     requires idx <= transfers.length
-    terminates by transfers.length - idx
-{
+    terminates by transfers.length - idx {
     match idx >= transfers.length {
         true -> true,
         false -> {
@@ -438,8 +431,7 @@ machine transfer_matches_entry_list(
     idx: u64
 ) -> bool
     requires idx <= entry_transfers.length
-    terminates by entry_transfers.length - idx
-{
+    terminates by entry_transfers.length - idx {
     match idx >= entry_transfers.length {
         true -> false,
         false -> {
@@ -462,8 +454,7 @@ machine all_transfers_match_contract(
     idx: u64
 ) -> bool
     requires idx <= actual.length
-    terminates by actual.length - idx
-{
+    terminates by actual.length - idx {
     match idx >= actual.length {
         true -> true,
         false ->
@@ -480,8 +471,7 @@ machine result_binding_keys_distinct_from(
     idx: u64
 ) -> bool
     requires idx <= bindings.length
-    terminates by bindings.length - idx
-{
+    terminates by bindings.length - idx {
     match idx >= bindings.length {
         true -> true,
         false ->
@@ -497,8 +487,7 @@ machine result_binding_keys_distinct(
     idx: u64
 ) -> bool
     requires idx <= bindings.length
-    terminates by bindings.length - idx
-{
+    terminates by bindings.length - idx {
     match idx >= bindings.length {
         true -> true,
         false ->
@@ -515,8 +504,7 @@ machine all_result_claims_in_sorted_expected(
     idx: u64
 ) -> bool
     requires idx <= bindings.length
-    terminates by bindings.length - idx
-{
+    terminates by bindings.length - idx {
     match idx >= bindings.length {
         true -> true,
         false ->
@@ -614,8 +602,7 @@ machine all_expected_in_actual_loop(
 ) -> bool
     requires e_start <= expected.length && e_len <= expected.length - e_start && off <= e_len
     requires a_start <= actual.length && a_count <= actual.length - a_start
-    terminates by e_len - off
-{
+    terminates by e_len - off {
     match off < e_len {
         false -> true,
         true ->
@@ -652,8 +639,7 @@ machine has_extra_unpreserved_loop(
 ) -> bool
     requires a_start <= actual.length && a_len <= actual.length - a_start && off <= a_len
     requires e_start <= expected.length && e_count <= expected.length - e_start
-    terminates by a_len - off
-{
+    terminates by a_len - off {
     match off < a_len {
         false -> false,
         true -> {
@@ -763,8 +749,7 @@ machine claims_ids_distinct_from(
     idx: u64
 ) -> bool
     requires idx <= claims.length
-    terminates by claims.length - idx
-{
+    terminates by claims.length - idx {
     match idx >= claims.length {
         true -> true,
         false ->
@@ -780,8 +765,7 @@ machine claims_ids_distinct(
     idx: u64
 ) -> bool
     requires idx <= claims.length
-    terminates by claims.length - idx
-{
+    terminates by claims.length - idx {
     match idx >= claims.length {
         true -> true,
         false ->
@@ -797,8 +781,7 @@ machine any_whole_root_claim(
     idx: u64
 ) -> bool
     requires idx <= claims.length
-    terminates by claims.length - idx
-{
+    terminates by claims.length - idx {
     match idx >= claims.length {
         true -> false,
         false ->
@@ -990,8 +973,7 @@ machine check_register_inputs(
     idx: u64
 ) -> bool
     requires idx <= inputs.length
-    terminates by inputs.length - idx
-{
+    terminates by inputs.length - idx {
     match idx >= inputs.length {
         true -> true,
         false -> {
@@ -1066,8 +1048,7 @@ machine check_outcome_subjects_loop(
     prev_pos: u32
 ) -> u32
     requires idx <= subjects.length
-    terminates by subjects.length - idx
-{
+    terminates by subjects.length - idx {
     match idx >= subjects.length {
         true -> OK,
         false -> {

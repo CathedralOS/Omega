@@ -329,8 +329,7 @@ machine find_entry_contract_iter(
     idx: u64
 ) -> u64
     requires idx <= contracts.length
-    terminates by contracts.length - idx
-{
+    terminates by contracts.length - idx {
     transition (idx >= contracts.length) {
         true -> 18446744073709551615u64,
         false -> {
@@ -350,8 +349,7 @@ machine find_service_schema_iter(
     idx: u64
 ) -> u64
     requires idx <= schemas.length
-    terminates by schemas.length - idx
-{
+    terminates by schemas.length - idx {
     transition (idx >= schemas.length) {
         true -> 18446744073709551615u64,
         false -> {
@@ -372,8 +370,7 @@ machine find_arrival_requirement_iter(
     off: u64
 ) -> u64
     requires start <= methods.length && len <= methods.length - start && off <= len
-    terminates by len - off
-{
+    terminates by len - off {
     transition (off >= len) {
         true -> 18446744073709551615u64,
         false -> {
@@ -396,8 +393,7 @@ machine schema_has_requirement_iter(
     off: u64
 ) -> bool
     requires start <= methods.length && len <= methods.length - start && off <= len
-    terminates by len - off
-{
+    terminates by len - off {
     transition (off >= len) {
         true -> false,
         false -> {
@@ -425,8 +421,7 @@ machine append_matching_candidates_iter(
     out_len: u64
 ) -> AppendOutcome
     requires idx <= candidates.length && out_len <= out_boundaries.length
-    terminates by candidates.length - idx
-{
+    terminates by candidates.length - idx {
     transition (idx >= candidates.length) {
         true -> AppendOutcome { status: DEMAND_OK, new_len: out_len },
         false -> {
@@ -477,8 +472,7 @@ machine expand_physical_arrival_iter(
     out_len: u64
 ) -> AppendOutcome
     requires sel_idx <= selections.length && out_len <= out_boundaries.length
-    terminates by selections.length - sel_idx
-{
+    terminates by selections.length - sel_idx {
     transition (sel_idx >= selections.length) {
         true -> AppendOutcome { status: DEMAND_OK, new_len: out_len },
         false -> {
@@ -589,8 +583,7 @@ machine heapsort_u32_prefix(
     values: @mutable [u32],
     count: u64
 )
-    requires count <= values.length
-{
+    requires count <= values.length {
     transition count <= 1u64 {
         true -> {},
         false -> {
@@ -606,8 +599,7 @@ machine heapsort_u32_prefix(
         root_index: u64
     )
         requires heap_size <= heap.length && root_index < heap_size
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         transition root_index < remaining_after_root {
             false -> {},
@@ -643,8 +635,7 @@ machine heapsort_u32_prefix(
         parent_index: u64
     )
         requires heap_size <= heap.length && parent_index < heap_size
-        terminates by parent_index
-    {
+        terminates by parent_index {
         sift_down(heap, heap_size, parent_index);
         transition parent_index > 0u64 {
             false -> {},
@@ -657,8 +648,7 @@ machine heapsort_u32_prefix(
         heap_size: u64
     )
         requires heap_size <= heap.length && heap_size >= 1u64
-        terminates by heap_size
-    {
+        terminates by heap_size {
         transition heap_size > 1u64 {
             false -> {},
             true -> {
@@ -680,8 +670,7 @@ machine dedup_sorted_u32_iter(
     write_idx: u64
 ) -> u64
     requires len <= buf.length && read_idx <= len && write_idx <= read_idx && write_idx > 0u64
-    terminates by len - read_idx
-{
+    terminates by len - read_idx {
     transition (read_idx >= len) {
         true -> write_idx,
         false -> {
@@ -702,8 +691,7 @@ public machine sort_and_dedup_boundaries(
     buf: @mutable [u32],
     len: u64
 ) -> u64
-    requires len <= buf.length
-{
+    requires len <= buf.length {
     transition (len <= 1u64) {
         true -> len,
         false -> {
@@ -719,8 +707,7 @@ machine find_boundary_machine_iter(
     idx: u64
 ) -> u64
     requires idx <= machines.length
-    terminates by machines.length - idx
-{
+    terminates by machines.length - idx {
     transition (idx >= machines.length) {
         true -> 18446744073709551615u64,
         false -> {
@@ -742,8 +729,7 @@ machine collect_labels_iter(
     written: u64
 ) -> AppendOutcome
     requires req_len <= req_boundaries.length && idx <= req_len && written <= out_labels.length
-    terminates by req_len - idx
-{
+    terminates by req_len - idx {
     transition (idx >= req_len) {
         true -> AppendOutcome { status: DEMAND_OK, new_len: written },
         false -> {
@@ -783,8 +769,7 @@ machine finish_saved_roots(
     boundary_machines: @[BoundaryMachineRecord],
     out_labels: @mutable [BoundaryLabel]
 ) -> IssuedDemandOutcome
-    requires requested_len <= requested_boundaries.length
-{
+    requires requested_len <= requested_boundaries.length {
     let dedup_len: u64 = sort_and_dedup_boundaries(requested_boundaries, requested_len);
     transition (dedup_len > requested_boundaries.length) {
         true -> fail_outcome(DEMAND_ERR_CAPACITY),
@@ -838,8 +823,7 @@ public machine from_saved_program(
     logical_digest: u64,
     out_labels: @mutable [BoundaryLabel]
 ) -> IssuedDemandOutcome
-    requires initial_requested_len <= requested_boundaries.length
-{
+    requires initial_requested_len <= requested_boundaries.length {
     let attach_status: u32 = check_installation_attach(installation, artifact, profile);
     transition (attach_status != DEMAND_OK) {
         true -> fail_outcome(attach_status),
@@ -954,8 +938,7 @@ public machine from_saved_shared_library(
     logical_digest: u64,
     out_labels: @mutable [BoundaryLabel]
 ) -> IssuedDemandOutcome
-    requires initial_requested_len <= requested_boundaries.length
-{
+    requires initial_requested_len <= requested_boundaries.length {
     transition (entry_roots_len == 0u64) {
         true -> fail_outcome(DEMAND_ERR_EMPTY_SHARED_LIBRARY_ROOTS),
         false -> {

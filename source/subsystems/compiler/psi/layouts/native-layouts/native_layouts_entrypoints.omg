@@ -6,8 +6,7 @@ public machine native_layouts_find_native_record(
     len: u64,
     record_id: u64
 ) -> u64
-    requires len <= records.length
-{
+    requires len <= records.length {
     |nl|::find_native_record(records, len, record_id)
 }
 
@@ -17,7 +16,6 @@ public machine native_layouts_resolve_foreign_opaque_carrier(
     decl_id: u64,
     has_quotient_carrier: bool
 ) -> |rs|::OpaqueCarrierResult
-    requires len <= opaque_ids.length
-{
+    requires len <= opaque_ids.length {
     |rs|::resolve_foreign_opaque_carrier(opaque_ids, len, decl_id, has_quotient_carrier)
 }

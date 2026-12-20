@@ -13,8 +13,7 @@ public data OpsViewsTestBufs {
 public data OpsViewsTestFn = machine(bufs: @mutable OpsViewsTestBufs) crashes? Trap;
 
 public machine with_ops_views_bufs<const Test: OpsViewsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: OpsViewsTestBufs;
     Test(@mutable bufs);
 }
@@ -30,8 +29,7 @@ machine require_ok(
     cond: bool
 )
     crashes? Trap
-    ensures cond
-{
+    ensures cond {
     match cond {
         true -> {},
         _ -> {
@@ -44,8 +42,7 @@ public machine test_wasm_stride_scaling_and_new_opcodes(
     bufs: @mutable OpsViewsTestBufs
 )
     satisfies WasmOpsViewsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Canonical binary encodings for newly added OP_I32_DIV_U (0x6E), OP_I32_LOAD (0x28), OP_I32_LOAD8_U (0x2D).
     let e_div: |leb|::EncodeResult = |mc|::encode_wasm_op(@mutable bufs.bytes[..], 0u64, |am|::wasm_op_simple(|am|::OP_I32_DIV_U));
     require_ok(e_div.status == |leb|::CODEC_OK && e_div.next_cursor == 1u64 && bufs.bytes[0u64] == 0x6Eu8);
@@ -77,8 +74,7 @@ public machine test_wasm_mixed_sign_int_cmp_and_views_refs(
     bufs: @mutable OpsViewsTestBufs
 )
     satisfies WasmOpsViewsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Same-sign i32 < i32 emits 4 ops with i32.lt_s.
     let req_same: |ovr|::IntCompareRequest = |ovr|::IntCompareRequest {
         cmp_kind: |ovr|::INT_CMP_LESS_THAN,

@@ -581,8 +581,7 @@ machine find_edge_work_loop(
 ) -> u64
     requires len <= works.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx >= len {
         true -> len,
         false ->
@@ -641,8 +640,7 @@ machine append_u64_arr_loop(
     requires src_len <= src.length
     requires idx <= src_len
     ensures result <= dst.length
-    terminates by src_len - idx
-{
+    terminates by src_len - idx {
     match idx >= src_len {
         true -> dst_len,
         false ->
@@ -724,8 +722,7 @@ machine lookup_scaled_index_loop(
 ) -> SgLookupReg
     requires len <= entries.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx >= len {
         true -> SgLookupReg { found: false, reg_id: 0u64 },
         false -> {
@@ -776,8 +773,7 @@ machine lookup_indexed_addr_loop(
 ) -> SgLookupReg
     requires len <= entries.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx >= len {
         true -> SgLookupReg { found: false, reg_id: 0u64 },
         false -> {
@@ -833,8 +829,7 @@ machine lookup_scaled_addr_loop(
 ) -> SgLookupReg
     requires len <= entries.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx >= len {
         true -> SgLookupReg { found: false, reg_id: 0u64 },
         false -> {
@@ -892,8 +887,7 @@ machine lookup_offset_addr_loop(
 ) -> SgLookupReg
     requires len <= entries.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx >= len {
         true -> SgLookupReg { found: false, reg_id: 0u64 },
         false -> {
@@ -1064,8 +1058,7 @@ machine lookup_catalog_loop(
     key: u64
 ) -> CatalogLookup
     requires idx <= catalog.length
-    terminates by catalog.length - idx
-{
+    terminates by catalog.length - idx {
     match idx >= catalog.length {
         true -> {
             mutable z: SgConstraintRow;
@@ -1087,8 +1080,7 @@ machine lookup_foreign_loop(
     boundary_id: u64
 ) -> CatalogLookup
     requires idx <= foreigns.length
-    terminates by foreigns.length - idx
-{
+    terminates by foreigns.length - idx {
     match idx >= foreigns.length {
         true -> {
             mutable z: SgConstraintRow;
@@ -1115,8 +1107,7 @@ machine count_leading_uses_loop(
     requires len <= ops.length
     requires idx <= len
     ensures result <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx >= len {
         true -> idx,
         false ->
@@ -1139,8 +1130,7 @@ machine insert_owner_spec_loop(
     requires src_len < dst.length
     requires slot <= src_len
     requires idx <= src_len + 1u64
-    terminates by src_len + 1u64 - idx
-{
+    terminates by src_len + 1u64 - idx {
     match idx > src_len {
         true -> {},
         false -> {
@@ -1183,8 +1173,7 @@ machine insert_owner_reg_loop(
     requires src_len < dst.length
     requires slot <= src_len
     requires idx <= src_len + 1u64
-    terminates by src_len + 1u64 - idx
-{
+    terminates by src_len + 1u64 - idx {
     match idx > src_len {
         true -> {},
         false -> {
@@ -1215,8 +1204,7 @@ machine inst_defines_vreg_loop(
 ) -> bool
     requires len <= ops.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx >= len {
         true -> false,
         false -> {
@@ -1237,8 +1225,7 @@ machine find_pending_origin_loop(
 ) -> u64
     requires len <= pending.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx >= len {
         true -> len,
         false ->
@@ -1260,8 +1247,7 @@ machine update_def_origins_loop(
 )
     requires bound_len <= bound.length
     requires idx <= bound_len
-    terminates by bound_len - idx
-{
+    terminates by bound_len - idx {
     match idx >= bound_len || !st.ok {
         true -> {},
         false -> {
@@ -1605,8 +1591,7 @@ machine copy_pinned_inputs_loop(
     requires row_len <= row_ops.length
     requires idx <= row_len
     requires obs_len <= observed.length
-    terminates by row_len - idx
-{
+    terminates by row_len - idx {
     match idx >= row_len || !st.ok {
         true -> {},
         false -> {
@@ -2032,8 +2017,7 @@ machine collect_remainder_masks_loop(
     requires idx <= ops.length
     requires out_len <= out.length
     ensures result <= out.length
-    terminates by ops.length - idx
-{
+    terminates by ops.length - idx {
     match idx >= ops.length {
         true -> out_len,
         false -> {
@@ -2066,8 +2050,7 @@ machine find_block_for_op_loop(
     op_id: u64
 ) -> SgLookupReg
     requires idx <= ops.length
-    terminates by ops.length - idx
-{
+    terminates by ops.length - idx {
     match idx >= ops.length {
         true -> SgLookupReg { found: false, reg_id: 0u64 },
         false ->
@@ -2091,8 +2074,7 @@ machine lookup_reg_view_loop(
     register_id: u64
 ) -> u64
     requires idx <= views.length
-    terminates by views.length - idx
-{
+    terminates by views.length - idx {
     match idx >= views.length {
         true -> |sci|::NO_VIEW,
         false ->
@@ -2122,8 +2104,7 @@ machine select_normal_entry_params_loop(
     live_floats: @mutable [SgLiveFloatEntry]
 )
     requires idx <= params.length
-    terminates by params.length - idx
-{
+    terminates by params.length - idx {
     match idx >= params.length || !st.ok {
         true -> {},
         false -> {
@@ -2556,8 +2537,7 @@ machine register_block_params_loop(
     wide_defs: @mutable [SgWideDef]
 )
     requires idx <= params.length
-    terminates by params.length - idx
-{
+    terminates by params.length - idx {
     match idx >= params.length || !st.ok {
         true -> {},
         false -> {
@@ -2665,8 +2645,7 @@ machine check_block_ids_are_positions_loop(
     requires idx <=
     blocks.length
     terminates by
-    blocks.length - idx
-{
+    blocks.length - idx {
     match idx >= blocks.length {
         true -> true,
         false ->
@@ -2684,8 +2663,7 @@ machine check_reg_ids_are_positions_loop(
 ) -> bool
     requires len <= regs.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx >= len {
         true -> true,
         false ->
@@ -2712,8 +2690,7 @@ machine check_strictly_increasing_u64_loop(
     idx: u64
 ) -> bool
     requires idx <= ids.length
-    terminates by ids.length - idx
-{
+    terminates by ids.length - idx {
     match ids.length < 2u64 || idx >= ids.length - 1u64 {
         true -> true,
         false ->

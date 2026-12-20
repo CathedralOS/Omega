@@ -19,8 +19,7 @@ public trait AutoVectorizeAnalysisTests {
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> {},
         _ -> {
@@ -28,10 +27,10 @@ machine require_true(
         }
     }
 }
+
 public machine test_auto_vectorize_disjointness_and_field_ranges()
     satisfies AutoVectorizeAnalysisTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Stage-03 exclusivity and disjointness (direct mutable borrow, view descriptor, shared rejection, self-alias rejection).
     let params: [|avd|::StructuralParamContract; 3] = [
         |avd|::StructuralParamContract {
@@ -168,8 +167,7 @@ machine make_widening_node(
 
 public machine test_auto_vectorize_widening_fusion_and_compaction()
     satisfies AutoVectorizeAnalysisTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Output span and capability checks.
     require_true(|ae|::an_widening_output_span(|avw|::WIDEN_OP_EXTEND, |avw|::EXT_UNSIGNED_BYTE, 4u8) == 2u64);
     require_true(|ae|::an_widening_output_span(|avw|::WIDEN_OP_EXTEND, |avw|::EXT_UNSIGNED_BYTE, 2u8) == 1u64);
@@ -281,8 +279,7 @@ public machine test_auto_vectorize_widening_fusion_and_compaction()
 
 public machine test_auto_vectorize_saturating_scale_and_clamp()
     satisfies AutoVectorizeAnalysisTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Scale parsing and capability checks.
     require_true(|avs|::saturating_range_bytes(|avs|::RANGE_SIGNED_HALFWORD) == 2u8);
     require_true(|avs|::saturating_range_bytes(|avs|::RANGE_UNSIGNED_BYTE) == 1u8);
@@ -434,8 +431,7 @@ public machine test_auto_vectorize_saturating_scale_and_clamp()
 
 public machine test_auto_vectorize_memory_index_cfg_and_pointer_origins()
     satisfies AutoVectorizeAnalysisTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. CFG predecessor index: None, Single (including duplicate same-block edge), and Multiple.
     let edges: [|avm|::CfgEdgeSpec; 4] = [
         |avm|::CfgEdgeSpec { from_block: 0u32, to_block: 1u32 },
@@ -528,8 +524,7 @@ public machine test_auto_vectorize_memory_index_cfg_and_pointer_origins()
 
 public machine test_auto_vectorize_reduction_recurrence_and_finish()
     satisfies AutoVectorizeAnalysisTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. ForwardedBases header reload parsing & structural transport preservation.
     let pairs: [|avr|::ForwardedHeaderPair; 2] = [
         |avr|::ForwardedHeaderPair {
@@ -687,8 +682,7 @@ public machine test_auto_vectorize_reduction_recurrence_and_finish()
 
 public machine test_auto_vectorize_abs_diff_expression_and_accumulate()
     satisfies AutoVectorizeAnalysisTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Operation::new mapping across ordered & wrapped lane widths.
     require_true(|ae|::an_abs_diff_operation_new(|ava|::DIFF_ORDERED_UNSIGNED, 1u8) == |ava|::ABS_OP_U8X16);
     require_true(|ae|::an_abs_diff_operation_new(|ava|::DIFF_ORDERED_UNSIGNED, 2u8) == |ava|::ABS_OP_U16X8);
@@ -776,8 +770,7 @@ machine make_map_unroll_demand(
 
 public machine test_auto_vectorize_unroll_cost_and_x86_plan()
     satisfies AutoVectorizeAnalysisTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let m4: |sc|::SimdProfile = |sc|::simd_profile_apple_m4();
     let d_base: |avu|::UnrollDemand = make_map_unroll_demand(2u16, 6u16);
 
@@ -913,8 +906,7 @@ public machine test_auto_vectorize_unroll_cost_and_x86_plan()
 
 public machine test_auto_vectorize_model_ops_bases_and_last_uses()
     satisfies AutoVectorizeAnalysisTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. ElementDomain helpers.
     let u8_dom: |avmod|::ElementDomainSpec = |avmod|::ElementDomainSpec { kind: |avmod|::DOMAIN_INT, elem_size: 1u8 };
     let i16_dom: |avmod|::ElementDomainSpec = |avmod|::ElementDomainSpec { kind: |avmod|::DOMAIN_INT, elem_size: 2u8 };

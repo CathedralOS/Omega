@@ -95,8 +95,7 @@ machine lr_contains_u32(
 ) -> bool
     requires idx <= len && len <= arr.length
     reaches none
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         true -> {
             transition arr[idx] == target {
@@ -115,8 +114,7 @@ machine lr_find_parent_slice(
 ) -> u32
     requires idx <= parents.length
     reaches none
-    terminates by parents.length - idx
-{
+    terminates by parents.length - idx {
     transition idx < parents.length {
         true -> {
             transition parents[idx].symbol == symbol {
@@ -135,8 +133,7 @@ machine lr_owner_removed_steps_slice(
     steps_left: u64
 ) -> bool
     reaches none
-    terminates by steps_left
-{
+    terminates by steps_left {
     transition owner == LR_INVALID_SYM || steps_left == 0u64 {
         true -> false,
         _ -> {
@@ -159,8 +156,7 @@ machine lr_capture_has_live_machine_slice(
 ) -> bool
     requires idx <= end && end <= capture_instances.length
     reaches none
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx < end {
         true -> {
             let inst: u32 = capture_instances[idx];
@@ -177,8 +173,7 @@ machine lr_supply_lt(
     a: SupplyPair,
     b: SupplyPair
 ) -> bool
-    reaches none
-{
+    reaches none {
     match a.supplying_application < b.supplying_application {
         true -> true,
         false -> a.supplying_application == b.supplying_application && a.conformance_app_sig < b.conformance_app_sig
@@ -189,8 +184,7 @@ machine lr_supply_eq(
     a: SupplyPair,
     b: SupplyPair
 ) -> bool
-    reaches none
-{
+    reaches none {
     a.supplying_application == b.supplying_application && a.conformance_app_sig == b.conformance_app_sig
 }
 
@@ -201,8 +195,7 @@ machine lr_supply_strictly_sorted(
 ) -> bool
     requires count <= arr.length && idx >= 1u64 && idx <= count
     reaches none
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> true,
         true ->
@@ -220,8 +213,7 @@ machine lr_supply_sift_down(
 )
     requires heap_size <= pairs.length && root_index < heap_size
     reaches none
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -258,8 +250,7 @@ machine lr_supply_build_heap(
 )
     requires pair_count <= pairs.length && next_root <= pair_count
     reaches none
-    terminates by next_root
-{
+    terminates by next_root {
     transition next_root > 0u64 {
         false -> {},
         true -> {
@@ -276,8 +267,7 @@ machine lr_supply_drain_heap(
 )
     requires heap_size <= pairs.length
     reaches none
-    terminates by heap_size
-{
+    terminates by heap_size {
     transition heap_size > 1u64 {
         false -> {},
         true -> {
@@ -300,8 +290,7 @@ machine lr_supply_dedup_sorted(
     requires count <= arr.length && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= count
     ensures result <= count
     reaches none
-    terminates by count - read_idx
-{
+    terminates by count - read_idx {
     transition read_idx < count {
         false -> write_idx,
         true -> {
@@ -323,8 +312,7 @@ machine lr_compact_supplies(
 ) -> u64
     requires count <= arr.length
     ensures result <= count && result <= arr.length
-    reaches none
-{
+    reaches none {
     transition count <= 1u64 {
         true -> count,
         false ->
@@ -347,8 +335,7 @@ machine lr_supply_contains_sorted(
 ) -> bool
     requires low_index <= arr.length && remaining_span <= arr.length - low_index
     reaches none
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span > 0u64 {
         false -> false,
         true -> {
@@ -385,8 +372,7 @@ public machine lr_has_captured_supply_slice(
     supply_app: u32,
     app_sig: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     let lim: u64 = match len <= captured_supplies.length {
         true -> len,
         false -> captured_supplies.length
@@ -399,8 +385,7 @@ public machine lr_has_captured_supply(
     supply_app: u32,
     app_sig: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     match res.captured_supplies_len <= LR_MAX_ITEMS {
         true -> lr_has_captured_supply_slice(@res.captured_supplies[..], res.captured_supplies_len, supply_app, app_sig),
         false -> false
@@ -419,8 +404,7 @@ machine lr_push_supply_slice(
 ) -> PushSupplyResult
     requires len <= captured_supplies_out.length
     ensures result.len <= captured_supplies_out.length
-    reaches none
-{
+    reaches none {
     match len > 0u64 && lr_supply_eq(captured_supplies_out[len - 1u64], pair) {
         true -> PushSupplyResult { status: LR_OK, len: len },
         false ->
@@ -458,8 +442,7 @@ machine lr_collect_captures_slice_loop(
     requires idx <= captures.length && written_len <= captured_supplies_out.length
     ensures result.len <= captured_supplies_out.length
     reaches none
-    terminates by captures.length - idx
-{
+    terminates by captures.length - idx {
     transition idx < captures.length {
         false -> {
             let final_len: u64 = lr_compact_supplies(captured_supplies_out, written_len);
@@ -516,8 +499,7 @@ machine lr_retain_data_slice_loop(
     requires idx <= data_apps.length && captured_len <= captured_supplies.length && out_len <= retained_data_out.length
     ensures result.len <= retained_data_out.length
     reaches none
-    terminates by data_apps.length - idx
-{
+    terminates by data_apps.length - idx {
     transition idx < data_apps.length {
         false -> RetainIdsResult { status: LR_OK, len: out_len },
         true -> {
@@ -568,8 +550,7 @@ machine lr_matches_applied_root_slice(
 ) -> bool
     requires idx <= applied_roots.length
     reaches none
-    terminates by applied_roots.length - idx
-{
+    terminates by applied_roots.length - idx {
     transition idx < applied_roots.length {
         true -> {
             let root: AppliedRootRow = applied_roots[idx];
@@ -595,8 +576,7 @@ machine lr_retain_trait_slice_loop(
     requires idx <= trait_apps.length && out_len <= retained_trait_out.length
     ensures result.len <= retained_trait_out.length
     reaches none
-    terminates by trait_apps.length - idx
-{
+    terminates by trait_apps.length - idx {
     transition idx < trait_apps.length {
         false -> RetainIdsResult { status: LR_OK, len: out_len },
         true -> {
@@ -657,8 +637,7 @@ public machine lr_retain_live_applications_into(
     ensures result.captured_supplies_len <= captured_supplies_out.length
     ensures result.retained_data_len <= retained_data_out.length
     ensures result.retained_trait_len <= retained_trait_out.length
-    reaches none
-{
+    reaches none {
     let step_limit: u64 = match parents.length < 18446744073709551615u64 {
         true -> parents.length + 1u64,
         false -> parents.length
@@ -718,8 +697,7 @@ public machine lr_retain_live_applications(
     input: @RetentionInput,
     res: @mutable RetentionResult
 ) -> u8
-    reaches none
-{
+    reaches none {
     res.captured_supplies_len = 0u64;
     res.retained_data_len = 0u64;
     res.retained_trait_len = 0u64;

@@ -86,6 +86,7 @@ public data ProofCallableAssocSpec [copy] {
 
 public data ProofPlanMachineSpec [copy] {
     machine: u32;
+
     states_start: u32;
     states_len: u32;
     binders_start: u32;
@@ -94,6 +95,7 @@ public data ProofPlanMachineSpec [copy] {
 
 public data ProofCallSummarySpec [copy] {
     machine: u32;
+
     calls_start: u32;
     calls_len: u32;
 }
@@ -166,8 +168,7 @@ public data ProofScopeScratch {
 public machine ps_zero_scratch(
     scratch: @mutable ProofScopeScratch
 )
-    reaches none
-{
+    reaches none {
     ps_zero_loop(scratch, 0u64)
 }
 
@@ -177,8 +178,7 @@ machine ps_zero_loop(
 )
     requires i <= PS_MAX_ITEMS
     reaches none
-    terminates by PS_MAX_ITEMS - i
-{
+    terminates by PS_MAX_ITEMS - i {
     transition i < PS_MAX_ITEMS {
         true -> {
             scratch.decl_flags[i] = 0u8;
@@ -199,8 +199,7 @@ machine ps_zero_u8_slice(
 )
     requires i <= limit && limit <= arr.length
     reaches none
-    terminates by limit - i
-{
+    terminates by limit - i {
     transition i < limit {
         true -> {
             arr[i] = 0u8;
@@ -217,8 +216,7 @@ machine ps_zero_u32_slice(
 )
     requires i <= limit && limit <= arr.length
     reaches none
-    terminates by limit - i
-{
+    terminates by limit - i {
     transition i < limit {
         true -> {
             arr[i] = 0u32;
@@ -232,8 +230,7 @@ machine ps_decl_valid_slice(
     decls_len: u64,
     id: u32
 ) -> bool
-    reaches none
-{
+    reaches none {
     id > 0u32 && ((id as u64) <= decls_len)
 }
 
@@ -242,8 +239,7 @@ machine ps_decl_slot_slice(
     id: u32
 ) -> u64
     ensures result <= decls_len
-    reaches none
-{
+    reaches none {
     transition id > 0u32 && ((id as u64) <= decls_len) {
         true -> (id as u64) - 1u64,
         _ -> decls_len
@@ -254,8 +250,7 @@ machine ps_text_valid_slice(
     identity_nonempty: @[bool],
     id: u32
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition id > 0u32 && ((id as u64) <= identity_nonempty.length) {
         true -> identity_nonempty[(id as u64) - 1u64],
         _ -> false
@@ -269,8 +264,7 @@ machine ps_check_decls_slice(
 ) -> u8
     requires i <= decls.length
     reaches none
-    terminates by decls.length - i
-{
+    terminates by decls.length - i {
     transition i < decls.length {
         true -> {
             let row: ProofScopeDeclSpec = decls[i];
@@ -315,8 +309,7 @@ machine ps_check_sync_targets_slice(
 ) -> u8
     requires i <= end && end <= sync_targets.length
     reaches none
-    terminates by end - i
-{
+    terminates by end - i {
     transition i < end {
         true -> {
             let t: ProofSyncTargetSpec = sync_targets[i];
@@ -354,8 +347,7 @@ machine ps_check_headers_slice(
 ) -> u8
     requires i <= headers.length
     reaches none
-    terminates by headers.length - i
-{
+    terminates by headers.length - i {
     transition i < headers.length {
         true -> {
             let h: ProofCallableHeaderSpec = headers[i];
@@ -443,8 +435,7 @@ machine ps_check_pending_eval_slice(
 ) -> u8
     requires i <= pending_eval_owners.length
     reaches none
-    terminates by pending_eval_owners.length - i
-{
+    terminates by pending_eval_owners.length - i {
     transition i < pending_eval_owners.length {
         true -> {
             let owner: u32 = pending_eval_owners[i];
@@ -465,8 +456,7 @@ machine ps_slice_contains_u32(
 ) -> bool
     requires i <= end && end <= arr.length
     reaches none
-    terminates by end - i
-{
+    terminates by end - i {
     transition i < end {
         true -> {
             transition arr[i] == target {
@@ -486,8 +476,7 @@ machine ps_slice_all_distinct_inner(
 ) -> bool
     requires i < end && j <= end && end <= arr.length
     reaches none
-    terminates by end - j
-{
+    terminates by end - j {
     transition j < end {
         true -> {
             transition arr[i] == arr[j] {
@@ -506,8 +495,7 @@ machine ps_slice_all_distinct_u32(
 ) -> bool
     requires i <= end && end <= arr.length
     reaches none
-    terminates by end - i
-{
+    terminates by end - i {
     transition i < end {
         true -> {
             transition ps_slice_all_distinct_inner(arr, i, i + 1u64, end) {
@@ -527,8 +515,7 @@ machine ps_find_call_summary_slice(
     requires i <= graph_machines.length
     ensures result >= i, result <= graph_machines.length
     reaches none
-    terminates by graph_machines.length - i
-{
+    terminates by graph_machines.length - i {
     transition i < graph_machines.length {
         true -> {
             transition graph_machines[i].machine == target_machine {
@@ -548,8 +535,7 @@ machine ps_resolve_callee_machine_slice(
 ) -> u32
     requires i <= plan_machines.length
     reaches none
-    terminates by plan_machines.length - i
-{
+    terminates by plan_machines.length - i {
     transition i < plan_machines.length {
         true -> {
             let row: ProofPlanMachineSpec = plan_machines[i];
@@ -577,8 +563,7 @@ machine ps_mark_rec_members_slice(
 ) -> u8
     requires decls_len <= decl_flags.length && i <= end && end <= rec_members.length
     reaches none
-    terminates by end - i
-{
+    terminates by end - i {
     transition i < end {
         true -> {
             let member: u32 = rec_members[i];
@@ -615,8 +600,7 @@ machine ps_check_rec_calls_slice(
 ) -> u8
     requires m_start <= m_end && m_end <= rec_members.length && i <= end && end <= rec_calls.length
     reaches none
-    terminates by end - i
-{
+    terminates by end - i {
     transition i < end {
         true -> {
             let call: ProofRecursiveCallSpec = rec_calls[i];
@@ -683,8 +667,7 @@ machine ps_check_rec_components_slice(
 ) -> u8
     requires decls_len <= decl_flags.length && i <= rec_components.length
     reaches none
-    terminates by rec_components.length - i
-{
+    terminates by rec_components.length - i {
     transition i < rec_components.length {
         true -> {
             let comp: ProofRecursiveComponentSpec = rec_components[i];
@@ -749,8 +732,7 @@ machine ps_u64_lb(
 ) -> u64
     requires lo <= arr.length && span <= arr.length - lo
     reaches none
-    terminates by span
-{
+    terminates by span {
     transition span > 0u64 {
         true -> {
             let half: u64 = span / 2u64;
@@ -782,8 +764,7 @@ machine ps_u64_shift(
 )
     requires pos <= idx && idx < arr.length
     reaches none
-    terminates by idx - pos
-{
+    terminates by idx - pos {
     transition idx > pos {
         true -> {
             arr[idx] = arr[idx - 1u64];
@@ -803,8 +784,7 @@ machine ps_check_callables_slice(
 ) -> u8
     requires decls_len <= decl_flags.length && clen <= emitted_callables.length && i <= callables.length
     reaches none
-    terminates by callables.length - i
-{
+    terminates by callables.length - i {
     transition i < callables.length {
         true -> {
             let row: ProofCallableAssocSpec = callables[i];
@@ -889,8 +869,7 @@ machine ps_check_decl_list_slice(
 ) -> u8
     requires n <= arr.length && i <= n
     reaches none
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             transition ps_decl_valid_slice(decls_len, arr[i]) {
@@ -910,12 +889,13 @@ machine ps_seed_machine_owners_slice(
 )
     requires decls_len <= state_owners.length && i <= plan_machines.length
     reaches none
-    terminates by plan_machines.length - i
-{
+    terminates by plan_machines.length - i {
     transition i < plan_machines.length {
         true -> {
             let mach: u32 = plan_machines[i].
+
             machine;
+
             let slot: u64 = ps_decl_slot_slice(decls_len, mach);
             match slot < decls_len {
                 true -> {
@@ -939,8 +919,7 @@ machine ps_claim_machine_states_slice(
 ) -> u8
     requires decls_len <= state_owners.length && i <= end && end <= plan_symbols.length
     reaches none
-    terminates by end - i
-{
+    terminates by end - i {
     transition i < end {
         true -> {
             let st: u32 = plan_symbols[i];
@@ -973,8 +952,7 @@ machine ps_check_plan_machines_slice(
 ) -> u8
     requires decls_len <= decl_flags.length && decls_len <= state_owners.length && i <= plan_machines.length
     reaches none
-    terminates by plan_machines.length - i
-{
+    terminates by plan_machines.length - i {
     transition i < plan_machines.length {
         true -> {
             let row: ProofPlanMachineSpec = plan_machines[i];
@@ -1035,8 +1013,7 @@ machine ps_check_providers_slice(
 ) -> u8
     requires i <= plan_providers.length
     reaches none
-    terminates by plan_providers.length - i
-{
+    terminates by plan_providers.length - i {
     transition i < plan_providers.length {
         true -> {
             let p: ProofProviderCandidateSpec = plan_providers[i];
@@ -1057,12 +1034,13 @@ machine ps_check_summaries_slice(
 ) -> u8
     requires decls_len <= decl_flags.length && i <= graph_machines.length
     reaches none
-    terminates by graph_machines.length - i
-{
+    terminates by graph_machines.length - i {
     transition i < graph_machines.length {
         true -> {
             let mach: u32 = graph_machines[i].
+
             machine;
+
             let slot: u64 = ps_decl_slot_slice(decls_len, mach);
             transition slot < decls_len {
                 true -> {
@@ -1090,8 +1068,7 @@ machine ps_binding_params_distinct_inner_slice(
 ) -> bool
     requires i < end && j <= end && end <= graph_bindings.length
     reaches none
-    terminates by end - j
-{
+    terminates by end - j {
     transition j < end {
         true -> {
             transition graph_bindings[i].parameter == graph_bindings[j].parameter {
@@ -1110,8 +1087,7 @@ machine ps_binding_params_distinct_slice(
 ) -> bool
     requires i <= end && end <= graph_bindings.length
     reaches none
-    terminates by end - i
-{
+    terminates by end - i {
     transition i < end {
         true -> {
             transition ps_binding_params_distinct_inner_slice(graph_bindings, i, i + 1u64, end) {
@@ -1131,8 +1107,7 @@ machine ps_check_graph_calls_slice(
 ) -> u8
     requires i <= graph_calls.length
     reaches none
-    terminates by graph_calls.length - i
-{
+    terminates by graph_calls.length - i {
     transition i < graph_calls.length {
         true -> {
             let c: ProofCallEdgeSpec = graph_calls[i];
@@ -1168,8 +1143,7 @@ machine ps_check_graph_bindings_slice(
 ) -> u8
     requires i <= graph_bindings.length
     reaches none
-    terminates by graph_bindings.length - i
-{
+    terminates by graph_bindings.length - i {
     transition i < graph_bindings.length {
         true -> {
             let b: ProofStaticBindingSpec = graph_bindings[i];
@@ -1216,8 +1190,7 @@ public machine ps_validate_scope_slice(
     state_owners: @mutable [u32],
     emitted_callables: @mutable [u64]
 ) -> u8
-    reaches none
-{
+    reaches none {
     transition decl_flags.length < decls.length || state_owners.length < decls.length {
         true -> PS_ERR_SPAN,
         _ -> {
@@ -1341,8 +1314,7 @@ public machine ps_validate_scope(
     m: @ProofScopeModel,
     scratch: @mutable ProofScopeScratch
 ) -> u8
-    reaches none
-{
+    reaches none {
     transition m.identity_len > PS_MAX_ITEMS || m.decls_len > PS_MAX_ITEMS || m.headers_len > PS_MAX_ITEMS || m.sync_targets_len > PS_MAX_ITEMS
             || m.pending_eval_len > PS_MAX_ITEMS || m.rec_components_len > 16u64 || m.rec_members_len > PS_MAX_ITEMS || m.rec_calls_len > PS_MAX_ITEMS
             || m.callables_len > PS_MAX_ITEMS || m.plan_symbols_len > PS_MAX_ITEMS || m.plan_machines_len > PS_MAX_ITEMS || m.plan_deps_len > PS_MAX_ITEMS

@@ -13,8 +13,7 @@ machine assert_equal_u32(
     actual: u32,
     expected: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition actual == expected {
         true -> {},
         false -> {
@@ -27,8 +26,7 @@ machine assert_equal_bool(
     actual: bool,
     expected: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition actual == expected {
         true -> {},
         false -> {
@@ -40,8 +38,7 @@ machine assert_equal_bool(
 // 1. Domain constraint subject classification recognizes Finite (0 args), OmegaLayout (1 arg), and Declared.
 public machine test_domain_constraint_subject_classification()
     satisfies Stage03TypeReferenceLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable finite_name: [u8; 6];
     finite_name[0u64] = 70u8;
     finite_name[1u64] = 105u8;
@@ -83,8 +80,7 @@ public machine test_domain_constraint_subject_classification()
 // 2. Arithmetic result carrier peeling handles Constrained wrappers, cast policies, and cycles.
 public machine test_arithmetic_result_carrier_resolution()
     satisfies Stage03TypeReferenceLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable type_nodes: [|arithmetic_and_constraint_subjects|::ArithmeticTypeNode; 3];
     type_nodes[0u64] = |arithmetic_and_constraint_subjects|::ArithmeticTypeNode {
         node_kind: |arithmetic_and_constraint_subjects|::TYPE_NODE_CONSTRAINED,
@@ -137,8 +133,7 @@ public machine test_arithmetic_result_carrier_resolution()
 // 3. Type alias application validation enforces arity and rejects value or invalid named arguments.
 public machine test_type_alias_application_validation()
     satisfies Stage03TypeReferenceLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable rows: [|alias_and_operand_unification|::AliasArgumentCheckRow; 2];
     rows[0u64] = |alias_and_operand_unification|::AliasArgumentCheckRow {
         parameter_kind: |alias_and_operand_unification|::PARAMETER_KIND_TYPE,
@@ -173,8 +168,7 @@ public machine test_type_alias_application_validation()
 // 4. Unique constrained domain matching aligns unique domain applications and skips duplicate domain symbols.
 public machine test_constrained_domain_matching_and_slot_binding()
     satisfies Stage03TypeReferenceLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Formal has unique domain 100([10, 11]) and duplicated domain 200([20], [21]).
     mutable formal_domains: [|alias_and_operand_unification|::ConstrainedDomainEntry; 3];
     formal_domains[0u64] = |alias_and_operand_unification|::ConstrainedDomainEntry {
@@ -253,8 +247,7 @@ public machine test_constrained_domain_matching_and_slot_binding()
 //    defers missing declarations only on closed demand, and filters domain const arguments.
 public machine test_closed_application_work_and_domain_const_filter()
     satisfies Stage03TypeReferenceLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable kinds: [u32; 2];
     kinds[0u64] = |const_arguments|::ARG_NODE_NAMED_OTHER_VALID;
     kinds[1u64] = |const_arguments|::ARG_NODE_OTHER;
@@ -342,8 +335,7 @@ public machine test_closed_application_work_and_domain_const_filter()
 // 6. Builtin const carrier resolution follows direct scalar carriers and earlier Type parameters.
 public machine test_builtin_const_carrier_resolution()
     satisfies Stage03TypeReferenceLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable slots: [|const_arguments|::ParameterCarrierSlot; 2];
     slots[0u64] = |const_arguments|::ParameterCarrierSlot {
         parameter_symbol: 10u32,
@@ -395,8 +387,7 @@ public machine test_builtin_const_carrier_resolution()
 // 7. Const argument admission & alias request classification cover literals, calls, named consts, and records.
 public machine test_const_argument_admission_and_alias_requests()
     satisfies Stage03TypeReferenceLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let fitting_u8: |const_arguments|::ConstArgumentEvidence = |const_arguments|::ConstArgumentEvidence {
         parameter_kind: |const_arguments|::PARAM_KIND_CONST,
         argument_node_kind: |const_arguments|::ARG_NODE_CONST_EXPRESSION,
@@ -489,8 +480,7 @@ public machine test_const_argument_admission_and_alias_requests()
 // 8. Domain-index normalization selects empty, borrow, concrete-carrier direct, or implicit-carrier paths.
 public machine test_domain_index_normalization_and_arity_mismatch_precheck()
     satisfies Stage03TypeReferenceLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_idx: [|const_argument_normalization|::IndexSlot; 0] = [];
     let p_empty: |const_argument_normalization|::DomainNormalizationPlan = |const_argument_normalization|::plan_domain_index_normalization(
         @empty_idx[..],
@@ -539,8 +529,7 @@ public machine test_domain_index_normalization_and_arity_mismatch_precheck()
 // 9. Deferred holder deduplication filters invalid symbols, detects sorted inputs, and refuses empty sets.
 public machine test_deferred_holder_deduplication()
     satisfies Stage03TypeReferenceLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_raw: [u32; 2] = [0u32, 0u32];
     mutable out0: [u32; 2] = [0u32, 0u32];
     let s0: |const_argument_normalization|::HolderDedupSummary = |const_argument_normalization|::dedup_deferred_holders(@empty_raw[..], @mutable out0[..]);
@@ -567,8 +556,7 @@ public machine test_deferred_holder_deduplication()
 // 10. Span-backed application sites borrow HandleSpan without allocating a Vec.
 public machine test_application_arg_storage_zero_alloc_routing()
     satisfies Stage03TypeReferenceLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_equal_u32(
         |const_argument_normalization|::classify_application_arg_storage(|const_argument_normalization|::APP_SOURCE_GENERIC_TYPE) as u32,
         |const_argument_normalization|::ARG_STORAGE_BORROW_HANDLE_SPAN as u32
@@ -594,8 +582,7 @@ public machine test_application_arg_storage_zero_alloc_routing()
 // 11. Hoisted const/value parameter check skips the normalization loop for type-only declarations.
 public machine test_const_param_loop_hoisted_precheck()
     satisfies Stage03TypeReferenceLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let type_only: [bool; 3] = [false, false, false];
     assert_equal_bool(|const_argument_normalization|::should_enter_const_arg_normalization_loop(@type_only[..], 3u64), false);
 
@@ -607,8 +594,7 @@ public machine test_const_param_loop_hoisted_precheck()
 // 12. Stage 03 type-reference lowering symbol-kind guards, fixed-array extent dispatch, and path bounds scan.
 public machine test_type_reference_lowering_guards_and_path_bounds()
     satisfies Stage03TypeReferenceLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_equal_bool(
         |arithmetic_and_constraint_subjects|::should_probe_trait_parameters_for_application(
             true,
@@ -692,8 +678,7 @@ public machine test_type_reference_lowering_guards_and_path_bounds()
 
 public machine test_wired_all_type_reference_lowering_entrypoints()
     satisfies Stage03TypeReferenceLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. alias_and_operand_unification.omg
     let empty_rows: [|alias_and_operand_unification|::AliasArgumentCheckRow; 0] = [];
     let ok_alias: u32 = |trle|::trl_validate_type_alias_application_arguments(0u32, 0u32, 0u32, @empty_rows[..]);
@@ -721,8 +706,7 @@ machine init_deep_constrained_chain_step(
 )
     requires nodes.length >= 20u64
     requires idx <= 19u64
-    terminates by 19u64 - idx
-{
+    terminates by 19u64 - idx {
     match idx == 19u64 {
         true -> {
             nodes[19u64] = |arithmetic_and_constraint_subjects|::ArithmeticTypeNode {
@@ -755,8 +739,7 @@ machine fill_bool_dirty_trl(
     idx: u64
 )
     requires idx <= dst.length
-    terminates by dst.length - idx
-{
+    terminates by dst.length - idx {
     match idx == dst.length {
         true -> {},
         false -> {
@@ -768,8 +751,7 @@ machine fill_bool_dirty_trl(
 
 public machine test_arithmetic_result_carrier_unbounded_depth_and_visited_twins()
     satisfies Stage03TypeReferenceLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Depth-20 constrained wrapper chain (>8 legacy cap) with wrapping policy at node 10.
     mutable type_nodes: [|arithmetic_and_constraint_subjects|::ArithmeticTypeNode; 20];
     init_deep_constrained_chain_step(@mutable type_nodes[..], 0u64);
@@ -834,8 +816,7 @@ machine init_index_slots_4200(
     idx: u64
 )
     requires slots.length == 4200u64 && idx <= 4200u64
-    terminates by 4200u64 - idx
-{
+    terminates by 4200u64 - idx {
     transition idx < 4200u64 {
         false -> {},
         true -> {
@@ -853,8 +834,7 @@ machine init_holders_4200_unsorted(
     idx: u64
 )
     requires holders.length == 4200u64 && idx <= 4200u64
-    terminates by 4200u64 - idx
-{
+    terminates by 4200u64 - idx {
     transition idx < 4200u64 {
         false -> {},
         true -> {
@@ -874,8 +854,7 @@ machine init_holders_4200_sorted(
     idx: u64
 )
     requires holders.length == 4200u64 && idx <= 4200u64
-    terminates by 4200u64 - idx
-{
+    terminates by 4200u64 - idx {
     transition idx < 4200u64 {
         false -> {},
         true -> {
@@ -890,8 +869,7 @@ machine init_holders_4200_zeros(
     idx: u64
 )
     requires holders.length == 4200u64 && idx <= 4200u64
-    terminates by 4200u64 - idx
-{
+    terminates by 4200u64 - idx {
     transition idx < 4200u64 {
         false -> {},
         true -> {
@@ -903,8 +881,7 @@ machine init_holders_4200_zeros(
 
 public machine test_const_argument_normalization_above_4096_and_dedup()
     satisfies Stage03TypeReferenceLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. `plan_domain_index_normalization` & `plan_arity_mismatch_demand` beyond old 4,096 cap.
     mutable slots: [|const_argument_normalization|::IndexSlot; 4200];
     init_index_slots_4200(@mutable slots[..], false, 0u64);

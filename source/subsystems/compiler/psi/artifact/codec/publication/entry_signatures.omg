@@ -88,8 +88,7 @@ machine resolve(
     remaining: u64,
     owners: Owners
 ) -> Owners
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0 {
         true -> Owners { first: owners.first, second: owners.second, end: offset },
         false -> {
@@ -242,8 +241,7 @@ machine parameters(
     ordinal: u64
 ) -> bool
     requires ordinal <= 4
-    terminates by 4 - ordinal
-{
+    terminates by 4 - ordinal {
     transition {
         ordinal == formals.count -> true,
         ordinal >= 4 -> false,
@@ -288,8 +286,7 @@ machine include(
     slot: u64
 ) -> bool
     requires slot <= 256
-    terminates by 256 - slot
-{
+    terminates by 256 - slot {
     transition {
         slot >= catalog.rows.length || catalog.count > catalog.rows.length -> false,
         slot == catalog.count -> {
@@ -336,8 +333,7 @@ machine parameters_agree(
     ordinal: u64
 ) -> bool
     requires ordinal <= 4
-    terminates by 4 - ordinal
-{
+    terminates by 4 - ordinal {
     transition {
         ordinal == left.parameter_count -> true,
         ordinal >= 4 -> false,

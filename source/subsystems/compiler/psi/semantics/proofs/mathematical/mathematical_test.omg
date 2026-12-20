@@ -18,8 +18,7 @@ machine require_true(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         _ -> {
@@ -33,8 +32,7 @@ machine zero_nodes(
     slot_index: u64
 )
     requires slot_index <= buf.length
-    terminates by buf.length - slot_index
-{
+    terminates by buf.length - slot_index {
     transition slot_index < buf.length {
         true -> {
             buf[slot_index] = |lv|::level_node_empty();
@@ -46,8 +44,7 @@ machine zero_nodes(
 
 public machine test_level_folding_arity_and_instantiation()
     satisfies PsiMathematicalKernelTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable arena: [|lv|::LevelNode; 64];
     zero_nodes(@mutable arena[..], 0u64);
     mutable len: u32 = 0u32;
@@ -109,8 +106,7 @@ public machine test_level_folding_arity_and_instantiation()
 
 public machine test_normal_form_equality_inequality_and_sorts()
     satisfies PsiMathematicalKernelTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable arena: [|lv|::LevelNode; 64];
     zero_nodes(@mutable arena[..], 0u64);
     mutable len: u32 = 0u32;
@@ -169,8 +165,7 @@ machine zero_terms(
     slot_index: u64
 )
     requires slot_index <= buf.length
-    terminates by buf.length - slot_index
-{
+    terminates by buf.length - slot_index {
     transition slot_index < buf.length {
         true -> {
             buf[slot_index] = |tw|::term_node_dummy();
@@ -182,8 +177,7 @@ machine zero_terms(
 
 public machine test_term_substitution_and_whnf_reductions()
     satisfies PsiMathematicalKernelTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable arena: [|tw|::TermNode; 64];
     zero_terms(@mutable arena[..], 0u64);
     mutable len: u32 = 0u32;
@@ -330,8 +324,7 @@ public machine test_term_substitution_and_whnf_reductions()
 
 public machine test_assumption_closure_and_binding_position()
     satisfies PsiMathematicalKernelTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable arena: [|tw|::TermNode; 64];
     zero_terms(@mutable arena[..], 0u64);
     mutable len: u32 = 0u32;
@@ -458,8 +451,7 @@ public machine test_assumption_closure_and_binding_position()
 
 public machine test_inductive_head_match_and_iota_reduction()
     satisfies PsiMathematicalKernelTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable arena: [|tw|::TermNode; 64];
     zero_terms(@mutable arena[..], 0u64);
     mutable len: u32 = 0u32;
@@ -778,8 +770,7 @@ public machine test_inductive_head_match_and_iota_reduction()
 
 public machine test_strict_proof_evidence_lift_and_focus_replace()
     satisfies PsiMathematicalKernelTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable arena: [|tw|::TermNode; 64];
     zero_terms(@mutable arena[..], 0u64);
     mutable len: u32 = 0u32;
@@ -932,8 +923,7 @@ public machine test_strict_proof_evidence_lift_and_focus_replace()
 
 public machine test_batch_sharing_import_and_abstraction()
     satisfies PsiMathematicalKernelTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Structural sharing in-place deduplicates identical children and rejects cycles.
     mutable arena: [|tw|::TermNode; 64];
     zero_terms(@mutable arena[..], 0u64);
@@ -1154,8 +1144,7 @@ public machine test_batch_sharing_import_and_abstraction()
 
 public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
     satisfies PsiMathematicalKernelTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable terms: [|tw|::TermNode; 256];
     zero_terms(@mutable terms[..], 0u64);
     mutable tlen: u32 = 0u32;
@@ -1969,8 +1958,7 @@ public machine test_typing_strict_irrelevance_delta_and_eta_conversion()
 
 public machine test_signature_proof_evidence_prefix_and_quotient_family()
     satisfies PsiMathematicalKernelTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable terms: [|tw|::TermNode; 256];
     zero_terms(@mutable terms[..], 0u64);
     mutable tlen: u32 = 0u32;
@@ -2275,8 +2263,7 @@ public machine test_signature_proof_evidence_prefix_and_quotient_family()
 
 public machine test_levels_structural_eq_and_conversion_fail_closed()
     satisfies PsiMathematicalKernelTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable levels: [|lv|::LevelNode; 16];
     zero_nodes(@mutable levels[..], 0u64);
     let l0: |lv|::LevelAllocResult = |lv|::level_constant(@mutable levels[..], 0u32, 0u32);
@@ -2504,8 +2491,7 @@ public machine test_levels_structural_eq_and_conversion_fail_closed()
 
 public machine test_remap_strict_inductive_and_closure_fail_closed()
     satisfies PsiMathematicalKernelTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable arena: [|tw|::TermNode; 32];
     zero_terms(@mutable arena[..], 0u64);
     mutable len: u32 = 0u32;
@@ -2705,8 +2691,7 @@ public machine test_remap_strict_inductive_and_closure_fail_closed()
 
 public machine test_wired_mathematical_subpackages()
     satisfies PsiMathematicalKernelTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. arithmetic/binary_arithmetic_and_whnf
     require_true(|math_ep|::math_cmp3_flip(0u8) == 2u8);
     require_true(|math_ep|::math_cmp3_flip(2u8) == 0u8);
@@ -2795,8 +2780,7 @@ machine zero_term_nodes_local(
     slot_index: u64
 )
     requires slot_index <= buf.length
-    terminates by buf.length - slot_index
-{
+    terminates by buf.length - slot_index {
     transition slot_index < buf.length {
         true -> {
             buf[slot_index] = |tw|::term_node_dummy();
@@ -2810,8 +2794,7 @@ machine node_at_local(
     arena: @[|tw|::TermNode],
     handle: u32
 ) -> |tw|::TermNode
-    crashes? Trap
-{
+    crashes? Trap {
     let idx: u64 = handle as u64;
     match idx < arena.length {
         true -> arena[idx],
@@ -2823,8 +2806,7 @@ machine node_at_local(
 
 public machine test_plain_data_mutual_generic_and_term_builders()
     satisfies PsiMathematicalKernelTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable arena: [|tw|::TermNode; 128];
     zero_term_nodes_local(@mutable arena[..], 0u64);
     mutable len: u32 = 0u32;
@@ -3009,8 +2991,7 @@ public machine test_plain_data_mutual_generic_and_term_builders()
 
 public machine test_indexed_data_layout_sigma_and_builders()
     satisfies PsiMathematicalKernelTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable arena: [|tw|::TermNode; 128];
     zero_term_nodes_local(@mutable arena[..], 0u64);
     mutable len: u32 = 0u32;
@@ -3188,8 +3169,7 @@ public machine test_indexed_data_layout_sigma_and_builders()
 
 public machine test_wired_remap_memo_entrypoint()
     satisfies PsiMathematicalKernelTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let term_ok: |it|::GenHandle = |it|::GenHandle { index: 3u32, generation: 1u32 };
     let mapped_ok: |it|::GenHandle = |it|::GenHandle { index: 9u32, generation: 2u32 };
     require_true(|math_ep|::math_remap_memo_roundtrip_ok(term_ok, 1u32, 1u32, mapped_ok));
@@ -3198,8 +3178,7 @@ public machine test_wired_remap_memo_entrypoint()
 
 public machine test_strict_lift_unbounded_beyond_64_terms_and_premises()
     satisfies PsiMathematicalKernelTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Build a 72-node closed Pi chain + 1 free-variable term in a 400-node arena.
     mutable arena: [|tw|::TermNode; 400];
     zero_term_nodes_local(@mutable arena[..], 0u64);
@@ -3366,8 +3345,7 @@ public machine test_strict_lift_unbounded_beyond_64_terms_and_premises()
         cur: u32,
         rem: u32
     ) -> u32
-        terminates by rem
-    {
+        terminates by rem {
         transition rem > 0u32 {
             false -> len,
             true -> {
@@ -3397,8 +3375,7 @@ public machine test_strict_lift_unbounded_beyond_64_terms_and_premises()
         idx: u64
     )
         requires idx <= buf.length
-        terminates by buf.length - idx
-    {
+        terminates by buf.length - idx {
         transition idx < buf.length {
             false -> {},
             true -> {
@@ -3411,8 +3388,7 @@ public machine test_strict_lift_unbounded_beyond_64_terms_and_premises()
 
 public machine test_batch_and_abstraction_unbounded_beyond_128_nodes_and_64_decls()
     satisfies PsiMathematicalKernelTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Build a 136-node arena (> 128!):
     //   0 = Two
     //   1 = Two (duplicate leaf!)
@@ -3673,8 +3649,7 @@ public machine test_batch_and_abstraction_unbounded_beyond_128_nodes_and_64_decl
         cur: u32,
         rem: u32
     ) -> u32
-        terminates by rem
-    {
+        terminates by rem {
         transition rem > 0u32 {
             false -> len,
             true -> {
@@ -3704,8 +3679,7 @@ public machine test_batch_and_abstraction_unbounded_beyond_128_nodes_and_64_decl
         idx: u64
     )
         requires idx <= decls.length
-        terminates by decls.length - idx
-    {
+        terminates by decls.length - idx {
         transition idx < decls.length {
             false -> {},
             true -> {
@@ -3726,8 +3700,7 @@ public machine test_batch_and_abstraction_unbounded_beyond_128_nodes_and_64_decl
         idx: u64
     )
         requires idx <= buf.length && buf.length <= 69u64
-        terminates by buf.length - idx
-    {
+        terminates by buf.length - idx {
         transition idx < buf.length {
             false -> {},
             true -> {
@@ -3740,8 +3713,7 @@ public machine test_batch_and_abstraction_unbounded_beyond_128_nodes_and_64_decl
 
 public machine test_levels_unbounded_slices()
     satisfies PsiMathematicalKernelTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Build two 72-parameter universe level maxima (> 16 MAX_NORMAL_PARAMS and > 64 MAX_WORK_STACK):
     // - fwd_root: left-nested max of succ(u_0), succ(u_1), ..., succ(u_71)
     // - rev_root: left-nested max of succ(u_71), succ(u_70), ..., succ(u_0)
@@ -3969,8 +3941,7 @@ public machine test_levels_unbounded_slices()
     ) -> u32
         requires leaves.length == 72u64 && i <= 72u64
         terminates by 72u64 - i
-        crashes? Trap
-    {
+        crashes? Trap {
         transition i < 72u64 {
             false -> len,
             true -> {
@@ -3993,8 +3964,7 @@ public machine test_levels_unbounded_slices()
         limit: u64
     ) -> |lv|::LevelAllocResult
         requires limit <= leaves.length && i <= limit
-        terminates by limit - i
-    {
+        terminates by limit - i {
         transition i < limit {
             false -> |lv|::LevelAllocResult {
                     status: |lv|::LEVEL_OK,
@@ -4020,8 +3990,7 @@ public machine test_levels_unbounded_slices()
         rem: u64
     ) -> |lv|::LevelAllocResult
         requires rem <= leaves.length
-        terminates by rem
-    {
+        terminates by rem {
         transition rem > 0u64 {
             false -> |lv|::LevelAllocResult {
                     status: |lv|::LEVEL_OK,
@@ -4046,8 +4015,7 @@ public machine test_levels_unbounded_slices()
         i: u64
     )
         requires i <= args.length
-        terminates by args.length - i
-    {
+        terminates by args.length - i {
         transition i < args.length {
             true -> {
                 args[i] = val;
@@ -4060,8 +4028,7 @@ public machine test_levels_unbounded_slices()
 
 public machine test_unbounded_typing_and_conversion_slices()
     satisfies PsiMathematicalKernelTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable arena: [|tw|::TermNode; 320];
     mutable levels: [|lv|::LevelNode; 16];
     let lv0: |lv|::LevelAllocResult = |lv|::level_constant(@mutable levels[..], 0u32, 0u32);
@@ -4397,8 +4364,7 @@ public machine test_unbounded_typing_and_conversion_slices()
         idx: u64
     )
         requires idx <= buf.length
-        terminates by buf.length - idx
-    {
+        terminates by buf.length - idx {
         transition idx < buf.length {
             true -> {
                 buf[idx] = val;
@@ -4415,8 +4381,7 @@ public machine test_unbounded_typing_and_conversion_slices()
         arg: u32,
         rem: u64
     ) -> |tw|::TermOpResult
-        terminates by rem
-    {
+        terminates by rem {
         transition rem > 0u64 {
             false -> |tw|::TermOpResult {
                     status: |tw|::KERNEL_OK,
@@ -4452,8 +4417,7 @@ public machine test_unbounded_typing_and_conversion_slices()
         body: u32,
         rem: u64
     ) -> |tw|::TermOpResult
-        terminates by rem
-    {
+        terminates by rem {
         transition rem > 0u64 {
             false -> |tw|::TermOpResult {
                     status: |tw|::KERNEL_OK,
@@ -4485,8 +4449,7 @@ public machine test_unbounded_typing_and_conversion_slices()
 
 public machine test_inductive_unbounded_beyond_32_args_and_64_nodes()
     satisfies PsiMathematicalKernelTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable arena: [|tw|::TermNode; 320] = zero_value::<[|tw|::TermNode; 320]>();
     mutable len: u32 = 0u32;
 
@@ -4773,8 +4736,7 @@ public machine test_inductive_unbounded_beyond_32_args_and_64_nodes()
         body: u32,
         rem: u64
     ) -> |tw|::TermOpResult
-        terminates by rem
-    {
+        terminates by rem {
         transition rem > 0u64 {
             false -> |tw|::TermOpResult {
                     status: |tw|::KERNEL_OK,
@@ -4810,8 +4772,7 @@ public machine test_inductive_unbounded_beyond_32_args_and_64_nodes()
         arg: u32,
         rem: u64
     ) -> |tw|::TermOpResult
-        terminates by rem
-    {
+        terminates by rem {
         transition rem > 0u64 {
             false -> |tw|::TermOpResult {
                     status: |tw|::KERNEL_OK,
@@ -4849,8 +4810,7 @@ public machine test_inductive_unbounded_beyond_32_args_and_64_nodes()
         idx: u32
     ) -> |tw|::TermOpResult
         requires idx <= np && depth_after <= 1000u32 && np <= 1000u32
-        terminates by np - idx
-    {
+        terminates by np - idx {
         transition idx < np {
             false -> |tw|::TermOpResult {
                     status: |tw|::KERNEL_OK,

@@ -88,8 +88,7 @@ machine path_prefix_matches_loop(
 ) -> bool
     requires shorter_path.length <= longer_path.length
     requires segment_index <= shorter_path.length
-    terminates by shorter_path.length - segment_index
-{
+    terminates by shorter_path.length - segment_index {
     transition segment_index < shorter_path.length {
         false -> true,
         true ->

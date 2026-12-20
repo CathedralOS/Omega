@@ -21,8 +21,7 @@ public data StructuralLayoutTestBuffers {
 public data StructuralLayoutTestFunction = machine(test_buffers: @mutable StructuralLayoutTestBuffers) crashes? Trap;
 
 public machine with_structural_layout_buffers<const Test: StructuralLayoutTestFunction>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable test_buffers: StructuralLayoutTestBuffers;
     Test(@mutable test_buffers);
 }
@@ -37,8 +36,7 @@ public trait StructuralLayoutTests {
 machine require_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -186,8 +184,7 @@ public machine test_runtime_selector_geometry_and_reference_formation(
     test_buffers: @mutable StructuralLayoutTestBuffers
 )
     satisfies StructuralLayoutTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Mirrors Rust `placed_geometry_tests.rs::runtime_selector_geometry_retains_each_bound_and_proof_key`.
     let empty_fields: [|layout_base|::StructuralFieldRow; 0] = [];
     let empty_cases: [|layout_base|::SumCaseRow; 0] = [];
@@ -594,8 +591,7 @@ public machine test_opaque_referent_forwarding_and_write_only_refusals(
     test_buffers: @mutable StructuralLayoutTestBuffers
 )
     satisfies StructuralLayoutTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Mirrors Rust `placed_geometry_tests.rs::forwarding_an_opaque_referent_requires_no_backing_layout`.
     let empty_fields: [|layout_base|::StructuralFieldRow; 0] = [];
     let empty_cases: [|layout_base|::SumCaseRow; 0] = [];
@@ -854,8 +850,7 @@ public machine test_byte_element_loan_and_placed_container_geometry(
     test_buffers: @mutable StructuralLayoutTestBuffers
 )
     satisfies StructuralLayoutTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Mirrors Rust `typed_byte_element_loan_retains_exact_expected_carrier` and
     // `placed_container_geometry_preserves_offset_without_scalar_authority`.
     let empty_cases: [|layout_base|::SumCaseRow; 0] = [];
@@ -1158,8 +1153,7 @@ public machine test_scalar_and_atomic_field_geometry_and_fragmented_envelopes(
     test_buffers: @mutable StructuralLayoutTestBuffers
 )
     satisfies StructuralLayoutTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let u8_scalar: |layout_base|::ScalarDescriptor = make_u8_scalar();
     let u32_scalar: |layout_base|::ScalarDescriptor = make_u32_scalar();
     let atomic_compare_exchange_scalar: |layout_base|::ScalarDescriptor = make_u64_compare_exchange_scalar();
@@ -1717,8 +1711,7 @@ public machine test_layout_shapes_repeated_stride_and_byte_fields(
     test_buffers: @mutable StructuralLayoutTestBuffers
 )
     satisfies StructuralLayoutTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_cases: [|layout_base|::SumCaseRow; 0] = [];
     let empty_placed: [|layout_base|::PlacedFieldLayoutRow; 0] = [];
     let empty_fragments: [|layout_base|::AuthoredBitFragmentRow; 0] = [];
@@ -2207,8 +2200,7 @@ public machine test_leaf_presentation_atomic_and_uniqueness_rules(
     test_buffers: @mutable StructuralLayoutTestBuffers
 )
     satisfies StructuralLayoutTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_cases: [|layout_base|::SumCaseRow; 0] = [];
     let empty_placed: [|layout_base|::PlacedFieldLayoutRow; 0] = [];
     let empty_fragments: [|layout_base|::AuthoredBitFragmentRow; 0] = [];
@@ -2629,8 +2621,7 @@ public machine test_primitive_reads_borrowed_slices_case_and_leaf_copy_at(
     test_buffers: @mutable StructuralLayoutTestBuffers
 )
     satisfies StructuralLayoutTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_fragments: [|layout_base|::AuthoredBitFragmentRow; 0] = [];
     let u32_scalar: |layout_base|::ScalarDescriptor = make_u32_scalar();
 
@@ -2980,8 +2971,7 @@ public machine test_reference_leaf_paths_csr_and_fail_closed(
     test_buffers: @mutable StructuralLayoutTestBuffers
 )
     satisfies StructuralLayoutTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(test_buffers.pointer_slots.length > 0u64);
     let u32_scalar: |layout_base|::ScalarDescriptor = make_u32_scalar();
     let shape8: |layout_base|::ValueShape = |layout_base|::valid_value_shape(8u32, 8u16);
@@ -3155,8 +3145,7 @@ public machine test_wired_all_structural_layout_entrypoints(
     test_buffers: @mutable StructuralLayoutTestBuffers
 )
     satisfies StructuralLayoutTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let _s: @mutable [|layout_base|::StorageProjection; 8] = @mutable test_buffers.pointer_slots;
 
     // 1. layout_types_and_alignment.omg

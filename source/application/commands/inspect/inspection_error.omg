@@ -18,8 +18,7 @@ public machine report_safe_message(
     prefix_text: @[u8],
     message: @[u8]
 )
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     let diagnostic_summary: |diag_policy|::InspectionDiagnosticSummary = |diag_policy|::classify_inspection_failure(
         |diag_policy|::InspectionRefusalKind::ProfileError,
         false,
@@ -40,8 +39,7 @@ public machine report_safe_message(
 public machine report(
     refusal: |mi|::ModuleInspection
 )
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     let refusal_kind: |diag_policy|::InspectionRefusalKind = match refusal {
         |mi|::ModuleInspection::UnsupportedDebugSection -> |diag_policy|::InspectionRefusalKind::UnsupportedDebugSection,
         |mi|::ModuleInspection::RecordRefusal { reason } ->
@@ -79,8 +77,7 @@ public machine report(
 machine report_envelope(
     reason: |records|::EnvelopeError
 )
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     match reason {
         |records|::EnvelopeError::UnexpectedEnd -> |err|::ErrorConsole::write_line("Envelope(UnexpectedEnd)"),
         |records|::EnvelopeError::InvalidMagic -> |err|::ErrorConsole::write_line("Envelope(InvalidMagic)"),
@@ -94,8 +91,7 @@ machine report_envelope(
 machine report_header(
     reason: |prefix|::SemanticHeaderError
 )
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     match reason {
         |prefix|::SemanticHeaderError::InvalidMagic -> |err|::ErrorConsole::write_line("Semantic(InvalidMagic)"),
         |prefix|::SemanticHeaderError::UnexpectedEnd -> |err|::ErrorConsole::write_line("Semantic(UnexpectedEnd)"),
@@ -108,8 +104,7 @@ machine report_value(
     label: @[u8],
     value: u64
 )
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     mutable decimal: [u8; 20];
     let length: u64 = |src|::append_u64_decimal(@mutable decimal[..], 0u64, value);
     |err|::ErrorConsole::write(label);

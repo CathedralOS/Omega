@@ -134,8 +134,7 @@ machine bytes_equal_loop(
 ) -> bool
     requires left_bytes.length == right_bytes.length
     requires byte_index <= left_bytes.length
-    terminates by left_bytes.length - byte_index
-{
+    terminates by left_bytes.length - byte_index {
     transition byte_index < left_bytes.length {
         false -> true,
         true ->
@@ -345,8 +344,7 @@ machine rows_contain_request_loop(
 ) -> bool
     requires row_count <= rows.length
     requires row_index <= row_count
-    terminates by row_count - row_index
-{
+    terminates by row_count - row_index {
     transition row_index < row_count {
         false -> false,
         true ->
@@ -368,8 +366,7 @@ machine rows_contain_git_candidate_loop(
 ) -> bool
     requires row_count <= rows.length
     requires row_index <= row_count
-    terminates by row_count - row_index
-{
+    terminates by row_count - row_index {
     transition row_index < row_count {
         false -> false,
         true ->
@@ -397,8 +394,7 @@ machine count_matching_rows_loop(
 ) -> MatchScanResult
     requires row_count <= rows.length
     requires row_index <= row_count
-    terminates by row_count - row_index
-{
+    terminates by row_count - row_index {
     transition row_index < row_count {
         false -> MatchScanResult { match_count: found_count, first_index: first_index },
         true -> {
@@ -757,8 +753,7 @@ machine verify_prefix_rows_loop(
     requires count <= before_rows.length
     requires count <= after_rows.length
     requires row_index <= count
-    terminates by count - row_index
-{
+    terminates by count - row_index {
     transition row_index < count {
         false -> true,
         true ->
@@ -955,8 +950,7 @@ machine verify_git_revision_rows_loop(
     requires count <= before_rows.length
     requires count <= after_rows.length
     requires row_index <= count
-    terminates by count - row_index
-{
+    terminates by count - row_index {
     transition row_index < count {
         false -> true,
         true -> {

@@ -131,8 +131,7 @@ machine decimal_digits_step(
     acc: u64
 ) -> u64
     requires acc <= 20u64
-    terminates by n
-{
+    terminates by n {
     transition n < 10u64 || acc >= 20u64 {
         true -> acc,
         false -> decimal_digits_step(n / 10u64, acc + 1u64)

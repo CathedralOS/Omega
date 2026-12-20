@@ -42,8 +42,7 @@ public Wasm64WasiClock satisfies |clock|::Clock {
         milliseconds: u32
     )
         reaches |clock|::Clock
-        blocks?
-    {
+        blocks? {
         mutable sub: [u64; 6];
         sub[0] = 0u64;
         sub[1] = 0u64;
@@ -68,8 +67,7 @@ public Wasm64WasiClock satisfies |clock|::Clock {
 public Wasm64WasiTimeHost satisfies |time_host|::TimeHost {
     machine monotonic_ticks(
     ) -> u64
-        reaches |time_host|::TimeHost
-    {
+        reaches |time_host|::TimeHost {
         mutable ns: [u64; 1] = [0u64];
         let ns_raw: u64 = address_of(@mutable ns) as u64;
         transition ns_raw != 0u64 && ns_raw <= 4294967295u64 {
@@ -86,15 +84,13 @@ public Wasm64WasiTimeHost satisfies |time_host|::TimeHost {
 
     machine monotonic_ticks_per_second(
     ) -> u64
-        reaches |time_host|::TimeHost
-    {
+        reaches |time_host|::TimeHost {
         1000000000u64
     }
 
     machine wall_clock_raw(
     ) -> u64
-        reaches |time_host|::TimeHost
-    {
+        reaches |time_host|::TimeHost {
         mutable ns: [u64; 1] = [0u64];
         let ns_raw: u64 = address_of(@mutable ns) as u64;
         transition ns_raw != 0u64 && ns_raw <= 4294967295u64 {
@@ -111,15 +107,13 @@ public Wasm64WasiTimeHost satisfies |time_host|::TimeHost {
 
     machine wall_clock_units_per_second(
     ) -> u64
-        reaches |time_host|::TimeHost
-    {
+        reaches |time_host|::TimeHost {
         1000000000u64
     }
 
     machine wall_clock_epoch_offset_seconds(
     ) -> u64
-        reaches |time_host|::TimeHost
-    {
+        reaches |time_host|::TimeHost {
         0u64
     }
 
@@ -128,8 +122,7 @@ public Wasm64WasiTimeHost satisfies |time_host|::TimeHost {
     )
         reaches |time_host|::TimeHost
         blocks?
-        terminates?
-    {
+        terminates? {
         mutable sub: [u64; 6];
         sub[0] = 0u64;
         sub[1] = 0u64;

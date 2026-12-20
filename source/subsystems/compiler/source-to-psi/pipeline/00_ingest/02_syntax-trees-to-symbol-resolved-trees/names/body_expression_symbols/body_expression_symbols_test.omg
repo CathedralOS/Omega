@@ -12,8 +12,7 @@ machine assert_equal_u8(
     actual: u8,
     expected: u8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition actual == expected {
         true -> {},
         false -> {
@@ -26,8 +25,7 @@ machine assert_equal_u32(
     actual: u32,
     expected: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition actual == expected {
         true -> {},
         false -> {
@@ -40,8 +38,7 @@ machine assert_equal_u64(
     actual: u64,
     expected: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition actual == expected {
         true -> {},
         false -> {
@@ -54,8 +51,7 @@ machine assert_equal_bool(
     actual: bool,
     expected: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition actual == expected {
         true -> {},
         false -> {
@@ -67,8 +63,7 @@ machine assert_equal_bool(
 // 1. Spelled receiver chain extraction peels Borrow/Member/Name without string allocation and rejects static apps.
 public machine test_spelled_receiver_chain_extraction()
     satisfies Stage02BodyExpressionSymbolsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable nodes: [|bes|::ReceiverExprNode; 4];
     nodes[0u64] = |bes|::ReceiverExprNode {
         kind: |bes|::RECV_NODE_BORROW,
@@ -122,8 +117,7 @@ public machine test_spelled_receiver_chain_extraction()
 // 2. Nested `self`-rooted receiver call and member fallback gating requires chain length >= 3.
 public machine test_nested_receiver_fallback_gates()
     satisfies Stage02BodyExpressionSymbolsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_equal_bool(|bes|::should_try_nested_receiver_call_fallback(false, false, false, 3u64), true);
     assert_equal_bool(|bes|::should_try_nested_receiver_call_fallback(false, false, false, 2u64), false);
     assert_equal_bool(|bes|::should_try_nested_receiver_call_fallback(true, false, false, 3u64), false);
@@ -138,8 +132,7 @@ public machine test_nested_receiver_fallback_gates()
 // 3. Match arm pattern rewrite classification and alias declaration-reference scope fast path.
 public machine test_match_pattern_rewrite_and_declaration_scope_gating()
     satisfies Stage02BodyExpressionSymbolsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_equal_u8(|bes|::classify_match_pattern_rewrite(|bes|::PATTERN_KIND_WILDCARD, true, false, true, false), |bes|::PATTERN_REWRITE_KEEP);
     assert_equal_u8(|bes|::classify_match_pattern_rewrite(|bes|::PATTERN_KIND_VALUE, true, false, false, false), |bes|::PATTERN_REWRITE_PAYLOAD_FREE);
     assert_equal_u8(|bes|::classify_match_pattern_rewrite(|bes|::PATTERN_KIND_VALUE, true, true, false, false), |bes|::PATTERN_REWRITE_KEEP);
@@ -154,8 +147,7 @@ public machine test_match_pattern_rewrite_and_declaration_scope_gating()
 // 4. Assembly scope routing skips non-assembly states and parameter frontier skips copy when unnecessary.
 public machine test_assembly_presence_and_parameter_frontier_fast_paths()
     satisfies Stage02BodyExpressionSymbolsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable no_asm: [u8; 3];
     no_asm[0u64] = |ssr|::STMT_KIND_LOCAL;
     no_asm[1u64] = |ssr|::STMT_KIND_CALL;
@@ -179,8 +171,7 @@ public machine test_assembly_presence_and_parameter_frontier_fast_paths()
 // 5. Transition pattern test synthesis and empty call/pattern guard fast paths.
 public machine test_transition_pattern_classification_and_empty_gates()
     satisfies Stage02BodyExpressionSymbolsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_equal_u8(|ssr|::classify_transition_pattern_test(true, false, |ssr|::SYM_KIND_OTHER, false, false, true), |ssr|::TRANS_PATTERN_SKIP_IRREFUTABLE);
     assert_equal_u8(|ssr|::classify_transition_pattern_test(false, false, |ssr|::SYM_KIND_DOMAIN, true, false, true), |ssr|::TRANS_PATTERN_NONE);
     assert_equal_u8(|ssr|::classify_transition_pattern_test(false, false, |ssr|::SYM_KIND_VARIANT, false, true, true), |ssr|::TRANS_PATTERN_CASE_MEMBERSHIP);
@@ -197,8 +188,7 @@ public machine test_transition_pattern_classification_and_empty_gates()
 // 6. Single-pass receiver dispatch classification gives Call precedence over Indexed/case_variant projections.
 public machine test_single_pass_receiver_dispatch_classification()
     satisfies Stage02BodyExpressionSymbolsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable nodes: [|epr|::ReceiverPathNode; 4];
     // Borrow(0) -> Indexed(1) -> Member(2) -> Name(3): Projected
     nodes[0u64] = |epr|::ReceiverPathNode {
@@ -257,8 +247,7 @@ public machine test_single_pass_receiver_dispatch_classification()
 // 7. Iterative receiver stamping collapses symbol across Member/Indexed, preserves across Borrow, and guards no-op writes.
 public machine test_iterative_receiver_stamping_and_noop_guard()
     satisfies Stage02BodyExpressionSymbolsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable nodes: [|epr|::ReceiverPathNode; 3];
     // Borrow(0) -> Member(1) -> Name(2)
     nodes[0u64] = |epr|::ReceiverPathNode {
@@ -308,8 +297,7 @@ public machine test_iterative_receiver_stamping_and_noop_guard()
 // 8. Unique pattern/payload field lookup rejects missing and duplicate field spellings.
 public machine test_unique_pattern_field_selection()
     satisfies Stage02BodyExpressionSymbolsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable field_names: [u32; 4];
     field_names[0u64] = 100u32;
     field_names[1u64] = 200u32;
@@ -330,8 +318,7 @@ public machine test_unique_pattern_field_selection()
 // 9. Iterative type-predicate role classification peels borrow/slice wrappers and detects mixed-equality conflicts.
 public machine test_type_predicate_role_classification()
     satisfies Stage02BodyExpressionSymbolsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable nodes: [|epg|::TypeOperandNode; 4];
     // Borrow(0) -> ArraySingle(1) -> NamedTypeParam(2, is_type_kind=true)
     nodes[0u64] = |epg|::TypeOperandNode {
@@ -371,8 +358,7 @@ public machine test_type_predicate_role_classification()
 // 10. Struct-literal field routing defers qualified and trait-closure fields and guards no-op header writes.
 public machine test_struct_literal_field_routing_and_write_guard()
     satisfies Stage02BodyExpressionSymbolsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_equal_u8(|epg|::classify_struct_literal_field_route(true, true, true, false), |epg|::FIELD_ROUTE_DEFER_QUALIFIED);
     assert_equal_u8(|epg|::classify_struct_literal_field_route(false, true, true, false), |epg|::FIELD_ROUTE_CASE_FIELD);
     assert_equal_u8(|epg|::classify_struct_literal_field_route(false, false, true, true), |epg|::FIELD_ROUTE_DEFER_TRAIT_CLOSURE);
@@ -388,8 +374,7 @@ public machine test_struct_literal_field_routing_and_write_guard()
 // 11. Static-argument attachment planning distinguishes zero-clone in-place paths from Member hops.
 public machine test_static_argument_attachment_planning()
     satisfies Stage02BodyExpressionSymbolsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable direct_steps: [|epg|::StaticAttachmentStep; 2];
     direct_steps[0u64] = |epg|::StaticAttachmentStep { kind: |epg|::STATIC_STEP_ARGUMENT, position: 1u32 };
     direct_steps[1u64] = |epg|::StaticAttachmentStep { kind: |epg|::STATIC_STEP_ARGUMENT, position: 0u32 };
@@ -409,8 +394,7 @@ public machine test_static_argument_attachment_planning()
 // 12. Member symbol resolution skips qualifier clones and gates case_variant extraction on valid symbols.
 public machine test_member_symbol_resolution_gating()
     satisfies Stage02BodyExpressionSymbolsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_equal_u8(|bes|::plan_member_symbol_resolution(true, true, true, true), |bes|::MEMBER_ACTION_KEEP_CASE_VARIANT);
     assert_equal_u8(|bes|::plan_member_symbol_resolution(false, true, false, true), |bes|::MEMBER_ACTION_WRITE_QUALIFIER_ONLY);
     assert_equal_u8(|bes|::plan_member_symbol_resolution(false, false, false, true), |bes|::MEMBER_ACTION_SKIP_UNRESOLVED);
@@ -421,8 +405,7 @@ public machine test_member_symbol_resolution_gating()
 // 13. Name resolution writes single-segment lexical hits directly and skips eager member vectors on invalid symbols.
 public machine test_name_member_symbol_fast_paths()
     satisfies Stage02BodyExpressionSymbolsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_equal_u8(|bes|::plan_name_member_symbols(true, 1u64, false), |bes|::NAME_MEMBERS_DIRECT_LEXICAL_SINGLE);
     assert_equal_u8(|bes|::plan_name_member_symbols(true, 3u64, false), |bes|::NAME_MEMBERS_WALK_LEXICAL_SUFFIX);
     assert_equal_u8(|bes|::plan_name_member_symbols(false, 2u64, true), |bes|::NAME_MEMBERS_RESOLVE_SCOPED_PATH);
@@ -431,8 +414,7 @@ public machine test_name_member_symbol_fast_paths()
 
 public machine test_wired_body_expression_symbols_entrypoints()
     satisfies Stage02BodyExpressionSymbolsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let fb_ok: bool = |bes|::should_try_nested_receiver_call_fallback(false, false, false, 3u64);
     let fb_skip: bool = |bes|::should_try_nested_receiver_call_fallback(false, false, false, 2u64);
 

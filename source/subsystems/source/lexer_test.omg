@@ -102,8 +102,7 @@ machine test_high_byte_after_ident(
     byte: u64
 ) -> bool
     requires byte <= 256
-    terminates by 256 - byte
-{
+    terminates by 256 - byte {
     transition byte < 256 {
         true -> {
             let src: [u8; 4] = [97, byte as u8, 97, 34];
@@ -212,8 +211,7 @@ public trait LexerTests {
 public data LexerTestFn = machine(ts: @mutable |lex|::TokenStream) crashes? Trap;
 
 public machine with_token_stream<const Test: LexerTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable ts: |lex|::TokenStream;
     Test(@mutable ts);
 }
@@ -221,17 +219,17 @@ public machine with_token_stream<const Test: LexerTestFn>()
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -240,8 +238,7 @@ public machine lex_lifecycle_example(
     ts: @mutable |lex|::TokenStream
 )
     satisfies LexerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|lex|::lifecycle_example(ts));
 }
 
@@ -249,8 +246,7 @@ public machine lex_file_qualifier(
     ts: @mutable |lex|::TokenStream
 )
     satisfies LexerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let src: @[u8] = "blocks | /* file */ blocks | ::read |blocks| + |match|::read";
     mutable small: |lex|::SmallTokenStream = |lex|::SmallTokenStream { .. };
     require_true(|lex|::lex_slice(src, ts) && |lex|::lex_slice_small(src, @mutable small));
@@ -264,8 +260,7 @@ public machine lex_compact_budget(
     ts: @mutable |lex|::TokenStream
 )
     satisfies LexerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable small: |lex|::SmallTokenStream = |lex|::SmallTokenStream { .. };
     let full: [u8; 128] = ";;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;";
     require_true(|lex|::lex_slice(@full[..], ts) && ts.count == 128);
@@ -280,8 +275,7 @@ public machine lex_empty(
     ts: @mutable |lex|::TokenStream
 )
     satisfies LexerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(test_lex_empty(ts));
 }
 
@@ -289,8 +283,7 @@ public machine lex_basic(
     ts: @mutable |lex|::TokenStream
 )
     satisfies LexerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(test_lex_basic(ts));
 }
 
@@ -298,8 +291,7 @@ public machine lex_contextual_move(
     ts: @mutable |lex|::TokenStream
 )
     satisfies LexerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let src: @[u8] = "move (move x) move::item move $y";
     require_true(|lex|::lex_slice(src, ts));
     require_true(ts.count == 11 && ts.tokens[1].kind == |lex|::TOK_IDENT && ts.tokens[1].len == 4 && ts.tokens[3].kind == |lex|::TOK_MOVE && ts.tokens[6].kind == |lex|::TOK_IDENT
@@ -316,8 +308,7 @@ public machine lex_keyword_prefixes_and_retired(
     ts: @mutable |lex|::TokenStream
 )
     satisfies LexerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(test_lex_keyword_prefixes_and_retired(ts));
 }
 
@@ -325,8 +316,7 @@ public machine lex_comments_and_ops(
     ts: @mutable |lex|::TokenStream
 )
     satisfies LexerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(test_lex_comments_and_ops(ts));
 }
 
@@ -334,8 +324,7 @@ public machine lex_eof_single_ops(
     ts: @mutable |lex|::TokenStream
 )
     satisfies LexerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(test_lex_eof_single_ops(ts));
 }
 
@@ -343,8 +332,7 @@ public machine lex_string_escapes(
     ts: @mutable |lex|::TokenStream
 )
     satisfies LexerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(test_lex_string_escapes(ts));
 }
 
@@ -352,8 +340,7 @@ public machine lex_neg_bad_escapes(
     ts: @mutable |lex|::TokenStream
 )
     satisfies LexerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(test_lex_neg_bad_escapes(ts));
 }
 
@@ -361,8 +348,7 @@ public machine lex_neg_whitespace_and_illegal(
     ts: @mutable |lex|::TokenStream
 )
     satisfies LexerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(test_lex_neg_whitespace_and_illegal(ts));
 }
 
@@ -370,8 +356,7 @@ public machine lex_high_byte_after_ident(
     ts: @mutable |lex|::TokenStream
 )
     satisfies LexerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(test_high_byte_after_ident(ts, 128));
 }
 
@@ -379,8 +364,7 @@ public machine lex_neg_unterminated(
     ts: @mutable |lex|::TokenStream
 )
     satisfies LexerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(test_lex_neg_unterminated(ts));
 }
 
@@ -388,8 +372,7 @@ public machine lex_int_radix_and_suffixes(
     ts: @mutable |lex|::TokenStream
 )
     satisfies LexerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(test_lex_int_radix_and_suffixes(ts));
 }
 
@@ -397,8 +380,7 @@ public machine lex_literal_carriers(
     ts: @mutable |lex|::TokenStream
 )
     satisfies LexerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     compact("7u8", 7, |lex|::INT_SUF_U8, ts);
     compact("0xffu32", 255, |lex|::INT_SUF_U32, ts);
     compact("0b101i64", 5, |lex|::INT_SUF_I64, ts);
@@ -424,12 +406,12 @@ public machine lex_literal_carriers(
         tag: u8,
         ts: @mutable |lex|::TokenStream
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         require_true(|lex|::lex_slice(src, ts) && ts.count == 1 && ts.tokens[1].kind == |lex|::TOK_INT);
         let parsed: |lex|::ParsedInt = |lex|::parse_int_span(src, 0, src.length);
         require_true(parsed.ok && parsed.val == value && parsed.suf_kind == tag);
     }
+
     machine wide(
         src: @[u8],
         digits: u64,
@@ -437,8 +419,7 @@ public machine lex_literal_carriers(
         negative_allowed: bool,
         ts: @mutable |lex|::TokenStream
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         require_true(|lex|::lex_slice(src, ts) && ts.count == 1 && ts.tokens[1].kind == |lex|::TOK_INT);
         let suffix: |lex|::IntegerSuffix = |lex|::integer_suffix(src, ts.tokens[1]);
         require_true(suffix.length <= src.length && src.length - suffix.length == digits && suffix.width == width && suffix.is_signed == negative_allowed);
@@ -451,8 +432,7 @@ public machine lex_neg_bad_int_literals(
     ts: @mutable |lex|::TokenStream
 )
     satisfies LexerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(test_lex_neg_bad_int_literals(ts));
 }
 
@@ -460,8 +440,7 @@ public machine lex_numeric_boundaries(
     ts: @mutable |lex|::TokenStream
 )
     satisfies LexerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(!|lex|::lex_slice("0x_", ts) && ts.err_kind == |lex|::ERR_INTEGER && ts.err_len == 3);
     require_true(!|lex|::lex_slice("1e+", ts) && ts.err_kind == |lex|::ERR_FLOAT && ts.err_len == 3);
     require_true(!|lex|::lex_slice("a 0b2", ts) && ts.err_kind == |lex|::ERR_INTEGER && ts.err_pos == 2 && ts.err_len == 2);
@@ -492,8 +471,7 @@ public machine lex_use_digit_components(
     ts: @mutable |lex|::TokenStream
 )
     satisfies LexerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(test_lex_use_digit_components(ts));
 }
 
@@ -501,8 +479,7 @@ public machine lex_use_digit_prefixed_segments(
     ts: @mutable |lex|::TokenStream
 )
     satisfies LexerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(test_lex_use_digit_prefixed_segments(ts));
 }
 
@@ -511,8 +488,7 @@ public machine lex_adversarial_block_comment_depth_bound(
     ts: @mutable |lex|::TokenStream
 )
     satisfies LexerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable nested_buf: [u8; 260];
     fill_nested_comment(@mutable nested_buf[..], 64u64, 0u64);
     require_true(|lex|::lex_slice(@nested_buf[0..256], ts) && ts.ok && ts.count == 0u64);
@@ -528,8 +504,7 @@ public machine lex_adversarial_block_comment_depth_bound(
         requires depth <= 65u64
         requires depth * 4u64 <= buffer.length
         requires level <= depth
-        terminates by depth - level
-    {
+        terminates by depth - level {
         transition level < depth {
             true -> {
                 let open_pos: u64 = level * 2u64;

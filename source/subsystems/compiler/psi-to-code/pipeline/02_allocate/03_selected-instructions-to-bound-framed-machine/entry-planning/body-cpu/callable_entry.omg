@@ -166,8 +166,7 @@ machine fill_worker_ordinals_step(
 ) -> FillOrdinalsResult
     requires param_count <= out_ordinals.length
     requires idx <= param_count
-    terminates by param_count - idx
-{
+    terminates by param_count - idx {
     match idx < param_count {
         false -> FillOrdinalsResult { status: ENTRY_STATUS_OK, count: param_count },
         true -> {

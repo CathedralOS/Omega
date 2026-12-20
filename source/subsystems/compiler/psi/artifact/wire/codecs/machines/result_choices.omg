@@ -33,8 +33,7 @@ machine contains(
         value: u64,
         count: u64
     ) -> bool
-        terminates by count
-    {
+        terminates by count {
         let index: u64 = first +| (count -| 1);
         transition {
             count == 0 || index >= table.values.length || index >= table.count -> false,
@@ -83,8 +82,7 @@ machine collect(
     interval: @mutable |ranges|::ScalarInterval,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     let start: u64 = reader.offset;
     transition {
         remaining == 0 -> true,
@@ -167,8 +165,7 @@ public machine covers(
         first: u64,
         count: u64
     ) -> bool
-        terminates by count
-    {
+        terminates by count {
         let index: u64 = first +| (count -| 1);
         transition {
             count == 0 -> true,

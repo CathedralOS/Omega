@@ -38,8 +38,7 @@ public machine ledger_find_claim(
     live_len: u64,
     id: u64
 ) -> |lc|::ClaimLookupResult
-    requires live_len <= live.length
-{
+    requires live_len <= live.length {
     |lc|::ledger_find_claim(live, live_len, id)
 }
 

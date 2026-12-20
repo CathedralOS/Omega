@@ -152,8 +152,7 @@ machine find_type_idx(
 ) -> u64
     requires idx <= types.length
     ensures result <= types.length
-    terminates by types.length - idx
-{
+    terminates by types.length - idx {
     transition idx >= types.length {
         true -> types.length,
         _ -> {
@@ -174,8 +173,7 @@ machine find_case_idx(
     requires start <= end
     requires end <= cases.length
     ensures result <= end
-    terminates by end - start
-{
+    terminates by end - start {
     transition start >= end {
         true -> end,
         _ -> {
@@ -203,8 +201,7 @@ machine find_record_field_by_identity(
 ) -> FieldLookupResult
     requires idx <= end
     requires end <= fields.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx >= end {
         true -> FieldLookupResult { found: false, field_idx: 0u64, byte_offset: 0u32 },
         _ -> {
@@ -248,8 +245,7 @@ machine find_record_field_by_id(
 ) -> FieldLookupResult
     requires idx <= end
     requires end <= fields.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx >= end {
         true -> FieldLookupResult { found: false, field_idx: 0u64, byte_offset: 0u32 },
         _ -> {
@@ -326,8 +322,7 @@ machine walk_storage_loop(
     requires idx <= end
     requires end <= steps.length
     requires elem_count <= out_elements.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx >= end {
         true ->
             StorageWalkResult {
@@ -741,8 +736,7 @@ machine find_next_referent(
     requires idx <= steps.length
     ensures result >= idx
     ensures result <= steps.length
-    terminates by steps.length - idx
-{
+    terminates by steps.length - idx {
     transition idx >= steps.length {
         true -> steps.length,
         _ -> {
@@ -767,8 +761,7 @@ machine walk_referent_crossings_loop(
 ) -> ReferentCrossResult
     requires cursor <= steps.length
     requires crossings <= cursor
-    terminates by steps.length - cursor
-{
+    terminates by steps.length - cursor {
     let next_ref: u64 = find_next_referent(steps, cursor);
     transition next_ref >= steps.length {
         true -> ReferentCrossResult {
@@ -1221,8 +1214,7 @@ machine accepted_types_contains(
     target: u32
 ) -> bool
     requires idx <= accepted.length
-    terminates by accepted.length - idx
-{
+    terminates by accepted.length - idx {
     transition idx >= accepted.length {
         true -> false,
         _ -> {
@@ -1240,8 +1232,7 @@ machine all_tags_accepted(
     accepted: @[u32]
 ) -> bool
     requires idx <= tags.length
-    terminates by tags.length - idx
-{
+    terminates by tags.length - idx {
     transition idx >= tags.length {
         true -> true,
         _ -> {
@@ -1259,8 +1250,7 @@ machine all_inst_types_accepted(
     accepted: @[u32]
 ) -> bool
     requires idx <= insts.length
-    terminates by insts.length - idx
-{
+    terminates by insts.length - idx {
     transition idx >= insts.length {
         true -> true,
         _ -> {

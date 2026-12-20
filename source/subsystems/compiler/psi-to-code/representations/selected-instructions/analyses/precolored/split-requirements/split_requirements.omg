@@ -120,8 +120,7 @@ machine has_duplicate_connector_target(
     i: u64
 ) -> bool
     requires i <= count
-    terminates by count - i
-{
+    terminates by count - i {
     transition (i < count && i < connectors.length) {
         false -> false,
         true ->
@@ -139,8 +138,7 @@ machine has_duplicate_connector_inner(
     j: u64
 ) -> bool
     requires j <= count
-    terminates by count - j
-{
+    terminates by count - j {
     transition (j < count && j < connectors.length) {
         false -> false,
         true ->
@@ -158,8 +156,7 @@ machine find_connector_by_target(
     idx: u64
 ) -> u64
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx < count && idx < connectors.length) {
         false -> 18446744073709551615u64,
         true ->
@@ -177,8 +174,7 @@ machine is_block_admitted(
     idx: u64
 ) -> bool
     requires idx <= admitted_count
-    terminates by admitted_count - idx
-{
+    terminates by admitted_count - idx {
     transition (idx < admitted_count && idx < fragments.length) {
         false -> false,
         true ->
@@ -199,8 +195,7 @@ machine consume_fragment_spans(
 ) -> u64
     requires offset <= span_count
     ensures result <= span_count || result == 18446744073709551615u64
-    terminates by span_count - offset
-{
+    terminates by span_count - offset {
     transition (expected < frag_end) {
         false -> offset,
         true ->
@@ -230,8 +225,7 @@ machine validate_tree_loop(
     span_offset: u64
 ) -> u8
     requires frag_idx <= frag_count && span_offset <= span_count
-    terminates by frag_count - frag_idx
-{
+    terminates by frag_count - frag_idx {
     transition (frag_idx < frag_count && frag_idx < fragments.length) {
         false ->
             match span_offset == span_count {
@@ -300,8 +294,7 @@ machine has_duplicate_fragment_block_inner(
     j: u64
 ) -> bool
     requires j <= count
-    terminates by count - j
-{
+    terminates by count - j {
     transition (j < count && j < fragments.length) {
         false -> false,
         true ->
@@ -318,8 +311,7 @@ machine has_duplicate_fragment_block(
     i: u64
 ) -> bool
     requires i <= count
-    terminates by count - i
-{
+    terminates by count - i {
     transition (i < count && i < fragments.length) {
         false -> false,
         true ->
@@ -371,8 +363,7 @@ machine scan_fixed_matches(
     first_idx: u64
 ) -> CutBoundaryResult
     requires idx <= fixed_count
-    terminates by fixed_count - idx
-{
+    terminates by fixed_count - idx {
     transition (idx < fixed_count && idx < fixed.length) {
         false ->
             match matches == 0u64 {
@@ -464,8 +455,7 @@ machine count_unique_transition_sources(
     matched_mask: u64
 ) -> u64
     requires idx <= trans_count
-    terminates by trans_count - idx
-{
+    terminates by trans_count - idx {
     transition (idx < trans_count && idx < transitions.length) {
         false -> matched_mask,
         true -> {
@@ -512,8 +502,7 @@ machine lookup_closing_mask(
     idx: u64
 ) -> u64
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx < count && idx < closing.length) {
         false -> 0u64,
         true ->
@@ -544,8 +533,7 @@ machine partition_fragment_spans(
     seg_count: u64
 ) -> SplitResult
     requires rel <= span_count
-    terminates by span_count - rel
-{
+    terminates by span_count - rel {
     transition (rel < span_count && span_start <= 1000000000u64 && rel <= 1000000000u64) {
         false ->
             match seg_start >= frag_end || shared_mask == 0u64 {
@@ -717,8 +705,7 @@ machine partition_fragments_loop(
     seg_count: u64
 ) -> SplitResult
     requires frag_idx <= frag_count
-    terminates by frag_count - frag_idx
-{
+    terminates by frag_count - frag_idx {
     transition (frag_idx < frag_count && frag_idx < fragments.length && frag_idx < slices.length) {
         false -> SplitResult {
                 status: SPLIT_OK,
@@ -996,8 +983,7 @@ machine lookup_closing_domain(
     idx: u64
 ) -> u64
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx < count && idx < closing.length) {
         false -> 18446744073709551615u64,
         true ->
@@ -1016,8 +1002,7 @@ machine upsert_closing_domain_loop(
     idx: u64
 ) -> u64
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx < count && idx < closing.length) {
         false ->
             match count < closing.length && count < 1000000000u64 {
@@ -1048,8 +1033,7 @@ machine build_domains_loop(
     closing_count: u64
 ) -> DomainBuildResult
     requires idx <= seg_count
-    terminates by seg_count - idx
-{
+    terminates by seg_count - idx {
     transition (idx < seg_count && idx < segments.length) {
         false -> DomainBuildResult { status: SPLIT_OK, domain_count: domain_count },
         true -> {

@@ -8,8 +8,7 @@ public trait MembershipAnalysisTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -19,16 +18,14 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_joins_case_roots_and_capture_return()
     satisfies MembershipAnalysisTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Entry block 0 also has a back-edge -> join!
     // Block 1 has 1 arrival -> NOT join.
     // Block 2 has 2 arrivals -> join!
@@ -98,8 +95,7 @@ public machine test_joins_case_roots_and_capture_return()
 
 public machine test_membership_dataflow_fixpoint_and_checks()
     satisfies MembershipAnalysisTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // CFG:
     // 0 (entry, facts = bit0): branches to 1 and 2
     // 1 (branch A): produces bit1 | bit2 -> edge to 3
@@ -208,8 +204,7 @@ public machine test_membership_dataflow_fixpoint_and_checks()
 
 public machine test_pending_position_queue_and_min_unsatisfied_call_site()
     satisfies MembershipAnalysisTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable queue: |ma|::PendingPositionQueue = zero_value::<|ma|::PendingPositionQueue>();
     let p_2_1: |ma|::PositionKey = |ma|::PositionKey { block_id: 2u32, op_index: 1u32 };
     let p_0_3: |ma|::PositionKey = |ma|::PositionKey { block_id: 0u32, op_index: 3u32 };
@@ -259,8 +254,7 @@ public machine test_pending_position_queue_and_min_unsatisfied_call_site()
 
 public machine test_dependency_merge_and_observed_body_filter()
     satisfies MembershipAnalysisTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Disjoint-tail fast path: left < right and right < left.
     let left_low: [u64; 3] = [1u64, 4u64, 7u64];
     let right_high: [u64; 2] = [10u64, 15u64];
@@ -291,8 +285,7 @@ public machine test_dependency_merge_and_observed_body_filter()
 
 public machine test_membership_dataflow_fails_closed_on_invalid_graphs_and_site_zero()
     satisfies MembershipAnalysisTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let base_node: |ma|::FlowNode = |ma|::FlowNode {
         is_block_entry: true,
         is_return: false,
@@ -440,8 +433,7 @@ public machine test_membership_dataflow_fails_closed_on_invalid_graphs_and_site_
 
 public machine test_membership_analysis_unbounded_slices()
     satisfies MembershipAnalysisTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. identify_join_blocks_into over 32 blocks (> 16 legacy cap):
     let join_targets: [u64; 5] = [1u64, 25u64, 25u64, 0u64, 31u64];
     mutable is_join_32: [bool; 32] = zero_value::<[bool; 32]>();
@@ -563,8 +555,7 @@ public machine test_membership_analysis_unbounded_slices()
         i: u64
     )
         requires nodes.length == 40u64 && edges.length == 40u64 && i <= 40u64
-        terminates by 40u64 - i
-    {
+        terminates by 40u64 - i {
         transition i < 40u64 {
             true -> {
                 match i < 24u64 {
@@ -683,8 +674,7 @@ public machine test_membership_analysis_unbounded_slices()
     ) -> u64
         requires heap.length == 64u64 && i <= 64u64 && len == i
         terminates by 64u64 - i
-        crashes? Trap
-    {
+        crashes? Trap {
         transition i < 64u64 {
             false -> len,
             true -> {
@@ -704,8 +694,7 @@ public machine test_membership_analysis_unbounded_slices()
     ) -> u64
         requires heap.length == 64u64 && i <= 64u64 && len == 64u64 - i
         terminates by 64u64 - i
-        crashes? Trap
-    {
+        crashes? Trap {
         transition i < 64u64 {
             false -> len,
             true -> {
@@ -719,8 +708,7 @@ public machine test_membership_analysis_unbounded_slices()
 
 public machine test_filter_case_declared_roots_heapsort_48_reverse()
     satisfies MembershipAnalysisTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable facts: [|ma|::DeclaredFact; 48];
     mutable out: [|ma|::DeclaredFact; 48];
     fill_rev_facts(@mutable facts[..], 0u64);
@@ -740,8 +728,7 @@ public machine test_filter_case_declared_roots_heapsort_48_reverse()
         idx: u64
     )
         requires buf.length >= 48u64 && idx <= 48u64
-        terminates by 48u64 - idx
-    {
+        terminates by 48u64 - idx {
         transition idx < 48u64 {
             false -> {},
             true -> {
@@ -762,8 +749,7 @@ public machine test_filter_case_declared_roots_heapsort_48_reverse()
     )
         requires buf.length >= 48u64 && idx <= 48u64
         terminates by 48u64 - idx
-        crashes? Trap
-    {
+        crashes? Trap {
         transition idx < 48u64 {
             false -> {},
             true -> {

@@ -106,8 +106,7 @@ machine plan_ordering_step(
     idx: u64
 ) -> bool
     requires idx < keys.length
-    terminates by keys.length - idx
-{
+    terminates by keys.length - idx {
     transition idx + 1u64 == keys.length {
         true -> true,
         false -> {
@@ -187,8 +186,7 @@ machine bsearch_vc_type(
     span: u64,
     type_id: u32
 ) -> u64
-    terminates by span
-{
+    terminates by span {
     transition span == 0u64 {
         true -> types.length,
         false -> {
@@ -235,8 +233,7 @@ machine clear_vc_marks(
     idx: u64
 )
     requires count <= marks.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -253,8 +250,7 @@ machine sum_vc_record_fields(
 ) -> u64
     requires idx <= types.length && acc <= MAX_VC_BUDGET_COMPONENT
     ensures result <= MAX_VC_BUDGET_COMPONENT
-    terminates by types.length - idx
-{
+    terminates by types.length - idx {
     transition idx < types.length {
         false -> acc,
         true -> {
@@ -285,8 +281,7 @@ machine view_content_loop_3color(
     budget: u64
 ) -> u8
     requires sp <= stack.length && types.length <= marks.length
-    terminates by budget
-{
+    terminates by budget {
     transition budget == 0u64 {
         true -> VC_ERR_CYCLE,
         false -> {
@@ -439,8 +434,7 @@ machine vc_types_strictly_sorted_loop(
     idx: u64
 ) -> bool
     requires idx <= types.length
-    terminates by types.length - idx
-{
+    terminates by types.length - idx {
     transition idx >= types.length {
         true -> true,
         false -> {
@@ -504,8 +498,7 @@ machine domain_exists_unique_step(
     carrier_ok: bool
 ) -> bool
     requires idx <= domains.length
-    terminates by domains.length - idx
-{
+    terminates by domains.length - idx {
     transition idx == domains.length {
         true -> found_count == 1u64 && carrier_ok,
         false -> {
@@ -529,8 +522,7 @@ machine domain_exists_step(
     domain_id: u32,
     carrier: u32
 ) -> bool
-    requires idx <= domains.length
-{
+    requires idx <= domains.length {
     transition domain_id == 0u32 {
         true -> false,
         false -> domain_exists_unique_step(domains, idx, domain_id, carrier, 0u64, false)
@@ -626,8 +618,7 @@ machine find_target_realization_unique_step(
     first_idx: u64
 ) -> u64
     requires idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     transition idx == rows.length {
         true -> {
             transition found_count == 1u64 {
@@ -686,8 +677,7 @@ machine find_target_realization_step(
     case_tag_alignment: u64,
     little_endian: bool
 ) -> u64
-    requires idx <= rows.length
-{
+    requires idx <= rows.length {
     find_target_realization_unique_step(
         rows,
         idx,
@@ -709,8 +699,7 @@ machine all_realizations_agree_step(
     byte_alignment: u64
 ) -> bool
     requires idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     transition idx == rows.length {
         true -> true,
         false -> {

@@ -151,8 +151,7 @@ machine scan_blocking_homes_loop(
     caller: bool,
     rem: u64
 ) -> bool
-    terminates by rem
-{
+    terminates by rem {
     transition (rem == 0u64 || idx >= count || idx >= homes.length) {
         true -> caller,
         false -> {

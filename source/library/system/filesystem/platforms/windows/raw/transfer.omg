@@ -24,8 +24,7 @@ use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
 machine windows_synchronous_duplicate(
     handle: u64
 ) -> i64 in |transfer_io|::WindowsSynchronousFileOrAbsent
-    blocks?
-{
+    blocks? {
     let pinned: i64 = blocks? windows_query_synchronous_duplicate(handle);
     pinned as + |transfer_io|::WindowsSynchronousFileOrAbsent
 }
@@ -34,19 +33,18 @@ machine windows_query_synchronous_duplicate(
     handle: u64
 ) -> i64
     ensures result != -1
-    blocks?
-{
+    blocks? {
     let duplicate: u64 = |control|::windows_filesystem_native_duplicate_handle(handle);
     transition duplicate != 0 {
         true -> blocks? query(duplicate),
         _ -> (0)
     }
+
     machine query(
         duplicate: u64
     ) -> i64
         ensures result != -1
-        blocks?
-    {
+        blocks? {
         let raw_handle: i64 = |numeric|::narrow_u64_to_i64_wrapping(duplicate);
         mutable status: |win_io|::WindowsFilesystemIoStatus;
         mutable mode: u32 = 0;
@@ -56,13 +54,13 @@ machine windows_query_synchronous_duplicate(
             _ -> blocks? query_failed(duplicate, result)
         }
     }
+
     machine checked(
         duplicate: u64,
         mode: u32
     ) -> i64
         ensures result != -1
-        blocks?
-    {
+        blocks? {
         // Require `FILE_SYNCHRONOUS_IO_ALERT` or `FILE_SYNCHRONOUS_IO_NONALERT`
         // (bits 0x10 | 0x20 = 48); reject 0 or unknown modes.
         let raw_handle: i64 = |numeric|::narrow_u64_to_i64_wrapping(duplicate);
@@ -71,26 +69,26 @@ machine windows_query_synchronous_duplicate(
             _ -> blocks? refused(duplicate, 87)
         }
     }
+
     machine query_failed(
         duplicate: u64,
         status: i32
     ) -> i64
         ensures result != -1
-        blocks?
-    {
+        blocks? {
         let code: u32 = |win_io|::WindowsFilesystemIo::c_status_to_error(status);
         transition code != 0 {
             true -> blocks? refused(duplicate, code),
             _ -> blocks? refused(duplicate, 87)
         }
     }
+
     machine refused(
         duplicate: u64,
         code: u32
     ) -> i64
         ensures result != -1
-        blocks?
-    {
+        blocks? {
         let closed: i32 = blocks? |control|::windows_filesystem_native_close_handle(duplicate);
         |win_io|::WindowsFilesystemIo::c_set_last_error(code);
         0
@@ -102,31 +100,30 @@ machine windows_filesystem_native_write_file(
     bytes: @[u8]
 ) -> i64
     reaches |authority|::FilesystemContentWrite
-    blocks?
-{
+    blocks? {
     transition bytes.length <= 4294967295 {
         true -> blocks? pin(handle, bytes),
         _ -> (-87)
     }
+
     machine pin(
         handle: u64,
         bytes: @[u8]
     ) -> i64
-        blocks?
-    {
+        blocks? {
         let duplicate: i64 in |transfer_io|::WindowsSynchronousFileOrAbsent = blocks? windows_synchronous_duplicate(handle);
         transition (duplicate as - |transfer_io|::WindowsSynchronousFileOrAbsent) != 0 {
             true -> blocks? transfer(duplicate, bytes),
             _ -> (|control|::windows_filesystem_native_failure_i64())
         }
     }
+
     machine transfer(
         duplicate: i64 in |transfer_io|::WindowsSynchronousFileOrAbsent,
         bytes: @[u8]
     ) -> i64
         requires (duplicate as - |transfer_io|::WindowsSynchronousFileOrAbsent) != 0
-        blocks?
-    {
+        blocks? {
         let result: i64 = blocks? windows_write_pinned(duplicate, bytes);
         let closed: i32 = blocks? |control|::windows_filesystem_native_close_handle(|numeric|::narrow_i64_to_u64_wrapping(duplicate as - |transfer_io|::WindowsSynchronousFileOrAbsent));
         windows_transfer_completion(result, closed)
@@ -139,33 +136,32 @@ machine windows_filesystem_native_read_file(
     count: u64
 ) -> i64
     reaches |authority|::FilesystemContentRead
-    blocks?
-{
+    blocks? {
     transition count <= buffer.length && count <= 4294967295 {
         true -> blocks? pin(handle, buffer, count),
         _ -> (-87)
     }
+
     machine pin(
         handle: u64,
         buffer: @mutable [u8],
         count: u64
     ) -> i64
-        blocks?
-    {
+        blocks? {
         let duplicate: i64 in |transfer_io|::WindowsSynchronousFileOrAbsent = blocks? windows_synchronous_duplicate(handle);
         transition (duplicate as - |transfer_io|::WindowsSynchronousFileOrAbsent) != 0 {
             true -> blocks? transfer(duplicate, buffer, count),
             _ -> (|control|::windows_filesystem_native_failure_i64())
         }
     }
+
     machine transfer(
         duplicate: i64 in |transfer_io|::WindowsSynchronousFileOrAbsent,
         buffer: @mutable [u8],
         count: u64
     ) -> i64
         requires (duplicate as - |transfer_io|::WindowsSynchronousFileOrAbsent) != 0
-        blocks?
-    {
+        blocks? {
         let result: i64 = blocks? windows_read_pinned(duplicate, buffer, count);
         let closed: i32 = blocks? |control|::windows_filesystem_native_close_handle(|numeric|::narrow_i64_to_u64_wrapping(duplicate as - |transfer_io|::WindowsSynchronousFileOrAbsent));
         windows_transfer_completion(result, closed)
@@ -182,6 +178,7 @@ machine windows_transfer_completion(
         true -> (result),
         _ -> release(result, closed)
     }
+
     machine release(
         result: i64,
         closed: i32
@@ -199,19 +196,18 @@ machine windows_write_pinned(
 ) -> i64
     requires (handle as - |transfer_io|::WindowsSynchronousFileOrAbsent) != 0
     reaches |authority|::FilesystemContentWrite
-    blocks?
-{
+    blocks? {
     transition bytes.length <= 4294967295 {
         true -> blocks? sized(handle, bytes),
         _ -> (-87)
     }
+
     machine sized(
         handle: i64 in |transfer_io|::WindowsSynchronousFileOrAbsent,
         bytes: @[u8]
     ) -> i64
         requires (handle as - |transfer_io|::WindowsSynchronousFileOrAbsent) != 0 && bytes.length <= 4294967295
-        blocks?
-    {
+        blocks? {
         mutable written: u32 = 0;
         let ok: i32 = blocks? |transfer_io|::WindowsFilesystemTransfer::write_file(handle, bytes, @mutable written, 0);
         transition ok == 0 {
@@ -219,6 +215,7 @@ machine windows_write_pinned(
             _ -> wrote(written)
         }
     }
+
     machine wrote(
         written: u32
     ) -> i64 {
@@ -226,6 +223,7 @@ machine windows_write_pinned(
             _ -> (|numeric|::widen_u32_to_i64(written))
         }
     }
+
     machine failed(
     ) -> i64 {
         transition {
@@ -241,20 +239,19 @@ machine windows_read_pinned(
 ) -> i64
     requires (handle as - |transfer_io|::WindowsSynchronousFileOrAbsent) != 0
     reaches |authority|::FilesystemContentRead
-    blocks?
-{
+    blocks? {
     transition count <= buffer.length && count <= 4294967295 {
         true -> blocks? bounded(handle, buffer, count),
         _ -> (-87)
     }
+
     machine bounded(
         handle: i64 in |transfer_io|::WindowsSynchronousFileOrAbsent,
         buffer: @mutable [u8],
         count: u64
     ) -> i64
         requires (handle as - |transfer_io|::WindowsSynchronousFileOrAbsent) != 0 && count <= buffer.length && count <= 4294967295
-        blocks?
-    {
+        blocks? {
         blocks? windows_read_window(handle, @mutable buffer[0..count])
     }
 }
@@ -265,19 +262,20 @@ machine windows_read_window(
 ) -> i64
     requires (handle as - |transfer_io|::WindowsSynchronousFileOrAbsent) != 0 && bytes.length <= 4294967295
     reaches |authority|::FilesystemContentRead
-    blocks?
-{
+    blocks? {
     mutable read_count: u32 = 0;
     let succeeded: i32 = blocks? |transfer_io|::WindowsFilesystemTransfer::read_file(handle, bytes, @mutable read_count, 0);
     transition succeeded == 0 {
         true -> failed(),
         _ -> read(read_count)
     }
+
     machine read(
         count: u32
     ) -> i64 {
         |numeric|::widen_u32_to_i64(count)
     }
+
     machine failed(
     ) -> i64 {
         |control|::windows_filesystem_native_failure_i64()

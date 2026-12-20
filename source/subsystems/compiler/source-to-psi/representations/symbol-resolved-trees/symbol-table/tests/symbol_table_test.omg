@@ -28,8 +28,7 @@ public trait SymbolTableTests {
 public data SymbolTableTestFn = machine(bufs: @mutable SymbolTableBufs) crashes? Trap;
 
 public machine with_symbol_table_bufs<const Test: SymbolTableTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: SymbolTableBufs;
     Test(@mutable bufs);
 }
@@ -37,17 +36,17 @@ public machine with_symbol_table_bufs<const Test: SymbolTableTestFn>()
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -56,8 +55,7 @@ public machine test_owner_sorted_rows_push_and_queries(
     bufs: @mutable SymbolTableBufs
 )
     satisfies SymbolTableTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |osr|::osr_init(@mutable bufs.rows);
     // Mixed out-of-order and monotonic tail pushes: (3,0), (1,1), (3,2), (2,3), (1,4), (5,5).
     require_true(|osr|::osr_push(@mutable bufs.rows, |osr|::OwnedEntry { owner: |osr|::OwnerKey { arena_index: 3u32, generation: 1u32 }, label: 0u32 }));
@@ -95,8 +93,7 @@ public machine test_semantic_domains_and_service_reach_rows(
     bufs: @mutable SymbolTableBufs
 )
     satisfies SymbolTableTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |st|::sdt_init_default(@mutable bufs.domains);
     // "Wrapping" -> 1, "Positive" -> interned at 4 and deduplicated on repeat.
     bufs.name_buf.len = 8u64;
@@ -158,8 +155,7 @@ public machine test_service_reach_table_slots_and_cow_guards(
     bufs: @mutable SymbolTableBufs
 )
     satisfies SymbolTableTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let zero_slot: |st|::ServiceSlotIndex = |st|::service_id_decode_slot(0u32);
     let base_slot: |st|::ServiceSlotIndex = |st|::service_id_decode_slot(5u32);
     let derived_slot: |st|::ServiceSlotIndex = |st|::service_id_decode_slot(|st|::SERVICE_DERIVED_BIT | 3u32);
@@ -190,8 +186,7 @@ public machine test_name_slots_and_bytes_exhaust_independently(
     bufs: @mutable SymbolTableBufs
 )
     satisfies SymbolTableTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable names: |side|::NamePool = |side|::NamePool { .. };
     // A pool with the builtin function roster must still admit the last
     // source name in the original 1,536-name, 20 KiB budget.
@@ -245,8 +240,7 @@ public machine test_builtin_type_sequence(
     bufs: @mutable SymbolTableBufs
 )
     satisfies SymbolTableTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable symbols: |side|::ResolvedSyntaxSideTable;
     |side|::init_side_table(@mutable symbols);
     require_true(|side|::is_ok(@symbols));
@@ -288,8 +282,7 @@ public machine test_builtin_type_sequence(
         text: @[u8]
     )
         requires ordinal < 28
-        crashes? Trap
-    {
+        crashes? Trap {
         let slot: u64 = ordinal + 1;
         let name: u32 = |side|::lookup_name_id(@table.names, text);
         require_true(name != 0 && table.symbol_name[slot] == name);
@@ -303,8 +296,7 @@ public machine test_indexed_symbol_chains_and_rebuild_parity(
     bufs: @mutable SymbolTableBufs
 )
     satisfies SymbolTableTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable table: |side|::ResolvedSyntaxSideTable;
     |side|::init_side_table(@mutable table);
     require_true(|side|::is_ok(@table));
@@ -405,8 +397,7 @@ public machine test_reused_symbol_does_not_inherit_data_lifetimes(
     bufs: @mutable SymbolTableBufs
 )
     satisfies SymbolTableTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable table: |side|::ResolvedSyntaxSideTable;
     |side|::init_side_table(@mutable table);
     let view: u32 = |side|::intern_name(@mutable table.names, "View");
@@ -440,8 +431,7 @@ public machine test_wired_all_symbol_table_entrypoints(
     bufs: @mutable SymbolTableBufs
 )
     satisfies SymbolTableTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. indices.omg
     mutable roster: |idx|::ModuleChildRoster = zero_value::<|idx|::ModuleChildRoster>();
     |ste|::symt_mcr_init(@mutable roster);
@@ -489,8 +479,7 @@ machine push_80_owner_rows(
     i: u64
 ) -> u64
     requires rows.length == 80u64 && i <= 80u64
-    terminates by 80u64 - i
-{
+    terminates by 80u64 - i {
     transition i < 80u64 {
         false -> len,
         true -> {
@@ -520,8 +509,7 @@ machine intern_37_domains(
     i: u64
 ) -> |st|::SdtSliceInternResult
     requires i <= 37u64
-    terminates by 37u64 - i
-{
+    terminates by 37u64 - i {
     transition i < 37u64 {
         false -> |st|::SdtSliceInternResult {
                 ok: true,
@@ -553,8 +541,7 @@ machine intern_40_abstract_chain(
     i: u64
 ) -> |st|::SrrSliceInternResult
     requires i <= 40u64
-    terminates by 40u64 - i
-{
+    terminates by 40u64 - i {
     transition i < 40u64 {
         false -> |st|::SrrSliceInternResult {
                 ok: true,
@@ -577,8 +564,7 @@ machine dirty_bools(
     i: u64
 )
     requires i <= buf.length
-    terminates by buf.length - i
-{
+    terminates by buf.length - i {
     transition i < buf.length {
         false -> {},
         true -> {
@@ -592,8 +578,7 @@ public machine test_unbounded_owner_rows_domains_and_service_reach_csr(
     bufs: @mutable SymbolTableBufs
 )
     satisfies SymbolTableTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Unbounded owner_rows: 80 out-of-order entries (> 64 cap) stay sorted & preserve insertion order per owner.
     mutable osr_rows: [|osr|::OwnedEntry; 80];
     let osr_len: u64 = push_80_owner_rows(@mutable osr_rows[..], 0u64, 0u64);
@@ -732,8 +717,7 @@ public machine test_call_route_data_layout_query_twins(
     bufs: @mutable SymbolTableBufs
 )
     satisfies SymbolTableTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let size_route: |side|::CallRoute = |side|::CallRoute {
         kind: |side|::CALL_DATA_LAYOUT,
         operation: |side|::DATA_LAYOUT_SIZE_OF
@@ -759,8 +743,7 @@ public machine test_installed_contract_keeps_each_declaring_revision(
     bufs: @mutable SymbolTableBufs
 )
     satisfies SymbolTableTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable symbols: |side|::ResolvedSyntaxSideTable;
     |side|::init_side_table(@mutable symbols);
     let scope: u32 = |side|::insert_symbol_raw(@mutable symbols, |side|::KIND_MODULE, |side|::SYMBOL_NONE, 0, false, 0, 0, 0);
@@ -805,8 +788,7 @@ machine insert_600_symbol_rows(
     i: u64
 ) -> |stor|::SymRowsInsertResult
     requires i <= 600u64
-    terminates by 600u64 - i
-{
+    terminates by 600u64 - i {
     transition i < 600u64 {
         false -> |stor|::SymRowsInsertResult { ok: true, handle: prev, meta: meta },
         true -> {
@@ -829,8 +811,7 @@ public machine test_unbounded_symbol_rows_storage_slices(
     bufs: @mutable SymbolTableBufs
 )
     satisfies SymbolTableTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 600 symbol rows exceed legacy SYM_MAX_ROWS (512) and span 38 pages (37 full + 8 pending).
     mutable rows: [|stor|::SymbolNode; 600];
     let init_meta: |stor|::SymRowsMeta = |ste|::symt_sym_rows_meta_init();

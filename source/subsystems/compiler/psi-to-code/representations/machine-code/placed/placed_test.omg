@@ -9,16 +9,14 @@ public trait PlacedBodyTests {
 public data PlacedBodyTestFn = machine() crashes? Trap;
 
 public machine run_placed_body_test<const Test: PlacedBodyTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -28,8 +26,7 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -75,8 +72,7 @@ machine sample_digest(
 
 public machine test_checked_function_branches_and_sorting()
     satisfies PlacedBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Unsorted sparse spans are sorted by instruction id; dense and sparse lookups both work.
     mutable spans: [|br|::CheckedBranchSpan; 3] = [
         |br|::CheckedBranchSpan {
@@ -130,8 +126,7 @@ public machine test_checked_function_branches_and_sorting()
 
 public machine test_placed_body_evidence_branch_checks()
     satisfies PlacedBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let rows: [|br|::CheckedBranchSpan; 2] = [
         |br|::CheckedBranchSpan {
             instruction: 1u64,
@@ -216,8 +211,7 @@ public machine test_placed_body_evidence_branch_checks()
 // 1:1 port of x86-64 alignment suffix verification & mutation checks from #13498.
 public machine test_installed_branch_alignment_padding_verification()
     satisfies PlacedBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Body length 7 bytes with 1 branch at offset 0..2, plus 9-byte canonical x86-64 NOP suffix (total 16).
     let rows: [|br|::CheckedBranchSpan; 1] = [|br|::CheckedBranchSpan { instruction: 0u64, offset: 0u64, checked_start: 0u64, checked_end: 2u64 }];
     // Pool: [0xeb, 0x05] branch bytes + [0x66, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00] alignment NOPs.
@@ -350,8 +344,7 @@ public machine test_installed_branch_alignment_padding_verification()
 
 public machine test_fail_closed_unsorted_tables_and_padding_span_boundary()
     satisfies PlacedBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Unsorted or duplicate branch rows must fail closed on contains and verify_bytes.
     let unsorted_rows: [|br|::CheckedBranchSpan; 2] = [
         |br|::CheckedBranchSpan {
@@ -419,8 +412,7 @@ public machine test_fail_closed_unsorted_tables_and_padding_span_boundary()
 
 public machine test_wired_placed_entrypoints()
     satisfies PlacedBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let rows: [|br|::CheckedBranchSpan; 2] = [
         |br|::CheckedBranchSpan {
             instruction: 10u64,

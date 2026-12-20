@@ -13,25 +13,24 @@ public trait SideTableFnvLookupTests {
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_indexed_data_symbols_prefer_active_module_and_fallback_globally()
     satisfies SideTableFnvLookupTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable resolved: |rside|::ResolvedSyntaxSideTable;
     mutable bytes_entries: [|fnv|::FlatFnvBytesEntry; 32];
     mutable buckets_64: [u32; 64];
@@ -94,8 +93,7 @@ public machine test_indexed_data_symbols_prefer_active_module_and_fallback_globa
 
 public machine test_stage03_field_variant_and_symbol_fnv_lookups_twins()
     satisfies SideTableFnvLookupTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bytes_entries: [|fnv|::FlatFnvBytesEntry; 32];
     mutable pair_entries: [|fnv|::FlatFnvPairU32Entry; 32];
     mutable u64_entries: [|fnv|::FlatFnvU64Entry; 32];

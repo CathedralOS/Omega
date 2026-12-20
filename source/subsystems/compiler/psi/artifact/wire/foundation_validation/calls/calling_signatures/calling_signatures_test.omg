@@ -9,8 +9,7 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    ensures cond
-{
+    ensures cond {
     match cond {
         true -> {},
         false -> {
@@ -21,8 +20,7 @@ machine require_true(
 
 public machine test_boundary_roster_and_callback_backing()
     satisfies CallingSignaturesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Boundary roster matching (1 scalar + 1 borrowed structural, scalar result).
     let bp: [|cs|::BoundaryParamSpec; 2] = [
         |cs|::BoundaryParamSpec {
@@ -106,8 +104,7 @@ public machine test_boundary_roster_and_callback_backing()
 
 public machine test_bijection_telescope_and_policy_instance()
     satisfies CallingSignaturesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let formals: [|cs|::GenericFormalSpec; 3] = [
         |cs|::GenericFormalSpec {
             ordinal: 0u32,
@@ -184,8 +181,7 @@ public machine test_bijection_telescope_and_policy_instance()
 
 public machine test_telescope_48_positions_heapsort_and_uniqueness()
     satisfies CallingSignaturesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let binders: [|cs|::CallbackBinderSpec; 1] = [|cs|::CallbackBinderSpec { binder: 10u64, static_machine_ordinal: 0u32, requirement: 500u64, expected_requirement: 500u64, has_requirement_text: true }];
     mutable params: [|cs|::RuntimeFormalSpec; 24];
     mutable cbs: [|cs|::DirectCallbackSpec; 24];
@@ -220,8 +216,7 @@ public machine test_telescope_48_positions_heapsort_and_uniqueness()
         i: u64
     )
         requires params.length == 24u64 && i <= 24u64
-        terminates by 24u64 - i
-    {
+        terminates by 24u64 - i {
         transition i < 24u64 {
             false -> {},
             true -> {
@@ -238,8 +233,7 @@ public machine test_telescope_48_positions_heapsort_and_uniqueness()
         i: u64
     )
         requires cbs.length == 24u64 && i <= 24u64
-        terminates by 24u64 - i
-    {
+        terminates by 24u64 - i {
         transition i < 24u64 {
             false -> {},
             true -> {

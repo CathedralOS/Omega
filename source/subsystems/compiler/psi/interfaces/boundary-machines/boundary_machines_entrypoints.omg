@@ -12,8 +12,7 @@ public machine boundary_machines_find_service(
     len: u64,
     target_id: u64
 ) -> u64
-    requires len <= services.length
-{
+    requires len <= services.length {
     |q|::find_service(services, len, target_id)
 }
 

@@ -21,11 +21,17 @@ public data LeaseAnswerRole<Mode, Payload> {}
 public domain<Role, Reply> Publication::Issued<Role, Reply> access ReplyIssuance;
 
 public ReplyIssuance satisfies |layout|::AccessPolicy {
-    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
-    reaches none {
+    machine plan(
+        schema: |reflect|::TypeSchema
+    ) -> |layout|::AccessPlan
+        reaches none {
         mutable plan: |layout|::AccessPlan = |access|::new_plan(
-            @schema, |layout|::Issuance::Only {
-                routes: [|reflect|::callable(new_reply_pair), |reflect|::callable(new_lease_pair)]
+            @schema,
+            |layout|::Issuance::Only {
+                routes: [
+                    |reflect|::callable(new_reply_pair),
+                    |reflect|::callable(new_lease_pair)
+                ]
             }
         );
         |access|::allow_writers(@mutable plan, schema, []);
@@ -45,20 +51,26 @@ public data LeasePair<'slot, Mode, Payload, Reply> {
 
 // Neither retained reference can survive the slot. The second exclusive
 // borrow needed to issue another pair must wait until both halves settle.
-public machine new_reply_pair<'slot, Reply>(slot: @'slot mutable ReplySlot) -> ReplyPair<'slot, Reply>
-reaches none {
+public machine new_reply_pair<'slot, Reply>(
+    slot: @'slot mutable ReplySlot
+) -> ReplyPair<'slot, Reply>
+    reaches none {
     let request: Publication<'slot> = Publication { anchor: @slot.anchor };
     let permit: Publication<'slot> = Publication { anchor: @slot.anchor };
-    ReplyPair { request: request as +Issued<RequestRole, Reply>, permit: permit as +Issued<AnswerRole, Reply> }
+    ReplyPair {
+        request: request as + Issued<RequestRole, Reply>,
+        permit: permit as + Issued<AnswerRole, Reply>
+    }
 }
 
-public machine new_lease_pair<'slot, Mode, Payload, Reply>(slot: @'slot mutable ReplySlot)
-    -> LeasePair<'slot, Mode, Payload, Reply>
-reaches none {
+public machine new_lease_pair<'slot, Mode, Payload, Reply>(
+    slot: @'slot mutable ReplySlot
+) -> LeasePair<'slot, Mode, Payload, Reply>
+    reaches none {
     let request: Publication<'slot> = Publication { anchor: @slot.anchor };
     let permit: Publication<'slot> = Publication { anchor: @slot.anchor };
     LeasePair {
-        request: request as +Issued<LeaseRequestRole<Mode, Payload>, Reply>,
-        permit: permit as +Issued<LeaseAnswerRole<Mode, Payload>, Reply>
+        request: request as + Issued<LeaseRequestRole<Mode, Payload>, Reply>,
+        permit: permit as + Issued<LeaseAnswerRole<Mode, Payload>, Reply>
     }
 }

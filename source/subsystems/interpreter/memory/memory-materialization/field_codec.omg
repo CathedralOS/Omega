@@ -18,8 +18,7 @@ machine stage_scalar_field_loop(
     matched: bool
 ) -> u8
     requires idx <= entries.length
-    terminates by entries.length - idx
-{
+    terminates by entries.length - idx {
     transition (idx >= entry_count || idx >= entries.length) {
         true -> {
             transition (matched) {
@@ -90,8 +89,7 @@ machine scan_field_entries_loop(
     summary: FieldScanSummary
 ) -> FieldScanSummary
     requires idx <= entries.length
-    terminates by entries.length - idx
-{
+    terminates by entries.length - idx {
     transition (idx >= entry_count || idx >= entries.length) {
         true -> summary,
         false -> {
@@ -171,8 +169,7 @@ machine collect_at_offsets_loop(
     requires idx <= entries.length
     requires written <= offsets_out.length
     ensures result <= offsets_out.length
-    terminates by entries.length - idx
-{
+    terminates by entries.length - idx {
     transition (idx >= entry_count || idx >= entries.length) {
         true -> written,
         false -> {
@@ -204,8 +201,7 @@ machine gather_chunks_loop(
     idx: u64
 ) -> u8
     requires idx <= offsets.length
-    terminates by offsets.length - idx
-{
+    terminates by offsets.length - idx {
     transition (idx >= offset_count || idx >= offsets.length) {
         true -> |mat|::MAT_OK,
         false -> {

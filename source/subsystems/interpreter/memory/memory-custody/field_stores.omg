@@ -31,8 +31,7 @@ machine scan_place(
     sibling_count: u64
 ) -> PlaceScan
     requires index <= entries.length && sibling_count <= index
-    terminates by entries.length - index
-{
+    terminates by entries.length - index {
     transition {
         index == entries.length || entries[index].place != place ->
             PlaceScan {
@@ -110,8 +109,7 @@ public machine restore_store_frontier_slice(
     selected_path: |af|::PathKey,
     parent_expected_children: u64
 ) -> RestoreStoreResult
-    requires entry_count <= entries.length
-{
+    requires entry_count <= entries.length {
     transition (entry_count > capacity) {
         true -> RestoreStoreResult {
                 outcome: STORE_RESTORE_MISMATCH,

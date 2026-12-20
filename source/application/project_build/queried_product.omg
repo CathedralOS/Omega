@@ -31,8 +31,7 @@ machine prepare(
     rows: @mutable [|answers|::Declaration],
     encoded: @mutable [u8]
 ) -> u64
-    requires 3 <= rows.length
-{
+    requires 3 <= rows.length {
     rows[0] = |answers|::Declaration { .. };
     rows[1] = |answers|::Declaration { .. };
     rows[2] = |answers|::Declaration { .. };
@@ -120,8 +119,7 @@ public machine resume(
     payload: @mutable [u8],
     execution: @mutable |activation|::InterpreterWorkspace
 ) -> |engine|::RecordStart
-    terminates?
-{
+    terminates? {
     let count: u64 = execution.dependencies.call_count;
     let names: u64 = execution.vm.waiting.summary.identity_count;
     let imports: u64 = author.import_count;

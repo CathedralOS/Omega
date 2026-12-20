@@ -99,8 +99,7 @@ machine preserve(
     next: u64
 ) -> bool
     requires cursor <= pairs.length
-    terminates by pairs.length - cursor
-{
+    terminates by pairs.length - cursor {
     transition {
         cursor == pairs.length -> next == bindings.count,
         _ -> {
@@ -158,8 +157,7 @@ machine collect(
     start: u64
 ) -> bool
     requires cursor <= rows.length
-    terminates by rows.length - cursor
-{
+    terminates by rows.length - cursor {
     transition {
         cursor == rows.length -> start == pool.length,
         cursor >= bindings.locators.length || cursor >= output.rows.length -> false,

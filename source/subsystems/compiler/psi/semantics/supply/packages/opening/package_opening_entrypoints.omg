@@ -55,8 +55,7 @@ public machine requirements_same_with_rebind(
     supplied: @[u64],
     used_scratch: @mutable [bool]
 ) -> bool
-    requires actual_clauses.length <= used_scratch.length
-{
+    requires actual_clauses.length <= used_scratch.length {
     |sr|::requirements_same_with_rebind(public_clauses, actual_clauses, fields, supplied, used_scratch)
 }
 

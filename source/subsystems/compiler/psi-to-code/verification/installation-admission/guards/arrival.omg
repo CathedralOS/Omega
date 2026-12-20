@@ -155,8 +155,7 @@ machine max_u64(
 machine domain_peak_bucket(
     domain_class: u16
 ) -> u64
-    ensures result < DOMAIN_PEAK_OVERFLOW_BUCKETS
-{
+    ensures result < DOMAIN_PEAK_OVERFLOW_BUCKETS {
     let folded: u64 = domain_class as u64;
     (folded ^ (folded >> 5u64) ^ (folded >> 11u64)) & 127u64
 }
@@ -166,8 +165,7 @@ machine clear_inline_peaks_iter(
     slot_index: u64
 )
     requires slot_index <= inline_peaks.length
-    terminates by inline_peaks.length - slot_index
-{
+    terminates by inline_peaks.length - slot_index {
     transition slot_index < inline_peaks.length {
         true -> {
             inline_peaks[slot_index] = 0u64;
@@ -182,8 +180,7 @@ machine clear_overflow_peaks_iter(
     bucket_index: u64
 )
     requires bucket_index <= overflow_used.length
-    terminates by overflow_used.length - bucket_index
-{
+    terminates by overflow_used.length - bucket_index {
     transition bucket_index < overflow_used.length {
         true -> {
             overflow_used[bucket_index] = false;
@@ -214,8 +211,7 @@ machine domain_peak_record_overflow_probe(
     steps_remaining: u64
 ) -> bool
     requires bucket_index < DOMAIN_PEAK_OVERFLOW_BUCKETS
-    terminates by steps_remaining
-{
+    terminates by steps_remaining {
     transition steps_remaining > 0u64 {
         true ->
             match !domain_peaks.overflow_used[bucket_index] {
@@ -248,8 +244,7 @@ machine domain_peak_get_overflow_probe(
     steps_remaining: u64
 ) -> DomainPeakLookup
     requires bucket_index < DOMAIN_PEAK_OVERFLOW_BUCKETS
-    terminates by steps_remaining
-{
+    terminates by steps_remaining {
     transition steps_remaining > 0u64 {
         true ->
             match !domain_peaks.overflow_used[bucket_index] {
@@ -324,8 +319,7 @@ machine find_or_alloc_slot_iter(
     idx: u64
 ) -> u64
     requires idx <= slots.length
-    terminates by slots.length - idx
-{
+    terminates by slots.length - idx {
     transition (idx >= slots.length) {
         true -> slots.length,
         false -> {
@@ -358,8 +352,7 @@ machine evaluate_history(
     hist_len: u64,
     domain_peaks: @mutable DomainPeakTable
 ) -> u32
-    requires hist_len <= hist.length && hist_len <= 3u64
-{
+    requires hist_len <= hist.length && hist_len <= 3u64 {
     let zero_slot: OccupancySlot = OccupancySlot {
         used: false,
         has_domain: false,
@@ -403,8 +396,7 @@ machine apply_history_steps_iter(
     slots: @mutable [OccupancySlot]
 ) -> u32
     requires hist_len <= hist.length && step <= hist_len
-    terminates by hist_len - step
-{
+    terminates by hist_len - step {
     transition (step >= hist_len) {
         true -> ARRIVAL_OK,
         false -> {
@@ -466,8 +458,7 @@ machine check_simultaneous_collisions(
     hist: @[u64],
     hist_len: u64
 ) -> bool
-    requires hist_len <= hist.length && hist_len <= 3u64
-{
+    requires hist_len <= hist.length && hist_len <= 3u64 {
     transition (hist_len <= 1u64) {
         true -> true,
         false -> {
@@ -495,8 +486,7 @@ machine update_all_slot_peaks_iter(
     domain_peaks: @mutable DomainPeakTable
 ) -> bool
     requires slot_idx <= slots.length
-    terminates by slots.length - slot_idx
-{
+    terminates by slots.length - slot_idx {
     transition (slot_idx >= slots.length) {
         true -> true,
         false -> {
@@ -521,8 +511,7 @@ machine find_vector_iter(
     idx: u64
 ) -> u64
     requires idx <= entries.length
-    terminates by entries.length - idx
-{
+    terminates by entries.length - idx {
     transition (idx >= entries.length) {
         true -> 18446744073709551615u64,
         false -> {
@@ -539,8 +528,7 @@ machine clear_seen_iter(
     idx: u64
 )
     requires idx <= seen.length
-    terminates by seen.length - idx
-{
+    terminates by seen.length - idx {
     transition (idx >= seen.length) {
         true -> {},
         false -> {
@@ -556,8 +544,7 @@ machine check_vectors_iter(
     seen: @mutable [bool]
 ) -> u32
     requires idx <= entries.length
-    terminates by entries.length - idx
-{
+    terminates by entries.length - idx {
     transition (idx >= entries.length) {
         true -> ARRIVAL_OK,
         false -> {
@@ -583,8 +570,7 @@ machine check_arch_exceptions_iter(
     idx: u64
 ) -> bool
     requires 32u64 <= seen.length && idx <= 32u64
-    terminates by 32u64 - idx
-{
+    terminates by 32u64 - idx {
     transition (idx >= 32u64) {
         true -> true,
         false -> {
@@ -630,8 +616,7 @@ machine run_histories_for_first(
     mc_idx: u64,
     domain_peaks: @mutable DomainPeakTable
 ) -> u32
-    requires first < entries.length
-{
+    requires first < entries.length {
     let h1: [u64; 3] = [first, 0u64, 0u64];
     let r1: u32 = evaluate_history(entries, @h1[..], 1u64, domain_peaks);
     transition (r1 != ARRIVAL_OK) {
@@ -666,8 +651,7 @@ machine run_all_histories_iter(
     domain_peaks: @mutable DomainPeakTable
 ) -> u32
     requires first <= entries.length
-    terminates by entries.length - first
-{
+    terminates by entries.length - first {
     transition (first >= entries.length) {
         true -> ARRIVAL_OK,
         false -> {
@@ -687,8 +671,7 @@ machine apply_results_to_reqs_iter(
     reqs: @mutable [|grd|::InstalledStackRequirement]
 ) -> u32
     requires entries.length == reqs.length && idx <= entries.length
-    terminates by entries.length - idx
-{
+    terminates by entries.length - idx {
     transition (idx >= entries.length) {
         true -> ARRIVAL_OK,
         false -> {
@@ -712,8 +695,7 @@ machine any_req_has_arrival_iter(
     idx: u64
 ) -> bool
     requires idx <= reqs.length
-    terminates by reqs.length - idx
-{
+    terminates by reqs.length - idx {
     transition (idx >= reqs.length) {
         true -> false,
         false -> {
@@ -809,8 +791,7 @@ public machine compute_simultaneous_placements_csr(
 ) -> u32
     requires entries.length <= MAX_ARRIVAL_ENTRIES
     requires entries.length + 1u64 <= sim_offsets.length
-    requires sim_placements.length <= MAX_SIMULTANEOUS_PLACEMENTS
-{
+    requires sim_placements.length <= MAX_SIMULTANEOUS_PLACEMENTS {
     let sorted_ok: bool = check_placements_strictly_sorted(entries, 0u64);
     transition !sorted_ok {
         true -> ARRIVAL_ERR_LOST_ROSTER,
@@ -866,8 +847,7 @@ public machine compute_simultaneous_placements_csr(
         idx: u64
     ) -> bool
         requires entries.length <= MAX_ARRIVAL_ENTRIES && idx <= entries.length
-        terminates by entries.length - idx
-    {
+        terminates by entries.length - idx {
         transition idx + 1u64 >= entries.length {
             true -> true,
             false ->
@@ -885,8 +865,7 @@ public machine compute_simultaneous_placements_csr(
         idx: u64
     ) -> bool
         requires idx <= entries.length
-        terminates by entries.length - idx
-    {
+        terminates by entries.length - idx {
         transition idx >= entries.length {
             true -> true,
             false -> {
@@ -913,8 +892,7 @@ public machine compute_simultaneous_placements_csr(
         requires scan_idx <= entries.length
         requires write_cursor <= sim_placements.length
         requires sim_placements.length <= MAX_SIMULTANEOUS_PLACEMENTS
-        terminates by entries.length - scan_idx
-    {
+        terminates by entries.length - scan_idx {
         transition scan_idx >= entries.length {
             true -> write_cursor,
             false -> {
@@ -952,8 +930,7 @@ public machine compute_simultaneous_placements_csr(
         requires idx <= entries.length
         requires write_cursor <= sim_placements.length
         requires sim_placements.length <= MAX_SIMULTANEOUS_PLACEMENTS
-        terminates by entries.length - idx
-    {
+        terminates by entries.length - idx {
         transition idx >= entries.length {
             true -> {
                 sim_offsets[idx] = write_cursor as u32;

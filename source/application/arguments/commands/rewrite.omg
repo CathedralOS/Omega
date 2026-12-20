@@ -21,8 +21,7 @@ machine rule_error(
     duplicate: bool,
     output: @mutable [u8]
 ) -> |request|::Invocation
-    reaches |process|::ProcessArguments
-{
+    reaches |process|::ProcessArguments {
     match |argv|::ProcessArgumentReader::read_argument(argument_index, output) {
         |argv|::ArgumentRead::Ok { length } ->
             match {
@@ -39,8 +38,7 @@ machine finalize_rewrite(
     verbose: bool,
     output: @mutable [u8]
 ) -> |request|::Invocation
-    reaches |process|::ProcessArguments
-{
+    reaches |process|::ProcessArguments {
     match state.positionals {
         |rewrite|::Positionals::Empty -> |request|::Invocation::RewriteUsage,
         |rewrite|::Positionals::UnknownRule { argument_index } -> rule_error(argument_index, false, output),
@@ -69,8 +67,7 @@ machine parse_rewrite_loop(
     state: @mutable RewriteParseState
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments
-    terminates?
-{
+    terminates? {
     let next: |argv|::ArgumentRead = |cursor|::next_argument(args, output, state.literal);
     transition next {
         |argv|::ArgumentRead::End -> finalize_rewrite(state, args.verbose, output),
@@ -138,8 +135,7 @@ public machine parse_rewrite(
     output: @mutable [u8]
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments
-    terminates?
-{
+    terminates? {
     mutable state: RewriteParseState;
     state.check = false;
     state.has_target = false;

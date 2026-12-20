@@ -8,8 +8,7 @@ public trait ProviderCandidateWireTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -20,8 +19,7 @@ machine assert_true(
 
 public machine test_provider_candidate_record_and_markers()
     satisfies ProviderCandidateWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Exact record size: 2 (format) + 2 (vocab) + 16 * 4 = 68 bytes.
     mutable buf: [u8; 68];
     let rec: |pcw|::CandidateRecordHead = |pcw|::CandidateRecordHead {
@@ -102,8 +100,7 @@ public machine test_provider_candidate_record_and_markers()
 
 public machine test_requirements_signature_and_refinement_roundtrip()
     satisfies ProviderCandidateWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buf: [u8; 96];
 
     let reqs: |pcw|::InstanceRequirementsRow = |pcw|::InstanceRequirementsRow {

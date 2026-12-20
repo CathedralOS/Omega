@@ -182,8 +182,7 @@ public machine validate_entry_signature(
     ) -> u8
         requires exp.length == ps.length
         requires i <= ps.length
-        terminates by ps.length - i
-    {
+        terminates by ps.length - i {
         transition i < ps.length {
             true -> {
                 let p: VisibleParameterSig = ps[i];
@@ -317,8 +316,7 @@ machine expected_params_are_identity_projection(
         i: u64
     ) -> bool
         requires i <= es.length
-        terminates by es.length - i
-    {
+        terminates by es.length - i {
         transition i < es.length {
             true ->
                 match es[i].requirement_parameter == i {
@@ -388,8 +386,7 @@ public machine compute_signature_identity(
         i: u64
     )
         requires i <= exp.length
-        terminates by exp.length - i
-    {
+        terminates by exp.length - i {
         transition i < exp.length {
             true -> {
                 |de|::dde_u64(e, exp[i].requirement_parameter);
@@ -406,8 +403,7 @@ public machine compute_signature_identity(
         i: u64
     )
         requires i <= ps.length
-        terminates by ps.length - i
-    {
+        terminates by ps.length - i {
         transition i < ps.length {
             true -> {
                 let p: VisibleParameterSig = ps[i];

@@ -257,8 +257,7 @@ machine leaves_relation_loop(
 ) -> bool
     requires src.length == dst.length
     requires idx <= src.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     transition (idx == src.length) {
         true -> true,
         false -> {

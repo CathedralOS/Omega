@@ -21,8 +21,7 @@ public machine aegraph_trial_round_up_alignment(
     bytes: i64
 ) -> i64
     requires bytes >= 0i64 - |ctx|::CONTEXT_MAX_ABS && bytes <= |ctx|::CONTEXT_MAX_ABS
-    ensures result >= 0i64 - |ctx|::CONTEXT_MAX_ABS - 16i64 && result <= |ctx|::CONTEXT_MAX_ABS + 16i64
-{
+    ensures result >= 0i64 - |ctx|::CONTEXT_MAX_ABS - 16i64 && result <= |ctx|::CONTEXT_MAX_ABS + 16i64 {
     |ctx|::round_up_alignment(bytes)
 }
 
@@ -50,8 +49,7 @@ public machine aegraph_trial_reuse_prepare_into(
     excluded_len: u64
 ) -> u64
     requires row_count <= rows.length && excluded_len <= excluded_machines.length
-    ensures result <= row_count
-{
+    ensures result <= row_count {
     |ru|::reuse_prepare_into(rows, row_count, excluded_machines, excluded_len)
 }
 
@@ -61,8 +59,7 @@ public machine aegraph_trial_reuse_lookup(
     query: |ru|::ReuseSnapshotKey,
     counters: @mutable |ru|::ReuseCounters
 ) -> |ru|::ReuseLookupResult
-    requires row_count <= rows.length
-{
+    requires row_count <= rows.length {
     |ru|::reuse_lookup(rows, row_count, query, counters)
 }
 
@@ -75,7 +72,6 @@ public machine aegraph_trial_reuse_capture_into(
     changed: bool
 ) -> u64
     requires row_count <= rows.length
-    ensures result <= rows.length
-{
+    ensures result <= rows.length {
     |ru|::reuse_capture_into(rows, row_count, capacity_cap, key, output_sig, changed)
 }

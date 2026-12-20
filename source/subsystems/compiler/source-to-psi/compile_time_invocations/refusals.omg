@@ -81,8 +81,7 @@ public data CtiRefusal [copy] {
 
 public machine refusal_ok(
 ) -> CtiRefusal
-    reaches none
-{
+    reaches none {
     CtiRefusal { code: CTI_OK, detail: 0u8, offending_index: 0u64 }
 }
 
@@ -91,15 +90,13 @@ public machine refusal_with_detail(
     detail: u8,
     offending_index: u64
 ) -> CtiRefusal
-    reaches none
-{
+    reaches none {
     CtiRefusal { code: code, detail: detail, offending_index: offending_index }
 }
 
 public machine refusal_is_ok(
     refusal: CtiRefusal
 ) -> bool
-    reaches none
-{
+    reaches none {
     refusal.code == CTI_OK
 }

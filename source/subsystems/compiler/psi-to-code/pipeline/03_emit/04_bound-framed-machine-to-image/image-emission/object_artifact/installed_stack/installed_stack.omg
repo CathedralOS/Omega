@@ -133,8 +133,7 @@ machine strictly_sorted_loop(
     index: u64
 ) -> bool
     requires index >= 1u64 && index <= ids.length
-    terminates by ids.length - index
-{
+    terminates by ids.length - index {
     match index >= ids.length {
         true -> true,
         false ->
@@ -161,8 +160,7 @@ machine binary_search_u64_loop(
     span: u64
 ) -> bool
     requires lo <= sorted.length && span <= sorted.length - lo
-    terminates by span
-{
+    terminates by span {
     let half: u64 = span >> 1u64;
     match half < span && half < sorted.length - lo {
         false -> false,
@@ -251,8 +249,7 @@ machine root_reserve_loop(
     current_max: u64
 ) -> ReserveResult
     requires index <= rows.length
-    terminates by rows.length - index
-{
+    terminates by rows.length - index {
     match index >= rows.length {
         true -> ReserveResult { status: STATUS_OK, reserve_bytes: current_max },
         false -> {
@@ -324,8 +321,7 @@ public machine installed_machines_sorted(
         idx: u64
     ) -> bool
         requires idx >= 1u64 && idx <= machines.length
-        terminates by machines.length - idx
-    {
+        terminates by machines.length - idx {
         transition idx < machines.length {
             false -> true,
             true ->
@@ -346,8 +342,7 @@ public machine find_unique_installed_machine_soa(
     target: u64,
     is_sorted: bool
 ) -> MachineLookupResult
-    ensures result.index <= machines.length
-{
+    ensures result.index <= machines.length {
     match is_sorted {
         true -> {
             match target > 0u64 && target -1u64 < machines.length {
@@ -381,8 +376,7 @@ public machine find_unique_installed_machine_soa(
         machines: @[u64],
         target: u64
     ) -> MachineLookupResult
-        ensures result.index <= machines.length
-    {
+        ensures result.index <= machines.length {
         let idx: u64 = lower_bound(machines, 0u64, machines.length, target);
         match idx < machines.length {
             false -> MachineLookupResult { status: MACHINE_LOOKUP_MISSING, index: machines.length },
@@ -410,8 +404,7 @@ public machine find_unique_installed_machine_soa(
     ) -> u64
         requires lo <= machines.length && len <= machines.length - lo
         ensures result <= machines.length
-        terminates by len
-    {
+        terminates by len {
         transition len == 0u64 {
             true -> lo,
             false -> {
@@ -439,8 +432,7 @@ public machine find_unique_installed_machine_soa(
     ) -> MachineLookupResult
         requires idx <= machines.length && found_idx <= machines.length
         ensures result.index <= machines.length
-        terminates by machines.length - idx
-    {
+        terminates by machines.length - idx {
         transition idx < machines.length {
             false ->
                 match found {

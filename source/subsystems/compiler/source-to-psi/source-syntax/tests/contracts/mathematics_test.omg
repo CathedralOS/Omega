@@ -12,8 +12,7 @@ public trait MathematicalTests {
 machine check(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match ok {
         true -> {},
         false -> {
@@ -24,8 +23,7 @@ machine check(
 
 public machine test_math_declarations_share_the_file_pages()
     satisfies MathematicalTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "public boundary let project<Element>(seed [erased]: Element): (value: Element) -> Element -> Family(value)(seed); let same(value: u64): u64 = (value);";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -59,8 +57,7 @@ public machine test_math_declarations_share_the_file_pages()
 
 public machine test_chained_type_applications_share_the_expression_page_with_nested_calls()
     satisfies MathematicalTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("boundary let project(): Family(lower,);", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("boundary let project(): Family()(lower,,upper);", @mutable file) in |syntax|::ParseResult::Parse);
@@ -81,8 +78,7 @@ public machine test_chained_type_applications_share_the_expression_page_with_nes
         start: u32,
         count: u32
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         match node {
             |math|::TypeNode::Application { callee, arguments } -> {
                 check(callee.arena_index == target && arguments.start.arena_index == start && arguments.count == count);
@@ -99,8 +95,7 @@ public machine test_chained_type_applications_share_the_expression_page_with_nes
 
 public machine test_dependent_body_and_rewind()
     satisfies MathematicalTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("let bad(): T;", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("let bad(): (x: T) = x;", @mutable file) in |syntax|::ParseResult::Parse);
@@ -124,8 +119,7 @@ public machine test_dependent_body_and_rewind()
 
 public machine test_primitive_propositions_keep_ordinary_parameters_and_generic_binders()
     satisfies MathematicalTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "public proposition atomic_release_written<Cell, Value>(destination: @Cell, value: Value); proposition port_written<machine F>; machine next(x: u8) {}";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -152,8 +146,7 @@ public machine test_primitive_propositions_keep_ordinary_parameters_and_generic_
 
 public machine test_retired_propositions_and_machine_returns_are_refused()
     satisfies MathematicalTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("proposition P(x: u8);", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("proposition port_written<'a>(x: u8);", @mutable file) in |syntax|::ParseResult::Parse);

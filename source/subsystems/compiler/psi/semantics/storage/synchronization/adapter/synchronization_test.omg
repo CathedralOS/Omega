@@ -13,8 +13,7 @@ public trait SynchronizationTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -24,8 +23,7 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -53,8 +51,7 @@ machine sim_3bit_from_seed(
         steps: u64
     ) -> |orb|::TripResult
         requires steps <= 8u64
-        terminates by 8u64 - steps
-    {
+        terminates by 8u64 - steps {
         let next: u64 = |orb|::rmw_step(op, cur, step, word);
         let exited: bool = !|orb|::condition_matches(cond, cur, word, sign);
         transition !exited && steps < 8u64 {
@@ -70,8 +67,7 @@ machine sim_3bit_from_seed(
 
 public machine test_orbit_3bit_exhaustive_differential()
     satisfies SynchronizationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Test all combinations of: op in {ADD, SUB, XOR}, is_signed in {false, true},
     // order in {LESS, EQUAL, GREATER}, positive in {false, true}, step in 0..8,
     // pivot in 0..8, mask in {7, 5, 6, 0}, both with concrete seed and unknown seed!
@@ -86,8 +82,7 @@ public machine test_orbit_3bit_exhaustive_differential()
         pivot: u64,
         mask: u64
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         let cond: |orb|::OrbitCondition = |orb|::OrbitCondition { order: order, positive: positive, pivot: pivot, mask: mask };
         // Check all 8 concrete seeds AND aggregate behavior for unknown seed.
         check_seeds(op, is_signed, cond, step, 0u64, true, true, true, 0u64);
@@ -105,8 +100,7 @@ public machine test_orbit_3bit_exhaustive_differential()
         )
             crashes? Trap
             requires seed <= 8u64
-            terminates by 8u64 - seed
-        {
+            terminates by 8u64 - seed {
             transition seed < 8u64 {
                 true -> {
                     let sim: |orb|::TripResult = sim_3bit_from_seed(op, step, is_signed, cond, seed);
@@ -158,8 +152,7 @@ public machine test_orbit_3bit_exhaustive_differential()
     )
         crashes? Trap
         requires pivot <= 8u64
-        terminates by 8u64 - pivot
-    {
+        terminates by 8u64 - pivot {
         transition pivot < 8u64 {
             true -> {
                 check_case(op, is_signed, order, positive, step, pivot, mask);
@@ -178,8 +171,7 @@ public machine test_orbit_3bit_exhaustive_differential()
     )
         crashes? Trap
         requires step <= 8u64
-        terminates by 8u64 - step
-    {
+        terminates by 8u64 - step {
         transition step < 8u64 {
             true -> {
                 check_pivots(op, is_signed, order, positive, step, 7u64, 0u64);
@@ -198,8 +190,7 @@ public machine test_orbit_3bit_exhaustive_differential()
     )
         crashes? Trap
         requires order <= 3u32
-        terminates by 3u32 - order
-    {
+        terminates by 3u32 - order {
         transition order < 3u32 {
             true -> {
                 check_steps(op, is_signed, order, true, 0u64);
@@ -215,8 +206,7 @@ public machine test_orbit_3bit_exhaustive_differential()
     )
         crashes? Trap
         requires op >= 1u32 && op <= 4u32
-        terminates by 4u32 - op
-    {
+        terminates by 4u32 - op {
         transition op <= 3u32 {
             true -> {
                 check_orders(op, false, 0u32);
@@ -230,8 +220,7 @@ public machine test_orbit_3bit_exhaustive_differential()
 
 public machine test_masked_cycles_all_five_cases()
     satisfies SynchronizationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Valid interrupt wait loop with consumed claim self-edge -> acyclic.
     let e1: [|mc|::MaskedCfgEdge; 4] = [
         |mc|::MaskedCfgEdge {
@@ -392,8 +381,7 @@ public machine test_masked_cycles_all_five_cases()
 
 public machine test_masked_parallel_edges_at_block_limit()
     satisfies SynchronizationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let all_blocks: u64 = 18446744073709551615u64;
     let edges: [|mc|::MaskedCfgEdge; 5] = [
         |mc|::MaskedCfgEdge {
@@ -435,8 +423,7 @@ public machine test_masked_parallel_edges_at_block_limit()
 
 public machine test_predicates_soundness_and_meet()
     satisfies SynchronizationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // R11_01b wrong wake bitmask + consuming zero falsification.
     let claim: |pr|::ValuePredicate = |pr|::pred_mask_eq(1u64, 1u64);
     require_true(|pr|::effect_implies(|pr|::eff_fetch_or(1u64), claim));
@@ -503,8 +490,7 @@ public machine test_predicates_soundness_and_meet()
     )
         crashes? Trap
         requires v <= 16u64
-        terminates by 16u64 - v
-    {
+        terminates by 16u64 - v {
         transition v < 16u64 {
             true -> {
                 require_true(eval_pred(pred, eval_eff(eff, v)));
@@ -518,8 +504,7 @@ public machine test_predicates_soundness_and_meet()
         eff: |pr|::WriteEffect,
         pred: |pr|::ValuePredicate
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         match |pr|::effect_implies(eff, pred) {
             true -> check_states(eff, pred, 0u64),
             _ -> {}
@@ -533,8 +518,7 @@ public machine test_predicates_soundness_and_meet()
     )
         crashes? Trap
         requires m <= 4u64
-        terminates by 4u64 - m
-    {
+        terminates by 4u64 - m {
         transition m < 4u64 {
             true -> {
                 verify_pair(eff, |pr|::pred_mask_eq(m, k));
@@ -551,8 +535,7 @@ public machine test_predicates_soundness_and_meet()
     )
         crashes? Trap
         requires k <= 4u64
-        terminates by 4u64 - k
-    {
+        terminates by 4u64 - k {
         transition k < 4u64 {
             true -> {
                 verify_pair(eff, |pr|::pred_eq(k));
@@ -570,8 +553,7 @@ public machine test_predicates_soundness_and_meet()
     )
         crashes? Trap
         requires c <= 4u64
-        terminates by 4u64 - c
-    {
+        terminates by 4u64 - c {
         transition c < 4u64 {
             true -> {
                 let eff: |pr|::WriteEffect = |pr|::WriteEffect { kind: kind, value: c };
@@ -587,8 +569,7 @@ public machine test_predicates_soundness_and_meet()
     )
         crashes? Trap
         requires kind >= 1u32 && kind <= 4u32
-        terminates by 4u32 - kind
-    {
+        terminates by 4u32 - kind {
         transition kind <= 3u32 {
             true -> {
                 check_eff_vals(kind, 0u64);
@@ -601,8 +582,7 @@ public machine test_predicates_soundness_and_meet()
 
 public machine test_shared_lock_holders()
     satisfies SynchronizationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Requests for 1 must also visit 2, even when only 2 lists the overlap.
     let conflicts: [u64; 4] = [0, 0, 2, 0];
     let requests: [|kr|::LockEdge; 5] = [
@@ -628,8 +608,7 @@ public machine test_shared_lock_holders()
 
 public machine test_sync_kernel_lock_order_waits_and_composition()
     satisfies SynchronizationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Lock order acyclicity.
     let conflicts: [u64; 3] = [|mc|::bit_u64(0u64), |mc|::bit_u64(1u64), |mc|::bit_u64(2u64)];
     let self_edge: [|kr|::LockEdge; 1] = [|kr|::LockEdge { before: 0u64, after: 0u64 }];
@@ -813,8 +792,7 @@ public machine test_sync_kernel_lock_order_waits_and_composition()
 
 public machine test_capacity_order_and_timeout()
     satisfies SynchronizationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let a: |kr|::ProtocolStep = |kr|::ProtocolStep {
         kind: |kr|::STEP_ACQUIRE_CAP,
         signal_mask: 0,
@@ -885,8 +863,7 @@ public machine test_capacity_order_and_timeout()
 
 public machine test_wired_all_synchronization_adapter_entrypoints()
     satisfies SynchronizationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let masks: [u64; 1] = [1u64];
     let no_edges: [|kr|::LockEdge; 0] = [];
     require_true(|entry|::sync_adapter_check_lock_order_acyclic(1u64, @masks[..], @no_edges[..], 0u64) == |kr|::RES_OK);
@@ -903,8 +880,7 @@ machine init_masked_chain(
     idx: u64
 )
     requires count >= 1u64 && count <= 1000u64 && count <= reachable.length && count <= edges.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> {},
         false -> {
@@ -940,8 +916,7 @@ machine init_lock_chain(
     idx: u64
 )
     requires count >= 1u64 && count <= 1000u64 && count + 1u64 <= conflict_offsets.length && count <= edges.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> {
             conflict_offsets[count] = 0u64;
@@ -974,8 +949,7 @@ machine init_wait_chain(
         && count <= part_writes.length
         && count <= waits.length
         && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> {},
         false -> {
@@ -1007,8 +981,7 @@ machine init_wait_chain(
 
 public machine test_unbounded_masked_cycles_and_kernel_above_64()
     satisfies SynchronizationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 80-block masked subgraph (> 64 MAX_BLOCKS cap): acyclic when back-edge unmasks,
     // cyclic once back-edge stays masked, fail-closed on undersized scratch.
     mutable reachable: [bool; 80];

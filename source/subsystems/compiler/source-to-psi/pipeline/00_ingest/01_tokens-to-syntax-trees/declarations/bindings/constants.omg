@@ -25,8 +25,7 @@ public machine parse_const_definition(
     tables: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Result
-    crashes? Trap
-{
+    crashes? Trap {
     transition |input|::take_identifier(stream, cursor, generation) {
         |input|::IdentifierResult::Refused { refusal } -> Result::Refused { error: |expected|::identifier(refusal) },
         |input|::IdentifierResult::Taken { member, rest } -> {
@@ -61,8 +60,7 @@ machine annotation(
     tables: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Result
-    crashes? Trap
-{
+    crashes? Trap {
     transition |input|::cursor_code(stream, cursor) == |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON {
         false -> initializer(source, stream, cursor, generation, definition, tables, stack),
         true -> {
@@ -89,8 +87,7 @@ machine initializer(
     tables: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Result
-    crashes? Trap
-{
+    crashes? Trap {
     let equal: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_EQUAL;
     transition |input|::cursor_code(stream, cursor) == equal {
         false -> Result::Refused { error: |expected|::token(stream, cursor, equal) },
@@ -132,8 +129,7 @@ machine finish(
     cursor: |input|::ParserCursor,
     item: |decl|::ConstSyntax
 ) -> Result
-    crashes? Trap
-{
+    crashes? Trap {
     transition |input|::cursor_code(stream, cursor) == |input|::PUNCT_SEMICOLON {
         false -> Result::Refused {
                 error: |expected|::token(stream, cursor, |input|::PUNCT_SEMICOLON)

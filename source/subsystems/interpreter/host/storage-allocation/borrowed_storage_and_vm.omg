@@ -50,8 +50,7 @@ machine coalesce_sorted_intervals_loop(
     requires interval_count <= intervals.length
     requires write_index < interval_count
     requires read_index <= interval_count
-    terminates by interval_count - read_index
-{
+    terminates by interval_count - read_index {
     match read_index == interval_count {
         true -> write_index + 1u64,
         false -> {
@@ -109,8 +108,7 @@ machine first_interval_ending_after_loop(
     requires interval_count <= coalesced.length
     requires low_index <= interval_count
     requires span <= interval_count - low_index
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> low_index,
         false -> {
@@ -213,8 +211,7 @@ machine find_nul_byte_loop(
 ) -> u64
     requires byte_count <= bytes.length
     requires byte_index <= byte_count
-    terminates by byte_count - byte_index
-{
+    terminates by byte_count - byte_index {
     match byte_index == byte_count {
         true -> byte_count,
         false ->
@@ -421,8 +418,7 @@ machine range_is_covered_linear_loop(
 ) -> bool
     requires interval_count <= intervals.length
     requires index <= interval_count
-    terminates by interval_count - index
-{
+    terminates by interval_count - index {
     match frontier >= end_offset {
         true -> true,
         false ->
@@ -500,8 +496,7 @@ machine compare_segments_loop(
     requires b_len <= segments.length - b_start
     requires min_len <= a_len && min_len <= b_len
     requires offset <= min_len
-    terminates by min_len - offset
-{
+    terminates by min_len - offset {
     match offset < min_len {
         false ->
             match a_len < b_len {
@@ -566,8 +561,7 @@ machine bsearch_sorted_cells_loop(
 ) -> CellSearchResult
     requires low <= cells.length
     requires span <= cells.length - low
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> CellSearchResult { found: false, cell_index: 0u64, next_cursor: low },
         false -> {
@@ -640,8 +634,7 @@ machine partition_cells_less_than_loop(
 ) -> u64
     requires low <= cells.length
     requires span <= cells.length - low
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> low,
         false -> {
@@ -747,8 +740,7 @@ machine bsearch_sorted_paths_loop(
 ) -> bool
     requires low <= paths.length
     requires span <= paths.length - low
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> false,
         false -> {
@@ -865,8 +857,7 @@ machine collect_cell_overlaps_loop(
     requires index <= cell_count
     requires written <= out_overlap_ids.length
     ensures result.count <= out_overlap_ids.length
-    terminates by cell_count - index
-{
+    terminates by cell_count - index {
     match index < cell_count {
         false -> CollectCellOverlapsResult { ok: true, count: written },
         true -> {
@@ -900,8 +891,7 @@ machine scan_opaque_regions_for_plan_loop(
     requires region_count <= regions.length
     requires index <= region_count
     requires written <= out_overlap_ids.length
-    terminates by region_count - index
-{
+    terminates by region_count - index {
     match index < region_count {
         false ->
             match has_selected {
@@ -999,8 +989,7 @@ public machine prepare_pointer_output_plan(
     out_overlap_ids: @mutable [u64]
 ) -> PointerOutputPlanResult
     requires cell_count <= cells.length
-    requires region_count <= regions.length
-{
+    requires region_count <= regions.length {
     let root_ok: bool = is_power_of_two_u64(input.pointer_bytes) && is_power_of_two_u64(input.layout_alignment) && input.layout_alignment >= input.pointer_bytes
         && input.layout_byte_size >= input.pointer_bytes;
     match !root_ok {
@@ -1074,8 +1063,7 @@ machine any_overlap_active_loop(
 ) -> bool
     requires overlap_count <= overlap_active_flags.length
     requires index <= overlap_count
-    terminates by overlap_count - index
-{
+    terminates by overlap_count - index {
     match index < overlap_count {
         false -> false,
         true ->
@@ -1092,8 +1080,7 @@ public machine validate_pointer_output_plan(
     overlap_active_flags: @[bool],
     overlap_count: u64
 ) -> u8
-    requires overlap_count <= overlap_active_flags.length
-{
+    requires overlap_count <= overlap_active_flags.length {
     match !selected_is_active {
         true -> PLAN_ERR_INACTIVE_SELECTED,
         false ->
@@ -1122,8 +1109,7 @@ machine find_unique_byte_cell_loop(
 ) -> BytePathLookupResult
     requires cell_count <= cells.length
     requires index <= cell_count
-    terminates by cell_count - index
-{
+    terminates by cell_count - index {
     match index < cell_count {
         false ->
             match match_count == 1u8 {
@@ -1180,8 +1166,7 @@ public machine resolve_byte_path_at(
     segments: @[PathSegment],
     offset: u64
 ) -> BytePathLookupResult
-    requires cell_count <= cells.length
-{
+    requires cell_count <= cells.length {
     match primitive_byte_root && offset == 0u64 {
         true -> BytePathLookupResult { kind: BYTE_PATH_FOUND_EMPTY, index_or_cell: 0u64 },
         false ->
@@ -1222,8 +1207,7 @@ machine read_le_tag_loop(
     requires start <= bytes.length
     requires size <= bytes.length - start
     requires index <= size
-    terminates by size - index
-{
+    terminates by size - index {
     match index < size {
         false -> acc,
         true -> {
@@ -1242,8 +1226,7 @@ machine find_discriminator_case_loop(
 ) -> StageCaseDecodeResult
     requires case_count <= cases.length
     requires index <= case_count
-    terminates by case_count - index
-{
+    terminates by case_count - index {
     match index < case_count {
         false -> StageCaseDecodeResult { status: STAGE_ERR_UNKNOWN_DISCRIMINATOR, case_id: 0u64 },
         true ->
@@ -1266,8 +1249,7 @@ public machine validate_and_decode_stage_cell(
     cases: @[DiscriminatorCaseEntry],
     case_count: u64
 ) -> StageCaseDecodeResult
-    requires case_count <= cases.length
-{
+    requires case_count <= cases.length {
     match written > bytes.length || cell_byte_offset > bytes.length || cell_byte_size > bytes.length - cell_byte_offset {
         true -> StageCaseDecodeResult { status: STAGE_ERR_INVALID_OPERANDS, case_id: 0u64 },
         false -> {
@@ -1337,8 +1319,7 @@ machine vm_bytes_eq_loop(
 ) -> bool
     requires a.length == b.length
     requires idx <= a.length
-    terminates by a.length - idx
-{
+    terminates by a.length - idx {
     match idx < a.length {
         false -> true,
         true ->
@@ -1806,8 +1787,7 @@ public data FlatCoordSpansState [copy] {
 
 public machine flat_coord_spans_new(
 ) -> FlatCoordSpansState
-    reaches none
-{
+    reaches none {
     FlatCoordSpansState { segment_count: 0u64, span_count: 0u64, ok: true }
 }
 
@@ -1819,8 +1799,7 @@ machine copy_segments_into_pool(
 )
     requires idx <= src.length && dst_start <= dst.length && src.length <= dst.length - dst_start
     reaches none
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     transition idx < src.length {
         false -> {},
         true -> {
@@ -1838,8 +1817,7 @@ public machine flat_coord_spans_push(
     out_spans: @mutable [PathSliceRef],
     path: @[PathSegment]
 )
-    reaches none
-{
+    reaches none {
     transition !pool_state.ok {
         true -> {},
         false -> {
@@ -1873,8 +1851,7 @@ machine compare_span_with_target_loop(
     requires span_start <= segments.length && span_len <= segments.length - span_start
     requires min_len <= span_len && min_len <= target.length && offset <= min_len
     reaches none
-    terminates by min_len - offset
-{
+    terminates by min_len - offset {
     transition offset < min_len {
         false ->
             match span_len < target.length {
@@ -1914,8 +1891,7 @@ public machine compare_span_with_target(
     span: PathSliceRef,
     target: @[PathSegment]
 ) -> i8
-    reaches none
-{
+    reaches none {
     transition span.start <= segments.length && span.len <= segments.length - span.start {
         false -> CMP_LESS,
         true -> {
@@ -1934,8 +1910,7 @@ public machine flat_coord_spans_is_sorted(
     span_count: u64,
     segments: @[PathSegment]
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition span_count <= spans.length {
         false -> false,
         true -> {
@@ -1954,8 +1929,7 @@ public machine flat_coord_spans_is_sorted(
     ) -> bool
         requires span_count <= spans.length && span_count >= 1u64 && idx <= span_count - 1u64
         reaches none
-        terminates by span_count - 1u64 - idx
-    {
+        terminates by span_count - 1u64 - idx {
         transition idx < span_count - 1u64 {
             false -> true,
             true -> {
@@ -1978,8 +1952,7 @@ machine flat_spans_sift_down(
 )
     requires heap_len <= spans.length && root < heap_len && heap_len <= 9223372036854775807u64
     reaches none
-    terminates by heap_len - root
-{
+    terminates by heap_len - root {
     let left: u64 = root * 2u64 + 1u64;
     transition left < heap_len {
         false -> {},
@@ -2023,8 +1996,7 @@ public machine flat_coord_spans_sort(
     span_count: u64,
     segments: @[PathSegment]
 )
-    reaches none
-{
+    reaches none {
     transition span_count <= spans.length && span_count > 1u64 && span_count <= 9223372036854775807u64 {
         false -> {},
         true -> {
@@ -2046,8 +2018,7 @@ public machine flat_coord_spans_sort(
     )
         requires heap_len <= spans.length && heap_len <= 9223372036854775807u64 && remaining <= heap_len
         reaches none
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> {},
             false -> {
@@ -2065,8 +2036,7 @@ public machine flat_coord_spans_sort(
     )
         requires end_idx <= spans.length && end_idx <= 9223372036854775807u64
         reaches none
-        terminates by end_idx
-    {
+        terminates by end_idx {
         transition end_idx <= 1u64 {
             true -> {},
             false -> {
@@ -2090,8 +2060,7 @@ public machine flat_coord_spans_contains_sorted(
     segments: @[PathSegment],
     target: @[PathSegment]
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition span_count == 0u64 || span_count > spans.length {
         true -> false,
         false -> {
@@ -2127,8 +2096,7 @@ public machine flat_coord_spans_contains_sorted(
     ) -> bool
         requires low <= spans.length && span <= spans.length - low
         reaches none
-        terminates by span
-    {
+        terminates by span {
         transition span == 0u64 {
             true -> false,
             false -> {

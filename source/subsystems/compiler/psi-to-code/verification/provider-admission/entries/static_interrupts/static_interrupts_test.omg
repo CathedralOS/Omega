@@ -10,8 +10,7 @@ public data StaticInterruptsTestFn = machine() crashes? Trap reaches none;
 
 public machine run_static_interrupts_test<const Test: StaticInterruptsTestFn>()
     crashes? Trap
-    reaches none
-{
+    reaches none {
     Test();
 }
 
@@ -19,28 +18,26 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    reaches none
-{
+    reaches none {
     transition cond {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass()
-        reaches none
-    {
+        reaches none {
     }
+
     machine fail()
         crashes? Trap
-        reaches none
-    {
+        reaches none {
         crash Trap;
     }
 }
 
 machine make_valid_admit_input(
 ) -> |si|::AdmitInput
-    reaches none
-{
+    reaches none {
     mutable inp: |si|::AdmitInput;
     inp.plan_psi = 777;
     inp.artifact_psi = 777;
@@ -252,8 +249,7 @@ machine make_valid_admit_input(
 
 machine make_valid_settle_input(
 ) -> |si|::SettleInput
-    reaches none
-{
+    reaches none {
     mutable inp: |si|::SettleInput;
     inp.plan_psi = 777;
     inp.cohort_psi = 777;
@@ -358,8 +354,7 @@ machine make_valid_settle_input(
 public machine test_admit_paths()
     satisfies StaticInterruptsTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     // 1. Valid full admission (unsorted ops/callbacks/proposals + deduped helper)
     let valid: |si|::AdmitInput = make_valid_admit_input();
     let r_ok: |si|::AdmitResult = |si|::admit_static_interrupts(@valid);
@@ -499,8 +494,7 @@ public machine test_admit_paths()
 public machine test_settle_paths()
     satisfies StaticInterruptsTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     // 1. Valid settlement (dedups duplicate execution for boundary 200, sorts output)
     let valid: |si|::SettleInput = make_valid_settle_input();
     let s_ok: |si|::SettleResult = |si|::settle_static_interrupts(@valid);
@@ -639,8 +633,7 @@ public machine test_settle_paths()
 public machine test_pre_install_reachability_csr()
     satisfies StaticInterruptsTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     // CFG with arbitrary block ordering:
     // 0=side_exit, 1=post_install, 2=install, 3=loop_body, 4=entry, 5=unreachable
     let edges: [|si|::CfgEdge; 6] = [
@@ -711,8 +704,7 @@ machine fill_unbounded_si_fixture(
         && reached.length == 48
         && plan_ops.length == 64
         && i <= 48
-    terminates by 48 - i
-{
+    terminates by 48 - i {
     transition i < 48 {
         true -> {
             let b_id: u64 = 1000 + i * 10;
@@ -779,8 +771,7 @@ machine fill_unbounded_extra_ops(
     i: u64
 )
     requires mod_ops.length == 64 && plan_ops.length == 64 && i <= 16
-    terminates by 16 - i
-{
+    terminates by 16 - i {
     transition i < 16 {
         true -> {
             let slot: u64 = 48 + i;
@@ -804,8 +795,7 @@ machine reverse_bounds(
     i: u64
 )
     requires src.length == 48 && dst.length == 48 && i <= 48
-    terminates by 48 - i
-{
+    terminates by 48 - i {
     transition i < 48 {
         true -> {
             dst[i] = src[47 - i];
@@ -821,8 +811,7 @@ machine reverse_scopes(
     i: u64
 )
     requires src.length == 24 && dst.length == 24 && i <= 24
-    terminates by 24 - i
-{
+    terminates by 24 - i {
     transition i < 24 {
         true -> {
             dst[i] = src[23 - i];
@@ -838,8 +827,7 @@ machine reverse_helpers(
     i: u64
 )
     requires src.length == 24 && dst.length == 24 && i <= 24
-    terminates by 24 - i
-{
+    terminates by 24 - i {
     transition i < 24 {
         true -> {
             dst[i] = src[23 - i];
@@ -855,8 +843,7 @@ machine reverse_sites(
     i: u64
 )
     requires src.length == 48 && dst.length == 48 && i <= 48
-    terminates by 48 - i
-{
+    terminates by 48 - i {
     transition i < 48 {
         true -> {
             dst[i] = src[47 - i];
@@ -871,8 +858,7 @@ machine verify_unbounded_settlements(
     i: u64
 ) -> bool
     requires execs.length >= 36 && i <= 36
-    terminates by 36 - i
-{
+    terminates by 36 - i {
     transition i < 36 {
         true -> {
             let expected_b: u64 = 1000 + (i + 12) * 10;
@@ -898,8 +884,7 @@ machine clear_si_ops(
     i: u64
 )
     requires bounds.length == 48 && i <= 48
-    terminates by 48 - i
-{
+    terminates by 48 - i {
     transition i < 48 {
         true -> {
             bounds[i].static_interrupt_op = |si|::SI_OP_NONE;
@@ -912,8 +897,7 @@ machine clear_si_ops(
 public machine test_unbounded_helper_associations_and_settle()
     satisfies StaticInterruptsTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     // 48 boundaries (> MAX_BOUNDARIES=16), 24 scopes (> MAX_SCOPES=16),
     // 24 helpers (> MAX_HELPERS=16), 64 ops (> MAX_OPS=32), 36 settled (> MAX_EXECUTIONS=16).
     mutable bounds: [|si|::BoundaryDecl; 48];
@@ -1175,8 +1159,7 @@ machine build_unbounded_cfg_chain(
     i: u64
 )
     requires edges.length == 76 && i <= 37
-    terminates by 37 - i
-{
+    terminates by 37 - i {
     transition i < 37 {
         true -> {
             edges[i] = |si|::CfgEdge { source_block: 38 - i, target_block: 37 - i };
@@ -1191,8 +1174,7 @@ machine build_unbounded_cfg_skips(
     i: u64
 )
     requires edges.length == 76 && i <= 17
-    terminates by 17 - i
-{
+    terminates by 17 - i {
     transition i < 17 {
         true -> {
             edges[37 + i] = |si|::CfgEdge { source_block: 38 - i, target_block: 36 - i };
@@ -1209,8 +1191,7 @@ machine verify_unbounded_cfg_reach(
     i: u64
 ) -> bool
     requires can_reach.length == 40 && before_install.length == 40 && i <= 40
-    terminates by 40 - i
-{
+    terminates by 40 - i {
     transition i < 40 {
         true -> {
             let expected_can_reach: bool = i >= 20;
@@ -1227,8 +1208,7 @@ machine verify_unbounded_cfg_reach(
 public machine test_unbounded_pre_install_reachability_csr()
     satisfies StaticInterruptsTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     // 40 blocks (> CFG_MAX_BLOCKS=16) and 76 edges (> CFG_MAX_EDGES=64):
     // entry=38 -> ... -> install=20 -> ... -> 1; side exit 35 -> 0; unreachable 39 -> 20; 3 self-loops.
     mutable edges: [|si|::CfgEdge; 76];
@@ -1347,8 +1327,7 @@ public machine test_unbounded_pre_install_reachability_csr()
 public machine test_unbounded_admit_static_interrupts()
     satisfies StaticInterruptsTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     // 48 boundaries (>16), 48 ops (>32), 48 reached (>32), 24 registrations (>16),
     // 48 callbacks (>32), 24 helpers (>16), 24 proposals (>16), 24 occurrences (>16),
     // 24 registrars (>16), 24 binders (>16).
@@ -1768,8 +1747,7 @@ public machine test_unbounded_admit_static_interrupts()
         requires dest_registrars.length == 24u64
         requires dest_binders.length == 24u64
         requires entry_index <= 24u64
-        terminates by 24u64 - entry_index
-    {
+        terminates by 24u64 - entry_index {
         transition entry_index < 24u64 {
             false -> {},
             true -> {
@@ -1939,8 +1917,7 @@ public machine test_unbounded_admit_static_interrupts()
         requires src_reached.length == 48u64 && dst_reached.length == 48u64
         requires src_cbs.length == 48u64 && dst_cbs.length == 48u64
         requires row_index <= 48u64
-        terminates by 48u64 - row_index
-    {
+        terminates by 48u64 - row_index {
         transition row_index < 48u64 {
             false -> {},
             true -> {
@@ -1968,8 +1945,7 @@ public machine test_unbounded_admit_static_interrupts()
         requires src_helpers.length == 24u64 && dst_helpers.length == 24u64
         requires src_proposals.length == 24u64 && dst_proposals.length == 24u64
         requires row_index <= 24u64
-        terminates by 24u64 - row_index
-    {
+        terminates by 24u64 - row_index {
         transition row_index < 24u64 {
             false -> {},
             true -> {
@@ -1989,8 +1965,7 @@ public machine test_unbounded_admit_static_interrupts()
     ) -> bool
         reaches none
         requires apps.length == 24u64 && placements.length == 24u64 && entry_index <= 24u64
-        terminates by 24u64 - entry_index
-    {
+        terminates by 24u64 - entry_index {
         transition entry_index < 24u64 {
             false -> true,
             true ->

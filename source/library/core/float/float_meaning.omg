@@ -13,7 +13,6 @@ use math/rat.omg;
 // `FloatMeaning` is proof-only (because `Rat` contains recursive `Nat`) and
 // appears only in contracts, never at runtime.
 
-
 public data Sign [copy] {
     case Negative;
     case Positive;
@@ -21,9 +20,7 @@ public data Sign [copy] {
 
 // `NonZero` keeps rational zero out of `Finite` so it cannot overlap with
 // signed `Zero`.
-public domain |rat|::Rat::NonZero
-requires
-    !|proof|::Identity::<|nat|::Nat>(self.num.pos, self.num.neg);
+public domain |rat|::Rat::NonZero requires !|proof|::Identity::<|nat|::Nat>(self.num.pos, self.num.neg);
 
 public data FloatMeaning {
     case FiniteNonZero(value: |rat|::Rat in NonZero);
@@ -39,19 +36,15 @@ machine nonzero_rat(
     positive: |nat|::Nat,
     denominator: |nat|::Nat
 ) -> |rat|::Rat in NonZero
-requires
-    !|proof|::Identity::<|nat|::Nat>(positive, negative),
-    |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, denominator), |nat|::Nat::Zero)
-{
+    requires !|proof|::Identity::<|nat|::Nat>(positive, negative), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, denominator), |nat|::Nat::Zero) {
     |rat|::Rat {
-        num: |int|::IntPair {
-            neg: negative,
-            pos: positive
-        },
+        num: |int|::IntPair { neg: negative, pos: positive },
         den: denominator
     }
 }
 
-machine finite_nonzero(value: |rat|::Rat in NonZero) -> FloatMeaning {
+machine finite_nonzero(
+    value: |rat|::Rat in NonZero
+) -> FloatMeaning {
     FloatMeaning::FiniteNonZero { value: value }
 }

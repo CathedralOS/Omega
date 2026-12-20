@@ -97,8 +97,7 @@ machine destination_span(
     count: u64,
     generation: u32
 ) -> |rel|::PageHandleSpan
-    ensures result.count == 0u32 || ((used as u64) <= capacity && count <= capacity - (used as u64))
-{
+    ensures result.count == 0u32 || ((used as u64) <= capacity && count <= capacity - (used as u64)) {
     let base: u64 = used as u64;
     transition {
         count == 0u64 || base > capacity || used == 4294967295u32 -> |rel|::PageHandleSpan { .. },
@@ -226,8 +225,7 @@ public machine copy_expression_handle_list(
         index: u64
     ) -> bool
         requires index <= source.length && source.length <= row.length
-        terminates by source.length - index
-    {
+        terminates by source.length - index {
         transition index < source.length {
             false -> true,
             true -> {
@@ -274,8 +272,7 @@ public machine copy_match_captures(
         index: u64
     ) -> bool
         requires index <= source.length && source.length <= row.length
-        terminates by source.length - index
-    {
+        terminates by source.length - index {
         transition index < source.length {
             false -> true,
             true -> {
@@ -334,8 +331,7 @@ public machine copy_match_arms(
         index: u64
     ) -> bool
         requires index <= source.length && source.length <= row.length && source.length == copied_patterns.length
-        terminates by source.length - index
-    {
+        terminates by source.length - index {
         transition index < source.length {
             false -> true,
             true -> {
@@ -394,8 +390,7 @@ public machine copy_struct_field_span(
         index: u64
     ) -> bool
         requires index <= source.length && source.length <= row.length
-        terminates by source.length - index
-    {
+        terminates by source.length - index {
         transition index < source.length {
             false -> true,
             true -> {
@@ -443,8 +438,7 @@ public machine copy_match_fields(
         index: u64
     ) -> bool
         requires index <= source.length && source.length <= row.length
-        terminates by source.length - index
-    {
+        terminates by source.length - index {
         transition index < source.length {
             false -> true,
             true -> {

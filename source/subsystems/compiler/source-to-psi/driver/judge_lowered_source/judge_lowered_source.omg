@@ -50,8 +50,7 @@ public data WitnessRetryOutcome [copy] {
 public machine should_evaluate_specialized_demand(
     gate: SpecializedDemandGate
 ) -> bool
-    reaches none
-{
+    reaches none {
     match !gate.has_demand {
         true -> false,
         false -> gate.original_machine_count != gate.current_machine_count || gate.original_type_count != gate.current_type_count
@@ -63,8 +62,7 @@ public machine plan_frozen_judgment_providers(
     override_count: u64,
     default_count: u64
 ) -> FrozenJudgmentPlan
-    reaches none
-{
+    reaches none {
     match override_count == 0u64 && default_count == 0u64 {
         true ->
             FrozenJudgmentPlan {
@@ -96,8 +94,7 @@ public machine decide_witness_retry_action_into(
     out_retry_witnesses: @mutable [u64]
 ) -> WitnessRetryOutcome
     reaches none
-    ensures result.retry_witness_count <= out_retry_witnesses.length
-{
+    ensures result.retry_witness_count <= out_retry_witnesses.length {
     match initial_accepted {
         true -> WitnessRetryOutcome { action: WITNESS_ACTION_ACCEPT, retry_witness_count: 0u64 },
         false ->
@@ -131,8 +128,7 @@ public machine decide_witness_retry_action_into(
         reaches none
         requires failing_witnesses.length <= out_retry_witnesses.length
         requires witness_index <= failing_witnesses.length
-        terminates by failing_witnesses.length - witness_index
-    {
+        terminates by failing_witnesses.length - witness_index {
         match witness_index == failing_witnesses.length {
             true -> {},
             false -> {
@@ -151,8 +147,7 @@ public machine decide_witness_retry_action(
     failing_witnesses: @[u64],
     output: @mutable WitnessRetryDecision
 ) -> u8
-    reaches none
-{
+    reaches none {
     let outcome: WitnessRetryOutcome = decide_witness_retry_action_into(
         initial_accepted,
         used_mutable_stubs,
@@ -171,8 +166,7 @@ public machine compute_closure_completion_delta(
     prior_instructions: u64,
     total_instructions: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     match total_instructions >= prior_instructions {
         true -> total_instructions - prior_instructions,
         false -> 0u64

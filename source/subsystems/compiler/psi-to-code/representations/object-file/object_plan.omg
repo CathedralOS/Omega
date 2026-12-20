@@ -213,8 +213,7 @@ public machine digest32_cmp(
         i: u64
     ) -> i8
         requires i <= 32u64
-        terminates by 32u64 - i
-    {
+        terminates by 32u64 - i {
         transition i < 32u64 {
             true ->
                 match a[i] < b[i] {
@@ -242,8 +241,7 @@ machine digest32_eq(
         i: u64
     ) -> bool
         requires i <= 32u64
-        terminates by 32u64 - i
-    {
+        terminates by 32u64 - i {
         transition i < 32u64 {
             true ->
                 match a[i] == b[i] {
@@ -263,8 +261,7 @@ machine copy_digests_is_sorted(
 ) -> bool
     requires src.length <= dst.length
     requires i <= src.length
-    terminates by src.length - i
-{
+    terminates by src.length - i {
     transition i < src.length {
         true -> {
             dst[i] = src[i];
@@ -295,8 +292,7 @@ machine sort_digests(
         root_index: u64
     )
         requires heap_size <= heap_digests.length && root_index < heap_size
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         transition root_index < remaining_after_root {
             false -> {},
@@ -335,8 +331,7 @@ machine sort_digests(
         remaining: u64
     )
         requires heap_size <= heap_digests.length && remaining <= heap_size
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> {},
             false -> {
@@ -352,8 +347,7 @@ machine sort_digests(
         heap_size: u64
     )
         requires heap_size <= heap_digests.length
-        terminates by heap_size
-    {
+        terminates by heap_size {
         transition heap_size <= 1u64 {
             true -> {},
             false -> {
@@ -384,8 +378,7 @@ machine digests_equal_and_strictly_increasing(
     ) -> bool
         requires i <= a.length
         requires a.length == b.length
-        terminates by a.length - i
-    {
+        terminates by a.length - i {
         transition i < a.length {
             true ->
                 match digest32_eq(@a[i], @b[i]) {
@@ -422,8 +415,7 @@ machine u64_slices_eq(
     ) -> bool
         requires i <= a.length
         requires a.length == b.length
-        terminates by a.length - i
-    {
+        terminates by a.length - i {
         transition i < a.length {
             true ->
                 match a[i] == b[i] {
@@ -440,8 +432,7 @@ machine u64s_is_sorted(
     item_index: u64
 ) -> bool
     requires item_index <= src.length
-    terminates by src.length - item_index
-{
+    terminates by src.length - item_index {
     transition src.length > 1u64 && item_index < src.length - 1u64 {
         true ->
             match src[item_index] <= src[item_index + 1u64] {
@@ -459,8 +450,7 @@ machine copy_u64s(
 )
     requires src.length <= dst.length
     requires item_index <= src.length
-    terminates by src.length - item_index
-{
+    terminates by src.length - item_index {
     transition item_index < src.length {
         true -> {
             dst[item_index] = src[item_index];
@@ -487,8 +477,7 @@ machine sort_u64s(
         root_index: u64
     )
         requires heap_size <= heap_values.length && root_index < heap_size
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         transition root_index < remaining_after_root {
             false -> {},
@@ -524,8 +513,7 @@ machine sort_u64s(
         remaining: u64
     )
         requires heap_size <= heap_values.length && remaining <= heap_size
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> {},
             false -> {
@@ -541,8 +529,7 @@ machine sort_u64s(
         heap_size: u64
     )
         requires heap_size <= heap_values.length
-        terminates by heap_size
-    {
+        terminates by heap_size {
         transition heap_size <= 1u64 {
             true -> {},
             false -> {
@@ -670,8 +657,7 @@ public machine emit_import_relocations(
     ) -> ImportRelocationsResult
         requires call_idx <= calls.length
         requires written <= out_records.length
-        terminates by calls.length - call_idx
-    {
+        terminates by calls.length - call_idx {
         transition call_idx < calls.length {
             true -> {
                 let c: PlacedImportCallView = calls[call_idx];
@@ -753,8 +739,7 @@ public machine emit_import_relocations(
     ) -> ImportRelocationsResult
         requires i <= cbs.length
         requires written <= dst.length
-        terminates by cbs.length - i
-    {
+        terminates by cbs.length - i {
         transition i < cbs.length {
             true -> {
                 let cb_arg: PlacedCallbackArg = cbs[i];

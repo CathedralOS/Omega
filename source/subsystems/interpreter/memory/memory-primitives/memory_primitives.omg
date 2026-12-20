@@ -282,8 +282,7 @@ public machine mp_aggregate_projection_storage_into(
     geometry_count: u64,
     out_fragments: @mutable [|pstor|::PrimitiveStorageFragment]
 ) -> |aproj|::SliceProjectionPlanOutcome
-    requires geometry_count <= geometry_fragments.length
-{
+    requires geometry_count <= geometry_fragments.length {
     |aproj|::aggregate_projection_storage_into(
         stored_scalar_type,
         logical_scalar_type,
@@ -304,8 +303,7 @@ public machine mp_read_storage_projection_slices(
     cell_count: u64,
     expected_scalar_type: u8
 ) -> |aproj|::ProjectionReadOutcome
-    requires fragment_count <= fragments.length && cell_count <= cells.length
-{
+    requires fragment_count <= fragments.length && cell_count <= cells.length {
     |aproj|::read_storage_projection_slices(stored_scalar_type, fragments, fragment_count, cells, cell_count, expected_scalar_type)
 }
 
@@ -323,8 +321,7 @@ public machine mp_stage_projection_slices(
     guest_mutable: bool,
     array_length: u64
 ) -> |aproj|::SliceStageOutcome
-    requires write_count <= writes.length && cell_count <= cells.length && fragment_count <= fragments.length
-{
+    requires write_count <= writes.length && cell_count <= cells.length && fragment_count <= fragments.length {
     |aproj|::stage_projection_slices(
         writes,
         write_count,
@@ -350,8 +347,7 @@ public machine mp_pending_storage_value_slices(
     encoding: |pstor|::PrimitiveStorageEncoding
 ) -> |aproj|::PendingValueOutcome
     requires write_count <= writes.length
-    requires cell_count <= cells.length
-{
+    requires cell_count <= cells.length {
     |aproj|::pending_storage_value_slices(writes, write_count, cells, cell_count, endpoint, encoding)
 }
 
@@ -376,8 +372,7 @@ public machine mp_compute_scalar_array_path_slice(
     step_count: u64
 ) -> |gm|::ScalarArraySliceResult
     requires step_count <= step_indices.length
-    requires step_count <= step_lengths.length
-{
+    requires step_count <= step_lengths.length {
     |gm|::compute_scalar_array_path_slice(array_len, step_indices, step_lengths, step_count)
 }
 
@@ -398,8 +393,7 @@ public machine mp_bind_overlay_group_slices(
     group_fields: @[|ovl|::OverlayFieldDescriptor],
     group_field_count: u64
 ) -> |ovl|::OverlaySliceBindOutcome
-    requires backing_count <= backings.length && cell_count <= cells.length && group_field_count <= group_fields.length
-{
+    requires backing_count <= backings.length && cell_count <= cells.length && group_field_count <= group_fields.length {
     |ovl|::bind_overlay_group_slices(backings, backing_count, next_backing_id, cells, cell_count, root_id, parent_type_id, group_fields, group_field_count)
 }
 
@@ -414,8 +408,7 @@ public machine mp_bind_overlay_subtree_slices(
     group_def_count: u64,
     key_scratch: @mutable [|ovl|::OverlayGroupKey]
 ) -> |ovl|::OverlaySubtreeBindOutcome
-    requires backing_count <= backings.length && cell_count <= cells.length && group_def_count <= group_defs.length
-{
+    requires backing_count <= backings.length && cell_count <= cells.length && group_def_count <= group_defs.length {
     |ovl|::bind_overlay_subtree_slices(backings, backing_count, next_backing_id, cells, cell_count, root_id, group_defs, group_def_count, key_scratch)
 }
 
@@ -425,8 +418,7 @@ public machine mp_overlay_find_backing_slice(
     backing_id: u64
 ) -> u64
     requires backing_count <= backings.length
-    ensures result <= backing_count
-{
+    ensures result <= backing_count {
     |ovl|::overlay_find_backing_slice(backings, backing_count, backing_id)
 }
 
@@ -441,8 +433,7 @@ public machine mp_primitive_storage_cells_get_slice(
     cell_count: u64,
     endpoint: |pstor|::PrimitiveStorageEndpointRecord
 ) -> |pstor|::ScalarConvertOutcome
-    requires cell_count <= cells.length
-{
+    requires cell_count <= cells.length {
     |pstor|::primitive_storage_cells_get_slice(cells, cell_count, endpoint)
 }
 
@@ -453,8 +444,7 @@ public machine mp_primitive_storage_cells_set_slice(
     scalar_type: u8,
     raw_bits: u64
 ) -> |pstor|::SliceCountStatus
-    requires cell_count <= cells.length
-{
+    requires cell_count <= cells.length {
     |pstor|::primitive_storage_cells_set_slice(cells, cell_count, endpoint, scalar_type, raw_bits)
 }
 
@@ -466,8 +456,7 @@ public machine mp_primitive_storage_writes_stage_slice(
     raw_bits: u64,
     array_length: u64
 ) -> |pstor|::SliceCountStatus
-    requires write_count <= writes.length
-{
+    requires write_count <= writes.length {
     |pstor|::primitive_storage_writes_stage_slice(writes, write_count, storage, value_scalar_type, raw_bits, array_length)
 }
 
@@ -477,8 +466,7 @@ public machine mp_primitive_storage_writes_commit_slices(
     cells: @mutable [|pstor|::PrimitiveStorageCell],
     cell_count: u64
 ) -> |pstor|::SliceCountStatus
-    requires write_count <= writes.length && cell_count <= cells.length
-{
+    requires write_count <= writes.length && cell_count <= cells.length {
     |pstor|::primitive_storage_writes_commit_slices(writes, write_count, cells, cell_count)
 }
 
@@ -487,8 +475,7 @@ public machine mp_scalar_reference_observation_slice(
     cells: @[|pstor|::PrimitiveStorageCell],
     cell_count: u64
 ) -> |pstor|::ScalarObservationOutcome
-    requires cell_count <= cells.length
-{
+    requires cell_count <= cells.length {
     |pstor|::scalar_reference_observation_slice(storage, cells, cell_count)
 }
 
@@ -531,8 +518,7 @@ public machine mp_projection_paths_equal_slices(
     right_segments: @[|ridx|::PathSegment],
     right_count: u64
 ) -> bool
-    requires left_count <= left_segments.length && right_count <= right_segments.length
-{
+    requires left_count <= left_segments.length && right_count <= right_segments.length {
     |ridx|::projection_paths_equal_slices(left_segments, left_count, right_segments, right_count)
 }
 
@@ -546,8 +532,7 @@ public machine mp_select_runtime_index_slices(
     index_place: u64
 ) -> |ridx|::IndexSelectionOutcome
     requires scalar_count <= scalars.length
-    requires shape_count <= shapes.length
-{
+    requires shape_count <= shapes.length {
     |ridx|::select_runtime_index_slices(scalars, scalar_count, shapes, shape_count, root_place, declared_prefix, index_place)
 }
 
@@ -562,8 +547,7 @@ public machine mp_select_runtime_projection_slices(
 ) -> |ridx|::OperandProjectionOutcome
     requires scalar_count <= scalars.length
     requires shape_count <= shapes.length
-    requires active_case_count <= active_cases.length
-{
+    requires active_case_count <= active_cases.length {
     |ridx|::select_runtime_projection_slices(scalars, scalar_count, shapes, shape_count, active_cases, active_case_count, operand)
 }
 
@@ -583,8 +567,7 @@ public machine mp_select_operation_projections_slices(
     requires shape_count <= shapes.length
     requires active_case_count <= active_cases.length
     requires operand_count <= source_operands.length
-    requires operand_count <= out_operands.length
-{
+    requires operand_count <= out_operands.length {
     |ridx|::select_operation_projections_slices(
         scalars,
         scalar_count,
@@ -604,8 +587,7 @@ public machine mp_sorted_map_get(
     len: u64,
     key: u64
 ) -> |sid|::LookupResult
-    requires len <= rows.length
-{
+    requires len <= rows.length {
     |sid|::sorted_map_get(rows, len, key)
 }
 

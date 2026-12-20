@@ -78,8 +78,7 @@ machine scan_candidates_loop(
     requires idx <= rows.length
     requires alt_count <= idx
     requires joined_count <= idx
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     match idx < rows.length {
         false -> {
             match alt_count > 0u64 {
@@ -170,8 +169,7 @@ machine classify_provider_batch_loop(
     any_bad_proj: bool
 ) -> u8
     requires idx <= origins.length
-    terminates by origins.length - idx
-{
+    terminates by origins.length - idx {
     match idx < origins.length {
         false -> {
             match any_empty_inv {
@@ -289,8 +287,7 @@ machine incoming_view_query_loop(
     original_key: u64
 ) -> IncomingViewQueryResult
     requires idx <= origins.length
-    terminates by origins.length - idx
-{
+    terminates by origins.length - idx {
     match idx < origins.length {
         false -> {
             match has_original {
@@ -392,8 +389,7 @@ machine scan_open_storage_targets_loop(
 ) -> ContentsClassification
     requires idx <= targets.length
     requires loan_count <= idx
-    terminates by targets.length - idx
-{
+    terminates by targets.length - idx {
     match idx < targets.length {
         false -> {
             match ambiguous {
@@ -453,8 +449,7 @@ machine all_targets_have_kind_loop(
     idx: u64
 ) -> bool
     requires idx <= targets.length
-    terminates by targets.length - idx
-{
+    terminates by targets.length - idx {
     match idx < targets.length {
         false -> true,
         true -> {

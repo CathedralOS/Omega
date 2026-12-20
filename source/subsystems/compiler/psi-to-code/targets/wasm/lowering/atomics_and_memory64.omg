@@ -643,8 +643,7 @@ machine encode_leb_u32_bytes(
         remaining_bytes: u64
     ) -> LebBytes
         requires len <= 5u8
-        terminates by remaining_bytes
-    {
+        terminates by remaining_bytes {
         transition remaining_bytes == 0u64 {
             true -> LebBytes { len: len, b0: b0, b1: b1, b2: b2, b3: b3, b4: b4 },
             _ -> {
@@ -757,8 +756,7 @@ machine push_op(
     op: WasmOp
 ) -> EmitStreamResult
     requires state.count <= out.length
-    ensures result.count <= out.length
-{
+    ensures result.count <= out.length {
     match !state.ok || state.count >= out.length {
         true -> EmitStreamResult { ok: false, count: state.count },
         _ -> {
@@ -775,8 +773,7 @@ machine push_addr_const(
     is_memory64: bool
 ) -> EmitStreamResult
     requires state.count <= out.length
-    ensures result.count <= out.length
-{
+    ensures result.count <= out.length {
     match is_memory64 {
         true -> push_op(out, state, wasm_op_i64(OP_I64_CONST, address)),
         _ ->
@@ -797,8 +794,7 @@ public machine emit_trap_if_unaligned(
     start_count: u64
 ) -> EmitStreamResult
     requires start_count <= out.length
-    ensures result.count <= out.length
-{
+    ensures result.count <= out.length {
     let init: EmitStreamResult = EmitStreamResult { ok: true, count: start_count };
     match align_bytes <= 1u64 {
         true -> init,
@@ -840,8 +836,7 @@ public machine emit_atomic_wait32(
     start_count: u64
 ) -> EmitStreamResult
     requires start_count <= out.length
-    ensures result.count <= out.length
-{
+    ensures result.count <= out.length {
     let s0: EmitStreamResult = emit_trap_if_unaligned(addr_local, 4u64, is_memory64, out, start_count);
     let s1: EmitStreamResult = push_op(out, s0, wasm_op_u32(OP_LOCAL_GET, addr_local));
     let s2: EmitStreamResult = push_op(out, s1, wasm_op_u32(OP_LOCAL_GET, expected_local));
@@ -858,8 +853,7 @@ public machine emit_atomic_wait64(
     start_count: u64
 ) -> EmitStreamResult
     requires start_count <= out.length
-    ensures result.count <= out.length
-{
+    ensures result.count <= out.length {
     let s0: EmitStreamResult = emit_trap_if_unaligned(addr_local, 8u64, is_memory64, out, start_count);
     let s1: EmitStreamResult = push_op(out, s0, wasm_op_u32(OP_LOCAL_GET, addr_local));
     let s2: EmitStreamResult = push_op(out, s1, wasm_op_u32(OP_LOCAL_GET, expected_local));
@@ -875,8 +869,7 @@ public machine emit_atomic_notify(
     start_count: u64
 ) -> EmitStreamResult
     requires start_count <= out.length
-    ensures result.count <= out.length
-{
+    ensures result.count <= out.length {
     let s0: EmitStreamResult = emit_trap_if_unaligned(addr_local, 4u64, is_memory64, out, start_count);
     let s1: EmitStreamResult = push_op(out, s0, wasm_op_u32(OP_LOCAL_GET, addr_local));
     let s2: EmitStreamResult = push_op(out, s1, wasm_op_u32(OP_LOCAL_GET, count_local));
@@ -896,8 +889,7 @@ public machine build_shared_memory_init_body(
     start_count: u64
 ) -> EmitStreamResult
     requires start_count <= out.length
-    ensures result.count <= out.length
-{
+    ensures result.count <= out.length {
     let s0: EmitStreamResult = EmitStreamResult { ok: true, count: start_count };
     // Fast path: if *flag_addr == 2, already initialized.
     let s1: EmitStreamResult = push_addr_const(out, s0, flag_addr, is_memory64);
@@ -947,8 +939,7 @@ public machine build_shared_memory_init_body(
     ) -> EmitStreamResult
         requires segment_index <= segments.length && state.count <= out.length
         ensures result.count <= out.length
-        terminates by segments.length - segment_index
-    {
+        terminates by segments.length - segment_index {
         transition segment_index < segments.length {
             false -> state,
             _ -> {
@@ -978,8 +969,7 @@ public machine emit_checked_u64_to_i32(
     start_count: u64
 ) -> EmitStreamResult
     requires start_count <= out.length
-    ensures result.count <= out.length
-{
+    ensures result.count <= out.length {
     let s0: EmitStreamResult = EmitStreamResult { ok: true, count: start_count };
     let s1: EmitStreamResult = push_op(out, s0, wasm_op_u32(OP_LOCAL_TEE, scratch_i64));
     let s2: EmitStreamResult = push_op(out, s1, wasm_op_i64(OP_I64_CONST, 4294967295u64));
@@ -1000,8 +990,7 @@ public machine emit_checked_u64_to_addr(
     start_count: u64
 ) -> EmitStreamResult
     requires start_count <= out.length
-    ensures result.count <= out.length
-{
+    ensures result.count <= out.length {
     match is_memory64 {
         true -> EmitStreamResult { ok: true, count: start_count },
         _ -> emit_checked_u64_to_i32(scratch_i64, out, start_count)
@@ -1019,8 +1008,7 @@ public machine emit_wasm_memory_grow(
     start_count: u64
 ) -> EmitStreamResult
     requires start_count <= out.length
-    ensures result.count <= out.length
-{
+    ensures result.count <= out.length {
     let s0: EmitStreamResult = EmitStreamResult { ok: true, count: start_count };
     let s1: EmitStreamResult = push_op(out, s0, wasm_op_u32(OP_LOCAL_GET, delta_local));
     let s2: EmitStreamResult = push_op(out, s1, wasm_op_simple(OP_I64_EQZ));

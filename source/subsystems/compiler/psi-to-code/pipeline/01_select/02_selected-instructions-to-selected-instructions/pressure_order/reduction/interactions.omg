@@ -148,8 +148,7 @@ machine eval_singles_loop(
     rule_index: u64
 ) -> bool
     requires rule_count <= MAX_INTERACTION_RULES && single_costs.length == 8u64 && rule_index <= rule_count
-    terminates by rule_count - rule_index
-{
+    terminates by rule_count - rule_index {
     transition rule_index < rule_count {
         true -> {
             let mask: u64 = 1u64 << rule_index;
@@ -179,8 +178,7 @@ machine eval_pairs_inner(
     left_index: u64
 ) -> bool
     requires right_index < MAX_INTERACTION_RULES && single_costs.length == 8u64 && left_index <= right_index
-    terminates by right_index - left_index
-{
+    terminates by right_index - left_index {
     transition left_index < right_index {
         true -> {
             let pair_mask: u64 = (1u64 << left_index) | (1u64 << right_index);
@@ -221,8 +219,7 @@ machine eval_pairs_outer(
     right_index: u64
 ) -> bool
     requires rule_count <= MAX_INTERACTION_RULES && single_costs.length == 8u64 && right_index <= rule_count
-    terminates by rule_count - right_index
-{
+    terminates by rule_count - right_index {
     transition right_index < rule_count {
         true -> {
             let inner_ok: bool = eval_pairs_inner(right_index, baseline, single_costs, has_cost, costs, best, out_comparisons, comparison_len, 0u64);
@@ -353,8 +350,7 @@ machine eval_dense_singles_slice_loop(
     rule_index: u64
 )
     requires rule_count <= single_costs.length && rule_index <= rule_count
-    terminates by rule_count - rule_index
-{
+    terminates by rule_count - rule_index {
     transition rule_index < rule_count {
         true -> {
             let cost_value: u64 = single_costs[rule_index];
@@ -376,8 +372,7 @@ machine eval_dense_pairs_inner_slice(
     left_index: u64
 ) -> bool
     requires right_index < single_costs.length && left_index <= right_index
-    terminates by right_index - left_index
-{
+    terminates by right_index - left_index {
     transition left_index < right_index {
         true -> {
             let pair_index: u64 = $comparison_len;
@@ -426,8 +421,7 @@ machine eval_dense_pairs_outer_slice(
     right_index: u64
 ) -> bool
     requires rule_count <= single_costs.length && right_index <= rule_count
-    terminates by rule_count - right_index
-{
+    terminates by rule_count - right_index {
     transition right_index < rule_count {
         true -> {
             let inner_ok: bool = eval_dense_pairs_inner_slice(right_index, baseline_cost, single_costs, pair_costs, best, out_comparisons, comparison_len, 0u64);

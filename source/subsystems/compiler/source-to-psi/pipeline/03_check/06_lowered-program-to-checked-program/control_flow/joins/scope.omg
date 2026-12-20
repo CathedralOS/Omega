@@ -161,8 +161,7 @@ machine predicate_row_step(
     idx: u64
 ) -> u64
     requires idx <= inv_blocks.length
-    terminates by inv_blocks.length - idx
-{
+    terminates by inv_blocks.length - idx {
     match idx < inv_blocks.length {
         false -> INVALID_ID,
         true ->
@@ -279,8 +278,7 @@ machine contains_u64(
     idx: u64
 ) -> bool
     requires idx <= arr.length
-    terminates by arr.length - idx
-{
+    terminates by arr.length - idx {
     match idx < arr.length {
         false -> false,
         true ->
@@ -344,8 +342,7 @@ machine push_children_to_stack(
     requires at <= end && end <= children.length
     requires sp <= stack.length
     ensures result <= stack.length
-    terminates by end - at
-{
+    terminates by end - at {
     match at < end && sp < stack.length {
         false -> sp,
         true -> {
@@ -369,8 +366,7 @@ machine in_scope_stack_step(
     steps_remaining: u64
 ) -> bool
     requires sp <= stack.length
-    terminates by steps_remaining
-{
+    terminates by steps_remaining {
     match sp == 0u64 {
         true -> true,
         false ->
@@ -533,8 +529,7 @@ machine u64_asc_is_sorted(
     requires count <= arr.length
     requires idx >= 1u64
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> true,
         true ->
@@ -551,8 +546,7 @@ machine sift_down_u64_asc(
     root_index: u64
 )
     requires heap_count <= arr.length && root_index < heap_count
-    terminates by heap_count - root_index
-{
+    terminates by heap_count - root_index {
     let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -589,8 +583,7 @@ machine build_u64_asc_heap(
 )
     requires heap_count <= arr.length
     requires remaining <= heap_count
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         false -> {},
         true -> {
@@ -606,8 +599,7 @@ machine drain_u64_asc_heap(
     remaining: u64
 )
     requires remaining <= arr.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 1u64 {
         false -> {},
         true -> {
@@ -626,8 +618,7 @@ machine sort_u64_asc(
     _idx: u64,
     count: u64
 )
-    requires count <= arr.length
-{
+    requires count <= arr.length {
     match count <= 1u64 {
         true -> {},
         false ->
@@ -649,8 +640,7 @@ machine dedup_u64_sorted(
 ) -> u64
     requires read_at <= count && write_at <= read_at && count <= arr.length
     ensures result <= count
-    terminates by count - read_at
-{
+    terminates by count - read_at {
     match read_at < count {
         false -> write_at,
         true -> {
@@ -672,8 +662,7 @@ machine dedup_u64_sorted(
 
 machine truth_connective_result(
 ) -> ConnectiveResult
-    ensures result.child_count == 0u64
-{
+    ensures result.child_count == 0u64 {
     ConnectiveResult { kind: PROP_TRUTH, single_node: INVALID_ID, child_count: 0u64 }
 }
 
@@ -692,8 +681,7 @@ machine flatten_connective_step(
 ) -> ConnectiveResult
     requires sp <= stack.length && f_len <= flat.length
     ensures result.child_count <= flat.length
-    terminates by steps_remaining
-{
+    terminates by steps_remaining {
     match sp == 0u64 {
         true -> {
             match f_len > 1u64 {
@@ -811,8 +799,7 @@ public machine normalize_connective_into(
     flat_out: @mutable [u64],
     stack: @mutable [u64]
 ) -> ConnectiveResult
-    ensures result.child_count <= flat_out.length
-{
+    ensures result.child_count <= flat_out.length {
     let unit_kind: u8 = match conjunction {
         true -> PROP_TRUTH,
         false -> PROP_FALSEHOOD
@@ -906,8 +893,7 @@ public machine normalize_connective(
     conjunction: bool,
     flat_out: @mutable [u64]
 ) -> ConnectiveResult
-    ensures result.child_count <= flat_out.length
-{
+    ensures result.child_count <= flat_out.length {
     mutable stack: [u64; 64];
     normalize_connective_into(nodes, children, parts, conjunction, flat_out, @mutable stack[..])
 }
@@ -927,8 +913,7 @@ machine intersect_sorted_step(
     requires s_read <= s_len && s_write <= s_read && s_len <= shared.length
     requires l_read <= l_len && l_len <= leaves.length
     ensures result <= s_len
-    terminates by steps_remaining
-{
+    terminates by steps_remaining {
     match s_read < s_len && l_read < l_len && steps_remaining > 0u64 {
         false -> s_write,
         true -> {
@@ -960,8 +945,7 @@ machine collect_arm_conjuncts_step(
 ) -> u64
     requires sp <= stack.length && o_len <= out.length
     ensures result <= out.length
-    terminates by steps_remaining
-{
+    terminates by steps_remaining {
     match sp == 0u64 || steps_remaining == 0u64 {
         true -> o_len,
         false -> {
@@ -998,8 +982,7 @@ machine collect_sorted_conjuncts(
     out: @mutable [u64],
     stack: @mutable [u64]
 ) -> u64
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     match stack.length == 0u64 {
         true -> 0u64,
         false -> {
@@ -1030,8 +1013,7 @@ machine intersect_all_arms_step(
     requires arm_idx <= arm_count && arm_count <= arms.length
     requires s_len <= shared.length
     ensures result <= shared.length
-    terminates by arm_count - arm_idx
-{
+    terminates by arm_count - arm_idx {
     match arm_idx < arm_count && s_len > 0u64 {
         false -> s_len,
         true -> {
@@ -1060,8 +1042,7 @@ public machine factor_joined_predicate_into(
     leaves: @mutable [u64]
 ) -> JoinedPredicateResult
     ensures result.arm_count <= arms_out.length
-    ensures result.common_count <= common_out.length
-{
+    ensures result.common_count <= common_out.length {
     let disj: ConnectiveResult = normalize_connective_into(nodes, children, arrivals, false, arms_out, stack);
     match disj.kind == PROP_DISJUNCTION && disj.child_count >= 2u64 {
         false -> JoinedPredicateResult {
@@ -1102,8 +1083,7 @@ public machine factor_joined_predicate(
     common_out: @mutable [u64]
 ) -> JoinedPredicateResult
     ensures result.arm_count <= arms_out.length
-    ensures result.common_count <= common_out.length
-{
+    ensures result.common_count <= common_out.length {
     mutable stack: [u64; 64];
     mutable leaves: [u64; 64];
     factor_joined_predicate_into(nodes, children, arrivals, arms_out, common_out, @mutable stack[..], @mutable leaves[..])
@@ -1115,8 +1095,7 @@ machine find_rename_target(
     idx: u64
 ) -> u64
     requires idx <= renaming.length
-    terminates by renaming.length - idx
-{
+    terminates by renaming.length - idx {
     match idx < renaming.length {
         false -> val_id,
         true ->

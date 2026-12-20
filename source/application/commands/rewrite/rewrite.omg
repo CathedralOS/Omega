@@ -66,8 +66,7 @@ machine append_rewrite_rule_if_set(
     selected_count: u64
 ) -> u64
     requires selected_count <= selected_rules.length
-    ensures result <= selected_rules.length
-{
+    ensures result <= selected_rules.length {
     transition (rule_mask & bit) != 0u8 && selected_count < selected_rules.length {
         true -> {
             selected_rules[selected_count] = rule_kind;
@@ -100,8 +99,7 @@ machine resolve_rewrite_target(
     target_arg_index: u64,
     verbose: bool
 ) -> u8
-    reaches |process|::ProcessArguments + |process|::StandardError
-{
+    reaches |process|::ProcessArguments + |process|::StandardError {
     transition !has_target {
         true -> |hosted|::HostTarget::profile(),
         false -> {
@@ -146,8 +144,7 @@ machine report_check_refusal(
     workspace: @|frontend|::Stage06Workspace,
     verbose: bool
 )
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     let fallback: @[u8] = "could not check the selected source";
     match check {
         |project|::SourceCheck::Finished { outcome, position } ->
@@ -206,8 +203,7 @@ machine print_planned_edits_loop(
     reaches |process|::StandardOutput
     requires edit_count <= edits.length
     requires edit_index <= edit_count
-    terminates by edit_count - edit_index
-{
+    terminates by edit_count - edit_index {
     transition edit_index == edit_count {
         true -> {},
         false -> {
@@ -238,8 +234,7 @@ machine report_commit_failure(
     path: @[u8],
     status: u8
 ) -> i32
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     |err|::ErrorConsole::write(path);
     match {
         status == |rw_txn|::TXN_ERR_PENDING_JOURNAL -> |err|::ErrorConsole::write_line(": unfinished rewrite recovery journal"),
@@ -255,8 +250,7 @@ machine report_analysis_failure(
     path: @[u8],
     reason: |analysis|::Refusal
 ) -> i32
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     |err|::ErrorConsole::write(path);
     match reason {
         |analysis|::Refusal::Encoding -> |err|::ErrorConsole::write_line(": invalid UTF-8 in rewrite source"),
@@ -283,8 +277,7 @@ machine analyze_and_apply_checked_rewrite(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let checked: @|frontend|::Stage06Workspace = match use_bound {
         true -> @ws.bound.checked,
         false -> @ws.frontend_workspace
@@ -348,8 +341,7 @@ machine recheck_and_finish(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let recheck: |project|::SourceCheck = blocks? recheck_product_with_slabs(replacement, logical_path, prefix, inventory, build_inputs, frontend_workspace);
     transition !|project|::accepted(recheck) {
         true -> {
@@ -382,8 +374,7 @@ machine execute_rewrite_in_workspace(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     transition !rewrite_rule_mask_has_active_query(request.rule_mask) {
         true -> {
             |err|::ErrorConsole::write_line("omega: source rewrite requires at least one registered rule");
@@ -548,8 +539,7 @@ machine run_rewrite_in_slots(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     transition slots.length > 0u64 {
         false -> {
             |err|::ErrorConsole::write_line("omega: rewrite workspace initialization failed");
@@ -567,8 +557,7 @@ public machine run(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let raw_size: u64 = size_of::<RewriteWorkspace>();
     let alloc_bytes: u64 = |vmem|::page_round_up_4k(raw_size);
     transition alloc_bytes >= raw_size && alloc_bytes > 0u64 {
@@ -610,8 +599,7 @@ machine recheck_product_with_slabs(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     transition |page_slabs|::allocate(|page_slabs|::DEFAULT_PAGE_CAPACITY) {
         |page_slabs|::Allocation::Failed -> |project|::SourceCheck::InvalidImports,
         |page_slabs|::Allocation::Ready { slabs as owned_slabs } -> {
@@ -650,8 +638,7 @@ machine build_and_rewrite_with_slabs(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     transition |page_slabs|::allocate_project(|page_slabs|::DEFAULT_PAGE_CAPACITY, |page_slabs|::DEFAULT_PAGE_CAPACITY, |page_slabs|::DEFAULT_PAGE_CAPACITY) {
         |page_slabs|::ProjectAllocation::Failed -> |cmd_policies|::rewrite_compiler_failure_exit(1i32),
         |page_slabs|::ProjectAllocation::Ready { slabs as owned_slabs } -> {
@@ -696,8 +683,7 @@ machine build_and_rewrite_inner(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     transition blocks? |project|::retain_build(
             command,
             display_path,
@@ -772,8 +758,7 @@ machine check_and_rewrite_with_slabs(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     transition |page_slabs|::allocate(|page_slabs|::DEFAULT_PAGE_CAPACITY) {
         |page_slabs|::Allocation::Failed -> |cmd_policies|::rewrite_compiler_failure_exit(1i32),
         |page_slabs|::Allocation::Ready { slabs as owned_slabs } -> {

@@ -18,8 +18,7 @@ public trait ReachTests {
 public data ReachTestFn = machine(bufs: @mutable ReachTestBufs) crashes? Trap;
 
 public machine with_reach_workspace<const Test: ReachTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: ReachTestBufs;
     Test(@mutable bufs);
 }
@@ -27,17 +26,17 @@ public machine with_reach_workspace<const Test: ReachTestFn>()
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -47,8 +46,7 @@ machine row_matches(
     row: u64,
     expected: @[u32]
 ) -> bool
-    requires row < 64
-{
+    requires row < 64 {
     let s: u64 = ws.out_start[row] as u64;
     let e: u64 = ws.out_end[row] as u64;
     match s <= e && e <= 512 && e - s == expected.length {
@@ -64,8 +62,7 @@ machine row_matches(
         item_index: u64
     ) -> bool
         requires pos <= end && end <= 512 && item_index <= expected.length
-        terminates by end - pos
-    {
+        terminates by end - pos {
         match pos < end && item_index < expected.length {
             true ->
                 match ws.out_items[pos] == expected[item_index] {
@@ -81,8 +78,7 @@ public machine test_independent_rows_keep_input_order_and_canonicalize_each_set(
     buffers: @mutable ReachTestBufs
 )
     satisfies ReachTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |rch|::reach_init(@mutable buffers.ws);
     let empty_result: |rch|::ReachResult = |rch|::reach_resolve(@mutable buffers.ws);
     require_true(empty_result.status == |rch|::REACH_OK && buffers.ws.out_items_len == 0);
@@ -104,8 +100,7 @@ public machine test_staggered_children_keep_earlier_contribution(
     bufs: @mutable ReachTestBufs
 )
     satisfies ReachTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |rch|::reach_init(@mutable bufs.ws);
     let empty: [u32; 1] = [0u32];
     let d0: [u32; 2] = [1u32, 2u32];
@@ -134,8 +129,7 @@ public machine test_shared_children_and_duplicate_edges(
     bufs: @mutable ReachTestBufs
 )
     satisfies ReachTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |rch|::reach_init(@mutable bufs.ws);
     let empty: [u32; 1] = [0u32];
     let f0: [u32; 1] = [3u32];
@@ -162,8 +156,7 @@ public machine test_resolved_edges_leave_each_missing_dependency_outstanding(
     buffers: @mutable ReachTestBufs
 )
     satisfies ReachTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |rch|::reach_init(@mutable buffers.ws);
     let first: [u32; 1] = [11u32];
     let last: [u32; 1] = [22u32];
@@ -194,8 +187,7 @@ public machine test_cycles_missing_and_invalid_dependencies(
     bufs: @mutable ReachTestBufs
 )
     satisfies ReachTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty: [u32; 1] = [0u32];
 
     // 2-cycle: 0 -> 1, 1 -> 0
@@ -227,8 +219,7 @@ public machine test_pass_through_chain_aliases_canonical_child_output(
     bufs: @mutable ReachTestBufs
 )
     satisfies ReachTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |rch|::reach_init(@mutable bufs.ws);
     let empty: [u32; 1] = [0u32];
     let d0: [u32; 1] = [1u32];
@@ -263,8 +254,7 @@ machine csr_slice_matches_step(
     exp_idx: u64
 ) -> bool
     requires cursor <= end && end <= out_items.length && exp_idx <= expected.length
-    terminates by end - cursor
-{
+    terminates by end - cursor {
     transition cursor == end {
         true -> exp_idx == expected.length,
         false ->
@@ -306,8 +296,7 @@ machine init_eighty_chain_step(
     requires 1u64 <= idx && idx <= 78u64
     requires 80u64 <= row_fixed_start.length && 80u64 <= row_fixed_end.length
     requires 82u64 <= in_deps.length && 80u64 <= row_dep_start.length && 80u64 <= row_dep_end.length
-    terminates by 78u64 - idx
-{
+    terminates by 78u64 - idx {
     transition idx == 78u64 {
         true -> {},
         false -> {
@@ -334,8 +323,7 @@ public machine test_reach_resolve_csr_eighty_rows_and_fail_closed_twins(
     _bufs: @mutable ReachTestBufs
 )
     satisfies ReachTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 80-row DAG (exceeding REACH_MAX_ROWS=64):
     // - row 0: fixed [900], deps [1, 78, 1] (duplicate dep on row 1)
     // - rows 1..77: pass-through chain idx -> idx+1, with row 40 adding fixed [400]

@@ -190,8 +190,7 @@ machine find_unique_boundary(
 ) -> u64
     requires count <= decls.length && idx <= count && first_idx <= count && matches <= idx
     ensures result <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true ->
             match decls[idx].id == boundary {
@@ -220,8 +219,7 @@ machine find_unique_flat_boundary(
 ) -> u64
     requires count <= decls.length && idx <= count && first_idx <= count && matches <= idx
     ensures result <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true ->
             match decls[idx].id == boundary {
@@ -250,8 +248,7 @@ machine find_unique_structural_type(
 ) -> u64
     requires count <= types.length && idx <= count && first_idx <= count && matches <= idx
     ensures result <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true ->
             match types[idx].id == type_id {
@@ -283,8 +280,7 @@ machine accesses_match_span_loop(
         && decl_start <= decl_params.length
         && n <= decl_params.length - decl_start
         && i <= n
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true ->
             match call_accesses[call_start + i] != decl_params[decl_start + i].access {
@@ -305,8 +301,7 @@ machine stream_check_syscall_calls(
     has_call: bool
 ) -> u64
     requires call_count <= calls.length && struct_n <= MAX_PARAMS && idx <= call_count
-    terminates by call_count - idx
-{
+    terminates by call_count - idx {
     transition idx < call_count {
         true -> {
             let c: SyscallCallSite = calls[idx];
@@ -348,8 +343,7 @@ machine stream_check_flat_syscall_calls(
         && decl.structural_start <= structurals.length
         && decl.structural_count <= structurals.length - decl.structural_start
         && idx <= call_count
-    terminates by call_count - idx
-{
+    terminates by call_count - idx {
     transition idx < call_count {
         true -> {
             let c: FlatSyscallCallSite = calls[idx];
@@ -396,8 +390,7 @@ machine count_param_lanes_span(
     exp_structurals: u64
 ) -> bool
     requires order_start <= order.length && order_len <= order.length - order_start && idx <= order_len && scalars <= idx && structurals <= idx
-    terminates by order_len - idx
-{
+    terminates by order_len - idx {
     transition idx < order_len {
         true -> {
             let lane: u64 = order[order_start + idx];
@@ -424,8 +417,7 @@ machine encode_scalars_span_loop(
     acc: u64
 ) -> SyscallMechanismResult
     requires scalar_start <= scalars.length && n <= scalars.length - scalar_start && idx <= n
-    terminates by n - idx
-{
+    terminates by n - idx {
     transition idx < n {
         true -> {
             let s: ScalarParamDesc = scalars[scalar_start + idx];
@@ -476,8 +468,7 @@ machine encode_structurals_span_loop(
     acc: u64
 ) -> SyscallMechanismResult
     requires param_start <= params.length && n <= params.length - param_start && type_count <= types.length && idx <= n
-    terminates by n - idx
-{
+    terminates by n - idx {
     transition idx < n {
         true -> {
             let p: StructuralParamDesc = params[param_start + idx];
@@ -844,8 +835,7 @@ machine verify_posix_pairs_loop(
     acc: u64
 ) -> PosixCheckResult
     requires n <= pairs.length && idx <= n
-    terminates by n - idx
-{
+    terminates by n - idx {
     transition idx < n {
         true -> {
             let p: PosixCallPair = pairs[idx];
@@ -893,8 +883,7 @@ machine classify_posix_leaves_loop(
     upgraded_count: u64
 ) -> u64
     requires n <= leaves.length && idx <= n && upgraded_count <= idx
-    terminates by n - idx
-{
+    terminates by n - idx {
     transition idx < n {
         true -> {
             let leaf: PosixLeaf = leaves[idx];

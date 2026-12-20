@@ -119,8 +119,7 @@ machine validate_nodes_loop(
     node_index: u64
 ) -> u8
     requires node_index <= count && count <= nodes.length
-    terminates by count - node_index
-{
+    terminates by count - node_index {
     match node_index < count {
         false -> PROOF_OK,
         true -> {

@@ -10,8 +10,7 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     match condition {
         true -> {},
         _ -> {
@@ -22,8 +21,7 @@ machine require_true(
 
 public machine test_scope_finalization_and_completed_roots_dedup()
     satisfies CompilerDriverResolveAndTypeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|resolve_mod|::eager_body_scope(|resolve_mod|::PURPOSE_PRODUCT) == |resolve_mod|::BODY_SCOPE_ALL);
     require_true(|resolve_mod|::eager_body_scope(|resolve_mod|::PURPOSE_BUILD) == |resolve_mod|::BODY_SCOPE_BUILD_AND_TOOLCHAIN);
 
@@ -60,8 +58,7 @@ public machine test_scope_finalization_and_completed_roots_dedup()
 
 public machine test_base_partition_and_file_cohesive_batch()
     satisfies CompilerDriverResolveAndTypeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let entries: [|resolve_mod|::SourcePartitionEntry; 4] = [
         |resolve_mod|::SourcePartitionEntry {
             is_toolchain: true,
@@ -118,8 +115,7 @@ public machine test_base_partition_and_file_cohesive_batch()
 
 public machine test_declaration_base_release_and_projection_retention_policy()
     satisfies CompilerDriverResolveAndTypeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|resolve_mod|::should_release_declaration_bases(|resolve_mod|::BODY_DEMAND_PRODUCT_DEMAND));
     require_true(!|resolve_mod|::should_release_declaration_bases(|resolve_mod|::BODY_DEMAND_DEFAULT));
     require_true(!|resolve_mod|::should_release_declaration_bases(|resolve_mod|::BODY_DEMAND_DECLARATION_ENTRY_FILES));
@@ -131,8 +127,7 @@ public machine test_declaration_base_release_and_projection_retention_policy()
 
 public machine test_fork_catalogue_isolation_and_selected_declaration_key_gating()
     satisfies CompilerDriverResolveAndTypeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let parent: |resolve_mod|::SourcePreparationState = |resolve_mod|::SourcePreparationState {
         catalogue_identity: 1u64,
         admitted_source_count: 17u64,
@@ -168,8 +163,7 @@ public machine test_fork_catalogue_isolation_and_selected_declaration_key_gating
 
 public machine test_wired_stage_source_and_native_bindings()
     satisfies CompilerDriverResolveAndTypeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|rte|::rt_attach_single_native_binding_status(7u64, true, 42u64) == 0u8);
     require_true(|rte|::rt_attach_single_native_binding_status(7u64, false, 42u64) != 0u8);
 
@@ -185,8 +179,7 @@ machine init_pending_40_loop(
     idx: u64
 )
     requires idx <= 40u64 && rows.length == 40u64
-    terminates by 40u64 - idx
-{
+    terminates by 40u64 - idx {
     match idx == 40u64 {
         true -> {},
         false -> {
@@ -204,8 +197,7 @@ machine init_root_pkgs_25_loop(
     idx: u64
 )
     requires idx <= 25u64 && entries.length == 25u64
-    terminates by 25u64 - idx
-{
+    terminates by 25u64 - idx {
     match idx == 25u64 {
         true -> {},
         false -> {
@@ -231,8 +223,7 @@ machine init_root_pkgs_25_loop(
 
 public machine test_resolve_and_type_slices_exceed_legacy_root_and_package_caps()
     satisfies CompilerDriverResolveAndTypeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Expand 40 same-file pending machines with slot indices 50..89 (> MAX_COMPLETED_ROOTS = 32 and MAX_ROOT_SLOTS = 64).
     mutable pending40: [|resolve_mod|::PendingMachineRow; 40];
     init_pending_40_loop(@mutable pending40[..], 0u64);

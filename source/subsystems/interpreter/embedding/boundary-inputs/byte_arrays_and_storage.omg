@@ -73,8 +73,7 @@ public data FrameWindowResult [copy] {
 public machine resolve_byte_array_length(
     shape: ByteArrayShapeSummary
 ) -> ByteArrayLengthResult
-    reaches none
-{
+    reaches none {
     match shape.shape_kind == BYTE_SHAPE_BOUNDED_VIEW {
         true -> ByteArrayLengthResult { status: BYTE_ARRAY_OK, byte_length: shape.declared_length },
         false ->
@@ -90,8 +89,7 @@ public machine resolve_byte_array_length(
 public machine validate_byte_array_binding(
     spec: ByteArrayBindSpec
 ) -> u8
-    reaches none
-{
+    reaches none {
     let access_admitted: bool = spec.parameter_access == BYTE_ACCESS_OWNED || spec.parameter_access == BYTE_ACCESS_SHARED_BORROW || spec.parameter_access == BYTE_ACCESS_MUTABLE_BORROW;
     let nonlinear_multiplicity: bool = spec.parameter_multiplicity == BYTE_MULTIPLICITY_UNRESTRICTED || spec.parameter_multiplicity == BYTE_MULTIPLICITY_AFFINE;
     let header_ok: bool = spec.path_only_field_or_fixed_index && access_admitted && nonlinear_multiplicity && spec.parameter_qualifications_empty
@@ -114,8 +112,7 @@ public machine validate_byte_view_handback(
     required_implies_original: bool,
     argument_access: u8
 ) -> u8
-    reaches none
-{
+    reaches none {
     let mutable_bidirectional_ok: bool = match argument_access == BYTE_ACCESS_MUTABLE_BORROW {
         true -> required_implies_original,
         false -> true
@@ -132,8 +129,7 @@ public machine classify_byte_array_replacement(
     structural_type_matches: bool,
     lengths_match: bool
 ) -> u8
-    reaches none
-{
+    reaches none {
     match !has_resident_cells {
         true -> BYTE_ARRAY_REPLACEMENT_NOT_NEEDED,
         false ->
@@ -151,8 +147,7 @@ public machine compute_frame_byte_array_window(
     selected_leaf_length: u64,
     total_array_length: u64
 ) -> FrameWindowResult
-    reaches none
-{
+    reaches none {
     accumulate_offset(steps, selected_leaf_length, total_array_length, 0u64, 0u64)
 
     machine accumulate_offset(
@@ -163,8 +158,7 @@ public machine compute_frame_byte_array_window(
         running_offset: u64
     ) -> FrameWindowResult
         requires step_index <= window_steps.length
-        terminates by window_steps.length - step_index
-    {
+        terminates by window_steps.length - step_index {
         transition step_index < window_steps.length {
             false ->
                 match leaf_length > U64_MAXIMUM - running_offset {
@@ -236,8 +230,7 @@ public machine resolve_runtime_byte_array_length(
     zeroed_length: u64,
     is_initialized_empty: bool
 ) -> ByteArrayLengthResult
-    reaches none
-{
+    reaches none {
     match has_materialized_storage {
         true -> ByteArrayLengthResult { status: BYTE_ARRAY_OK, byte_length: materialized_length },
         false ->
@@ -263,8 +256,7 @@ public machine resolve_runtime_byte_array_read_window(
     start_offset: u64,
     end_offset: u64
 ) -> RuntimeByteArrayReadWindowResult
-    reaches none
-{
+    reaches none {
     match start_offset > end_offset {
         true -> RuntimeByteArrayReadWindowResult {
                 status: BYTE_ARRAY_ERR_WINDOW_OUT_OF_BOUNDS,
@@ -322,8 +314,7 @@ public machine classify_runtime_byte_array_write_materialization(
     zeroed_length: u64,
     write_index: u64
 ) -> RuntimeByteArrayWritePlan
-    reaches none
-{
+    reaches none {
     match has_materialized_storage {
         true ->
             match write_index < materialized_length {
@@ -502,8 +493,7 @@ public data FixedArrayArgumentResult [copy] {
 machine is_reading_borrow(
     access: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     access == BYTE_ACCESS_SHARED_BORROW || access == BYTE_ACCESS_MUTABLE_BORROW
 }
 
@@ -513,8 +503,7 @@ machine is_reading_borrow(
 public machine validate_loaned_byte_array_frame(
     spec: LoanedByteArrayFrameSpec
 ) -> bool
-    reaches none
-{
+    reaches none {
     spec.has_element_view_loan && spec.has_complete_scalar_array_frame && spec.has_frame_array && spec.frame_structural_type == spec.loan_structural_type
         && spec.loan_matches_descriptor_home && spec.leaf_shape_valid && spec.leaf_shape_count == spec.frame_array_len
 }
@@ -526,8 +515,7 @@ public machine validate_loaned_byte_array_frame(
 public machine classify_byte_array_establishment(
     spec: EstablishByteArrayBindingSpec
 ) -> u8
-    reaches none
-{
+    reaches none {
     match !is_reading_borrow(spec.source_access) {
         true -> ESTABLISH_ERR_INVALID_ACCESS,
         false ->
@@ -548,8 +536,7 @@ public machine classify_byte_array_establishment(
     machine classify_borrowed_establishment(
         s: EstablishByteArrayBindingSpec
     ) -> u8
-        reaches none
-    {
+        reaches none {
         let extent_ok: bool = match s.extent_kind == COLLECTION_EXTENT_FIXED {
             true -> s.descriptor_length == s.extent_fixed_capacity,
             false -> s.extent_kind == COLLECTION_EXTENT_STORED_LENGTH
@@ -584,8 +571,7 @@ public machine classify_byte_array_establishment(
     machine classify_aggregate_tip_establishment(
         s: EstablishByteArrayBindingSpec
     ) -> u8
-        reaches none
-    {
+        reaches none {
         let valid: bool = s.aggregate_view_is_byte_array && s.source_access == BYTE_ACCESS_SHARED_BORROW && s.extent_kind == COLLECTION_EXTENT_FIXED
             && s.extent_fixed_capacity == s.aggregate_view_array_length && s.aggregate_view_byte_length == s.aggregate_view_array_length && s.has_backing_collection;
         match valid {
@@ -597,8 +583,7 @@ public machine classify_byte_array_establishment(
     machine classify_backing_establishment(
         s: EstablishByteArrayBindingSpec
     ) -> u8
-        reaches none
-    {
+        reaches none {
         let mutable_qual_blocked: bool = s.source_access == BYTE_ACCESS_MUTABLE_BORROW && !s.referent_qualifications_empty;
         let extent_ok: bool = s.extent_kind == COLLECTION_EXTENT_FIXED && s.extent_fixed_capacity == s.backing_array_length;
         let length_ok: bool = s.stored_byte_length == s.backing_array_length;
@@ -620,8 +605,7 @@ public machine classify_byte_array_establishment(
 public machine classify_array_view_argument(
     spec: ArrayViewArgumentSpec
 ) -> u8
-    reaches none
-{
+    reaches none {
     match !is_reading_borrow(spec.parameter_access) || !spec.parameter_is_borrowed_byte_carrier {
         true -> ARRAY_VIEW_NOT_APPLICABLE,
         false ->
@@ -646,8 +630,7 @@ public machine classify_array_view_argument(
     machine classify_bound_view(
         s: ArrayViewArgumentSpec
     ) -> u8
-        reaches none
-    {
+        reaches none {
         match s.binding_is_immutable && s.parameter_access != BYTE_ACCESS_SHARED_BORROW {
             true -> ARRAY_VIEW_ERR_INVALID,
             false -> {
@@ -680,8 +663,7 @@ public machine classify_array_view_argument(
     machine classify_widened_view(
         s: ArrayViewArgumentSpec
     ) -> u8
-        reaches none
-    {
+        reaches none {
         let source_matches: bool = s.source_found && s.source_structural_type == s.value_structural_type && s.source_access == s.binding_access;
         let carrier_ok: bool = match s.binding_is_immutable {
             true -> s.source_carrier_kind == BYTE_CARRIER_BOUNDED_VIEW && s.parameter_carrier_kind == BYTE_CARRIER_BORROWED_VIEW,
@@ -704,8 +686,7 @@ public machine classify_array_view_argument(
 public machine classify_fixed_array_argument(
     spec: FixedArrayArgumentSpec
 ) -> FixedArrayArgumentResult
-    reaches none
-{
+    reaches none {
     match !spec.is_byte_array {
         true -> FixedArrayArgumentResult {
                 status: FIXED_ARRAY_ARG_NOT_APPLICABLE,

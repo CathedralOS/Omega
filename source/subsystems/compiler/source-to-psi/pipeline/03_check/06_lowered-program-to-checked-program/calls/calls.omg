@@ -63,8 +63,7 @@ public machine calls_validate_generic_storage(
 ) -> u8
     requires type_count <= types.length
     requires source_count <= sources.length
-    requires binder_count <= generic_binders.length
-{
+    requires binder_count <= generic_binders.length {
     |c_gen|::validate_generic_storage(type_count, source_count, binder_count, types, sources, generic_binders)
 }
 
@@ -81,8 +80,7 @@ public machine calls_prepare_machine_inputs(
     requires machine_count <= out_inputs.length
     requires source_count <= sources.length
     requires req_count <= requirements.length
-    requires carried_count <= carried_specializations.length
-{
+    requires carried_count <= carried_specializations.length {
     |c_min|::prepare_machine_inputs(machine_count, source_count, req_count, carried_count, sources, requirements, carried_specializations, out_inputs)
 }
 
@@ -91,8 +89,7 @@ public machine calls_lookup_machine_input(
     machine_count: u64,
     inputs: @[|c_min|::MachineInputRow]
 ) -> |c_min|::MachineInputLookup
-    requires machine_count <= inputs.length
-{
+    requires machine_count <= inputs.length {
     |c_min|::lookup_machine_input(machine_id, machine_count, inputs)
 }
 
@@ -110,7 +107,6 @@ public machine calls_validate_nominal_calls(
 ) -> |c_nom|::NominalValidationResult
     requires machine_count <= machines.length
     requires type_count <= nominal_types.length
-    requires call_count <= nominal_calls.length
-{
+    requires call_count <= nominal_calls.length {
     |c_nom|::validate_nominal_calls(machine_count, type_count, call_count, machines, formals, sites, actual_args, nominal_types, nominal_calls, const_args)
 }

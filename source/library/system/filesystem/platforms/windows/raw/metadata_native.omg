@@ -27,8 +27,7 @@ WindowsDiskFileIssuance satisfies |layout|::AccessPolicy {
     machine plan(
         schema: |reflect|::TypeSchema
     ) -> |layout|::AccessPlan
-        reaches none
-    {
+        reaches none {
         |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [|reflect|::callable(|classifier|::windows_classify_metadata_disk_file)] })
     }
 }
@@ -72,6 +71,7 @@ boundary trait WindowsFilesystemMetadataIo {
     ) -> u32
         reaches |authority|::FilesystemMetadataQuery
         blocks?;
+
     machine open_attributes(
         path: @[u16; 32768] in |win_io|::WindowsNativePath,
         desired_access: u32,
@@ -84,6 +84,7 @@ boundary trait WindowsFilesystemMetadataIo {
         requires desired_access == 128 && sharing == 7 && security == 0 && disposition == 3 && (flags == 34603008 || flags == 36700160) && template == 0
         reaches |authority|::FilesystemMetadataQuery
         blocks?;
+
     // FileFullDirectoryInfo advances this synchronous file object's position.
     machine directory_page(
         handle: i64 in WindowsSyncDiskOrAbsent,
@@ -94,6 +95,7 @@ boundary trait WindowsFilesystemMetadataIo {
         requires (handle as - WindowsSyncDiskOrAbsent) != 0 && information_class == 14 && size == 1024
         reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
         blocks?;
+
     machine basic(
         handle: i64 in WindowsDiskFileOrAbsent,
         information_class: u32,
@@ -103,6 +105,7 @@ boundary trait WindowsFilesystemMetadataIo {
         requires (handle as - WindowsDiskFileOrAbsent) != 0 && information_class == 0 && size == 40
         reaches |authority|::FilesystemMetadataQuery
         blocks?;
+
     machine standard(
         handle: i64 in WindowsDiskFileOrAbsent,
         information_class: u32,
@@ -112,6 +115,7 @@ boundary trait WindowsFilesystemMetadataIo {
         requires (handle as - WindowsDiskFileOrAbsent) != 0 && information_class == 1 && size == 24
         reaches |authority|::FilesystemMetadataQuery
         blocks?;
+
     machine attribute_tag(
         handle: i64 in WindowsDiskFileOrAbsent,
         information_class: u32,
@@ -121,6 +125,7 @@ boundary trait WindowsFilesystemMetadataIo {
         requires (handle as - WindowsDiskFileOrAbsent) != 0 && information_class == 9 && size == 8
         reaches |authority|::FilesystemMetadataQuery
         blocks?;
+
     machine file_id(
         handle: i64 in WindowsDiskFileOrAbsent,
         information_class: u32,

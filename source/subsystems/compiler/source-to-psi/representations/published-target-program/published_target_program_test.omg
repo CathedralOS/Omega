@@ -18,8 +18,7 @@ public data PublishedProgramBufs {
 public data PublishedProgramTestFn = machine(bufs: @mutable PublishedProgramBufs) crashes? Trap;
 
 public machine with_published_program_bufs<const Test: PublishedProgramTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: PublishedProgramBufs;
     Test(@mutable bufs);
 }
@@ -28,11 +27,9 @@ machine assert_true(
     cond: bool
 )
     ensures cond
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -45,8 +42,7 @@ machine append_text(
     src: @[u8]
 ) -> |cu|::TextSpan
     requires src.length <= pool.length && pos <= pool.length - src.length
-    reaches none
-{
+    reaches none {
     copy_loop(pool, pos, src, 0u64);
     |cu|::TextSpan { start: pos, len: src.length }
 
@@ -58,15 +54,13 @@ machine append_text(
     )
         requires i <= src.length && dst_pos <= dst.length
         reaches none
-        terminates by src.length - i
-    {
+        terminates by src.length - i {
         transition i < src.length && dst_pos < dst.length {
             true -> {
                 dst[dst_pos] = src[i];
                 copy_loop(dst, dst_pos + 1u64, src, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -74,8 +68,7 @@ machine append_text(
 machine filled_bytes32(
     val: u8
 ) -> [u8; 32]
-    reaches none
-{
+    reaches none {
     mutable out: [u8; 32];
     fill(@mutable out[..], val, 0u64);
     out
@@ -87,15 +80,13 @@ machine filled_bytes32(
     )
         requires i <= dst.length
         reaches none
-        terminates by dst.length - i
-    {
+        terminates by dst.length - i {
         transition i < dst.length {
             true -> {
                 dst[i] = val;
                 fill(dst, val, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -111,8 +102,7 @@ public machine test_runtime_declarations_resolve_services_and_root_grants(
     bufs: @mutable PublishedProgramBufs
 )
     satisfies PublishedTargetProgramTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let root: |sp|::PackageKeyIdentity = |sp|::PackageKeyIdentity { digest: filled_bytes32(1u8) };
     let other: |sp|::PackageKeyIdentity = |sp|::PackageKeyIdentity { digest: filled_bytes32(2u8) };
 
@@ -182,8 +172,7 @@ public machine test_duplicate_rejection_process_exit_and_digest_cache(
     bufs: @mutable PublishedProgramBufs
 )
     satisfies PublishedTargetProgramTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let root: |sp|::PackageKeyIdentity = |sp|::PackageKeyIdentity { digest: filled_bytes32(3u8) };
     let other: |sp|::PackageKeyIdentity = |sp|::PackageKeyIdentity { digest: filled_bytes32(4u8) };
     let exit_path: |cu|::TextSpan = append_text(@mutable bufs.pool[..], 0u64, "core::ProcessExit");

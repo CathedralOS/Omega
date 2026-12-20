@@ -22,8 +22,7 @@ public machine macho_align_up(
     alignment: u64
 ) -> u64
     requires alignment >= 1u64 && alignment <= 65536u64 && value <= 2147483648u64
-    ensures result >= value && result <= value + alignment
-{
+    ensures result >= value && result <= value + alignment {
     |im_cs|::align_up(value, alignment)
 }
 
@@ -37,16 +36,14 @@ public machine macho_build_symtab(
     out_nlists: @mutable [u8],
     out_strtab: @mutable [u8]
 ) -> |im_emit|::SymtabBuildResult
-    ensures result.nlist_len <= out_nlists.length && result.strtab_len <= out_strtab.length
-{
+    ensures result.nlist_len <= out_nlists.length && result.strtab_len <= out_strtab.length {
     |im_emit|::build_macho_symtab(pool, symbols, has_data, text_address, data_address, bss_address, out_nlists, out_strtab)
 }
 
 public machine macho_uleb128_encoded_len(
     value: u64
 ) -> u64
-    ensures result >= 1u64 && result <= 10u64
-{
+    ensures result >= 1u64 && result <= 10u64 {
     |im_exp|::uleb128_encoded_len(value)
 }
 
@@ -61,8 +58,7 @@ public machine macho_encode_export_trie_slice(
     out: @mutable [u8]
 ) -> |im_exp|::ExportEncodeResult
     ensures result.bytes_written <= out.length
-    reaches none
-{
+    reaches none {
     |im_exp|::encode_export_trie_slice(name_pool, exports, nodes, edges, offsets, next_offsets, sorted_edges, out)
 }
 
@@ -74,8 +70,7 @@ public machine macho_validate_export_trie_structure_slice(
     extents: @mutable [|im_exp|::TrieExtent],
     first_bytes: @mutable [bool]
 ) -> |im_exp|::ExportValidateResult
-    reaches none
-{
+    reaches none {
     |im_exp|::validate_export_trie_structure_slice(bytes, visited, stack_off, stack_prefix_len, extents, first_bytes)
 }
 
@@ -86,8 +81,7 @@ public machine macho_plan_dylib_roster(
     out_dylibs: @mutable [|im_imp|::TextSpan]
 ) -> |im_imp|::DylibPlanResult
     requires out_dylibs.length >= 15u64
-    ensures result.dylib_count <= 15u64
-{
+    ensures result.dylib_count <= 15u64 {
     |im_imp|::plan_macho_dylib_roster(pool, libsystem_span, import_libraries, out_dylibs)
 }
 
@@ -130,8 +124,7 @@ public machine macho_validate_executable_mapping(
 public machine macho_dylib_cmd_size(
     path_len: u64
 ) -> u64
-    requires path_len <= |im_plan|::MAX_MACHO_DYLIB_COMMAND_PATH_LEN
-{
+    requires path_len <= |im_plan|::MAX_MACHO_DYLIB_COMMAND_PATH_LEN {
     |im_plan|::macho_dylib_command_size(path_len)
 }
 
@@ -142,8 +135,7 @@ public machine macho_write_load_dylib_command(
     meta: |im_lc|::MachoDylibMeta
 ) -> u64
     requires path.length <= |im_plan|::MAX_MACHO_DYLIB_COMMAND_PATH_LEN && pos <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     |im_lc|::write_macho_load_dylib_command(out, pos, path, meta)
 }
 
@@ -154,8 +146,7 @@ public machine macho_write_id_dylib_command(
     meta: |im_lc|::MachoDylibMeta
 ) -> u64
     requires path.length <= |im_plan|::MAX_MACHO_DYLIB_COMMAND_PATH_LEN && pos <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     |im_lc|::write_macho_id_dylib_command(out, pos, path, meta)
 }
 
@@ -165,8 +156,7 @@ public machine macho_code_signature_size(
     isa: u8
 ) -> u64
     requires code_limit <= 268435456u64 && identifier_len <= |im_cs|::MAX_IDENT_LEN
-    ensures result <= 67108864u64
-{
+    ensures result <= 67108864u64 {
     |im_cs|::code_signature_size(code_limit, identifier_len, isa)
 }
 
@@ -176,8 +166,7 @@ public machine macho_write_uleb128(
     value: u64
 ) -> u64
     requires pos <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     |im_reb|::write_uleb128(out, pos, value)
 }
 
@@ -225,7 +214,6 @@ public machine macho_build_shared_library_export_entries(
     data_offset: u64,
     out_entries: @mutable [|im_exp|::ExportEntry]
 ) -> |im_sc|::SharedLibraryExportBuildResult
-    ensures result.entry_count <= out_entries.length
-{
+    ensures result.entry_count <= out_entries.length {
     |im_sc|::build_shared_library_export_entries(pool, exports, text_len, data_len, text_offset, data_offset, out_entries)
 }

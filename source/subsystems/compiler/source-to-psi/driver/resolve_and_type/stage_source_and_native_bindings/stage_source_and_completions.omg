@@ -76,8 +76,7 @@ machine source_id_slice_contains(
 ) -> bool
     reaches none
     requires remaining <= source_ids.length
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> false,
         false -> {
@@ -98,8 +97,7 @@ machine push_unique_source_id_into(
 ) -> SourceIdSetOutcome
     reaches none
     requires count <= out_source_ids.length
-    ensures result.count <= out_source_ids.length
-{
+    ensures result.count <= out_source_ids.length {
     transition {
         overflowed -> SourceIdSetOutcome { count: 0u64, overflowed: true },
         source_id_slice_contains(@out_source_ids[..], count, source_id) -> SourceIdSetOutcome { count: count, overflowed: false },
@@ -120,8 +118,7 @@ public machine collect_product_subject_files_into(
     out_source_ids: @mutable [u64]
 ) -> SourceIdSetOutcome
     reaches none
-    ensures result.count <= out_source_ids.length
-{
+    ensures result.count <= out_source_ids.length {
     let after_roots: SourceIdSetOutcome = seed_roots(initial_roots, 0u64, out_source_ids, 0u64, false);
     match after_roots.overflowed {
         true -> after_roots,
@@ -139,8 +136,7 @@ public machine collect_product_subject_files_into(
         requires root_index <= initial_roots.length
         requires count <= out_source_ids.length
         ensures result.count <= out_source_ids.length
-        terminates by initial_roots.length - root_index
-    {
+        terminates by initial_roots.length - root_index {
         match overflowed || root_index == initial_roots.length {
             true -> SourceIdSetOutcome { count: count, overflowed: overflowed },
             false -> {
@@ -163,8 +159,7 @@ public machine collect_product_subject_files_into(
         requires file_index <= selected_files.length
         requires count <= out_source_ids.length
         ensures result.count <= out_source_ids.length
-        terminates by selected_files.length - file_index
-    {
+        terminates by selected_files.length - file_index {
         match overflowed || file_index == selected_files.length {
             true -> SourceIdSetOutcome { count: count, overflowed: overflowed },
             false -> {
@@ -192,8 +187,7 @@ public machine collect_product_subject_files(
     product_subject_id: u64,
     output: @mutable SourceIdSet
 )
-    reaches none
-{
+    reaches none {
     let outcome: SourceIdSetOutcome = collect_product_subject_files_into(
         initial_roots,
         selected_files,
@@ -215,8 +209,7 @@ public machine collect_product_extra_files_into(
     out_source_ids: @mutable [u64]
 ) -> SourceIdSetOutcome
     reaches none
-    ensures result.count <= out_source_ids.length
-{
+    ensures result.count <= out_source_ids.length {
     let after_policy: SourceIdSetOutcome = match has_policy_activity {
         false -> SourceIdSetOutcome { count: 0u64, overflowed: false },
         true -> {
@@ -249,8 +242,7 @@ public machine collect_product_extra_files_into(
         requires id_index <= ids.length
         requires count <= out_source_ids.length
         ensures result.count <= out_source_ids.length
-        terminates by ids.length - id_index
-    {
+        terminates by ids.length - id_index {
         match overflowed || id_index == ids.length {
             true -> SourceIdSetOutcome { count: count, overflowed: overflowed },
             false -> {
@@ -271,8 +263,7 @@ public machine collect_product_extra_files_into(
         requires file_index <= selected_files.length
         requires count <= out_source_ids.length
         ensures result.count <= out_source_ids.length
-        terminates by selected_files.length - file_index
-    {
+        terminates by selected_files.length - file_index {
         match overflowed || file_index == selected_files.length {
             true -> SourceIdSetOutcome { count: count, overflowed: overflowed },
             false -> {
@@ -299,8 +290,7 @@ public machine collect_product_extra_files_into(
         requires file_index <= selected_files.length
         requires count <= out_source_ids.length
         ensures result.count <= out_source_ids.length
-        terminates by selected_files.length - file_index
-    {
+        terminates by selected_files.length - file_index {
         match overflowed || file_index == selected_files.length {
             true -> SourceIdSetOutcome { count: count, overflowed: overflowed },
             false -> {
@@ -324,8 +314,7 @@ public machine collect_product_extra_files(
     selected_files: @[SelectedSourceFileDescriptor],
     output: @mutable SourceIdSet
 )
-    reaches none
-{
+    reaches none {
     let outcome: SourceIdSetOutcome = collect_product_extra_files_into(
         has_policy_activity,
         policy_source_ids,
@@ -344,8 +333,7 @@ public machine find_authored_completion_in_slice(
     input_fingerprint: u64
 ) -> CompletionFindResult
     reaches none
-    requires count <= entries.length
-{
+    requires count <= entries.length {
     scan(entries, 0u64, count, input_fingerprint)
 
     machine scan(
@@ -357,8 +345,7 @@ public machine find_authored_completion_in_slice(
         reaches none
         requires total_count <= entries.length
         requires entry_index <= total_count
-        terminates by total_count - entry_index
-    {
+        terminates by total_count - entry_index {
         match entry_index == total_count {
             true -> CompletionFindResult { status: COMPLETION_NOT_FOUND, completed_source_id: 0u64 },
             false -> {
@@ -386,8 +373,7 @@ public machine find_authored_completion(
     table: @AuthoredCompletionTable,
     input_fingerprint: u64
 ) -> CompletionFindResult
-    reaches none
-{
+    reaches none {
     let bounded_count: u64 = match table.count <= MAX_COMPLETIONS {
         true -> table.count,
         false -> MAX_COMPLETIONS
@@ -403,8 +389,7 @@ public machine retain_authored_completion_into(
 ) -> CompletionRetainOutcome
     reaches none
     requires count <= entries.length
-    ensures result.count <= entries.length
-{
+    ensures result.count <= entries.length {
     match !entry.has_complete_usage {
         true -> CompletionRetainOutcome { status: COMPLETION_SKIPPED_INCOMPLETE, count: count },
         false ->
@@ -432,8 +417,7 @@ public machine retain_authored_completion_into(
     ) -> bool
         reaches none
         requires remaining <= entries.length
-        terminates by remaining
-    {
+        terminates by remaining {
         match remaining == 0u64 {
             true -> false,
             false -> {
@@ -451,8 +435,7 @@ public machine retain_authored_completion(
     table: @mutable AuthoredCompletionTable,
     entry: CompletionEntry
 ) -> u8
-    reaches none
-{
+    reaches none {
     let bounded_count: u64 = match table.count <= MAX_COMPLETIONS {
         true -> table.count,
         false -> MAX_COMPLETIONS

@@ -120,8 +120,7 @@ public machine evaluate_integer_bounds(
     obs_present: @[bool],
     obs_values: @[i64]
 ) -> BoundsEvalResult
-    requires obs_present.length == obs_values.length
-{
+    requires obs_present.length == obs_values.length {
     match steps.length {
         0u64 -> BoundsEvalResult { status: BOUNDS_ERR_ARITY, low: 0i64, high: 0i64 },
         1u64 -> eval_single_step(steps[0u64], obs_present, obs_values),
@@ -133,8 +132,7 @@ public machine evaluate_integer_bounds(
         obs_present: @[bool],
         obs_values: @[i64]
     ) -> BoundsEvalResult
-        requires obs_present.length == obs_values.length
-    {
+        requires obs_present.length == obs_values.length {
         match s.kind {
             0u8 -> BoundsEvalResult { status: BOUNDS_ERR_MISSING_STEP, low: 0i64, high: 0i64 },
             1u8 ->
@@ -165,8 +163,7 @@ public machine evaluate_integer_bounds(
         obs_present: @[bool],
         obs_values: @[i64]
     ) -> BoundsEvalResult
-        requires obs_present.length == obs_values.length
-    {
+        requires obs_present.length == obs_values.length {
         mutable st_low: [i64; BOUNDS_STACK_MAX];
         mutable st_high: [i64; BOUNDS_STACK_MAX];
         eval_loop(steps, obs_present, obs_values, 0u64, @mutable st_low[..], @mutable st_high[..], 0u64)
@@ -182,8 +179,7 @@ public machine evaluate_integer_bounds(
         sp: u64
     ) -> BoundsEvalResult
         requires step_index <= steps.length && st_low.length == st_high.length && sp <= st_low.length && obs_present.length == obs_values.length
-        terminates by steps.length - step_index
-    {
+        terminates by steps.length - step_index {
         transition step_index < steps.length {
             true -> {
                 let s: IntegerBoundStep = steps[step_index];

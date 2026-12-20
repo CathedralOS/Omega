@@ -164,8 +164,7 @@ public machine s03_build_instruction_roster(
     rows: @mutable [|ir|::RosterRow],
     len: u64
 ) -> |ir|::RosterMeta
-    requires len <= rows.length
-{
+    requires len <= rows.length {
     |ir|::build_instruction_roster(rows, len)
 }
 
@@ -175,8 +174,7 @@ public machine s03_build_instruction_roster_with_scratch(
     order_scratch: @mutable [u64],
     copy_scratch: @mutable [|ir|::RosterRow]
 ) -> |ir|::RosterBuildResult
-    requires len <= rows.length
-{
+    requires len <= rows.length {
     |ir|::build_instruction_roster_with_scratch(rows, len, order_scratch, copy_scratch)
 }
 

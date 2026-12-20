@@ -89,8 +89,7 @@ machine find_three_helper_apps_iter(
     acc: ThreeHelperApps
 ) -> ThreeHelperApps
     requires idx <= applications.length
-    terminates by applications.length - idx
-{
+    terminates by applications.length - idx {
     transition (idx >= applications.length) {
         true -> acc,
         false -> {
@@ -183,8 +182,7 @@ machine find_three_helper_bodies_iter(
     acc: ThreeHelperBodies
 ) -> ThreeHelperBodies
     requires idx <= machines.length
-    terminates by machines.length - idx
-{
+    terminates by machines.length - idx {
     transition (idx >= machines.length) {
         true -> acc,
         false -> {
@@ -369,8 +367,7 @@ machine is_strictly_sorted_helper_entries(
     entry_index: u64
 ) -> bool
     requires len <= buf.length && entry_index >= 1u64 && entry_index <= len
-    terminates by len - entry_index
-{
+    terminates by len - entry_index {
     transition (entry_index >= len) {
         true -> true,
         false ->
@@ -387,8 +384,7 @@ machine sift_down_helper_entry(
     heap_size: u64
 )
     requires heap_size <= buf.length && root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         true -> {
@@ -424,8 +420,7 @@ machine build_helper_heap(
     remaining_roots: u64
 )
     requires heap_size <= buf.length && remaining_roots <= heap_size
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     transition remaining_roots > 0u64 {
         true -> {
             let root_index: u64 = remaining_roots - 1u64;
@@ -441,8 +436,7 @@ machine drain_helper_heap(
     heap_size: u64
 )
     requires heap_size <= buf.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     transition heap_size > 1u64 {
         true -> {
             let last_index: u64 = heap_size - 1u64;
@@ -460,8 +454,7 @@ machine heapsort_helper_entries(
     buf: @mutable [InstalledHelperRootsEntry],
     len: u64
 )
-    requires len <= buf.length
-{
+    requires len <= buf.length {
     match len <= 1u64 {
         true -> {},
         _ -> {
@@ -478,8 +471,7 @@ machine dedup_and_mark_duplicates_iter(
     write_idx: u64
 ) -> u64
     requires len <= buf.length && read_idx <= len && write_idx <= read_idx && write_idx > 0u64
-    terminates by len - read_idx
-{
+    terminates by len - read_idx {
     transition (read_idx >= len) {
         true -> write_idx,
         false -> {
@@ -515,8 +507,7 @@ machine build_helper_roots_iter(
     out_entries: @mutable [InstalledHelperRootsEntry]
 ) -> u32
     requires idx <= registrations.length && registrations.length <= out_entries.length
-    terminates by registrations.length - idx
-{
+    terminates by registrations.length - idx {
     transition (idx >= registrations.length) {
         true -> CBROOT_OK,
         false -> {
@@ -571,8 +562,7 @@ machine find_prepared_row_iter(
     idx: u64
 ) -> u64
     requires idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     transition (idx >= rows.length) {
         true -> 18446744073709551615u64,
         false -> {
@@ -591,8 +581,7 @@ machine count_calling_matches_iter(
     acc: u64
 ) -> u64
     requires idx <= calling_requirements.length && acc <= idx
-    terminates by calling_requirements.length - idx
-{
+    terminates by calling_requirements.length - idx {
     transition (idx >= calling_requirements.length) {
         true -> acc,
         false -> {
@@ -662,8 +651,7 @@ machine select_callbacks_iter(
     diags_len: u64
 ) -> SelectCallbacksOutcome
     requires idx <= uses.length && roots_len <= out_roots.length && diags_len <= out_diags.length
-    terminates by uses.length - idx
-{
+    terminates by uses.length - idx {
     transition (idx >= uses.length) {
         true -> {
             let status: u32 = match (diags_len == 0u64) {

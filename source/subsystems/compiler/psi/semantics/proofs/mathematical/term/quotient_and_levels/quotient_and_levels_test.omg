@@ -11,8 +11,7 @@ machine require_true(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         _ -> {
@@ -23,8 +22,7 @@ machine require_true(
 
 public machine test_universe_levels_and_parameter_arity()
     satisfies QuotientAndLevelsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Level DAG:
     // 0: Constant(0)
     // 1: Constant(2)
@@ -151,8 +149,7 @@ public machine test_universe_levels_and_parameter_arity()
 
 public machine test_quotient_family_laws_and_effective()
     satisfies QuotientAndLevelsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let family: |qfl|::QuotientFamily = |qfl|::QuotientFamily {
         level_u: 10u32,
         level_v: 11u32,
@@ -196,8 +193,7 @@ public machine test_quotient_family_laws_and_effective()
 
 public machine test_wired_all_quotient_and_levels_entrypoints()
     satisfies QuotientAndLevelsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let bad_spec: |qfl|::QuotientLawSpec = |entrypoints|::quotient_and_levels_law_spec(20u32);
     require_true(!bad_spec.valid);
 
@@ -220,8 +216,7 @@ machine fill_succ_chain(
     idx: u64
 )
     requires start >= 1u64 && start <= end && end <= nodes.length && end <= 4294967295u64 && idx >= start && idx <= end
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx < end {
         true -> {
             nodes[idx] = |ula|::LevelNode {
@@ -243,8 +238,7 @@ machine fill_max_diamond(
     idx: u64
 )
     requires start >= 1u64 && start <= end && end <= nodes.length && end <= 4294967295u64 && idx >= start && idx <= end
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx < end {
         true -> {
             let prev: u32 = (idx - 1u64) as u32;
@@ -260,8 +254,7 @@ machine fill_max_diamond(
 // 80-deep shared diamond DAG proving O(V) linear arity traversal.
 public machine test_universe_levels_slices_beyond_60_nodes_and_diamonds()
     satisfies QuotientAndLevelsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 80-deep shared Maximum(prev, prev) diamond over Parameter(6) (> 60 nodes, 2^80 paths).
     mutable diamond: [|ula|::LevelNode; 81];
     diamond[0u64] = |ula|::LevelNode { tag: 1u8, value: 6u32, left: 0u32, right: 0u32 };

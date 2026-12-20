@@ -14,8 +14,7 @@ machine assert_equal_u32(
     actual: u32,
     expected: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition actual == expected {
         true -> {},
         false -> {
@@ -28,8 +27,7 @@ machine assert_equal_bool(
     actual: bool,
     expected: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition actual == expected {
         true -> {},
         false -> {
@@ -41,8 +39,7 @@ machine assert_equal_bool(
 // 1. Iterative type unification binds generic parameters through references/generics and detects conflicts.
 public machine test_iterative_operand_unification_and_conflict_detection()
     satisfies Stage03ConstructorApplicationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Type 0: Generic(base 100, args [1, 1]) -> formal Box<T, T>
     // Type 1: Named(symbol 10) -> generic parameter T
     // Type 2: Generic(base 100, args [3, 3]) -> actual Box<u32, u32>
@@ -170,8 +167,7 @@ public machine test_iterative_operand_unification_and_conflict_detection()
 // 2. Direct expression inference routes retained types, monomorphic calls, and range-borrow skips cleanly.
 public machine test_direct_expression_inference_routing()
     satisfies Stage03ConstructorApplicationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let mono_call: |operand_unification_and_inference|::InferredExpressionRow = |operand_unification_and_inference|::InferredExpressionRow {
         node_kind: |operand_unification_and_inference|::INFER_EXPRESSION_CALL,
         retained_type_node: |operand_unification_and_inference|::INFERENCE_ABSENT,
@@ -201,8 +197,7 @@ public machine test_direct_expression_inference_routing()
 // 3. Single-pass cohort operand discovery collects both call arguments and binary operands, and recast peeling locates storage root.
 public machine test_single_pass_cohort_operands_and_recast_root_peeling()
     satisfies Stage03ConstructorApplicationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable expressions: [|package_construction_and_cohort|::CohortExpressionRow; 4];
     expressions[0u64] = |package_construction_and_cohort|::CohortExpressionRow {
         node_kind: |package_construction_and_cohort|::COHORT_NODE_CALL,
@@ -252,8 +247,7 @@ public machine test_single_pass_cohort_operands_and_recast_root_peeling()
 // 4. Package construction validation enforces field ownership, witness determination, and sizedness.
 public machine test_package_construction_field_and_witness_validation()
     satisfies Stage03ConstructorApplicationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable fields: [|package_construction_and_cohort|::PackageFieldOwnerRow; 1];
     fields[0u64] = |package_construction_and_cohort|::PackageFieldOwnerRow { field_parent_symbol: 50u32, field_grandparent_symbol: 10u32 };
     mutable witnesses: [|package_construction_and_cohort|::PackageWitnessRow; 1];
@@ -279,8 +273,7 @@ public machine test_package_construction_field_and_witness_validation()
 // 5. Assigned-place receiving type unwraps whole-binding references except slices, and resolves array literal destinations.
 public machine test_assigned_place_and_array_literal_destinations()
     satisfies Stage03ConstructorApplicationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 0: Constrained -> 1 (Reference -> 2: Other)
     // 3: Reference -> 4 (Constrained -> 5: Slice -> 2: Other)
     // 6: Constrained -> 7 (FixedArray -> 2: Other)
@@ -354,8 +347,7 @@ public machine test_assigned_place_and_array_literal_destinations()
 
 public machine test_unavailable_assignment_and_array_destinations()
     satisfies Stage03ConstructorApplicationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let types: [|construction_destinations|::DestTypeNode; 6] = [
         |construction_destinations|::DestTypeNode {
             valid: true,
@@ -404,8 +396,7 @@ public machine test_unavailable_assignment_and_array_destinations()
 // 6. Mathematical binder elision permits eliding leading level binders while rejecting elided Type binders.
 public machine test_mathematical_binder_elision_and_constructor_guard()
     satisfies Stage03ConstructorApplicationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let binders: [u32; 4] = [
         |construction_destinations|::BINDER_KIND_LEVEL,
         |construction_destinations|::BINDER_KIND_LEVEL,
@@ -444,8 +435,7 @@ public machine test_mathematical_binder_elision_and_constructor_guard()
 // 7. Block-tail destination demand follows nested blocks and stops cleanly on cycles or plain leaves.
 public machine test_block_tail_destination_demand()
     satisfies Stage03ConstructorApplicationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let expressions: [|construction_destinations|::DestExprNode; 4] = [
         |construction_destinations|::DestExprNode {
             valid: true,
@@ -478,8 +468,7 @@ public machine test_block_tail_destination_demand()
 // 8. Unreceived call carrier accepts families agreeing on one bare carrier and rejects conflicting or generic families.
 public machine test_unreceived_call_carrier_classification()
     satisfies Stage03ConstructorApplicationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let same_carrier: [|call_selection|::UnreceivedCarrierCandidate; 2] = [
         |call_selection|::UnreceivedCarrierCandidate {
             has_type_parameters: false,
@@ -520,8 +509,7 @@ public machine test_unreceived_call_carrier_classification()
 // 9. Call overload selection chooses exact matches, defers anonymous numeric ambiguity, and reports concrete ambiguity.
 public machine test_call_overload_selection_and_ambiguity()
     satisfies Stage03ConstructorApplicationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let candidates: [|call_selection|::OverloadCandidateRow; 2] = [
         |call_selection|::OverloadCandidateRow {
             kind: |call_selection|::CANDIDATE_KIND_ORDINARY_MACHINE,
@@ -599,8 +587,7 @@ public machine test_call_overload_selection_and_ambiguity()
 // 10. Duplicate result-domain overload check finds earliest colliding ordinal, and visible trait closure handles cycles.
 public machine test_duplicate_result_overloads_and_visible_trait_closure()
     satisfies Stage03ConstructorApplicationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let entries: [|call_selection|::OverloadGroupEntry; 4] = [
         |call_selection|::OverloadGroupEntry { bucket_key: 1u32, ordinal: 2u32, callable_identity: 900u32 },
         |call_selection|::OverloadGroupEntry { bucket_key: 1u32, ordinal: 5u32, callable_identity: 900u32 },
@@ -629,8 +616,7 @@ public machine test_duplicate_result_overloads_and_visible_trait_closure()
 // 11. Array literal carrier inference checks element homogeneity, receiving-slice promotion, and empty-literal fallback.
 public machine test_array_literal_carrier_inference()
     satisfies Stage03ConstructorApplicationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let absent: u32 = |constructor_inference|::CTOR_INFER_ABSENT;
     let homogeneous: [u32; 3] = [32u32, 32u32, 32u32];
     // Without a destination the receiving fields carry no information.
@@ -690,8 +676,7 @@ public machine test_array_literal_carrier_inference()
 // 12. Call-result substitution eligibility fast-paths monomorphic calls and enforces arity and const literal checks.
 public machine test_call_result_substitution_eligibility()
     satisfies Stage03ConstructorApplicationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let no_parameters: [|constructor_inference|::CallResultParamRow; 0] = [];
     let monomorphic: |constructor_inference|::CallResultDecision = |constructor_inference|::check_call_result_substitution(0u32, @no_parameters[..], 0u64);
     assert_equal_u32(monomorphic.status, |constructor_inference|::CALL_RESULT_MONOMORPHIC);
@@ -742,8 +727,7 @@ public machine test_call_result_substitution_eligibility()
 // 13. Locator inactive const defaulting fills only unused const params on external-binding locators, and operand binding skips bare lifetime data.
 public machine test_locator_const_defaults_and_operand_binding_source()
     satisfies Stage03ConstructorApplicationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let active_length: |constructor_inference|::LocatorParamRow = |constructor_inference|::LocatorParamRow {
         symbol: 1u32,
         is_const_param: true,
@@ -807,8 +791,7 @@ public machine test_locator_const_defaults_and_operand_binding_source()
 
 public machine test_terminal_call_prefilter_and_call_result_target_routing()
     satisfies Stage03ConstructorApplicationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Unresolved ordinary single-segment terminal call is collected; resolved/receiver/static/evidence/multi-segment are skipped before cloning.
     assert_equal_bool(|constructor_inference|::should_collect_terminal_call_target(false, false, false, false, true), true);
     assert_equal_bool(|constructor_inference|::should_collect_terminal_call_target(true, false, false, false, true), false);
@@ -843,8 +826,7 @@ public machine test_terminal_call_prefilter_and_call_result_target_routing()
 
 public machine test_wired_all_constructor_applications_entrypoints()
     satisfies Stage03ConstructorApplicationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. call_selection
     let empty_cands: [|call_selection|::UnreceivedCarrierCandidate; 0] = [];
     let cr: |call_selection|::UnreceivedCarrierResult = |ca_ep|::ca_classify_unreceived_call_carrier(@empty_cands[..], 0u32);

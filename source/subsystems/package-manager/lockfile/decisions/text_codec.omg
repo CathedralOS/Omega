@@ -95,8 +95,7 @@ machine slice_span(
 ) -> @[u8]
     requires offset <= pool.length
     requires length <= pool.length - offset
-    ensures result.length == length
-{
+    ensures result.length == length {
     let tail: @[u8] = @pool[offset..pool.length];
     @tail[0u64..length]
 }
@@ -108,8 +107,7 @@ machine bytes_equal_loop(
 ) -> bool
     requires left.length == right.length
     requires byte_index <= left.length
-    terminates by left.length - byte_index
-{
+    terminates by left.length - byte_index {
     transition byte_index < left.length {
         false -> true,
         true ->
@@ -136,8 +134,7 @@ machine digests_equal_loop(
     byte_index: u64
 ) -> bool
     requires byte_index <= DIGEST_BYTES
-    terminates by DIGEST_BYTES - byte_index
-{
+    terminates by DIGEST_BYTES - byte_index {
     transition byte_index < DIGEST_BYTES {
         false -> true,
         true ->
@@ -161,8 +158,7 @@ machine digests_lt_loop(
     byte_index: u64
 ) -> bool
     requires byte_index <= DIGEST_BYTES
-    terminates by DIGEST_BYTES - byte_index
-{
+    terminates by DIGEST_BYTES - byte_index {
     transition byte_index < DIGEST_BYTES {
         false -> false,
         true ->
@@ -217,8 +213,7 @@ machine measure_records_loop(
 ) -> |hd|::LengthCheckOutcome
     requires decision_count <= decisions.length
     requires row_index <= decision_count
-    terminates by decision_count - row_index
-{
+    terminates by decision_count - row_index {
     transition row_index < decision_count {
         false -> {
             transition acc_bytes > max_bytes {
@@ -307,8 +302,7 @@ machine copy_bytes_at(
     requires offset <= output.length
     requires source.length <= output.length - offset
     requires source_index <= source.length
-    terminates by source.length - source_index
-{
+    terminates by source.length - source_index {
     transition source_index < source.length {
         false -> {},
         true -> {
@@ -324,8 +318,7 @@ machine append_slice(
     bytes: @[u8]
 ) -> WriteCursor
     requires cursor.pos <= output.length
-    ensures result.pos <= output.length
-{
+    ensures result.pos <= output.length {
     transition !cursor.ok || bytes.length > output.length - cursor.pos {
         true -> WriteCursor { ok: false, pos: cursor.pos },
         false -> {
@@ -341,8 +334,7 @@ machine append_hex_digest(
     digest: @[u8; 32]
 ) -> WriteCursor
     requires cursor.pos <= output.length
-    ensures result.pos <= output.length
-{
+    ensures result.pos <= output.length {
     mutable hex_buf: [u8; 64] = zero_value::<[u8; 64]>();
     let hex_len: u64 = |hd|::format_hex_digest(digest, @mutable hex_buf);
     transition hex_len == HEX_DIGEST_BYTES {
@@ -357,8 +349,7 @@ machine append_u64_decimal(
     value: u64
 ) -> WriteCursor
     requires cursor.pos <= output.length
-    ensures result.pos <= output.length
-{
+    ensures result.pos <= output.length {
     mutable dec_buf: [u8; 20] = zero_value::<[u8; 20]>();
     let dec_len: u64 = |hd|::format_u64_decimal(value, @mutable dec_buf);
     transition dec_len > 0u64 && dec_len <= 20u64 {
@@ -373,8 +364,7 @@ machine append_disposition_line_end(
     disposition: u64
 ) -> WriteCursor
     requires cursor.pos <= output.length
-    ensures result.pos <= output.length
-{
+    ensures result.pos <= output.length {
     match {
         disposition == |hd|::DISP_ACCEPT -> append_slice(output, cursor, " accept\n"),
         disposition == |hd|::DISP_REJECT -> append_slice(output, cursor, " reject\n"),
@@ -388,8 +378,7 @@ machine append_decision_row(
     record: @CanonicalDecisionRecord
 ) -> WriteCursor
     requires cursor.pos <= output.length
-    ensures result.pos <= output.length
-{
+    ensures result.pos <= output.length {
     let after_prefix: WriteCursor = append_slice(output, cursor, "decision ");
     let after_subject: WriteCursor = match {
         record.subject_kind == |hd|::SUBJ_ROOT_ROLE -> append_slice(output, after_prefix, "root-role"),
@@ -417,8 +406,7 @@ machine encode_decisions_loop(
     requires decision_count <= decisions.length
     requires row_index <= decision_count
     ensures result.pos <= output.length
-    terminates by decision_count - row_index
-{
+    terminates by decision_count - row_index {
     transition row_index < decision_count && cursor.ok {
         false -> cursor,
         true -> {
@@ -441,8 +429,7 @@ public machine encode_decisions_text(
     limits: |hd|::PolicyLimits,
     output: @mutable [u8]
 ) -> DecisionsEncodeResult
-    ensures result.written <= output.length
-{
+    ensures result.written <= output.length {
     let measured: |hd|::LengthCheckOutcome = measure_canonical_decisions_bytes(
         source_subject,
         expected_source_subject,
@@ -495,8 +482,7 @@ machine find_lf_loop(
     ensures result.line_end <= text.length
     ensures result.next_offset >= result.line_end
     ensures result.next_offset <= text.length
-    terminates by text.length - offset
-{
+    terminates by text.length - offset {
     transition offset < text.length {
         false -> LineSplit { found: false, line_end: offset, next_offset: offset },
         true -> {
@@ -515,8 +501,7 @@ machine find_space_loop(
     requires offset <= line.length
     ensures result.space_pos >= offset
     ensures result.space_pos <= line.length
-    terminates by line.length - offset
-{
+    terminates by line.length - offset {
     transition offset < line.length {
         false -> SpaceSplit { found: false, space_pos: offset },
         true -> {
@@ -545,8 +530,7 @@ machine decode_hex_digest_loop(
 ) -> bool
     requires hex.length == HEX_DIGEST_BYTES
     requires byte_index <= DIGEST_BYTES
-    terminates by DIGEST_BYTES - byte_index
-{
+    terminates by DIGEST_BYTES - byte_index {
     transition byte_index < DIGEST_BYTES {
         false -> true,
         true -> {
@@ -583,8 +567,7 @@ machine parse_canonical_u64_loop(
     acc: u64
 ) -> |hd|::DecimalParseOutcome
     requires digit_index <= digits.length
-    terminates by digits.length - digit_index
-{
+    terminates by digits.length - digit_index {
     transition digit_index < digits.length {
         false -> |hd|::DecimalParseOutcome { status: |hd|::DEC_OK, value: acc },
         true -> {
@@ -643,8 +626,7 @@ machine parse_digest_and_disposition(
     subject_kind: u64,
     rest: @[u8]
 ) -> DecisionLineParseResult
-    requires subject_kind <= |hd|::SUBJ_ROW
-{
+    requires subject_kind <= |hd|::SUBJ_ROW {
     let digest_split: SpaceSplit = find_space_loop(rest, 0u64);
     transition digest_split.found && digest_split.space_pos < rest.length {
         false -> invalid_decision_line(),
@@ -742,8 +724,7 @@ machine recover_decisions_loop(
     requires decision_count <= decisions_out.length
     requires row_index <= decision_count
     ensures result.next_offset <= text.length
-    terminates by decision_count - row_index
-{
+    terminates by decision_count - row_index {
     transition row_index < decision_count {
         false -> DecisionLoopResult { status: |hd|::DEC_OK, next_offset: offset },
         true -> {
@@ -781,8 +762,7 @@ machine recover_decisions_loop(
 machine recovery_error(
     status: u64
 ) -> DecisionsTextRecoveryResult
-    ensures result.decision_count == 0u64
-{
+    ensures result.decision_count == 0u64 {
     DecisionsTextRecoveryResult {
         status: status,
         has_baseline: false,
@@ -801,8 +781,7 @@ machine parse_labeled_field(
     requires offset <= text.length
     ensures result.line_end >= offset
     ensures result.line_end <= text.length
-    ensures result.next_offset <= text.length
-{
+    ensures result.next_offset <= text.length {
     let split: LineSplit = find_lf_loop(text, offset);
     transition !split.found {
         true -> LineSplit { found: false, line_end: offset, next_offset: offset },
@@ -831,8 +810,7 @@ machine slice_after_label(
     line_slice: @[u8],
     label_len: u64
 ) -> @[u8]
-    requires label_len < line_slice.length
-{
+    requires label_len < line_slice.length {
     let value_start: u64 = label_len + 1u64;
     @line_slice[value_start..line_slice.length]
 }
@@ -845,8 +823,7 @@ machine field_value_slice(
 ) -> @[u8]
     requires line_start <= line_end
     requires line_end <= text.length
-    requires label_len < line_end - line_start
-{
+    requires label_len < line_end - line_start {
     let line_slice: @[u8] = slice_span(text, line_start, line_end - line_start);
     slice_after_label(line_slice, label_len)
 }
@@ -860,8 +837,7 @@ public machine recover_decisions_text(
     maximum_owned_bytes: u64,
     decisions_out: @mutable [CanonicalDecisionRecord]
 ) -> DecisionsTextRecoveryResult
-    ensures result.decision_count <= decisions_out.length
-{
+    ensures result.decision_count <= decisions_out.length {
     let bounded: |hd|::PolicyLimits = |hd|::bounded_policy_limits(limits);
     transition text.length > bounded.maximum_bytes {
         true -> recovery_error(|hd|::ERR_BYTE_LIMIT_EXCEEDED),

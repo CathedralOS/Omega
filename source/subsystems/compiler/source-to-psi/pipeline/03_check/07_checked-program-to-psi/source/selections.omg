@@ -31,7 +31,9 @@ public data SelectionMetadata [copy] {
 public data SelectionJoinRow [copy] {
     kind: u64;
     question: u64;
+
     machine: u64;
+
     has_site: bool;
     site: u64;
     target_or_descriptor: u64;
@@ -39,6 +41,7 @@ public data SelectionJoinRow [copy] {
 
 public data DescriptorEntry [copy] {
     descriptor: u64;
+
     machine: u64;
 }
 
@@ -76,8 +79,7 @@ machine binary_search_u64_loop(
 ) -> bool
     requires lo <= hi
     requires hi <= sorted.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     match lo >= hi {
         true -> false,
         false -> {
@@ -108,8 +110,7 @@ public machine allows_question(
     consent_count: u64,
     question: u64
 ) -> bool
-    requires consent_count <= sorted_consent.length
-{
+    requires consent_count <= sorted_consent.length {
     match custody_matches(selections, artifact_custody_lo, artifact_custody_hi) {
         false -> false,
         true -> binary_search_u64_loop(sorted_consent, 0u64, consent_count, question)
@@ -124,8 +125,7 @@ machine find_question_loop(
 ) -> u64
     requires question_count <= questions.length
     requires index <= question_count
-    terminates by question_count - index
-{
+    terminates by question_count - index {
     match index < question_count {
         false -> question_count,
         true ->
@@ -144,8 +144,7 @@ machine find_declaration_loop(
 ) -> u64
     requires declaration_count <= declarations.length
     requires index <= declaration_count
-    terminates by declaration_count - index
-{
+    terminates by declaration_count - index {
     match index < declaration_count {
         false -> declaration_count,
         true ->
@@ -164,8 +163,7 @@ machine find_descriptor_loop(
 ) -> u64
     requires descriptor_count <= descriptors.length
     requires index <= descriptor_count
-    terminates by descriptor_count - index
-{
+    terminates by descriptor_count - index {
     match index < descriptor_count {
         false -> descriptor_count,
         true ->
@@ -191,8 +189,7 @@ public machine allows_supplied_library(
 ) -> bool
     requires consent_count <= sorted_consent.length
     requires question_count <= questions.length
-    requires declaration_count <= declarations.length
-{
+    requires declaration_count <= declarations.length {
     match same_packet {
         false -> false,
         true ->
@@ -252,8 +249,7 @@ machine sift_down_calls(
 )
     requires heap_length <= buf.length
     requires root_index < heap_length
-    terminates by heap_length - root_index
-{
+    terminates by heap_length - root_index {
     let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
     match root_index < remaining_after_root {
         false -> {},
@@ -294,8 +290,7 @@ machine build_calls_heap(
 )
     requires heap_length <= buf.length
     requires next_root <= heap_length
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -311,8 +306,7 @@ machine extract_calls_heap(
     heap_length: u64
 )
     requires heap_length <= buf.length
-    terminates by heap_length
-{
+    terminates by heap_length {
     match heap_length <= 1u64 {
         true -> {},
         false -> {
@@ -330,8 +324,7 @@ machine sort_calls_heapsort(
     buf: @mutable [CapturedCall],
     call_count: u64
 )
-    requires call_count <= buf.length
-{
+    requires call_count <= buf.length {
     match call_count <= 1u64 {
         true -> {},
         false -> {
@@ -349,8 +342,7 @@ machine binary_search_call_loop(
 ) -> bool
     requires lo <= hi
     requires hi <= sorted.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     match lo >= hi {
         true -> false,
         false -> {
@@ -383,8 +375,7 @@ machine verify_all_calls_loop(
     requires call_count <= calls.length
     requires admitted_count <= admitted.length
     requires index <= call_count
-    terminates by call_count - index
-{
+    terminates by call_count - index {
     match index < call_count {
         false -> ADMIT_OK,
         true ->
@@ -415,8 +406,7 @@ machine admit_single_call_loop(
     requires question_count <= questions.length
     requires consent_count <= sorted_consent.length
     requires index <= join_count
-    terminates by join_count - index
-{
+    terminates by join_count - index {
     match index < join_count {
         false ->
             match found {
@@ -474,7 +464,9 @@ machine admit_single_call_loop(
                                 false -> ADMIT_ERR_MISSING_DESCRIPTOR,
                                 true -> {
                                     let desc_machine: u64 = descriptors[d_idx].
+
                                     machine;
+
                                     let q_idx: u64 = find_question_loop(questions, question_count, join.question, 0u64);
                                     match q_idx < question_count {
                                         false -> ADMIT_ERR_MISSING_QUESTION,
@@ -560,8 +552,7 @@ machine collect_admitted_joins_loop(
     requires consent_count <= sorted_consent.length
     requires index <= join_count
     requires written <= scratch_admitted.length
-    terminates by join_count - index
-{
+    terminates by join_count - index {
     match index < join_count {
         false -> CollectAdmittedOut { status: ADMIT_OK, count: written },
         true -> {
@@ -613,7 +604,9 @@ machine collect_admitted_joins_loop(
                                 false -> CollectAdmittedOut { status: ADMIT_ERR_MISSING_DESCRIPTOR, count: written },
                                 true -> {
                                     let desc_machine: u64 = descriptors[d_idx].
+
                                     machine;
+
                                     let q_idx: u64 = find_question_loop(questions, question_count, join.question, 0u64);
                                     match q_idx < question_count {
                                         false -> CollectAdmittedOut { status: ADMIT_ERR_MISSING_QUESTION, count: written },
@@ -697,8 +690,7 @@ public machine admit_captured_execution(
     requires descriptor_count <= descriptors.length
     requires question_count <= questions.length
     requires consent_count <= sorted_consent.length
-    requires call_count <= calls.length
-{
+    requires call_count <= calls.length {
     match custody_matches(selections, artifact_custody_lo, artifact_custody_hi) {
         false -> ADMIT_ERR_WRONG_INVOCATION,
         true -> {

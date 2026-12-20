@@ -93,8 +93,7 @@ public machine op_possible(
 machine popcount16(
     mask: u64
 ) -> u64
-    ensures result <= 510u64
-{
+    ensures result <= 510u64 {
     let m: u64 = mask & 65535u64;
     let b1: u64 = (m & 21845u64) + ((m >> 1u64) & 21845u64);
     let b2: u64 = (b1 & 13107u64) + ((b1 >> 2u64) & 13107u64);
@@ -105,8 +104,7 @@ machine popcount16(
 machine popcount64(
     mask: u64
 ) -> u64
-    ensures result <= 64u64
-{
+    ensures result <= 64u64 {
     let total: u64 = popcount16(mask) + popcount16(mask >> 16u64) + popcount16(mask >> 32u64) + popcount16(mask >> 48u64);
     match total <= 64u64 {
         true -> total,
@@ -128,8 +126,7 @@ machine clear_bools(
     idx: u64
 )
     requires count <= flags.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             flags[idx] = false;
@@ -142,8 +139,7 @@ machine clear_bools(
 machine op_rank(
     term: OpTerm
 ) -> u64
-    ensures result <= 65u64
-{
+    ensures result <= 65u64 {
     match term.concrete {
         true -> 65u64,
         false -> popcount64(term.params)
@@ -173,8 +169,7 @@ machine lattice_rank_loop(
         && idx <= count
         && acc <= max_rank
     ensures result <= max_rank
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> acc,
         true -> {
@@ -205,8 +200,7 @@ machine lattice_remaining(
         && count <= out_trap.length
         && count <= out_abort.length
         && count <= out_diverge.length
-    ensures result <= count * RANK_PER_MACHINE
-{
+    ensures result <= count * RANK_PER_MACHINE {
     let max_rank: u64 = count * RANK_PER_MACHINE;
     max_rank - lattice_rank_loop(count, max_rank, out_reach, out_suspend, out_block, out_trap, out_abort, out_diverge, 0u64, 0u64)
 }
@@ -217,8 +211,7 @@ machine find_arg(
     len: u64,
     req: u64
 ) -> u64
-    ensures result <= args.length
-{
+    ensures result <= args.length {
     match start <= args.length && len <= args.length - start {
         false -> args.length,
         _ -> scan(args, start, len, req, 0u64)
@@ -233,8 +226,7 @@ machine find_arg(
     ) -> u64
         requires start <= args.length && len <= args.length - start && offset <= len
         ensures result <= args.length
-        terminates by len - offset
-    {
+        terminates by len - offset {
         transition offset < len {
             true ->
                 match args[start + offset].requirement == req {
@@ -286,8 +278,7 @@ public machine substitute_reach_into(
     ) -> ExpandOut
         requires used_args.length >= args.length && sp <= stack.length && req <= 64u64
         ensures result.next_sp <= stack.length
-        terminates by 64u64 - req
-    {
+        terminates by 64u64 - req {
         transition req < 64u64 {
             false -> ExpandOut { next_sp: sp, out_params: out_params, overflow: false },
             true ->
@@ -335,8 +326,7 @@ public machine substitute_reach_into(
         steps_left: u64
     ) -> ReachTerm
         requires used_args.length >= args.length && sp <= stack.length
-        terminates by steps_left
-    {
+        terminates by steps_left {
         transition sp > 0u64 {
             false -> ReachTerm { concrete: acc_concrete, params: acc_params },
             true ->
@@ -425,8 +415,7 @@ public machine substitute_operational_into(
     ) -> ExpandOut
         requires used_args.length >= args.length && sp <= stack.length && req <= 64u64
         ensures result.next_sp <= stack.length
-        terminates by 64u64 - req
-    {
+        terminates by 64u64 - req {
         transition req < 64u64 {
             false -> ExpandOut { next_sp: sp, out_params: out_params, overflow: false },
             true ->
@@ -473,8 +462,7 @@ public machine substitute_operational_into(
         steps_left: u64
     ) -> OpTerm
         requires used_args.length >= args.length && sp <= stack.length
-        terminates by steps_left
-    {
+        terminates by steps_left {
         transition sp > 0u64 {
             false -> OpTerm { concrete: false, params: acc_params },
             true ->
@@ -636,8 +624,7 @@ public machine derive_static_reach_into(
             && machines.length <= out_abort.length
             && machines.length <= out_diverge.length
             && idx <= machines.length
-        terminates by machines.length - idx
-    {
+        terminates by machines.length - idx {
         transition idx < machines.length {
             true -> {
                 let m: MachineStaticDesc = machines[idx];
@@ -665,8 +652,7 @@ public machine derive_static_reach_into(
         acc: ReachTerm
     ) -> ReachTerm
         requires offset <= len
-        terminates by len - offset
-    {
+        terminates by len - offset {
         transition offset < len {
             false -> acc,
             true ->
@@ -719,8 +705,7 @@ public machine derive_static_reach_into(
         acc: OpTerm
     ) -> OpTerm
         requires offset <= len
-        terminates by len - offset
-    {
+        terminates by len - offset {
         transition offset < len {
             false -> acc,
             true ->
@@ -786,8 +771,7 @@ public machine derive_static_reach_into(
             && machines.length <= out_abort.length
             && machines.length <= out_diverge.length
             && idx <= machines.length
-        terminates by machines.length - idx
-    {
+        terminates by machines.length - idx {
         transition idx < machines.length {
             false -> {},
             true -> {
@@ -845,8 +829,7 @@ public machine derive_static_reach_into(
             && machines.length <= out_abort.length
             && machines.length <= out_diverge.length
             && idx <= machines.length
-        terminates by machines.length - idx
-    {
+        terminates by machines.length - idx {
         transition idx < machines.length {
             false -> changed,
             true -> {
@@ -963,8 +946,7 @@ public machine derive_static_reach_into(
             && machines.length <= out_trap.length
             && machines.length <= out_abort.length
             && machines.length <= out_diverge.length
-        terminates by prev_rem
-    {
+        terminates by prev_rem {
         let changed: bool = sweep_machines(
             machines,
             contribs,
@@ -1037,8 +1019,7 @@ public machine derive_static_reach(
         && out_block.length >= machines.length
         && out_trap.length >= machines.length
         && out_abort.length >= machines.length
-        && out_diverge.length >= machines.length
-{
+        && out_diverge.length >= machines.length {
     mutable reach_stack: [ReachSubFrame; 64] = zero_value::<[ReachSubFrame; 64]>();
     mutable op_stack: [OpSubFrame; 64] = zero_value::<[OpSubFrame; 64]>();
     mutable used_args: [bool; 64] = zero_value::<[bool; 64]>();
@@ -1078,8 +1059,7 @@ public machine derive_static_reach(
             && machines.length <= out_abort.length
             && machines.length <= out_diverge.length
             && idx <= machines.length
-        terminates by machines.length - idx
-    {
+        terminates by machines.length - idx {
         transition idx < machines.length {
             false -> {},
             true -> {
@@ -1125,8 +1105,7 @@ machine binary_search_u64(
     requires count <= sorted.length
     requires low_index <= high_index
     requires high_index <= count
-    terminates by high_index - low_index
-{
+    terminates by high_index - low_index {
     transition low_index >= high_index {
         true -> false,
         false -> {
@@ -1180,8 +1159,7 @@ machine merge_service_rows(
     requires left_cursor <= left.length && right_cursor <= right.length
     requires written <= output.length
     ensures result.written <= output.length
-    terminates by output.length - written
-{
+    terminates by output.length - written {
     transition left_cursor == left.length && right_cursor == right.length {
         true -> UnionResult { written: written, capacity_error: false },
         _ -> {
@@ -1224,8 +1202,7 @@ public machine union_sorted_u64(
 ) -> UnionResult
     requires left_count <= left.length
     requires right_count <= right.length
-    ensures result.written <= output.length
-{
+    ensures result.written <= output.length {
     let left_row: @[u64] = @left[0u64..left_count];
     let right_row: @[u64] = @right[0u64..right_count];
     let fits: bool = match left_count <= output.length && right_count <= output.length {
@@ -1296,8 +1273,7 @@ machine param_catalog_contains(
     requires catalog_count <= catalog.length
     requires low_index <= catalog_count
     requires remaining_span <= catalog_count - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> false,
         false -> {
@@ -1335,8 +1311,7 @@ machine machine_id_exists(
     dense_machines: bool,
     target_machine: u64
 ) -> bool
-    requires machine_count <= machines.length
-{
+    requires machine_count <= machines.length {
     match dense_machines {
         true -> target_machine > 0u64 && target_machine - 1u64 < machine_count,
         false -> binary_search_u64(machines, machine_count, target_machine, 0u64, machine_count)
@@ -1357,8 +1332,7 @@ machine validate_actuals_loop(
     requires catalog_count <= catalog.length
     requires actual_count <= actuals.length
     requires cursor <= actual_count
-    terminates by actual_count - cursor
-{
+    terminates by actual_count - cursor {
     transition cursor >= actual_count {
         true -> VALIDATE_ARGS_OK,
         false -> {
@@ -1408,7 +1382,6 @@ public machine validate_callback_arguments(
 ) -> u8
     requires machine_count <= machines.length
     requires catalog_count <= catalog.length
-    requires actual_count <= actuals.length
-{
+    requires actual_count <= actuals.length {
     validate_actuals_loop(machines, machine_count, dense_machines, catalog, catalog_count, actuals, actual_count, 0u64)
 }

@@ -107,8 +107,7 @@ machine strictly_increasing_u64_loop(
     has_prev: bool,
     prev: u64
 ) -> bool
-    terminates by rem
-{
+    terminates by rem {
     match rem == 0u64 {
         true -> true,
         false ->
@@ -155,8 +154,7 @@ machine strictly_increasing_pair_loop(
     prev: PairKey
 ) -> bool
     requires idx <= items.length
-    terminates by items.length - idx
-{
+    terminates by items.length - idx {
     match idx >= items.length {
         true -> true,
         false ->
@@ -204,8 +202,7 @@ machine strictly_increasing_triple_loop(
     prev: TripleKey
 ) -> bool
     requires idx <= items.length
-    terminates by items.length - idx
-{
+    terminates by items.length - idx {
     match idx >= items.length {
         true -> true,
         false ->
@@ -234,8 +231,7 @@ machine validate_callbacks_loop(
     prev_idx: u64
 ) -> u32
     requires idx <= apps.length
-    terminates by apps.length - idx
-{
+    terminates by apps.length - idx {
     match idx >= apps.length {
         true -> OK,
         false -> {
@@ -280,8 +276,7 @@ machine validate_boundary_app_args_loop(
     idx: u64
 ) -> u32
     requires idx <= args.length
-    terminates by args.length - idx
-{
+    terminates by args.length - idx {
     match idx >= args.length {
         true -> OK,
         false -> {
@@ -318,8 +313,7 @@ machine validate_float_eq_loop(
     idx: u64
 ) -> u32
     requires idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     match idx >= rows.length {
         true -> OK,
         false -> {
@@ -344,8 +338,7 @@ machine validate_float_proj_loop(
     next_source_id: u64
 ) -> u32
     requires idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     match idx >= rows.length {
         true -> OK,
         false -> {
@@ -387,8 +380,7 @@ machine obs_strictly_increasing(
     has_prev: bool,
     prev_key: u64
 ) -> bool
-    terminates by rem
-{
+    terminates by rem {
     match rem == 0u64 {
         true -> true,
         false ->
@@ -415,8 +407,7 @@ machine slice_contains_u64(
     rem: u64,
     needle: u64
 ) -> bool
-    terminates by rem
-{
+    terminates by rem {
     match rem == 0u64 {
         true -> false,
         false ->
@@ -438,8 +429,7 @@ machine slice_contains_obs(
     key: u64,
     domain: u64
 ) -> bool
-    terminates by rem
-{
+    terminates by rem {
     match rem == 0u64 {
         true -> false,
         false ->
@@ -467,8 +457,7 @@ machine check_obs_subset(
     o_start: u64,
     o_rem: u64
 ) -> bool
-    terminates by o_rem
-{
+    terminates by o_rem {
     match o_rem == 0u64 {
         true -> true,
         false ->
@@ -527,8 +516,7 @@ machine validate_params_loop(
     idx: u64
 ) -> u32
     requires idx <= params.length
-    terminates by params.length - idx
-{
+    terminates by params.length - idx {
     match idx >= params.length {
         true -> OK,
         false -> {
@@ -605,8 +593,7 @@ machine check_claim_run_compatible(
 ) -> bool
     requires run_idx <= pos
     requires pos <= rows.length
-    terminates by pos - run_idx
-{
+    terminates by pos - run_idx {
     match run_idx >= pos {
         true -> true,
         false -> {
@@ -628,8 +615,7 @@ machine validate_reshuffles_loop(
 ) -> u32
     requires run_start <= idx
     requires idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     match idx >= rows.length {
         true -> OK,
         false -> {
@@ -681,8 +667,7 @@ machine tail_has_duplicate_discard(
     idx: u64
 ) -> bool
     requires idx <= actions.length
-    terminates by actions.length - idx
-{
+    terminates by actions.length - idx {
     match idx >= actions.length {
         true -> false,
         false -> {
@@ -700,8 +685,7 @@ machine validate_discards_loop(
     idx: u64
 ) -> u32
     requires idx <= actions.length
-    terminates by actions.length - idx
-{
+    terminates by actions.length - idx {
     match idx >= actions.length {
         true -> OK,
         false -> {
@@ -729,8 +713,7 @@ machine validate_output_pos_loop(
     idx: u64
 ) -> u32
     requires idx <= positions.length
-    terminates by positions.length - idx
-{
+    terminates by positions.length - idx {
     match idx >= positions.length {
         true -> OK,
         false ->

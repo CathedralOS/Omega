@@ -57,8 +57,7 @@ public machine find_scalar_block_index(
         blocks.length
         requires span <=
         blocks.length - low
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             false -> ScalarBlockLookup { found: false, block_index: 0u64 },
             true -> {
@@ -161,8 +160,7 @@ machine slice_contains_value(
 ) -> bool
     requires start_position <= end_position
     requires end_position <= values.length
-    terminates by end_position - start_position
-{
+    terminates by end_position - start_position {
     transition start_position < end_position {
         false -> false,
         true ->
@@ -191,8 +189,7 @@ machine append_value(
     value_id: u32
 ) -> u64
     requires written_count <= output.length
-    ensures result <= output.length
-{
+    ensures result <= output.length {
     transition written_count < output.length {
         false -> written_count,
         true -> {
@@ -210,8 +207,7 @@ machine append_checked_span(
     written_count: u64
 ) -> u64
     requires written_count <= output.length
-    ensures result <= output.length
-{
+    ensures result <= output.length {
     transition start_position <= values.length && span_length <= values.length - start_position {
         false -> written_count,
         true -> copy_span(values, start_position, start_position + span_length, output, written_count)
@@ -228,8 +224,7 @@ machine append_checked_span(
         requires end_position <= values.length
         requires written_count <= output.length
         ensures result <= output.length
-        terminates by end_position - cursor
-    {
+        terminates by end_position - cursor {
         transition cursor < end_position {
             false -> written_count,
             true -> {
@@ -468,8 +463,7 @@ public machine function_references_value(
     ) -> bool
         requires cursor <= end_position
         requires end_position <= instructions.length
-        terminates by end_position - cursor
-    {
+        terminates by end_position - cursor {
         transition cursor < end_position {
             false -> false,
             true ->
@@ -518,8 +512,7 @@ public machine function_references_value(
         requires block_index <=
         blocks.length
         terminates by
-        blocks.length - block_index
-    {
+        blocks.length - block_index {
         transition block_index < blocks.length {
             false -> false,
             true -> {

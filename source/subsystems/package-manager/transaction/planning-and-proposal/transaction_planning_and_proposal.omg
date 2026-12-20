@@ -93,8 +93,7 @@ machine contains_scheme_sep_loop(
     idx: u64
 ) -> bool
     requires idx <= s.length
-    terminates by s.length - idx
-{
+    terminates by s.length - idx {
     transition s.length >= 3 && idx <= s.length - 3 {
         true -> {
             match s[idx] == 58 && s[idx + 1] == 47 && s[idx + 2] == 47 {
@@ -112,8 +111,7 @@ machine contains_byte_from(
     idx: u64
 ) -> bool
     requires idx <= s.length
-    terminates by s.length - idx
-{
+    terminates by s.length - idx {
     transition idx < s.length {
         true -> {
             match s[idx] == needle {
@@ -130,8 +128,7 @@ machine has_at_then_colon_loop(
     idx: u64
 ) -> bool
     requires idx <= s.length
-    terminates by s.length - idx
-{
+    terminates by s.length - idx {
     transition idx < s.length {
         true -> {
             match s[idx] == 64 {
@@ -161,8 +158,7 @@ machine contains_u64_prefix(
     idx: u64
 ) -> bool
     requires len <= items.length, idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         true -> {
             match items[idx] == target {
@@ -183,8 +179,7 @@ machine lower_bound_u64(
 ) -> u64
     requires count <= items.length, low <= count, span <= count - low
     ensures result <= count
-    terminates by span
-{
+    terminates by span {
     transition span > 0 {
         true -> {
             let half: u64 = span / 2;
@@ -210,8 +205,7 @@ machine shift_u64_right(
     cursor: u64
 )
     requires insert_at <= cursor, cursor < items.length
-    terminates by cursor - insert_at
-{
+    terminates by cursor - insert_at {
     transition cursor > insert_at {
         true -> {
             items[cursor] = items[cursor - 1];
@@ -230,8 +224,7 @@ machine insert_sorted_unique_u64(
     target: u64
 ) -> SelectResult
     requires len <= items.length
-    ensures result.selected_len <= items.length
-{
+    ensures result.selected_len <= items.length {
     transition len == 0 {
         true -> {
             transition len < items.length {
@@ -291,8 +284,7 @@ machine collect_aliased_edges(
 ) -> SelectResult
     requires idx <= root_edges.length, count <= scratch.length
     ensures result.selected_len <= scratch.length
-    terminates by root_edges.length - idx
-{
+    terminates by root_edges.length - idx {
     transition idx < root_edges.length {
         true -> {
             let e: RootDepEdge = root_edges[idx];
@@ -320,8 +312,7 @@ machine append_unique_selected(
 ) -> SelectResult
     requires src_len <= src.length, idx <= src_len, out_len <= out.length
     ensures result.selected_len <= out.length
-    terminates by src_len - idx
-{
+    terminates by src_len - idx {
     transition idx < src_len {
         true -> {
             let pkg: u64 = src[idx];
@@ -355,8 +346,7 @@ machine lower_bound_package_name(
 ) -> u64
     requires low_index <= packages.length, remaining_span <= packages.length - low_index
     ensures result <= packages.length
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0 {
         true -> low_index,
         false -> {
@@ -391,8 +381,7 @@ machine scan_matching_package_name_run(
     matched_pkg: u64
 ) -> NameMatch
     requires package_index <= packages.length, found_count <= 2
-    terminates by packages.length - package_index
-{
+    terminates by packages.length - package_index {
     transition package_index < packages.length {
         true -> {
             let package: ClosurePackage = packages[package_index];
@@ -420,8 +409,7 @@ machine packages_sorted_by_name_step(
 ) -> bool
     requires idx >= 1
     requires idx <= packages.length
-    terminates by packages.length - idx
-{
+    terminates by packages.length - idx {
     transition idx == packages.length {
         true -> true,
         false -> {
@@ -451,8 +439,7 @@ machine scan_all_matching_package_names(
     matched_pkg: u64
 ) -> NameMatch
     requires package_index <= packages.length, found_count <= 2
-    terminates by packages.length - package_index
-{
+    terminates by packages.length - package_index {
     transition package_index < packages.length {
         true -> {
             let package: ClosurePackage = packages[package_index];
@@ -492,8 +479,7 @@ machine has_root_edge_for_alias(
     idx: u64
 ) -> bool
     requires idx <= root_edges.length
-    terminates by root_edges.length - idx
-{
+    terminates by root_edges.length - idx {
     transition idx < root_edges.length {
         true ->
             match root_edges[idx].alias_id == alias_id {
@@ -511,8 +497,7 @@ machine has_root_edge_for_alias_and_pkg(
     idx: u64
 ) -> bool
     requires idx <= root_edges.length
-    terminates by root_edges.length - idx
-{
+    terminates by root_edges.length - idx {
     transition idx < root_edges.length {
         true ->
             match root_edges[idx].alias_id == alias_id && root_edges[idx].selected_pkg_id == target_pkg {
@@ -534,8 +519,7 @@ machine prior_names_select_pkg(
     target_pkg: u64
 ) -> bool
     requires prev_idx <= limit_idx, limit_idx <= names.length
-    terminates by limit_idx - prev_idx
-{
+    terminates by limit_idx - prev_idx {
     transition prev_idx < limit_idx {
         true -> {
             let prev_name: u64 = names[prev_idx];
@@ -567,8 +551,7 @@ machine any_scratch_pkg_in_prior_names(
     scratch_len: u64
 ) -> bool
     requires limit_idx <= names.length, scratch_idx <= scratch_len, scratch_len <= scratch.length
-    terminates by scratch_len - scratch_idx
-{
+    terminates by scratch_len - scratch_idx {
     transition scratch_idx < scratch_len {
         true ->
             match prior_names_select_pkg(root_pkg_id, root_edges, packages, packages_sorted, names, 0, limit_idx, scratch[scratch_idx]) {
@@ -592,8 +575,7 @@ machine validate_select_update_packages_loop(
     out_len: u64
 ) -> SelectResult
     requires idx <= names.length, out_len <= out_cap
-    terminates by names.length - idx
-{
+    terminates by names.length - idx {
     transition idx < names.length {
         true -> {
             let name_id: u64 = names[idx];
@@ -683,8 +665,7 @@ machine select_update_packages_loop(
     out_len: u64
 ) -> SelectResult
     requires idx <= names.length, out_len <= out.length
-    terminates by names.length - idx
-{
+    terminates by names.length - idx {
     transition idx < names.length {
         true -> {
             let name_id: u64 = names[idx];
@@ -796,8 +777,7 @@ machine strictly_ascending_u64(
     idx: u64
 ) -> bool
     requires idx <= items.length
-    terminates by items.length - idx
-{
+    terminates by items.length - idx {
     transition items.length > 0 && idx < items.length - 1 {
         true -> {
             match items[idx] < items[idx + 1] {
@@ -859,8 +839,7 @@ machine u64_bsearch(
 ) -> LookupResult
     requires lo <= sorted.length
     requires span <= sorted.length - lo
-    terminates by span
-{
+    terminates by span {
     transition span > 0 {
         true -> {
             let span_minus_one: u64 = span - 1;
@@ -892,8 +871,7 @@ machine validate_resume_loop(
     matched: u64
 ) -> bool
     requires idx <= accepted_digests.length, matched <= requested_sorted.length
-    terminates by accepted_digests.length - idx
-{
+    terminates by accepted_digests.length - idx {
     transition idx < accepted_digests.length {
         true -> {
             let digest: u64 = accepted_digests[idx];
@@ -924,8 +902,7 @@ machine write_resume_indices_loop(
     matched: u64
 ) -> u64
     requires idx <= accepted_digests.length, matched <= out_indices.length, matched <= requested_sorted.length
-    terminates by accepted_digests.length - idx
-{
+    terminates by accepted_digests.length - idx {
     transition idx < accepted_digests.length && matched < requested_sorted.length {
         true -> {
             let digest: u64 = accepted_digests[idx];

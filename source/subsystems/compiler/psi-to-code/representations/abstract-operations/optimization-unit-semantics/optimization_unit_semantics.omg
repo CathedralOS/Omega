@@ -17,8 +17,7 @@ public machine ous_classify_callable_definition_kind(
     has_primary_invocation: bool,
     has_stored_definition: bool
 ) -> u64
-    reaches none
-{
+    reaches none {
     |ccc|::classify_callable_definition_kind(is_select_machine, is_opened_primitive_read, has_primary_invocation, has_stored_definition)
 }
 
@@ -35,8 +34,7 @@ public machine ous_build_kv_slices(
     out: @mutable [|rc|::KvPair],
     scratch: @mutable [|rc|::KvPair]
 ) -> |rc|::KvBuildResult
-    ensures result.count <= out.length
-{
+    ensures result.count <= out.length {
     |rc|::build_kv_slices(src, last_wins, out, scratch)
 }
 
@@ -45,8 +43,7 @@ public machine ous_lookup_kv_slices(
     count: u64,
     key: u64
 ) -> |rc|::OptU64
-    requires count <= rows.length
-{
+    requires count <= rows.length {
     |rc|::lookup_kv_slices(rows, count, key)
 }
 

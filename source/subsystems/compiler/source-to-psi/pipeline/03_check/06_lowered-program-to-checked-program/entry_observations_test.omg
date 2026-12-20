@@ -11,8 +11,7 @@ public trait EntryObservationTests {
 machine expect(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition condition {
         true -> {},
         false -> {
@@ -26,8 +25,7 @@ machine expect(
 // invalidate the first element even though the array local is unchanged.
 public machine test_selected_element_after_exclusive_call()
     satisfies EntryObservationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     exercise(false);
     exercise(true);
 }
@@ -35,8 +33,7 @@ public machine test_selected_element_after_exclusive_call()
 machine exercise(
     writes: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |types|::TypedSyntaxSideTable;
     |types|::init_typed_side_table(@mutable typed);
     let word: u32 = |types|::TYPE_U64;

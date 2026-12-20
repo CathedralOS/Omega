@@ -43,8 +43,7 @@ public DarwinCpuTopologyHost satisfies |cpu_topology|::CpuTopologyHost {
     ) -> |cpu_topology|::CpuTopology
         reaches |core_wait|::WaitWake
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         // "hw.physicalcpu\0"
         let key_phys: [u8; 32] = [
             104u8,
@@ -342,8 +341,7 @@ public DarwinCpuTopologyHost satisfies |cpu_topology|::CpuTopologyHost {
         ) -> u64
             reaches |core_wait|::WaitWake
             crashes? Trap
-            crashes? Abort
-        {
+            crashes? Abort {
             mutable value: u64 = 0u64;
             mutable size: u64 = 8u64;
             let rc: i32 = DarwinCpuTopologyIo::sysctlbyname(key, @mutable value, @mutable size, 0u64, 0u64);
@@ -357,8 +355,7 @@ public DarwinCpuTopologyHost satisfies |cpu_topology|::CpuTopologyHost {
         ) -> u64
             reaches |core_wait|::WaitWake
             crashes? Trap
-            crashes? Abort
-        {
+            crashes? Abort {
             let raw: i64 = DarwinCpuTopologyIo::sysconf(58i32);
             transition raw > 0i64 {
                 true -> raw as u64,

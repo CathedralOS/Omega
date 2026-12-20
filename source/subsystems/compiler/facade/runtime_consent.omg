@@ -244,8 +244,7 @@ public data ConsentComparisonResult [copy] {
 
 public machine digest32_zero(
 ) -> Digest32
-    reaches none
-{
+    reaches none {
     Digest32 {
         bytes: [
             0u8,
@@ -287,8 +286,7 @@ public machine digest32_zero(
 public machine digest32_filled(
     fill_byte: u8
 ) -> Digest32
-    reaches none
-{
+    reaches none {
     Digest32 {
         bytes: [
             fill_byte,
@@ -330,8 +328,7 @@ public machine digest32_filled(
 public machine digest32_is_zero(
     digest: Digest32
 ) -> bool
-    reaches none
-{
+    reaches none {
     check_zero(digest, 0u64)
 
     machine check_zero(
@@ -340,8 +337,7 @@ public machine digest32_is_zero(
     ) -> bool
         reaches none
         requires byte_index <= 32u64
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         match byte_index < 32u64 {
             false -> true,
             true ->
@@ -357,8 +353,7 @@ public machine compare_digest32(
     left: Digest32,
     right: Digest32
 ) -> u8
-    reaches none
-{
+    reaches none {
     compare_bytes(left, right, 0u64)
 
     machine compare_bytes(
@@ -368,8 +363,7 @@ public machine compare_digest32(
     ) -> u8
         reaches none
         requires byte_index <= 32u64
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         match byte_index < 32u64 {
             false -> ORDERING_EQUAL,
             true -> {
@@ -392,8 +386,7 @@ public machine digest32_equals(
     left: Digest32,
     right: Digest32
 ) -> bool
-    reaches none
-{
+    reaches none {
     compare_digest32(left, right) == ORDERING_EQUAL
 }
 
@@ -403,8 +396,7 @@ public machine compare_text_spans(
     right_pool: @[u8],
     right_span: TextSpan
 ) -> u8
-    reaches none
-{
+    reaches none {
     let left_offset: u64 = left_span.offset as u64;
     let left_length: u64 = left_span.length as u64;
     let right_offset: u64 = right_span.offset as u64;
@@ -447,8 +439,7 @@ public machine compare_text_spans(
         requires position <= common_length
         requires left_start <= left_bytes.length && common_length <= left_bytes.length - left_start
         requires right_start <= right_bytes.length && common_length <= right_bytes.length - right_start
-        terminates by common_length - position
-    {
+        terminates by common_length - position {
         match position < common_length {
             false ->
                 match left_total < right_total {
@@ -481,23 +472,20 @@ public machine text_spans_equal(
     right_pool: @[u8],
     right_span: TextSpan
 ) -> bool
-    reaches none
-{
+    reaches none {
     compare_text_spans(left_pool, left_span, right_pool, right_span) == ORDERING_EQUAL
 }
 
 machine consent_error_diagnostic(
     message_code: u32
 ) -> |outcome|::DiagnosticRecord
-    reaches none
-{
+    reaches none {
     |outcome|::diagnostic_with_refusal_kind(|outcome|::diagnostic_error(message_code), |outcome|::REFUSAL_KIND_DRIVER_RUNTIME_CONSENT_INVALID)
 }
 
 public machine nominal_identity_empty(
 ) -> PackageReviewNominalIdentity
-    reaches none
-{
+    reaches none {
     PackageReviewNominalIdentity {
         owner_kind: NOMINAL_OWNER_PACKAGE,
         owner_digest: digest32_zero(),
@@ -511,8 +499,7 @@ public machine nominal_identity_equals(
     right: PackageReviewNominalIdentity,
     right_pool: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     left.owner_kind == right.owner_kind && digest32_equals(left.owner_digest, right.owner_digest) && text_spans_equal(
         left_pool,
         left.path,
@@ -529,8 +516,7 @@ public machine reviewed_service_declaration_from(
     binding: AcceptedSemanticBinding,
     binding_text_pool: @[u8]
 ) -> ReviewedServiceDeclarationResult
-    reaches none
-{
+    reaches none {
     scan_candidates(candidates, candidate_text_pool, binding, binding_text_pool, 0u64, 0u64, 0u64)
 
     machine scan_candidates(
@@ -544,8 +530,7 @@ public machine reviewed_service_declaration_from(
     ) -> ReviewedServiceDeclarationResult
         reaches none
         requires candidate_index <= entries.length
-        terminates by entries.length - candidate_index
-    {
+        terminates by entries.length - candidate_index {
         match candidate_index < entries.length {
             false ->
                 match match_count == 1u64 {
@@ -598,8 +583,7 @@ public machine reviewed_nominal_identity_from(
     owner_digest: Digest32,
     authored_path: TextSpan
 ) -> ReviewedNominalIdentityResult
-    reaches none
-{
+    reaches none {
     let valid_owner: bool = owner_kind == NOMINAL_OWNER_PACKAGE || owner_kind == NOMINAL_OWNER_TOOLCHAIN_SOURCE;
     match valid_owner {
         false ->
@@ -638,8 +622,7 @@ public machine reviewed_service_declaration(
     binding: AcceptedSemanticBinding,
     binding_text_pool: @[u8]
 ) -> ReviewedServiceDeclarationResult
-    reaches none
-{
+    reaches none {
     scan_traits(traits, source_text_pool, binding, binding_text_pool, 0u64, 0u64, 0u64)
 
     machine scan_traits(
@@ -653,8 +636,7 @@ public machine reviewed_service_declaration(
     ) -> ReviewedServiceDeclarationResult
         reaches none
         requires trait_index <= entries.length
-        terminates by entries.length - trait_index
-    {
+        terminates by entries.length - trait_index {
         match trait_index < entries.length {
             false ->
                 match match_count == 1u64 {
@@ -704,8 +686,7 @@ public machine reviewed_service_declaration(
 public machine reviewed_nominal_identity(
     custody: SymbolCustodyRecord
 ) -> ReviewedNominalIdentityResult
-    reaches none
-{
+    reaches none {
     match custody.symbol_valid {
         false ->
             ReviewedNominalIdentityResult {
@@ -750,8 +731,7 @@ public machine reviewed_nominal_identity(
         authored_path_ok: bool,
         authored_path: TextSpan
     ) -> ReviewedNominalIdentityResult
-        reaches none
-    {
+        reaches none {
         match authored_path_ok {
             false ->
                 ReviewedNominalIdentityResult {
@@ -769,8 +749,7 @@ machine compare_realized_rows(
     right: RealizedPermissionRow,
     text_pool: @[u8]
 ) -> u8
-    reaches none
-{
+    reaches none {
     let schema_order: u8 = compare_digest32(left.service_schema, right.service_schema);
     match schema_order == ORDERING_EQUAL {
         false -> schema_order,
@@ -788,8 +767,7 @@ public machine realized_service_permissions_new_slice(
     output: @mutable [RealizedPermissionRow],
     out_count: @mutable u64
 ) -> u32
-    reaches none
-{
+    reaches none {
     $out_count = 0u64;
     match rows.length <= output.length {
         false -> CONSENT_ERROR_PERMISSIONS_CAPACITY_EXCEEDED,
@@ -826,8 +804,7 @@ public machine realized_service_permissions_new_slice(
     ) -> u32
         reaches none
         requires row_index <= input_rows.length && input_rows.length <= destination.length
-        terminates by input_rows.length - row_index
-    {
+        terminates by input_rows.length - row_index {
         match row_index < input_rows.length {
             false -> CONSENT_OK,
             true -> {
@@ -860,8 +837,7 @@ public machine realized_service_permissions_new_slice(
         total_count: u64
     )
         reaches none
-        requires total_count <= table.length
-    {
+        requires total_count <= table.length {
         match total_count > 1u64 {
             false -> {},
             true -> {
@@ -880,8 +856,7 @@ public machine realized_service_permissions_new_slice(
     )
         reaches none
         requires heap_size <= table.length && parent_index < heap_size
-        terminates by parent_index
-    {
+        terminates by parent_index {
         sift_rows_heap_down(table, text_pool, heap_size, parent_index);
         match parent_index == 0u64 {
             true -> {},
@@ -896,8 +871,7 @@ public machine realized_service_permissions_new_slice(
     )
         reaches none
         requires remaining_size <= table.length
-        terminates by remaining_size
-    {
+        terminates by remaining_size {
         match remaining_size <= 1u64 {
             true -> {},
             false -> {
@@ -919,8 +893,7 @@ public machine realized_service_permissions_new_slice(
     )
         reaches none
         requires heap_size <= table.length && root_index < heap_size
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         match root_index < remaining_after_root {
             false -> {},
@@ -959,8 +932,7 @@ public machine realized_service_permissions_new_slice(
     ) -> u32
         reaches none
         requires total_count <= table.length && pair_index >= 1u64 && pair_index <= total_count
-        terminates by total_count - pair_index
-    {
+        terminates by total_count - pair_index {
         match pair_index < total_count {
             false -> CONSENT_OK,
             true -> {
@@ -982,8 +954,7 @@ public machine realized_service_permissions_new(
     identity_text_pool: @[u8],
     output: @mutable RealizedServicePermissions
 ) -> u32
-    reaches none
-{
+    reaches none {
     mutable count: u64 = 0u64;
     let status: u32 = realized_service_permissions_new_slice(rows, identities, identity_text_pool, @mutable output.rows[..], @mutable count);
     output.row_count = count;
@@ -1000,8 +971,7 @@ public machine lookup_realized_permission_slice(
     target_requirement_pool: @[u8],
     target_requirement_span: TextSpan
 ) -> RealizedPermissionLookup
-    reaches none
-{
+    reaches none {
     match count == 0u64 || count > rows.length {
         true -> RealizedPermissionLookup {
                 found: false,
@@ -1070,8 +1040,7 @@ public machine lookup_realized_permission_slice(
         requirement_pool: @[u8],
         requirement_span: TextSpan
     ) -> u8
-        reaches none
-    {
+        reaches none {
         let schema_order: u8 = compare_digest32(candidate.service_schema, schema_key);
         match schema_order == ORDERING_EQUAL {
             false -> schema_order,
@@ -1090,8 +1059,7 @@ public machine lookup_realized_permission_slice(
     ) -> RealizedPermissionLookup
         reaches none
         requires lower_bound <= upper_bound && upper_bound < table.length
-        terminates by upper_bound - lower_bound
-    {
+        terminates by upper_bound - lower_bound {
         transition lower_bound < upper_bound {
             false -> RealizedPermissionLookup {
                     found: false,
@@ -1168,8 +1136,7 @@ public machine lookup_realized_permission(
     target_requirement_pool: @[u8],
     target_requirement_span: TextSpan
 ) -> RealizedPermissionLookup
-    reaches none
-{
+    reaches none {
     lookup_realized_permission_slice(
         @realized.rows[..],
         realized.row_count,
@@ -1191,8 +1158,7 @@ public machine realized_supplied_requirement_slice(
     binding_text_pool: @[u8],
     grant: ServiceTerminalAuthorityPermission
 ) -> SuppliedRequirementResult
-    reaches none
-{
+    reaches none {
     match digest32_equals(grant.service_schema, normalized_schema_digest) {
         false ->
             SuppliedRequirementResult {
@@ -1258,8 +1224,7 @@ public machine realized_supplied_requirement(
     binding_text_pool: @[u8],
     grant: ServiceTerminalAuthorityPermission
 ) -> SuppliedRequirementResult
-    reaches none
-{
+    reaches none {
     realized_supplied_requirement_slice(
         @realized.rows[..],
         realized.row_count,
@@ -1275,8 +1240,7 @@ public machine compare_component_assumptions(
     left: PackagePolicyComponentAssumption,
     right: PackagePolicyComponentAssumption
 ) -> u8
-    reaches none
-{
+    reaches none {
     let component_order: u8 = compare_digest32(left.component, right.component);
     match component_order == ORDERING_EQUAL {
         false -> component_order,
@@ -1308,8 +1272,7 @@ public machine collect_component_assumptions_slice(
     output: @mutable [PackagePolicyComponentAssumption],
     out_count: @mutable u64
 ) -> |outcome|::DiagnosticRecord
-    reaches none
-{
+    reaches none {
     $out_count = 0u64;
     match inputs.length <= output.length {
         false -> consent_error_diagnostic(CONSENT_ERROR_COMPONENT_ASSUMPTIONS_CAPACITY),
@@ -1337,8 +1300,7 @@ public machine collect_component_assumptions_slice(
     ) -> u32
         reaches none
         requires entry_index <= entries.length && entries.length <= destination.length
-        terminates by entries.length - entry_index
-    {
+        terminates by entries.length - entry_index {
         match entry_index < entries.length {
             false -> CONSENT_OK,
             true -> {
@@ -1363,8 +1325,7 @@ public machine collect_component_assumptions_slice(
         total_count: u64
     )
         reaches none
-        requires total_count <= list.length
-    {
+        requires total_count <= list.length {
         match total_count > 1u64 {
             false -> {},
             true -> {
@@ -1382,8 +1343,7 @@ public machine collect_component_assumptions_slice(
     )
         reaches none
         requires heap_size <= list.length && parent_index < heap_size
-        terminates by parent_index
-    {
+        terminates by parent_index {
         sift_assumptions_heap_down(list, heap_size, parent_index);
         match parent_index == 0u64 {
             true -> {},
@@ -1397,8 +1357,7 @@ public machine collect_component_assumptions_slice(
     )
         reaches none
         requires remaining_size <= list.length
-        terminates by remaining_size
-    {
+        terminates by remaining_size {
         match remaining_size <= 1u64 {
             true -> {},
             false -> {
@@ -1419,8 +1378,7 @@ public machine collect_component_assumptions_slice(
     )
         reaches none
         requires heap_size <= list.length && root_index < heap_size
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         match root_index < remaining_after_root {
             false -> {},
@@ -1457,8 +1415,7 @@ public machine collect_component_assumptions(
     inputs: @[ComponentAssumptionInput],
     output: @mutable ComponentAssumptionList
 ) -> |outcome|::DiagnosticRecord
-    reaches none
-{
+    reaches none {
     mutable count: u64 = 0u64;
     let diag: |outcome|::DiagnosticRecord = collect_component_assumptions_slice(inputs, @mutable output.rows[..], @mutable count);
     output.row_count = count;
@@ -1471,8 +1428,7 @@ public machine verify_selected_provider_grants(
     authored_grants: @[RootProviderGrantRow],
     target_profile_id: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     check_authored(selected_grants, authored_grants, target_profile_id, 0u64)
 
     machine check_authored(
@@ -1483,8 +1439,7 @@ public machine verify_selected_provider_grants(
     ) -> bool
         reaches none
         requires authored_index <= authored.length
-        terminates by authored.length - authored_index
-    {
+        terminates by authored.length - authored_index {
         match authored_index < authored.length {
             false -> true,
             true -> {
@@ -1504,8 +1459,7 @@ public machine verify_selected_provider_grants(
     ) -> bool
         reaches none
         requires selected_index <= selected.length
-        terminates by selected.length - selected_index
-    {
+        terminates by selected.length - selected_index {
         match selected_index < selected.length {
             false -> false,
             true -> {
@@ -1526,8 +1480,7 @@ public machine verify_selected_provider_grants(
 machine consent_comparison_failure(
     error_code: u32
 ) -> ConsentComparisonResult
-    reaches none
-{
+    reaches none {
     ConsentComparisonResult {
         ok: false,
         matched_permission_count: 0u64,
@@ -1549,8 +1502,7 @@ machine verify_lock_match_slices(
     actual_pool: @[u8],
     actual_assumptions: @[PackagePolicyComponentAssumption]
 ) -> ConsentComparisonResult
-    reaches none
-{
+    reaches none {
     let header_ok: bool = digest32_equals(lock_expected_package, package_id) && lock_expected_target_profile_id == profile_id && lock_permissions.length == actual_permission_count
         && actual_permission_count <= actual_permissions.length && lock_assumptions.length == actual_assumptions.length;
     match header_ok {
@@ -1583,8 +1535,7 @@ machine verify_lock_match_slices(
         requires permission_index <= total_permissions
         requires total_permissions <= lock_rows.length
         requires total_permissions <= actual_rows.length
-        terminates by total_permissions - permission_index
-    {
+        terminates by total_permissions - permission_index {
         match permission_index < total_permissions {
             false -> true,
             true -> {
@@ -1610,8 +1561,7 @@ machine verify_lock_match_slices(
         requires assumption_index <= total_assumptions
         requires total_assumptions <= lock_rows.length
         requires total_assumptions <= actual_rows.length
-        terminates by total_assumptions - assumption_index
-    {
+        terminates by total_assumptions - assumption_index {
         match assumption_index < total_assumptions {
             false -> true,
             true -> {
@@ -1655,8 +1605,7 @@ public machine compare_runtime_consent_slices(
     realized_scratch: @mutable [RealizedPermissionRow],
     collected_scratch: @mutable [RuntimeServicePermission]
 ) -> ConsentComparisonResult
-    reaches none
-{
+    reaches none {
     match has_product_package {
         false -> consent_comparison_failure(CONSENT_ERROR_MISSING_PRODUCT_PACKAGE_IDENTITY),
         true ->
@@ -1722,8 +1671,7 @@ public machine compare_runtime_consent_slices(
     ) -> u64
         reaches none
         requires declaration_index <= declarations.length
-        terminates by declarations.length - declaration_index
-    {
+        terminates by declarations.length - declaration_index {
         match declaration_index < declarations.length {
             false -> declarations.length,
             true -> {
@@ -1750,8 +1698,7 @@ public machine compare_runtime_consent_slices(
     ) -> u64
         reaches none
         requires requirement_index <= requirements.length
-        terminates by requirements.length - requirement_index
-    {
+        terminates by requirements.length - requirement_index {
         match requirement_index < requirements.length {
             false -> requirements.length,
             true -> {
@@ -1781,8 +1728,7 @@ public machine compare_runtime_consent_slices(
     ) -> u32
         reaches none
         requires grant_index <= grants.length
-        terminates by grants.length - grant_index
-    {
+        terminates by grants.length - grant_index {
         match grant_index < grants.length {
             false -> CONSENT_OK,
             true -> {
@@ -1862,8 +1808,7 @@ public machine compare_runtime_consent_slices(
     ) -> u32
         reaches none
         requires binding_index <= binding_entries.length
-        terminates by binding_entries.length - binding_index
-    {
+        terminates by binding_entries.length - binding_index {
         match binding_index < binding_entries.length {
             false -> CONSENT_OK,
             true -> {
@@ -1967,8 +1912,7 @@ public machine compare_runtime_consent(
     service_declarations: @[RuntimeServiceDeclarationRecord],
     declaration_text_pool: @[u8]
 ) -> ConsentComparisonResult
-    reaches none
-{
+    reaches none {
     match has_product_package {
         false -> consent_comparison_failure(CONSENT_ERROR_MISSING_PRODUCT_PACKAGE_IDENTITY),
         true ->
@@ -2030,8 +1974,7 @@ public machine compare_runtime_consent(
     ) -> u64
         reaches none
         requires declaration_index <= declarations.length
-        terminates by declarations.length - declaration_index
-    {
+        terminates by declarations.length - declaration_index {
         match declaration_index < declarations.length {
             false -> declarations.length,
             true -> {
@@ -2059,8 +2002,7 @@ public machine compare_runtime_consent(
         reaches none
         requires service.requirement_count <= MAX_BINDING_GRANTS
         requires requirement_index <= service.requirement_count
-        terminates by service.requirement_count - requirement_index
-    {
+        terminates by service.requirement_count - requirement_index {
         match requirement_index < service.requirement_count {
             false -> MAX_BINDING_GRANTS,
             true -> {
@@ -2087,8 +2029,7 @@ public machine compare_runtime_consent(
         reaches none
         requires binding.permission_count <= MAX_BINDING_GRANTS
         requires grant_index <= binding.permission_count
-        terminates by binding.permission_count - grant_index
-    {
+        terminates by binding.permission_count - grant_index {
         match grant_index < binding.permission_count {
             false -> CONSENT_OK,
             true -> {
@@ -2157,8 +2098,7 @@ public machine compare_runtime_consent(
     ) -> u32
         reaches none
         requires binding_index <= binding_entries.length
-        terminates by binding_entries.length - binding_index
-    {
+        terminates by binding_entries.length - binding_index {
         match binding_index < binding_entries.length {
             false -> CONSENT_OK,
             true -> {

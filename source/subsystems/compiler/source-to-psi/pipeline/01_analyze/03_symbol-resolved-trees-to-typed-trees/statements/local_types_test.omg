@@ -8,8 +8,7 @@ public trait Stage03LocalTypesTests {
 machine expect_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         false -> {
@@ -20,8 +19,7 @@ machine expect_true(
 
 public machine test_local_types_tail_append_insert_and_publish()
     satisfies Stage03LocalTypesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable rows: [|lt|::LocalTypeRow; 6];
     let s10: |lt|::SymbolKey = |lt|::SymbolKey { valid: true, arena_index: 10u32, generation: 1u32 };
     let s20: |lt|::SymbolKey = |lt|::SymbolKey { valid: true, arena_index: 20u32, generation: 1u32 };
@@ -61,8 +59,7 @@ public machine test_local_types_tail_append_insert_and_publish()
 
 public machine test_expression_meaning_site_sorted_fast_path()
     satisfies Stage03LocalTypesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ordered: [|lt|::MeaningSite; 3] = [
         |lt|::MeaningSite { expr_arena_index: 5u32, is_local: false, meaning_kind: 1u8 },
         |lt|::MeaningSite { expr_arena_index: 5u32, is_local: true, meaning_kind: 2u8 },
@@ -78,8 +75,7 @@ public machine test_expression_meaning_site_sorted_fast_path()
 
 public machine test_expression_meaning_and_result_type_dispatch()
     satisfies Stage03LocalTypesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Single-pass expression meaning site classification.
     expect_true(|lt|::classify_expression_meaning_site(|lt|::EXPR_NODE_BINARY, true, false, false, false, false, false) == |lt|::SITE_FLAG_OPERATOR);
     expect_true(|lt|::classify_expression_meaning_site(|lt|::EXPR_NODE_BINARY, false, false, false, false, false, false) == |lt|::SITE_FLAG_NONE);
@@ -110,8 +106,7 @@ public machine test_expression_meaning_and_result_type_dispatch()
 
 public machine test_statement_call_and_proposition_dispatch()
     satisfies Stage03LocalTypesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     expect_true(|lt|::classify_call_statement_dispatch(true, true, false) == |lt|::CALL_STMT_DISPATCH_CODE_LAYOUT);
     expect_true(|lt|::classify_call_statement_dispatch(true, true, true) == |lt|::CALL_STMT_DISPATCH_RUNTIME_VALUE);
     expect_true(|lt|::classify_call_statement_dispatch(false, true, false) == |lt|::CALL_STMT_DISPATCH_DIRECT);
@@ -135,8 +130,7 @@ machine declare_and_publish_open_loop(
 )
     requires slots.length > 0u64 && remaining <= 100u32
     crashes? Trap
-    terminates by remaining as u64
-{
+    terminates by remaining as u64 {
     match remaining == 0u32 {
         true -> {},
         false -> {
@@ -155,8 +149,7 @@ machine declare_and_publish_open_loop(
 
 public machine test_local_types_open_table_inline_and_spill()
     satisfies Stage03LocalTypesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_row: |lt|::LocalTypeRow = |lt|::LocalTypeRow {
         symbol: |lt|::SymbolKey { valid: false, arena_index: 0u32, generation: 0u32 },
         has_type: false,

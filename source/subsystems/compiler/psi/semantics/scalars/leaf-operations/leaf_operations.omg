@@ -158,8 +158,7 @@ public machine value_types_are_dense(
         idx: u64
     ) -> bool
         requires idx <= rows.length
-        terminates by rows.length - idx
-    {
+        terminates by rows.length - idx {
         transition idx < rows.length {
             false -> true,
             true ->
@@ -184,8 +183,7 @@ machine value_types_strictly_sorted(
         idx: u64
     ) -> bool
         requires idx >= 1u64 && idx <= xs.length
-        terminates by xs.length - idx
-    {
+        terminates by xs.length - idx {
         transition idx < xs.length {
             false -> true,
             true ->
@@ -233,8 +231,7 @@ public machine lookup_value_type(
     ) -> ValueLookup
         requires lo <= rows.length
         requires span <= rows.length - lo
-        terminates by span
-    {
+        terminates by span {
         transition span == 0u64 {
             true -> ValueLookup { found: false, scalar_type: empty_ty },
             false -> {

@@ -133,8 +133,7 @@ machine pool_eq(
     len: u64,
     name: @[u8]
 ) -> bool
-    requires start <= pool.length && len <= pool.length - start
-{
+    requires start <= pool.length && len <= pool.length - start {
     match name.length == len {
         true -> loop_cmp(pool, start, name, 0u64),
         _ -> false
@@ -147,8 +146,7 @@ machine pool_eq(
         byte_index: u64
     ) -> bool
         requires start <= pool.length && name.length <= pool.length - start && byte_index <= name.length
-        terminates by name.length - byte_index
-    {
+        terminates by name.length - byte_index {
         transition byte_index < name.length {
             true ->
                 match pool[start + byte_index] == name[byte_index] {
@@ -189,8 +187,7 @@ machine target_index(
     index: u64
 ) -> u8
     requires index <= starts.length
-    terminates by starts.length - index
-{
+    terminates by starts.length - index {
     transition index < starts.length && index < lengths.length && index < 255u64 {
         false -> TARGET_NONE,
         true -> {
@@ -219,8 +216,7 @@ public machine product_target_write_canonical_name(
     out: @mutable [u8],
     pos: u64
 ) -> |cb|::WriteResult
-    requires pos <= out.length
-{
+    requires pos <= out.length {
     let target_index: u64 = target as u64;
     match target_index < 17u64 {
         false -> |cb|::WriteResult { ok: false, next_pos: pos },
@@ -232,8 +228,7 @@ public machine product_target_write_canonical_name(
         out: @mutable [u8],
         pos: u64
     ) -> |cb|::WriteResult
-        requires target_index < 17u64 && pos <= out.length
-    {
+        requires target_index < 17u64 && pos <= out.length {
         let start: u64 = TARGET_NAME_START[target_index];
         let len: u64 = TARGET_NAME_LEN[target_index];
         |cb|::write_bytes(out, pos, @TARGET_NAME_POOL[start..(start + len)])
@@ -245,8 +240,7 @@ public machine product_target_write_source_case(
     out: @mutable [u8],
     pos: u64
 ) -> |cb|::WriteResult
-    requires pos <= out.length
-{
+    requires pos <= out.length {
     let target_index: u64 = target as u64;
     match target_index < 17u64 {
         false -> |cb|::WriteResult { ok: false, next_pos: pos },
@@ -258,8 +252,7 @@ public machine product_target_write_source_case(
         out: @mutable [u8],
         pos: u64
     ) -> |cb|::WriteResult
-        requires target_index < 17u64 && pos <= out.length
-    {
+        requires target_index < 17u64 && pos <= out.length {
         let start: u64 = TARGET_CASE_START[target_index];
         let len: u64 = TARGET_CASE_LEN[target_index];
         |cb|::write_bytes(out, pos, @TARGET_CASE_POOL[start..(start + len)])

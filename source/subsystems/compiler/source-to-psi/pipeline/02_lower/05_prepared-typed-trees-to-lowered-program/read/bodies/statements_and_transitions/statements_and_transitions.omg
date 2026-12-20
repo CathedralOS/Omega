@@ -22,8 +22,7 @@ public machine collect_type_const_checks(
     work: @mutable [u64],
     out_exprs: @mutable [u64]
 ) -> |stmts|::ConstCheckResult
-    ensures result.out_len <= out_exprs.length
-{
+    ensures result.out_len <= out_exprs.length {
     |stmts|::collect_type_const_checks(is_mathematical, is_relevant, type_is_inferred, names_indexed_data, nodes, arg_handles, root, work, out_exprs)
 }
 
@@ -39,8 +38,7 @@ public machine collect_type_const_checks_into(
     visited: @mutable [bool],
     out_exprs: @mutable [u64]
 ) -> |stmts|::ConstCheckResult
-    ensures result.out_len <= out_exprs.length
-{
+    ensures result.out_len <= out_exprs.length {
     |stmts|::collect_type_const_checks_into(
         is_mathematical,
         is_relevant,

@@ -61,8 +61,7 @@ public trait PsiToNativeVerificationTests {
 }
 
 public machine with_verification_bufs<const Test: VerificationTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: VerificationTestBufs;
     Test(@mutable bufs);
 }
@@ -70,8 +69,7 @@ public machine with_verification_bufs<const Test: VerificationTestFn>()
 machine require_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition condition {
         true -> {},
         false -> {
@@ -484,8 +482,7 @@ public machine test_published_container_object_and_runtime_custody(
     bufs: @mutable VerificationTestBufs
 )
     satisfies PsiToNativeVerificationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Positive twins: valid ELF64 (x86_64 and AArch64), PE32+ (x86_64), and Mach-O 64-bit (ARM64).
     let elf_x64: [u8; 64] = build_valid_elf64_header(62u8, 0u8);
     let elf_x64_desc: |published_verifier|::PublishedContainerDescriptor = |published_verifier|::PublishedContainerDescriptor {
@@ -742,8 +739,7 @@ public machine test_isa_conformance_positive_and_negative(
     bufs: @mutable VerificationTestBufs
 )
     satisfies PsiToNativeVerificationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     init_valid_effect_catalog(@mutable bufs.effect_catalog, |isa_conformance|::ARCH_X86_64);
     let syscall_accesses: [u8; 2] = [
         |isa_conformance|::OPERAND_ACCESS_WRITE,
@@ -798,8 +794,7 @@ public machine test_installation_provider_and_binding_admission(
     bufs: @mutable VerificationTestBufs
 )
     satisfies PsiToNativeVerificationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let install_input: |admission_verifier|::InstallationAdmissionInput = |admission_verifier|::InstallationAdmissionInput {
         program: |inst_guards|::BoundInstalledEntry { psi: 500u64, target: 1u32, machine_id: 2u32 },
         cohort_psi: 500u64,
@@ -1237,8 +1232,7 @@ public machine test_stage_validators_intrinsics_components_and_exclusions(
     bufs: @mutable VerificationTestBufs
 )
     satisfies PsiToNativeVerificationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let name_pool: [u8; 23] = "FactTransportAccounting";
     let name_spans: [|stage_validators|::NameSpan; 1] = [|stage_validators|::NameSpan { offset: 0u64, len: 23u64 }];
     let stage_components: [|stage_validators|::ComponentProductCheck; 1] = [|stage_validators|::ComponentProductCheck { has_retained_originals: true, target_op_ok: true, fixed_frame_ok: true, fact_transport_ok: true }];
@@ -1419,8 +1413,7 @@ public machine test_combined_native_trust_boundary_verdict(
     bufs: @mutable VerificationTestBufs
 )
     satisfies PsiToNativeVerificationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ok_published: |driver|::NativeVerificationVerdict = |driver|::NativeVerificationVerdict {
         admitted: true,
         status: |driver|::VER_OK,
@@ -1466,8 +1459,7 @@ public machine test_wired_published_objects_and_provider_correspondence_facades(
     bufs: @mutable VerificationTestBufs
 )
     satisfies PsiToNativeVerificationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Published-objects facade: positive and fail-closed negative twins.
     let homes: [u32; 2] = [10u32, 20u32];
     require_true(|driver|::verify_published_objects_keyed_homes_roster(@homes[..], 2u64) == 0u8);
@@ -1501,8 +1493,7 @@ public machine test_published_text_extent(
     bufs: @mutable VerificationTestBufs
 )
     satisfies PsiToNativeVerificationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let text: [u8; 2] = [0x90, 0xc3];
     mutable image: [u8; 4] = [0, 0x90, 0xc3, 0];
     require_true(|obj_verify|::verify_published_text(@image[..], 1, 2, @text[..]));
@@ -1516,8 +1507,7 @@ public machine test_installed_interrupt_identity(
     bufs: @mutable VerificationTestBufs
 )
     satisfies PsiToNativeVerificationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let identity: [u8; 32] = make_digest32(17);
     let scope: |cohorts|::AdmittedInstalledInterruptScopeView = |cohorts|::AdmittedInstalledInterruptScopeView {
         machine_id: 1,

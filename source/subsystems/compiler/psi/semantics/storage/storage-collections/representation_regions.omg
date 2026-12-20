@@ -22,8 +22,7 @@ machine leaves_representation_ok_loop(
     idx: u64
 ) -> bool
     requires idx <= leaves.length
-    terminates by leaves.length - idx
-{
+    terminates by leaves.length - idx {
     transition (idx == leaves.length) {
         true -> true,
         false -> {
@@ -50,8 +49,7 @@ machine tightly_tiled_loop(
     total_size: u64
 ) -> bool
     requires idx <= leaves.length
-    terminates by leaves.length - idx
-{
+    terminates by leaves.length - idx {
     transition (idx == leaves.length) {
         true -> {
             end_offset == total_size

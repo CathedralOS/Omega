@@ -49,13 +49,13 @@ public machine is_word(
         true -> check_first(src, start, start + len),
         _ -> false
     }
+
     machine check_first(
         src: @[u8],
         s: u64,
         end: u64
     ) -> bool
-        requires s < end, end < 2000000000, end <= src.length
-    {
+        requires s < end, end < 2000000000, end <= src.length {
         let b: u8 = src[s];
         let ok0: bool = (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95;
         transition ok0 {
@@ -63,14 +63,14 @@ public machine is_word(
             _ -> false
         }
     }
+
     machine walk(
         src: @[u8],
         i: u64,
         end: u64
     ) -> bool
         requires i <= end, end < 2000000000, end <= src.length
-        terminates by end - i
-    {
+        terminates by end - i {
         transition i < end {
             true -> {
                 let b: u8 = src[i];

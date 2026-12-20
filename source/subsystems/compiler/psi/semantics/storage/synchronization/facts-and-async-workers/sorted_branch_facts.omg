@@ -44,8 +44,7 @@ machine zero_u64s16(
 
 public machine empty_page(
 ) -> SortedPage
-    ensures result.len <= 16u64
-{
+    ensures result.len <= 16u64 {
     SortedPage { keys: zero_u64s16(), vals: zero_u64s16(), len: 0u64 }
 }
 
@@ -64,8 +63,7 @@ machine binary_search_loop(
     requires lo <= hi
     requires hi <= 16u64
     ensures result <= 16u64
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     transition (lo < hi) {
         false -> lo,
         true -> {
@@ -94,8 +92,7 @@ public machine facts_get(
     page: SortedPage,
     key: u64
 ) -> FactLookup
-    requires page.len <= 16u64
-{
+    requires page.len <= 16u64 {
     match page.len == 0u64 {
         true -> FactLookup { found: false, value: 0u64 },
         false -> {
@@ -142,8 +139,7 @@ machine shift_right_loop(
     requires pos <= cur
     requires cur < 16u64
     ensures result.len <= 16u64
-    terminates by cur - pos
-{
+    terminates by cur - pos {
     transition (cur > pos) {
         false -> SortedPage { keys: keys, vals: vals, len: 0u64 },
         true -> {
@@ -164,8 +160,7 @@ public machine facts_insert(
     value: u64
 ) -> SortedPage
     requires page.len <= 16u64
-    ensures result.len <= 16u64
-{
+    ensures result.len <= 16u64 {
     // O(1) append fast path for increasing IR coordinates.
     match page.len == 0u64 {
         true -> {
@@ -270,8 +265,7 @@ machine shift_left_loop(
     requires idx <= new_len
     requires new_len < 16u64
     ensures result.len <= 16u64
-    terminates by new_len - idx
-{
+    terminates by new_len - idx {
     transition (idx < new_len) {
         false -> SortedPage { keys: keys, vals: vals, len: new_len },
         true -> {
@@ -290,8 +284,7 @@ public machine facts_remove(
     key: u64
 ) -> SortedPage
     requires page.len <= 16u64
-    ensures result.len <= 16u64
-{
+    ensures result.len <= 16u64 {
     match page.len == 0u64 {
         true -> page,
         false -> {
@@ -335,8 +328,7 @@ machine push_row(
     value: u64
 ) -> SortedPage
     requires out.len <= 16u64
-    ensures result.len <= 16u64
-{
+    ensures result.len <= 16u64 {
     transition (out.len < 16u64) {
         false -> out,
         true -> {
@@ -357,8 +349,7 @@ public machine facts_merge_intersect(
 ) -> SortedPage
     requires left.len <= 16u64
     requires right.len <= 16u64
-    ensures result.len <= 16u64
-{
+    ensures result.len <= 16u64 {
     transition (left.len == 0u64 || right.len == 0u64) {
         true -> empty_page(),
         false -> intersect_loop(left, right, 0u64, 0u64, empty_page())
@@ -378,8 +369,7 @@ machine intersect_loop(
     requires ri <= right.len
     requires out.len <= 16u64
     ensures result.len <= 16u64
-    terminates by left.len - li + (right.len - ri)
-{
+    terminates by left.len - li + (right.len - ri) {
     transition (li < left.len && ri < right.len) {
         false -> out,
         true -> {
@@ -412,8 +402,7 @@ public machine facts_merge_union(
 ) -> SortedPage
     requires left.len <= 16u64
     requires right.len <= 16u64
-    ensures result.len <= 16u64
-{
+    ensures result.len <= 16u64 {
     transition (right.len == 0u64) {
         true -> left,
         false -> {
@@ -438,8 +427,7 @@ machine union_loop(
     requires ri <= right.len
     requires out.len <= 16u64
     ensures result.len <= 16u64
-    terminates by left.len - li + (right.len - ri)
-{
+    terminates by left.len - li + (right.len - ri) {
     transition (li < left.len) {
         false -> {
             transition (ri < right.len) {
@@ -493,8 +481,7 @@ public machine branch_facts_join_pages(
     is_union: bool
 ) -> PageJoinResult
     requires left.len <= 16u64
-    requires right.len <= 16u64
-{
+    requires right.len <= 16u64 {
     transition (left_present && right_present) {
         true -> {
             transition (left_same_ptr) {
@@ -526,8 +513,7 @@ machine merge_page_by_mode(
 ) -> SortedPage
     requires left.len <= 16u64
     requires right.len <= 16u64
-    ensures result.len <= 16u64
-{
+    ensures result.len <= 16u64 {
     transition (is_union) {
         true -> facts_merge_union(left, right),
         false -> facts_merge_intersect(left, right)
@@ -547,8 +533,7 @@ machine binary_search_slice(
 ) -> u64
     requires lo <= hi && hi <= keys.length
     ensures result <= hi
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     transition lo < hi {
         false -> lo,
         true -> {
@@ -621,8 +606,7 @@ machine shift_right_in_place(
     cur: u64
 )
     requires pos <= cur && cur < keys.length && cur < vals.length
-    terminates by cur - pos
-{
+    terminates by cur - pos {
     transition cur > pos {
         false -> {},
         true -> {
@@ -641,8 +625,7 @@ machine shift_left_in_place(
     new_len: u64
 )
     requires idx <= new_len && new_len < keys.length && new_len < vals.length
-    terminates by new_len - idx
-{
+    terminates by new_len - idx {
     transition idx < new_len {
         false -> {},
         true -> {
@@ -842,8 +825,7 @@ public machine facts_merge_intersect_into(
     ) -> FactSliceResult
         requires l_len <= l_keys.length && l_len <= l_vals.length && r_len <= r_keys.length && r_len <= r_vals.length
         requires li <= l_len && ri <= r_len && out_len <= out_keys.length && out_len <= out_vals.length
-        terminates by rem
-    {
+        terminates by rem {
         transition li < l_len && ri < r_len && rem > 0u64 {
             false -> FactSliceResult { ok: true, len: out_len },
             true -> {
@@ -922,8 +904,7 @@ public machine facts_merge_union_into(
     ) -> FactSliceResult
         requires l_len <= l_keys.length && l_len <= l_vals.length && r_len <= r_keys.length && r_len <= r_vals.length
         requires li <= l_len && ri <= r_len && out_len <= out_keys.length && out_len <= out_vals.length
-        terminates by rem
-    {
+        terminates by rem {
         transition (li < l_len || ri < r_len) && rem > 0u64 {
             false -> FactSliceResult { ok: true, len: out_len },
             true ->

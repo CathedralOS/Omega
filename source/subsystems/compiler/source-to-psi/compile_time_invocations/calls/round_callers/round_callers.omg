@@ -205,8 +205,7 @@ machine fill_iota_u64(
     count: u64
 )
     requires idx <= count && count <= arr.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -222,8 +221,7 @@ machine u64_sift_down(
     heap_size: u64
 )
     requires heap_size <= values.length && root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -259,8 +257,7 @@ machine u64_build_heap(
     next_root: u64
 )
     requires value_count <= values.length && next_root <= value_count
-    terminates by next_root
-{
+    terminates by next_root {
     transition next_root > 0u64 {
         false -> {},
         true -> {
@@ -276,8 +273,7 @@ machine u64_drain_heap(
     heap_size: u64
 )
     requires heap_size <= values.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     transition heap_size > 1u64 {
         false -> {},
         true -> {
@@ -295,8 +291,7 @@ machine heapsort_u64(
     arr: @mutable [u64],
     count: u64
 )
-    requires count <= arr.length
-{
+    requires count <= arr.length {
     transition count <= 1u64 {
         true -> {},
         false -> {
@@ -356,8 +351,7 @@ machine policy_idx_sift_down(
     heap_size: u64
 )
     requires heap_size <= indices.length && root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -394,8 +388,7 @@ machine policy_idx_build_heap(
     next_root: u64
 )
     requires index_count <= indices.length && next_root <= index_count
-    terminates by next_root
-{
+    terminates by next_root {
     transition next_root > 0u64 {
         false -> {},
         true -> {
@@ -412,8 +405,7 @@ machine policy_idx_drain_heap(
     heap_size: u64
 )
     requires heap_size <= indices.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     transition heap_size > 1u64 {
         false -> {},
         true -> {
@@ -436,8 +428,7 @@ machine compact_policy_indices(
 ) -> u64
     requires count <= indices.length && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= count
     ensures result <= count
-    terminates by count - read_idx
-{
+    terminates by count - read_idx {
     transition read_idx < count {
         false -> write_idx,
         true -> {
@@ -466,8 +457,7 @@ machine copy_plans_by_indices(
     unique: @mutable [PlannedCallRow]
 )
     requires ulen <= indices.length && ulen <= unique.length && idx <= ulen
-    terminates by ulen - idx
-{
+    terminates by ulen - idx {
     transition idx < ulen {
         false -> {},
         true -> {
@@ -489,8 +479,7 @@ machine dedup_policy_plans_heapsort(
     sorted_indices: @mutable [u64]
 ) -> u64
     requires plans.length <= unique.length && plans.length <= sorted_indices.length
-    ensures result <= unique.length
-{
+    ensures result <= unique.length {
     let n: u64 = plans.length;
     transition n == 0u64 {
         true -> 0u64,
@@ -526,8 +515,7 @@ machine filter_valid_policy_loop(
 ) -> FilterPolicyResult
     requires ulen <= unique.length && idx <= ulen && vlen <= out.length
     ensures result.valid_count <= out.length
-    terminates by ulen - idx
-{
+    terminates by ulen - idx {
     match idx < ulen {
         false -> FilterPolicyResult { valid_count: vlen, had_refusal: had_refusal },
         true -> {
@@ -569,8 +557,7 @@ public machine build_shared_layout_policies(
     plans: @[PlannedCallRow],
     out: @mutable [SharedPolicyRow]
 ) -> SharedPolicyBuildResult
-    ensures result.count <= out.length
-{
+    ensures result.count <= out.length {
     match plans.length == 0u64 || plans.length > 32u64 {
         true -> SharedPolicyBuildResult { ok: false, count: 0u64, add_invocations: 0u64 },
         false -> {
@@ -587,8 +574,7 @@ public machine build_shared_layout_policies_with_scratch(
     sorted_indices: @mutable [u64],
     out: @mutable [SharedPolicyRow]
 ) -> SharedPolicyBuildResult
-    ensures result.count <= out.length
-{
+    ensures result.count <= out.length {
     match plans.length == 0u64 || unique.length < plans.length || sorted_indices.length < plans.length {
         true -> SharedPolicyBuildResult { ok: false, count: 0u64, add_invocations: 0u64 },
         false -> {
@@ -624,8 +610,7 @@ machine lookup_shared_policy_loop(
     idx: u64
 ) -> u64
     requires len <= callers.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx < len {
         false -> len,
         true -> {
@@ -645,8 +630,7 @@ public machine covers_shared_policy(
     len: u64,
     plan: PlannedCallRow
 ) -> bool
-    requires len <= callers.length
-{
+    requires len <= callers.length {
     lookup_shared_policy_loop(callers, len, plan, 0u64) < len
 }
 
@@ -700,8 +684,7 @@ machine part_plan_idx_sift_down(
     heap_size: u64
 )
     requires heap_size <= indices.length && root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -738,8 +721,7 @@ machine part_plan_idx_build_heap(
     next_root: u64
 )
     requires index_count <= indices.length && next_root <= index_count
-    terminates by next_root
-{
+    terminates by next_root {
     transition next_root > 0u64 {
         false -> {},
         true -> {
@@ -756,8 +738,7 @@ machine part_plan_idx_drain_heap(
     heap_size: u64
 )
     requires heap_size <= indices.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     transition heap_size > 1u64 {
         false -> {},
         true -> {
@@ -793,8 +774,7 @@ machine part_order_sift_down(
     heap_size: u64
 )
     requires heap_size <= order.length && root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -831,8 +811,7 @@ machine part_order_build_heap(
     next_root: u64
 )
     requires order_count <= order.length && next_root <= order_count
-    terminates by next_root
-{
+    terminates by next_root {
     transition next_root > 0u64 {
         false -> {},
         true -> {
@@ -849,8 +828,7 @@ machine part_order_drain_heap(
     heap_size: u64
 )
     requires heap_size <= order.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     transition heap_size > 1u64 {
         false -> {},
         true -> {
@@ -886,8 +864,7 @@ machine member_order_sift_down(
     heap_size: u64
 )
     requires heap_size <= order.length && root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -924,8 +901,7 @@ machine member_order_build_heap(
     next_root: u64
 )
     requires order_count <= order.length && next_root <= order_count
-    terminates by next_root
-{
+    terminates by next_root {
     transition next_root > 0u64 {
         false -> {},
         true -> {
@@ -942,8 +918,7 @@ machine member_order_drain_heap(
     heap_size: u64
 )
     requires heap_size <= order.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     transition heap_size > 1u64 {
         false -> {},
         true -> {
@@ -975,8 +950,7 @@ machine build_partitions_from_sorted_indices(
     requires count <= plans.length && count <= sorted_indices.length && count <= 1048576u64
     requires idx <= count && part_len <= parts.length && part_len <= 1048576u64 && member_len <= members.length && member_len <= 1048576u64
     ensures result.part_count <= parts.length && result.member_count <= members.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> PartitionAccum { part_count: part_len, member_count: member_len },
         true -> {
@@ -1095,8 +1069,7 @@ machine reset_part_links(
     part_count: u64
 )
     requires idx <= part_count && part_count <= parts.length
-    terminates by part_count - idx
-{
+    terminates by part_count - idx {
     transition idx < part_count {
         false -> {},
         true -> {
@@ -1127,8 +1100,7 @@ machine link_members_in_order(
         && member_count <= member_order.length
         && member_count <= 1048576u64
         && idx <= member_count
-    terminates by member_count - idx
-{
+    terminates by member_count - idx {
     transition idx < member_count {
         false -> {},
         true -> {
@@ -1197,8 +1169,7 @@ machine partition_plans_heapsort(
 ) -> PartitionAccum
     requires plans.length <= 1048576u64
     requires plans.length <= parts.length && plans.length <= part_sorted.length && plans.length <= members.length && plans.length <= member_sorted.length
-    ensures result.part_count <= parts.length && result.part_count <= part_sorted.length && result.member_count <= members.length
-{
+    ensures result.part_count <= parts.length && result.part_count <= part_sorted.length && result.member_count <= members.length {
     let n: u64 = plans.length;
     fill_iota_u64(member_sorted, 0u64, n);
     match n > 1u64 {
@@ -1257,8 +1228,7 @@ machine probe_partition_members_loop(
     had_refusal: bool
 ) -> ProbePartitionResult
     requires member_len <= members.length && out_cursor <= out_callers.length
-    terminates by remaining_budget
-{
+    terminates by remaining_budget {
     match remaining_budget > 0u64 && current_member < member_len {
         false -> ProbePartitionResult {
                 valid_unique: valid_unique,
@@ -1343,8 +1313,7 @@ machine materialize_partitions_loop(
     requires plen <= parts.length && plen <= part_order.length && pidx <= plen && mlen <= members.length
     requires glen <= out_groups.length && clen <= out_callers.length
     ensures result.group_count <= out_groups.length && result.caller_count <= out_callers.length
-    terminates by plen - pidx
-{
+    terminates by plen - pidx {
     match pidx < plen {
         false -> FreezeRoundResult {
                 group_count: glen,
@@ -1445,8 +1414,7 @@ public machine partition_and_freeze_round_callers(
     out_groups: @mutable [FrozenGroupRow],
     out_callers: @mutable [FrozenCallerRow]
 ) -> FreezeRoundResult
-    ensures result.group_count <= out_groups.length && result.caller_count <= out_callers.length
-{
+    ensures result.group_count <= out_groups.length && result.caller_count <= out_callers.length {
     match plans.length <= 1u64 || plans.length > 32u64 {
         true -> FreezeRoundResult { group_count: 0u64, caller_count: 0u64, add_invocations: 0u64 },
         false -> {
@@ -1478,8 +1446,7 @@ public machine partition_and_freeze_round_callers_with_scratch(
     out_groups: @mutable [FrozenGroupRow],
     out_callers: @mutable [FrozenCallerRow]
 ) -> FreezeRoundResult
-    ensures result.group_count <= out_groups.length && result.caller_count <= out_callers.length
-{
+    ensures result.group_count <= out_groups.length && result.caller_count <= out_callers.length {
     match plans.length <= 1u64 || plans.length > 1048576u64 || parts.length < plans.length || part_sorted.length < plans.length || members.length < plans.length
             || member_sorted.length < plans.length {
         true -> FreezeRoundResult { group_count: 0u64, caller_count: 0u64, add_invocations: 0u64 },
@@ -1512,8 +1479,7 @@ machine sum_group_demands_loop(
     acc: u64
 ) -> u64
     requires start <= callers.length && len <= callers.length - start && rel <= len
-    terminates by len - rel
-{
+    terminates by len - rel {
     match rel < len {
         false -> acc,
         true -> {
@@ -1530,8 +1496,7 @@ machine judge_policy_groups_loop(
     idx: u64
 )
     requires glen <= groups.length && idx <= glen
-    terminates by glen - idx
-{
+    terminates by glen - idx {
     match idx < glen {
         false -> {},
         true -> {
@@ -1567,8 +1532,7 @@ public machine judge_policy_groups(
     glen: u64,
     callers: @[FrozenCallerRow]
 )
-    requires glen <= groups.length
-{
+    requires glen <= groups.length {
     judge_policy_groups_loop(groups, glen, callers, 0u64)
 }
 
@@ -1580,8 +1544,7 @@ machine take_in_group_loop(
     plan: PlannedCallRow
 ) -> u64
     requires start <= callers.length && len <= callers.length - start && rel <= len
-    terminates by len - rel
-{
+    terminates by len - rel {
     match rel < len {
         false -> callers.length,
         true -> {
@@ -1611,8 +1574,7 @@ machine take_round_caller_loop(
     gidx: u64
 ) -> TakeResult
     requires glen <= groups.length && gidx <= glen
-    terminates by glen - gidx
-{
+    terminates by glen - gidx {
     match gidx < glen {
         false -> TakeResult { found: false, program_kind: PROG_NONE, caller_index: 0u64 },
         true -> {
@@ -1646,7 +1608,6 @@ public machine take_round_caller(
     plan: PlannedCallRow,
     publication: u8
 ) -> TakeResult
-    requires glen <= groups.length
-{
+    requires glen <= groups.length {
     take_round_caller_loop(groups, glen, callers, plan, publication, 0u64)
 }

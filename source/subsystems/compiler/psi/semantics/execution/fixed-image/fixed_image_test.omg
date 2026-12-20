@@ -10,8 +10,7 @@ public trait PsiSemanticsFixedImageTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         false -> {
@@ -74,8 +73,7 @@ machine clean_header(
 
 public machine fixed_image_selection_and_custody_test()
     satisfies PsiSemanticsFixedImageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let uefi_choice: |fi|::ProviderChoice = |fi|::ProviderChoice {
         provider_declaration: 10u64,
         provider_identity: 20u64,
@@ -163,8 +161,7 @@ public machine fixed_image_selection_and_custody_test()
 
 public machine fixed_image_obligations_and_operations_test()
     satisfies PsiSemanticsFixedImageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let obs: |fi|::ObligationFlags = clean_obligations();
     let hdr: |fi|::FixedImageHeaderFlags = clean_header();
     assert_true(|fi|::no_additional_obligations(obs));
@@ -271,8 +268,7 @@ public machine fixed_image_obligations_and_operations_test()
 
 public machine wasm_primitive_signatures_test()
     satisfies PsiSemanticsFixedImageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let grow_sig: |fi|::WasmSignatureShape = |fi|::WasmSignatureShape {
         structural_param_count: 0u64,
         scalar_param_count: 1u64,

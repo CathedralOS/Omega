@@ -29,34 +29,34 @@ machine windows_filesystem_native_set_file_length(
     length: i64
 ) -> i32
     reaches |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation
-    blocks?
-{
+    blocks? {
     transition length >= 0 {
         true -> blocks? pin(handle, length),
         false -> (-87)
     }
+
     machine pin(
         handle: u64,
         length: i64
     ) -> i32
-        blocks?
-    {
+        blocks? {
         let duplicate: u64 = |control|::windows_filesystem_native_duplicate_handle(handle);
         transition duplicate != 0 {
             true -> blocks? update(duplicate, length),
             false -> failed()
         }
     }
+
     machine failed(
     ) -> i32 {
         |control|::windows_filesystem_native_failure_i32()
     }
+
     machine update(
         duplicate: u64,
         length: i64
     ) -> i32
-        blocks?
-    {
+        blocks? {
         let input: |control_io|::WindowsNativeFileEndOfFileInfo = |control_io|::WindowsNativeFileEndOfFileInfo { length: length };
         let raw: i64 = |numeric|::narrow_u64_to_i64_wrapping(duplicate);
         let succeeded: i32 = blocks? |control_io|::WindowsFilesystemFileControlIo::end_of_file(raw, 6, @input, 8);
@@ -71,23 +71,23 @@ machine windows_filesystem_native_set_handle_readonly(
     readonly: bool
 ) -> i32
     reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation
-    blocks?
-{
+    blocks? {
     let duplicate: u64 = |control|::windows_filesystem_native_duplicate_handle(handle);
     transition duplicate != 0 {
         true -> blocks? update(duplicate, readonly),
         false -> failed()
     }
+
     machine failed(
     ) -> i32 {
         |control|::windows_filesystem_native_failure_i32()
     }
+
     machine update(
         duplicate: u64,
         readonly: bool
     ) -> i32
-        blocks?
-    {
+        blocks? {
         blocks? windows_set_readonly_owned(duplicate, readonly)
     }
 }
@@ -97,8 +97,7 @@ machine windows_filesystem_native_set_path_readonly(
     readonly: bool
 ) -> i32
     reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation
-    blocks?
-{
+    blocks? {
     mutable wide: [u16; 32768];
     let count: i64 = |windows_filesystem_paths|::windows_wide_path(path as - |paths|::Path, @mutable wide);
     wide[32767] = 0;
@@ -106,12 +105,12 @@ machine windows_filesystem_native_set_path_readonly(
         true -> blocks? acquire(wide as + |win_io|::WindowsNativePath, readonly),
         false -> (-87)
     }
+
     machine acquire(
         wide: [u16; 32768] in |win_io|::WindowsNativePath,
         readonly: bool
     ) -> i32
-        blocks?
-    {
+        blocks? {
         let raw: i64 = blocks? |control_io|::WindowsFilesystemFileControlIo::open_attributes(@wide, 384, 7, 0, 3, 34603008, 0);
         let handle: u64 = |control|::windows_filesystem_native_normalize_handle(raw);
         transition handle != 0 {
@@ -119,16 +118,17 @@ machine windows_filesystem_native_set_path_readonly(
             false -> failed()
         }
     }
+
     machine failed(
     ) -> i32 {
         |control|::windows_filesystem_native_failure_i32()
     }
+
     machine update(
         handle: u64,
         readonly: bool
     ) -> i32
-        blocks?
-    {
+        blocks? {
         blocks? windows_set_readonly_owned(handle, readonly)
     }
 }
@@ -138,8 +138,7 @@ machine windows_set_readonly_owned(
     readonly: bool
 ) -> i32
     reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation
-    blocks?
-{
+    blocks? {
     let status: i32 = blocks? windows_update_readonly(handle, readonly);
     let released: i32 = blocks? |control|::windows_filesystem_native_close_handle(handle);
     windows_file_control_completion(status, released)
@@ -150,24 +149,24 @@ machine windows_update_readonly(
     readonly: bool
 ) -> i32
     reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation
-    blocks?
-{
+    blocks? {
     let classified: i64 in |metadata_io|::WindowsDiskFileOrAbsent = blocks? |classifier|::windows_classify_metadata_disk_file(handle);
     transition (classified as - |metadata_io|::WindowsDiskFileOrAbsent) != 0 {
         true -> blocks? query(classified, readonly),
         false -> failed()
     }
+
     machine failed(
     ) -> i32 {
         |control|::windows_filesystem_native_failure_i32()
     }
+
     machine query(
         handle: i64 in |metadata_io|::WindowsDiskFileOrAbsent,
         readonly: bool
     ) -> i32
         requires (handle as - |metadata_io|::WindowsDiskFileOrAbsent) != 0
-        blocks?
-    {
+        blocks? {
         mutable current: |metadata_io|::WindowsNativeFileBasicInfo;
         let succeeded: i32 = blocks? |metadata_io|::WindowsFilesystemMetadataIo::basic(handle, 0, @mutable current, 40);
         // The classifier authorizes the typed query. The setter accepts the
@@ -177,35 +176,35 @@ machine windows_update_readonly(
             false -> failed()
         }
     }
+
     machine select(
         handle: i64,
         attributes: u32,
         readonly: bool
     ) -> i32
-        blocks?
-    {
+        blocks? {
         transition readonly {
             true -> blocks? update(handle, (attributes & 4294967167) | 1),
             false -> blocks? writable(handle, attributes & 4294967294)
         }
     }
+
     machine writable(
         handle: i64,
         attributes: u32
     ) -> i32
-        blocks?
-    {
+        blocks? {
         transition attributes == 0 {
             true -> blocks? update(handle, 128),
             false -> blocks? update(handle, attributes)
         }
     }
+
     machine update(
         handle: i64,
         attributes: u32
     ) -> i32
-        blocks?
-    {
+        blocks? {
         let input: |metadata_io|::WindowsNativeFileBasicInfo = |metadata_io|::WindowsNativeFileBasicInfo {
             creation_ticks: 0,
             access_ticks: 0,

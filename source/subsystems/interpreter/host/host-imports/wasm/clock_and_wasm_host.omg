@@ -181,8 +181,7 @@ machine checked_mul_u64_loop(
     right: u64,
     accumulator: u64
 ) -> u64
-    terminates by right
-{
+    terminates by right {
     match right == 0u64 {
         true -> accumulator,
         false -> {
@@ -343,8 +342,7 @@ machine find_cabi_span_upper_bound_loop(
     requires count <= spans.length
     requires low_index <= count
     requires span <= count - low_index
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> low_index,
         false -> {
@@ -570,8 +568,7 @@ machine clock_bytes_equal_loop(
 ) -> bool
     requires left.length == right.length
     requires idx <= left.length
-    terminates by left.length - idx
-{
+    terminates by left.length - idx {
     match idx < left.length {
         true ->
             match left[idx] == right[idx] {
@@ -1069,8 +1066,7 @@ machine write_le_u64_at(
     offset: u64,
     remaining: u64
 )
-    terminates by remaining
-{
+    terminates by remaining {
     transition (remaining == 0u64 || offset >= out.length) {
         true -> {},
         false -> {
@@ -1086,8 +1082,7 @@ machine read_le_u64_end_loop(
     remaining: u64,
     acc: u64
 ) -> u64
-    terminates by remaining
-{
+    terminates by remaining {
     transition (remaining == 0u64 || end_pos == 0u64 || end_pos > bytes.length || acc > 72057594037927935u64) {
         true -> acc,
         false -> {

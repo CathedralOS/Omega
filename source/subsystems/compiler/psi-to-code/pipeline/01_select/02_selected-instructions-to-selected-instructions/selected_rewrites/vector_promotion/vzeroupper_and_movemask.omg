@@ -153,8 +153,7 @@ machine clear_bool_slice_loop(
     count: u64
 )
     requires idx <= count && count <= flags.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -171,8 +170,7 @@ machine seed_dirty_ymm_loop(
     any_dirty: bool
 ) -> bool
     requires function_index <= functions.length && functions.length <= may_dirty_ymm.length
-    terminates by functions.length - function_index
-{
+    terminates by functions.length - function_index {
     transition function_index < functions.length {
         true -> {
             let direct_dirty: bool = functions[function_index].directly_dirties_ymm;
@@ -189,8 +187,7 @@ machine mark_indirect_dirty_loop(
     may_dirty_ymm: @mutable [bool]
 )
     requires function_index <= functions.length && functions.length <= may_dirty_ymm.length
-    terminates by functions.length - function_index
-{
+    terminates by functions.length - function_index {
     transition function_index < functions.length {
         true -> {
             match functions[function_index].has_indirect_callable_call {
@@ -213,8 +210,7 @@ machine propagate_dirty_edges_once(
     changed: bool
 ) -> bool
     requires edge_index <= edges.length && function_count <= may_dirty_ymm.length
-    terminates by edges.length - edge_index
-{
+    terminates by edges.length - edge_index {
     transition edge_index < edges.length {
         true -> {
             let edge: CallGraphEdge = edges[edge_index];
@@ -242,8 +238,7 @@ machine propagate_dirty_fixpoint(
     may_dirty_ymm: @mutable [bool]
 )
     requires function_count <= may_dirty_ymm.length
-    terminates by remaining_rounds
-{
+    terminates by remaining_rounds {
     transition remaining_rounds > 0u64 {
         true -> {
             let changed: bool = propagate_dirty_edges_once(edges, 0u64, function_count, may_dirty_ymm, false);
@@ -262,8 +257,7 @@ machine set_bool_slice_true_loop(
     count: u64
 )
     requires idx <= count && count <= flags.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -279,8 +273,7 @@ machine call_edges_in_bounds(
     edge_index: u64
 ) -> bool
     requires edge_index <= edges.length
-    terminates by edges.length - edge_index
-{
+    terminates by edges.length - edge_index {
     transition edge_index < edges.length {
         false -> true,
         true -> {
@@ -300,8 +293,7 @@ machine mark_internal_callers_loop(
     has_internal_caller: @mutable [bool]
 )
     requires edge_index <= edges.length && function_count <= has_internal_caller.length
-    terminates by edges.length - edge_index
-{
+    terminates by edges.length - edge_index {
     transition edge_index < edges.length {
         true -> {
             let edge: CallGraphEdge = edges[edge_index];
@@ -325,8 +317,7 @@ machine seed_foreign_returns_loop(
     returns_to_foreign: @mutable [bool]
 )
     requires function_index <= functions.length && functions.length <= has_internal_caller.length && functions.length <= returns_to_foreign.length
-    terminates by functions.length - function_index
-{
+    terminates by functions.length - function_index {
     transition function_index < functions.length {
         true -> {
             match !has_execution_contracts {
@@ -353,8 +344,7 @@ machine propagate_tail_returns_once(
     changed: bool
 ) -> bool
     requires edge_index <= edges.length && function_count <= returns_to_foreign.length
-    terminates by edges.length - edge_index
-{
+    terminates by edges.length - edge_index {
     transition edge_index < edges.length {
         true -> {
             let edge: CallGraphEdge = edges[edge_index];
@@ -382,8 +372,7 @@ machine propagate_tail_returns_fixpoint(
     returns_to_foreign: @mutable [bool]
 )
     requires function_count <= returns_to_foreign.length
-    terminates by remaining_rounds
-{
+    terminates by remaining_rounds {
     transition remaining_rounds > 0u64 {
         true -> {
             let changed: bool = propagate_tail_returns_once(edges, 0u64, function_count, returns_to_foreign, false);
@@ -406,8 +395,7 @@ public machine propagate_module_ymm_dirty_and_foreign_returns_into(
 ) -> bool
     requires functions.length <= may_dirty_ymm.length
     requires functions.length <= returns_to_foreign.length
-    requires functions.length <= has_internal_caller.length
-{
+    requires functions.length <= has_internal_caller.length {
     match call_edges_in_bounds(edges, functions.length, 0u64) {
         false -> {
             set_bool_slice_true_loop(may_dirty_ymm, 0u64, functions.length);
@@ -443,8 +431,7 @@ public machine propagate_module_ymm_dirty_and_foreign_returns(
     edges: @[CallGraphEdge],
     has_execution_contracts: bool
 ) -> ModuleVzeroupperAnalysis
-    requires functions.length <= MAX_MODULE_FUNCTIONS
-{
+    requires functions.length <= MAX_MODULE_FUNCTIONS {
     mutable analysis: ModuleVzeroupperAnalysis;
     mutable has_internal_caller: [bool; 16];
     analysis.any_dirty_ymm = propagate_module_ymm_dirty_and_foreign_returns_into(
@@ -468,8 +455,7 @@ machine copy_block_items_loop(
     dest_items: @mutable [BlockInstructionItem]
 )
     requires item_index <= source_items.length && source_items.length <= dest_items.length
-    terminates by source_items.length - item_index
-{
+    terminates by source_items.length - item_index {
     transition item_index < source_items.length {
         true -> {
             dest_items[item_index] = source_items[item_index];
@@ -495,8 +481,7 @@ machine find_matching_save_fp_reverse(
     not_found: u64
 ) -> u64
     requires scan_count <= out_items.length
-    terminates by scan_count
-{
+    terminates by scan_count {
     transition scan_count > 0u64 {
         true -> {
             let slot_index: u64 = scan_count - 1u64;
@@ -516,8 +501,7 @@ machine shift_items_right_loop(
     move_cursor: u64
 )
     requires insert_index <= move_cursor && move_cursor < out_items.length
-    terminates by move_cursor - insert_index
-{
+    terminates by move_cursor - insert_index {
     transition move_cursor > insert_index {
         true -> {
             let prev_index: u64 = move_cursor - 1u64;
@@ -535,8 +519,7 @@ machine shift_pos_map_from_loop(
     threshold: u64
 )
     requires cursor <= limit && limit <= pos_map.length
-    terminates by limit - cursor
-{
+    terminates by limit - cursor {
     transition cursor < limit {
         false -> {},
         true -> {
@@ -578,8 +561,7 @@ machine insert_vzeroupper_block_loop(
 ) -> VzeroupperSliceResult
     requires input_index <= input_items.length && out_count <= out_items.length
     ensures result.instruction_count <= out_items.length
-    terminates by input_items.length - input_index
-{
+    terminates by input_items.length - input_index {
     transition input_index < input_items.length {
         true -> {
             let inst: BlockInstructionItem = input_items[input_index];
@@ -784,8 +766,7 @@ public machine insert_late_vzeroupper_block_with_settlements_into(
     pos_map: @mutable [u32]
 ) -> VzeroupperSliceResult
     requires pos_map.length > input_items.length
-    ensures result.instruction_count <= out_items.length
-{
+    ensures result.instruction_count <= out_items.length {
     mutable summary: VzeroupperSliceResult = insert_vzeroupper_block_loop(input_items, 0u64, out_items, 0u64, next_instruction_id, false, true, pos_map);
     match summary.overflow {
         true -> summary,
@@ -838,8 +819,7 @@ public machine insert_late_vzeroupper_block_into(
     next_instruction_id: u32,
     out_items: @mutable [BlockInstructionItem]
 ) -> VzeroupperSliceResult
-    ensures result.instruction_count <= out_items.length
-{
+    ensures result.instruction_count <= out_items.length {
     mutable unused_pos: [u32; 1];
     mutable summary: VzeroupperSliceResult = insert_vzeroupper_block_loop(
         input_items,
@@ -886,8 +866,7 @@ public machine insert_late_vzeroupper_block(
     block_ends_in_return: bool,
     next_instruction_id: u32
 ) -> VzeroupperBlockResult
-    ensures result.instruction_count <= MAX_BLOCK_INSTRUCTIONS
-{
+    ensures result.instruction_count <= MAX_BLOCK_INSTRUCTIONS {
     mutable result: VzeroupperBlockResult;
     let summary: VzeroupperSliceResult = insert_late_vzeroupper_block_into(
         input_items,
@@ -927,8 +906,7 @@ machine clear_mm_defs_loop(
     idx: u64
 )
     requires idx <= mm_defs.length
-    terminates by mm_defs.length - idx
-{
+    terminates by mm_defs.length - idx {
     transition idx < mm_defs.length {
         false -> {},
         true -> {
@@ -944,8 +922,7 @@ machine clear_fused_sites_loop(
     count: u64
 )
     requires idx <= count && count <= fused_sites.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -969,8 +946,7 @@ machine scan_movemask_fusion_loop(
     next_vreg_id: u32
 ) -> u64
     requires input_items.length <= 64u64 && instruction_index <= input_items.length && input_items.length <= fused_sites.length
-    terminates by input_items.length - instruction_index
-{
+    terminates by input_items.length - instruction_index {
     transition instruction_index < input_items.length {
         true -> {
             let inst: BlockInstructionItem = input_items[instruction_index];
@@ -1169,8 +1145,7 @@ machine collect_deleted_provenance_loop(
     acc_provenance: u64
 ) -> u64
     requires input_items.length <= 64u64 && scan_index <= input_items.length
-    terminates by input_items.length - scan_index
-{
+    terminates by input_items.length - scan_index {
     transition scan_index < input_items.length {
         true -> {
             let next_acc: u64 = match (chain_mask & (1u64 << scan_index)) != 0u64 {
@@ -1196,8 +1171,7 @@ machine rebuild_movemask_block_loop(
 ) -> MovemaskFusionSliceResult
     requires input_items.length <= 64u64 && instruction_index <= input_items.length && input_items.length <= fused_sites.length && out_count <= out_items.length
     ensures result.instruction_count <= out_items.length
-    terminates by input_items.length - instruction_index
-{
+    terminates by input_items.length - instruction_index {
     transition instruction_index < input_items.length {
         true -> {
             match (deleted_inst_mask & (1u64 << instruction_index)) != 0u64 {
@@ -1318,8 +1292,7 @@ machine block_has_settlement_loop(
     idx: u64
 ) -> bool
     requires idx <= items.length
-    terminates by items.length - idx
-{
+    terminates by items.length - idx {
     transition idx < items.length {
         false -> false,
         true ->
@@ -1342,8 +1315,7 @@ public machine fuse_movemask_bitwise_block_into(
     fused_sites_scratch: @mutable [FusedRewriteSite],
     out_items: @mutable [BlockInstructionItem]
 ) -> MovemaskFusionSliceResult
-    ensures result.instruction_count <= out_items.length
-{
+    ensures result.instruction_count <= out_items.length {
     match input_items.length > 64u64 || input_items.length > fused_sites_scratch.length {
         true ->
             MovemaskFusionSliceResult {
@@ -1412,8 +1384,7 @@ public machine fuse_movemask_bitwise_block(
     next_instruction_id: u32,
     next_vreg_id: u32
 ) -> MovemaskFusionBlockResult
-    ensures result.instruction_count <= MAX_BLOCK_INSTRUCTIONS
-{
+    ensures result.instruction_count <= MAX_BLOCK_INSTRUCTIONS {
     mutable mm_defs: [MovemaskChainEntry; 32];
     mutable fused_sites: [FusedRewriteSite; 16];
     mutable result: MovemaskFusionBlockResult;
@@ -1460,8 +1431,7 @@ public machine propagate_module_ymm_dirty_and_foreign_returns_bfs_into(
     requires functions.length <= scratch_counts.length
     requires functions.length < scratch_offsets.length
     requires edges.length <= scratch_targets.length
-    requires functions.length <= scratch_worklist.length
-{
+    requires functions.length <= scratch_worklist.length {
     let n: u64 = functions.length;
     match call_edges_in_bounds(edges, n, 0u64) {
         false -> {
@@ -1518,8 +1488,7 @@ public machine propagate_module_ymm_dirty_and_foreign_returns_bfs_into(
         idx: u64
     )
         requires n <= counts.length && idx <= n
-        terminates by n - idx
-    {
+        terminates by n - idx {
         transition idx < n {
             false -> {},
             true -> {
@@ -1537,8 +1506,7 @@ public machine propagate_module_ymm_dirty_and_foreign_returns_bfs_into(
         edge_index: u64
     )
         requires edge_index <= edges.length && n <= counts.length
-        terminates by edges.length - edge_index
-    {
+        terminates by edges.length - edge_index {
         transition edge_index < edges.length {
             false -> {},
             true -> {
@@ -1568,8 +1536,7 @@ public machine propagate_module_ymm_dirty_and_foreign_returns_bfs_into(
         edge_index: u64
     )
         requires edge_index <= edges.length && n <= counts.length
-        terminates by edges.length - edge_index
-    {
+        terminates by edges.length - edge_index {
         transition edge_index < edges.length {
             false -> {},
             true -> {
@@ -1599,8 +1566,7 @@ public machine propagate_module_ymm_dirty_and_foreign_returns_bfs_into(
         idx: u64
     )
         requires n <= counts.length && n < offsets.length && idx <= n
-        terminates by n - idx
-    {
+        terminates by n - idx {
         transition idx < n {
             false -> {},
             true -> {
@@ -1627,8 +1593,7 @@ public machine propagate_module_ymm_dirty_and_foreign_returns_bfs_into(
         idx: u64
     )
         requires n <= offsets.length && n <= cursors.length && idx <= n
-        terminates by n - idx
-    {
+        terminates by n - idx {
         transition idx < n {
             false -> {},
             true -> {
@@ -1646,8 +1611,7 @@ public machine propagate_module_ymm_dirty_and_foreign_returns_bfs_into(
         edge_index: u64
     )
         requires edge_index <= edges.length && n <= cursors.length
-        terminates by edges.length - edge_index
-    {
+        terminates by edges.length - edge_index {
         transition edge_index < edges.length {
             false -> {},
             true -> {
@@ -1678,8 +1642,7 @@ public machine propagate_module_ymm_dirty_and_foreign_returns_bfs_into(
         edge_index: u64
     )
         requires edge_index <= edges.length && n <= cursors.length
-        terminates by edges.length - edge_index
-    {
+        terminates by edges.length - edge_index {
         transition edge_index < edges.length {
             false -> {},
             true -> {
@@ -1711,8 +1674,7 @@ public machine propagate_module_ymm_dirty_and_foreign_returns_bfs_into(
     ) -> u64
         requires n <= flags.length && n <= worklist.length && idx <= n && len <= worklist.length
         ensures result <= worklist.length
-        terminates by n - idx
-    {
+        terminates by n - idx {
         transition idx < n {
             false -> len,
             true -> {
@@ -1742,8 +1704,7 @@ public machine propagate_module_ymm_dirty_and_foreign_returns_bfs_into(
     ) -> u64
         requires cursor <= end_pos && end_pos <= targets.length && n <= flags.length && stack_len <= worklist.length
         ensures result <= worklist.length
-        terminates by end_pos - cursor
-    {
+        terminates by end_pos - cursor {
         transition cursor < end_pos {
             false -> stack_len,
             true -> {
@@ -1774,8 +1735,7 @@ public machine propagate_module_ymm_dirty_and_foreign_returns_bfs_into(
         budget: u64
     )
         requires n < offsets.length && n <= flags.length && stack_len <= worklist.length
-        terminates by budget
-    {
+        terminates by budget {
         transition stack_len == 0u64 || budget == 0u64 {
             true -> {},
             false -> {
@@ -1803,8 +1763,7 @@ public machine propagate_module_ymm_dirty_and_foreign_returns_bfs(
     edges: @[CallGraphEdge],
     has_execution_contracts: bool
 ) -> ModuleVzeroupperAnalysis
-    requires functions.length <= MAX_MODULE_FUNCTIONS && edges.length <= MAX_CALL_EDGES
-{
+    requires functions.length <= MAX_MODULE_FUNCTIONS && edges.length <= MAX_CALL_EDGES {
     mutable analysis: ModuleVzeroupperAnalysis;
     mutable has_internal_caller: [bool; 16];
     mutable scratch_counts: [u64; 16];
@@ -1855,8 +1814,7 @@ machine clear_mm_nodes_loop(
     idx: u64
 )
     requires idx <= mm_defs.length
-    terminates by mm_defs.length - idx
-{
+    terminates by mm_defs.length - idx {
     transition idx < mm_defs.length {
         false -> {},
         true -> {
@@ -1872,8 +1830,7 @@ machine clear_chain_prev_loop(
     count: u64
 )
     requires idx <= count && count <= chain_prev.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -1889,8 +1846,7 @@ machine clear_fused_sites_unbounded_loop(
     count: u64
 )
     requires idx <= count && count <= fused_sites.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -1911,8 +1867,7 @@ machine chain_has_deleted_loop(
     budget: u64
 ) -> bool
     requires limit <= chain_prev.length && limit <= deleted_insts.length
-    terminates by budget
-{
+    terminates by budget {
     transition head == NO_CHAIN_INST || budget == 0u64 {
         true -> head != NO_CHAIN_INST,
         false -> {
@@ -1937,8 +1892,7 @@ machine mark_chain_deleted_loop(
     budget: u64
 )
     requires limit <= chain_prev.length && limit <= deleted_insts.length
-    terminates by budget
-{
+    terminates by budget {
     transition head == NO_CHAIN_INST || budget == 0u64 {
         true -> {},
         false -> {
@@ -1974,8 +1928,7 @@ machine scan_movemask_fusion_unbounded_loop(
         && input_items.length <= chain_prev.length
         && input_items.length <= deleted_insts.length
         && input_items.length <= fused_sites.length
-    terminates by input_items.length - instruction_index
-{
+    terminates by input_items.length - instruction_index {
     transition instruction_index < input_items.length {
         false -> any_fused,
         true -> {
@@ -2230,8 +2183,7 @@ machine rebuild_movemask_block_unbounded_loop(
         && input_items.length <= fused_sites.length
         && out_count <= out_items.length
     ensures result.instruction_count <= out_items.length
-    terminates by input_items.length - instruction_index
-{
+    terminates by input_items.length - instruction_index {
     transition instruction_index < input_items.length {
         false ->
             MovemaskFusionSliceResult {
@@ -2355,8 +2307,7 @@ public machine fuse_movemask_bitwise_block_unbounded_into(
     fused_sites_scratch: @mutable [FusedRewriteSiteUnbounded],
     out_items: @mutable [BlockInstructionItem]
 ) -> MovemaskFusionSliceResult
-    ensures result.instruction_count <= out_items.length
-{
+    ensures result.instruction_count <= out_items.length {
     let n: u64 = input_items.length;
     match n >= 4294967295u64 || n > chain_prev_scratch.length || n > deleted_insts_scratch.length || n > fused_sites_scratch.length {
         true ->

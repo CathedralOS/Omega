@@ -10,8 +10,7 @@ public trait Stage04TypeExpressionSitesTests {
 machine assert_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -27,8 +26,7 @@ machine empty_site(
 
 public machine test_fast_path_skips_occurrences_when_no_generic_const_calls()
     satisfies Stage04TypeExpressionSitesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let type_references: [|ty_sites|::TypeReferenceRow; 2] = [
         |ty_sites|::TypeReferenceRow {
             kind: |ty_sites|::TYPE_REF_OTHER,
@@ -69,8 +67,7 @@ public machine test_fast_path_skips_occurrences_when_no_generic_const_calls()
 
 public machine test_early_exit_and_deduplication_across_shared_roots_and_calls()
     satisfies Stage04TypeExpressionSitesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Two type references point to the same candidate root 1, plus root 0 (plain) and root 2 (generic).
     let type_references: [|ty_sites|::TypeReferenceRow; 4] = [
         |ty_sites|::TypeReferenceRow {

@@ -16,8 +16,7 @@ public trait PsiExecutionRuntimeTests {
 machine expect(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         false -> {
@@ -28,8 +27,7 @@ machine expect(
 
 public machine execution_contracts_and_packages_test()
     satisfies PsiExecutionRuntimeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let decl_contracts: [|ct|::DeclarationContractRow; 2] = [
         |ct|::DeclarationContractRow {
             id: 100u64,
@@ -199,8 +197,7 @@ public machine execution_contracts_and_packages_test()
 
 public machine suspension_plan_value_ids_and_fingerprint_test()
     satisfies PsiExecutionRuntimeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let segments: [|susp|::SuspensionPathSegment; 5] = [
         |susp|::SuspensionPathSegment { kind: |susp|::SEG_FIELD, primary: 1u64, secondary: 0u64 },
         |susp|::SuspensionPathSegment {
@@ -283,8 +280,7 @@ public machine suspension_plan_value_ids_and_fingerprint_test()
 
 public machine unoptimized_behavior_and_task_activation_test()
     satisfies PsiExecutionRuntimeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ops: [|unob|::OperationReachRow; 5] = [
         |unob|::OperationReachRow {
             operation_id: 1u64,
@@ -368,8 +364,7 @@ public machine unoptimized_behavior_and_task_activation_test()
 
 public machine test_wired_all_psi_execution_entrypoints()
     satisfies PsiExecutionRuntimeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let emp: |cr|::CallableValuePossibilities = |exec_ep|::exec_possibilities_empty();
     expect(|cr|::possibilities_is_bottom(emp));
     let empty_cv: [|cv|::TerminalCallableContract; 0] = [];
@@ -426,8 +421,7 @@ public machine test_wired_all_psi_execution_entrypoints()
 
 public machine test_collect_abstract_witnesses_heapsort_and_compaction()
     satisfies PsiExecutionRuntimeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 72 raw unsorted witnesses (48 unique values 100..335 step 5 + 24 duplicates).
     mutable pool: [u64; 72];
     fill_unsorted_pool(@mutable pool[..], 0u64);
@@ -502,8 +496,7 @@ public machine test_collect_abstract_witnesses_heapsort_and_compaction()
         i: u64
     )
         requires pool.length == 72u64 && i <= 72u64
-        terminates by 72u64 - i
-    {
+        terminates by 72u64 - i {
         transition i < 72u64 {
             false -> {},
             true -> {
@@ -527,8 +520,7 @@ public machine test_collect_abstract_witnesses_heapsort_and_compaction()
         i: u64
     )
         requires pool.length == 48u64 && i <= 48u64
-        terminates by 48u64 - i
-    {
+        terminates by 48u64 - i {
         transition i < 48u64 {
             false -> {},
             true -> {
@@ -544,8 +536,7 @@ public machine test_collect_abstract_witnesses_heapsort_and_compaction()
     )
         requires arr.length >= 48u64 && i <= 48u64
         crashes? Trap
-        terminates by 48u64 - i
-    {
+        terminates by 48u64 - i {
         transition i < 48u64 {
             false -> {},
             true -> {
@@ -562,8 +553,7 @@ public machine test_collect_abstract_witnesses_heapsort_and_compaction()
     )
         requires len <= arr.length && i <= len
         crashes? Trap
-        terminates by len - i
-    {
+        terminates by len - i {
         transition i < len {
             false -> {},
             true -> {

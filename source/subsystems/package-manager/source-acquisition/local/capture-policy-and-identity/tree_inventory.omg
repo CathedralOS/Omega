@@ -12,8 +12,7 @@ machine bytes_before(
     offset: u64
 ) -> bool
     requires offset <= left.length
-    terminates by left.length - offset
-{
+    terminates by left.length - offset {
     transition offset < left.length && offset < right.length {
         false -> left.length < right.length,
         true ->
@@ -47,8 +46,7 @@ machine swap(
     first: u64,
     second: u64
 )
-    requires first < entries.length, second < entries.length
-{
+    requires first < entries.length, second < entries.length {
     let saved: Entry = entries[first];
     entries[first] = entries[second];
     entries[second] = saved;
@@ -61,8 +59,7 @@ machine sift_down(
     parent: u64
 )
     requires count <= entries.length, parent < count
-    terminates by count - parent
-{
+    terminates by count - parent {
     let tail_count: u64 = count - parent;
     transition tail_count > parent + 1u64 {
         false -> {},
@@ -96,8 +93,7 @@ machine heapify(
     remaining: u64
 )
     requires remaining <= entries.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         false -> {},
         true -> {
@@ -116,8 +112,7 @@ machine extract(
     count: u64
 ) -> bool
     requires count <= entries.length
-    terminates by count
-{
+    terminates by count {
     transition count > 0u64 {
         false -> true,
         true -> {

@@ -24,8 +24,7 @@ public machine sci_build_validation_receipt(
 public machine sci_s128_from_u64(
     v: u64
 ) -> |cr|::Signed128
-    reaches none
-{
+    reaches none {
     |cr|::s128_from_u64(v)
 }
 
@@ -33,16 +32,14 @@ public machine sci_s128_eq(
     a: |cr|::Signed128,
     b: |cr|::Signed128
 ) -> bool
-    reaches none
-{
+    reaches none {
     |cr|::s128_eq(a, b)
 }
 
 // 3. caller_ranges_forwarding.omg
 public machine sci_forwarding_state_empty(
 ) -> |fwd|::ForwardingState
-    reaches none
-{
+    reaches none {
     |fwd|::forwarding_state_empty()
 }
 
@@ -52,8 +49,7 @@ public machine sci_make_function_param(
     value_id: u64,
     scalar_type: u64
 ) -> |fwd|::ForwardingParameter
-    reaches none
-{
+    reaches none {
     |fwd|::make_function_param(machine_id, slot, value_id, scalar_type)
 }
 

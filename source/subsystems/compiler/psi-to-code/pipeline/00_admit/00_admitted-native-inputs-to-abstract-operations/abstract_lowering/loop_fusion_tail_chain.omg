@@ -140,8 +140,7 @@ machine find_machine_index(
 ) -> u64
     requires idx <= nodes.length
     ensures result == |lf|::NO_VAL_ID || result < nodes.length
-    terminates by nodes.length - idx
-{
+    terminates by nodes.length - idx {
     match idx < nodes.length {
         false -> |lf|::NO_VAL_ID,
         true ->
@@ -160,8 +159,7 @@ machine fill_bool_slice(
 )
     requires count <= buf.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> {},
         true -> {
@@ -181,8 +179,7 @@ machine mark_addr_targets(
     requires nodes.length <= addr_taken.length
     requires end <= targets.length
     requires idx <= end
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx < end {
         false -> {},
         true -> {
@@ -206,8 +203,7 @@ machine scan_address_taken(
 )
     requires nodes.length <= addr_taken.length
     requires idx <= nodes.length
-    terminates by nodes.length - idx
-{
+    terminates by nodes.length - idx {
     match idx < nodes.length {
         false -> {},
         true -> {
@@ -240,8 +236,7 @@ machine enqueue_callees(
     requires idx <= end
     requires q_tail <= queue.length
     ensures result <= queue.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx < end {
         false -> q_tail,
         true -> {
@@ -270,8 +265,7 @@ machine bfs_reachable(
     requires nodes.length <= reachable.length
     requires q_tail <= queue.length
     requires q_head <= q_tail
-    terminates by fuel
-{
+    terminates by fuel {
     match q_head < q_tail && fuel > 0u64 {
         false -> {},
         true -> {
@@ -358,8 +352,7 @@ machine find_exit_block_row(
 ) -> u64
     requires idx <= rows.length
     ensures result == |lf|::NO_VAL_ID || result < rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     match idx < rows.length {
         false -> |lf|::NO_VAL_ID,
         true ->
@@ -378,8 +371,7 @@ public machine walk_machine_exit_chain(
     body_block: u64,
     steps: u64
 ) -> ExitChainOutcome
-    terminates by steps
-{
+    terminates by steps {
     match steps == 0u64 || cur_block == entry_block || cur_block == header_block || cur_block == body_block {
         true -> ExitChainOutcome {
                 kind: TC_EXIT_INVALID,
@@ -446,8 +438,7 @@ machine tc_lookup_pair(
     key: u64
 ) -> u64
     requires idx <= pairs.length
-    terminates by pairs.length - idx
-{
+    terminates by pairs.length - idx {
     match idx < pairs.length {
         false -> |lf|::NO_VAL_ID,
         true ->
@@ -464,8 +455,7 @@ machine tc_find_param_by_arg(
     arg: u64
 ) -> u64
     requires idx <= pairs.length
-    terminates by pairs.length - idx
-{
+    terminates by pairs.length - idx {
     match idx < pairs.length {
         false -> |lf|::NO_VAL_ID,
         true ->
@@ -482,8 +472,7 @@ machine tc_find_u64_pos(
     val: u64
 ) -> u64
     requires idx <= arr.length
-    terminates by arr.length - idx
-{
+    terminates by arr.length - idx {
     match idx < arr.length {
         false -> |lf|::NO_VAL_ID,
         true ->
@@ -510,8 +499,7 @@ machine tc_scan_header(
     bound_h: u64
 ) -> TcHeaderScan
     requires idx <= ops.length
-    terminates by ops.length - idx
-{
+    terminates by ops.length - idx {
     match idx < ops.length {
         false -> TcHeaderScan {
                 all_pure: true,
@@ -543,8 +531,7 @@ machine tc_all_body_ops_allowed(
     idx: u64
 ) -> bool
     requires idx <= body_ops.length
-    terminates by body_ops.length - idx
-{
+    terminates by body_ops.length - idx {
     match idx < body_ops.length {
         false -> true,
         true -> {
@@ -564,8 +551,7 @@ machine tc_is_one_const(
     val_id: u64
 ) -> bool
     requires idx <= consts.length
-    terminates by consts.length - idx
-{
+    terminates by consts.length - idx {
     match idx < consts.length {
         false -> false,
         true ->
@@ -582,8 +568,7 @@ machine tc_is_zero_const(
     val_id: u64
 ) -> bool
     requires idx <= consts.length
-    terminates by consts.length - idx
-{
+    terminates by consts.length - idx {
     match idx < consts.length {
         false -> false,
         true ->
@@ -604,8 +589,7 @@ machine tc_find_iv_inc(
     consts: @[|lf|::IntConstRow]
 ) -> bool
     requires idx <= body_ops.length
-    terminates by body_ops.length - idx
-{
+    terminates by body_ops.length - idx {
     match idx < body_ops.length {
         false -> false,
         true -> {
@@ -632,8 +616,7 @@ machine tc_check_header_scalar_params(
     back_scalar_b: @[|lf|::BindingPair]
 ) -> bool
     requires idx <= header_params.length
-    terminates by header_params.length - idx
-{
+    terminates by header_params.length - idx {
     match idx < header_params.length {
         false -> true,
         true -> {
@@ -695,8 +678,7 @@ machine tc_find_iv_param_info(
     iv_header: u64
 ) -> u32
     requires idx <= header_params.length
-    terminates by header_params.length - idx
-{
+    terminates by header_params.length - idx {
     match idx < header_params.length {
         false -> |lf|::NO_SCALAR_TYPE,
         true ->
@@ -714,8 +696,7 @@ machine tc_check_header_homes_invariant(
     back_home_b: @[|lf|::BindingPair]
 ) -> bool
     requires idx <= header_homes.length
-    terminates by header_homes.length - idx
-{
+    terminates by header_homes.length - idx {
     match idx < header_homes.length {
         false -> true,
         true -> {
@@ -867,8 +848,7 @@ machine all_callers_start_iv_zero(
     saw_any: bool
 ) -> bool
     requires idx <= call_sites.length
-    terminates by call_sites.length - idx
-{
+    terminates by call_sites.length - idx {
     match idx < call_sites.length {
         false -> saw_any,
         true -> {
@@ -894,8 +874,7 @@ machine map_f2_struct_args(
 ) -> bool
     requires idx <= args.length
     requires args.length <= f2_sidx_to_f1_sidx.length
-    terminates by args.length - idx
-{
+    terminates by args.length - idx {
     match idx < args.length {
         false -> true,
         true -> {
@@ -931,8 +910,7 @@ machine verify_f2_scalar_args_map(
     l1_param_idx_to_bval: @[|lf|::BindingPair]
 ) -> bool
     requires idx <= call_args.length
-    terminates by call_args.length - idx
-{
+    terminates by call_args.length - idx {
     match idx < call_args.length {
         false -> true,
         true -> {
@@ -972,8 +950,7 @@ machine tc_find_home_slot(
     requires len <= table.length
     requires idx <= len
     ensures result == |lf|::NO_VAL_ID || result < len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx < len {
         false -> |lf|::NO_VAL_ID,
         true ->
@@ -1003,8 +980,7 @@ machine tc_resolve_f2_home(
     f2_struct_count: u64,
     f1_struct_params: @[u64]
 ) -> u64
-    requires f2_struct_count <= f2_sidx_to_f1_sidx.length
-{
+    requires f2_struct_count <= f2_sidx_to_f1_sidx.length {
     let f2_sidx: u64 = tc_lookup_pair(l2_home_to_sidx, 0u64, home_id);
     match f2_sidx != |lf|::NO_VAL_ID && f2_sidx < f2_struct_count {
         false -> home_id,
@@ -1035,8 +1011,7 @@ machine tc_scan_f1_body(
     requires idx <= ops.length
     requires table_len <= table.length
     ensures result.table_len <= table.length
-    terminates by ops.length - idx
-{
+    terminates by ops.length - idx {
     match idx < ops.length {
         false -> TcB1Scan { ok: true, table_len: table_len },
         true -> {
@@ -1123,8 +1098,7 @@ machine tc_scan_f2_body_dep_and_forward(
     requires ops.length <= skip_flags.length
     requires f2_struct_count <= f2_sidx_to_f1_sidx.length
     requires table_len <= table.length
-    terminates by ops.length - idx
-{
+    terminates by ops.length - idx {
     match idx < ops.length {
         false -> TcB2ForwardScan {
                 ok: true,
@@ -1238,8 +1212,7 @@ machine tc_live_contains(
 ) -> bool
     requires len <= live.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx < len {
         false -> false,
         true ->
@@ -1262,8 +1235,7 @@ machine tc_live_insert(
     already_overflowed: bool
 ) -> LiveInsertResult
     requires len <= live.length
-    ensures result.len <= live.length
-{
+    ensures result.len <= live.length {
     match already_overflowed {
         true -> LiveInsertResult { len: len, overflowed: true },
         false ->
@@ -1292,8 +1264,7 @@ machine tc_backward_dce_f2(
     requires remaining <= ops.length
     requires ops.length <= skip_flags.length
     requires live_len <= live.length
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> dead_count,
         false -> {
@@ -1343,8 +1314,7 @@ machine tc_count_cloned_and_fresh_vals(
 ) -> CloneCounts
     requires ops.length <= skip_flags.length
     requires idx <= ops.length
-    terminates by ops.length - idx
-{
+    terminates by ops.length - idx {
     match idx < ops.length {
         false -> CloneCounts { cloned_ops: cloned, fresh_vals: fresh_v },
         true ->

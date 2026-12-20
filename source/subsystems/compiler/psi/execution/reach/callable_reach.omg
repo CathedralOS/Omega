@@ -142,8 +142,7 @@ machine merge_u32_step(
     requires right_index <= right_count
     requires out_count <= out.length
     ensures result.count <= out.length
-    terminates by out.length - out_count
-{
+    terminates by out.length - out_count {
     transition out_count == out.length {
         true -> {
             transition left_index < left_count || right_index < right_count {
@@ -215,8 +214,7 @@ machine merge_u64_step(
     requires right_index <= right_count
     requires out_count <= out.length
     ensures result.count <= out.length
-    terminates by out.length - out_count
-{
+    terminates by out.length - out_count {
     transition out_count == out.length {
         true -> {
             transition left_index < left_count || right_index < right_count {
@@ -296,8 +294,7 @@ public machine possibilities_join_into(
     requires right_ceilings_len <= right_ceilings.length
     ensures result.descriptors_len <= out_descriptors.length
     ensures result.inputs_len <= out_inputs.length
-    ensures result.ceilings_len <= out_ceilings.length
-{
+    ensures result.ceilings_len <= out_ceilings.length {
     let desc_res: MergeSetResult = merge_u32_step(
         left_descriptors,
         left_descriptors_len,
@@ -441,8 +438,7 @@ machine site_bsearch_step(
 ) -> LookupResult
     requires low_index <= invocations.length
     requires remaining_span <= invocations.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> LookupResult { status: LOOKUP_NOT_FOUND, index: 0u64 },
         false -> {
@@ -487,8 +483,7 @@ public machine reachable_site_lookup(
     caller: u32,
     site: u64
 ) -> LookupResult
-    requires len <= invocations.length
-{
+    requires len <= invocations.length {
     match len == 0u64 {
         true -> LookupResult { status: LOOKUP_NOT_FOUND, index: 0u64 },
         false -> {
@@ -531,8 +526,7 @@ machine caller_partition_point(
 ) -> u64
     requires low_index <= invocations.length
     requires remaining_span <= invocations.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> low_index,
         false -> {
@@ -575,8 +569,7 @@ machine scan_caller_operation(
 ) -> LookupResult
     requires invocation_index <= invocations_count
     requires invocations_count <= invocations.length
-    terminates by invocations_count - invocation_index
-{
+    terminates by invocations_count - invocation_index {
     transition invocation_index == invocations_count {
         true -> {
             transition found {
@@ -616,8 +609,7 @@ public machine reachable_operation_lookup(
     caller: u32,
     operation: u32
 ) -> LookupResult
-    requires len <= invocations.length
-{
+    requires len <= invocations.length {
     match len == 0u64 {
         true -> LookupResult { status: LOOKUP_NOT_FOUND, index: 0u64 },
         false -> {
@@ -672,8 +664,7 @@ machine summary_site_bsearch_step(
 ) -> LookupResult
     requires low_index <= invocations.length
     requires remaining_span <= invocations.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> LookupResult { status: LOOKUP_NOT_FOUND, index: 0u64 },
         false -> {
@@ -718,8 +709,7 @@ public machine reachable_summary_site_lookup(
     caller: u32,
     site: u64
 ) -> LookupResult
-    requires len <= invocations.length
-{
+    requires len <= invocations.length {
     match len == 0u64 {
         true -> LookupResult { status: LOOKUP_NOT_FOUND, index: 0u64 },
         false -> {
@@ -761,8 +751,7 @@ machine summary_caller_partition_point(
 ) -> u64
     requires low_index <= invocations.length
     requires remaining_span <= invocations.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> low_index,
         false -> {
@@ -805,8 +794,7 @@ machine scan_summary_caller_operation(
 ) -> LookupResult
     requires invocation_index <= invocations_count
     requires invocations_count <= invocations.length
-    terminates by invocations_count - invocation_index
-{
+    terminates by invocations_count - invocation_index {
     transition invocation_index == invocations_count {
         true -> {
             transition found {
@@ -854,8 +842,7 @@ public machine reachable_summary_operation_lookup(
     caller: u32,
     operation: u32
 ) -> LookupResult
-    requires len <= invocations.length
-{
+    requires len <= invocations.length {
     match len == 0u64 {
         true -> LookupResult { status: LOOKUP_NOT_FOUND, index: 0u64 },
         false -> {

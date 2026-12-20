@@ -155,8 +155,7 @@ public machine integer_admits(
     spec: IntSpec,
     raw_bits: i64
 ) -> bool
-    reaches none
-{
+    reaches none {
     match spec.is_signed {
         true ->
             match spec.width_bits {
@@ -181,8 +180,7 @@ machine int_spec_eq(
     a: IntSpec,
     b: IntSpec
 ) -> bool
-    reaches none
-{
+    reaches none {
     a.is_signed == b.is_signed && a.width_bits == b.width_bits
 }
 
@@ -193,8 +191,7 @@ machine find_formal_zero_loop(
     requires idx <= formals.length
     ensures result <= formals.length
     reaches none
-    terminates by formals.length - idx
-{
+    terminates by formals.length - idx {
     match idx == formals.length {
         true -> formals.length,
         false ->
@@ -214,8 +211,7 @@ machine find_case_loop(
     requires idx <= end && end <= cases.length
     ensures result <= end
     reaches none
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx == end {
         true -> end,
         false ->
@@ -236,8 +232,7 @@ machine find_field_by_id_loop(
     requires base <= fields.length && len <= fields.length - base && offset <= len
     ensures result <= len
     reaches none
-    terminates by len - offset
-{
+    terminates by len - offset {
     match offset == len {
         true -> len,
         false ->
@@ -269,8 +264,7 @@ machine resolve_clause_field(
     expected_spec: IntSpec
 ) -> ResolveFieldResult
     requires f_start <= fields.length && f_len <= fields.length - f_start && b_start <= bindings.length && b_len <= bindings.length - b_start && f_len == b_len
-    reaches none
-{
+    reaches none {
     match seg_count != 1u8 {
         true -> ResolveFieldResult { error: SCHEMA_ERR_CLAUSE_PATH, val: 0i64 },
         false ->
@@ -305,8 +299,7 @@ machine eval_cmp(
     lhs: i64,
     rhs: i64
 ) -> bool
-    reaches none
-{
+    reaches none {
     match is_signed {
         true ->
             match op {
@@ -354,8 +347,7 @@ machine check_clauses_loop(
         && b_len <= bindings.length - b_start
         && f_len == b_len
     reaches none
-    terminates by c_end - c_idx
-{
+    terminates by c_end - c_idx {
     match c_idx == c_end {
         true -> SCHEMA_OK,
         false -> {
@@ -441,8 +433,7 @@ machine push_array_runs_loop(
     requires idx <= end && end <= items.length && w_len <= work.length
     ensures result.next_w <= work.length
     reaches none
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx == end {
         true -> PushArrayResult { error: SCHEMA_OK, next_w: w_len, skipped: skipped },
         false -> {
@@ -503,8 +494,7 @@ machine check_fields_loop(
         && w_len <= work.length
     ensures result.next_w <= work.length
     reaches none
-    terminates by len - offset
-{
+    terminates by len - offset {
     match offset == len {
         true -> CheckFieldsResult { error: SCHEMA_OK, next_w: w_len },
         false -> {
@@ -562,8 +552,7 @@ machine check_one_node(
 ) -> CheckOneStep
     requires pop_w <= work.length
     ensures result.next_w <= work.length
-    reaches none
-{
+    reaches none {
     let t_u64: u64 = ty_id as u64;
     let v_u64: u64 = val_idx as u64;
     match t_u64 >= types.length {
@@ -967,8 +956,7 @@ machine clear_visited_loop(
 )
     requires count <= visited.length && idx <= count
     reaches none
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -982,8 +970,7 @@ machine compute_admit_step_budget(
     values_len: u64,
     work_len: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     1u64 +| (values_len *| work_len)
 }
 
@@ -1005,8 +992,7 @@ machine check_worklist_loop(
 ) -> SchemaAdmitOutcome
     requires work_len <= work.length && values.length <= visited.length
     reaches none
-    terminates by steps_remaining
-{
+    terminates by steps_remaining {
     match work_len == 0u64 {
         true -> SchemaAdmitOutcome {
                 error: SCHEMA_OK,
@@ -1133,8 +1119,7 @@ public machine admit_schema_input(
     work: @mutable [WorkEntry],
     visited: @mutable [bool]
 ) -> SchemaAdmitOutcome
-    reaches none
-{
+    reaches none {
     let f_idx: u64 = find_formal_zero_loop(formals, 0u64);
     match f_idx == formals.length {
         true -> SchemaAdmitOutcome {

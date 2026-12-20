@@ -147,8 +147,7 @@ public machine cursor_new(
     bytes: [u8; 128],
     len: u64
 ) -> RecCursor
-    requires len <= MAX_INPUT
-{
+    requires len <= MAX_INPUT {
     RecCursor { bytes: bytes, len: len, pos: 0u64 }
 }
 
@@ -289,8 +288,7 @@ machine decode_canonical_mask_slice_loop(
     count: u64
 ) -> MaskResult
     requires limit_tag <= 16u8
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> MaskResult { status: REC_OK, mask: mask, count: count },
         false -> {

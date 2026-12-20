@@ -50,8 +50,7 @@ public trait CallingConventionsTests {
 public data CallingConvTestFn = machine(bufs: @mutable CallingConvBufs) crashes? Trap;
 
 public machine with_cc_bufs<const Test: CallingConvTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CallingConvBufs;
     Test(@mutable bufs);
 }
@@ -59,8 +58,7 @@ public machine with_cc_bufs<const Test: CallingConvTestFn>()
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -70,8 +68,7 @@ machine assert_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -80,8 +77,7 @@ public machine test_vocabulary_shapes_clobbers_and_state_plan(
     bufs: @mutable CallingConvBufs
 )
     satisfies CallingConventionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Standalone vs field integer alignment caps.
     let s8: |voc|::OptValueShape = |voc|::shape_standalone_integer(8u16);
     let f8: |voc|::OptValueShape = |voc|::shape_field_integer(8u16);
@@ -262,8 +258,7 @@ public machine test_aggregate_sum_layouts_and_unwind(
     bufs: @mutable CallingConvBufs
 )
     satisfies CallingConventionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Payloadless 2-case sum -> 4-byte tag only.
     let no_common: [|voc|::ValueShape; 0] = [];
     let no_case_fields: [|voc|::ValueShape; 0] = [];
@@ -365,8 +360,7 @@ public machine test_host_operations_idt_gate_and_process_entry(
     bufs: @mutable CallingConvBufs
 )
     satisfies CallingConventionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Roundtrip all 11 built-in HostCapability and key HostOperation spellings.
     assert_true(|ho|::host_capability_from_name("Process") == |ho|::CAP_PROCESS);
     assert_true(|ho|::host_capability_from_name("CoreGraphics") == |ho|::CAP_CORE_GRAPHICS);
@@ -491,8 +485,7 @@ public machine test_call_plan_evaluation_all_policies(
     bufs: @mutable CallingConvBufs
 )
     satisfies CallingConventionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let i64_s: |voc|::ValueShape = |voc|::shape_integer(8u32, 8u16);
     let i32_s: |voc|::ValueShape = |voc|::shape_integer(4u32, 4u16);
     let f32_s: |voc|::ValueShape = |voc|::shape_float(4u16);
@@ -884,8 +877,7 @@ public machine test_boundary_plans_and_generated_entry_evidence(
     bufs: @mutable CallingConvBufs
 )
     satisfies CallingConventionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let i64_s: |voc|::ValueShape = |voc|::shape_integer(8u32, 8u16);
     let sig_p: [|voc|::ValueShape; 2] = [i64_s, i64_s];
 
@@ -1020,8 +1012,7 @@ public machine test_callback_materializations_and_ids(
     bufs: @mutable CallingConvBufs
 )
     satisfies CallingConventionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let req_s: [u8; 32] = "package::Registrar::install#exac";
     let p_proc: [u8; 9] = "procedure";
     let p_mod: [u8; 6] = "module";
@@ -1150,8 +1141,7 @@ public machine test_boundary_values_classification_and_validation(
     bufs: @mutable CallingConvBufs
 )
     satisfies CallingConventionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Darwin integer records keep composite identity vs AAPCS64 integer scalar, and validate_abi_shape enforces class.
     let darwin_shapes: [|bv|::BoundaryValueShape; 3] = [
         |bv|::bshape_integer(1u16, 1u16),
@@ -1276,8 +1266,7 @@ public machine test_direct_only_system_v_and_aapcs64_plans(
     bufs: @mutable CallingConvBufs
 )
     satisfies CallingConventionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Private System V direct-only call copies a 1 MiB owned record through an
     //    indirect slot instead of fragmenting it into 131,072 eightbyte stack slots.
     let one_mib: |voc|::ValueShape = |voc|::shape_integer(1048576u32, 16u16);
@@ -1390,8 +1379,7 @@ public machine test_terminal_layout_and_borrowed_storage(
     bufs: @mutable CallingConvBufs
 )
     satisfies CallingConventionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Align-up power-of-two fast path, non-power-of-two fallback, and overflow checks.
     let a1: |voc|::OptU32 = |tl|::checked_align_up_u32(13u32, 8u32);
     let a2: |voc|::OptU32 = |tl|::checked_align_up_u32(16u32, 8u32);
@@ -1623,8 +1611,7 @@ public machine test_boundary_application_telescopes_projection_and_callbacks(
     bufs: @mutable CallingConvBufs
 )
     satisfies CallingConventionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. NativeParameterTelescope::close mixed order + direct callback demands + rejections.
     let sem_in: [|ba|::NativeParamGeometry; 2] = [
         |ba|::semantic_param(1u64, 1u32, 0u32, 0u16),
@@ -1828,8 +1815,7 @@ public machine test_structural_shapes_leaf_classifier(
     _bufs: @mutable CallingConvBufs
 )
     satisfies CallingConventionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Darwin AAPCS64 keeps IntegerAggregate while generic AAPCS64 uses Integer.
     let small_rec: |voc|::ValueShape = |voc|::shape_integer(4u32, 2u16);
     let small_leaves: [|ss|::ScalarLeaf; 2] = [
@@ -1904,8 +1890,7 @@ public machine test_calling_conventions_fail_closed(
     bufs: @mutable CallingConvBufs
 )
     satisfies CallingConventionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. vocabulary: shape_for_closed_scalar rejects non-4/8 float sizes;
     //    encode_state_plan_identity rejects unknown regime/stack/preemption tags.
     assert_true(|voc|::shape_for_closed_scalar(|voc|::SCALAR_IEEE_FLOAT, 4u16).some);
@@ -2046,8 +2031,7 @@ public machine test_alpha_call_registers_and_preservation(
     bufs: @mutable CallingConvBufs
 )
     satisfies CallingConventionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let policy: u8 = |voc|::policy_native_for_target(|tp|::target_alpha_bootstrap());
     assert_true(policy == |voc|::POLICY_ALPHA && |voc|::policy_architecture(policy) == |tp|::ARCH_ALPHA);
     let regime: |voc|::MachineRegime = |voc|::MachineRegime { kind: |voc|::REGIME_ALPHA, exception_level: 0 };
@@ -2182,8 +2166,7 @@ public machine test_alpha_call_registers_and_preservation(
         param_count: u64,
         loc_count: u64
     ) -> u8
-        requires param_count <= output.params_out.length && loc_count <= output.locs_out.length
-    {
+        requires param_count <= output.params_out.length && loc_count <= output.locs_out.length {
         |cpe|::validate_call_plan_structure(
             plan.policy,
             plan.stack_alignment,
@@ -2229,8 +2212,7 @@ public machine test_alpha_call_registers_and_preservation(
         result_shape: |voc|::ValueShape,
         capacity: u64
     ) -> |cpe|::CallPlanSummary
-        requires capacity >= 42 && capacity <= 246
-    {
+        requires capacity >= 42 && capacity <= 246 {
         |cpe|::evaluate_call_plan(
             |voc|::POLICY_ALPHA,
             params,
@@ -2249,8 +2231,7 @@ public machine test_wired_all_calling_conventions_entrypoints(
     bufs: @mutable CallingConvBufs
 )
     satisfies CallingConventionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|cc_ep|::cc_host_capability_name(|ho|::CAP_FILESYSTEM).length > 0u64);
     let tags: [u64; 3] = [0u64, 1u64, 2u64];
     assert_true(|cc_ep|::cc_has_ordinal_case_tags(3u64, true, @tags[..]));
@@ -2320,8 +2301,7 @@ machine fill_nested_boundary_wrappers(
     wrapper_count: u64
 )
     requires wrapper_count <= shapes.length && wrapper_count <= fields.length && wrapper_index <= wrapper_count && wrapper_count <= 1024u64
-    terminates by wrapper_count - wrapper_index
-{
+    terminates by wrapper_count - wrapper_index {
     transition wrapper_index < wrapper_count {
         false -> {},
         true -> {
@@ -2338,8 +2318,7 @@ public machine test_boundary_values_unbounded_walk_scratch_exceeds_legacy_nestin
     bufs: @mutable CallingConvBufs
 )
     satisfies CallingConventionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let _unused: u16 = bufs.locs_out[0u64].alignment;
     // 48 nested single-field records wrapping a 2x f64 record (depth 50 > legacy 32 nesting cap).
     mutable shapes: [|bv|::BoundaryValueShape; 50];
@@ -2398,8 +2377,7 @@ machine init_68_mixed_sum_fields(
     idx: u64
 )
     requires fields.length == 68u64 && idx <= 68u64
-    terminates by 68u64 - idx
-{
+    terminates by 68u64 - idx {
     transition idx < 68u64 {
         false -> {},
         true -> {
@@ -2419,8 +2397,7 @@ machine init_24_mixed_sum_cases(
     idx: u64
 )
     requires cases.length == 24u64 && idx <= 24u64
-    terminates by 24u64 - idx
-{
+    terminates by 24u64 - idx {
     transition idx < 24u64 {
         false -> {},
         true -> {
@@ -2438,8 +2415,7 @@ public machine test_unbounded_sum_layout_and_borrowed_storage_into(
     _bufs: @mutable CallingConvBufs
 )
     satisfies CallingConventionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Mixed tagged sum with 20 common u64 fields (> legacy 16), 24 cases (> legacy 16),
     // and 48 case payload u32 fields (> legacy 32; 68 total packed fields > legacy 64).
     mutable decls: [|tl|::StructuralDecl; 1] = [|tl|::empty_decl(500u64, |tl|::SHAPE_MIXED)];
@@ -2627,8 +2603,7 @@ public machine test_heapsort_canonicalization_and_large_telescopes(
     _bufs: @mutable CallingConvBufs
 )
     satisfies CallingConventionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. canonicalize_register_set: 48 reverse-ordered Alpha registers with 16 duplicates -> 32 unique sorted.
     mutable regs48: [|na|::MachineRegister; 48];
     fill_regs48(@mutable regs48[..], 0u64);
@@ -2686,8 +2661,7 @@ public machine test_heapsort_canonicalization_and_large_telescopes(
         idx: u64
     )
         requires dst.length == 48u64 && idx <= 48u64
-        terminates by 48u64 - idx
-    {
+        terminates by 48u64 - idx {
         match idx < 48u64 {
             true -> {
                 let reg_idx: u8 = match idx < 32u64 {
@@ -2707,8 +2681,7 @@ public machine test_heapsort_canonicalization_and_large_telescopes(
     )
         requires src.length == 48u64 && idx <= 32u64
         terminates by 32u64 - idx
-        crashes? Trap
-    {
+        crashes? Trap {
         match idx < 32u64 {
             true -> {
                 assert_true(|voc|::reg_eq(src[idx], |na|::reg_alpha(idx as u8)));
@@ -2723,8 +2696,7 @@ public machine test_heapsort_canonicalization_and_large_telescopes(
         idx: u64
     )
         requires dst.length == 48u64 && idx <= 48u64
-        terminates by 48u64 - idx
-    {
+        terminates by 48u64 - idx {
         match idx < 48u64 {
             true -> {
                 let off: u32 = ((47u64 - idx) * 8u64) as u32;
@@ -2741,8 +2713,7 @@ public machine test_heapsort_canonicalization_and_large_telescopes(
     )
         requires src.length == 48u64 && idx <= 48u64
         terminates by 48u64 - idx
-        crashes? Trap
-    {
+        crashes? Trap {
         match idx < 48u64 {
             true -> {
                 assert_true(src[idx].value_byte_offset == ((idx * 8u64) as u32));
@@ -2757,8 +2728,7 @@ public machine test_heapsort_canonicalization_and_large_telescopes(
         idx: u64
     )
         requires dst.length == 48u64 && idx <= 48u64
-        terminates by 48u64 - idx
-    {
+        terminates by 48u64 - idx {
         match idx < 48u64 {
             true -> {
                 dst[idx] = |pi|::CallbackMatRef {
@@ -2780,8 +2750,7 @@ public machine test_heapsort_canonicalization_and_large_telescopes(
     )
         requires src.length == 48u64 && idx <= 48u64
         terminates by 48u64 - idx
-        crashes? Trap
-    {
+        crashes? Trap {
         match idx < 48u64 {
             true -> {
                 assert_true(src[idx].binder == idx);
@@ -2796,8 +2765,7 @@ public machine test_heapsort_canonicalization_and_large_telescopes(
         idx: u64
     )
         requires dst.length == 48u64 && idx <= 48u64
-        terminates by 48u64 - idx
-    {
+        terminates by 48u64 - idx {
         match idx < 48u64 {
             true -> {
                 let ord: u32 = (47u64 - idx) as u32;
@@ -2814,8 +2782,7 @@ public machine test_heapsort_canonicalization_and_large_telescopes(
     )
         requires src.length == 48u64 && idx <= 48u64
         terminates by 48u64 - idx
-        crashes? Trap
-    {
+        crashes? Trap {
         match idx < 48u64 {
             true -> {
                 assert_true((src[idx].native_ordinal as u64) == idx);

@@ -44,8 +44,7 @@ public machine validate_canonical_proposition_tree(
         budget: u64
     ) -> u8
         requires sp <= stack.length
-        terminates by budget
-    {
+        terminates by budget {
         transition (has_cur || sp > 0u64) && budget > 0u64 {
             false ->
                 match has_cur || sp > 0u64 {
@@ -178,8 +177,7 @@ public machine validate_canonical_proposition_tree(
             prev_key: u64
         ) -> u8
             requires cur <= end && end <= child_pool.length
-            terminates by end - cur
-        {
+            terminates by end - cur {
             transition cur < end {
                 false -> 0u8,
                 true -> {
@@ -211,8 +209,7 @@ public machine validate_canonical_proposition_tree(
         stack: @mutable [u64],
         sp: u64
     ) -> u64
-        requires sp <= stack.length
-    {
+        requires sp <= stack.length {
         match count <= 1u64 {
             true -> sp,
             false -> {
@@ -241,8 +238,7 @@ public machine validate_canonical_proposition_tree(
             requires src_base <= child_pool.length && to_push <= child_pool.length - src_base
             requires dst_base <= stack.length && to_push <= stack.length - dst_base
             requires i <= to_push
-            terminates by to_push - i
-        {
+            terminates by to_push - i {
             transition i < to_push {
                 false -> {
                     dst_base + to_push
@@ -295,8 +291,7 @@ public machine crash_routes_are_canonical(
         idx: u64
     ) -> bool
         requires idx <= buckets.length
-        terminates by buckets.length - idx
-    {
+        terminates by buckets.length - idx {
         transition idx < buckets.length {
             false -> true,
             true -> {
@@ -324,8 +319,7 @@ public machine crash_routes_are_canonical(
     ) -> bool
         requires start < guards.length
         requires count > 0u64
-        requires count <= guards.length - start
-    {
+        requires count <= guards.length - start {
         let first: CrashGuardEntry = guards[start];
         match first.is_truth && count != 1u64 {
             true -> false,
@@ -343,8 +337,7 @@ public machine crash_routes_are_canonical(
             prev_key: u64
         ) -> bool
             requires cur <= end && end <= guards.length
-            terminates by end - cur
-        {
+            terminates by end - cur {
             transition cur < end {
                 false -> true,
                 true -> {

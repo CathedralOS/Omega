@@ -430,8 +430,7 @@ machine encode_canonical_steps_loop(
 ) -> bool
     requires idx <= end
     requires end <= steps.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx >= end {
         true -> true,
         _ -> {
@@ -502,8 +501,7 @@ machine encode_u64_words_loop(
 )
     requires idx <= end
     requires end <= words.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx >= end {
         true -> {},
         _ -> {
@@ -609,8 +607,7 @@ machine push_indexed_slice_rev(
 ) -> StepOutcome
     requires start <= indices.length
     requires remaining <= indices.length - start
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true -> StepOutcome { ok: true, sp: sp },
         _ -> {
@@ -634,8 +631,7 @@ machine push_range_rev(
     start: u64,
     remaining: u64
 ) -> StepOutcome
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true -> StepOutcome { ok: true, sp: sp },
         _ -> {
@@ -1084,8 +1080,7 @@ machine drain_encode_work(
     steps_left: u64
 ) -> bool
     requires sp <= stack.length
-    terminates by steps_left
-{
+    terminates by steps_left {
     transition sp == 0u64 {
         true -> true,
         _ -> {

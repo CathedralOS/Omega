@@ -14,40 +14,35 @@ use harness/conformance_harness.omg as harness;
 public machine isa_conformance_float_form_by_index(
     form_index: u64
 ) -> |float_policy|::FloatResultPolicyForm
-    reaches none
-{
+    reaches none {
     |float_policy|::form_by_index(form_index)
 }
 
 public machine isa_conformance_float_form_is_binary32(
     form: |float_policy|::FloatResultPolicyForm
 ) -> bool
-    reaches none
-{
+    reaches none {
     |float_policy|::form_is_binary32(form)
 }
 
 public machine isa_conformance_target_architecture(
     target_profile: u8
 ) -> u8
-    reaches none
-{
+    reaches none {
     |harness|::target_architecture(target_profile)
 }
 
 public machine isa_conformance_byte_stream_from_slice(
     input: @[u8]
 ) -> |harness|::ByteStream
-    reaches none
-{
+    reaches none {
     |harness|::byte_stream_from_slice(input)
 }
 
 public machine isa_conformance_narrow_load_family_for_width(
     width: u16
 ) -> u8
-    reaches none
-{
+    reaches none {
     |narrow|::family_for_width(width)
 }
 
@@ -61,24 +56,21 @@ public machine isa_conformance_run_narrow_load_conformance_slice(
     invalid_views: @[u16],
     invalid_offsets: @[|narrow|::InvalidOffsetSpec]
 ) -> |harness|::ConformanceVerdict
-    reaches none
-{
+    reaches none {
     |narrow|::run_narrow_load_conformance_slice(architecture, bases, destination, offsets_width1, offsets_width2, exact, invalid_views, invalid_offsets)
 }
 
 public machine isa_conformance_representative_syscall_number(
     case_index: u64
 ) -> i64
-    reaches none
-{
+    reaches none {
     |syscall|::representative_syscall_number(case_index)
 }
 
 public machine isa_conformance_validate_machine_effect_catalog_slice(
     declarations: @[|syscall|::MachineEffectDeclaration]
 ) -> bool
-    reaches none
-{
+    reaches none {
     |syscall|::validate_machine_effect_catalog_slice(declarations)
 }
 
@@ -88,7 +80,6 @@ public machine isa_conformance_run_system_call_effects_conformance_slice(
     stack_pointer: u16,
     other_normalized_foreign_families: @[u8]
 ) -> |harness|::ConformanceVerdict
-    reaches none
-{
+    reaches none {
     |syscall|::run_system_call_effects_conformance_slice(declarations, key_variants, stack_pointer, other_normalized_foreign_families)
 }

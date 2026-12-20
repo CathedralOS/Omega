@@ -11,8 +11,7 @@ public trait ValueTests {
 machine require_ok(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition condition {
         true -> {},
         false -> {
@@ -23,8 +22,7 @@ machine require_ok(
 
 public machine test_exact_left_shift_checks_the_result()
     satisfies ValueTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let unsigned: u8 = |places|::INT_WIRE_UNSIGNED;
     let signed: u8 = |places|::INT_WIRE_SIGNED;
     let one: |vals|::ScalarVal = |vals|::normalize_int(unsigned, 64, 1, 0);
@@ -53,8 +51,7 @@ public machine test_exact_left_shift_checks_the_result()
 
 public machine test_wrapping_shifts_reduce_the_entire_count()
     satisfies ValueTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let unsigned: u8 = |places|::INT_WIRE_UNSIGNED;
     let signed: u8 = |places|::INT_WIRE_SIGNED;
     let one: |vals|::ScalarVal = |vals|::normalize_int(unsigned, 7, 1, 0);
@@ -73,8 +70,7 @@ public machine test_wrapping_shifts_reduce_the_entire_count()
 
 public machine test_interpreter_envelope_all_43_wired()
     satisfies ValueTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let env_ok: |env|::InterpreterEnvelopeResult = |env|::validate_interpreter_envelope(true);
     let env_off: |env|::InterpreterEnvelopeResult = |env|::validate_interpreter_envelope(false);
     require_ok(env_ok.status == |env|::INTERP_SUB_ENVELOPE_OK && env_ok.checked_subpackages == 43u64);
@@ -126,8 +122,7 @@ machine verify_128bit_ctz_clz_loop(
 )
     requires bit <= 128u64
     terminates by 128u64 - bit
-    crashes? Trap
-{
+    crashes? Trap {
     transition bit < 128u64 {
         false -> {},
         true -> {
@@ -158,8 +153,7 @@ machine verify_128bit_ctz_clz_loop(
 
 public machine test_int_bit_op_128bit_and_narrow_ctz_clz()
     satisfies ValueTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let unsigned: u8 = |places|::INT_WIRE_UNSIGNED;
     let res_ty: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
         tag: |places|::SCALAR_INTEGER,

@@ -74,8 +74,7 @@ machine zero_prefix(
         byte_count: u64
     )
         requires byte_index <= byte_count && byte_count <= buf.length
-        terminates by byte_count - byte_index
-    {
+        terminates by byte_count - byte_index {
         transition byte_index < byte_count {
             true -> {
                 buf[byte_index] = 0u8;
@@ -108,8 +107,7 @@ machine append_bytes(
         byte_index: u64
     )
         requires byte_index <= src.length && base <= buf.length && src.length <= buf.length - base
-        terminates by src.length - byte_index
-    {
+        terminates by src.length - byte_index {
         transition byte_index < src.length {
             true -> {
                 buf[base + byte_index] = src[byte_index];
@@ -128,8 +126,7 @@ machine write_text_span_slice(
     bytes_len: u64,
     sp: |n|::TextSpan
 ) -> bool
-    requires slot < 1048576u64
-{
+    requires slot < 1048576u64 {
     let start: u64 = $len;
     let st: u64 = sp.start as u64;
     let ln: u64 = match sp.some {
@@ -155,8 +152,7 @@ machine write_handle_span_slice(
     handles_len: u64,
     range: |n|::RangeSpan
 ) -> bool
-    requires slot < 1048576u64
-{
+    requires slot < 1048576u64 {
     let start: u64 = $len;
     let st: u64 = range.start as u64;
     let ln: u64 = range.len as u64;
@@ -180,8 +176,7 @@ machine write_handle_span_slice(
         handle_index: u64
     ) -> bool
         requires handle_index <= ln && st <= handles.length && ln <= handles.length - st
-        terminates by ln - handle_index
-    {
+        terminates by ln - handle_index {
         transition handle_index < ln {
             true -> {
                 let w: [u8; 8] = |cb|::u64_to_le_bytes(handles[st + handle_index] as u64);
@@ -203,8 +198,7 @@ machine write_u64_span_slice(
     u64s_len: u64,
     range: |n|::RangeSpan
 ) -> bool
-    requires slot < 1048576u64
-{
+    requires slot < 1048576u64 {
     let start: u64 = $len;
     let st: u64 = range.start as u64;
     let ln: u64 = range.len as u64;
@@ -228,8 +222,7 @@ machine write_u64_span_slice(
         value_index: u64
     ) -> bool
         requires value_index <= ln && st <= u64s.length && ln <= u64s.length - st
-        terminates by ln - value_index
-    {
+        terminates by ln - value_index {
         transition value_index < ln {
             true -> {
                 let w: [u8; 8] = |cb|::u64_to_le_bytes(u64s[st + value_index]);
@@ -475,8 +468,7 @@ public machine schema_encode_image_slice(
         node_count: u64
     ) -> bool
         requires node_index <= node_count && node_count <= nodes.length && node_count <= 262144u64
-        terminates by node_count - node_index
-    {
+        terminates by node_count - node_index {
         transition node_index < node_count {
             true -> {
                 let rec: ImageEncodeResult = encode_node_record_slice(hdr, bytes, handles, u64s, nodes[node_index], node_index == 0u64, scratch);
@@ -610,8 +602,7 @@ public machine schema_validate_image(
         node_index: u64
     ) -> u8
         requires node_index <= node_count && node_count <= 262144u64
-        terminates by node_count - node_index
-    {
+        terminates by node_count - node_index {
         transition node_index < node_count {
             true -> {
                 let off_w: |cb|::OptU64 = get_word(bytes, SCHEMA_HEADER_WORDS + (node_index * 2u64));

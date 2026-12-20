@@ -14,8 +14,7 @@ public trait OptimizationRecordsTests {
 public data OptimizationRecordsTestFn = machine() crashes? Trap;
 
 public machine run_optimization_records_test<const Test: OptimizationRecordsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
@@ -23,8 +22,7 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    reaches none
-{
+    reaches none {
     transition cond {
         true -> {},
         _ -> {
@@ -36,8 +34,7 @@ machine require_true(
 // Mirrors `budgets_refuse_a_zero_axis` plus 40-byte LE encoding.
 public machine test_budgets_refuse_zero_axis_and_encode()
     satisfies OptimizationRecordsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let b0: |bg|::BudgetResult = |bg|::budget_new(0u64, 1u64, 1u64, 1u64, 1u64);
     let b1: |bg|::BudgetResult = |bg|::budget_new(1u64, 0u64, 1u64, 1u64, 1u64);
     let b2: |bg|::BudgetResult = |bg|::budget_new(1u64, 1u64, 0u64, 1u64, 1u64);
@@ -53,8 +50,7 @@ public machine test_budgets_refuse_zero_axis_and_encode()
 // Mirrors `extent_scaled_ceilings_grow_once_per_started_reference_extent`.
 public machine test_extent_scaled_ceilings_grow_per_reference_extent()
     satisfies OptimizationRecordsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ref_ext: u64 = |bg|::OPTIMIZATION_REFERENCE_EXTENT;
     let b: |bg|::OptimizationWorkBudget = |bg|::budget_new(10u64, 20u64, 30u64, 4u64, 5u64).budget;
     let b2: |bg|::OptimizationWorkBudget = |bg|::budget_new(20u64, 40u64, 60u64, 8u64, 10u64).budget;
@@ -83,8 +79,7 @@ public machine test_extent_scaled_ceilings_grow_per_reference_extent()
 // Mirrors `usage_checks_every_budget_axis`.
 public machine test_usage_checks_every_budget_axis()
     satisfies OptimizationRecordsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let b: |bg|::OptimizationWorkBudget = |bg|::budget_new(1u64, 2u64, 3u64, 4u64, 5u64).budget;
     let exact: |bg|::OptimizationWorkUsage = |bg|::OptimizationWorkUsage {
         rule_evaluations: 1u64,
@@ -136,8 +131,7 @@ public machine test_usage_checks_every_budget_axis()
 // Mirrors `identity_domains_are_distinct_for_equal_canonical_bytes` and `streamed_and_contiguous_digests_agree`.
 public machine test_identity_domains_distinct_and_streamed_agrees()
     satisfies OptimizationRecordsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let r0: |id|::IdentityDigestResult = |id|::identity_from_canonical_bytes(|id|::DOMAIN_OPTIMIZATION_UNIT, "same");
     let r1: |id|::IdentityDigestResult = |id|::identity_from_canonical_bytes(|id|::DOMAIN_OPTIMIZATION_VALIDATOR, "same");
     let r2: |id|::IdentityDigestResult = |id|::identity_from_canonical_bytes(|id|::DOMAIN_ACCEPTED_OBLIGATION_FACT, "same");
@@ -186,8 +180,7 @@ public machine test_identity_domains_distinct_and_streamed_agrees()
 // plus exact 128-bit `emission_cost_score` carry checks.
 public machine test_emission_compare_only_complete_unambiguous_pairs()
     satisfies OptimizationRecordsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let a: |em|::EmissionCost = |em|::EmissionCost {
         instructions: 5u64,
         loads: 0u64,
@@ -261,8 +254,7 @@ public machine test_emission_compare_only_complete_unambiguous_pairs()
 
 public machine test_wired_optimization_records_entrypoints()
     satisfies OptimizationRecordsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let b_ok: |bg|::BudgetResult = |ore|::opt_budget_new(1u64, 1u64, 1u64, 1u64, 1u64);
     let b_bad: |bg|::BudgetResult = |ore|::opt_budget_new(0u64, 1u64, 1u64, 1u64, 1u64);
     require_true(b_ok.valid && !b_bad.valid);

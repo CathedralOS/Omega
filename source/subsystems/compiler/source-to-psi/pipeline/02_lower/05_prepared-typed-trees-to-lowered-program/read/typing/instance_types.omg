@@ -71,8 +71,7 @@ machine project(
     bindings: @mutable Substitution
 )
     requires slot <= limit && limit <= |tside|::MAX_TYPES && spec < |pside|::MAX_SPECS && destination < |pside|::MAX_SPECS
-    terminates by limit - slot
-{
+    terminates by limit - slot {
     transition slot < limit {
         false -> {},
         true -> {
@@ -140,8 +139,7 @@ machine implementation_image(
     limit: u64
 ) -> u32
     requires source < limit && candidate <= limit && limit <= |tside|::MAX_TYPES && spec < |pside|::MAX_SPECS && destination < |pside|::MAX_SPECS
-    terminates by limit - candidate
-{
+    terminates by limit - candidate {
     transition candidate < limit {
         false -> |tside|::TYPE_NONE,
         true -> {
@@ -167,8 +165,7 @@ machine matching_indices(
     remaining: u64
 ) -> bool
     requires spec < |pside|::MAX_SPECS && destination < |pside|::MAX_SPECS
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0 -> true,
         left >= pool.args.length || left >= pool.args_count as u64 || right >= pool.args.length || right >= pool.args_count as u64 -> false,
@@ -207,8 +204,7 @@ machine project_generic_instance(
     original: u32,
     limit: u64
 ) -> u32
-    requires slot < limit && limit <= |tside|::MAX_TYPES
-{
+    requires slot < limit && limit <= |tside|::MAX_TYPES {
     let declared: u64 = pool.data_b[slot] as u64;
     let count: u64 = pool.data_c[slot] as u64;
     transition {
@@ -240,8 +236,7 @@ machine project_generic_instance(
         mapped: @mutable [u32]
     ) -> MappedArgsOutcome
         requires offset <= count && count <= mapped.length && declared <= pool.args.length && count <= pool.args.length - declared
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset < count {
             false -> MappedArgsOutcome { valid: true, unchanged: unchanged },
             true -> {
@@ -269,8 +264,7 @@ machine find(
     limit: u64
 ) -> u32
     requires source < limit && slot <= limit && limit <= |tside|::MAX_TYPES
-    terminates by limit - slot
-{
+    terminates by limit - slot {
     transition slot < limit {
         false -> |tside|::TYPE_NONE,
         true -> {
@@ -296,8 +290,7 @@ machine arguments(
     candidate: u64,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0 -> true,
         declared >= pool.args.length || candidate >= pool.args.length || declared >= (pool.args_count as u64) || candidate >= (pool.args_count as u64) -> false,
@@ -318,8 +311,7 @@ public machine enclosing_arguments(
     specs: @|pside|::SpecializationTable,
     slot: u64
 ) -> EnclosingArguments
-    requires slot < |pside|::MAX_SPECS
-{
+    requires slot < |pside|::MAX_SPECS {
     let member: u64 = specs.template_sym[slot] as u64;
     let index: u64 = member -| 1;
     transition {
@@ -345,8 +337,7 @@ public machine argument_position(
     slot: u64,
     parameter: u32
 ) -> u64
-    requires slot < |pside|::MAX_SPECS
-{
+    requires slot < |pside|::MAX_SPECS {
     let id: u64 = parameter as u64;
     let binder: u64 = id -| 1;
     let outer: EnclosingArguments = enclosing_arguments(resolved, specs, slot);

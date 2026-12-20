@@ -143,8 +143,7 @@ public machine cold_span_line_column(
         column: u32
     ) -> DiagnosticLineColumn
         requires offset <= limit, limit <= source.length
-        terminates by limit - offset
-    {
+        terminates by limit - offset {
         transition offset < limit {
             false -> DiagnosticLineColumn { line: line, column: column },
             true -> {

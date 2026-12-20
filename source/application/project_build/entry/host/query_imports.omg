@@ -81,8 +81,7 @@ machine separator(
     i: u64
 ) -> u64
     requires i <= path.length
-    terminates by path.length - i
-{
+    terminates by path.length - i {
     transition {
         i >= path.length || path.length - i < 3 -> 0,
         i +| 1 < path.length && path[i] == 58 && path[i +| 1] == 58 -> i,

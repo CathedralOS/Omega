@@ -28,8 +28,7 @@ machine is_valid_utf8(
     start: u64,
     span_length: u64
 ) -> bool
-    requires start <= bytes.length && span_length <= bytes.length - start
-{
+    requires start <= bytes.length && span_length <= bytes.length - start {
     scan_utf8_bytes(bytes, start, start + span_length, 0u8, 128u8, 191u8)
 
     machine scan_utf8_bytes(
@@ -41,8 +40,7 @@ machine is_valid_utf8(
         max_second_byte: u8
     ) -> bool
         requires byte_index <= end && end <= bytes.length
-        terminates by end - byte_index
-    {
+        terminates by end - byte_index {
         match byte_index < end {
             false -> need == 0u8,
             _ -> {
@@ -98,8 +96,7 @@ machine write_span(
     pool: @[u8],
     span: |records_mod|::ByteSpan
 ) -> |codec_bytes|::WriteResult
-    requires write_pos <= output_bytes.length
-{
+    requires write_pos <= output_bytes.length {
     let start: u64 = span.start as u64;
     let length: u64 = span.len as u64;
     match start <= pool.length && length <= pool.length - start {
@@ -119,8 +116,7 @@ machine write_raw32(
     write_pos: u64,
     digest: @[u8]
 ) -> |codec_bytes|::WriteResult
-    requires write_pos <= output_bytes.length && digest.length == 32u64
-{
+    requires write_pos <= output_bytes.length && digest.length == 32u64 {
     |codec_bytes|::write_bytes(output_bytes, write_pos, digest)
 }
 
@@ -207,8 +203,7 @@ public machine encode_component_description_slices(
         output_bytes: @mutable [u8],
         write_pos: u64
     ) -> EncodeResult
-        requires write_pos <= output_bytes.length && header.artifact_len <= artifact_bytes.length && header.artifact_len <= U32_MAX_U64
-    {
+        requires write_pos <= output_bytes.length && header.artifact_len <= artifact_bytes.length && header.artifact_len <= U32_MAX_U64 {
         let write_artifact_len_pos: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(output_bytes, write_pos, header.artifact_len as u32);
         match write_artifact_len_pos.ok && write_artifact_len_pos.next_pos <= output_bytes.length {
             false -> EncodeResult { ok: false, written: 0u64 },
@@ -260,8 +255,7 @@ public machine encode_component_description_slices(
         output_bytes: @mutable [u8],
         write_pos: u64
     ) -> EncodeResult
-        requires write_pos <= output_bytes.length
-    {
+        requires write_pos <= output_bytes.length {
         let step_1_pos: |codec_bytes|::WriteResult = encode_imports(imports, header.import_count, text_pool, output_bytes, write_pos);
         match step_1_pos.ok && step_1_pos.next_pos <= output_bytes.length {
             false -> EncodeResult { ok: false, written: 0u64 },
@@ -309,8 +303,7 @@ public machine encode_component_description_slices(
         output_bytes: @mutable [u8],
         write_pos: u64
     ) -> EncodeResult
-        requires write_pos <= output_bytes.length
-    {
+        requires write_pos <= output_bytes.length {
         let step_4_pos: |codec_bytes|::WriteResult = encode_outgoing(outgoing, header.outgoing_count, text_pool, output_bytes, write_pos);
         match step_4_pos.ok && step_4_pos.next_pos <= output_bytes.length {
             false -> EncodeResult { ok: false, written: 0u64 },
@@ -357,8 +350,7 @@ public machine encode_component_description_slices(
         output_bytes: @mutable [u8],
         write_pos: u64
     ) -> EncodeResult
-        requires write_pos <= output_bytes.length
-    {
+        requires write_pos <= output_bytes.length {
         let step_7_pos: |codec_bytes|::WriteResult = encode_providers(providers, header.provider_count, req_spans, text_pool, output_bytes, write_pos);
         match step_7_pos.ok && step_7_pos.next_pos <= output_bytes.length {
             false -> EncodeResult { ok: false, written: 0u64 },
@@ -400,8 +392,7 @@ public machine encode_component_description_slices(
         output_bytes: @mutable [u8],
         write_pos: u64
     ) -> EncodeResult
-        requires write_pos <= output_bytes.length
-    {
+        requires write_pos <= output_bytes.length {
         match header.has_realization_identity {
             true -> {
                 let write_tail_pos: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(output_bytes, write_pos, 1u8);
@@ -427,8 +418,7 @@ public machine encode_component_description_slices(
         output_bytes: @mutable [u8],
         write_pos: u64
     ) -> |codec_bytes|::WriteResult
-        requires write_pos <= output_bytes.length
-    {
+        requires write_pos <= output_bytes.length {
         match import_count <= imports.length && import_count <= U32_MAX_U64 {
             false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_pos },
             _ -> {
@@ -449,8 +439,7 @@ public machine encode_component_description_slices(
             import_index: u64
         ) -> |codec_bytes|::WriteResult
             requires write_pos <= output_bytes.length && count <= imports.length && import_index <= count
-            terminates by count - import_index
-        {
+            terminates by count - import_index {
             match import_index < count {
                 false -> |codec_bytes|::WriteResult { ok: true, next_pos: write_pos },
                 _ -> {
@@ -484,8 +473,7 @@ public machine encode_component_description_slices(
         output_bytes: @mutable [u8],
         write_pos: u64
     ) -> |codec_bytes|::WriteResult
-        requires write_pos <= output_bytes.length
-    {
+        requires write_pos <= output_bytes.length {
         match export_count <= exports.length && export_count <= U32_MAX_U64 {
             false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_pos },
             _ -> {
@@ -506,8 +494,7 @@ public machine encode_component_description_slices(
             export_index: u64
         ) -> |codec_bytes|::WriteResult
             requires write_pos <= output_bytes.length && count <= exports.length && export_index <= count
-            terminates by count - export_index
-        {
+            terminates by count - export_index {
             match export_index < count {
                 false -> |codec_bytes|::WriteResult { ok: true, next_pos: write_pos },
                 _ -> {
@@ -528,8 +515,7 @@ public machine encode_component_description_slices(
         output_bytes: @mutable [u8],
         write_pos: u64
     ) -> |codec_bytes|::WriteResult
-        requires write_pos <= output_bytes.length
-    {
+        requires write_pos <= output_bytes.length {
         match entry_count <= entries.length && entry_count <= U32_MAX_U64 {
             false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_pos },
             _ -> {
@@ -550,8 +536,7 @@ public machine encode_component_description_slices(
             entry_index: u64
         ) -> |codec_bytes|::WriteResult
             requires write_pos <= output_bytes.length && count <= entries.length && entry_index <= count
-            terminates by count - entry_index
-        {
+            terminates by count - entry_index {
             match entry_index < count {
                 false -> |codec_bytes|::WriteResult { ok: true, next_pos: write_pos },
                 _ -> {
@@ -617,8 +602,7 @@ public machine encode_component_description_slices(
         output_bytes: @mutable [u8],
         write_pos: u64
     ) -> |codec_bytes|::WriteResult
-        requires write_pos <= output_bytes.length
-    {
+        requires write_pos <= output_bytes.length {
         match outgoing_count <= outgoing.length && outgoing_count <= U32_MAX_U64 {
             false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_pos },
             _ -> {
@@ -639,8 +623,7 @@ public machine encode_component_description_slices(
             outgoing_index: u64
         ) -> |codec_bytes|::WriteResult
             requires write_pos <= output_bytes.length && count <= outgoing.length && outgoing_index <= count
-            terminates by count - outgoing_index
-        {
+            terminates by count - outgoing_index {
             match outgoing_index < count {
                 false -> |codec_bytes|::WriteResult { ok: true, next_pos: write_pos },
                 _ -> {
@@ -714,8 +697,7 @@ public machine encode_component_description_slices(
         output_bytes: @mutable [u8],
         write_pos: u64
     ) -> |codec_bytes|::WriteResult
-        requires write_pos <= output_bytes.length
-    {
+        requires write_pos <= output_bytes.length {
         match service_bound_count <= service_bounds.length && service_bound_count <= U32_MAX_U64 {
             false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_pos },
             _ -> {
@@ -736,8 +718,7 @@ public machine encode_component_description_slices(
             service_index: u64
         ) -> |codec_bytes|::WriteResult
             requires write_pos <= output_bytes.length && start <= service_ids.length && length <= service_ids.length - start && service_index <= length
-            terminates by length - service_index
-        {
+            terminates by length - service_index {
             match service_index < length {
                 false -> |codec_bytes|::WriteResult { ok: true, next_pos: write_pos },
                 _ -> {
@@ -760,8 +741,7 @@ public machine encode_component_description_slices(
             bound_index: u64
         ) -> |codec_bytes|::WriteResult
             requires write_pos <= output_bytes.length && count <= service_bounds.length && bound_index <= count
-            terminates by count - bound_index
-        {
+            terminates by count - bound_index {
             match bound_index < count {
                 false -> |codec_bytes|::WriteResult { ok: true, next_pos: write_pos },
                 _ -> {
@@ -813,8 +793,7 @@ public machine encode_component_description_slices(
         output_bytes: @mutable [u8],
         write_pos: u64
     ) -> |codec_bytes|::WriteResult
-        requires write_pos <= output_bytes.length
-    {
+        requires write_pos <= output_bytes.length {
         match custody_count <= custody.length && custody_count <= U32_MAX_U64 {
             false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_pos },
             _ -> {
@@ -835,8 +814,7 @@ public machine encode_component_description_slices(
             custody_index: u64
         ) -> |codec_bytes|::WriteResult
             requires write_pos <= output_bytes.length && count <= custody.length && custody_index <= count
-            terminates by count - custody_index
-        {
+            terminates by count - custody_index {
             match custody_index < count {
                 false -> |codec_bytes|::WriteResult { ok: true, next_pos: write_pos },
                 _ -> {
@@ -910,8 +888,7 @@ public machine encode_component_description_slices(
         output_bytes: @mutable [u8],
         write_pos: u64
     ) -> |codec_bytes|::WriteResult
-        requires write_pos <= output_bytes.length
-    {
+        requires write_pos <= output_bytes.length {
         match provider_count <= providers.length && provider_count <= U32_MAX_U64 {
             false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_pos },
             _ -> {
@@ -933,8 +910,7 @@ public machine encode_component_description_slices(
             req_index: u64
         ) -> |codec_bytes|::WriteResult
             requires write_pos <= output_bytes.length && start <= req_spans.length && length <= req_spans.length - start && req_index <= length
-            terminates by length - req_index
-        {
+            terminates by length - req_index {
             match req_index < length {
                 false -> |codec_bytes|::WriteResult { ok: true, next_pos: write_pos },
                 _ -> {
@@ -957,8 +933,7 @@ public machine encode_component_description_slices(
             provider_index: u64
         ) -> |codec_bytes|::WriteResult
             requires write_pos <= output_bytes.length && count <= providers.length && provider_index <= count
-            terminates by count - provider_index
-        {
+            terminates by count - provider_index {
             match provider_index < count {
                 false -> |codec_bytes|::WriteResult { ok: true, next_pos: write_pos },
                 _ -> {
@@ -1027,8 +1002,7 @@ public machine encode_component_description_slices(
         output_bytes: @mutable [u8],
         write_pos: u64
     ) -> |codec_bytes|::WriteResult
-        requires write_pos <= output_bytes.length
-    {
+        requires write_pos <= output_bytes.length {
         match obligation_count <= obligations.length && obligation_count <= U32_MAX_U64 {
             false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_pos },
             _ -> {
@@ -1049,8 +1023,7 @@ public machine encode_component_description_slices(
             obligation_index: u64
         ) -> |codec_bytes|::WriteResult
             requires write_pos <= output_bytes.length && count <= obligations.length && obligation_index <= count
-            terminates by count - obligation_index
-        {
+            terminates by count - obligation_index {
             match obligation_index < count {
                 false -> |codec_bytes|::WriteResult { ok: true, next_pos: write_pos },
                 _ -> {
@@ -1101,8 +1074,7 @@ public machine encode_component_description_slices(
         output_bytes: @mutable [u8],
         write_pos: u64
     ) -> |codec_bytes|::WriteResult
-        requires write_pos <= output_bytes.length
-    {
+        requires write_pos <= output_bytes.length {
         match assumption_count <= assumptions.length && assumption_count <= U32_MAX_U64 {
             false -> |codec_bytes|::WriteResult { ok: false, next_pos: write_pos },
             _ -> {
@@ -1122,8 +1094,7 @@ public machine encode_component_description_slices(
             assumption_index: u64
         ) -> |codec_bytes|::WriteResult
             requires write_pos <= output_bytes.length && count <= assumptions.length && assumption_index <= count
-            terminates by count - assumption_index
-        {
+            terminates by count - assumption_index {
             match assumption_index < count {
                 false -> |codec_bytes|::WriteResult { ok: true, next_pos: write_pos },
                 _ -> {
@@ -1188,8 +1159,7 @@ machine read_digest32(
         byte_index: u64
     )
         requires destination.length == 32u64 && source_bytes.length == 32u64 && byte_index <= 32u64
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         match byte_index < 32u64 {
             true -> {
                 destination[byte_index] = source_bytes[byte_index];
@@ -1276,8 +1246,7 @@ machine read_raw_span_slice(
 machine check_magic(
     slice: @[u8]
 ) -> bool
-    requires slice.length == 8u64
-{
+    requires slice.length == 8u64 {
     slice[0u64] == MAGIC_PREFIX[0u64] && slice[1u64] == MAGIC_PREFIX[1u64] && slice[2u64] == MAGIC_PREFIX[2u64] && slice[3u64] == MAGIC_PREFIX[3u64]
         && slice[4u64] == MAGIC_PREFIX[4u64] && slice[5u64] == MAGIC_PREFIX[5u64] && slice[6u64] == MAGIC_PREFIX[6u64] && slice[7u64] == 0u8
 }
@@ -1292,8 +1261,7 @@ machine compare_service_bound_slices(
     requires left_start <= service_ids.length
         && left_len <= service_ids.length - left_start
         && right_start <= service_ids.length
-        && right_len <= service_ids.length - right_start
-{
+        && right_len <= service_ids.length - right_start {
     compare_service_id_loop(service_ids, left_start, left_len, right_start, right_len, 0u64)
 
     machine compare_service_id_loop(
@@ -1310,8 +1278,7 @@ machine compare_service_bound_slices(
             && right_len <= service_ids.length - right_start
             && element_index <= left_len
             && element_index <= right_len
-        terminates by left_len - element_index
-    {
+        terminates by left_len - element_index {
         match element_index < left_len && element_index < right_len {
             true -> {
                 let left_value: u64 = service_ids[left_start + element_index];
@@ -1478,8 +1445,7 @@ public machine decode_component_description_slices(
         byte_index: u64
     )
         requires length <= destination.length && start <= source_bytes.length && length <= source_bytes.length - start && byte_index <= length
-        terminates by length - byte_index
-    {
+        terminates by length - byte_index {
         match byte_index < length {
             true -> {
                 destination[byte_index] = source_bytes[start + byte_index];
@@ -1746,8 +1712,7 @@ public machine decode_component_description_slices(
             import_index: u64
         ) -> u8
             requires count <= out_imports.length && import_index <= count
-            terminates by count - import_index
-        {
+            terminates by count - import_index {
             match import_index < count {
                 false -> |records_mod|::DEC_OK,
                 _ -> {
@@ -1832,8 +1797,7 @@ public machine decode_component_description_slices(
             export_index: u64
         ) -> u8
             requires count <= out_exports.length && export_index <= count
-            terminates by count - export_index
-        {
+            terminates by count - export_index {
             match export_index < count {
                 false -> |records_mod|::DEC_OK,
                 _ -> {
@@ -1895,8 +1859,7 @@ public machine decode_component_description_slices(
             entry_index: u64
         ) -> u8
             requires count <= out_entries.length && entry_index <= count
-            terminates by count - entry_index
-        {
+            terminates by count - entry_index {
             match entry_index < count {
                 false -> |records_mod|::DEC_OK,
                 _ -> {
@@ -2013,8 +1976,7 @@ public machine decode_component_description_slices(
             outgoing_index: u64
         ) -> u8
             requires count <= out_outgoing.length && outgoing_index <= count
-            terminates by count - outgoing_index
-        {
+            terminates by count - outgoing_index {
             match outgoing_index < count {
                 false -> |records_mod|::DEC_OK,
                 _ -> {
@@ -2132,8 +2094,7 @@ public machine decode_component_description_slices(
             service_index: u64
         ) -> u8
             requires start <= out_service_ids.length && bcount <= out_service_ids.length - start && service_index <= bcount
-            terminates by bcount - service_index
-        {
+            terminates by bcount - service_index {
             match service_index < bcount {
                 false -> {
                     out_header.service_id_count = start + bcount;
@@ -2173,8 +2134,7 @@ public machine decode_component_description_slices(
             bound_index: u64
         ) -> u8
             requires count <= out_service_bounds.length && bound_index <= count
-            terminates by count - bound_index
-        {
+            terminates by count - bound_index {
             match bound_index < count {
                 false -> |records_mod|::DEC_OK,
                 _ -> {
@@ -2298,8 +2258,7 @@ public machine decode_component_description_slices(
             custody_index: u64
         ) -> u8
             requires count <= out_custody.length && custody_index <= count
-            terminates by count - custody_index
-        {
+            terminates by count - custody_index {
             match custody_index < count {
                 false -> |records_mod|::DEC_OK,
                 _ -> {
@@ -2418,8 +2377,7 @@ public machine decode_component_description_slices(
             req_index: u64
         ) -> u8
             requires start <= out_requirement_spans.length && rcount <= out_requirement_spans.length - start && req_index <= rcount
-            terminates by rcount - req_index
-        {
+            terminates by rcount - req_index {
             match req_index < rcount {
                 false -> {
                     out_header.req_span_count = start + rcount;
@@ -2471,8 +2429,7 @@ public machine decode_component_description_slices(
             provider_index: u64
         ) -> u8
             requires count <= out_providers.length && provider_index <= count
-            terminates by count - provider_index
-        {
+            terminates by count - provider_index {
             match provider_index < count {
                 false -> |records_mod|::DEC_OK,
                 _ -> {
@@ -2596,8 +2553,7 @@ public machine decode_component_description_slices(
             obligation_index: u64
         ) -> u8
             requires count <= out_obligations.length && obligation_index <= count
-            terminates by count - obligation_index
-        {
+            terminates by count - obligation_index {
             match obligation_index < count {
                 false -> |records_mod|::DEC_OK,
                 _ -> {
@@ -2699,8 +2655,7 @@ public machine decode_component_description_slices(
             assumption_index: u64
         ) -> u8
             requires count <= out_assumptions.length && assumption_index <= count
-            terminates by count - assumption_index
-        {
+            terminates by count - assumption_index {
             match assumption_index < count {
                 false -> |records_mod|::DEC_OK,
                 _ -> {

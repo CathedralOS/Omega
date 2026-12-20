@@ -96,8 +96,7 @@ public machine cp_table_push_string(
         i: u64
     )
         requires base <= dst.length && src.length <= dst.length - base && i <= src.length
-        terminates by src.length - i
-    {
+        terminates by src.length - i {
         transition i < src.length {
             true -> {
                 dst[base + i] = src[i];
@@ -153,8 +152,7 @@ machine write_cp_strings(
         i: u64
     ) -> u8
         requires tbl.str_pool_len <= CP_MAX_STRINGS && base <= tbl.str_pool_len && len <= tbl.str_pool_len - base && i <= len
-        terminates by len - i
-    {
+        terminates by len - i {
         transition i < len {
             true -> {
                 let st: u8 = write_cp_string(writer, buf, tbl, base + i);
@@ -196,8 +194,7 @@ public machine encode_capacity_scalar_slice(
         i: u64
     ) -> u8
         requires tbl.row_len <= CP_MAX_ROWS && base <= tbl.row_len && len <= tbl.row_len - base && i <= len
-        terminates by len - i
-    {
+        terminates by len - i {
         transition i < len {
             true -> {
                 let row: CapacityRowWire = tbl.rows[base + i];
@@ -327,8 +324,7 @@ machine read_cp_strings_into(
         i: u64
     ) -> u8
         requires i <= n
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true -> {
                 let res: |w|::ReadU64Result = read_cp_string_into(reader, bytes, tbl);
@@ -407,8 +403,7 @@ public machine decode_capacity_scalar_into(
         state: @mutable DecodeStackState
     ) -> u8
         requires base <= CP_MAX_ROWS && n <= CP_MAX_ROWS - base && row_i <= n && stack.length == CP_MAX_ROWS
-        terminates by n - row_i
-    {
+        terminates by n - row_i {
         transition row_i < n {
             true -> {
                 let tag_res: |w|::ReadU8Result = |w|::read_u8(reader, bytes);
@@ -454,8 +449,7 @@ public machine decode_capacity_scalar_into(
         slot: u64,
         tag: u8
     ) -> u8
-        requires slot < CP_MAX_ROWS
-    {
+        requires slot < CP_MAX_ROWS {
         let res: |w|::ReadSpanResult = read_cp_strings_into(reader, bytes, tbl);
         match res.status != |err|::CODEC_OK {
             true -> res.status,
@@ -478,8 +472,7 @@ public machine decode_capacity_scalar_into(
         tbl: @mutable CapacityTableWire,
         slot: u64
     ) -> u8
-        requires slot < CP_MAX_ROWS
-    {
+        requires slot < CP_MAX_ROWS {
         let res: |w|::ReadU64Result = read_cp_string_into(reader, bytes, tbl);
         match res.status != |err|::CODEC_OK {
             true -> res.status,
@@ -505,8 +498,7 @@ public machine decode_capacity_scalar_into(
         stack: @[u32],
         state: @mutable DecodeStackState
     ) -> u8
-        requires slot < CP_MAX_ROWS && stack.length == CP_MAX_ROWS
-    {
+        requires slot < CP_MAX_ROWS && stack.length == CP_MAX_ROWS {
         let h_res: |w|::ReadU32Result = |w|::read_u32(reader, bytes);
         match h_res.status != |err|::CODEC_OK {
             true -> h_res.status,
@@ -548,8 +540,7 @@ public machine decode_capacity_scalar_into(
         stack: @[u32],
         state: @mutable DecodeStackState
     ) -> u8
-        requires slot < CP_MAX_ROWS && stack.length == CP_MAX_ROWS
-    {
+        requires slot < CP_MAX_ROWS && stack.length == CP_MAX_ROWS {
         let l_res: |w|::ReadU32Result = |w|::read_u32(reader, bytes);
         match l_res.status != |err|::CODEC_OK {
             true -> l_res.status,
@@ -632,8 +623,7 @@ public machine encode_content_projection_expression(
         i: u64
     ) -> u8
         requires expr.interval_len <= CP_MAX_INTERVALS && i <= expr.interval_len
-        terminates by expr.interval_len - i
-    {
+        terminates by expr.interval_len - i {
         transition i < expr.interval_len {
             true -> {
                 let iv: IntervalBoundsWire = expr.intervals[i];
@@ -715,8 +705,7 @@ public machine decode_content_projection_expression(
         i: u64
     ) -> u8
         requires n <= CP_MAX_INTERVALS && i <= n
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true -> {
                 let r1: |w|::ReadSpanResult = decode_capacity_scalar_into(reader, bytes, @mutable out.table);

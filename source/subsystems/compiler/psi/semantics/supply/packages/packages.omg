@@ -97,8 +97,7 @@ machine find_type(
     idx: u64
 ) -> LookupIdx
     requires idx <= types.length
-    terminates by types.length - idx
-{
+    terminates by types.length - idx {
     transition idx < types.length {
         false -> LookupIdx { found: false, index: 0u64 },
         true ->
@@ -131,8 +130,7 @@ machine all_clean_opaque(
     offset: u64
 ) -> bool
     requires offset <= len
-    terminates by len - offset
-{
+    terminates by len - offset {
     transition offset < len {
         false -> true,
         true ->
@@ -161,8 +159,7 @@ machine find_schema_bsearch(
     ) -> LookupIdx
         requires lo <= schemas.length
         requires span <= schemas.length - lo
-        terminates by span
-    {
+        terminates by span {
         transition span == 0u64 {
             true -> LookupIdx { found: false, index: 0u64 },
             false -> {
@@ -222,8 +219,7 @@ public machine validate_package_catalog(
             idx: u64
         ) -> bool
             requires idx <= schemas.length
-            terminates by schemas.length - idx
-        {
+            terminates by schemas.length - idx {
             transition idx < schemas.length {
                 false -> true,
                 true -> {
@@ -252,8 +248,7 @@ public machine validate_package_catalog(
             idx: u64
         ) -> bool
             requires idx <= sites.length
-            terminates by sites.length - idx
-        {
+            terminates by sites.length - idx {
             transition idx < sites.length {
                 false -> true,
                 true -> {
@@ -275,8 +270,7 @@ public machine validate_package_catalog(
         idx: u64
     ) -> u8
         requires idx <= schemas.length
-        terminates by schemas.length - idx
-    {
+        terminates by schemas.length - idx {
         transition idx < schemas.length {
             false -> CAT_OK,
             true -> {
@@ -303,8 +297,7 @@ public machine validate_package_catalog(
         idx: u64
     ) -> u8
         requires idx <= openings.length
-        terminates by openings.length - idx
-    {
+        terminates by openings.length - idx {
         transition idx < openings.length {
             false -> CAT_OK,
             true -> {
@@ -355,8 +348,7 @@ public machine bind_witness_substitution_with_scratch(
         idx: u64
     ) -> bool
         requires idx <= list.length
-        terminates by list.length - idx
-    {
+        terminates by list.length - idx {
         transition idx < list.length {
             false -> false,
             true ->
@@ -375,8 +367,7 @@ public machine bind_witness_substitution_with_scratch(
     ) -> LookupIdx
         requires count <= bound_public.length
         requires idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             false -> LookupIdx { found: false, index: 0u64 },
             true ->
@@ -399,8 +390,7 @@ public machine bind_witness_substitution_with_scratch(
     ) -> bool
         requires cap <= bound_public.length && cap <= bound_actual.length
         requires idx <= pairs.length && count <= cap
-        terminates by pairs.length - idx
-    {
+        terminates by pairs.length - idx {
         transition idx < pairs.length {
             false -> true,
             true -> {
@@ -494,8 +484,7 @@ public machine validate_package_sites_with_scratch(
     ) -> bool
         requires count <= proj_machine.length && count <= proj_kind.length && count <= proj_id.length
         requires idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             false -> false,
             true ->
@@ -518,8 +507,7 @@ public machine validate_package_sites_with_scratch(
     ) -> SiteCollectResult
         requires cap <= proj_machine.length && cap <= proj_kind.length && cap <= proj_id.length
         requires idx <= sites.length && proj_count <= cap
-        terminates by sites.length - idx
-    {
+        terminates by sites.length - idx {
         transition idx < sites.length {
             false -> SiteCollectResult { err: SITE_OK, count: proj_count },
             true -> {
@@ -555,8 +543,7 @@ public machine validate_package_sites_with_scratch(
         idx: u64
     ) -> u8
         requires idx <= sites.length
-        terminates by sites.length - idx
-    {
+        terminates by sites.length - idx {
         transition idx < sites.length {
             false -> EVENT_NONE,
             true -> {
@@ -581,8 +568,7 @@ public machine validate_package_sites_with_scratch(
     ) -> u8
         requires proj_count <= proj_machine.length && proj_count <= proj_kind.length && proj_count <= proj_id.length
         requires idx <= ops.length
-        terminates by ops.length - idx
-    {
+        terminates by ops.length - idx {
         transition idx < ops.length {
             false -> SITE_OK,
             true -> {

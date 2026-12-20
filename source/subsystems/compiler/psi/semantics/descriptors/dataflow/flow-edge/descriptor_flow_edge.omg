@@ -26,8 +26,7 @@ public machine replace_step_value_inputs(
     replacements: @[u64]
 ) -> u64
     requires input_len <= inputs.length
-    ensures result <= inputs.length
-{
+    ensures result <= inputs.length {
     let kept: u64 = retain_access_inputs_loop(inputs, input_len, 0u64, 0u64);
     append_replacement_inputs_loop(inputs, kept, replacements, 0u64)
 }
@@ -42,8 +41,7 @@ machine retain_access_inputs_loop(
     requires read_idx <= input_len
     requires write_idx <= read_idx
     ensures result <= inputs.length
-    terminates by input_len - read_idx
-{
+    terminates by input_len - read_idx {
     match read_idx >= input_len {
         true -> write_idx,
         false -> {
@@ -73,8 +71,7 @@ machine append_replacement_inputs_loop(
     requires len <= inputs.length
     requires idx <= replacements.length
     ensures result <= inputs.length
-    terminates by replacements.length - idx
-{
+    terminates by replacements.length - idx {
     match idx >= replacements.length {
         true -> len,
         false ->
@@ -131,8 +128,7 @@ machine contains_u64_loop(
     idx: u64
 ) -> bool
     requires idx <= values.length
-    terminates by values.length - idx
-{
+    terminates by values.length - idx {
     match idx >= values.length {
         true -> false,
         false ->
@@ -231,8 +227,7 @@ public machine collect_edge_forward(
     authority: bool,
     out_locs: @mutable [LocKey]
 ) -> u64
-    ensures result <= out_locs.length
-{
+    ensures result <= out_locs.length {
     match is_plain_fallthrough(edge) {
         true ->
             match out_locs.length > 0u64 {
@@ -265,8 +260,7 @@ machine loc_list_contains(
     idx: u64
 ) -> bool
     requires idx <= locs.length
-    terminates by locs.length - idx
-{
+    terminates by locs.length - idx {
     match idx >= locs.length {
         true -> false,
         false ->
@@ -288,8 +282,7 @@ machine append_binding_transports_loop(
     requires out_len <= out_locs.length
     requires idx <= bindings.length
     ensures result <= out_locs.length
-    terminates by bindings.length - idx
-{
+    terminates by bindings.length - idx {
     match idx >= bindings.length {
         true -> out_len,
         false -> {
@@ -320,8 +313,7 @@ machine append_borrowed_authority_loop(
     requires out_len <= out_locs.length
     requires idx <= bindings.length
     ensures result <= out_locs.length
-    terminates by bindings.length - idx
-{
+    terminates by bindings.length - idx {
     match idx >= bindings.length {
         true -> out_len,
         false -> {

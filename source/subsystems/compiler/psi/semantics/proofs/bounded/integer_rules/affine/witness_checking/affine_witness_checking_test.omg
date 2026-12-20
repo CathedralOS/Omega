@@ -8,8 +8,7 @@ public trait BoundedAffineWitnessCheckingTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         false -> {
@@ -20,8 +19,7 @@ machine assert_true(
 
 public machine test_correlated_witness_and_strict_preservation()
     satisfies BoundedAffineWitnessCheckingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|awc|::preserves_strict_endpoint(|awc|::STEP_ADD));
     assert_true(|awc|::preserves_strict_endpoint(|awc|::STEP_SUBTRACT));
     assert_true(|awc|::preserves_strict_endpoint(|awc|::STEP_WRAPPING_ADD));
@@ -40,8 +38,7 @@ public machine test_correlated_witness_and_strict_preservation()
 
 public machine test_definition_dispatch_and_ambiguity_detection()
     satisfies BoundedAffineWitnessCheckingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Forward-only match on left=Value, right=ExactAdd: OK.
     assert_true(|awc|::classify_definition_dispatch(true, false, |awc|::OP_EXACT_ADD, true, false, false, false, |awc|::OP_OTHER, false, false) == |awc|::DISPATCH_OK);
 
@@ -57,8 +54,7 @@ public machine test_definition_dispatch_and_ambiguity_detection()
 
 public machine test_canonical_order_and_affine_chain_fold()
     satisfies BoundedAffineWitnessCheckingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let defs: [u64; 8] = [1u64, 3u64, 5u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     let lits_ok_present: [bool; 8] = [true, false, true, false, false, false, false, false];
     let lits_ok_idx: [u64; 8] = [0u64, 0u64, 2u64, 0u64, 0u64, 0u64, 0u64, 0u64];
@@ -123,8 +119,7 @@ public machine test_canonical_order_and_affine_chain_fold()
 
 public machine test_unbounded_order_and_full_i64_affine_fold()
     satisfies BoundedAffineWitnessCheckingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Canonical definition chain order past legacy 8-step cap (14 definitions).
     mutable defs14: [u64; 14];
     mutable pres14: [bool; 14];
@@ -189,8 +184,7 @@ public machine test_unbounded_order_and_full_i64_affine_fold()
         idx: u64
     )
         requires defs.length == 14u64 && pres.length == 14u64 && lits.length == 14u64 && idx <= 14u64
-        terminates by 14u64 - idx
-    {
+        terminates by 14u64 - idx {
         transition idx == 14u64 {
             true -> {},
             false -> {

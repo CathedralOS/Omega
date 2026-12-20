@@ -116,8 +116,7 @@ public machine register_argument_count(
         total: u64
     ) -> u64
         requires arg_index <= args.length
-        terminates by args.length - arg_index
-    {
+        terminates by args.length - arg_index {
         transition (arg_index < args.length) {
             false -> total,
             true -> {
@@ -143,8 +142,7 @@ public machine plan_register_argument_order_and_starts(
 ) -> u64
     requires max_order_len == order_out.length
     requires arguments.length == operand_starts_out.length
-    ensures result <= max_order_len
-{
+    ensures result <= max_order_len {
     init_absent(operand_starts_out, 0u64);
     let after_non_fp: u64 = collect_pass(arguments, false, order_out, max_order_len, 0u64, 0u64);
     let total_ordered: u64 = collect_pass(arguments, true, order_out, max_order_len, 0u64, after_non_fp);
@@ -156,8 +154,7 @@ public machine plan_register_argument_order_and_starts(
         arg_index: u64
     )
         requires arg_index <= starts.length
-        terminates by starts.length - arg_index
-    {
+        terminates by starts.length - arg_index {
         transition (arg_index < starts.length) {
             false -> {},
             true -> {
@@ -176,8 +173,7 @@ public machine plan_register_argument_order_and_starts(
     ) -> u64
         requires cap == out.length
         requires written <= cap
-        ensures result <= cap
-    {
+        ensures result <= cap {
         transition (should_push && written < cap) {
             true -> {
                 out[written] = arg_index;
@@ -199,8 +195,7 @@ public machine plan_register_argument_order_and_starts(
         requires arg_index <= args.length
         requires written <= cap
         ensures result <= cap
-        terminates by args.length - arg_index
-    {
+        terminates by args.length - arg_index {
         transition (arg_index < args.length) {
             false -> written,
             true -> {
@@ -235,8 +230,7 @@ public machine plan_register_argument_order_and_starts(
         requires args.length == starts.length
         requires order_len <= order.length
         requires order_index <= order_len
-        terminates by order_len - order_index
-    {
+        terminates by order_len - order_index {
         transition (order_index < order_len) {
             false -> {},
             true -> {
@@ -265,8 +259,7 @@ public machine call_uses_vector128_arg_bank(
         arg_index: u64
     ) -> bool
         requires arg_index <= args.length
-        terminates by args.length - arg_index
-    {
+        terminates by args.length - arg_index {
         transition (arg_index < args.length) {
             false -> false,
             true -> {

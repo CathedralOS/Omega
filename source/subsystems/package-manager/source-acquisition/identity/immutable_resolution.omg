@@ -124,8 +124,7 @@ machine decode_hex_pairs_slice_loop(
     requires pair_idx <= pair_count
     requires hex.length >= pair_count * 2u64
     requires out.length >= pair_count
-    terminates by pair_count - pair_idx
-{
+    terminates by pair_count - pair_idx {
     transition (pair_idx >= pair_count) {
         true -> true,
         false -> {
@@ -253,8 +252,7 @@ machine hash_tree_hex_slice_loop(
 ) -> u64
     requires len <= bytes.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx < len) {
         true -> {
             let b: u8 = bytes[idx];

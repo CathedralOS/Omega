@@ -804,8 +804,7 @@ machine push_inst_ops(
     op_count: u8,
     ops: @[u32]
 ) -> u8
-    requires ops.length >= 5u64
-{
+    requires ops.length >= 5u64 {
     push_inst(
         st,
         insts,
@@ -940,8 +939,7 @@ machine has_pointer_loop(
 ) -> bool
     requires count <= ptrs.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> false,
         false -> {
@@ -961,8 +959,7 @@ machine find_packed_vector_loop(
 ) -> VregLookup
     requires count <= vecs.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> VregLookup { found: false, vreg: 0u32, byte_size: 0u32 },
         false -> {
@@ -981,8 +978,7 @@ machine find_crypto_round_loop(
     idx: u64
 ) -> CryptoRoundLookup
     requires idx <= rounds.length
-    terminates by rounds.length - idx
-{
+    terminates by rounds.length - idx {
     transition idx == rounds.length {
         true -> CryptoRoundLookup { found: false, round: CryptoRoundKind::AesEncrypt },
         false -> {
@@ -1038,8 +1034,7 @@ machine crypto_arg_eligible(
     ptrs: @[|fsl|::EmittedPointer],
     ptr_count: u64
 ) -> bool
-    requires ptr_count <= ptrs.length
-{
+    requires ptr_count <= ptrs.length {
     arg.is_structural && arg.access == |pf8|::ACCESS_SHARED_BORROW && arg.indices_empty && crypto_lane_record(arg.lane_type, lane_bits) && has_pointer_loop(
         ptrs,
         ptr_count,
@@ -1145,8 +1140,7 @@ machine emit_crypto_body(
     kind: u16,
     key: u32
 ) -> CryptoEmitResult
-    requires input_count == 2u8 || input_count == 3u8
-{
+    requires input_count == 2u8 || input_count == 3u8 {
     mutable ops: [u32; 5];
     ops[0u64] = 0u32;
     ops[1u64] = 0u32;
@@ -1228,8 +1222,7 @@ machine emit_crypto_arg_into(
     ops: @mutable [u32],
     slot_idx: u64
 ) -> u8
-    requires slot_idx < ops.length
-{
+    requires slot_idx < ops.length {
     let r: |pf8|::PackedVregResult = emit_crypto_arg(st, vregs, insts, fps, arg);
     transition r.status != |pf8|::PF_OK {
         true -> r.status,
@@ -1421,8 +1414,7 @@ machine load_vec_inputs_loop(
     requires count <= 3u64 && count <= inputs.length
     requires vec_ops.length >= 5u64
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> |pf8|::PF_OK,
         false -> {
@@ -1458,8 +1450,7 @@ machine emit_128_register_path(
     local_vector_only: bool,
     store_key: u32
 ) -> u8
-    requires input_count >= 1u64 && input_count <= 3u64 && input_count <= inputs.length
-{
+    requires input_count >= 1u64 && input_count <= 3u64 && input_count <= inputs.length {
     mutable vec_ops: [u32; 5];
     vec_ops[0u64] = 0u32;
     vec_ops[1u64] = 0u32;
@@ -1736,8 +1727,7 @@ machine emit_mem_read_fps_loop(
 ) -> u8
     requires count <= 3u64 && count <= inputs.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> |pf8|::PF_OK,
         false -> {
@@ -1766,8 +1756,7 @@ machine emit_128_memory_fallback(
     mem_key: u32,
     needs_scratch: bool
 ) -> u8
-    requires input_count >= 1u64 && input_count <= 3u64 && input_count <= inputs.length
-{
+    requires input_count >= 1u64 && input_count <= 3u64 && input_count <= inputs.length {
     mutable ops: [u32; 5];
     ops[0u64] = inputs[0u64].pointer;
     ops[1u64] = match input_count >= 2u64 {
@@ -1839,8 +1828,7 @@ machine push_mem_scratch_into(
     slot_idx: u64
 ) -> u8
     requires slot_idx < ops.length
-    requires slot_idx <= 4u64
-{
+    requires slot_idx <= 4u64 {
     let scr: |pf8|::PackedVregResult = push_vreg(st, vregs, slot_idx as u16, 64u16);
     transition scr.status != |pf8|::PF_OK {
         true -> scr.status,
@@ -1997,8 +1985,7 @@ machine resolve_into_128(
     inputs: @mutable [Resolved128Input],
     idx: u64
 ) -> u8
-    requires idx < inputs.length
-{
+    requires idx < inputs.length {
     mutable item: Resolved128Input = inputs[idx];
     let s: u8 = resolve_one_128_input(st, vregs, insts, vecs, result_place, expected_bytes, arg, @mutable item);
     transition s != |pf8|::PF_OK {
@@ -2028,8 +2015,7 @@ machine emit_packed_integer_dispatch(
     flags: u16,
     is_shuffle_general: bool
 ) -> u8
-    requires input_count >= 1u64 && input_count <= 3u64 && input_count <= inputs.length
-{
+    requires input_count >= 1u64 && input_count <= 3u64 && input_count <= inputs.length {
     let any_vector_input: bool = inputs[0u64].is_vector || (input_count >= 2u64 && inputs[1u64].is_vector) || (input_count >= 3u64 && inputs[2u64].is_vector);
     let all_loadable: bool = input_is_loadable(inputs[0u64]) && (input_count < 2u64 || input_is_loadable(inputs[1u64])) && (input_count < 3u64
         || input_is_loadable(inputs[2u64]));

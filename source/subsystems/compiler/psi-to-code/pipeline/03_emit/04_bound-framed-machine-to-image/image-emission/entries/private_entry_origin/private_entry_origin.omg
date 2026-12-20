@@ -132,8 +132,7 @@ machine validate_merge_sorted_origins(
     acc: EntryOriginRow
 ) -> MergeOriginsResult
     requires read <= len && len <= entries.length
-    terminates by len - read
-{
+    terminates by len - read {
     match read >= len {
         true -> MergeOriginsResult { status: STATUS_OK, merged_len: 0u64, conflict_identity: 0u64 },
         false -> {
@@ -181,8 +180,7 @@ machine merge_in_place_loop(
     write: u64
 ) -> MergeOriginsResult
     requires read <= len && write <= read && len <= entries.length
-    terminates by len - read
-{
+    terminates by len - read {
     match read >= len {
         true -> MergeOriginsResult {
                 status: STATUS_OK,
@@ -253,8 +251,7 @@ machine origins_strictly_ascending(
 ) -> bool
     requires len <= entries.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx < len {
         false -> true,
         true ->
@@ -276,8 +273,7 @@ machine bs_origin_loop(
     span: u64
 ) -> OriginLookup
     requires lo <= entries.length && span <= entries.length - lo
-    terminates by span
-{
+    terminates by span {
     let half: u64 = span >> 1u64;
     match half < span && half < entries.length - lo {
         false -> OriginLookup { found: false, index: 0u64 },
@@ -398,8 +394,7 @@ public machine scope_keys_sorted(
     machines: @[u64],
     operations: @[u64]
 ) -> bool
-    requires machines.length == operations.length
-{
+    requires machines.length == operations.length {
     match machines.length <= 1u64 {
         true -> true,
         false -> scan_sorted(machines, operations, 1u64)
@@ -411,8 +406,7 @@ public machine scope_keys_sorted(
         idx: u64
     ) -> bool
         requires machines.length == operations.length && idx >= 1u64 && idx <= machines.length
-        terminates by machines.length - idx
-    {
+        terminates by machines.length - idx {
         transition idx < machines.length {
             false -> true,
             true ->
@@ -435,8 +429,7 @@ public machine find_unique_scope_soa(
     is_sorted: bool
 ) -> ScopeLookupResult
     requires machines.length == operations.length
-    ensures result.index <= machines.length
-{
+    ensures result.index <= machines.length {
     match is_sorted {
         true -> {
             let idx: u64 = lower_bound(machines, operations, 0u64, machines.length, target_machine, target_operation);
@@ -470,8 +463,7 @@ public machine find_unique_scope_soa(
     ) -> u64
         requires machines.length == operations.length && lo <= machines.length && len <= machines.length - lo
         ensures result <= machines.length
-        terminates by len
-    {
+        terminates by len {
         transition len == 0u64 {
             true -> lo,
             false -> {
@@ -501,8 +493,7 @@ public machine find_unique_scope_soa(
     ) -> ScopeLookupResult
         requires machines.length == operations.length && idx <= machines.length && found_idx <= machines.length
         ensures result.index <= machines.length
-        terminates by machines.length - idx
-    {
+        terminates by machines.length - idx {
         transition idx < machines.length {
             false ->
                 match found {

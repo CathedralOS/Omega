@@ -36,8 +36,7 @@ public machine unit_stores_match_owned_block_home_from(
     structural_type: u64,
     access: u8
 ) -> u64
-    ensures result <= homes.length
-{
+    ensures result <= homes.length {
     |usc|::match_owned_block_home_from(homes, block, place, structural_type, access)
 }
 
@@ -46,8 +45,7 @@ public machine unit_stores_find_unique_projected_result_source_from(
     locations: @[|usc|::PlacementLocation],
     place: u64
 ) -> u64
-    ensures result <= rows.length
-{
+    ensures result <= rows.length {
     |usc|::find_unique_projected_result_source_from(rows, locations, place)
 }
 
@@ -173,8 +171,7 @@ public machine unit_stores_borrowed_arrivals_need_merge_flat(
 
 public machine unit_stores_live_storage_counts_init(
 ) -> |sol|::LiveStorageCounts
-    ensures result.home_count == 0u64 && result.view_count == 0u64 && result.ref_count == 0u64 && result.path_seg_count == 0u64 && result.trivial_count == 0u64
-{
+    ensures result.home_count == 0u64 && result.view_count == 0u64 && result.ref_count == 0u64 && result.path_seg_count == 0u64 && result.trivial_count == 0u64 {
     |sol|::live_storage_counts_init()
 }
 

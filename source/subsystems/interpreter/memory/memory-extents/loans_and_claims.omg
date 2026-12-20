@@ -145,8 +145,7 @@ machine claim_bsearch_loop(
     requires count <= live.length
     requires lo <= count
     requires span <= count - lo
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> ClaimLookupResult { found: false, index: lo },
         false -> {
@@ -179,8 +178,7 @@ machine probe_claim_at(
 ) -> ClaimLookupResult
     requires last_idx < live.length
     requires 1u64 <= last_idx
-    requires probe_index < last_idx
-{
+    requires probe_index < last_idx {
     match live[probe_index].id == id {
         true -> ClaimLookupResult { found: true, index: probe_index },
         false -> claim_bsearch_loop(live, last_idx, 1u64, last_idx - 1u64, id)
@@ -192,8 +190,7 @@ public machine ledger_find_claim(
     live_len: u64,
     id: u64
 ) -> ClaimLookupResult
-    requires live_len <= live.length
-{
+    requires live_len <= live.length {
     match live_len == 0u64 {
         true -> ClaimLookupResult { found: false, index: 0u64 },
         false -> {
@@ -243,8 +240,7 @@ public machine ledger_establish(
     committed: u64
 ) -> ClaimLedgerOpResult
     requires live_len <= live.length
-    ensures result.new_len <= live.length
-{
+    ensures result.new_len <= live.length {
     transition (!is_power_of_two_u64(alignment)) {
         true -> ClaimLedgerOpResult {
                 status: LC_ERR_INVALID_ALIGN,
@@ -306,8 +302,7 @@ public machine ledger_release(
     id: u64
 ) -> ClaimLedgerOpResult
     requires live_len <= live.length
-    ensures result.new_len <= live.length
-{
+    ensures result.new_len <= live.length {
     transition (live_len == 0u64) {
         true -> ClaimLedgerOpResult {
                 status: LC_ERR_NOT_LIVE,
@@ -344,8 +339,7 @@ machine shift_claims_left_loop(
     end_len: u64
 )
     requires pos <= end_len && end_len <= live.length
-    terminates by end_len - pos
-{
+    terminates by end_len - pos {
     transition (end_len == 0u64 || pos >= end_len - 1u64) {
         true -> {},
         false -> {
@@ -365,8 +359,7 @@ public machine ledger_split_claim(
     bound_at: u64
 ) -> ClaimLedgerOpResult
     requires live_len <= live.length
-    ensures result.new_len <= live.length
-{
+    ensures result.new_len <= live.length {
     let lookup: ClaimLookupResult = ledger_find_claim(live, live_len, id);
     transition (!lookup.found || lookup.index >= live_len) {
         true -> ClaimLedgerOpResult {
@@ -459,8 +452,7 @@ public machine ledger_merge_claims(
     upper_id: u64
 ) -> ClaimLedgerOpResult
     requires live_len <= live.length
-    ensures result.new_len <= live.length
-{
+    ensures result.new_len <= live.length {
     transition (live_len < 2u64) {
         true -> ClaimLedgerOpResult {
                 status: LC_ERR_NOT_LIVE,
@@ -683,8 +675,7 @@ machine admit_role_coverage_loop(
 ) -> u8
     requires event_count <= events.length
     requires idx <= event_count
-    terminates by event_count - idx
-{
+    terminates by event_count - idx {
     transition (idx >= event_count) {
         true -> {
             transition (covered_mask != required_roles) {
@@ -766,8 +757,7 @@ machine role_set_from_bits_loop(
 ) -> u8
     requires count <= bits.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> acc,
         true -> {
@@ -783,8 +773,7 @@ public machine role_set_from_bits(
     bits: @[u8],
     count: u64
 ) -> u8
-    requires count <= bits.length
-{
+    requires count <= bits.length {
     role_set_from_bits_loop(bits, count, 0u64, 0u8)
 }
 
@@ -809,8 +798,7 @@ machine admit_role_coverage_detailed_loop(
 ) -> RoleCoverageOutcome
     requires event_count <= events.length
     requires idx <= event_count
-    terminates by event_count - idx
-{
+    terminates by event_count - idx {
     transition idx >= event_count {
         true -> {
             let missing: u8 = role_set_missing_mask(required_roles, covered_mask);
@@ -875,8 +863,7 @@ public machine admit_role_coverage_detailed(
     events: @[OrderingEvent],
     event_count: u64
 ) -> RoleCoverageOutcome
-    requires event_count <= events.length
-{
+    requires event_count <= events.length {
     transition (required_roles & ROLE_ALL_MASK) != required_roles {
         true -> RoleCoverageOutcome {
                 status: LC_ERR_MISMATCH,

@@ -31,8 +31,7 @@ machine lookup(
     id: u64,
     end: u64
 ) -> |records|::StructuralRow
-    terminates by end
-{
+    terminates by end {
     transition {
         id == 0 || end == 0 || end > rows.length -> |records|::StructuralRow { .. },
         rows[end - 1].header.type_id == id -> rows[end - 1],
@@ -129,8 +128,7 @@ machine capture(
         index: u64
     ) -> bool
         requires index <= groups.length
-        terminates by groups.length - index
-    {
+        terminates by groups.length - index {
         transition {
             index == groups.length -> true,
             _ -> {
@@ -253,8 +251,7 @@ machine install_rows(
     index: u64
 ) -> bool
     requires index <= bindings.length
-    terminates by bindings.length - index
-{
+    terminates by bindings.length - index {
     transition {
         index == bindings.length -> true,
         _ -> {
@@ -315,8 +312,7 @@ machine unique_facet(
     end: u64,
     found: bool
 ) -> bool
-    terminates by end
-{
+    terminates by end {
     transition {
         end == 0 -> found,
         end > |storage|::MAX_FIELD_MAP -> false,
@@ -408,8 +404,7 @@ machine tag_site(
     index: u64
 ) -> bool
     requires index <= rows.length
-    terminates by rows.length - index
-{
+    terminates by rows.length - index {
     transition {
         index == rows.length -> false,
         rows[index].machine_id != site.machine_id || rows[index].operation_id != site.operation_id -> tag_site(rows, site, index + 1),
@@ -479,8 +474,7 @@ machine append_tag(
         index: u64
     ) -> bool
         requires index <= rows.length
-        terminates by rows.length - index
-    {
+        terminates by rows.length - index {
         transition {
             index == rows.length -> false,
             _ -> {

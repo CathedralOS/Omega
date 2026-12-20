@@ -122,8 +122,7 @@ machine zero_u64_prefix(
     idx: u64
 )
     requires count <= arr.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -139,8 +138,7 @@ machine zero_bool_prefix(
     idx: u64
 )
     requires count <= arr.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -157,8 +155,7 @@ machine fill_u32_prefix(
     idx: u64
 )
     requires count <= arr.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -178,8 +175,7 @@ public machine measure_live_pressure_cost_slice(
     use_counts: @mutable [u64],
     defined_flags: @mutable [bool]
 ) -> PressureCost
-    requires row_count <= rows.length && register_count <= use_counts.length && register_count <= defined_flags.length
-{
+    requires row_count <= rows.length && register_count <= use_counts.length && register_count <= defined_flags.length {
     zero_u64_prefix(use_counts, register_count, 0u64);
     zero_bool_prefix(defined_flags, register_count, 0u64);
     count_uses_loop(rows, row_count, register_count, 0u64, use_counts, defined_flags);
@@ -192,8 +188,7 @@ public machine measure_live_pressure_cost_slice(
         register_count: u64,
         use_counts: @mutable [u64]
     )
-        requires register_count <= use_counts.length
-    {
+        requires register_count <= use_counts.length {
         match register_id != NO_REGISTER {
             false -> {},
             true -> {
@@ -223,8 +218,7 @@ public machine measure_live_pressure_cost_slice(
         defined_flags: @mutable [bool]
     )
         requires row_count <= rows.length && row_index <= row_count && register_count <= use_counts.length && register_count <= defined_flags.length
-        terminates by row_count - row_index
-    {
+        terminates by row_count - row_index {
         transition row_index < row_count {
             false -> {},
             true -> {
@@ -257,8 +251,7 @@ public machine measure_live_pressure_cost_slice(
     ) -> u64
         requires register_count <= use_counts.length && register_count <= defined_flags.length && register_index <= register_count && acc_live <= register_index
         ensures result <= register_count
-        terminates by register_count - register_index
-    {
+        terminates by register_count - register_index {
         transition register_index < register_count {
             false -> acc_live,
             true -> {
@@ -277,8 +270,7 @@ public machine measure_live_pressure_cost_slice(
         use_counts: @mutable [u64],
         live: u64
     ) -> u64
-        requires register_count <= use_counts.length
-    {
+        requires register_count <= use_counts.length {
         match register_id != NO_REGISTER {
             false -> live,
             true -> {
@@ -315,8 +307,7 @@ public machine measure_live_pressure_cost_slice(
         call_crossings: u64
     ) -> PressureCost
         requires row_count <= rows.length && row_index <= row_count && register_count <= use_counts.length
-        terminates by row_count - row_index
-    {
+        terminates by row_count - row_index {
         transition row_index < row_count {
             false -> PressureCost { peak_live: peak_live, call_crossings: call_crossings },
             true -> {
@@ -360,8 +351,7 @@ public machine measure_live_pressure_cost(
     terminator_use: u32,
     register_count: u64
 ) -> PressureCost
-    requires row_count <= rows.length && row_count <= MAX_ROWS && register_count <= MAX_REGISTERS
-{
+    requires row_count <= rows.length && row_count <= MAX_ROWS && register_count <= MAX_REGISTERS {
     mutable use_counts: [u64; 64];
     mutable defined_flags: [bool; 64];
     measure_live_pressure_cost_slice(rows, row_count, terminator_use, register_count, @mutable use_counts[..], @mutable defined_flags[..])
@@ -374,8 +364,7 @@ machine find_first_reduction(
 ) -> u64
     requires row_count <= rows.length && row_index <= row_count
     ensures result <= row_count
-    terminates by row_count - row_index
-{
+    terminates by row_count - row_index {
     transition row_index < row_count {
         false -> row_count,
         true ->
@@ -394,8 +383,7 @@ machine find_chain_end(
 ) -> u64
     requires row_count <= rows.length && row_index <= row_count
     ensures result >= row_index && result <= row_count
-    terminates by row_count - row_index
-{
+    terminates by row_count - row_index {
     transition row_index < row_count {
         false -> row_index,
         true ->
@@ -412,8 +400,7 @@ machine prefix_rows_allowed(
     row_index: u64
 ) -> bool
     requires chain_start <= rows.length && row_index <= chain_start
-    terminates by chain_start - row_index
-{
+    terminates by chain_start - row_index {
     transition row_index < chain_start {
         false -> true,
         true -> {
@@ -436,8 +423,7 @@ machine suffix_rows_allowed(
     row_index: u64
 ) -> bool
     requires row_count <= rows.length && row_index <= row_count
-    terminates by row_count - row_index
-{
+    terminates by row_count - row_index {
     transition row_index < row_count {
         false -> true,
         true ->
@@ -462,8 +448,7 @@ machine is_leaf_inputs_sorted(
     idx: u64
 ) -> bool
     requires start_offset <= idx && idx <= leaf_count && leaf_count <= inputs.length
-    terminates by leaf_count - idx
-{
+    terminates by leaf_count - idx {
     transition leaf_count >= 2u64 && idx < leaf_count - 1u64 {
         false -> true,
         true ->
@@ -480,8 +465,7 @@ machine sift_down_leaf_inputs(
     root_index: u64
 )
     requires heap_len <= inputs.length && root_index < heap_len
-    terminates by heap_len - root_index
-{
+    terminates by heap_len - root_index {
     let tail_count: u64 = heap_len - root_index;
     transition tail_count > root_index + 1u64 {
         false -> {},
@@ -520,8 +504,7 @@ machine build_leaf_inputs_heap(
     remaining: u64
 )
     requires cnt <= inputs.length && remaining <= cnt
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         false -> {},
         true -> {
@@ -537,8 +520,7 @@ machine extract_leaf_inputs_heap(
     heap_len: u64
 )
     requires heap_len <= inputs.length
-    terminates by heap_len
-{
+    terminates by heap_len {
     transition heap_len > 1u64 {
         false -> {},
         true -> {
@@ -558,8 +540,7 @@ machine sort_leaf_inputs(
     start_offset: u64,
     leaf_count: u64
 )
-    requires start_offset <= leaf_count && leaf_count <= inputs.length
-{
+    requires start_offset <= leaf_count && leaf_count <= inputs.length {
     let span: u64 = leaf_count - start_offset;
     match span <= 1u64 || is_leaf_inputs_sorted(@inputs[..], start_offset, leaf_count, start_offset) {
         true -> {},
@@ -576,8 +557,7 @@ machine is_u32_sorted(
     idx: u64
 ) -> bool
     requires idx <= value_count && value_count <= values.length
-    terminates by value_count - idx
-{
+    terminates by value_count - idx {
     transition value_count >= 2u64 && idx < value_count - 1u64 {
         false -> true,
         true ->
@@ -594,8 +574,7 @@ machine sift_down_u32(
     root_index: u64
 )
     requires heap_len <= values.length && root_index < heap_len
-    terminates by heap_len - root_index
-{
+    terminates by heap_len - root_index {
     let tail_count: u64 = heap_len - root_index;
     transition tail_count > root_index + 1u64 {
         false -> {},
@@ -631,8 +610,7 @@ machine build_u32_heap(
     remaining: u64
 )
     requires cnt <= values.length && remaining <= cnt
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         false -> {},
         true -> {
@@ -648,8 +626,7 @@ machine extract_u32_heap(
     heap_len: u64
 )
     requires heap_len <= values.length
-    terminates by heap_len
-{
+    terminates by heap_len {
     transition heap_len > 1u64 {
         false -> {},
         true -> {
@@ -668,8 +645,7 @@ machine sort_u32_ascending(
     values: @mutable [u32],
     value_count: u64
 )
-    requires value_count <= values.length
-{
+    requires value_count <= values.length {
     match value_count <= 1u64 || is_u32_sorted(@values[..], value_count, 0u64) {
         true -> {},
         false -> {
@@ -685,8 +661,7 @@ machine has_adjacent_duplicate_u32(
     check_index: u64
 ) -> bool
     requires value_count <= values.length && check_index <= value_count
-    terminates by value_count - check_index
-{
+    terminates by value_count - check_index {
     transition value_count >= 2u64 && check_index < value_count - 1u64 {
         false -> false,
         true ->
@@ -717,8 +692,7 @@ public machine plan_reduction_schedule_slice(
         && register_count <= def_positions.length
         && register_count <= use_counts.length
         && row_count <= leaves.length
-        && row_count <= inputs.length
-{
+        && row_count <= inputs.length {
     let rejected: SchedulePlanResult = SchedulePlanResult {
         admitted: false,
         chain_start: 0u64,
@@ -832,8 +806,7 @@ public machine plan_reduction_schedule_slice(
         register_count: u64,
         use_counts: @mutable [u64]
     ) -> bool
-        requires register_count <= use_counts.length
-    {
+        requires register_count <= use_counts.length {
         match register_id == NO_REGISTER {
             true -> true,
             false -> {
@@ -860,8 +833,7 @@ public machine plan_reduction_schedule_slice(
         register_count: u64,
         use_counts: @mutable [u64]
     ) -> bool
-        requires register_count <= use_counts.length
-    {
+        requires register_count <= use_counts.length {
         record_use_checked(register_id, register_count, use_counts)
     }
 
@@ -878,8 +850,7 @@ public machine plan_reduction_schedule_slice(
             && row_index <= row_count
             && register_count <= def_positions.length
             && register_count <= use_counts.length
-        terminates by row_count - row_index
-    {
+        terminates by row_count - row_index {
         transition row_index < row_count {
             false -> true,
             true -> {
@@ -924,8 +895,7 @@ public machine plan_reduction_schedule_slice(
             && row_index <= chain_end
             && register_count <= use_counts.length
             && leaf_count <= leaves.length
-        terminates by chain_end - row_index
-    {
+        terminates by chain_end - row_index {
         transition row_index < chain_end {
             false -> leaf_count,
             true -> {
@@ -1006,8 +976,7 @@ public machine plan_reduction_schedule_slice(
             && leaf_count <= leaves.length
             && leaf_count <= inputs.length
             && leaf_index <= leaf_count
-        terminates by leaf_count - leaf_index
-    {
+        terminates by leaf_count - leaf_index {
         transition leaf_index < leaf_count {
             false -> true,
             true -> {
@@ -1084,8 +1053,7 @@ public machine plan_reduction_schedule_slice(
         leaf_index: u64
     ) -> bool
         requires leaf_count <= inputs.length && leaf_count <= leaves.length && leaf_index <= leaf_count
-        terminates by leaf_count - leaf_index
-    {
+        terminates by leaf_count - leaf_index {
         transition leaf_index < leaf_count {
             false -> false,
             true ->
@@ -1105,8 +1073,7 @@ public machine plan_reduction_schedule_slice(
     ) -> u64
         requires from_index <= to_index && to_index <= rows.length && out_cursor <= out_rows.length
         ensures result <= out_rows.length
-        terminates by to_index - from_index
-    {
+        terminates by to_index - from_index {
         transition from_index < to_index {
             false -> out_cursor,
             true ->
@@ -1127,8 +1094,7 @@ public machine plan_reduction_schedule_slice(
         next_ready: u64
     ) -> u64
         requires source_cursor <= chain_start
-        ensures result >= source_cursor && result <= chain_start
-    {
+        ensures result >= source_cursor && result <= chain_start {
         match do_schedule && next_ready < chain_start {
             false -> chain_start,
             true -> {
@@ -1170,8 +1136,7 @@ public machine plan_reduction_schedule_slice(
             && source_cursor <= chain_start
             && out_cursor <= out_rows.length
             && moved_count <= chain_offset
-        terminates by chain_len - chain_offset
-    {
+        terminates by chain_len - chain_offset {
         transition chain_offset < chain_len {
             false -> {
                 let after_prefix: u64 = copy_row_range(rows, source_cursor, chain_start, out_rows, out_cursor);
@@ -1262,8 +1227,7 @@ public machine plan_reduction_schedule(
     mode: ScheduleMode,
     out_rows: @mutable [SelectedRow]
 ) -> SchedulePlanResult
-    requires row_count <= rows.length && row_count <= MAX_ROWS && row_count <= out_rows.length && register_count <= MAX_REGISTERS
-{
+    requires row_count <= rows.length && row_count <= MAX_ROWS && row_count <= out_rows.length && register_count <= MAX_REGISTERS {
     mutable def_positions: [u32; 64];
     mutable use_counts: [u64; 64];
     mutable leaves: [u32; 64];
@@ -1305,8 +1269,7 @@ machine compute_reduction_signature_slice(
         && register_count <= use_counts.length
         && register_count <= defined_flags.length
         && register_count <= source_call_id.length
-        && row_count <= out_leaves.length
-{
+        && row_count <= out_leaves.length {
     zero_u64_prefix(use_counts, register_count, 0u64);
     let uses_ok: bool = count_all_uses(rows, row_count, register_count, 0u64, use_counts) && bump_use(terminator_use, register_count, use_counts);
     match uses_ok {
@@ -1357,8 +1320,7 @@ machine compute_reduction_signature_slice(
         register_count: u64,
         use_counts: @mutable [u64]
     ) -> bool
-        requires register_count <= use_counts.length
-    {
+        requires register_count <= use_counts.length {
         match register_id == NO_REGISTER {
             true -> true,
             false -> {
@@ -1382,8 +1344,7 @@ machine compute_reduction_signature_slice(
         use_counts: @mutable [u64]
     ) -> bool
         requires row_count <= rows.length && row_index <= row_count && register_count <= use_counts.length
-        terminates by row_count - row_index
-    {
+        terminates by row_count - row_index {
         transition row_index < row_count {
             false -> true,
             true -> {
@@ -1401,8 +1362,7 @@ machine compute_reduction_signature_slice(
         register_count: u64,
         defined_flags: @[bool]
     ) -> bool
-        requires register_count <= defined_flags.length
-    {
+        requires register_count <= defined_flags.length {
         match register_id == NO_REGISTER {
             true -> true,
             false -> {
@@ -1431,8 +1391,7 @@ machine compute_reduction_signature_slice(
             && register_count <= defined_flags.length
             && register_count <= source_call_id.length
             && leaf_count <= out_leaves.length
-        terminates by row_count - row_index
-    {
+        terminates by row_count - row_index {
         transition row_index < row_count {
             false -> leaf_count,
             true -> {
@@ -1583,8 +1542,7 @@ public machine verify_reduction_certificate_slice(
         && register_count <= defined_flags.length
         && register_count <= source_call_id.length
         && row_count <= before_leaves.length
-        && row_count <= candidate_leaves.length
-{
+        && row_count <= candidate_leaves.length {
     let chain_start: u64 = find_first_reduction(before, row_count, 0u64);
     match chain_start < row_count {
         false -> false,
@@ -1648,8 +1606,7 @@ public machine verify_reduction_certificate_slice(
         row_index: u64
     ) -> bool
         requires chain_end <= before.length && row_index <= chain_end
-        terminates by chain_end - row_index
-    {
+        terminates by chain_end - row_index {
         transition row_index < chain_end {
             false -> true,
             true ->
@@ -1667,8 +1624,7 @@ public machine verify_reduction_certificate_slice(
         element_index: u64
     ) -> bool
         requires count <= left.length && count <= right.length && element_index <= count
-        terminates by count - element_index
-    {
+        terminates by count - element_index {
         transition element_index < count {
             false -> true,
             true ->
@@ -1686,8 +1642,7 @@ public machine verify_reduction_certificate_slice(
         clobber_mask: u64
     ) -> bool
         requires from_index <= to_index && to_index <= before.length
-        terminates by to_index - from_index
-    {
+        terminates by to_index - from_index {
         transition from_index < to_index {
             false -> false,
             true ->
@@ -1719,8 +1674,7 @@ public machine verify_reduction_certificate_slice(
             && fixed_cursor <= row_count
             && next_chain >= chain_start
             && next_chain <= chain_end
-        terminates by row_count - candidate_index
-    {
+        terminates by row_count - candidate_index {
         transition candidate_index < row_count {
             false -> {
                 next_chain == chain_end && (fixed_cursor == row_count || (fixed_cursor == chain_start && chain_end == row_count))
@@ -1803,8 +1757,7 @@ public machine verify_reduction_certificate(
     reassociated: bool,
     scheduled: bool
 ) -> bool
-    requires row_count <= before.length && row_count <= candidate.length && row_count <= MAX_ROWS && register_count <= MAX_REGISTERS
-{
+    requires row_count <= before.length && row_count <= candidate.length && row_count <= MAX_ROWS && register_count <= MAX_REGISTERS {
     mutable use_counts: [u64; 64];
     mutable defined_flags: [bool; 64];
     mutable source_call_id: [u32; 64];
@@ -1851,8 +1804,7 @@ public machine evaluate_reduction_candidate_slice(
         && register_count <= defined_flags.length
         && row_count <= leaves_scratch_a.length
         && row_count <= leaves_scratch_b.length
-        && row_count <= leaf_inputs.length
-{
+        && row_count <= leaf_inputs.length {
     match budget.remaining_commits == 0u64 || budget.remaining_candidates == 0u64 || budget.remaining_visits == 0u64 {
         true -> ReductionDecision { accepted: false, next_budget: budget },
         false -> {
@@ -1996,8 +1948,7 @@ public machine apply_selected_reduction_slice(
         && register_count <= defined_flags.length
         && row_count <= leaves_scratch_a.length
         && row_count <= leaves_scratch_b.length
-        && row_count <= leaf_inputs.length
-{
+        && row_count <= leaf_inputs.length {
     let schedule: bool = rule == |catalog|::OPT_SELECTED_PRESSURE_AWARE_SCHEDULING;
     let reassociate: bool = rule == |catalog|::OPT_SELECTED_REDUCTION_REASSOCIATION;
     match (schedule || reassociate) && |selections|::opt_selections_contains(selected, rule) {
@@ -2034,8 +1985,7 @@ public machine apply_selected_reduction(
     budget: ReductionBudget,
     out_rows: @mutable [SelectedRow]
 ) -> ReductionDecision
-    requires row_count <= before.length && row_count <= MAX_ROWS && row_count <= out_rows.length && register_count <= MAX_REGISTERS
-{
+    requires row_count <= before.length && row_count <= MAX_ROWS && row_count <= out_rows.length && register_count <= MAX_REGISTERS {
     let schedule: bool = rule == |catalog|::OPT_SELECTED_PRESSURE_AWARE_SCHEDULING;
     let reassociate: bool = rule == |catalog|::OPT_SELECTED_REDUCTION_REASSOCIATION;
     match (schedule || reassociate) && |selections|::opt_selections_contains(selected, rule) {
@@ -2066,8 +2016,7 @@ public machine evaluate_reduction_candidate(
     budget: ReductionBudget,
     out_rows: @mutable [SelectedRow]
 ) -> ReductionDecision
-    requires row_count <= before.length && row_count <= MAX_ROWS && row_count <= out_rows.length && register_count <= MAX_REGISTERS
-{
+    requires row_count <= before.length && row_count <= MAX_ROWS && row_count <= out_rows.length && register_count <= MAX_REGISTERS {
     mutable def_positions: [u32; 64];
     mutable use_counts: [u64; 64];
     mutable defined_flags: [bool; 64];

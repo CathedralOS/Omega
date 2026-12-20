@@ -11,8 +11,7 @@ public trait CompoundTests {
 machine check(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match ok {
         true -> {},
         false -> {
@@ -23,8 +22,7 @@ machine check(
 
 public machine test_assignment_owns_a_distinct_read()
     satisfies CompoundTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine f() { a.b[i.x] += 2 * 3; }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.count == 14 && file.roots.tables.statements.count == 1);
@@ -68,8 +66,7 @@ public machine test_assignment_owns_a_distinct_read()
 
 public machine test_compound_places_and_refusals()
     satisfies CompoundTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine f() { a -= 2; a[0] *= x; a[b[1].i] /= 2; a[true] %= 4; }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.statements.count == 4);

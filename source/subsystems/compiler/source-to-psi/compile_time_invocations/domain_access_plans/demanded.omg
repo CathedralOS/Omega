@@ -423,8 +423,7 @@ machine saturating_add_u64(
     left_value: u64,
     right_value: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     match right_value <= 18446744073709551615u64 - left_value {
         true -> left_value + right_value,
         false -> 18446744073709551615u64
@@ -436,8 +435,7 @@ machine clamp_u64(
     upper_bound: u64
 ) -> u64
     reaches none
-    ensures result <= upper_bound
-{
+    ensures result <= upper_bound {
     match value <= upper_bound {
         true -> value,
         false -> upper_bound
@@ -450,8 +448,7 @@ machine zero_u32_slice_loop(
 )
     reaches none
     requires index <= values.length
-    terminates by values.length - index
-{
+    terminates by values.length - index {
     transition index < values.length {
         false -> {},
         true -> {
@@ -467,8 +464,7 @@ machine zero_bool_slice_loop(
 )
     reaches none
     requires index <= values.length
-    terminates by values.length - index
-{
+    terminates by values.length - index {
     transition index < values.length {
         false -> {},
         true -> {
@@ -485,8 +481,7 @@ public machine advance_epoch_single(
     counter: @mutable u32
 ) -> u32
     reaches none
-    ensures result >= 1u32
-{
+    ensures result >= 1u32 {
     match $counter < 4294967295u32 {
         true -> {
             let next: u32 = $counter + 1u32;
@@ -507,8 +502,7 @@ public machine advance_epoch_pair(
     counter: @mutable u32
 ) -> u32
     reaches none
-    ensures result >= 1u32
-{
+    ensures result >= 1u32 {
     match $counter < 4294967295u32 {
         true -> {
             let next: u32 = $counter + 1u32;
@@ -533,8 +527,7 @@ machine find_symbol_meta_loop(
     reaches none
     requires entry_index <= symbol_metas.length
     ensures result <= symbol_metas.length
-    terminates by symbol_metas.length - entry_index
-{
+    terminates by symbol_metas.length - entry_index {
     transition entry_index < symbol_metas.length {
         false -> symbol_metas.length,
         true ->
@@ -554,8 +547,7 @@ machine symbol_list_contains(
     reaches none
     requires symbol_count <= symbols.length
     requires entry_index <= symbol_count
-    terminates by symbol_count - entry_index
-{
+    terminates by symbol_count - entry_index {
     transition entry_index < symbol_count {
         false -> false,
         true ->
@@ -573,8 +565,7 @@ machine push_unique_symbol(
 ) -> u64
     reaches none
     requires current_count <= output_symbols.length
-    ensures result <= output_symbols.length
-{
+    ensures result <= output_symbols.length {
     match !|reflection|::symbol_key_is_valid(symbol) {
         true -> current_count,
         false ->
@@ -605,8 +596,7 @@ machine push_child_nodes_loop(
     requires child_offset <= children_length
     requires stack_length <= pending_stack.length
     ensures result <= pending_stack.length
-    terminates by children_length - child_offset
-{
+    terminates by children_length - child_offset {
     transition child_offset < children_length {
         false -> stack_length,
         true ->
@@ -634,8 +624,7 @@ machine policy_roots_dfs_loop(
     requires stack_length <= pending_stack.length
     requires root_count <= output_roots.length
     ensures result <= output_roots.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition stack_length > 0u64 && remaining_steps > 0u64 {
         false -> root_count,
         true -> {
@@ -704,8 +693,7 @@ public machine collect_policy_roots(
     output_roots: @mutable [|reflection|::SymbolKey]
 ) -> u64
     reaches none
-    ensures result <= output_roots.length
-{
+    ensures result <= output_roots.length {
     let root_position: u64 = selection_root_node as u64;
     match root_position >= static_args.length {
         true -> 0u64,
@@ -729,8 +717,7 @@ machine unwrap_constrained_loop(
     remaining_steps: u64
 ) -> u32
     reaches none
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition remaining_steps > 0u64 && current_type != INVALID_HANDLE {
         false -> current_type,
         true -> {
@@ -751,8 +738,7 @@ public machine unwrap_constrained(
     type_nodes: @[TypeReferenceNodeRecord],
     root_type: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     unwrap_constrained_loop(type_nodes, root_type, type_nodes.length)
 }
 
@@ -763,8 +749,7 @@ machine find_type_alias_loop(
 ) -> u32
     reaches none
     requires entry_index <= type_aliases.length
-    terminates by type_aliases.length - entry_index
-{
+    terminates by type_aliases.length - entry_index {
     transition entry_index < type_aliases.length {
         false -> INVALID_HANDLE,
         true ->
@@ -789,8 +774,7 @@ machine push_alias_expansions_loop(
     requires app_offset <= apps_length
     requires stack_length <= pending_types.length
     ensures result <= pending_types.length
-    terminates by apps_length - app_offset
-{
+    terminates by apps_length - app_offset {
     transition app_offset < apps_length {
         false -> stack_length,
         true -> {
@@ -821,8 +805,7 @@ machine is_scalar_domain_dfs_loop(
 ) -> bool
     reaches none
     requires stack_length <= pending_types.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition stack_length > 0u64 && remaining_steps > 0u64 {
         false -> false,
         true -> {
@@ -955,8 +938,7 @@ public machine is_scalar_domain(
     current_epoch: u32,
     scratch_type_stack: @mutable [u32]
 ) -> bool
-    reaches none
-{
+    reaches none {
     match target_type == INVALID_HANDLE || scratch_type_stack.length == 0u64 {
         true -> false,
         false -> {
@@ -986,8 +968,7 @@ public machine is_layout_storage_type(
     type_nodes: @[TypeReferenceNodeRecord],
     base_type: u32
 ) -> bool
-    reaches none
-{
+    reaches none {
     let unwrapped: u32 = unwrap_constrained(type_nodes, base_type);
     let position: u64 = unwrapped as u64;
     match unwrapped == INVALID_HANDLE || position >= type_nodes.length {
@@ -1015,8 +996,7 @@ public machine is_access_vocabulary_call(
     symbol_metas: @[SymbolMeta],
     target_symbol: |reflection|::SymbolKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     match !|reflection|::symbol_key_is_valid(target_symbol) {
         true -> false,
         false -> {
@@ -1040,8 +1020,7 @@ public machine is_access_vocabulary_call_or_template(
     symbol_metas: @[SymbolMeta],
     target_symbol: |reflection|::SymbolKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     match is_access_vocabulary_call(symbol_metas, target_symbol) {
         true -> true,
         false -> {
@@ -1058,8 +1037,7 @@ machine is_access_borrow_or_vocab_call(
     symbol_metas: @[SymbolMeta],
     target_symbol: |reflection|::SymbolKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     let meta_index: u64 = find_symbol_meta_loop(symbol_metas, target_symbol, 0u64);
     let is_factory: bool = meta_index < symbol_metas.length && symbol_metas[meta_index].is_access_borrow_factory;
     is_factory || is_access_vocabulary_call_or_template(symbol_metas, target_symbol)
@@ -1072,8 +1050,7 @@ machine membership_root_symbol_loop(
     remaining_steps: u64
 ) -> |reflection|::SymbolKey
     reaches none
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition remaining_steps > 0u64 && current_expr != INVALID_HANDLE {
         false -> |reflection|::invalid_symbol_key(),
         true -> {
@@ -1104,8 +1081,7 @@ public machine membership_root_symbol(
     expr_nodes: @[ExpressionNodeRecord],
     root_expr: u32
 ) -> |reflection|::SymbolKey
-    reaches none
-{
+    reaches none {
     membership_root_symbol_loop(expr_nodes, root_expr, expr_nodes.length)
 }
 
@@ -1119,8 +1095,7 @@ machine params_contain_symbol_loop(
     reaches none
     requires params_start <= params.length && params_length <= params.length - params_start
     requires param_offset <= params_length
-    terminates by params_length - param_offset
-{
+    terminates by params_length - param_offset {
     transition param_offset < params_length {
         false -> false,
         true ->
@@ -1145,8 +1120,7 @@ machine all_facts_plain_param_membership_loop(
     requires facts_start <= proof_facts.length && facts_length <= proof_facts.length - facts_start
     requires fact_offset <= facts_length
     requires params_start <= params.length && params_length <= params.length - params_start
-    terminates by facts_length - fact_offset
-{
+    terminates by facts_length - fact_offset {
     transition fact_offset < facts_length {
         false -> true,
         true -> {
@@ -1187,8 +1161,7 @@ public machine is_synthesized_parameter_domain_contract(
     signature: TraitSignatureRecord,
     contract: SignatureContractRecord
 ) -> bool
-    reaches none
-{
+    reaches none {
     match contract.has_keyword_source_span || contract.kind != CONTRACT_KIND_REQUIRES || contract.has_binding || contract.facts_length == 0u64 {
         true -> false,
         false ->
@@ -1222,8 +1195,7 @@ machine signature_requires_all_parameters_loop(
     reaches none
     requires signature.contracts_start <= contracts.length && signature.contracts_length <= contracts.length - signature.contracts_start
     requires contract_offset <= signature.contracts_length
-    terminates by signature.contracts_length - contract_offset
-{
+    terminates by signature.contracts_length - contract_offset {
     transition contract_offset < signature.contracts_length {
         false -> false,
         true -> {
@@ -1267,8 +1239,7 @@ public machine signature_requires_all_parameters(
     contracts: @[SignatureContractRecord],
     signature: TraitSignatureRecord
 ) -> bool
-    reaches none
-{
+    reaches none {
     match signature.contracts_start <= contracts.length && signature.contracts_length <= contracts.length - signature.contracts_start {
         false -> false,
         true -> signature_requires_all_parameters_loop(expr_nodes, proof_facts, params, contracts, signature, 0u64)
@@ -1280,8 +1251,7 @@ machine candidate_index_entry_less(
     left_entry: CandidateIndexEntry,
     right_entry: CandidateIndexEntry
 ) -> bool
-    reaches none
-{
+    reaches none {
     match !|reflection|::symbol_key_equal(left_entry.symbol, right_entry.symbol) {
         true -> |reflection|::symbol_key_less(left_entry.symbol, right_entry.symbol),
         false -> left_entry.candidate_position < right_entry.candidate_position
@@ -1295,8 +1265,7 @@ machine sift_down_candidate_index(
 )
     reaches none
     requires heap_size <= candidate_index.length && root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -1336,8 +1305,7 @@ machine build_candidate_index_heap(
 )
     reaches none
     requires entry_count <= candidate_index.length && remaining_roots <= entry_count
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -1354,8 +1322,7 @@ machine drain_candidate_index_heap(
 )
     reaches none
     requires heap_size <= candidate_index.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -1374,8 +1341,7 @@ machine sort_candidate_index_heapsort(
     entry_count: u64
 )
     reaches none
-    requires entry_count <= candidate_index.length
-{
+    requires entry_count <= candidate_index.length {
     match entry_count <= 1u64 {
         true -> {},
         false -> {
@@ -1395,8 +1361,7 @@ machine lower_bound_candidate_index_loop(
     reaches none
     requires high_index <= candidate_index.length && low_index <= high_index
     ensures result <= high_index
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition low_index < high_index && remaining_steps > 0u64 {
         false -> low_index,
         true -> {
@@ -1422,8 +1387,7 @@ machine find_domain_entry_by_handle_loop(
     reaches none
     requires entry_index <= domain_arena.length
     ensures result <= domain_arena.length
-    terminates by domain_arena.length - entry_index
-{
+    terminates by domain_arena.length - entry_index {
     transition entry_index < domain_arena.length {
         false -> domain_arena.length,
         true ->
@@ -1443,8 +1407,7 @@ machine find_live_domain_by_symbol_loop(
     reaches none
     requires root_index <= live_root_domain_handles.length
     ensures result <= domain_arena.length
-    terminates by live_root_domain_handles.length - root_index
-{
+    terminates by live_root_domain_handles.length - root_index {
     transition root_index < live_root_domain_handles.length {
         false -> domain_arena.length,
         true -> {
@@ -1481,8 +1444,7 @@ machine admit_live_candidates_loop(
     requires root_index <= live_root_domain_handles.length
     requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
     ensures result.count <= candidates.length && result.count <= candidate_index.length
-    terminates by live_root_domain_handles.length - root_index
-{
+    terminates by live_root_domain_handles.length - root_index {
     transition root_index < live_root_domain_handles.length {
         false -> CandidateAdmission { count: candidate_count, status: DEMAND_OK },
         true -> {
@@ -1582,8 +1544,7 @@ machine any_matching_candidate_is_scalar_loop(
     reaches none
     requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
     requires scan_index <= candidate_count
-    terminates by candidate_count - scan_index
-{
+    terminates by candidate_count - scan_index {
     transition scan_index < candidate_count {
         false -> false,
         true ->
@@ -1605,8 +1566,7 @@ machine push_pending_root(
     pending_count: @mutable u64,
     symbol: |reflection|::SymbolKey
 )
-    reaches none
-{
+    reaches none {
     match |reflection|::symbol_key_is_valid(symbol) && $pending_count < pending_roots.length {
         true -> {
             let slot: u64 = $pending_count;
@@ -1627,8 +1587,7 @@ machine extend_pending_roots_loop(
     reaches none
     requires source_count <= source_symbols.length
     requires entry_index <= source_count
-    terminates by source_count - entry_index
-{
+    terminates by source_count - entry_index {
     transition entry_index < source_count {
         false -> {},
         true -> {
@@ -1657,8 +1616,7 @@ machine demand_domain_range_loop(
     reaches none
     requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
     requires scan_index <= candidate_count
-    terminates by candidate_count - scan_index
-{
+    terminates by candidate_count - scan_index {
     transition scan_index < candidate_count {
         false -> {},
         true ->
@@ -1735,8 +1693,7 @@ public machine demand_domain(
     scratch_policy_roots: @mutable [|reflection|::SymbolKey]
 )
     reaches none
-    requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
-{
+    requires candidate_count <= candidates.length && candidate_count <= candidate_index.length {
     match !|reflection|::symbol_key_is_valid(target_symbol) {
         true -> {},
         false -> {
@@ -1781,8 +1738,7 @@ machine demand_proof_facts_loop(
     requires facts_start <= proof_facts.length && facts_length <= proof_facts.length - facts_start
     requires fact_offset <= facts_length
     requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
-    terminates by facts_length - fact_offset
-{
+    terminates by facts_length - fact_offset {
     transition fact_offset < facts_length {
         false -> {},
         true -> {
@@ -1844,8 +1800,7 @@ machine demand_proof_facts(
     scratch_policy_roots: @mutable [|reflection|::SymbolKey]
 )
     reaches none
-    requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
-{
+    requires candidate_count <= candidates.length && candidate_count <= candidate_index.length {
     match facts_start <= proof_facts.length && facts_length <= proof_facts.length - facts_start {
         true ->
             demand_proof_facts_loop(
@@ -1900,8 +1855,7 @@ machine demand_constraints_loop(
     requires constraints_start <= constraint_domains.length && constraints_length <= constraint_domains.length - constraints_start
     requires constraint_offset <= constraints_length
     requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
-    terminates by constraints_length - constraint_offset
-{
+    terminates by constraints_length - constraint_offset {
     transition constraint_offset < constraints_length {
         false -> {},
         true -> {
@@ -1969,8 +1923,7 @@ machine push_type_args_frames_loop(
     requires arg_offset <= args_length
     requires stack_length <= pending_frames.length
     ensures result <= pending_frames.length
-    terminates by args_length - arg_offset
-{
+    terminates by args_length - arg_offset {
     transition arg_offset < args_length {
         false -> stack_length,
         true ->
@@ -2010,8 +1963,7 @@ machine push_alias_frames_loop(
     requires app_offset <= apps_length
     requires stack_length <= pending_frames.length
     ensures result <= pending_frames.length
-    terminates by apps_length - app_offset
-{
+    terminates by apps_length - app_offset {
     transition app_offset < apps_length {
         false -> stack_length,
         true -> {
@@ -2068,8 +2020,7 @@ machine scan_type_domains_loop(
     reaches none
     requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
     requires stack_length <= pending_frames.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition stack_length > 0u64 && remaining_steps > 0u64 {
         false -> {},
         true -> {
@@ -2378,8 +2329,7 @@ public machine scan_type_domains(
     scratch_type_frames: @mutable [TypeScanFrame]
 )
     reaches none
-    requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
-{
+    requires candidate_count <= candidates.length && candidate_count <= candidate_index.length {
     match root_type == INVALID_HANDLE || scratch_type_frames.length == 0u64 {
         true -> {},
         false -> {
@@ -2450,8 +2400,7 @@ machine scan_static_bindings_for_app_loop(
     reaches none
     requires binding_index <= static_type_bindings.length
     requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
-    terminates by static_type_bindings.length - binding_index
-{
+    terminates by static_type_bindings.length - binding_index {
     transition binding_index < static_type_bindings.length {
         false -> {},
         true -> {
@@ -2541,8 +2490,7 @@ machine scan_call_static_bindings(
     scratch_type_frames: @mutable [TypeScanFrame]
 )
     reaches none
-    requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
-{
+    requires candidate_count <= candidates.length && candidate_count <= candidate_index.length {
     match authored_application != INVALID_HANDLE {
         true -> {
             scan_static_bindings_for_app_loop(
@@ -2615,8 +2563,7 @@ machine find_data_definition_loop(
     reaches none
     requires data_index <= data_defs.length
     ensures result <= data_defs.length
-    terminates by data_defs.length - data_index
-{
+    terminates by data_defs.length - data_index {
     transition data_index < data_defs.length {
         false -> data_defs.length,
         true ->
@@ -2641,8 +2588,7 @@ machine push_data_fields_to_type_stack_loop(
     requires field_offset <= fields_length
     requires stack_length <= pending_types.length
     ensures result <= pending_types.length
-    terminates by fields_length - field_offset
-{
+    terminates by fields_length - field_offset {
     transition field_offset < fields_length {
         false -> stack_length,
         true -> {
@@ -2701,8 +2647,7 @@ machine scan_zeroed_type_domains_loop(
     reaches none
     requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
     requires stack_length <= pending_zero_types.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition stack_length > 0u64 && remaining_steps > 0u64 {
         false -> {},
         true -> {
@@ -2932,8 +2877,7 @@ machine scan_zeroed_type_domains(
     scratch_zero_types: @mutable [u32]
 )
     reaches none
-    requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
-{
+    requires candidate_count <= candidates.length && candidate_count <= candidate_index.length {
     match root_type == INVALID_HANDLE || scratch_zero_types.length == 0u64 {
         true -> {},
         false -> {
@@ -3012,8 +2956,7 @@ machine scan_logical_input_type_loop(
     reaches none
     requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
     requires stack_length <= pending_logical_types.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition stack_length > 0u64 && remaining_steps > 0u64 {
         false -> {},
         true -> {
@@ -3238,8 +3181,7 @@ machine scan_logical_input_type(
     scratch_zero_types: @mutable [u32]
 )
     reaches none
-    requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
-{
+    requires candidate_count <= candidates.length && candidate_count <= candidate_index.length {
     match root_type == INVALID_HANDLE || scratch_zero_types.length == 0u64 {
         true -> {},
         false -> {
@@ -3291,8 +3233,7 @@ machine find_machine_by_symbol_or_state_loop(
     reaches none
     requires machine_index <= machines.length
     ensures result <= machines.length
-    terminates by machines.length - machine_index
-{
+    terminates by machines.length - machine_index {
     transition machine_index < machines.length {
         false -> machines.length,
         true ->
@@ -3323,8 +3264,7 @@ machine states_contain_symbol_loop(
     reaches none
     requires states_start <= states.length && states_length <= states.length - states_start
     requires state_offset <= states_length
-    terminates by states_length - state_offset
-{
+    terminates by states_length - state_offset {
     transition state_offset < states_length {
         false -> false,
         true ->
@@ -3343,8 +3283,7 @@ machine find_trait_signature_loop(
     reaches none
     requires sig_index <= trait_sigs.length
     ensures result <= trait_sigs.length
-    terminates by trait_sigs.length - sig_index
-{
+    terminates by trait_sigs.length - sig_index {
     transition sig_index < trait_sigs.length {
         false -> trait_sigs.length,
         true ->
@@ -3363,8 +3302,7 @@ machine find_const_declaration_loop(
     reaches none
     requires const_index <= const_decls.length
     ensures result <= const_decls.length
-    terminates by const_decls.length - const_index
-{
+    terminates by const_decls.length - const_index {
     transition const_index < const_decls.length {
         false -> const_decls.length,
         true ->
@@ -3385,8 +3323,7 @@ machine find_data_field_type_loop(
     reaches none
     requires fields_start <= data_fields.length && fields_length <= data_fields.length - fields_start
     requires field_offset <= fields_length
-    terminates by fields_length - field_offset
-{
+    terminates by fields_length - field_offset {
     transition field_offset < fields_length {
         false -> INVALID_HANDLE,
         true ->
@@ -3426,8 +3363,7 @@ machine scan_matching_locals_loop(
     reaches none
     requires local_count <= locals.length && local_index <= local_count
     requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
-    terminates by local_count - local_index
-{
+    terminates by local_count - local_index {
     transition local_index < local_count {
         false -> {},
         true -> {
@@ -3522,8 +3458,7 @@ machine scan_matching_params_loop(
     requires params_start <= params.length && params_length <= params.length - params_start
     requires param_offset <= params_length
     requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
-    terminates by params_length - param_offset
-{
+    terminates by params_length - param_offset {
     transition param_offset < params_length {
         false -> {},
         true -> {
@@ -3619,8 +3554,7 @@ machine scan_machine_states_return_types_loop(
     requires states_start <= states.length && states_length <= states.length - states_start
     requires state_offset <= states_length
     requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
-    terminates by states_length - state_offset
-{
+    terminates by states_length - state_offset {
     transition state_offset < states_length {
         false -> {},
         true -> {
@@ -3725,8 +3659,7 @@ machine scan_expr_type_domains(
     requires params_start <= params.length && params_length <= params.length - params_start
     requires depth <= 17u64
     requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
-    terminates by 17u64 - depth
-{
+    terminates by 17u64 - depth {
     let position: u64 = expr_handle as u64;
     transition depth <= 16u64 && expr_handle != INVALID_HANDLE && position < expr_nodes.length {
         false -> {},
@@ -4358,8 +4291,7 @@ machine push_work_item(
     kind: u8,
     handle: u32
 )
-    reaches none
-{
+    reaches none {
     match handle != INVALID_HANDLE && $work_count < worklist.length {
         true -> {
             let slot: u64 = $work_count;
@@ -4382,8 +4314,7 @@ machine push_work_slice_reverse_loop(
     reaches none
     requires range_start <= handles.length && range_length <= handles.length - range_start
     requires remaining_items <= range_length
-    terminates by remaining_items
-{
+    terminates by remaining_items {
     transition remaining_items > 0u64 {
         false -> {},
         true -> {
@@ -4421,8 +4352,7 @@ machine demand_symbol_slice_loop(
     requires range_start <= domain_symbols.length && range_length <= domain_symbols.length - range_start
     requires offset <= range_length
     requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
-    terminates by range_length - offset
-{
+    terminates by range_length - offset {
     transition offset < range_length {
         false -> {},
         true -> {
@@ -4510,8 +4440,7 @@ machine scan_expr_list_types_loop(
     requires local_count <= locals.length
     requires params_start <= params.length && params_length <= params.length - params_start
     requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
-    terminates by range_length - offset
-{
+    terminates by range_length - offset {
     transition offset < range_length {
         false -> {},
         true -> {
@@ -4633,8 +4562,7 @@ machine scan_type_list_full_loop(
     requires range_start <= type_handles.length && range_length <= type_handles.length - range_start
     requires offset <= range_length
     requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
-    terminates by range_length - offset
-{
+    terminates by range_length - offset {
     transition offset < range_length {
         false -> {},
         true -> {
@@ -4745,8 +4673,7 @@ machine scan_match_arms_loop(
     requires local_count <= locals.length
     requires params_start <= params.length && params_length <= params.length - params_start
     requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
-    terminates by arms_length - arm_offset
-{
+    terminates by arms_length - arm_offset {
     transition arm_offset < arms_length {
         false -> {},
         true -> {
@@ -4925,8 +4852,7 @@ machine scan_transition_patterns_loop(
     requires local_count <= locals.length
     requires params_start <= params.length && params_length <= params.length - params_start
     requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
-    terminates by patterns_length - pattern_offset
-{
+    terminates by patterns_length - pattern_offset {
     transition pattern_offset < patterns_length {
         false -> {},
         true -> {
@@ -5036,8 +4962,7 @@ machine scan_transition_targets_loop(
     reaches none
     requires targets_start <= transition_targets.length && targets_length <= transition_targets.length - targets_start
     requires target_offset <= targets_length
-    terminates by targets_length - target_offset
-{
+    terminates by targets_length - target_offset {
     transition target_offset < targets_length {
         false -> {},
         true -> {
@@ -5126,8 +5051,7 @@ machine run_body_worklist_loop(
     reaches none
     requires params_start <= params.length && params_length <= params.length - params_start
     requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition $work_count > 0u64 && remaining_steps > 0u64 {
         false -> {},
         true -> {
@@ -6737,8 +6661,7 @@ machine demand_contracts_loop(
     requires contracts_start <= contracts.length && contracts_length <= contracts.length - contracts_start
     requires contract_offset <= contracts_length
     requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
-    terminates by contracts_length - contract_offset
-{
+    terminates by contracts_length - contract_offset {
     transition contract_offset < contracts_length {
         false -> {},
         true -> {
@@ -6811,8 +6734,7 @@ machine scan_params_signature_only_loop(
     requires params_start <= params.length && params_length <= params.length - params_start
     requires param_offset <= params_length
     requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
-    terminates by params_length - param_offset
-{
+    terminates by params_length - param_offset {
     transition param_offset < params_length {
         false -> {},
         true -> {
@@ -6894,8 +6816,7 @@ machine scan_trait_signature_contracts_loop(
     requires signature.contracts_start <= contracts.length && signature.contracts_length <= contracts.length - signature.contracts_start
     requires contract_offset <= signature.contracts_length
     requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
-    terminates by signature.contracts_length - contract_offset
-{
+    terminates by signature.contracts_length - contract_offset {
     transition contract_offset < signature.contracts_length {
         false -> {},
         true -> {
@@ -6972,8 +6893,7 @@ machine scan_trait_signature(
     scratch_type_frames: @mutable [TypeScanFrame]
 )
     reaches none
-    requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
-{
+    requires candidate_count <= candidates.length && candidate_count <= candidate_index.length {
     match signature.contracts_start <= contracts.length && signature.contracts_length <= contracts.length - signature.contracts_start {
         true -> {
             scan_trait_signature_contracts_loop(
@@ -7114,8 +7034,7 @@ machine scan_machine_states_loop(
     requires states_start <= states.length && states_length <= states.length - states_start
     requires state_offset <= states_length
     requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
-    terminates by states_length - state_offset
-{
+    terminates by states_length - state_offset {
     transition state_offset < states_length {
         false -> {},
         true -> {
@@ -7377,8 +7296,7 @@ machine scan_data_fields_signature_only_loop(
     requires fields_start <= data_fields.length && fields_length <= data_fields.length - fields_start
     requires field_offset <= fields_length
     requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
-    terminates by fields_length - field_offset
-{
+    terminates by fields_length - field_offset {
     transition field_offset < fields_length {
         false -> {},
         true -> {
@@ -7445,8 +7363,7 @@ machine find_trait_definition_loop(
     reaches none
     requires trait_index <= trait_defs.length
     ensures result <= trait_defs.length
-    terminates by trait_defs.length - trait_index
-{
+    terminates by trait_defs.length - trait_index {
     transition trait_index < trait_defs.length {
         false -> trait_defs.length,
         true ->
@@ -7465,8 +7382,7 @@ machine find_measure_loop(
     reaches none
     requires measure_index <= measures.length
     ensures result <= measures.length
-    terminates by measures.length - measure_index
-{
+    terminates by measures.length - measure_index {
     transition measure_index < measures.length {
         false -> measures.length,
         true ->
@@ -7485,8 +7401,7 @@ machine find_operator_loop(
     reaches none
     requires operator_index <= operators.length
     ensures result <= operators.length
-    terminates by operators.length - operator_index
-{
+    terminates by operators.length - operator_index {
     transition operator_index < operators.length {
         false -> operators.length,
         true ->
@@ -7531,8 +7446,7 @@ machine scan_trait_signatures_loop(
     requires sigs_start <= trait_sigs.length && sigs_length <= trait_sigs.length - sigs_start
     requires sig_offset <= sigs_length
     requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
-    terminates by sigs_length - sig_offset
-{
+    terminates by sigs_length - sig_offset {
     transition sig_offset < sigs_length {
         false -> {},
         true -> {
@@ -7653,8 +7567,7 @@ machine scan_declaration(
     scratch_zero_types: @mutable [u32]
 )
     reaches none
-    requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
-{
+    requires candidate_count <= candidates.length && candidate_count <= candidate_index.length {
     let machine_index: u64 = find_machine_by_symbol_or_state_loop(machines, states, decl_symbol, 0u64);
     match machine_index < machines.length {
         true -> {
@@ -8338,8 +8251,7 @@ machine declaration_metadata_closure_loop(
     requires stack_length <= described_stack.length
     requires seen_count <= seen_metadata.length
     requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition stack_length > 0u64 && remaining_steps > 0u64 {
         false -> DEMAND_OK,
         true -> {
@@ -8458,8 +8370,7 @@ machine push_symbol_slice_to_stack_loop(
     requires offset <= range_length
     requires stack_length <= stack.length
     ensures result <= stack.length
-    terminates by range_length - offset
-{
+    terminates by range_length - offset {
     transition offset < range_length {
         false -> stack_length,
         true ->
@@ -8484,8 +8395,7 @@ machine visible_params_match_loop(
     reaches none
     requires visible_start <= visible_params.length && visible_length <= visible_params.length - visible_start
     requires offset <= visible_length
-    terminates by visible_length - offset
-{
+    terminates by visible_length - offset {
     transition offset < visible_length {
         false -> false,
         true -> {
@@ -8540,8 +8450,7 @@ machine scan_binding_sig_params_loop(
     requires param_offset <= params_length
     requires visible_start <= visible_params.length && visible_length <= visible_params.length - visible_start
     requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
-    terminates by params_length - param_offset
-{
+    terminates by params_length - param_offset {
     transition param_offset < params_length {
         false -> {},
         true -> {
@@ -8668,8 +8577,7 @@ machine scan_binding_fallback_sigs_loop(
     requires sig_offset <= sigs_length
     requires visible_start <= visible_params.length && visible_length <= visible_params.length - visible_start
     requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
-    terminates by sigs_length - sig_offset
-{
+    terminates by sigs_length - sig_offset {
     transition sig_offset < sigs_length {
         false -> {},
         true -> {
@@ -8809,8 +8717,7 @@ machine scan_bindings_loop(
     reaches none
     requires binding_index <= bindings.length
     requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
-    terminates by bindings.length - binding_index
-{
+    terminates by bindings.length - binding_index {
     transition binding_index < bindings.length {
         false -> {},
         true -> {
@@ -9036,8 +8943,7 @@ machine scan_subject_roots_loop(
 ) -> u8
     reaches none
     requires entry_index <= symbol_metas.length
-    terminates by symbol_metas.length - entry_index
-{
+    terminates by symbol_metas.length - entry_index {
     transition entry_index < symbol_metas.length {
         false -> DEMAND_OK,
         true -> {
@@ -9067,8 +8973,7 @@ machine validate_specializations_loop(
 ) -> u8
     reaches none
     requires receipt_index <= specializations.length
-    terminates by specializations.length - receipt_index
-{
+    terminates by specializations.length - receipt_index {
     transition receipt_index < specializations.length {
         false -> DEMAND_OK,
         true -> {
@@ -9111,8 +9016,7 @@ machine generic_methods_has_template_loop(
 ) -> bool
     reaches none
     requires entry_index <= generic_methods.length
-    terminates by generic_methods.length - entry_index
-{
+    terminates by generic_methods.length - entry_index {
     transition entry_index < generic_methods.length {
         false -> false,
         true ->
@@ -9131,8 +9035,7 @@ machine generic_methods_has_pair_loop(
 ) -> bool
     reaches none
     requires entry_index <= generic_methods.length
-    terminates by generic_methods.length - entry_index
-{
+    terminates by generic_methods.length - entry_index {
     transition entry_index < generic_methods.length {
         false -> false,
         true ->
@@ -9156,8 +9059,7 @@ machine push_matching_pairs_loop(
 )
     reaches none
     requires pair_count <= pairs.length && entry_index <= pair_count
-    terminates by pair_count - entry_index
-{
+    terminates by pair_count - entry_index {
     transition entry_index < pair_count {
         false -> {},
         true -> {
@@ -9180,8 +9082,7 @@ machine find_dependency_row_loop(
     reaches none
     requires row_index <= dependency_rows.length
     ensures result <= dependency_rows.length
-    terminates by dependency_rows.length - row_index
-{
+    terminates by dependency_rows.length - row_index {
     transition row_index < dependency_rows.length {
         false -> dependency_rows.length,
         true ->
@@ -9202,8 +9103,7 @@ machine symbol_slice_contains_loop(
     reaches none
     requires range_start <= symbols.length && range_length <= symbols.length - range_start
     requires offset <= range_length
-    terminates by range_length - offset
-{
+    terminates by range_length - offset {
     transition offset < range_length {
         false -> false,
         true ->
@@ -9228,8 +9128,7 @@ machine push_non_described_edges_loop(
     requires edges_start <= dependency_edge_pool.length && edges_length <= dependency_edge_pool.length - edges_start
     requires only_described_start <= dependency_edge_pool.length && only_described_length <= dependency_edge_pool.length - only_described_start
     requires edge_offset <= edges_length
-    terminates by edges_length - edge_offset
-{
+    terminates by edges_length - edge_offset {
     transition edge_offset < edges_length {
         false -> {},
         true -> {
@@ -9333,8 +9232,7 @@ machine transitive_reachability_loop(
     reaches none
     requires specialized_count <= specialized_calls.length
     requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition $pending_count > 0u64 && remaining_steps > 0u64 {
         false -> {},
         true -> {
@@ -9585,8 +9483,7 @@ machine collect_demanded_handles_loop(
     requires candidate_position <= candidate_count
     requires output_count <= output_handles.length
     ensures result.demanded_count <= output_handles.length
-    terminates by candidate_count - candidate_position
-{
+    terminates by candidate_count - candidate_position {
     transition candidate_position < candidate_count {
         false -> DemandOutcome { status: DEMAND_OK, demanded_count: output_count },
         true ->
@@ -9672,8 +9569,7 @@ public machine demanded_policy_domains(
     output_handles: @mutable [u32]
 ) -> DemandOutcome
     reaches none
-    ensures result.demanded_count <= output_handles.length
-{
+    ensures result.demanded_count <= output_handles.length {
     zero_u32_slice_loop(visited_full_epochs, 0u64);
     zero_u32_slice_loop(visited_sig_epochs, 0u64);
     zero_u32_slice_loop(visited_zero_type_epochs, 0u64);

@@ -154,8 +154,7 @@ machine find_dot_slice_loop(
 ) -> u64
     requires idx <= src.length
     ensures result >= idx && result <= src.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     transition idx < src.length {
         true -> {
             transition (src[idx] == 46u8) {
@@ -214,8 +213,7 @@ machine check_forbidden_slice_loop(
     idx: u64
 ) -> bool
     requires idx <= src.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     transition idx < src.length {
         true -> {
             transition (is_forbidden_win_char(src[idx])) {
@@ -270,8 +268,7 @@ machine has_byte_slice_loop(
     idx: u64
 ) -> bool
     requires idx <= src.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     transition idx < src.length {
         true -> {
             transition (src[idx] == needle) {
@@ -289,8 +286,7 @@ machine find_slash_slice_loop(
 ) -> u64
     requires idx <= src.length
     ensures result >= idx && result <= src.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     transition idx < src.length {
         true -> {
             transition (src[idx] == 47u8) {
@@ -332,8 +328,7 @@ machine advance_cursor_slice(
     end: u64
 ) -> u64
     requires seg_end <= end
-    ensures result <= end
-{
+    ensures result <= end {
     transition (seg_end < end) {
         true -> seg_end + 1u64,
         false -> seg_end
@@ -343,8 +338,7 @@ machine advance_cursor_slice(
 machine clamp32(
     v: u64
 ) -> u64
-    ensures result <= 32u64
-{
+    ensures result <= 32u64 {
     transition (v <= 32u64) {
         true -> v,
         false -> 32u64
@@ -398,8 +392,7 @@ machine validate_git_path_slice_loop(
     max_depth: u64
 ) -> u64
     requires cursor <= src.length
-    terminates by src.length - cursor
-{
+    terminates by src.length - cursor {
     transition cursor >= src.length {
         true -> {
             let depth: u64 = sat_sub1(components);
@@ -478,8 +471,7 @@ machine count_slashes_slice_loop(
 ) -> u64
     requires idx <= src.length
     requires acc <= idx
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     transition idx < src.length {
         true -> {
             transition (src[idx] == 47u8) {
@@ -504,8 +496,7 @@ public machine count_slashes_loop(
     acc: u64
 ) -> u64
     requires idx <= end
-    requires end <= 32u64
-{
+    requires end <= 32u64 {
     let added: u64 = count_slashes_slice(@src[idx..end]);
     transition (acc >= 32u64) {
         true -> acc,
@@ -525,8 +516,7 @@ machine validate_symlink_slice_loop(
     depth: u64
 ) -> u64
     requires cursor <= src.length
-    terminates by src.length - cursor
-{
+    terminates by src.length - cursor {
     transition cursor >= src.length {
         true -> GIT_OK,
         false -> {
@@ -607,8 +597,7 @@ machine cmp_git_path_slice_loop(
 ) -> u64
     requires idx <= a.length && idx <= b.length
     reaches none
-    terminates by a.length - idx
-{
+    terminates by a.length - idx {
     transition (idx >= a.length || idx >= b.length) {
         true -> {
             transition (a.length < b.length) {
@@ -641,8 +630,7 @@ public machine cmp_git_path_slice(
     a: @[u8],
     b: @[u8]
 ) -> u64
-    reaches none
-{
+    reaches none {
     cmp_git_path_slice_loop(a, b, 0u64)
 }
 
@@ -654,8 +642,7 @@ public machine cmp_git_path_loop(
     idx: u64
 ) -> u64
     requires idx <= 32u64
-    reaches none
-{
+    reaches none {
     let eff_a: u64 = clamp32(a_len);
     let eff_b: u64 = clamp32(b_len);
     transition (idx >= eff_a || idx >= eff_b) {
@@ -689,8 +676,7 @@ public machine cmp_git_path(
     a: GitPath32,
     b: GitPath32
 ) -> u64
-    reaches none
-{
+    reaches none {
     cmp_git_path_loop(@a.bytes, a.len, @b.bytes, b.len, 0u64)
 }
 
@@ -702,8 +688,7 @@ machine has_prior_git_path(
 ) -> bool
     requires cur <= limit
     requires limit <= 16u64
-    terminates by limit - cur
-{
+    terminates by limit - cur {
     transition cur == limit {
         true -> false,
         false -> {
@@ -728,8 +713,7 @@ machine ingest_entries_loop(
 ) -> TreeIngestResult
     requires idx <= count
     requires count <= 16u64
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx >= count {
         true ->
             TreeIngestResult {
@@ -889,8 +873,7 @@ public data UniquePathSet [copy] {
 
 public machine unique_path_set_empty(
 ) -> UniquePathSet
-    reaches none
-{
+    reaches none {
     zero_value::<UniquePathSet>()
 }
 
@@ -901,8 +884,7 @@ machine hash_git_path_slice_loop(
 ) -> u64
     requires byte_index <= bytes.length
     reaches none
-    terminates by bytes.length - byte_index
-{
+    terminates by bytes.length - byte_index {
     match byte_index == bytes.length {
         true -> state ^ (state >> 16u64) ^ (state >> 32u64),
         false -> {
@@ -915,8 +897,7 @@ machine hash_git_path_slice_loop(
 public machine hash_git_path_slice(
     bytes: @[u8]
 ) -> u64
-    reaches none
-{
+    reaches none {
     let seed: u64 = 2166136261u64 ^ bytes.length;
     hash_git_path_slice_loop(bytes, 0u64, seed)
 }
@@ -924,8 +905,7 @@ public machine hash_git_path_slice(
 machine hash_git_path(
     path: GitPath32
 ) -> u64
-    reaches none
-{
+    reaches none {
     let bounded_len: u64 = clamp32(path.len);
     hash_git_path_slice(@path.bytes[0u64..bounded_len])
 }
@@ -940,8 +920,7 @@ machine unique_path_linear_contains(
     requires limit <= UNIQUE_PATH_MAX_ENTRIES
     requires entry_index <= limit
     reaches none
-    terminates by limit - entry_index
-{
+    terminates by limit - entry_index {
     match entry_index == limit {
         true -> false,
         false -> {
@@ -963,8 +942,7 @@ machine unique_path_probe_contains(
 ) -> bool
     requires slot_position < UNIQUE_PATH_SLOT_COUNT
     reaches none
-    terminates by probes_left
-{
+    terminates by probes_left {
     match probes_left == 0u64 {
         true -> false,
         false -> {
@@ -994,8 +972,7 @@ machine unique_path_contains_with_hash(
     key_hash: u64,
     path: GitPath32
 ) -> bool
-    reaches none
-{
+    reaches none {
     match set.entry_count > UNIQUE_PATH_MAX_ENTRIES {
         true -> false,
         false ->
@@ -1018,8 +995,7 @@ machine unique_path_place_slot(
     requires entry_index < UNIQUE_PATH_MAX_ENTRIES
     requires slot_position < UNIQUE_PATH_SLOT_COUNT
     reaches none
-    terminates by probes_left
-{
+    terminates by probes_left {
     match probes_left == 0u64 {
         true -> {},
         false ->
@@ -1040,8 +1016,7 @@ machine unique_path_rehash_loop(
     requires limit <= UNIQUE_PATH_MAX_ENTRIES
     requires entry_index <= limit
     reaches none
-    terminates by limit - entry_index
-{
+    terminates by limit - entry_index {
     match entry_index == limit {
         true -> {},
         false -> {
@@ -1057,8 +1032,7 @@ public machine unique_path_set_insert(
     set: @mutable UniquePathSet,
     path: GitPath32
 ) -> bool
-    reaches none
-{
+    reaches none {
     let key_hash: u64 = hash_git_path(path);
     match unique_path_contains_with_hash(set, key_hash, path) {
         true -> false,
@@ -1105,8 +1079,7 @@ public data UniquePathSliceHeader [copy] {
 
 public machine unique_path_slice_header_empty(
 ) -> UniquePathSliceHeader
-    reaches none
-{
+    reaches none {
     UniquePathSliceHeader { entry_count: 0u64, use_slots: false }
 }
 
@@ -1116,8 +1089,7 @@ machine clear_u64_slots_loop(
 )
     requires idx <= slots.length
     reaches none
-    terminates by slots.length - idx
-{
+    terminates by slots.length - idx {
     match idx >= slots.length {
         true -> {},
         false -> {
@@ -1131,8 +1103,7 @@ public machine unique_path_slice_reset(
     header: @mutable UniquePathSliceHeader,
     slots: @mutable [u64]
 )
-    reaches none
-{
+    reaches none {
     header.entry_count = 0u64;
     header.use_slots = false;
     clear_u64_slots_loop(slots, 0u64)
@@ -1144,8 +1115,7 @@ machine span_equals_path_slice(
     len: u64,
     target: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition (offset <= path_pool.length && len <= path_pool.length - offset && offset <= 18446744073709551615u64 - len) {
         false -> false,
         true -> cmp_git_path_slice(@path_pool[offset..offset + len], target) == 1u64
@@ -1163,8 +1133,7 @@ machine unique_path_slice_linear_contains(
     requires limit <= entries.length
     requires entry_index <= limit
     reaches none
-    terminates by limit - entry_index
-{
+    terminates by limit - entry_index {
     match entry_index == limit {
         true -> false,
         false -> {
@@ -1190,8 +1159,7 @@ machine unique_path_slice_probe_contains(
     requires start_slot < slots.length
     requires probe <= slots.length
     reaches none
-    terminates by slots.length - probe
-{
+    terminates by slots.length - probe {
     match probe >= slots.length {
         true -> false,
         false -> {
@@ -1228,8 +1196,7 @@ public machine unique_path_slice_contains(
     path_pool: @[u8],
     target: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     let key_hash: u64 = hash_git_path_slice(target);
     match header.entry_count > entries.length {
         true -> false,
@@ -1255,8 +1222,7 @@ machine unique_path_slice_place_slot(
     requires start_slot < slots.length
     requires probe <= slots.length
     reaches none
-    terminates by slots.length - probe
-{
+    terminates by slots.length - probe {
     match probe >= slots.length {
         true -> {},
         false -> {
@@ -1285,8 +1251,7 @@ machine unique_path_slice_rehash_loop(
     requires limit <= entries.length
     requires entry_index <= limit
     reaches none
-    terminates by limit - entry_index
-{
+    terminates by limit - entry_index {
     match entry_index >= limit {
         true -> {},
         false -> {
@@ -1305,8 +1270,7 @@ public machine unique_path_slice_insert(
     path_offset: u64,
     path_len: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition (path_offset <= path_pool.length && path_len <= path_pool.length - path_offset && path_offset <= 18446744073709551615u64 - path_len) {
         false -> false,
         true -> {
@@ -1367,8 +1331,7 @@ machine check_next_span_sorted(
     sorted: bool,
     cur_path: @[u8]
 ) -> bool
-    requires idx < rows.length
-{
+    requires idx < rows.length {
     transition (idx == 0u64) {
         true -> true,
         false -> {
@@ -1403,8 +1366,7 @@ machine ingest_entries_span_loop(
     unique_slots: @mutable [u64]
 ) -> TreeIngestResult
     requires idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     transition idx >= rows.length {
         true ->
             TreeIngestResult {

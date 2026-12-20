@@ -29,8 +29,7 @@ public trait RegisterEnvironmentTests {
 }
 
 public machine with_reg_env_bufs<const Test: RegEnvTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: RegEnvTestBufs;
     Test(@mutable bufs);
 }
@@ -39,8 +38,7 @@ machine require_true(
     ok: bool
 )
     ensures ok
-    crashes? Trap
-{
+    crashes? Trap {
     match ok {
         true -> {},
         _ -> {
@@ -72,8 +70,7 @@ machine intern_name(
         byte_index: u64
     )
         requires start <= 512u64 && len <= 512u64 - start && len <= src.length && byte_index <= len
-        terminates by len - byte_index
-    {
+        terminates by len - byte_index {
         match byte_index < len {
             true -> {
                 bufs.name_pool[start + byte_index] = src[byte_index];
@@ -99,8 +96,7 @@ machine make_target(
 machine make_digest(
     seed: u8
 ) -> [u8; 32]
-    requires seed <= 200u8
-{
+    requires seed <= 200u8 {
     mutable out: [u8; 32];
     fill(@mutable out[..], seed, 0u64);
     out
@@ -111,8 +107,7 @@ machine make_digest(
         byte_index: u64
     )
         requires dst.length == 32u64 && seed <= 200u8 && byte_index <= 32u64
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         match byte_index < 32u64 {
             true -> {
                 dst[byte_index] = seed + (byte_index as u8);
@@ -127,8 +122,7 @@ public machine test_frame_abi_preservation_and_displacement_immediates(
     _bufs: @mutable RegEnvTestBufs
 )
     satisfies RegisterEnvironmentTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let linux_x64: |tp|::NativeTarget = make_target(|tp|::ARCH_X86_64, |tp|::FMT_ELF);
     let macos_x64: |tp|::NativeTarget = make_target(|tp|::ARCH_X86_64, |tp|::FMT_MACHO);
     let win_x64: |tp|::NativeTarget = make_target(|tp|::ARCH_X86_64, |tp|::FMT_COFF);
@@ -218,8 +212,7 @@ public machine test_conservative_baseline_reservation_policy(
     bufs: @mutable RegEnvTestBufs
 )
     satisfies RegisterEnvironmentTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.name_len = 0u64;
     let n_sp: |rv|::SliceRange = intern_name(bufs, "stack.pointer");
     let n_fp: |rv|::SliceRange = intern_name(bufs, "frame.pointer");
@@ -308,8 +301,7 @@ public machine test_assemble_environment_validation_and_identity_sealing(
     bufs: @mutable RegEnvTestBufs
 )
     satisfies RegisterEnvironmentTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.name_len = 0u64;
     let n_plat: |rv|::SliceRange = intern_name(bufs, |cat|::aarch64_platform_reservation_overlay());
     let n_sp: |rv|::SliceRange = intern_name(bufs, "stack.pointer");
@@ -497,8 +489,7 @@ public machine test_target_exit_abi_model_binding_and_syscalls(
     _bufs: @mutable RegEnvTestBufs
 )
     satisfies RegisterEnvironmentTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let linux_x64: |tp|::NativeTarget = make_target(|tp|::ARCH_X86_64, |tp|::FMT_ELF);
     let phys_id: [u8; 32] = make_digest(0x41u8);
     let other_id: [u8; 32] = make_digest(0x42u8);
@@ -530,8 +521,7 @@ public machine test_alpha_physical_register_model_and_allocation_window(
     _bufs: @mutable RegEnvTestBufs
 )
     satisfies RegisterEnvironmentTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable model: |al|::AlphaPhysicalModel;
     |al|::build_alpha_physical_register_model(@mutable model);
 
@@ -598,8 +588,7 @@ public machine test_alpha_physical_register_model_and_allocation_window(
     )
         requires slot <= 246
         crashes? Trap
-        terminates by 246 - slot
-    {
+        terminates by 246 - slot {
         transition slot < 246 {
             true -> {
                 let expected: u64 = match {
@@ -620,8 +609,7 @@ public machine test_alpha_physical_register_model_and_allocation_window(
     )
         requires idx <= 256u64
         terminates by 256u64 - idx
-        crashes? Trap
-    {
+        crashes? Trap {
         match idx >= 256u64 {
             true -> {},
             false -> {
@@ -644,8 +632,7 @@ public machine test_riscv64_physical_register_model_and_lp64d_roles(
     _bufs: @mutable RegEnvTestBufs
 )
     satisfies RegisterEnvironmentTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable model: |rv64|::Riscv64PhysicalModel;
     |re|::register_environment_build_riscv64_model(@mutable model);
 
@@ -692,8 +679,7 @@ public machine test_riscv64_physical_register_model_and_lp64d_roles(
     )
         requires slot <= 8u64
         terminates by 8u64 - slot
-        crashes? Trap
-    {
+        crashes? Trap {
         match slot >= 8u64 {
             true -> {},
             false -> {
@@ -710,8 +696,7 @@ public machine test_riscv64_physical_register_model_and_lp64d_roles(
     )
         requires idx <= 64u64
         terminates by 64u64 - idx
-        crashes? Trap
-    {
+        crashes? Trap {
         match idx >= 64u64 {
             true -> {},
             false -> {
@@ -758,8 +743,7 @@ public machine test_riscv64_physical_register_model_and_lp64d_roles(
     )
         requires idx <= 24u64
         terminates by 24u64 - idx
-        crashes? Trap
-    {
+        crashes? Trap {
         match idx >= 24u64 {
             true -> {},
             false -> {
@@ -778,8 +762,7 @@ public machine test_riscv64_physical_register_model_and_lp64d_roles(
     )
         requires idx <= 36u64
         terminates by 36u64 - idx
-        crashes? Trap
-    {
+        crashes? Trap {
         match idx >= 36u64 {
             true -> {},
             false -> {
@@ -797,8 +780,7 @@ public machine test_wired_all_register_environment_entrypoints(
     _bufs: @mutable RegEnvTestBufs
 )
     satisfies RegisterEnvironmentTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let lk: |al|::AlphaRegisterLookup = |re|::register_environment_alpha_register(5u16);
     require_true(lk.found && lk.register == 5u8);
 
@@ -857,8 +839,7 @@ public machine test_wired_all_register_environment_entrypoints(
         idx: u64
     )
         requires dst.length == 32u64 && idx <= 32u64
-        terminates by 32u64 - idx
-    {
+        terminates by 32u64 - idx {
         match idx < 32u64 {
             true -> {
                 dst[idx] = 1000u32 + (idx as u32);
@@ -874,8 +855,7 @@ public machine test_wired_all_register_environment_entrypoints(
         idx: u64
     )
         requires pool.length == 256u64 && dst.length == 48u64 && idx <= 48u64
-        terminates by 48u64 - idx
-    {
+        terminates by 48u64 - idx {
         match idx < 48u64 {
             true -> {
                 let rev: u64 = 47u64 - idx;
@@ -901,8 +881,7 @@ public machine test_wired_all_register_environment_entrypoints(
         idx: u64
     )
         requires src.length == 48u64 && dst.length == 48u64 && idx <= 48u64
-        terminates by 48u64 - idx
-    {
+        terminates by 48u64 - idx {
         match idx < 48u64 {
             true -> {
                 dst[idx] = |rm|::RegisterReservationOverlay {
@@ -923,8 +902,7 @@ public machine test_wired_all_register_environment_entrypoints(
     )
         requires pool.length == 256u64 && sorted.length == 48u64 && idx <= 48u64
         terminates by 48u64 - idx
-        crashes? Trap
-    {
+        crashes? Trap {
         match idx < 48u64 {
             true -> {
                 let r: |rv|::SliceRange = sorted[idx];

@@ -83,8 +83,7 @@ public machine partition_specialization_waves(
         polymorphic_count: u64
     ) -> WavePartitionCounts
         requires entry_index <= entries.length
-        terminates by entries.length - entry_index
-    {
+        terminates by entries.length - entry_index {
         transition entry_index >= entries.length {
             true -> WavePartitionCounts {
                     direct_count: clamp_u64_to_u32(direct_count),
@@ -156,8 +155,7 @@ public machine merge_polymorphic_instance_effects(
         accumulated: MergedPolymorphicEffects
     ) -> MergedPolymorphicEffects
         requires instance_index <= instances.length
-        terminates by instances.length - instance_index
-    {
+        terminates by instances.length - instance_index {
         transition instance_index >= instances.length {
             true -> accumulated,
             false -> {
@@ -238,8 +236,7 @@ public machine lookup_template_commitment(
     arena_index: u32,
     generation: u32
 ) -> u64
-    requires count <= entries.length
-{
+    requires count <= entries.length {
     binary_probe(entries, 0u64, count, arena_index, generation)
 
     machine binary_probe(
@@ -251,8 +248,7 @@ public machine lookup_template_commitment(
     ) -> u64
         requires low <= high
         requires high <= entries.length
-        terminates by high - low
-    {
+        terminates by high - low {
         match low >= high {
             true -> 0u64,
             false -> {
@@ -292,8 +288,7 @@ public machine insert_template_commitment(
     commitment_hash: u64
 ) -> TemplateInsertOutcome
     requires count <= entries.length
-    ensures result.new_count <= entries.length
-{
+    ensures result.new_count <= entries.length {
     let entry: TemplateCommitmentEntry = TemplateCommitmentEntry {
         arena_index: arena_index,
         generation: generation,
@@ -368,8 +363,7 @@ public machine insert_template_commitment(
         requires low <= high
         requires high <= entries.length
         terminates by high - low
-        ensures result <= high
-    {
+        ensures result <= high {
         match low >= high {
             true -> low,
             false -> {
@@ -400,8 +394,7 @@ public machine insert_template_commitment(
     )
         requires stop_index <= write_index
         requires write_index < entries.length
-        terminates by write_index - stop_index
-    {
+        terminates by write_index - stop_index {
         transition write_index <= stop_index {
             true -> {},
             false -> {

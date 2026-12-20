@@ -98,8 +98,7 @@ machine read_flag(
     cursor: u64,
     end_limit: u64
 ) -> ReadFlagOutcome
-    requires end_limit <= input.length
-{
+    requires end_limit <= input.length {
     let raw: |wire|::ReadByteOutcome = |wire|::read_byte(input, cursor, end_limit);
     transition !raw.ok {
         true -> ReadFlagOutcome {
@@ -142,8 +141,7 @@ machine read_optional_u64(
     cursor: u64,
     end_limit: u64
 ) -> ReadOptU64Outcome
-    requires end_limit <= input.length
-{
+    requires end_limit <= input.length {
     let flag_out: ReadFlagOutcome = read_flag(input, cursor, end_limit);
     transition flag_out.status != |wire|::WIRE_OK {
         true -> ReadOptU64Outcome {
@@ -195,8 +193,7 @@ machine read_counted(
 ) -> ReadCountedOutcome
     requires end_limit <= input.length
     requires min_row_width > 0u64
-    ensures result.count <= 4294967295u64
-{
+    ensures result.count <= 4294967295u64 {
     let raw: |wire|::ReadU32Outcome = |wire|::read_u32_le(input, cursor, end_limit);
     transition !raw.ok {
         true -> ReadCountedOutcome {
@@ -238,8 +235,7 @@ machine read_string_table_step(
     requires total_count <= strings_out.length
     requires index <= total_count
     ensures result.count <= strings_out.length
-    terminates by total_count - index
-{
+    terminates by total_count - index {
     transition index == total_count {
         true -> TableReadOutcome {
                 status: |wire|::WIRE_OK,
@@ -324,8 +320,7 @@ machine read_identity_table_step(
     requires total_count <= identities_out.length
     requires index <= total_count
     ensures result.count <= identities_out.length
-    terminates by total_count - index
-{
+    terminates by total_count - index {
     transition index == total_count {
         true -> TableReadOutcome {
                 status: |wire|::WIRE_OK,
@@ -429,8 +424,7 @@ machine copy_input_bytes_to_pool(
     requires dst_start <= text_pool_out.length
     requires length <= text_pool_out.length - dst_start
     requires cursor <= length
-    terminates by length - cursor
-{
+    terminates by length - cursor {
     transition cursor == length {
         true -> {},
         false -> {
@@ -498,8 +492,7 @@ machine read_text_ref(
     remaining_text: u64
 ) -> CopyTextOutcome
     requires end_limit <= input.length
-    requires string_count <= strings.length
-{
+    requires string_count <= strings.length {
     let ref_out: |wire|::ReadU32Outcome = |wire|::read_u32_le(input, cursor, end_limit);
     transition !ref_out.ok {
         true ->
@@ -539,8 +532,7 @@ machine read_identity_ref(
     remaining_text: u64
 ) -> ReadIdentityRefOutcome
     requires end_limit <= input.length
-    requires identity_count <= identities.length
-{
+    requires identity_count <= identities.length {
     let ref_out: |wire|::ReadU32Outcome = |wire|::read_u32_le(input, cursor, end_limit);
     transition !ref_out.ok {
         true ->
@@ -626,8 +618,7 @@ machine decode_padding_fields_step(
     requires end_limit <= input.length
     requires string_count <= strings.length
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     transition index == count {
         true ->
             DecodeFieldsLoopOutcome {
@@ -726,8 +717,7 @@ machine decode_u32_list_step(
 ) -> DecodeOrdersOutcome
     requires end_limit <= input.length
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     transition index == count {
         true -> DecodeOrdersOutcome {
                 status: |wire|::WIRE_OK,
@@ -778,8 +768,7 @@ machine decode_sparse_fields_step(
     requires end_limit <= input.length
     requires string_count <= strings.length
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     transition index == count {
         true ->
             DecodeFieldsLoopOutcome {
@@ -901,8 +890,7 @@ machine decode_single_finding(
 ) -> DecodeFindingOutcome
     requires frame_end <= input.length
     requires string_count <= strings.length
-    requires identity_count <= identities.length
-{
+    requires identity_count <= identities.length {
     let b_rule: |wire|::ReadByteOutcome = |wire|::read_byte(input, cursor, frame_end);
     transition !b_rule.ok {
         true -> fail_finding(|wire|::WIRE_ERR_TRUNCATED, 0u8, cursor, text_used, remaining_text, padding_fields_used, padding_orders_used, sparse_fields_used),
@@ -1707,8 +1695,7 @@ machine decode_findings_loop(
     requires identity_count <= identities.length
     requires finding_count <= findings_out.length
     requires index <= finding_count
-    terminates by finding_count - index
-{
+    terminates by finding_count - index {
     transition index == finding_count {
         true -> {
             transition cursor != end_limit {
@@ -1835,8 +1822,7 @@ public machine decode_report(
     padding_orders_out: @mutable [u32],
     sparse_fields_out: @mutable [|model|::TextSlice]
 ) -> DecodeOutcome
-    requires input_length <= input.length
-{
+    requires input_length <= input.length {
     transition input_length < 8u64 {
         true -> fail_decode(|wire|::WIRE_ERR_TRUNCATED, 0u32, 0u8),
         false -> {

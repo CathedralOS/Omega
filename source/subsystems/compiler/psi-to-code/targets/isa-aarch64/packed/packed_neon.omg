@@ -62,8 +62,7 @@ public const REDUCE_MAX_F64X2: u8 = 5u8;
 machine fail_at(
     pos: u64
 ) -> |io|::AppendBytesResult
-    ensures result.next_len == pos
-{
+    ensures result.next_len == pos {
     |io|::AppendBytesResult { ok: false, next_len: pos }
 }
 
@@ -73,8 +72,7 @@ machine push_w(
     word: u32
 ) -> |io|::AppendBytesResult
     requires pos <= out.length
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     match out.length >= 4u64 && pos <= out.length - 4u64 {
         true -> {
             let b: [u8; 4] = |cb|::u32_to_le_bytes(word);
@@ -95,8 +93,7 @@ machine push_w2(
     w1: u32
 ) -> |io|::AppendBytesResult
     requires pos <= out.length
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let r0: |io|::AppendBytesResult = push_w(out, pos, w0);
     transition r0.ok && r0.next_len <= out.length {
         true -> push_w(out, r0.next_len, w1),
@@ -112,8 +109,7 @@ machine push_w3(
     w2: u32
 ) -> |io|::AppendBytesResult
     requires pos <= out.length
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let r0: |io|::AppendBytesResult = push_w2(out, pos, w0, w1);
     transition r0.ok && r0.next_len <= out.length {
         true -> push_w(out, r0.next_len, w2),
@@ -130,8 +126,7 @@ machine push_w4(
     w3: u32
 ) -> |io|::AppendBytesResult
     requires pos <= out.length
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let r0: |io|::AppendBytesResult = push_w2(out, pos, w0, w1);
     transition r0.ok && r0.next_len <= out.length {
         true -> push_w2(out, r0.next_len, w2, w3),
@@ -145,8 +140,7 @@ public machine word_neon_rrr(
     vn: u8,
     vm: u8
 ) -> u32
-    requires vd < 32u8 && vn < 32u8 && vm < 32u8
-{
+    requires vd < 32u8 && vn < 32u8 && vm < 32u8 {
     base | ((vm as u32) << 16u32) | ((vn as u32) << 5u32) | (vd as u32)
 }
 
@@ -155,8 +149,7 @@ public machine word_neon_rr(
     vd: u8,
     vn: u8
 ) -> u32
-    requires vd < 32u8 && vn < 32u8
-{
+    requires vd < 32u8 && vn < 32u8 {
     base | ((vn as u32) << 5u32) | (vd as u32)
 }
 
@@ -200,8 +193,7 @@ public machine encode_packed_vector_mem(
     byte_offset: u32,
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let w_ok: bool = byte_count == 4u8 || byte_count == 8u8 || byte_count == 16u8;
     transition w_ok && base <= 30u8 && vec < 32u8 {
         true -> {
@@ -227,8 +219,7 @@ public machine encode_packed_vector_indexed_mem(
     vec: u8,
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     transition base <= 30u8 && idx <= 30u8 && vec < 32u8 {
         true -> {
             transition is_128 {
@@ -270,8 +261,7 @@ public machine encode_packed_128_pair(
     byte_offset: u32,
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     transition base <= 30u8 && vec1 < 32u8 && vec2 < 32u8 && (byte_offset % 16u32) == 0u32 && byte_offset <= 1008u32 && (!is_load || vec1 != vec2) {
         true -> {
             let op: u32 = match is_load {
@@ -312,8 +302,7 @@ public machine encode_packed_broadcast_gpr(
     dst_vec: u8,
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let op: u32 = broadcast_gpr_op(lane_bytes, half_width);
     transition op != 0u32 && src_gpr <= 30u8 && dst_vec < 32u8 {
         true -> push_w(out, 0u64, word_neon_rr(op, dst_vec, src_gpr)),
@@ -327,8 +316,7 @@ public machine encode_packed_bridge(
     dst: u8,
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     transition src < 32u8 && dst < 32u8 {
         true -> {
             transition {
@@ -376,8 +364,7 @@ public machine encode_packed_movemask_reg(
     dst_gpr: u8,
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     transition src_vec < 32u8 && dst_gpr <= 30u8 {
         true -> {
             let d32: u32 = dst_gpr as u32;
@@ -493,8 +480,7 @@ public machine append_fast_shuffle_i16x8(
     rhs: u8
 ) -> |io|::AppendBytesResult
     requires pos <= out.length && vd < 32u8 && lhs < 32u8 && rhs < 32u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     transition {
         pattern == FAST_INTERLEAVE_LO_W -> push_w(out, pos, word_neon_rrr(1312831488u32, vd, lhs, rhs)), // 0x4e40_3800 zip1.8h
         pattern == FAST_INTERLEAVE_HI_W -> push_w(out, pos, word_neon_rrr(1312847872u32, vd, lhs, rhs)), // 0x4e40_7800 zip2.8h
@@ -516,8 +502,7 @@ public machine encode_packed_shuffle_u32x4_reg(
     control: u8,
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     transition src < 32u8 && dst < 32u8 && dst != src {
         true -> {
             let l0: u32 = (control & 3u8) as u32;
@@ -560,8 +545,7 @@ machine append_shuffle_general_i16x8_loop(
 ) -> |io|::AppendBytesResult
     requires lanes.length >= 8u64 && i <= 8u64 && in0 < 32u8 && in1 < 32u8 && dst < 32u8 && pos <= out.length
     ensures result.next_len <= out.length
-    terminates by 8u64 - i
-{
+    terminates by 8u64 - i {
     transition i < 8u64 {
         true -> {
             let lane: u8 = lanes[i];
@@ -594,8 +578,7 @@ public machine encode_packed_shuffle_general_i16x8_reg(
     dst: u8,
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     transition lanes.length == 8u64 && in0 < 32u8 && in1 < 32u8 && dst < 32u8 && dst != in0 && dst != in1 {
         true -> append_shuffle_general_i16x8_loop(lanes, 0u64, in0, in1, dst, 0u64, out),
         _ -> fail_at(0u64)
@@ -664,8 +647,7 @@ public machine encode_packed_acc_reg(
     d: u8,
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     transition kind <= ACC_SDOT_I8X16 && a < 32u8 && b < 32u8 && c < 32u8 && d < 32u8 {
         true -> {
             transition baseline_fallback && (kind == ACC_UDOT_U8X16 || kind == ACC_SDOT_I8X16) {
@@ -733,8 +715,7 @@ public machine encode_packed_bit_select_reg(
     d: u8,
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     transition m < 32u8 && t < 32u8 && f < 32u8 && d < 32u8 {
         true -> {
             transition {
@@ -769,8 +750,7 @@ machine narrow_pair_lo_word(
     l: u8,
     d: u8
 ) -> u32
-    requires l < 32u8 && d < 32u8 && count <= 16u8
-{
+    requires l < 32u8 && d < 32u8 && count <= 16u8 {
     transition {
         kind == NARROW_PAIR_SQXTN_I32_I16 -> word_neon_rr(241256448u32, d, l), // 0x0e61_4800
         kind == NARROW_PAIR_SQXTUN_I16_U8 -> word_neon_rr(773924864u32, d, l), // 0x2e21_2800
@@ -785,8 +765,7 @@ machine narrow_pair_hi_word(
     hi_src: u8,
     d: u8
 ) -> u32
-    requires hi_src < 32u8 && d < 32u8 && count <= 16u8
-{
+    requires hi_src < 32u8 && d < 32u8 && count <= 16u8 {
     transition {
         kind == NARROW_PAIR_SQXTN_I32_I16 -> word_neon_rr(1314998272u32, d, hi_src), // 0x4e61_4800
         kind == NARROW_PAIR_SQXTUN_I16_U8 -> word_neon_rr(1847666688u32, d, hi_src), // 0x6e21_2800
@@ -803,8 +782,7 @@ public machine encode_packed_narrow_pair_reg(
     d: u8,
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     transition kind <= NARROW_PAIR_SQSHRUN_I16_U8 && l < 32u8 && r < 32u8 && d < 32u8 && count <= 16u8 && narrow_pair_shift_ok(kind, count) {
         true -> {
             let lo: u32 = narrow_pair_lo_word(kind, count, l, d);
@@ -829,8 +807,7 @@ public machine encode_packed_shift_bytes_reg(
     d: u8,
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     transition count < 16u8 && s < 32u8 && d < 32u8 {
         true -> {
             let vn: u32 = match is_left && count > 0u8 {
@@ -862,8 +839,7 @@ public machine encode_packed_reduce_float_reg(
     d: u8,
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     transition op <= REDUCE_MAX_F64X2 && s < 32u8 && d < 32u8 {
         true -> {
             transition {
@@ -886,8 +862,7 @@ public machine encode_packed_mem_binary_16(
     dst_ptr: u8,
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     transition left_ptr <= 30u8 && right_ptr <= 30u8 && dst_ptr <= 30u8 {
         true ->
             push_w4(

@@ -59,7 +59,9 @@ public const MAX_RANGE_ENTRIES: u64 = 16u64;
 
 public data SelectedInvariantError [copy] {
     kind: u8;
+
     machine: u64;
+
     inst_or_block: u32;
     slot_or_reg: u64;
 }
@@ -162,6 +164,7 @@ public data InvariantBlock [copy] {
 
 public data InvariantFunctionSpec {
     machine: u64;
+
     ids_are_positions: bool;
     local_slot_count: u64;
     local_slots: [u64; 16];
@@ -204,8 +207,7 @@ machine linear_contains_u64_loop(
     idx: u64
 ) -> bool
     requires idx <= MAX_SLOTS
-    terminates by MAX_SLOTS - idx
-{
+    terminates by MAX_SLOTS - idx {
     match idx >= count || idx >= MAX_SLOTS {
         true -> false,
         false ->
@@ -247,8 +249,7 @@ machine load_sorted_slots_loop(
     idx: u64
 ) -> u8
     requires idx <= MAX_SLOTS
-    terminates by MAX_SLOTS - idx
-{
+    terminates by MAX_SLOTS - idx {
     match idx >= count || idx >= MAX_SLOTS {
         true -> 0u8,
         false -> {
@@ -264,8 +265,7 @@ machine seed_live_blocks_loop(
     idx: u64
 ) -> u8
     requires idx <= MAX_BLOCKS
-    terminates by MAX_BLOCKS - idx
-{
+    terminates by MAX_BLOCKS - idx {
     match idx >= func.block_count || idx >= MAX_BLOCKS {
         true -> 0u8,
         false -> {
@@ -282,8 +282,7 @@ machine seed_vregs_loop(
     idx: u64
 ) -> u8
     requires idx <= MAX_VREGS
-    terminates by MAX_VREGS - idx
-{
+    terminates by MAX_VREGS - idx {
     match idx >= func.vreg_count || idx >= MAX_VREGS {
         true -> 0u8,
         false -> {
@@ -311,8 +310,7 @@ machine backfill_live_insts_loop(
     idx: u64
 ) -> u8
     requires idx <= MAX_INSTS
-    terminates by MAX_INSTS - idx
-{
+    terminates by MAX_INSTS - idx {
     match idx >= limit || idx >= MAX_INSTS {
         true -> 0u8,
         false -> {
@@ -383,8 +381,7 @@ machine pass1_deferred_defined_fixed_loop(
     idx: u64
 ) -> bool
     requires idx <= PASS1_MAX_DEFERRED_READS
-    terminates by PASS1_MAX_DEFERRED_READS - idx
-{
+    terminates by PASS1_MAX_DEFERRED_READS - idx {
     match idx >= acc.deferred_count || idx >= PASS1_MAX_DEFERRED_READS {
         true -> true,
         false ->
@@ -413,8 +410,7 @@ machine pass1_deferred_defined_slice_loop(
     idx: u64
 ) -> bool
     requires idx <= PASS1_MAX_DEFERRED_READS && defined_state.dense_len <= defined_stamps.length
-    terminates by PASS1_MAX_DEFERRED_READS - idx
-{
+    terminates by PASS1_MAX_DEFERRED_READS - idx {
     match idx >= acc.deferred_count || idx >= PASS1_MAX_DEFERRED_READS {
         true -> true,
         false ->
@@ -431,8 +427,7 @@ machine pass1_can_skip_pass3_slice(
     defined_stamps: @[u32],
     defined_overflow: @[u32]
 ) -> bool
-    requires defined_state.dense_len <= defined_stamps.length
-{
+    requires defined_state.dense_len <= defined_stamps.length {
     match (acc.flags & (PASS1_FLAG_ANY_UNDECLARED | PASS1_FLAG_DEFERRED_OVERFLOW)) != 0u64 {
         true -> false,
         false -> pass1_deferred_defined_slice_loop(acc, defined_state, defined_stamps, defined_overflow, 0u64)
@@ -447,8 +442,7 @@ machine pass1_operands_loop(
     idx: u64
 ) -> u8
     requires idx <= MAX_OPERANDS
-    terminates by MAX_OPERANDS - idx
-{
+    terminates by MAX_OPERANDS - idx {
     match idx >= inst.operand_count || idx >= MAX_OPERANDS {
         true -> 0u8,
         false -> {
@@ -488,8 +482,7 @@ machine pass1_block_insts_loop(
     off: u64
 ) -> SelectedInvariantError
     requires off <= MAX_INSTS
-    terminates by MAX_INSTS - off
-{
+    terminates by MAX_INSTS - off {
     match off >= count || off >= MAX_INSTS || start > MAX_INSTS || start + off >= func.inst_count || start + off >= MAX_INSTS {
         true -> ok_inv(),
         false -> {
@@ -569,8 +562,7 @@ machine pass1_val_bindings_loop(
     idx: u64
 ) -> u8
     requires idx <= MAX_BINDINGS
-    terminates by MAX_BINDINGS - idx
-{
+    terminates by MAX_BINDINGS - idx {
     match idx >= succ.val_binding_count || idx >= MAX_BINDINGS {
         true -> 0u8,
         false -> {
@@ -610,8 +602,7 @@ machine pass1_struct_bindings_loop(
     idx: u64
 ) -> SelectedInvariantError
     requires idx <= MAX_BINDINGS
-    terminates by MAX_BINDINGS - idx
-{
+    terminates by MAX_BINDINGS - idx {
     match idx >= succ.struct_binding_count || idx >= MAX_BINDINGS {
         true -> ok_inv(),
         false -> {
@@ -672,8 +663,7 @@ machine pass1_case_payloads_loop(
     idx: u64
 ) -> u8
     requires idx <= MAX_PAYLOADS
-    terminates by MAX_PAYLOADS - idx
-{
+    terminates by MAX_PAYLOADS - idx {
     match idx >= succ.case_payload_count || idx >= MAX_PAYLOADS {
         true -> 0u8,
         false -> {
@@ -725,8 +715,7 @@ machine pass1_succs_loop(
     idx: u64
 ) -> SelectedInvariantError
     requires idx <= MAX_SUCCS
-    terminates by MAX_SUCCS - idx
-{
+    terminates by MAX_SUCCS - idx {
     match idx >= block.succ_count || idx >= MAX_SUCCS {
         true -> ok_inv(),
         false -> {
@@ -793,8 +782,7 @@ machine pass1_blocks_loop(
     idx: u64
 ) -> SelectedInvariantError
     requires idx <= MAX_BLOCKS
-    terminates by MAX_BLOCKS - idx
-{
+    terminates by MAX_BLOCKS - idx {
     match idx >= func.block_count || idx >= MAX_BLOCKS {
         true -> ok_inv(),
         false -> {
@@ -831,8 +819,7 @@ machine pass2_vreg_origins_loop(
     idx: u64
 ) -> SelectedInvariantError
     requires idx <= MAX_VREGS
-    terminates by MAX_VREGS - idx
-{
+    terminates by MAX_VREGS - idx {
     match idx >= func.vreg_count || idx >= MAX_VREGS {
         true -> ok_inv(),
         false -> {
@@ -901,8 +888,7 @@ machine pass3_operands_loop(
     idx: u64
 ) -> SelectedInvariantError
     requires idx <= MAX_OPERANDS
-    terminates by MAX_OPERANDS - idx
-{
+    terminates by MAX_OPERANDS - idx {
     match idx >= inst.operand_count || idx >= MAX_OPERANDS {
         true -> ok_inv(),
         false -> {
@@ -938,8 +924,7 @@ machine pass3_block_insts_loop(
     off: u64
 ) -> SelectedInvariantError
     requires off <= MAX_INSTS
-    terminates by MAX_INSTS - off
-{
+    terminates by MAX_INSTS - off {
     match off >= count || off >= MAX_INSTS || start > MAX_INSTS || start + off >= func.inst_count || start + off >= MAX_INSTS {
         true -> ok_inv(),
         false -> {
@@ -960,8 +945,7 @@ machine pass3_val_bindings_loop(
     idx: u64
 ) -> SelectedInvariantError
     requires idx <= MAX_BINDINGS
-    terminates by MAX_BINDINGS - idx
-{
+    terminates by MAX_BINDINGS - idx {
     match idx >= succ.val_binding_count || idx >= MAX_BINDINGS {
         true -> ok_inv(),
         false -> {
@@ -1012,8 +996,7 @@ machine pass3_struct_bindings_loop(
     idx: u64
 ) -> SelectedInvariantError
     requires idx <= MAX_BINDINGS
-    terminates by MAX_BINDINGS - idx
-{
+    terminates by MAX_BINDINGS - idx {
     match idx >= succ.struct_binding_count || idx >= MAX_BINDINGS {
         true -> ok_inv(),
         false -> {
@@ -1055,8 +1038,7 @@ machine pass3_case_payloads_loop(
     idx: u64
 ) -> SelectedInvariantError
     requires idx <= MAX_PAYLOADS
-    terminates by MAX_PAYLOADS - idx
-{
+    terminates by MAX_PAYLOADS - idx {
     match idx >= succ.case_payload_count || idx >= MAX_PAYLOADS {
         true -> ok_inv(),
         false -> {
@@ -1120,8 +1102,7 @@ machine pass3_succs_loop(
     idx: u64
 ) -> SelectedInvariantError
     requires idx <= MAX_SUCCS
-    terminates by MAX_SUCCS - idx
-{
+    terminates by MAX_SUCCS - idx {
     match idx >= block.succ_count || idx >= MAX_SUCCS {
         true -> ok_inv(),
         false -> {
@@ -1183,8 +1164,7 @@ machine pass3_blocks_loop(
     idx: u64
 ) -> SelectedInvariantError
     requires idx <= MAX_BLOCKS
-    terminates by MAX_BLOCKS - idx
-{
+    terminates by MAX_BLOCKS - idx {
     match idx >= func.block_count || idx >= MAX_BLOCKS {
         true -> ok_inv(),
         false -> {
@@ -1263,8 +1243,7 @@ machine verify_plan_ranges_slice_loop(
     idx: u64
 ) -> SelectedInvariantError
     requires count <= entries.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> ok_inv(),
         false -> {
@@ -1287,8 +1266,7 @@ public machine verify_selected_plan_value_ranges_from(
     entries: @[PlanRangeEntry],
     count: u64
 ) -> SelectedInvariantError
-    requires count <= entries.length
-{
+    requires count <= entries.length {
     verify_plan_ranges_slice_loop(entries, count, 0u64)
 }
 
@@ -1315,6 +1293,7 @@ public machine verify_selected_plan_value_ranges(
 
 public data FlatInvariantHeader [copy] {
     machine: u64;
+
     local_slot_count: u64;
     outgoing_slot_count: u64;
     vreg_count: u64;
@@ -1357,8 +1336,7 @@ machine clamp_subrange_len(
     total_len: u64
 ) -> u64
     requires start <= total_len
-    ensures result <= total_len - start
-{
+    ensures result <= total_len - start {
     match count <= total_len - start {
         true -> count,
         false -> total_len - start
@@ -1372,8 +1350,7 @@ machine linear_contains_u64_slice(
     idx: u64
 ) -> bool
     requires count <= buf.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> false,
         true ->
@@ -1391,8 +1368,7 @@ machine copy_u64_slice_into(
     idx: u64
 )
     requires count <= src.length && count <= dst.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -1409,8 +1385,7 @@ machine has_slot_slice(
     use_sorted_scratch: bool,
     slot: u64
 ) -> bool
-    requires slot_count <= raw_slots.length
-{
+    requires slot_count <= raw_slots.length {
     match use_sorted_scratch && slot_count <= sorted_scratch.length {
         true -> |sc|::sorted_scratch_contains_from(sorted_scratch, slot_count, slot),
         false -> linear_contains_u64_slice(raw_slots, slot_count, slot, 0u64)
@@ -1425,8 +1400,7 @@ machine maybe_stamp_insert_into(
     id: u32
 )
     requires state.dense_len <= stamps.length && state.overflow_occupied <= overflow.length
-    ensures state.dense_len <= stamps.length && state.overflow_occupied <= overflow.length
-{
+    ensures state.dense_len <= stamps.length && state.overflow_occupied <= overflow.length {
     match enabled {
         true -> {
             _ = |sc|::stamp_set_insert_into(state, stamps, overflow, id);
@@ -1449,8 +1423,7 @@ machine seed_live_blocks_slice(
         && live_blocks_state.dense_len <= live_blocks_stamps.length
         && live_blocks_state.overflow_occupied <= live_blocks_overflow.length
     ensures live_blocks_state.dense_len <= live_blocks_stamps.length && live_blocks_state.overflow_occupied <= live_blocks_overflow.length
-    terminates by block_count - idx
-{
+    terminates by block_count - idx {
     transition idx < block_count {
         false -> {},
         true -> {
@@ -1470,8 +1443,7 @@ machine seed_live_blocks_if_needed(
 )
     requires block_count <=
     blocks.length && live_blocks_state.dense_len <= live_blocks_stamps.length && live_blocks_state.overflow_occupied <= live_blocks_overflow.length
-    ensures live_blocks_state.dense_len <= live_blocks_stamps.length && live_blocks_state.overflow_occupied <= live_blocks_overflow.length
-{
+    ensures live_blocks_state.dense_len <= live_blocks_stamps.length && live_blocks_state.overflow_occupied <= live_blocks_overflow.length {
     match enabled {
         true -> seed_live_blocks_slice(blocks, block_count, live_blocks_state, live_blocks_stamps, live_blocks_overflow, 0u64),
         false -> {}
@@ -1500,8 +1472,7 @@ machine seed_vregs_slice(
         && declared_state.overflow_occupied <= declared_overflow.length
         && defined_state.dense_len <= defined_stamps.length
         && defined_state.overflow_occupied <= defined_overflow.length
-    terminates by vreg_count - idx
-{
+    terminates by vreg_count - idx {
     transition idx < vreg_count {
         false -> {},
         true -> {
@@ -1536,8 +1507,7 @@ machine backfill_live_insts_slice(
         && live_insts_state.dense_len <= live_insts_stamps.length
         && live_insts_state.overflow_occupied <= live_insts_overflow.length
     ensures live_insts_state.dense_len <= live_insts_stamps.length && live_insts_state.overflow_occupied <= live_insts_overflow.length
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx < limit {
         false -> {},
         true -> {
@@ -1555,8 +1525,7 @@ machine record_live_inst_into(
     inst_id: u32
 )
     requires live_insts_state.dense_len <= live_insts_stamps.length && live_insts_state.overflow_occupied <= live_insts_overflow.length
-    ensures live_insts_state.dense_len <= live_insts_stamps.length && live_insts_state.overflow_occupied <= live_insts_overflow.length
-{
+    ensures live_insts_state.dense_len <= live_insts_stamps.length && live_insts_state.overflow_occupied <= live_insts_overflow.length {
     match pass1_inst_ids_contiguous(acc) {
         true ->
             match (inst_id as u64) != acc.seen_insts {
@@ -1606,8 +1575,7 @@ machine pass1_operands_slice(
         && defined_state.overflow_occupied <= defined_overflow.length
         && referenced_state.dense_len <= referenced_stamps.length
         && referenced_state.overflow_occupied <= referenced_overflow.length
-    terminates by op_count - off
-{
+    terminates by op_count - off {
     transition off < op_count {
         false -> {},
         true -> {
@@ -1671,8 +1639,7 @@ machine pass1_operands_range(
     ensures defined_state.dense_len <= defined_stamps.length
         && defined_state.overflow_occupied <= defined_overflow.length
         && referenced_state.dense_len <= referenced_stamps.length
-        && referenced_state.overflow_occupied <= referenced_overflow.length
-{
+        && referenced_state.overflow_occupied <= referenced_overflow.length {
     match op_start <= operands.length {
         true -> {
             let op_len: u64 = clamp_subrange_len(op_start, op_count, operands.length);
@@ -1744,8 +1711,7 @@ machine pass1_block_insts_slice(
         && defined_state.overflow_occupied <= defined_overflow.length
         && referenced_state.dense_len <= referenced_stamps.length
         && referenced_state.overflow_occupied <= referenced_overflow.length
-    terminates by count - off
-{
+    terminates by count - off {
     transition off < count {
         false -> ok_inv(),
         true -> {
@@ -1879,8 +1845,7 @@ machine pass1_block_insts_range(
         && defined_state.dense_len <= defined_stamps.length
         && defined_state.overflow_occupied <= defined_overflow.length
         && referenced_state.dense_len <= referenced_stamps.length
-        && referenced_state.overflow_occupied <= referenced_overflow.length
-{
+        && referenced_state.overflow_occupied <= referenced_overflow.length {
     match start <= header.inst_count {
         true -> {
             let ilen: u64 = clamp_subrange_len(start, count, header.inst_count);
@@ -1945,8 +1910,7 @@ machine pass1_val_bindings_slice(
         && defined_state.overflow_occupied <= defined_overflow.length
         && referenced_state.dense_len <= referenced_stamps.length
         && referenced_state.overflow_occupied <= referenced_overflow.length
-    terminates by count - off
-{
+    terminates by count - off {
     transition off < count {
         false -> {},
         true -> {
@@ -2022,8 +1986,7 @@ machine pass1_val_bindings_range(
     ensures defined_state.dense_len <= defined_stamps.length
         && defined_state.overflow_occupied <= defined_overflow.length
         && referenced_state.dense_len <= referenced_stamps.length
-        && referenced_state.overflow_occupied <= referenced_overflow.length
-{
+        && referenced_state.overflow_occupied <= referenced_overflow.length {
     match start <= val_bindings.length {
         true -> {
             let vb_len: u64 = clamp_subrange_len(start, count, val_bindings.length);
@@ -2079,8 +2042,7 @@ machine pass1_struct_bindings_slice(
         && referenced_state.dense_len <= referenced_stamps.length
         && referenced_state.overflow_occupied <= referenced_overflow.length
     ensures referenced_state.dense_len <= referenced_stamps.length && referenced_state.overflow_occupied <= referenced_overflow.length
-    terminates by count - off
-{
+    terminates by count - off {
     transition off < count {
         false -> ok_inv(),
         true -> {
@@ -2220,8 +2182,7 @@ machine pass1_struct_bindings_range(
         && defined_state.dense_len <= defined_stamps.length
         && referenced_state.dense_len <= referenced_stamps.length
         && referenced_state.overflow_occupied <= referenced_overflow.length
-    ensures referenced_state.dense_len <= referenced_stamps.length && referenced_state.overflow_occupied <= referenced_overflow.length
-{
+    ensures referenced_state.dense_len <= referenced_stamps.length && referenced_state.overflow_occupied <= referenced_overflow.length {
     match start <= struct_bindings.length {
         true -> {
             let sb_len: u64 = clamp_subrange_len(start, count, struct_bindings.length);
@@ -2280,8 +2241,7 @@ machine pass1_case_payloads_slice(
         && defined_state.overflow_occupied <= defined_overflow.length
         && referenced_state.dense_len <= referenced_stamps.length
         && referenced_state.overflow_occupied <= referenced_overflow.length
-    terminates by count - off
-{
+    terminates by count - off {
     transition off < count {
         false -> {},
         true -> {
@@ -2369,8 +2329,7 @@ machine pass1_case_payloads_range(
     ensures defined_state.dense_len <= defined_stamps.length
         && defined_state.overflow_occupied <= defined_overflow.length
         && referenced_state.dense_len <= referenced_stamps.length
-        && referenced_state.overflow_occupied <= referenced_overflow.length
-{
+        && referenced_state.overflow_occupied <= referenced_overflow.length {
     match start <= case_payloads.length {
         true -> {
             let cp_len: u64 = clamp_subrange_len(start, count, case_payloads.length);
@@ -2433,8 +2392,7 @@ machine pass1_succs_slice(
         && defined_state.overflow_occupied <= defined_overflow.length
         && referenced_state.dense_len <= referenced_stamps.length
         && referenced_state.overflow_occupied <= referenced_overflow.length
-    terminates by count - off
-{
+    terminates by count - off {
     transition off < count {
         false -> ok_inv(),
         true -> {
@@ -2598,8 +2556,7 @@ machine pass1_succs_range(
     ensures defined_state.dense_len <= defined_stamps.length
         && defined_state.overflow_occupied <= defined_overflow.length
         && referenced_state.dense_len <= referenced_stamps.length
-        && referenced_state.overflow_occupied <= referenced_overflow.length
-{
+        && referenced_state.overflow_occupied <= referenced_overflow.length {
     match start <= succs.length {
         true -> {
             let slen: u64 = clamp_subrange_len(start, count, succs.length);
@@ -2679,8 +2636,7 @@ machine pass1_blocks_slice(
         && defined_state.overflow_occupied <= defined_overflow.length
         && referenced_state.dense_len <= referenced_stamps.length
         && referenced_state.overflow_occupied <= referenced_overflow.length
-    terminates by header.block_count - idx
-{
+    terminates by header.block_count - idx {
     transition idx < header.block_count {
         false -> ok_inv(),
         true -> {
@@ -2798,8 +2754,7 @@ machine pass2_vreg_origins_slice(
         && live_blocks_state.dense_len <= live_blocks_stamps.length
         && live_insts_state.dense_len <= live_insts_stamps.length
         && referenced_state.dense_len <= referenced_stamps.length
-    terminates by header.vreg_count - idx
-{
+    terminates by header.vreg_count - idx {
     transition idx < header.vreg_count {
         false -> ok_inv(),
         true -> {
@@ -2881,8 +2836,7 @@ machine is_vreg_declared_slice(
     declared_overflow: @[u32],
     reg: u32
 ) -> bool
-    requires declared_state.dense_len <= declared_stamps.length
-{
+    requires declared_state.dense_len <= declared_stamps.length {
     match header.ids_are_positions {
         true -> (reg as u64) < header.vreg_count,
         false -> |sc|::stamp_set_contains_from(declared_state, declared_stamps, declared_overflow, reg)
@@ -2908,8 +2862,7 @@ machine pass3_operands_slice(
         && off <= count
         && declared_state.dense_len <= declared_stamps.length
         && defined_state.dense_len <= defined_stamps.length
-    terminates by count - off
-{
+    terminates by count - off {
     transition off < count {
         false -> ok_inv(),
         true -> {
@@ -2971,8 +2924,7 @@ machine pass3_block_insts_slice(
         && off <= count
         && declared_state.dense_len <= declared_stamps.length
         && defined_state.dense_len <= defined_stamps.length
-    terminates by count - off
-{
+    terminates by count - off {
     transition off < count {
         false -> ok_inv(),
         true -> {
@@ -3038,8 +2990,7 @@ machine pass3_val_bindings_slice(
         && off <= count
         && declared_state.dense_len <= declared_stamps.length
         && defined_state.dense_len <= defined_stamps.length
-    terminates by count - off
-{
+    terminates by count - off {
     transition off < count {
         false -> ok_inv(),
         true -> {
@@ -3129,8 +3080,7 @@ machine pass3_struct_bindings_slice(
         && off <= count
         && declared_state.dense_len <= declared_stamps.length
         && defined_state.dense_len <= defined_stamps.length
-    terminates by count - off
-{
+    terminates by count - off {
     transition off < count {
         false -> ok_inv(),
         true -> {
@@ -3211,8 +3161,7 @@ machine pass3_case_payloads_slice(
         && off <= count
         && declared_state.dense_len <= declared_stamps.length
         && defined_state.dense_len <= defined_stamps.length
-    terminates by count - off
-{
+    terminates by count - off {
     transition off < count {
         false -> ok_inv(),
         true -> {
@@ -3333,8 +3282,7 @@ machine pass3_succs_slice(
         && off <= count
         && declared_state.dense_len <= declared_stamps.length
         && defined_state.dense_len <= defined_stamps.length
-    terminates by count - off
-{
+    terminates by count - off {
     transition off < count {
         false -> ok_inv(),
         true -> {
@@ -3486,8 +3434,7 @@ machine pass3_blocks_slice(
         && idx <= header.block_count
         && declared_state.dense_len <= declared_stamps.length
         && defined_state.dense_len <= defined_stamps.length
-    terminates by header.block_count - idx
-{
+    terminates by header.block_count - idx {
     transition idx < header.block_count {
         false -> ok_inv(),
         true -> {
@@ -3620,8 +3567,7 @@ public machine verify_selected_function_invariants_from(
         && defined_vregs_state.dense_len <= defined_vregs_stamps.length
         && defined_vregs_state.overflow_occupied <= defined_vregs_overflow.length
         && referenced_vregs_state.dense_len <= referenced_vregs_stamps.length
-        && referenced_vregs_state.overflow_occupied <= referenced_vregs_overflow.length
-{
+        && referenced_vregs_state.overflow_occupied <= referenced_vregs_overflow.length {
     |sc|::stamp_set_clear_into(live_blocks_state, live_blocks_stamps, live_blocks_overflow);
     |sc|::stamp_set_clear_into(live_insts_state, live_insts_stamps, live_insts_overflow);
     |sc|::stamp_set_clear_into(declared_vregs_state, declared_vregs_stamps, declared_vregs_overflow);

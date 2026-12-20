@@ -8,8 +8,7 @@ public trait OwnedShapeTransfersTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -19,16 +18,14 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_owned_shape_and_plain_referent_shape()
     satisfies OwnedShapeTransfersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Mirrors `owned_shape.rs::tests`:
     // 1: Counter = Record { Scalar } (plain owned)
     // 2: MutCounter = &mut Counter
@@ -161,8 +158,7 @@ public machine test_owned_shape_and_plain_referent_shape()
 
 public machine test_transfer_source_membership_gaps()
     satisfies OwnedShapeTransfersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Domains:
     // 1: pure predicate (no routes)
     // 2: routed domain (has routes), requires 3
@@ -269,8 +265,7 @@ machine fill_owned_record_chain(
     idx: u64
 )
     requires types.length >= 20u64 && fields.length >= 20u64 && idx <= 20u64
-    terminates by 20u64 - idx
-{
+    terminates by 20u64 - idx {
     transition idx < 20u64 {
         false -> {},
         true -> {
@@ -310,8 +305,7 @@ machine fill_domain_chain(
     idx: u64
 )
     requires domains.length == 72u64 && edges.length == 71u64 && idx <= 72u64
-    terminates by 72u64 - idx
-{
+    terminates by 72u64 - idx {
     transition idx < 72u64 {
         false -> {},
         true -> {
@@ -334,8 +328,7 @@ machine fill_domain_chain(
 
 public machine test_unbounded_owned_shape_and_transfer_gaps_past_caps()
     satisfies OwnedShapeTransfersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 24 shape types (past MAX_TYPES = 16):
     //   1..=20: nested plain owned records
     //   21: &mut 20 (plain owned referent)

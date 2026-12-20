@@ -375,8 +375,7 @@ machine checked_mul_positive_step(
     requires current_left >= 1i64
     requires current_right >= 1i64
     requires accumulator >= 0i64
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition remaining_steps == 0u64 {
         true -> none_signed(),
         false -> {
@@ -717,8 +716,7 @@ machine extract_bin_pos_bits_step(
     remaining_steps: u64
 ) -> BitExtractResult
     requires bit_count <= bits_buffer.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition remaining_steps == 0u64 {
         true -> BitExtractResult { valid: false, bit_count: 0u64 },
         false -> {
@@ -763,8 +761,7 @@ machine rebuild_bin_pos_step(
 ) -> BinPosOpResult
     requires remaining_lower_bits <= bits_buffer.length
     requires next_slot <= nodes.length
-    terminates by remaining_lower_bits
-{
+    terminates by remaining_lower_bits {
     transition remaining_lower_bits == 0u64 {
         true -> BinPosOpResult { succeeded: true, root: current_root, next_slot: next_slot },
         false -> {
@@ -819,8 +816,7 @@ machine add_bits_step(
     requires right_count <= right_bits.length
     requires max_input_count <= output_bits.length
     requires bit_index <= max_input_count
-    terminates by max_input_count - bit_index
-{
+    terminates by max_input_count - bit_index {
     transition bit_index == max_input_count {
         true ->
             match carry_in == 0u8 {
@@ -879,8 +875,7 @@ machine sub_bits_step(
     requires lesser_count <= lesser_bits.length
     requires greater_count <= output_bits.length
     requires bit_index <= greater_count
-    terminates by greater_count - bit_index
-{
+    terminates by greater_count - bit_index {
     transition bit_index == greater_count {
         true ->
             match borrow_in == 0u8 {
@@ -924,8 +919,7 @@ machine trim_leading_zero_bits(
     current_length: u64
 ) -> u64
     requires current_length <= bits_buffer.length
-    terminates by current_length
-{
+    terminates by current_length {
     transition current_length == 0u64 {
         true -> 0u64,
         false -> {
@@ -1361,8 +1355,7 @@ machine pos_mul_step(
 ) -> BinPosOpResult
     requires remaining_lower_bits <= left_bits.length
     requires next_slot <= nodes.length
-    terminates by remaining_lower_bits
-{
+    terminates by remaining_lower_bits {
     transition remaining_lower_bits == 0u64 {
         true -> BinPosOpResult {
                 succeeded: true,
@@ -2201,8 +2194,7 @@ machine proof_apply_slice_step(
     arg_index: u64
 ) -> u32
     requires arg_index <= arguments.length
-    terminates by arguments.length - arg_index
-{
+    terminates by arguments.length - arg_index {
     transition arg_index == arguments.length {
         true -> current_head,
         false -> {
@@ -2321,8 +2313,7 @@ public machine proof_id_elim(
 machine proof_term_arity(
     tag: u8
 ) -> u64
-    ensures result <= 4u64
-{
+    ensures result <= 4u64 {
     match tag {
         8u8 -> 1u64,
         9u8 -> 1u64,
@@ -2540,8 +2531,7 @@ machine proof_shift_step(
     requires result_stack.length <= MAX_SHIFT_STACK_LIMIT
     requires work_len <= work_stack.length
     requires result_len <= result_stack.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition work_len == 0u64 {
         true ->
             match result_len == 1u64 && result_len <= result_stack.length {
@@ -3308,8 +3298,7 @@ machine find_highest_bit_step(
     bit_position: u64
 ) -> u64
     requires bit_position <= 63u64
-    terminates by bit_position
-{
+    terminates by bit_position {
     transition bit_position == 0u64 {
         true -> 0u64,
         false -> {
@@ -3330,8 +3319,7 @@ machine build_bin_pos_term_step(
     current_term: u32
 ) -> u32
     requires remaining_bits <= 63u64
-    terminates by remaining_bits
-{
+    terminates by remaining_bits {
     transition remaining_bits == 0u64 {
         true -> current_term,
         false -> {
@@ -8507,8 +8495,7 @@ machine compute_free_bounds_step(
     requires term_count <= terms.length
     requires term_count <= free_bounds.length
     requires node_index <= term_count
-    terminates by term_count - node_index
-{
+    terminates by term_count - node_index {
     transition node_index == term_count {
         true -> true,
         false -> {
@@ -8570,8 +8557,7 @@ machine verify_decls_closed_step(
     requires decl_count <= decls.length
     requires term_count <= free_bounds.length
     requires decl_index <= decl_count
-    terminates by decl_count - decl_index
-{
+    terminates by decl_count - decl_index {
     transition decl_index == decl_count {
         true -> true,
         false -> {

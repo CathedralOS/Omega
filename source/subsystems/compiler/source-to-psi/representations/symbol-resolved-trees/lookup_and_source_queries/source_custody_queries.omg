@@ -61,8 +61,7 @@ machine authored_origin_loop(
     symbol: u32,
     remaining: u64
 ) -> u32
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> symbol,
         false -> {
@@ -98,8 +97,7 @@ machine provenance_owner_loop(
     symbol: u32,
     remaining: u64
 ) -> u32
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> INVALID_SYMBOL,
         false -> {
@@ -229,8 +227,7 @@ machine find_product_declaration_loop(
     requires len <= candidates.length
     requires idx <= len
     requires selected_idx <= candidates.length
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx < len {
         false ->
             match has_selected && !ambiguous && selected_idx < candidates.length {
@@ -292,7 +289,6 @@ public machine find_product_declaration(
     len: u64,
     allow_short_name: bool
 ) -> ProductSelection
-    requires len <= candidates.length
-{
+    requires len <= candidates.length {
     find_product_declaration_loop(candidates, len, allow_short_name, 0u64, false, 0u64, false, false)
 }

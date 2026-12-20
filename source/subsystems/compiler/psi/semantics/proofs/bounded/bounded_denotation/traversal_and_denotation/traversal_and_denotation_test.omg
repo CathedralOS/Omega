@@ -11,8 +11,7 @@ machine require_true(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         _ -> {
@@ -23,8 +22,7 @@ machine require_true(
 
 public machine test_proof_dag_leaf_fast_path_and_scoped_memoization()
     satisfies TraversalAndDenotationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // DAG:
     // 0: LeafPrimitive (ambient shared leaf)
     // 1: LeafAssumption(index=2) (local assumption when ambient_count=2)
@@ -103,8 +101,7 @@ public machine test_proof_dag_leaf_fast_path_and_scoped_memoization()
 
 public machine test_canonical_connective_and_ieee_implication_denotation()
     satisfies TraversalAndDenotationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let rows: [|dc|::PropRow; 6] = [
         |dc|::PropRow { kind: |dc|::PropKind::Atom, atom_id: 10u64 },
         |dc|::PropRow { kind: |dc|::PropKind::Atom, atom_id: 20u64 },
@@ -142,8 +139,7 @@ public machine test_canonical_connective_and_ieee_implication_denotation()
 
 public machine test_wired_all_traversal_and_denotation_entrypoints()
     satisfies TraversalAndDenotationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let nodes: [|dst|::ProofDagNode; 1] = [|dst|::ProofDagNode { rule: |dst|::ProofRuleKind::LeafPrimitive, assumption_index: 0u64, child_a: 0u64, child_b: 0u64 }];
     mutable visited_scope: [u64; 2];
     mutable visited_flag: [bool; 2];
@@ -184,8 +180,7 @@ data LargeProofDagScratch {
 
 public machine test_lifted_256_cap_proof_dag_4200_nodes()
     satisfies TraversalAndDenotationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable scratch: LargeProofDagScratch;
     fill_dag(@mutable scratch.nodes[..], 0u64);
 
@@ -245,8 +240,7 @@ public machine test_lifted_256_cap_proof_dag_4200_nodes()
         idx: u64
     )
         requires nodes.length == 4200u64 && idx <= 4200u64
-        terminates by 4200u64 - idx
-    {
+        terminates by 4200u64 - idx {
         transition idx < 4200u64 {
             false -> {},
             true -> {
@@ -291,8 +285,7 @@ public machine test_lifted_256_cap_proof_dag_4200_nodes()
         idx: u64
     )
         requires flags.length == scopes.length && idx <= flags.length
-        terminates by flags.length - idx
-    {
+        terminates by flags.length - idx {
         transition idx < flags.length {
             false -> {},
             true -> {

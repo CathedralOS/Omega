@@ -96,8 +96,7 @@ machine parse_complexity_loop(
     state: @mutable ComplexityParseState
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments
-    terminates?
-{
+    terminates? {
     let current_index: u64 = args.index;
     let next: |argv|::ArgumentRead = |cursor|::next_argument(args, output, false);
     transition next {
@@ -287,8 +286,7 @@ public machine parse_complexity(
     output: @mutable [u8]
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments
-    terminates?
-{
+    terminates? {
     mutable state: ComplexityParseState = ComplexityParseState {
         seen_flags: 0u32,
         has_root: false,

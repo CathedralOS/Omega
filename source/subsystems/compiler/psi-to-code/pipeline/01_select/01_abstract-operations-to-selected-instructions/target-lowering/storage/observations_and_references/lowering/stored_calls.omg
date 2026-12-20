@@ -124,8 +124,7 @@ machine accesses_match_loop(
 ) -> bool
     requires actual_accesses.length == formal_accesses.length
     requires argument_index <= actual_accesses.length
-    terminates by actual_accesses.length - argument_index
-{
+    terminates by actual_accesses.length - argument_index {
     transition argument_index < actual_accesses.length {
         false -> true,
         true ->
@@ -278,8 +277,7 @@ machine contains_u64_id(
     idx: u64
 ) -> bool
     requires idx <= ids.length
-    terminates by ids.length - idx
-{
+    terminates by ids.length - idx {
     transition idx < ids.length {
         false -> false,
         true ->
@@ -296,8 +294,7 @@ machine unknown_contents_admitted_by_owners(
     idx: u64
 ) -> bool
     requires idx <= unknown_contents.length
-    terminates by unknown_contents.length - idx
-{
+    terminates by unknown_contents.length - idx {
     transition idx < unknown_contents.length {
         false -> true,
         true -> {

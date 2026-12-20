@@ -93,8 +93,7 @@ machine find_machine_index(
     i: u64
 ) -> u64
     requires i <= machines.length
-    terminates by machines.length - i
-{
+    terminates by machines.length - i {
     transition i < machines.length {
         true -> {
             transition machines[i].machine_id == id {
@@ -112,8 +111,7 @@ machine find_boundary_index(
     i: u64
 ) -> u64
     requires i <= boundaries.length
-    terminates by boundaries.length - i
-{
+    terminates by boundaries.length - i {
     transition i < boundaries.length {
         true -> {
             transition boundaries[i].id == id {
@@ -131,8 +129,7 @@ machine find_service_index(
     i: u64
 ) -> u64
     requires i <= services.length
-    terminates by services.length - i
-{
+    terminates by services.length - i {
     transition i < services.length {
         true -> {
             transition services[i].service_id == id {
@@ -153,8 +150,7 @@ machine min_u64(
     a: u64,
     b: u64
 ) -> u64
-    ensures result <= a && result <= b
-{
+    ensures result <= a && result <= b {
     match a < b {
         true -> a,
         false -> b
@@ -201,8 +197,7 @@ machine service_reaches_excluded_into(
     ) -> bool
         requires n <= arr.length
         requires i <= n
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true -> {
                 transition arr[i] == val {
@@ -227,8 +222,7 @@ machine service_reaches_excluded_into(
         requires i <= len
         requires top <= stack.length
         ensures result <= stack.length
-        terminates by len - i
-    {
+        terminates by len - i {
         transition i < len && top < stack.length {
             true -> {
                 stack[top] = parent_edges[start + i];
@@ -250,8 +244,7 @@ machine service_reaches_excluded_into(
     ) -> ServiceReachResult
         requires v_count <= visited.length
         requires top <= stack.length
-        terminates by rem
-    {
+        terminates by rem {
         transition top == 0u64 {
             true -> ServiceReachResult { reached: false, overflowed: false },
             _ -> {
@@ -328,8 +321,7 @@ machine any_service_span_excluded_into(
     requires start <= span_items.length
     requires len <= span_items.length - start
     requires i <= len
-    terminates by len - i
-{
+    terminates by len - i {
     transition i < len {
         true -> {
             let res: ServiceReachResult = service_reaches_excluded_into(
@@ -475,8 +467,7 @@ public machine establish_behavior_exclusions_into(
     ) -> bool
         requires n <= visited.length
         requires i <= n
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true -> {
                 transition visited[i] == id {
@@ -529,8 +520,7 @@ public machine establish_behavior_exclusions_into(
         requires start <= realization_pool.length
         requires len <= realization_pool.length - start
         requires i <= len
-        terminates by len - i
-    {
+        terminates by len - i {
         transition i < len {
             true -> {
                 enqueue_callee(machines, realization_pool[start + i], queue, q_tail, report);
@@ -789,8 +779,7 @@ public machine establish_behavior_exclusions_into(
         requires start <= ops.length
         requires len <= ops.length - start
         requires i <= len
-        terminates by len - i
-    {
+        terminates by len - i {
         transition i < len {
             true -> {
                 handle_one_op(
@@ -936,8 +925,7 @@ public machine establish_behavior_exclusions_into(
         report: @mutable ClosureReport
     )
         requires q_head <= queue.length
-        terminates by queue.length - q_head
-    {
+        terminates by queue.length - q_head {
         let tail: u64 = $q_tail;
         transition q_head < tail && q_head < queue.length {
             true -> {
@@ -1003,8 +991,7 @@ public machine establish_behavior_exclusions_into(
         svc_stack: @mutable [u64],
         report: @mutable ClosureReport
     )
-        requires queue.length > 0u64
-    {
+        requires queue.length > 0u64 {
         let vc: u64 = $v_count;
         transition vc <= visited.length && is_visited(@visited[..], vc, entry_id, 0u64) {
             true -> {},
@@ -1065,8 +1052,7 @@ public machine establish_behavior_exclusions_into(
         report: @mutable ClosureReport
     )
         requires i <= entries.length && queue.length > 0u64
-        terminates by entries.length - i
-    {
+        terminates by entries.length - i {
         transition i < entries.length {
             true -> {
                 inspect_entry_id(
@@ -1278,8 +1264,7 @@ public machine validate_semantic_scope_into(
         requires i <= machines.length
         requires used <= out.length
         ensures result.count <= out.length
-        terminates by machines.length - i
-    {
+        terminates by machines.length - i {
         transition i < machines.length {
             true -> {
                 let mid: u64 = machines[i].machine_id;
@@ -1357,8 +1342,7 @@ public machine push_reverse_child_intrusive(
     edge_count: u64
 ) -> u64
     requires parent_index < child_head.length && edge_count < child_node.length && edge_count < child_next.length
-    ensures result <= edge_count + 1u64
-{
+    ensures result <= edge_count + 1u64 {
     match edge_count < 1000000u64 && child_index < 1000000u64 {
         false -> edge_count,
         true -> {
@@ -1382,8 +1366,7 @@ machine walk_reverse_children_loop(
 ) -> u64
     requires work_len <= worklist.length
     ensures result <= worklist.length
-    terminates by remaining_edges
-{
+    terminates by remaining_edges {
     transition remaining_edges == 0u64 || cursor == 0u32 {
         true -> work_len,
         false -> {
@@ -1422,8 +1405,7 @@ machine propagate_service_reach_loop(
     remaining_pops: u64
 )
     requires work_len <= worklist.length
-    terminates by remaining_pops
-{
+    terminates by remaining_pops {
     transition remaining_pops == 0u64 || work_len == 0u64 {
         true -> {},
         false -> {
@@ -1447,8 +1429,7 @@ public machine propagate_excluded_services_intrusive(
     worklist: @mutable [u64],
     initial_work_len: u64
 )
-    requires initial_work_len <= worklist.length
-{
+    requires initial_work_len <= worklist.length {
     let pop_budget: u64 = reached.length;
     propagate_service_reach_loop(child_head, child_node, child_next, edge_count, reached, worklist, initial_work_len, pop_budget);
 }

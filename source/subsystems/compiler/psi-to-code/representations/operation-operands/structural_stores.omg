@@ -44,8 +44,7 @@ machine fields_are_sorted(
     entries: @[InstantiatedFieldEntry],
     i: u64
 ) -> bool
-    requires i <= entries.length
-{
+    requires i <= entries.length {
     match entries.length <= 1u64 {
         true -> true,
         _ -> check_loop(entries, i)
@@ -57,8 +56,7 @@ machine fields_are_sorted(
     ) -> bool
         requires entries.length >= 2u64
         requires idx <= entries.length
-        terminates by entries.length - idx
-    {
+        terminates by entries.length - idx {
         transition idx < entries.length - 1u64 {
             true ->
                 match entries[idx].field_id <= entries[idx + 1u64].field_id {
@@ -75,8 +73,7 @@ machine sort_fields_insertion(
     i: u64
 )
     requires i <= entries.length
-    terminates by entries.length - i
-{
+    terminates by entries.length - i {
     transition i < entries.length {
         true -> {
             sift_down(entries, i);
@@ -90,8 +87,7 @@ machine sort_fields_insertion(
         j: u64
     )
         requires j < entries.length
-        terminates by j
-    {
+        terminates by j {
         transition j > 0u64 {
             true ->
                 match entries[j - 1u64].field_id > entries[j].field_id {
@@ -115,8 +111,7 @@ machine fields_strictly_increasing(
     entries: @[InstantiatedFieldEntry],
     i: u64
 ) -> bool
-    requires i <= entries.length
-{
+    requires i <= entries.length {
     match entries.length <= 1u64 {
         true -> true,
         _ -> scan_loop(entries, i)
@@ -128,8 +123,7 @@ machine fields_strictly_increasing(
     ) -> bool
         requires entries.length >= 2u64
         requires idx <= entries.length
-        terminates by entries.length - idx
-    {
+        terminates by entries.length - idx {
         transition idx < entries.length - 1u64 {
             true ->
                 match entries[idx].field_id < entries[idx + 1u64].field_id {
@@ -173,8 +167,7 @@ public machine instantiated_fields_get(
     ) -> OptInstantiatedField
         requires low_index <= entries.length
         requires remaining_span <= entries.length - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;

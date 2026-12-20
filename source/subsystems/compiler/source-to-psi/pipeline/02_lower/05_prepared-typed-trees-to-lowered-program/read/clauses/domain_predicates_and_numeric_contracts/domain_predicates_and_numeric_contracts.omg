@@ -14,8 +14,7 @@ public machine flatten_and_conjuncts(
     root_idx: u64,
     out_conjuncts: @mutable [u64]
 ) -> |dpf|::FlattenResult
-    ensures result.count <= out_conjuncts.length
-{
+    ensures result.count <= out_conjuncts.length {
     |dpf|::flatten_and_conjuncts(nodes, root_idx, out_conjuncts)
 }
 
@@ -25,8 +24,7 @@ public machine flatten_and_conjuncts_into(
     out_conjuncts: @mutable [u64],
     stack: @mutable [u64]
 ) -> |dpf|::FlattenResult
-    ensures result.count <= out_conjuncts.length
-{
+    ensures result.count <= out_conjuncts.length {
     |dpf|::flatten_and_conjuncts_into(nodes, root_idx, out_conjuncts, stack)
 }
 
@@ -38,8 +36,7 @@ public machine register_domain_predicate_inputs(
     binders: @[|dpf|::DomainBinderRow],
     out_params: @mutable [|dpf|::PredicateParamOut]
 ) -> |dpf|::RegisterInputsResult
-    ensures result.count <= out_params.length
-{
+    ensures result.count <= out_params.length {
     |dpf|::register_domain_predicate_inputs(domain_symbol, subject_symbol, subject_parent, subject_scalar_tag, binders, out_params)
 }
 

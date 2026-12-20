@@ -11,8 +11,7 @@ public machine starts_fixed_array_type(
     kinds: @[u8],
     start_index: u64
 ) -> bool
-    requires start_index <= kinds.length
-{
+    requires start_index <= kinds.length {
     match start_index < kinds.length && kinds[start_index] == |delimiters|::LEFT_BRACKET {
         false -> false,
         true -> {
@@ -27,8 +26,7 @@ public machine starts_lifetime_reference_type(
     kinds: @[u8],
     start_index: u64
 ) -> bool
-    requires start_index <= kinds.length
-{
+    requires start_index <= kinds.length {
     |tokens|::code_at(kinds, start_index) == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_AT && |tokens|::code_at(kinds, |tokens|::following(kinds, start_index)) == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_APOSTROPHE
 }
 

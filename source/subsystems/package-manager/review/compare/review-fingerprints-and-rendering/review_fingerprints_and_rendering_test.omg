@@ -10,8 +10,7 @@ public trait ReviewFingerprintsAndRenderingTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -71,8 +70,7 @@ machine tok4(
 
 public machine test_package_context_single_compute_and_row_prefix_reuse()
     satisfies ReviewFingerprintsAndRenderingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable ctx_no_timings: |fp|::HashState = |fp|::comparison_context(true, 100u64, 200u64);
     mutable ctx_with_timings: |fp|::HashState = |fp|::comparison_context(true, 100u64, 200u64);
     let r0: |fp|::AcceptanceRowInput = empty_row();
@@ -148,8 +146,7 @@ public machine test_package_context_single_compute_and_row_prefix_reuse()
 
 public machine test_source_replacement_distinguishes_root_and_dependency()
     satisfies ReviewFingerprintsAndRenderingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let root_site: |fp|::ReplacementSiteInput = |fp|::ReplacementSiteInput {
         kind: |fp|::SITE_ROOT,
         requester_id: 0u64,
@@ -178,8 +175,7 @@ public machine test_source_replacement_distinguishes_root_and_dependency()
 
 public machine test_git_lineage_labels_and_streaming_hex_rendering()
     satisfies ReviewFingerprintsAndRenderingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let git_lineage: |rend|::LineageRenderInput = |rend|::LineageRenderInput {
         kind: |rend|::LINEAGE_GIT,
         transport: |rend|::TRANSPORT_SSH,
@@ -265,8 +261,7 @@ public machine test_git_lineage_labels_and_streaming_hex_rendering()
 
 public machine test_fingerprints_and_rendering_fail_closed()
     satisfies ReviewFingerprintsAndRenderingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. hash_row_set and package_context fail closed when row count > 4 (no silent clamping).
     let r0: |fp|::AcceptanceRowInput = empty_row();
     let rows4: [|fp|::AcceptanceRowInput; 4] = [r0, r0, r0, r0];
@@ -429,8 +424,7 @@ public machine test_fingerprints_and_rendering_fail_closed()
 
 public machine test_wired_review_fingerprints_and_rendering_entrypoints()
     satisfies ReviewFingerprintsAndRenderingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let c1: u64 = |ep|::review_fingerprints_derive_commitment(1u64, 42u64);
     let c2: u64 = |ep|::review_fingerprints_derive_commitment(2u64, 42u64);
     assert_true(c1 == |ep|::review_fingerprints_derive_commitment(1u64, 42u64));
@@ -448,8 +442,7 @@ machine populate_acceptance_rows(
     row_count: u64
 )
     requires row_count <= rows.length && row_cursor <= row_count && row_count <= 1024u64
-    terminates by row_count - row_cursor
-{
+    terminates by row_count - row_cursor {
     transition (row_cursor < row_count) {
         false -> {},
         true -> {
@@ -475,8 +468,7 @@ machine populate_row_deltas_and_dirty_fps(
     row_count: u64
 )
     requires row_count <= deltas.length && row_count <= dirty_fps.length && row_cursor <= row_count && row_count <= 1024u64
-    terminates by row_count - row_cursor
-{
+    terminates by row_count - row_cursor {
     transition (row_cursor < row_count) {
         false -> {},
         true -> {
@@ -519,8 +511,7 @@ machine populate_row_deltas_and_dirty_fps(
 
 public machine test_unbounded_package_context_and_finish_package_with_scratch()
     satisfies ReviewFingerprintsAndRenderingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. package_context_slice handles 12 rows (exceeding legacy 4-row fixed cap) deterministically.
     mutable base_rows: [|fp|::AcceptanceRowInput; 12];
     mutable cand_rows: [|fp|::AcceptanceRowInput; 12];

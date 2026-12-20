@@ -40,8 +40,7 @@ public machine start(
     arguments: @|capture|::BuildArguments,
     workspace: @mutable InterpreterWorkspace
 ) -> |receiver|::Invocation
-    terminates?
-{
+    terminates? {
     // Build arguments belong to the root invocation alone. Neither the
     // spans nor their packed backing enter a child or successor receiver.
     let count: u64 = match nested {

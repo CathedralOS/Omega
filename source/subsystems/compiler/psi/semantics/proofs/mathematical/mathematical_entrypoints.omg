@@ -530,8 +530,7 @@ public machine math_it_scope_slice(
     bindings: @[|it|::GenHandle],
     binding_len: u64
 ) -> |it|::ScopeResult
-    requires binding_len <= bindings.length
-{
+    requires binding_len <= bindings.length {
     |it|::it_scope_slice(header, scope_edges, active_bindings, bindings, binding_len)
 }
 
@@ -600,8 +599,7 @@ public machine math_check_signature_from_slice(
     scratch_ctx: @mutable [u32],
     scratch_frames: @mutable [|tc|::JudgmentFrame]
 ) -> |spe|::SignatureCheckResult
-    requires start_pos <= decls.length
-{
+    requires start_pos <= decls.length {
     |spe|::check_signature_from_slice(terms, term_len, levels, level_len, decls, start_pos, budget, scratch_ctx, scratch_frames)
 }
 
@@ -633,8 +631,7 @@ public machine math_verify_mathematical_proof_evidence_from_prefix_slice(
     scratch_ctx: @mutable [u32],
     scratch_frames: @mutable [|tc|::JudgmentFrame]
 ) -> |spe|::ProofEvidenceVerificationResult
-    requires checked_prefix_len <= decls.length
-{
+    requires checked_prefix_len <= decls.length {
     |spe|::verify_mathematical_proof_evidence_from_prefix_slice(
         terms,
         term_len,
@@ -692,8 +689,7 @@ public machine math_proof_evidence_type_signature_prefix_slice(
     pending: @mutable [u32],
     visited: @mutable [u64]
 ) -> |spe|::PrefixTrimResult
-    requires ind_meta.length == decls.length
-{
+    requires ind_meta.length == decls.length {
     |spe|::proof_evidence_type_signature_prefix_slice(terms, term_len, decls, ind_meta, ctx, expected, pending, visited)
 }
 

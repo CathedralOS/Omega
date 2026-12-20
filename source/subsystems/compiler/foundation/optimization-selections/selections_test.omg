@@ -25,8 +25,7 @@ public trait OptSelTests {
 public data OptSelTestFn = machine(bufs: @mutable OptSelTestBufs) crashes? Trap;
 
 public machine with_opt_sel_bufs<const Test: OptSelTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: OptSelTestBufs;
     Test(@mutable bufs);
 }
@@ -34,17 +33,17 @@ public machine with_opt_sel_bufs<const Test: OptSelTestFn>()
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -61,8 +60,7 @@ machine digest_eq(
         byte_index: u64
     ) -> bool
         requires byte_index <= 32u64
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             true ->
                 match a[byte_index] == b[byte_index] {
@@ -89,8 +87,7 @@ machine tags_eq(
         byte_index: u64
     ) -> bool
         requires byte_index <= a.length && a.length == b.length
-        terminates by a.length - byte_index
-    {
+        terminates by a.length - byte_index {
         transition byte_index < a.length {
             true ->
                 match a[byte_index] == b[byte_index] {
@@ -107,8 +104,7 @@ public machine test_psi_selections_codec_and_errors(
     bufs: @mutable OptSelTestBufs
 )
     satisfies OptSelTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Empty round-trip.
     let empty: |psi|::PsiOptimizationSelections = |psi|::psi_selections_empty();
     require_true(|psi|::psi_selections_is_empty(empty));
@@ -191,8 +187,7 @@ public machine test_authoritative_vocabulary(
     bufs: @mutable OptSelTestBufs
 )
     satisfies OptSelTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     check_all(bufs, 1u8);
     let bad_name: [u8; 17] = "CopyPropagationV2";
     require_true(|cat|::opt_from_build_case_name(@bad_name[..]) == |cat|::OPT_NONE);
@@ -203,8 +198,7 @@ public machine test_authoritative_vocabulary(
     )
         requires tag >= 1u8 && tag <= 78u8
         crashes? Trap
-        terminates by 78u8 - tag
-    {
+        terminates by 78u8 - tag {
         transition tag <= 77u8 {
             true -> {
                 let nlen: u64 = |cat|::opt_name_len(tag);
@@ -236,8 +230,7 @@ public machine test_catalog_order_duplicates_and_identity(
     bufs: @mutable OptSelTestBufs
 )
     satisfies OptSelTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let unsorted: [u8; 8] = [
         |cat|::OPT_SHARED_ENTRY_FIXED_VIEW_COPY_AFTER_COMPARE_BEFORE_BRANCH,
         |cat|::OPT_ACTIVE_RESIDENT_IMMEDIATE_U64_MULTI_USE_REMATERIALIZATION,
@@ -299,8 +292,7 @@ public machine test_phase_psi_and_post_terminal_projections(
     bufs: @mutable OptSelTestBufs
 )
     satisfies OptSelTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let input: [u8; 8] = [
         |cat|::OPT_SHARED_ENTRY_FIXED_VIEW_COPY_AFTER_COMPARE_BEFORE_BRANCH,
         |cat|::OPT_ACTIVE_RESIDENT_IMMEDIATE_U64_MULTI_USE_REMATERIALIZATION,
@@ -403,8 +395,7 @@ public machine test_phase_psi_and_post_terminal_projections(
     )
         requires tag >= 1u8 && tag <= 78u8
         crashes? Trap
-        terminates by 78u8 - tag
-    {
+        terminates by 78u8 - tag {
         transition tag <= 77u8 {
             true -> {
                 let single: |sel|::OptimizationSelections = |sel|::OptimizationSelections { mask: |cat|::opt_bit(tag) };
@@ -428,8 +419,7 @@ public machine test_every_rule_phase_projection(
     bufs: @mutable OptSelTestBufs
 )
     satisfies OptSelTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|cat|::OPT_COUNT == bufs.tags.length && |cat|::OPT_COUNT == 77u64);
     check_rule(1u8);
 
@@ -438,8 +428,7 @@ public machine test_every_rule_phase_projection(
     )
         requires tag >= 1u8 && tag <= 78u8
         crashes? Trap
-        terminates by 78u8 - tag
-    {
+        terminates by 78u8 - tag {
         transition tag <= 77u8 {
             false -> {},
             true -> {
@@ -471,8 +460,7 @@ public machine test_every_rule_phase_projection(
         requested_phase: u8,
         audited_mask: u128
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         let expected: u128 = single.mask & audited_mask;
         let projected: |sel|::OptimizationSelections = |sel|::opt_selections_for_phase(single, requested_phase);
         require_true((actual_phase == requested_phase) == (expected != 0u128));

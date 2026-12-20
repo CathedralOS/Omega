@@ -595,8 +595,7 @@ machine event_table_search_slice_step(
 ) -> EventLookup
     requires len <= rows.length && low_index <= len && remaining_span <= len - low_index
     ensures result.index <= len
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     match remaining_span == 0u64 {
         true -> EventLookup { found: false, index: low_index },
         false -> {
@@ -634,8 +633,7 @@ public machine event_table_lookup_slice(
     event_tag: u64
 ) -> EventLookup
     requires len <= rows.length
-    ensures result.index <= len
-{
+    ensures result.index <= len {
     event_table_search_slice_step(rows, len, machine_id, event_tag, 0u64, len)
 }
 
@@ -645,8 +643,7 @@ public machine event_table_get_count_slice(
     machine_id: u64,
     event_tag: u64
 ) -> u64
-    requires len <= rows.length
-{
+    requires len <= rows.length {
     let hit: EventLookup = event_table_lookup_slice(rows, len, machine_id, event_tag);
     match hit.found && hit.index < len {
         true -> rows[hit.index].count,
@@ -660,8 +657,7 @@ machine event_table_shift_right_slice(
     pos: u64
 )
     requires insert_idx <= pos && pos < rows.length
-    terminates by pos - insert_idx
-{
+    terminates by pos - insert_idx {
     transition pos == insert_idx {
         true -> {},
         false -> {
@@ -768,8 +764,7 @@ machine event_table_merge_two_pointer(
 ) -> bool
     requires left_len <= left.length && right_len <= right.length
     requires li <= left_len && ri <= right_len
-    terminates by steps
-{
+    terminates by steps {
     match li < left_len || ri < right_len {
         false -> true,
         true ->
@@ -877,8 +872,7 @@ public machine event_table_merge_slices(
     out: @mutable [EventCountRow],
     out_len: @mutable u64
 ) -> bool
-    requires left_len <= left.length && right_len <= right.length
-{
+    requires left_len <= left.length && right_len <= right.length {
     $out_len = 0u64;
     let total_cap: CheckedAddU64 = checked_add_u64(left_len, right_len);
     match total_cap.ok {
@@ -971,8 +965,7 @@ machine event_table_copy_step(
     idx: u64
 )
     requires idx <= src.len && src.len <= EVENT_TABLE_CAP
-    terminates by src.len - idx
-{
+    terminates by src.len - idx {
     transition idx == src.len {
         true -> {},
         false -> {
@@ -1277,8 +1270,7 @@ machine lineage_ancestor_walk(
     remaining_steps: u64
 ) -> bool
     requires arena.len <= LINEAGE_NODE_CAP
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     match remaining_steps == 0u64 || cursor_index >= arena.len {
         true -> false,
         false -> {
@@ -1343,8 +1335,7 @@ machine push_many_entries_loop(
     lineage_node_index: u64,
     remaining: u64
 )
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> {},
         false -> {
@@ -1399,8 +1390,7 @@ machine shift_lineage_queue_left(
 )
     requires last_index < LINEAGE_QUEUE_CAP
     requires pos <= last_index
-    terminates by last_index - pos
-{
+    terminates by last_index - pos {
     match pos >= last_index {
         true -> {},
         false -> {
@@ -1443,8 +1433,7 @@ machine find_lifo_descendant_loop(
     remaining_count: u64
 ) -> EventLookup
     requires remaining_count <= queue.len && queue.len <= LINEAGE_QUEUE_CAP
-    terminates by remaining_count
-{
+    terminates by remaining_count {
     match remaining_count == 0u64 {
         true -> EventLookup { found: false, index: 0u64 },
         false -> {
@@ -1608,8 +1597,7 @@ machine lineage_ancestor_walk_slice(
     remaining_steps: u64
 ) -> bool
     requires node_len <= nodes.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     match remaining_steps == 0u64 || cursor_index >= node_len {
         true -> false,
         false -> {
@@ -1673,8 +1661,7 @@ machine push_many_entries_slice_loop(
     lineage_node_index: u64,
     remaining: u64
 )
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> {},
         false -> {
@@ -1728,8 +1715,7 @@ machine shift_lineage_slice_left(
     last_index: u64
 )
     requires last_index < entries.length && pos <= last_index
-    terminates by last_index - pos
-{
+    terminates by last_index - pos {
     match pos >= last_index {
         true -> {},
         false -> {
@@ -1773,8 +1759,7 @@ machine find_lifo_descendant_slice_loop(
     remaining_count: u64
 ) -> EventLookup
     requires remaining_count <= entries.length && node_len <= nodes.length
-    terminates by remaining_count
-{
+    terminates by remaining_count {
     match remaining_count == 0u64 {
         true -> EventLookup { found: false, index: 0u64 },
         false -> {

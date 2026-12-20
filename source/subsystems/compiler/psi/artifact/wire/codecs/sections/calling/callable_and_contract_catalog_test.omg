@@ -27,8 +27,7 @@ public trait CallableAndContractCatalogTests {
 machine require_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -40,8 +39,7 @@ machine require_true(
 machine check_write(
     status: u8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(status == |codec|::CODEC_OK);
 }
 
@@ -53,8 +51,7 @@ machine write_digest_loop(
 )
     requires byte_index <= 32u64
     terminates by 32u64 - byte_index
-    crashes? Trap
-{
+    crashes? Trap {
     transition byte_index < 32u64 {
         true -> {
             check_write(|wire|::write_u8(writer, buffer, fill_byte));
@@ -69,8 +66,7 @@ machine write_nonzero_digest(
     buffer: @mutable [u8],
     fill_byte: u8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     write_digest_loop(writer, buffer, fill_byte, 0u64)
 }
 
@@ -78,8 +74,7 @@ machine write_truth_proposition(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1-row postorder table: tag 1 (Truth).
     check_write(|wire|::write_u32(writer, buffer, 1u32));
     check_write(|wire|::write_u8(writer, buffer, 1u8));
@@ -89,8 +84,7 @@ machine write_u64_scalar_type(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // ScalarType::Integer(Unsigned, 64).
     check_write(|wire|::write_u8(writer, buffer, |places|::SCALAR_INTEGER));
     check_write(|wire|::write_u8(writer, buffer, 2u8));
@@ -102,8 +96,7 @@ machine write_scalar_value_term(
     buffer: @mutable [u8],
     value_id: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1-row postorder ScalarTerm table: tag 1 (Value { id, u64 }).
     check_write(|wire|::write_u32(writer, buffer, 1u32));
     check_write(|wire|::write_u8(writer, buffer, 1u8));
@@ -117,8 +110,7 @@ machine write_scalar_less_than_proposition(
     left_value_id: u64,
     right_value_id: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1-row postorder Proposition table: tag 5 (LessThan(Value, Value)).
     check_write(|wire|::write_u32(writer, buffer, 1u32));
     check_write(|wire|::write_u8(writer, buffer, 5u8));
@@ -131,8 +123,7 @@ machine write_minimal_machine_contract(
     buffer: @mutable [u8],
     contract_id: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. id
     check_write(|wire|::write_id(writer, buffer, contract_id));
     // 2. declaration: None
@@ -206,8 +197,7 @@ machine write_full_machine_contract(
     buffer: @mutable [u8],
     contract_id: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. id: Id (64-bit non-zero)
     check_write(|wire|::write_id(writer, buffer, contract_id));
 
@@ -544,8 +534,7 @@ machine write_full_machine_contract(
 
 public machine test_invocation_authorities_are_ordered()
     satisfies CallableAndContractCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bytes: [u8; 21];
     bytes[4] = 2;
     bytes[8] = |catalog|::CALLABLE_INVOCATION_PARAMETER;
@@ -566,8 +555,7 @@ public machine test_invocation_authorities_are_ordered()
 
 public machine test_empty_and_envelope_callable_catalogs()
     satisfies CallableAndContractCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable storage: CallableAndContractTestBuffers;
     let buffers: @mutable CallableAndContractTestBuffers = @mutable storage;
     // Empty callable catalog: 5 empty list counts = 20 zero bytes, starting at offset 2.
@@ -730,8 +718,7 @@ public machine test_empty_and_envelope_callable_catalogs()
 
 public machine test_callable_catalog_contracts_and_descriptors()
     satisfies CallableAndContractCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable storage: CallableAndContractTestBuffers;
     let buffers: @mutable CallableAndContractTestBuffers = @mutable storage;
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
@@ -905,8 +892,7 @@ public machine test_callable_catalog_contracts_and_descriptors()
 machine verify_full_single_machine_contract(
     buffers: @mutable CallableAndContractTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     write_full_machine_contract(@mutable writer, @mutable buffers.bytes[..], 4294967300u64);
     let single_end: u64 = writer.offset;
@@ -959,8 +945,7 @@ machine verify_full_single_machine_contract(
 machine verify_declaration_contracts_list(
     buffers: @mutable CallableAndContractTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     check_write(|wire|::write_u8(@mutable writer, @mutable buffers.bytes[..], 171u8)); // prefix sentinel
     check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 2u32)); // 2 contracts
@@ -994,8 +979,7 @@ machine verify_declaration_contracts_list(
 
 public machine test_full_machine_contract_and_declaration_contracts()
     satisfies CallableAndContractCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable storage: CallableAndContractTestBuffers;
     let buffers: @mutable CallableAndContractTestBuffers = @mutable storage;
     verify_full_single_machine_contract(buffers);
@@ -1009,8 +993,7 @@ public machine test_full_machine_contract_and_declaration_contracts()
 machine verify_negative_declaration_contract_ids(
     buffers: @mutable CallableAndContractTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Non-canonical declaration_contracts order (duplicate ContractId: [50, 50]).
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 2u32));
@@ -1054,8 +1037,7 @@ machine verify_negative_declaration_contract_ids(
 machine verify_negative_envelope_cases(
     buffers: @mutable CallableAndContractTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 4. Envelope negative cases: invalid presence bool, zero machine ID, invalid invocation tag, invalid suspends bool, invalid termination tag.
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     check_write(|wire|::write_u32(@mutable writer, @mutable buffers.bytes[..], 0u32)); // contracts
@@ -1188,8 +1170,7 @@ machine verify_negative_envelope_cases(
 machine verify_forged_upgraded_parameter(
     buffers: @mutable CallableAndContractTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 5. UpgradedParameter with MutableBorrow (forged upgrade) -> CODEC_ERR_NON_CANONICAL_ENCODING.
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     check_write(|wire|::write_id(@mutable writer, @mutable buffers.bytes[..], 1u64));
@@ -1229,8 +1210,7 @@ machine verify_forged_upgraded_parameter(
 
 public machine test_negative_refusals_and_canonical_order()
     satisfies CallableAndContractCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable storage: CallableAndContractTestBuffers;
     let buffers: @mutable CallableAndContractTestBuffers = @mutable storage;
     verify_negative_declaration_contract_ids(buffers);

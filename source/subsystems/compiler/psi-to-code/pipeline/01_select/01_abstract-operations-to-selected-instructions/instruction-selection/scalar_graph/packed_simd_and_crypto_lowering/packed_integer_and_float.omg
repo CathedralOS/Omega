@@ -5936,8 +5936,7 @@ machine emit_avx2_256_chunk_loop(
     requires vector_bytes >= 32u32
     requires vector_bytes <= 64u32
     requires chunk_offset <= vector_bytes
-    terminates by vector_bytes - chunk_offset
-{
+    terminates by vector_bytes - chunk_offset {
     transition (chunk_offset < vector_bytes) {
         false -> {
             state.result_register = destination;
@@ -6300,8 +6299,7 @@ machine emit_splat_f32x8_scalar_stores(
     state: @mutable EmissionState
 ) -> LoweringDiagnostic
     requires lane_index <= 8u32
-    terminates by 8u32 - lane_index
-{
+    terminates by 8u32 - lane_index {
     transition (lane_index < 8u32) {
         false -> {
             state.result_register = destination;
@@ -6353,8 +6351,7 @@ machine emit_hsum_f32x8_load_lanes(
 ) -> LoweringDiagnostic
     requires lane_index <= 8u32
     requires lane_registers.length >= 8u64
-    terminates by 8u32 - lane_index
-{
+    terminates by 8u32 - lane_index {
     transition (lane_index < 8u32) {
         false -> state.diagnostic,
         true -> {
@@ -6448,8 +6445,7 @@ machine emit_f32_chunks_128_loop(
     requires vector_bytes >= 16u32
     requires vector_bytes <= 64u32
     requires half_offset <= vector_bytes
-    terminates by vector_bytes - half_offset
-{
+    terminates by vector_bytes - half_offset {
     transition (half_offset < vector_bytes) {
         false -> {
             state.result_register = destination;
@@ -6720,8 +6716,7 @@ machine emit_f32_chunks_128_fallback(
     state: @mutable EmissionState
 ) -> LoweringDiagnostic
     requires vector_bytes >= 16u32
-    requires vector_bytes <= 64u32
-{
+    requires vector_bytes <= 64u32 {
     match capabilities.has_vector128_load_store_keys {
         false -> {
             state.diagnostic = LoweringDiagnostic::MissingConstraintKey;
@@ -7110,8 +7105,7 @@ machine wrapping_shift_left_u64(
     shift_amount: u64
 ) -> u64
     requires shift_amount < 64u64
-    terminates by shift_amount
-{
+    terminates by shift_amount {
     transition (shift_amount == 0u64) {
         true -> value,
         false -> {
@@ -7429,8 +7423,7 @@ public machine lower_fragmented_load_container(
     ) -> LoweringDiagnostic
         requires container_bytes <= 8u32
         requires byte_position <= container_bytes
-        terminates by container_bytes - byte_position
-    {
+        terminates by container_bytes - byte_position {
         transition (byte_position < container_bytes) {
             false -> {
                 loop_state.result_register = container_register;
@@ -7513,8 +7506,7 @@ public machine lower_fragmented_store_container(
     ) -> LoweringDiagnostic
         requires container_bytes <= 8u32
         requires byte_position <= container_bytes
-        terminates by container_bytes - byte_position
-    {
+        terminates by container_bytes - byte_position {
         transition (byte_position < container_bytes) {
             false -> loop_state.diagnostic,
             true -> {
@@ -7609,8 +7601,7 @@ public machine lower_fragmented_scalar_read(
         loop_state: @mutable EmissionState
     ) -> LoweringDiagnostic
         requires fragment_index <= fragment_list.length
-        terminates by fragment_list.length - fragment_index
-    {
+        terminates by fragment_list.length - fragment_index {
         transition (fragment_index < fragment_list.length) {
             false -> {
                 let raw_value_register: u32 = match has_value {
@@ -7788,8 +7779,7 @@ public machine lower_fragmented_scalar_write(
         loop_state: @mutable EmissionState
     ) -> LoweringDiagnostic
         requires fragment_index <= fragment_list.length
-        terminates by fragment_list.length - fragment_index
-    {
+        terminates by fragment_list.length - fragment_index {
         transition (fragment_index < fragment_list.length) {
             false -> loop_state.diagnostic,
             true -> {

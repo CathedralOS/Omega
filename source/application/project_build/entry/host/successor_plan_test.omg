@@ -49,8 +49,7 @@ public trait SuccessorPlanTests {
 machine check(
     accepted: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition accepted {
         true -> {},
         false -> {
@@ -62,8 +61,7 @@ machine check(
 machine issue(
     host: @mutable |requests|::Host
 )
-    crashes? Trap
-{
+    crashes? Trap {
     host.receiver_type = 8;
     host.registrations.owner.activation_id = 7;
     _ = |registrations|::issue(@mutable host.registrations, @mutable host.issued[..], |registrations|::Purpose::Product, 8);
@@ -83,8 +81,7 @@ machine plan_next(
     target: @[u8],
     plan: @mutable |planner|::ValidatedBuildPlan
 ) -> |successor|::Result
-    crashes? Trap
-{
+    crashes? Trap {
     plan_member(buffers, root, target, |children|::Member::Unavailable, plan)
 }
 
@@ -95,8 +92,7 @@ machine plan_member(
     member: |children|::Member,
     plan: @mutable |planner|::ValidatedBuildPlan
 ) -> |successor|::Result
-    crashes? Trap
-{
+    crashes? Trap {
     let child: |receiver|::Invocation = |receiver|::Invocation::Completed {
         root_id: 2,
         receiver_type: 9,
@@ -131,8 +127,7 @@ public machine test_external_member_uses_the_checked_name_instead_of_the_alias(
     buffers: @mutable |staged|::Buffers
 )
     satisfies SuccessorPlanTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     issue(@mutable buffers.host);
     check(|codec|::patch_bytes(@mutable buffers.host.text[..], 0, "clockslib"));
     buffers.host.used = 9;
@@ -252,8 +247,7 @@ public machine test_nested_admission_requests_survive_the_return_to_an_ordinary_
     buffers: @mutable |staged|::Buffers
 )
     satisfies SuccessorPlanTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     issue(@mutable buffers.host);
     |closure|::reset(@mutable buffers.packages);
     buffers.host.dependencies[0].source = |requests|::Source::Path;
@@ -280,8 +274,7 @@ public machine test_returned_package_tests_are_separate_from_product_requests(
     buffers: @mutable |staged|::Buffers
 )
     satisfies SuccessorPlanTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     issue(@mutable buffers.host);
     |closure|::reset(@mutable buffers.packages);
     let owner: |tickets|::Owner = |tickets|::Owner { invocation: 7, .. };
@@ -311,8 +304,7 @@ public machine test_root_service_paths_survive_the_issuing_build(
     buffers: @mutable |staged|::Buffers
 )
     satisfies SuccessorPlanTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     issue(@mutable buffers.host);
     |closure|::reset(@mutable buffers.packages);
     let owner: |tickets|::Owner = |tickets|::Owner { invocation: 7, .. };
@@ -359,8 +351,7 @@ public machine test_reflected_ceilings_follow_the_returning_issuer(
     buffers: @mutable |staged|::Buffers
 )
     satisfies SuccessorPlanTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     issue(@mutable buffers.host);
     |closure|::reset(@mutable buffers.packages);
     let owner: |tickets|::Owner = |tickets|::Owner { invocation: 7, .. };
@@ -414,8 +405,7 @@ public machine test_successor_uses_the_normalized_dependency_alias_for_each_impo
     buffers: @mutable |staged|::Buffers
 )
     satisfies SuccessorPlanTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     issue(@mutable buffers.host);
     mutable plan: |planner|::ValidatedBuildPlan;
     check(plan_next(buffers, 3, "linux_x86_64", @mutable plan) in |successor|::Result::Ready);
@@ -467,8 +457,7 @@ public machine test_successor_keeps_child_alias_and_permitted_services_after_reu
     buffers: @mutable |staged|::Buffers
 )
     satisfies SuccessorPlanTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     issue(@mutable buffers.host);
     let owner: |tickets|::Owner = |tickets|::Owner { invocation: 7, .. };
     |tickets|::begin(@mutable buffers.host.roots, owner, |tickets|::Receiver { root: 3, record_type: 8 });
@@ -509,8 +498,7 @@ public machine test_bundled_name_prefix_mismatch_retires_the_previous_successor_
     buffers: @mutable |staged|::Buffers
 )
     satisfies SuccessorPlanTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     issue(@mutable buffers.host);
     mutable plan: |planner|::ValidatedBuildPlan;
     check(plan_next(buffers, 3, "linux_x86_64", @mutable plan) in |successor|::Result::Ready);
@@ -532,8 +520,7 @@ public machine test_successor_checks_executed_selections_and_returned_settings(
     buffers: @mutable |staged|::Buffers
 )
     satisfies SuccessorPlanTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let absent: |receiver|::ProofLimit = |receiver|::ProofLimit::Absent;
     |tickets|::begin(@mutable buffers.host.roots, |tickets|::Owner { .. }, |tickets|::Receiver { .. });
     // The static companion may include sites that never ran.
@@ -561,8 +548,7 @@ public machine test_plain_registration_still_requires_valid_target_and_issued_ch
     buffers: @mutable |staged|::Buffers
 )
     satisfies SuccessorPlanTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     issue(@mutable buffers.host);
     mutable plan: |planner|::ValidatedBuildPlan;
     check(plan_next(buffers, 3, "invalid", @mutable plan) in |successor|::Result::InvalidPlan);
@@ -579,8 +565,7 @@ public machine test_successor_selects_only_members_of_the_returned_bundled_bindi
     buffers: @mutable |staged|::Buffers
 )
     satisfies SuccessorPlanTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     issue(@mutable buffers.host);
     check(|codec|::patch_bytes(@mutable buffers.host.text[..], 0, "clocksystem"));
     buffers.host.used = 11;
@@ -781,8 +766,7 @@ machine supplied_pages(
     second: |libraries|::Selection,
     snapshot: @[u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     mutable files: [|custody|::SourceFile; 28];
     mutable chosen: |scope|::SourceSelection;
     mutable prepared: |prelude|::PreparedSources;
@@ -825,8 +809,7 @@ machine supplied_file(
     snapshot: @[u8],
     key: [u8; 32]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     mutable files: [|custody|::SourceFile; 27];
     mutable chosen: |scope|::SourceSelection;
     chosen.kind = |scope|::SEL_EXPLICIT;
@@ -880,8 +863,7 @@ machine supplied_batch(
     snapshot: @[u8],
     inventory: @[|member|::Entry]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     mutable files: [|custody|::SourceFile; 29];
     mutable chosen: |scope|::SourceSelection;
     mutable pool: [u8; 128];
@@ -1062,8 +1044,7 @@ public machine test_child_provider_and_native_requests_require_returned_accounti
     buffers: @mutable |staged|::Buffers
 )
     satisfies SuccessorPlanTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     issue(@mutable buffers.host);
     |closure|::reset(@mutable buffers.packages);
     let owner: |tickets|::Owner = |tickets|::Owner { invocation: 7, .. };
@@ -1124,8 +1105,7 @@ public machine test_deferred_product_service_ceilings_resolve_canonically_and_fa
     buffers: @mutable |staged|::Buffers
 )
     satisfies SuccessorPlanTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     issue(@mutable buffers.host);
     |closure|::reset(@mutable buffers.packages);
     let owner: |tickets|::Owner = |tickets|::Owner { invocation: 7, .. };
@@ -1211,8 +1191,7 @@ public machine test_deferred_product_service_ceilings_unimported_alias_fails_clo
     buffers: @mutable |staged|::Buffers
 )
     satisfies SuccessorPlanTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |closure|::reset(@mutable buffers.packages);
     buffers.packages.status = |closure|::Status::Closed;
     buffers.packages.root.bytes[0] = 1u8;

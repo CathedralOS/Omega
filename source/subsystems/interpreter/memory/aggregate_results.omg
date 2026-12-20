@@ -109,8 +109,7 @@ machine write_fields(
     vm: @mutable |storage|::InterpreterState
 ) -> bool
     requires index <= cells.length
-    terminates by cells.length - index
-{
+    terminates by cells.length - index {
     mutable field: |fields|::FieldDeclaration;
     transition {
         index == cells.length -> offset == declarations.length,

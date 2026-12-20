@@ -92,8 +92,7 @@ machine lifetime_args_spelled_slice(
 ) -> bool
     reaches none
     requires arg_index <= trait_lifetime_args.length
-    terminates by trait_lifetime_args.length - arg_index
-{
+    terminates by trait_lifetime_args.length - arg_index {
     match arg_index == trait_lifetime_args.length {
         true -> true,
         false ->
@@ -112,8 +111,7 @@ machine check_inherited_rows(
 ) -> bool
     reaches none
     requires row_index <= rows.length
-    terminates by rows.length - row_index
-{
+    terminates by rows.length - row_index {
     match row_index == rows.length {
         true -> true,
         false -> {
@@ -135,8 +133,7 @@ public machine validate_provider_form_with_lifetime_args(
     trait_lifetime_args: @[u64],
     impl_rows: @[ImplementationRowLifetimeInfo]
 ) -> ProviderFormOutcome
-    reaches none
-{
+    reaches none {
     match !slot.is_valid || !provider.is_valid {
         true -> ProviderFormOutcome {
                 status: FORM_INVALID_SYMBOL,
@@ -160,8 +157,7 @@ public machine validate_provider_form_with_lifetime_args(
         trait_lifetime_args: @[u64],
         impl_rows: @[ImplementationRowLifetimeInfo]
     ) -> ProviderFormOutcome
-        reaches none
-    {
+        reaches none {
         // Mirrors `record::for_slot`: resolve provider constant + check selected slot application.
         let record_status: u8 = match provider.is_const_declaration {
             false -> FORM_OK,
@@ -214,8 +210,7 @@ public machine validate_provider_form_with_lifetime_args(
         impl_rows: @[ImplementationRowLifetimeInfo],
         resolved_symbol_id: u64
     ) -> ProviderFormOutcome
-        reaches none
-    {
+        reaches none {
         match !slot.has_application_identity && slot.symbol_kind == SYMBOL_KIND_TRAIT && slot.trait_type_parameter_count > 0u64 {
             true -> ProviderFormOutcome {
                     status: FORM_SLOT_MISSING_APPLICATION,
@@ -302,7 +297,6 @@ public machine validate_provider_form(
     impl_rows: @[ImplementationRowLifetimeInfo]
 ) -> ProviderFormOutcome
     reaches none
-    requires provider.trait_lifetime_arg_count <= MAX_LIFETIME_ARGS
-{
+    requires provider.trait_lifetime_arg_count <= MAX_LIFETIME_ARGS {
     validate_provider_form_with_lifetime_args(slot, provider, provider.trait_lifetime_args[0u64..provider.trait_lifetime_arg_count], impl_rows)
 }

@@ -22,8 +22,7 @@ public trait HierarchySelectionTests {
 public data HierarchySelectionTestFn = machine(bufs: @mutable HierarchySelectionBufs) crashes? Trap;
 
 public machine with_hierarchy_selection_bufs<const Test: HierarchySelectionTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: HierarchySelectionBufs;
     Test(@mutable bufs);
 }
@@ -31,17 +30,17 @@ public machine with_hierarchy_selection_bufs<const Test: HierarchySelectionTestF
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -50,8 +49,7 @@ machine insert_n_nodes(
     tbl: @mutable |stg|::SymbolRowsTable,
     remaining: u32
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u32 {
         true -> true,
         _ -> {
@@ -76,8 +74,7 @@ public machine test_symbol_rows_pages_and_contains_span(
     bufs: @mutable HierarchySelectionBufs
 )
     satisfies HierarchySelectionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |stg|::sym_rows_init(@mutable bufs.rows);
     // Insert 20 nodes -> crosses the 16-row page boundary into page 2 (pending = 4).
     require_true(insert_n_nodes(@mutable bufs.rows, 20u32));
@@ -115,8 +112,7 @@ public machine test_source_selection_and_toolchain_identities(
     bufs: @mutable HierarchySelectionBufs
 )
     satisfies HierarchySelectionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |sel|::source_map_init(@mutable bufs.backing, |sel|::SEL_ALL);
     require_true(|sel|::source_map_push_file(@mutable bufs.backing, |sel|::ORIGIN_TOOLCHAIN, 101u64, 1001u64, true));
     require_true(|sel|::source_map_push_file(@mutable bufs.backing, |sel|::ORIGIN_USER, 0u64, 2002u64, true));
@@ -144,8 +140,7 @@ public machine test_source_selection_slices_exceed_legacy_cap_and_fail_closed(
     bufs: @mutable HierarchySelectionBufs
 )
     satisfies HierarchySelectionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |sel|::source_map_init(@mutable bufs.backing, |sel|::SEL_ALL);
 
     // 80 backing files and 96 candidate files (> legacy SRC_MAX_FILES = 64 cap).
@@ -226,8 +221,7 @@ public machine test_source_selection_slices_exceed_legacy_cap_and_fail_closed(
     )
         requires step <= limit && limit <= 96u64
         terminates by limit - step
-        crashes? Trap
-    {
+        crashes? Trap {
         match step < limit {
             false -> {},
             true -> {

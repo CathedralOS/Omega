@@ -8,8 +8,7 @@ public trait BackendWasmLowerFunctionAndCoroutineTests {
 public data BackendWasmLowerFunctionAndCoroutineTestFn = machine() crashes? Trap;
 
 public machine run_wasm_lower_function_and_coroutine_test<const Test: BackendWasmLowerFunctionAndCoroutineTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
@@ -17,8 +16,7 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     match condition {
         true -> {},
         _ -> {
@@ -29,8 +27,7 @@ machine require_true(
 
 public machine test_function_signature_indirect_table_and_coroutine_layout()
     satisfies BackendWasmLowerFunctionAndCoroutineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let sret_sig: |lower_mod|::FunctionSignatureSummary = |lower_mod|::plan_function_meta_signature(
         2u64,
         1u64,
@@ -87,8 +84,7 @@ public machine test_function_signature_indirect_table_and_coroutine_layout()
 
 public machine test_atomic_geometry_and_worker_toposort()
     satisfies BackendWasmLowerFunctionAndCoroutineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let i16_geom: |lower_mod|::AtomicScalarGeometry = |lower_mod|::compute_atomic_scalar_geometry(|lower_mod|::SCALAR_INT, 16u64, true);
     require_true(i16_geom.byte_size == 2u8 && i16_geom.align_log2 == 1u32 && !i16_geom.is_64_bit && i16_geom.is_signed);
 
@@ -156,8 +152,7 @@ machine register_24_targets(
 )
     crashes? Trap
     requires m_ids.length == 24u64 && f_idxs.length == 24u64 && idx <= 24u64
-    terminates by 24u64 - idx
-{
+    terminates by 24u64 - idx {
     transition idx < 24u64 {
         false -> {},
         true -> {
@@ -174,8 +169,7 @@ machine fill_chain_workers(
     idx: u64
 )
     requires rows.length == 24u64 && deps.length == 24u64 && idx >= 6u64 && idx <= 24u64
-    terminates by 24u64 - idx
-{
+    terminates by 24u64 - idx {
     transition idx < 24u64 {
         false -> {},
         true -> {
@@ -201,8 +195,7 @@ machine find_pos_in_order(
 ) -> u64
     requires count <= ordered.length && idx <= count
     ensures result <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> count,
         true ->
@@ -215,8 +208,7 @@ machine find_pos_in_order(
 
 public machine test_unbounded_indirect_table_and_worker_toposort_csr()
     satisfies BackendWasmLowerFunctionAndCoroutineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Register 24 indirect call table targets (> legacy MAX_TABLE_SLOTS = 16).
     mutable m_ids: [u64; 24];
     mutable f_idxs: [u64; 24];

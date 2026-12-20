@@ -55,8 +55,7 @@ public machine publication_propagate_claim_bearing_types_bfs(
     edges: @[|clm|::ClaimTypeEdge],
     needs_claim_walk: @mutable [bool]
 )
-    requires type_count <= 64u64 && type_count <= needs_claim_walk.length
-{
+    requires type_count <= 64u64 && type_count <= needs_claim_walk.length {
     |clm|::propagate_claim_bearing_types_bfs(type_count, edges, needs_claim_walk);
 }
 
@@ -93,8 +92,7 @@ public machine publication_sorted_insert_one_u64(
     value: u64
 ) -> u64
     requires to_count <= to.length
-    ensures result <= to.length
-{
+    ensures result <= to.length {
     |rch|::sorted_insert_one_u64(to, to_count, value)
 }
 
@@ -125,8 +123,7 @@ public machine publication_propagate_boundary_invokes(
 ) -> u64
     requires machine_count <= machines.length && machine_count <= row_counts.length
     requires boundary_count <= boundaries.length
-    requires machine_count <= slots.length && row_stride <= scratch.length
-{
+    requires machine_count <= slots.length && row_stride <= scratch.length {
     |rch|::propagate_boundary_invokes(
         machines,
         machine_count,

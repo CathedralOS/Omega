@@ -14,8 +14,7 @@ public data ObservationsAndReferencesTestFn = machine() crashes? Trap reaches no
 
 public machine run_observations_and_references_test<const Test: ObservationsAndReferencesTestFn>()
     crashes? Trap
-    reaches none
-{
+    reaches none {
     Test();
 }
 
@@ -23,20 +22,19 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    reaches none
-{
+    reaches none {
     transition cond {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass()
-        reaches none
-    {
+        reaches none {
     }
+
     machine fail()
         crashes? Trap
-        reaches none
-    {
+        reaches none {
         crash Trap;
     }
 }
@@ -44,8 +42,7 @@ machine require_true(
 public machine test_opened_reference_fields_and_access_formals()
     satisfies ObservationsAndReferencesTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     let types: [|oar|::TypeDescriptor; 6] = [
         |oar|::TypeDescriptor {
             type_id: 1u64,
@@ -200,8 +197,7 @@ public machine test_opened_reference_fields_and_access_formals()
 public machine test_observations_and_shared_owner_byte_views()
     satisfies ObservationsAndReferencesTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     let empty_se: |oar|::ScalarEntry = |oar|::ScalarEntry { value_id: 0u64, kind: |oar|::SCALAR_NONE, payload: 0u64 };
     mutable sv: |oar|::ScalarValuesTable = |oar|::ScalarValuesTable {
         has_inserted: false,
@@ -391,8 +387,7 @@ public machine test_observations_and_shared_owner_byte_views()
 
 public machine test_stored_calls_catalog_and_staging_policies()
     satisfies ObservationsAndReferencesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Access subsumption table.
     require_true(|sc|::structural_access_covers(|oar|::ACCESS_OWNED, |oar|::ACCESS_MUTABLE_BORROW));
     require_true(|sc|::structural_access_covers(|oar|::ACCESS_MUTABLE_BORROW, |oar|::ACCESS_SHARED_BORROW));
@@ -557,8 +552,7 @@ public machine test_stored_calls_catalog_and_staging_policies()
 public machine test_byte_and_element_views_and_backings()
     satisfies ObservationsAndReferencesTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     let borrowed_size: |vb|::OptionalU64Value = |vb|::resolve_byte_view_referent_size(|vb|::ByteSequenceCarrierKind::BorrowedView, 0u64);
     require_true(borrowed_size.valid && borrowed_size.value == 16u64);
     let bounded_view_size: |vb|::OptionalU64Value = |vb|::resolve_byte_view_referent_size(|vb|::ByteSequenceCarrierKind::BoundedView, 64u64);
@@ -714,8 +708,7 @@ public machine test_byte_and_element_views_and_backings()
 public machine test_reference_bearing_csr_into_above_cap_dirty_scratch_and_fail_closed()
     satisfies ObservationsAndReferencesTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     // 24 types (> MAX_TYPES = 16): seed at 0; chain 1->0, 2->1, ..., 19->18; isolated 20..23.
     mutable seeds: [bool; 24];
     seeds[0u64] = true;
@@ -765,8 +758,7 @@ public machine test_reference_bearing_csr_into_above_cap_dirty_scratch_and_fail_
         idx: u64
     )
         requires idx <= buf.length && buf.length == 19u64
-        terminates by buf.length - idx
-    {
+        terminates by buf.length - idx {
         transition idx < buf.length {
             false -> {},
             true -> {
@@ -780,8 +772,7 @@ public machine test_reference_bearing_csr_into_above_cap_dirty_scratch_and_fail_
 public machine test_call_result_origins_inline_views_and_projection()
     satisfies ObservationsAndReferencesTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     // 1. Twin of Rust `only_a_checked_worker_home_can_hide_views_outside_the_result`:
     // unknown value contents at owner type 1 -> Unresolved without execution owner,
     // Absent with owner [1] and 0 slots, Present with owner [1] and 1 sibling view slot.
@@ -859,8 +850,7 @@ public machine test_call_result_origins_inline_views_and_projection()
 public machine test_reference_establishment_and_copies()
     satisfies ObservationsAndReferencesTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     mutable st: |ret|::RefTransferState;
 
     // 1. establish_trusted: BorrowAt::slice, BorrowAt::ref, UpgradeMutability::view, UpgradeMutability::ref
@@ -1033,8 +1023,7 @@ public machine test_reference_establishment_and_copies()
 public machine test_block_transfers_rehoming_and_successor_validation()
     satisfies ObservationsAndReferencesTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     // 1. validate_block_scalar_parameters: entry skipped, invalid shape -> VALUE_TYPE_MISMATCH, duplicate -> DUPLICATE_VALUE
     mutable bparams: [|ret|::BlockScalarParamSpec; 16];
     bparams[0u64] = |ret|::BlockScalarParamSpec { is_entry_block: true, value_id: 1u64, shape_valid: false };
@@ -1157,8 +1146,7 @@ public machine test_block_transfers_rehoming_and_successor_validation()
 public machine test_wired_all_observations_and_references_entrypoints()
     satisfies ObservationsAndReferencesTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     // 1. observations_and_references.omg (fail-closed on empty type table)
     let empty_types: [|oar|::TypeDescriptor; 0] = [];
     let field: |oar|::OpenedReferenceField = |oare|::oar_opened_reference_field_new(@empty_types[..], 1u64, 2u64);
@@ -1188,8 +1176,7 @@ public machine test_wired_all_observations_and_references_entrypoints()
 public machine test_unbounded_observations_scalar_values_and_paths()
     satisfies ObservationsAndReferencesTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     // 1. ScalarValuesState past MAX_VALUES = 16: 24 live entries + 1 fast-slot + 24 sorted overflow entries.
     mutable live: [|oar|::ScalarEntry; 24];
     init_live(@mutable live[..], 0u64);
@@ -1287,8 +1274,7 @@ public machine test_unbounded_observations_scalar_values_and_paths()
         i: u64
     )
         requires arr.length == 24u64 && i <= 24u64
-        terminates by 24u64 - i
-    {
+        terminates by 24u64 - i {
         transition i < 24u64 {
             true -> {
                 arr[i] = |oar|::ScalarEntry {
@@ -1310,8 +1296,7 @@ public machine test_unbounded_observations_scalar_values_and_paths()
     ) -> bool
         requires state.overflow_count <= ov.length && step <= 25u64
         ensures state.overflow_count <= ov.length
-        terminates by 25u64 - step
-    {
+        terminates by 25u64 - step {
         transition step < 25u64 {
             false -> true,
             true -> {
@@ -1338,8 +1323,7 @@ public machine test_unbounded_observations_scalar_values_and_paths()
 public machine test_unbounded_ref_establishment_and_transfers()
     satisfies ObservationsAndReferencesTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     // 1. Paths past MAX_REF_PATH = 8 (12 segments) and origins past MAX_ORIGINS = 8 (12 origins).
     mutable deep_prefix: [|ret|::RefPathSeg; 12];
     mutable deep_stored: [|ret|::RefPathSeg; 14];
@@ -1538,8 +1522,7 @@ public machine test_unbounded_ref_establishment_and_transfers()
         i: u64
     )
         requires pfx.length == 12u64 && st_arr.length == 14u64 && ev.length == 12u64 && i <= 12u64
-        terminates by 12u64 - i
-    {
+        terminates by 12u64 - i {
         transition i < 12u64 {
             false -> {},
             true -> {
@@ -1557,8 +1540,7 @@ public machine test_unbounded_ref_establishment_and_transfers()
         i: u64
     )
         requires arr.length == 12u64 && i <= 12u64
-        terminates by 12u64 - i
-    {
+        terminates by 12u64 - i {
         transition i < 12u64 {
             false -> {},
             true -> {
@@ -1576,8 +1558,7 @@ public machine test_unbounded_ref_establishment_and_transfers()
         i: u64
     ) -> bool
         requires i <= 20u64
-        terminates by 20u64 - i
-    {
+        terminates by 20u64 - i {
         transition i < 20u64 {
             false -> true,
             true -> {
@@ -1608,8 +1589,7 @@ public machine test_unbounded_ref_establishment_and_transfers()
         i: u64
     ) -> bool
         requires i <= 20u64
-        terminates by 20u64 - i
-    {
+        terminates by 20u64 - i {
         transition i < 20u64 {
             false -> true,
             true -> {
@@ -1627,8 +1607,7 @@ public machine test_unbounded_ref_establishment_and_transfers()
         i: u64
     )
         requires arr.length == 20u64 && i <= 20u64
-        terminates by 20u64 - i
-    {
+        terminates by 20u64 - i {
         transition i < 20u64 {
             false -> {},
             true -> {
@@ -1647,8 +1626,7 @@ public machine test_unbounded_ref_establishment_and_transfers()
         i: u64
     )
         requires arr.length == 20u64 && i <= 20u64
-        terminates by 20u64 - i
-    {
+        terminates by 20u64 - i {
         transition i < 20u64 {
             false -> {},
             true -> {
@@ -1675,8 +1653,7 @@ public machine test_unbounded_ref_establishment_and_transfers()
         i: u64
     )
         requires arr.length == 20u64 && i <= 20u64
-        terminates by 20u64 - i
-    {
+        terminates by 20u64 - i {
         transition i < 20u64 {
             false -> {},
             true -> {
@@ -1704,8 +1681,7 @@ public machine test_unbounded_ref_establishment_and_transfers()
         i: u64
     )
         requires sb.length == 20u64 && scb.length == 20u64 && i <= 20u64
-        terminates by 20u64 - i
-    {
+        terminates by 20u64 - i {
         transition i < 20u64 {
             false -> {},
             true -> {

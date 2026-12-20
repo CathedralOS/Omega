@@ -37,8 +37,7 @@ public machine terminal_identity_eq(
         byte_index: u64
     ) -> bool
         requires byte_index <= 32u64
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             true -> {
                 transition left_bytes[byte_index] == right_bytes[byte_index] {
@@ -65,8 +64,7 @@ public machine operations_are_sorted(
     ops: @[AdmittedOperation],
     count: u64
 ) -> bool
-    requires count <= ops.length
-{
+    requires count <= ops.length {
     transition count <= 1u64 {
         true -> true,
         _ -> check(ops, count, 1u64)
@@ -79,8 +77,7 @@ public machine operations_are_sorted(
     ) -> bool
         requires count <= ops.length
         requires 1u64 <= operation_index && operation_index <= count
-        terminates by count - operation_index
-    {
+        terminates by count - operation_index {
         transition operation_index < count {
             true ->
                 match ops[operation_index].boundary_id <= ops[operation_index - 1u64].boundary_id {
@@ -101,8 +98,7 @@ machine find_slot_linear(
     requires operation_count <= ops.length
     requires operation_index <= operation_count
     ensures result <= operation_count
-    terminates by operation_count - operation_index
-{
+    terminates by operation_count - operation_index {
     transition operation_index < operation_count {
         true -> {
             transition ops[operation_index].boundary_id == boundary_id {
@@ -120,8 +116,7 @@ machine find_slot_sorted(
     boundary_id: u64
 ) -> u64
     requires operation_count <= ops.length
-    ensures result <= operation_count
-{
+    ensures result <= operation_count {
     bsearch(ops, operation_count, boundary_id, 0u64, operation_count)
 
     machine bsearch(
@@ -134,8 +129,7 @@ machine find_slot_sorted(
         requires operation_count <= ops.length
         requires low_index <= operation_count && remaining_span <= operation_count - low_index
         ensures result <= operation_count
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
@@ -172,8 +166,7 @@ public machine realizes_boundary(
     count: u64,
     boundary_id: u64
 ) -> bool
-    requires count <= ops.length
-{
+    requires count <= ops.length {
     find_slot_linear(ops, count, boundary_id, 0u64) < count
 }
 
@@ -182,8 +175,7 @@ public machine realizes_boundary_sorted(
     count: u64,
     boundary_id: u64
 ) -> bool
-    requires count <= ops.length
-{
+    requires count <= ops.length {
     match operations_are_sorted(ops, count) {
         true -> find_slot_sorted(ops, count, boundary_id) < count,
         false -> find_slot_linear(ops, count, boundary_id, 0u64) < count

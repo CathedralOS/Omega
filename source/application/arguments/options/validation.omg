@@ -27,8 +27,7 @@ public machine parse_u64_decimal(
         value: u64
     ) -> OptionalU64
         requires index <= text.length
-        terminates by text.length - index
-    {
+        terminates by text.length - index {
         transition {
             index >= text.length -> OptionalU64 { found: true, value: value },
             text[index] < 48u8 || text[index] > 57u8 -> OptionalU64 { .. },
@@ -115,8 +114,7 @@ public machine decode_trusted_artifact(
         index: u64
     ) -> bool
         requires index <= 32
-        terminates by 32 - index
-    {
+        terminates by 32 - index {
         transition {
             index == 32 -> true,
             index * 2 >= bytes.length || index * 2 + 1 >= bytes.length -> false,
@@ -169,8 +167,7 @@ machine contains_nul_loop(
     idx: u64
 ) -> bool
     requires idx <= bytes.length
-    terminates by bytes.length - idx
-{
+    terminates by bytes.length - idx {
     match idx < bytes.length {
         false -> false,
         true ->
@@ -198,8 +195,7 @@ machine find_last_dir_sep_loop(
     requires idx <= limit
     requires bytes.length >= 3u64
     requires limit <= bytes.length - 2u64
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     // Matches b"::/" = [58, 58, 47] at index > 0.
     match idx < limit {
         false -> OptionalU64 { found: found, value: last_pos },

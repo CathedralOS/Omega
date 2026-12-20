@@ -8,16 +8,14 @@ public trait ResolveLayoutAndViewsTests {
 public data ResolveLayoutAndViewsTestFn = machine() crashes? Trap;
 
 public machine run_resolve_layout_and_views_test<const Test: ResolveLayoutAndViewsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -28,8 +26,7 @@ machine assert_true(
 
 public machine test_sealed_routing_and_resolve_layout()
     satisfies ResolveLayoutAndViewsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let unsealed: |rlv|::SealedRouteResult = |rlv|::route_bound_form(|rlv|::FORM_FUNCTION_BODY, false);
     assert_true(!unsealed.accepted && unsealed.output_kind == |rlv|::ENCODED_NONE);
 
@@ -228,8 +225,7 @@ public machine test_sealed_routing_and_resolve_layout()
 
 public machine test_linux_argument_views_stubs_and_behavior()
     satisfies ResolveLayoutAndViewsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let x86: [u8; 128] = |rlv|::linux_arg_views_x86_64_stub();
     assert_true(|rlv|::verify_x86_64_branch_targets(@x86[..]));
     assert_true(x86[0u64] == 0x48u8 && x86[55u64] == 0x0fu8 && x86[56u64] == 0x05u8 && x86[127u64] == 0xe7u8);

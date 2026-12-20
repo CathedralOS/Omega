@@ -12,25 +12,24 @@ public trait PublishedObjectTests {
 public data PublishedObjectTestFn = machine() crashes? Trap;
 
 public machine run_published_object_test<const Test: PublishedObjectTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
     }
+
     machine ok() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -39,8 +38,7 @@ machine require_true(
 // `malformed_transport_cannot_hide_gaps_overlaps_or_duplicate_instruction_spans`.
 public machine test_instruction_sequence_resolution()
     satisfies PublishedObjectTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Contiguous sequence [7, 0, 3] starting at 32 -> (32, 10).
     let spans1: [|fc|::PlacedInstructionSpan; 3] = [
         |fc|::PlacedInstructionSpan {
@@ -188,8 +186,7 @@ public machine test_instruction_sequence_resolution()
 
 public machine test_foreign_field_resolution_and_residence_collision()
     satisfies PublishedObjectTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let call_span: |fc|::PlacedInstructionSpan = |fc|::PlacedInstructionSpan {
         block_id: 1u32,
         instruction_id: 5u32,
@@ -263,8 +260,7 @@ public machine test_foreign_field_resolution_and_residence_collision()
 
 public machine test_entries_and_publication_placement_checks()
     satisfies PublishedObjectTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let reloc: |sec|::BridgeCallRelocation = |sec|::BridgeCallRelocation { offset: 16u64, kind: 5u8 };
     let bridge: |ent|::NativeBridgeObjectHeader = |ent|::native_bridge_issue(10u64, reloc);
     let transport: |ent|::CallableEntryTransport = |ent|::callable_entry_transport_issue(20u64, true, bridge);
@@ -334,8 +330,7 @@ public machine test_entries_and_publication_placement_checks()
 
 public machine test_wired_published_object_entrypoints()
     satisfies PublishedObjectTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let sym: [u8; 23] = |poe|::po_byte_literal_pool_symbol_name();
     require_true(sym[0u64] != 0u8);
     let empty_spans: [|fc|::PlacedInstructionSpan; 0] = [];

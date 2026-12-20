@@ -21,7 +21,9 @@ public data CountedQuantity<Unit> {
 }
 
 public trait Content<Owner, A> {
-    machine project(subject: @Owner) -> A;
+    machine project(
+        subject: @Owner
+    ) -> A;
 }
 
 // Split/merge contracts use `Content::project` with the compiler proof terms

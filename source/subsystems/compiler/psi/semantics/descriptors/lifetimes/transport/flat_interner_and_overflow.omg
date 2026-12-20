@@ -56,8 +56,7 @@ machine loc_next_slot(
 ) -> u64
     requires slot < bucket_count
     ensures result < bucket_count
-    reaches none
-{
+    reaches none {
     let next: u64 = slot + 1u64;
     match next == bucket_count {
         true -> 0u64,
@@ -72,8 +71,7 @@ machine linear_find_loc(
 ) -> LocLookupResult
     requires idx <= locs.length
     reaches none
-    terminates by locs.length - idx
-{
+    terminates by locs.length - idx {
     transition (idx < locs.length) {
         false -> LocLookupResult { found: false, id: 0u64 },
         true -> {
@@ -91,8 +89,7 @@ machine clear_buckets_slice(
 )
     requires idx <= buckets.length
     reaches none
-    terminates by buckets.length - idx
-{
+    terminates by buckets.length - idx {
     transition (idx < buckets.length) {
         false -> {},
         true -> {
@@ -110,8 +107,7 @@ machine probe_insert_bucket_slice(
 ) -> bool
     requires slot < buckets.length
     reaches none
-    terminates by steps_left
-{
+    terminates by steps_left {
     transition (steps_left == 0u64) {
         true -> false,
         false -> {
@@ -135,8 +131,7 @@ machine populate_buckets_slice_loop(
 ) -> bool
     requires len <= locs.length && len <= hashes.length && idx <= len && buckets.length > 0u64
     reaches none
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx < len) {
         false -> true,
         true -> {
@@ -170,8 +165,7 @@ machine probe_lookup_slice(
 ) -> BucketProbeResult
     requires len <= locs.length && len <= hashes.length && slot < buckets.length
     reaches none
-    terminates by steps_left
-{
+    terminates by steps_left {
     transition (steps_left == 0u64) {
         true -> BucketProbeResult { found: false, id: 0u64, empty_slot: 0u64, has_empty: false },
         false -> {
@@ -378,8 +372,7 @@ machine ov_strictly_sorted(
     ) -> bool
         requires idx >= 1u64 && idx <= rows.length
         reaches none
-        terminates by rows.length - idx
-    {
+        terminates by rows.length - idx {
         transition (idx < rows.length) {
             false -> true,
             true -> {
@@ -403,8 +396,7 @@ machine ov_lower_bound(
 ) -> u64
     requires lo <= xs.length && span <= xs.length - lo
     reaches none
-    terminates by span
-{
+    terminates by span {
     match (span == 0u64) {
         true -> lo,
         false -> {
@@ -431,8 +423,7 @@ machine ov_shift_right_slice(
 )
     requires pos <= cur && cur < entries.length
     reaches none
-    terminates by cur - pos
-{
+    terminates by cur - pos {
     transition (cur > pos) {
         false -> {},
         true -> {
@@ -593,8 +584,7 @@ machine cap_strictly_sorted(
     ) -> bool
         requires idx >= 1u64 && idx <= rows.length
         reaches none
-        terminates by rows.length - idx
-    {
+        terminates by rows.length - idx {
         transition (idx < rows.length) {
             false -> true,
             true -> {
@@ -615,8 +605,7 @@ machine cap_lower_bound(
 ) -> u64
     requires lo <= xs.length && span <= xs.length - lo
     reaches none
-    terminates by span
-{
+    terminates by span {
     match (span == 0u64) {
         true -> lo,
         false -> {
@@ -643,8 +632,7 @@ machine cap_shift_right_slice(
 )
     requires pos <= cur && cur < entries.length
     reaches none
-    terminates by cur - pos
-{
+    terminates by cur - pos {
     transition (cur > pos) {
         false -> {},
         true -> {

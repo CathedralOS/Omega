@@ -112,8 +112,7 @@ public machine check_address_loan(
         target: u32
     ) -> bool
         requires lo <= loans.length && span <= loans.length - lo
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             true -> {
                 let half: u64 = span >> 1u64;
@@ -202,8 +201,7 @@ public machine validate_frame_layout_with_scratch(
         accumulated_end: u64
     ) -> SavedEndRes
         requires save_index <= saves.length
-        terminates by saves.length - save_index
-    {
+        terminates by saves.length - save_index {
         transition save_index < saves.length {
             true -> {
                 let save_slot: CalleeSaveSlot = saves[save_index];
@@ -231,8 +229,7 @@ public machine validate_frame_layout_with_scratch(
     ) -> u64
         requires high_index <= ids.length && low_index <= high_index
         ensures result <= high_index
-        terminates by high_index - low_index
-    {
+        terminates by high_index - low_index {
         transition low_index < high_index {
             false -> low_index,
             true -> {
@@ -257,8 +254,7 @@ public machine validate_frame_layout_with_scratch(
         position: u64
     )
         requires slot_index <= position && position < ids.length
-        terminates by position - slot_index
-    {
+        terminates by position - slot_index {
         transition position > slot_index {
             true -> {
                 ids[position] = ids[position - 1u64];
@@ -278,8 +274,7 @@ public machine validate_frame_layout_with_scratch(
         gap_end: u64
     ) -> LocalWalkRes
         requires locals.length <= sorted_ids.length && local_index <= locals.length && spec.abi_stack_alignment_bytes > 0u16 && gap_start <= gap_end
-        terminates by locals.length - local_index
-    {
+        terminates by locals.length - local_index {
         transition local_index < locals.length {
             true -> {
                 let local_slot: LocalSlotSpec = locals[local_index];
@@ -374,8 +369,7 @@ public machine validate_frame_layout_with_scratch(
         sorted_ids: @[u32],
         id_count: u64
     ) -> u8
-        requires id_count <= sorted_ids.length
-    {
+        requires id_count <= sorted_ids.length {
         match loans.length == 0u64 {
             true -> FRAME_OK,
             _ -> {
@@ -396,8 +390,7 @@ public machine validate_frame_layout_with_scratch(
             loan_index: u64
         ) -> bool
             requires loan_index <= loans.length
-            terminates by loans.length - loan_index
-        {
+            terminates by loans.length - loan_index {
             transition loans.length > 1u64 && loan_index < loans.length - 1u64 {
                 true ->
                     match loans[loan_index] < loans[loan_index + 1u64] {
@@ -416,8 +409,7 @@ public machine validate_frame_layout_with_scratch(
             id_count: u64
         ) -> u8
             requires loan_index <= loans.length && id_index <= id_count && id_count <= ids.length
-            terminates by id_count - id_index
-        {
+            terminates by id_count - id_index {
             transition loan_index < loans.length {
                 true ->
                     match id_index < id_count {
@@ -444,8 +436,7 @@ public machine validate_frame_layout_with_scratch(
         limit: u64
     ) -> u8
         requires save_index <= saves.length
-        terminates by saves.length - save_index
-    {
+        terminates by saves.length - save_index {
         transition save_index < saves.length {
             true -> {
                 let save_slot: CalleeSaveSlot = saves[save_index];
@@ -497,8 +488,7 @@ public machine check_padding_use(
 ) -> PaddingUseResult
     requires gap_start <= gap_end
     requires alignment > 0u64
-    ensures gap_start <= result.next_gap_end && result.next_gap_end <= gap_end
-{
+    ensures gap_start <= result.next_gap_end && result.next_gap_end <= gap_end {
     let gap_len: u64 = gap_end - gap_start;
     match size > gap_len || ((gap_end - size) % alignment) != 0u64 {
         true -> PaddingUseResult { status: FRAME_OK, used: false, next_gap_end: gap_end },

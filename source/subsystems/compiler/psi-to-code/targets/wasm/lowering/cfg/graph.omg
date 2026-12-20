@@ -58,8 +58,7 @@ machine zero_bool_prefix(
     n: u64
 )
     requires i <= n && n <= buf.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             buf[i] = false;
@@ -75,8 +74,7 @@ machine zero_u64_prefix(
     n: u64
 )
     requires i <= n && n <= buf.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             buf[i] = 0;
@@ -203,8 +201,7 @@ machine read_slice(
     out_edges: @mutable [|cfg|::CfgEdgePair]
 ) -> bool
     requires index <= terms.length && terms.length == count && count <= nodes.length && count <= out_conditional.length
-    terminates by terms.length - index
-{
+    terminates by terms.length - index {
     transition {
         index == terms.length -> true,
         _ -> {
@@ -256,8 +253,7 @@ machine visit_slice(
     members: @mutable [u64],
     out_header: @mutable OrderHeader
 ) -> bool
-    requires n <= nodes.length && n <= frames.length && n <= reachable.length && n <= members.length
-{
+    requires n <= nodes.length && n <= frames.length && n <= reachable.length && n <= members.length {
     let top: u64 = state.pending;
     transition {
         id >= n || depth >= n -> false,
@@ -310,8 +306,7 @@ machine dfs_slice(
         && n <= members.length
         && n <= out_block.length
         && n <= out_position.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         depth == 0 -> true,
         depth > n || remaining == 0 -> false,
@@ -437,8 +432,7 @@ machine successor_slice(
     i: u64,
     ordering: bool
 ) -> u64
-    requires n <= component.length
-{
+    requires n <= component.length {
     let at: u64 = node.start +| i;
     transition {
         at >= out_edges.length -> n,
@@ -482,8 +476,7 @@ machine complete_slice(
         && n <= sizes.length
         && n <= members.length
         && n <= out_block.length
-        && n <= out_position.length
-{
+        && n <= out_position.length {
     let count: u64 = out_header.count;
     transition {
         id >= n || depth >= n -> false,
@@ -521,8 +514,7 @@ machine pop_component_slice(
     remaining: u64
 ) -> bool
     requires n <= nodes.length && n <= component.length && n <= sizes.length && n <= members.length
-    terminates by remaining
-{
+    terminates by remaining {
     let top: u64 = state.pending;
     let group: u64 = state.components;
     transition {
@@ -560,8 +552,7 @@ machine remap_slice(
     end: u64
 ) -> bool
     requires n <= out_position.length && n <= live.length && i <= end && end <= out_edges.length && cursor <= i
-    terminates by end - i
-{
+    terminates by end - i {
     transition i == end {
         true -> {
             out_header.edge_count = cursor;

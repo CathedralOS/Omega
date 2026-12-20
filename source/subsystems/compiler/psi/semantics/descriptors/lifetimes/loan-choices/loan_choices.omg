@@ -43,8 +43,7 @@ machine contains_overflow_source(
     target_source: u64
 ) -> bool
     reaches none
-    requires overflow_count <= overflow_sources.length
-{
+    requires overflow_count <= overflow_sources.length {
     walk(overflow_sources, overflow_count, target_source, 0u64)
 
     machine walk(
@@ -56,8 +55,7 @@ machine contains_overflow_source(
         reaches none
         requires overflow_count <= overflow_sources.length
         requires slot_index <= overflow_count
-        terminates by overflow_count - slot_index
-    {
+        terminates by overflow_count - slot_index {
         transition slot_index < overflow_count {
             false -> false,
             true ->
@@ -97,8 +95,7 @@ public machine validate_returned_loan_family(
     ) -> bool
         requires candidate_index <= candidates.length
         requires overflow_count <= overflow_sources.length
-        terminates by candidates.length - candidate_index
-    {
+        terminates by candidates.length - candidate_index {
         transition candidate_index < candidates.length {
             false -> true,
             true -> {
@@ -156,8 +153,7 @@ public machine validate_returned_loan_family(
 public machine normalize_element_loans(
     loans: @mutable [u64]
 ) -> u64
-    ensures result <= loans.length
-{
+    ensures result <= loans.length {
     let n: u64 = loans.length;
     match n <= 1u64 {
         true -> n,
@@ -179,8 +175,7 @@ public machine normalize_element_loans(
         idx: u64
     ) -> bool
         requires count <= loans.length && idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             false -> true,
             true ->
@@ -201,8 +196,7 @@ public machine normalize_element_loans(
         heap_len: u64
     )
         requires heap_len <= loans.length && root < heap_len
-        terminates by heap_len - root
-    {
+        terminates by heap_len - root {
         let tail_count: u64 = heap_len - root;
         transition tail_count > root + 1u64 {
             true -> {
@@ -238,8 +232,7 @@ public machine normalize_element_loans(
         remaining: u64
     )
         requires count <= loans.length && remaining <= count
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             false -> {},
             true -> {
@@ -255,8 +248,7 @@ public machine normalize_element_loans(
         end: u64
     )
         requires end <= loans.length
-        terminates by end
-    {
+        terminates by end {
         transition end > 1u64 {
             false -> {},
             true -> {
@@ -280,8 +272,7 @@ public machine normalize_element_loans(
         requires write_count <= read_index
         requires read_index <= loans.length
         ensures result <= loans.length
-        terminates by loans.length - read_index
-    {
+        terminates by loans.length - read_index {
         transition read_index < loans.length {
             false -> write_count,
             true -> {
@@ -310,8 +301,7 @@ public machine can_resolve_as_single_authorized_leaf(
     is_live_at_position: bool,
     is_authorized_at_position: bool
 ) -> bool
-    reaches none
-{
+    reaches none {
     reaching_source_count == 1u64 && is_live_at_position && is_authorized_at_position
 }
 
@@ -322,8 +312,7 @@ public machine select_unique_predecessor_source(
     reaches_target: @[bool]
 ) -> PredecessorCandidateMatch
     reaches none
-    requires source_ids.length == reaches_target.length
-{
+    requires source_ids.length == reaches_target.length {
     walk(source_ids, reaches_target, 0u64, false, 0u64)
 
     machine walk(
@@ -336,8 +325,7 @@ public machine select_unique_predecessor_source(
         reaches none
         requires source_ids.length == reaches_target.length
         requires source_index <= source_ids.length
-        terminates by source_ids.length - source_index
-    {
+        terminates by source_ids.length - source_index {
         transition source_index < source_ids.length {
             false ->
                 match has_match {
@@ -368,8 +356,7 @@ machine any_arrival_source_grounded(
 ) -> bool
     reaches none
     requires arrival_start <= arrival_sources.length
-    requires arrival_count <= arrival_sources.length - arrival_start
-{
+    requires arrival_count <= arrival_sources.length - arrival_start {
     walk(arrival_sources, grounded, arrival_start, arrival_count, 0u64)
 
     machine walk(
@@ -383,8 +370,7 @@ machine any_arrival_source_grounded(
         requires arrival_start <= arrival_sources.length
         requires arrival_count <= arrival_sources.length - arrival_start
         requires offset_index <= arrival_count
-        terminates by arrival_count - offset_index
-    {
+        terminates by arrival_count - offset_index {
         transition offset_index < arrival_count {
             false -> false,
             true -> {
@@ -410,8 +396,7 @@ public machine verify_inductive_grounding(
     arrival_sources: @[u64],
     grounded: @mutable [bool]
 ) -> bool
-    requires nodes.length == grounded.length
-{
+    requires nodes.length == grounded.length {
     let initial_grounded_count: u64 = seed_base_nodes(nodes, grounded, 0u64, 0u64);
     match initial_grounded_count == nodes.length {
         true -> true,
@@ -432,8 +417,7 @@ public machine verify_inductive_grounding(
         requires node_index <= nodes.length
         requires grounded_count <= node_index
         ensures result <= nodes.length
-        terminates by nodes.length - node_index
-    {
+        terminates by nodes.length - node_index {
         transition node_index < nodes.length {
             false -> grounded_count,
             true -> {
@@ -460,8 +444,7 @@ public machine verify_inductive_grounding(
         requires node_index <= nodes.length
         requires newly_grounded <= node_index
         ensures result <= nodes.length
-        terminates by nodes.length - node_index
-    {
+        terminates by nodes.length - node_index {
         transition node_index < nodes.length {
             false -> newly_grounded,
             true ->
@@ -497,8 +480,7 @@ public machine verify_inductive_grounding(
     ) -> bool
         requires nodes.length == grounded.length
         requires ungrounded_remaining <= nodes.length
-        terminates by ungrounded_remaining
-    {
+        terminates by ungrounded_remaining {
         transition ungrounded_remaining > 0u64 {
             false -> true,
             true -> {

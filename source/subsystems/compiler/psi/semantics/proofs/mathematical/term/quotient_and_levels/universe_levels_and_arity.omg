@@ -84,8 +84,7 @@ machine clear_seen_prefix(
     idx: u64
 )
     requires count <= seen.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx == count {
         true -> {},
         false -> {
@@ -104,8 +103,7 @@ machine shift_and_insert_param(
 )
     requires insert_pos <= idx
     requires idx < entries.length
-    terminates by idx
-{
+    terminates by idx {
     match idx == insert_pos {
         true -> {
             entries[insert_pos] = NormalLevelEntry { param: param, offset: offset };
@@ -127,8 +125,7 @@ machine record_param_sorted_at(
 ) -> u64
     requires count <= entries.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx == count {
         true ->
             match count < entries.length {
@@ -177,8 +174,7 @@ machine walk_level_arity_slice(
     rem_unvisited: u64
 ) -> u32
     requires stack_cap == stack.length && stack_cap <= 4294967294u64 && sp <= stack_cap && rem_unvisited <= 4294967294u64
-    terminates by (((stack_cap + 1u64) * rem_unvisited) + sp)
-{
+    terminates by (((stack_cap + 1u64) * rem_unvisited) + sp) {
     match sp == 0u64 {
         true -> arity,
         false -> {
@@ -308,8 +304,7 @@ machine normal_form_step(
 ) -> NormalLevel
     requires stack_cap == stack.length && sp <= stack_cap
     requires param_count <= entries.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     match sp == 0u64 {
         true -> NormalLevel {
                 ok: true,
@@ -520,8 +515,7 @@ machine peel_successors(
     left: u32,
     right: u32
 ) -> PeelResult
-    terminates by left as u64
-{
+    terminates by left as u64 {
     let l64: u64 = left as u64;
     let r64: u64 = right as u64;
     match l64 >= nodes.length || r64 >= nodes.length {
@@ -546,8 +540,7 @@ machine entries_equal(
     requires count <= a.length
     requires count <= b.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx == count {
         true -> true,
         false -> {
@@ -628,8 +621,7 @@ machine check_param_leq(
     requires rcount <= rbuf.length
     requires li <= lcount
     requires ri <= rcount
-    terminates by rcount - ri
-{
+    terminates by rcount - ri {
     match li == lcount {
         true -> true,
         false ->
@@ -747,8 +739,7 @@ machine push_filtered_terms(
     requires off <= count
     requires stack_cap == stack.length && sp <= stack_cap
     ensures result.sp <= stack_cap
-    terminates by count - off
-{
+    terminates by count - off {
     match off == count {
         true -> PushResult { ok: true, sp: sp },
         false -> {
@@ -784,8 +775,7 @@ machine arity_walk_step(
     unvisited: u64
 ) -> ArityResult
     requires stack_cap == stack.length && sp <= stack_cap && stack_cap <= 4294967294u64 && unvisited <= 4294967294u64
-    terminates by (((stack_cap + 1u64) * unvisited) + sp)
-{
+    terminates by (((stack_cap + 1u64) * unvisited) + sp) {
     match sp == 0u64 {
         true -> ArityResult { ok: true, arity: arity },
         false -> {

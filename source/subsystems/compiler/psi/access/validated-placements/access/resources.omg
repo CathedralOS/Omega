@@ -94,8 +94,7 @@ public machine stable_permits(
     read: bool,
     write: bool
 ) -> bool
-    reaches none
-{
+    reaches none {
     let has_read: bool = cap == STABLE_READ || cap == STABLE_READ_WRITE;
     let has_write: bool = cap == STABLE_WRITE || cap == STABLE_READ_WRITE;
     (!read || has_read) && (!write || has_write)
@@ -103,8 +102,7 @@ public machine stable_permits(
 
 public machine base_congruence_unconstrained(
 ) -> BaseCongruence
-    reaches none
-{
+    reaches none {
     BaseCongruence { modulus: 1u64, residue: 0u64 }
 }
 
@@ -112,8 +110,7 @@ public machine base_congruence_admits(
     c: BaseCongruence,
     base: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition c.modulus == 0u64 {
         true -> false,
         _ -> ((base % c.modulus) == c.residue)
@@ -125,8 +122,7 @@ public machine require_base_congruence(
     offset: u64,
     alignment: u64
 ) -> CongruenceResult
-    reaches none
-{
+    reaches none {
     transition alignment > 0u64 && |af|::is_power_of_two_u64(alignment) && accumulated.modulus > 0u64 {
         false -> CongruenceResult { status: RES_INVALID_ALIGNMENT, congruence: accumulated },
         true -> {
@@ -158,8 +154,7 @@ public machine require_base_congruence(
 public machine stable_transfer_alignment(
     width_bits: u16
 ) -> u64
-    reaches none
-{
+    reaches none {
     let width_bytes: u64 = (width_bits as u64) / 8u64;
     transition |af|::is_power_of_two_u64(width_bytes) {
         true -> width_bytes,
@@ -171,8 +166,7 @@ public machine external_read_compatible(
     demand: u8,
     supply: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition {
         demand == |af|::EXTERNAL_READ_NONE -> true,
         demand == |af|::EXTERNAL_READ_READ -> (supply == EXT_BEHAVIOR_REPEATABLE),
@@ -185,8 +179,7 @@ public machine select_effective_supply(
     access: |af|::FieldAccessSpec,
     region: ResourceRegionSpec
 ) -> EffectiveSupplyResult
-    reaches none
-{
+    reaches none {
     transition {
         access.kind == |af|::FIELD_ACCESS_STABLE -> {
             let read: bool = |af|::stable_supply_reads(access.permissions);
@@ -258,8 +251,7 @@ machine regions_coalesceable(
     a: ResourceRegionSpec,
     b: ResourceRegionSpec
 ) -> bool
-    reaches none
-{
+    reaches none {
     a.peer == b.peer && a.stable == b.stable && a.has_external == b.has_external && a.external_read == b.external_read && a.external_write == b.external_write
         && a.ext_rule_width_bits == b.ext_rule_width_bits && a.ext_rule_align_bytes == b.ext_rule_align_bytes && a.has_atomic == b.has_atomic
         && a.atom_rule_width_bits == b.atom_rule_width_bits && a.atom_rule_align_bytes == b.atom_rule_align_bytes && a.atom_rule_mask == b.atom_rule_mask
@@ -272,8 +264,7 @@ public machine validate_sorted_resource_profile(
     profile_length: u64,
     out: @mutable [ResourceRegionSpec]
 ) -> NormalizeProfileResult
-    reaches none
-{
+    reaches none {
     transition out.length < input_regions.length {
         true -> NormalizeProfileResult { status: RES_OUTPUT_TOO_SMALL, count: 0u64 },
         _ -> step(input_regions, profile_length, out, 0u64, 0u64)
@@ -288,8 +279,7 @@ public machine validate_sorted_resource_profile(
     ) -> NormalizeProfileResult
         requires idx <= src.length, out_count <= idx, out.length >= src.length
         reaches none
-        terminates by src.length - idx
-    {
+        terminates by src.length - idx {
         transition idx < src.length {
             false -> NormalizeProfileResult { status: RES_OK, count: out_count },
             true -> {
@@ -333,8 +323,7 @@ public machine validate_sorted_resource_profile(
     ) -> NormalizeProfileResult
         requires idx < src.length, out_count <= idx, out.length >= src.length
         reaches none
-        terminates by src.length - idx
-    {
+        terminates by src.length - idx {
         transition out_count == 0u64 {
             true -> {
                 out[0] = r;
@@ -394,8 +383,7 @@ public machine partition_point_regions(
     regions: @[ResourceRegionSpec],
     target_offset: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     transition regions.length == 0u64 {
         true -> 0u64,
         _ -> {
@@ -435,8 +423,7 @@ public machine partition_point_regions(
     ) -> u64
         requires lo <= regions.length, span <= regions.length - lo
         reaches none
-        terminates by span
-    {
+        terminates by span {
         transition span == 0u64 {
             true -> lo,
             _ -> {
@@ -471,8 +458,7 @@ public machine require_stable_region_supply(
     write: bool,
     required_reach_mask: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     transition byte_length <= |af|::U64_MAX - byte_offset {
         false -> RES_RANGE_OVERFLOW,
         true -> {
@@ -501,8 +487,7 @@ public machine require_stable_region_supply(
     ) -> u8
         requires idx <= regions.length
         reaches none
-        terminates by regions.length - idx
-    {
+        terminates by regions.length - idx {
         transition covered == end {
             true -> RES_OK,
             _ -> {
@@ -557,8 +542,7 @@ public machine restrict_resource_profile(
     permitted_reach_mask: u64,
     out: @mutable [ResourceRegionSpec]
 ) -> NormalizeProfileResult
-    reaches none
-{
+    reaches none {
     transition length <= |af|::U64_MAX - offset {
         false -> NormalizeProfileResult { status: RES_RANGE_OVERFLOW, count: 0u64 },
         true -> {
@@ -587,8 +571,7 @@ public machine restrict_resource_profile(
     ) -> NormalizeProfileResult
         requires idx <= regions.length, written <= out.length
         reaches none
-        terminates by regions.length - idx
-    {
+        terminates by regions.length - idx {
         transition idx < regions.length {
             false -> NormalizeProfileResult { status: RES_OK, count: written },
             true -> {
@@ -653,8 +636,7 @@ machine checked_mul_u64(
     a: u64,
     b: u64
 ) -> CheckedMulResult
-    reaches none
-{
+    reaches none {
     let mask32: u64 = 4294967295u64;
     let a_lo: u64 = a & mask32;
     let a_hi: u64 = a >> 32u64;
@@ -694,8 +676,7 @@ public machine validate_run_relocation_windows(
     dest_length: u64,
     dest_regions: @[ResourceRegionSpec]
 ) -> u8
-    reaches none
-{
+    reaches none {
     let prod: CheckedMulResult = checked_mul_u64(count, footprint);
     transition prod.ok {
         false -> RES_RANGE_OVERFLOW,
@@ -726,8 +707,7 @@ public machine validate_run_relocation_windows(
         dest_length: u64,
         dest_regions: @[ResourceRegionSpec]
     ) -> u8
-        reaches none
-    {
+        reaches none {
         transition source_length == occupied && dest_length == occupied {
             false -> RES_RELOCATION_WINDOW_MISMATCH,
             true -> {
@@ -764,8 +744,7 @@ public machine validate_run_relocation_windows(
         count: u64,
         req: BaseCongruence
     ) -> u8
-        reaches none
-    {
+        reaches none {
         transition base_congruence_admits(req, dest_base) {
             false -> RES_RELOCATION_ALIGNMENT,
             true -> {

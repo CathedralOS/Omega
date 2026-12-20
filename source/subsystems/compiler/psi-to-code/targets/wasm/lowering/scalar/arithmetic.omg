@@ -87,8 +87,7 @@ machine init_locals_none(
     count: u64
 )
     requires count <= locals.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx >= count {
         true -> {},
         false -> {
@@ -108,8 +107,7 @@ machine is_safe_shift_guard(
     node_count: u64
 ) -> bool
     requires body_len <= ops.length && idx <= body_len
-    requires local_total <= locals.length && node_count <= nodes.length
-{
+    requires local_total <= locals.length && node_count <= nodes.length {
     transition body_len >= 6u64 {
         false -> false,
         true -> {
@@ -158,8 +156,7 @@ machine resolve_binary_op(
     pool: @[|am|::WasmOp],
     pool_len: u64
 ) -> |am|::WasmOp
-    requires pool_len <= pool.length
-{
+    requires pool_len <= pool.length {
     transition inst.kind == |am|::OP_CALL {
         false -> inst,
         true -> {
@@ -205,8 +202,7 @@ machine sim_body_loop(
     requires node_count <= nodes.length && nodes.length <= MAX_NODES
     requires pool_len <= pool.length
     ensures result.node_count <= nodes.length
-    terminates by body_len - idx
-{
+    terminates by body_len - idx {
     transition idx >= body_len {
         true -> {
             transition sp == 1u64 {
@@ -416,8 +412,7 @@ machine flatten_expr(
     flat_out: @mutable [|am|::WasmOp]
 ) -> FlattenResult
     requires node_count <= nodes.length && flat_out.length >= 6u64
-    ensures result.len <= flat_out.length
-{
+    ensures result.len <= flat_out.length {
     mutable frames: [FlattenFrame; 16] = zero_value::<[FlattenFrame; 16]>();
     frames[0u64] = FlattenFrame { node_id: root_node, emit_op_only: false };
     step(nodes, node_count, @mutable frames[..], 1u64, 24u64, flat_out, 0u64)
@@ -433,8 +428,7 @@ machine flatten_expr(
     ) -> FlattenResult
         requires nc <= ns.length && sp <= st.length && written <= out.length
         ensures result.len <= out.length
-        terminates by rem
-    {
+        terminates by rem {
         transition sp == 0u64 {
             true -> FlattenResult { ok: true, len: written },
             false -> {
@@ -491,8 +485,7 @@ machine verify_and_copy_summary(
     out_expr: @mutable [|am|::WasmOp]
 ) -> ArithmeticSummaryOutcome
     requires flat_len <= flat.length && (arity == 1u64 || arity == 2u64)
-    ensures result.len <= out_expr.length
-{
+    ensures result.len <= out_expr.length {
     transition flat_len > arity && flat_len <= arity + MAX_ARITH_SUMMARY_OPS {
         false -> ArithmeticSummaryOutcome { ok: false, len: 0u64 },
         true -> {
@@ -527,8 +520,7 @@ machine verify_and_copy_summary(
         offset: u64
     ) -> bool
         requires base <= src.length && count <= src.length - base && count <= dst.length && offset <= count
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset >= count {
             true -> true,
             false -> {
@@ -562,8 +554,7 @@ public machine summarize_arithmetic_helper(
     out_expr: @mutable [|am|::WasmOp]
 ) -> ArithmeticSummaryOutcome
     requires op_count <= ops.length && pool_len <= pool.length
-    ensures result.len <= out_expr.length
-{
+    ensures result.len <= out_expr.length {
     let sig_ok: bool = result_count == 1u64 && result_ty == |am|::VALTYPE_I64 && ((param_count == 1u64 && param0_ty == |am|::VALTYPE_I64) || (param_count == 2u64
         && param0_ty == |am|::VALTYPE_I64 && param1_ty == |am|::VALTYPE_I64));
     transition param_count == 1u64 || param_count == 2u64 {
@@ -649,8 +640,7 @@ machine push_op(
     op: |am|::WasmOp
 ) -> |am|::EmitStreamResult
     requires state.count <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     transition !state.ok {
         true -> |am|::EmitStreamResult { ok: false, count: state.count },
         false -> {
@@ -674,8 +664,7 @@ machine copy_slice(
 ) -> |am|::EmitStreamResult
     requires start <= end && end <= src.length && state.count <= out_ops.length
     ensures result.count <= out_ops.length
-    terminates by end - start
-{
+    terminates by end - start {
     transition !state.ok {
         true -> state,
         false -> {
@@ -701,8 +690,7 @@ public machine rewrite_arithmetic_calls_into(
     out_ops: @mutable [|am|::WasmOp]
 ) -> ArithmeticRewriteOutcome
     requires op_count <= ops.length && pool_len <= pool.length
-    ensures result.written <= out_ops.length
-{
+    ensures result.written <= out_ops.length {
     let init_state: |am|::EmitStreamResult = |am|::EmitStreamResult { ok: true, count: 0u64 };
     step(ops, op_count, ranges, func_count, imported, pool, pool_len, out_ops, 0u64, 0u64, init_state)
 
@@ -722,8 +710,7 @@ public machine rewrite_arithmetic_calls_into(
         requires limit <= src.length && pos <= limit && copied <= pos
         requires pl_len <= pl.length && cur.count <= dst.length
         ensures result.written <= dst.length
-        terminates by limit - pos
-    {
+        terminates by limit - pos {
         transition !cur.ok {
             true -> ArithmeticRewriteOutcome { ok: false, written: cur.count, rewritten: copied != 0u64 },
             false -> {

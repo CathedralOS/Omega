@@ -119,8 +119,7 @@ public machine reader_read_u64_le(
         acc: u64
     ) -> u64
         requires step <= 8u64
-        terminates by 8u64 - step
-    {
+        terminates by 8u64 - step {
         transition step < 8u64 {
             false -> acc,
             true ->
@@ -247,8 +246,7 @@ public machine reader_charge_sequence(
         elem_bytes: u64,
         budget: u64
     ) -> CheckedMulResult
-        ensures !result.ok || result.value <= budget
-    {
+        ensures !result.ok || result.value <= budget {
         match elem_bytes == 0u64 {
             true -> CheckedMulResult { ok: true, value: 0u64 },
             false ->
@@ -274,8 +272,7 @@ public machine reader_charge_sequence(
             requires acc <= budget
             requires step <= 64u64
             terminates by 64u64 - step
-            ensures !result.ok || result.value <= budget
-        {
+            ensures !result.ok || result.value <= budget {
             transition step < 64u64 {
                 false ->
                     match a == 0u64 {
@@ -401,8 +398,7 @@ public machine decode_escaped_atom_body(
     ) -> bool
         requires idx <= input.length
         requires out_len <= out_cap
-        terminates by input.length - idx
-    {
+        terminates by input.length - idx {
         transition idx < input.length {
             false -> false,
             true -> {
@@ -444,8 +440,7 @@ public machine decode_escaped_atom_body(
     ) -> DecodedAtomResult
         requires idx <= input.length
         requires out_len <= out.length
-        terminates by input.length - idx
-    {
+        terminates by input.length - idx {
         transition idx < input.length {
             false -> DecodedAtomResult { ok: false, decoded_len: 0u64, rest_offset: 0u64 },
             true -> {
@@ -502,8 +497,7 @@ public machine matches_escaped_bytes(
         e_idx: u64
     ) -> bool
         requires r_idx <= raw.length
-        terminates by raw.length - r_idx
-    {
+        terminates by raw.length - r_idx {
         transition r_idx < raw.length {
             false -> {
                 e_idx == escaped.length

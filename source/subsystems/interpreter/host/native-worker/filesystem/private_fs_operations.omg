@@ -269,8 +269,7 @@ machine directory_ancestry_loop(
     remaining_steps: u64
 ) -> bool
     requires node_count <= nodes.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     match current_ancestor_id == moving_node_id {
         true -> true,
         false ->
@@ -500,8 +499,7 @@ machine find_free_private_guest_loop(
     requires active_length <= guests.length
     requires idx <= active_length
     ensures result <= active_length
-    terminates by active_length - idx
-{
+    terminates by active_length - idx {
     match idx >= active_length {
         true -> active_length,
         false ->
@@ -519,8 +517,7 @@ public machine allocate_private_guest_fd(
     description_index: u64
 ) -> PrivateGuestAllocResult
     requires active_length <= guests.length
-    ensures result.next_active_length <= guests.length
-{
+    ensures result.next_active_length <= guests.length {
     let free_idx: u64 = find_free_private_guest_loop(@guests[..], active_length, 0u64);
     match free_idx < active_length {
         true -> {
@@ -565,8 +562,7 @@ public machine private_models_standard(
     active_length: u64,
     guest_fd: i32
 ) -> bool
-    requires active_length <= guests.length
-{
+    requires active_length <= guests.length {
     match guest_fd < 0i32 {
         true -> false,
         false -> {
@@ -585,8 +581,7 @@ public machine lookup_private_guest_description(
     active_length: u64,
     guest_fd: i32
 ) -> PrivateGuestLookupResult
-    requires active_length <= guests.length
-{
+    requires active_length <= guests.length {
     match guest_fd < 0i32 {
         true -> PrivateGuestLookupResult { errno: FS_EBADF, description_index: 0u64 },
         false -> {
@@ -612,8 +607,7 @@ public machine close_private_guest_fd(
     active_length: u64,
     guest_fd: i32
 ) -> PrivateGuestCloseResult
-    requires active_length <= guests.length
-{
+    requires active_length <= guests.length {
     match guest_fd < 0i32 {
         true -> PrivateGuestCloseResult {
                 errno: FS_EBADF,
@@ -1178,8 +1172,7 @@ machine compare_bytes_loop(
 ) -> i32
     requires min_len <= a.length && min_len <= b.length
     requires idx <= min_len
-    terminates by min_len - idx
-{
+    terminates by min_len - idx {
     match idx >= min_len {
         true ->
             match a.length < b.length {

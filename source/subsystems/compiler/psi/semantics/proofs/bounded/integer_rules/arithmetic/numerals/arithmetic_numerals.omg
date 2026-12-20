@@ -130,8 +130,7 @@ machine pos_order_depth_loop(
     acc: u64,
     rem: u64
 ) -> u64
-    terminates by rem
-{
+    terminates by rem {
     transition rem == 0u64 || lo >= hi {
         true -> acc,
         false -> {
@@ -159,8 +158,7 @@ machine pow2_plan_loop(
     odd_doubles: u64,
     rem: u64
 ) -> Pow2Plan
-    terminates by rem
-{
+    terminates by rem {
     transition rem == 0u64 || exp <= 1u64 {
         true -> Pow2Plan { squarings: squarings, odd_doubles: odd_doubles },
         false -> {

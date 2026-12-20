@@ -80,8 +80,7 @@ public machine remap_scalar_value_leaf(
     remap: @[|smp|::ValueRemapPair],
     remap_count: u64
 ) -> u64
-    requires remap_count <= remap.length
-{
+    requires remap_count <= remap.length {
     |smp|::remap_scalar_value_leaf(value_id, remap, remap_count)
 }
 
@@ -90,8 +89,7 @@ public machine dedup_sorted_memberships(
     count: u64
 ) -> u64
     requires count <= items.length
-    ensures result <= count
-{
+    ensures result <= count {
     |smp|::dedup_sorted_memberships(items, count)
 }
 

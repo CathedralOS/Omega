@@ -17,8 +17,7 @@ public machine element_effects_validate_access_caller_routes(
     routes: @[|access_policies|::CallerRouteRow],
     len: u64
 ) -> u8
-    requires len <= routes.length
-{
+    requires len <= routes.length {
     |access_policies|::validate_access_caller_routes(routes, len)
 }
 
@@ -36,7 +35,6 @@ public machine element_effects_element_view_leaf(
     path: @[|element_extent|::ElemPathSeg],
     len: u64
 ) -> |element_extent|::ElemLeafResult
-    requires len <= path.length
-{
+    requires len <= path.length {
     |element_extent|::element_view_leaf(types, fields, element, path, len)
 }

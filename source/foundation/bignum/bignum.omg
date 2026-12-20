@@ -110,8 +110,7 @@ machine u64_wrap_shl(
     value: u64,
     shift_bits: u64
 ) -> u64
-    requires shift_bits < 64
-{
+    requires shift_bits < 64 {
     let value_wrap: u64 in |numeric_policy|::Wrapping = value as + |numeric_policy|::Wrapping;
     let shifted_wrap: u64 in |numeric_policy|::Wrapping = value_wrap << (shift_bits as u8);
     shifted_wrap as - |numeric_policy|::Wrapping
@@ -143,18 +142,17 @@ machine u64_mul_wide(
 public machine clz64(
     value: u64
 ) -> u64
-    ensures result <= 64
-{
+    ensures result <= 64 {
     transition value == 0 {
         true -> 64,
         _ -> count_nonzero(value)
     }
+
     machine count_nonzero(
         shifted_0: u64
     ) -> u64
         requires shifted_0 != 0
-        ensures result < 64
-    {
+        ensures result < 64 {
         let zeros_after_32: u64 = match (shifted_0 >> 32) == 0 {
             true -> 32,
             _ -> 0
@@ -252,11 +250,11 @@ public machine bi_from_i64(
         true -> make_negative(value),
         _ -> bi_from_u64(value as u64)
     }
+
     machine make_negative(
         value: i64
     ) -> BigInt
-        requires value < 0
-    {
+        requires value < 0 {
         let magnitude: u64 = match value == -9223372036854775808i64 {
             true -> 9223372036854775808u64,
             _ -> (0 - value) as u64
@@ -321,8 +319,7 @@ public machine bi_from_canonical_words(
         negative: bool,
         words: @[u64]
     ) -> BigInt
-        requires words.length >= 1
-    {
+        requires words.length >= 1 {
         transition words.length > 16 {
             true -> bi_overflow(),
             _ -> check_top(negative, words)
@@ -333,8 +330,7 @@ public machine bi_from_canonical_words(
         negative: bool,
         words: @[u64]
     ) -> BigInt
-        requires words.length >= 1 && words.length <= 16
-    {
+        requires words.length >= 1 && words.length <= 16 {
         let top_index: u64 = words.length - 1;
         transition words[top_index] == 0 {
             true -> bi_overflow(),
@@ -346,8 +342,7 @@ public machine bi_from_canonical_words(
         negative: bool,
         words: @[u64]
     ) -> BigInt
-        requires words.length >= 1 && words.length <= 16
-    {
+        requires words.length >= 1 && words.length <= 16 {
         mutable result_int: BigInt = bi_zero();
         copy_words(words, @mutable result_int, 0);
         result_int.len = words.length as u16;
@@ -364,8 +359,7 @@ public machine bi_from_canonical_words(
         word_index: u64
     )
         requires words.length <= 16 && word_index <= words.length
-        terminates by words.length - word_index
-    {
+        terminates by words.length - word_index {
         transition word_index < words.length {
             true -> {
                 result_int.limbs[word_index] = words[word_index];
@@ -468,21 +462,20 @@ public machine bi_normalize(
     ) -> u64
         requires limb_count <= 16
         ensures result <= 16
-        terminates by limb_count + limb_count + 1
-    {
+        terminates by limb_count + limb_count + 1 {
         transition limb_count == 0 {
             true -> 0,
             _ -> check_top(value, limb_count)
         }
     }
+
     machine check_top(
         value: @mutable BigInt,
         limb_count: u64
     ) -> u64
         requires limb_count >= 1, limb_count <= 16
         ensures result <= 16
-        terminates by limb_count + limb_count
-    {
+        terminates by limb_count + limb_count {
         transition value.limbs[limb_count - 1] != 0 {
             true -> limb_count,
             _ -> trim(value, limb_count - 1)
@@ -535,20 +528,19 @@ public machine bi_abs(
 public machine bi_bit_length(
     value: BigInt
 ) -> u64
-    ensures result <= 1024
-{
+    ensures result <= 1024 {
     let limb_count: u64 = value.len as u64;
     transition value.overflow == 0 && limb_count >= 1 && limb_count <= 16 {
         true -> compute_bit_length(value, limb_count),
         _ -> 0
     }
+
     machine compute_bit_length(
         value: BigInt,
         limb_count: u64
     ) -> u64
         requires limb_count >= 1, limb_count <= 16
-        ensures result <= 1024
-    {
+        ensures result <= 1024 {
         let top_limb: u64 = value.limbs[limb_count - 1];
         let leading_zeros: u64 = clz64(top_limb);
         let top_bits: u64 = 64 - leading_zeros;
@@ -586,6 +578,7 @@ public machine bi_to_i64(
             false
         }
     }
+
     machine convert(
         value: BigInt,
         out: @mutable i64
@@ -598,6 +591,7 @@ public machine bi_to_i64(
             _ -> convert_one(value.neg != 0, value.limbs[0], out)
         }
     }
+
     machine convert_one(
         is_negative: bool,
         limb: u64,
@@ -649,6 +643,7 @@ public machine bi_cmp_mag(
         true -> CMP_LT,
         _ -> check_gt(left, right, left_len, right_len)
     }
+
     machine check_gt(
         left: BigInt,
         right: BigInt,
@@ -660,6 +655,7 @@ public machine bi_cmp_mag(
             _ -> check_limbs(left, right, left_len)
         }
     }
+
     machine check_limbs(
         left: BigInt,
         right: BigInt,
@@ -684,27 +680,27 @@ public machine bi_cmp_mag(
             }
         }
     }
+
     machine compare_limbs_loop(
         left: BigInt,
         right: BigInt,
         limb_count: u64
     ) -> u8
         requires limb_count <= 16
-        terminates by limb_count + limb_count + limb_count
-    {
+        terminates by limb_count + limb_count + limb_count {
         transition limb_count == 0 {
             true -> CMP_EQ,
             _ -> compare_limb_at(left, right, limb_count - 1)
         }
     }
+
     machine compare_limb_at(
         left: BigInt,
         right: BigInt,
         limb_index: u64
     ) -> u8
         requires limb_index < 16
-        terminates by limb_index + limb_index + limb_index + 2
-    {
+        terminates by limb_index + limb_index + limb_index + 2 {
         let left_limb: u64 = left.limbs[limb_index];
         let right_limb: u64 = right.limbs[limb_index];
         transition left_limb < right_limb {
@@ -712,6 +708,7 @@ public machine bi_cmp_mag(
             _ -> compare_limb_gt(left, right, limb_index, left_limb, right_limb)
         }
     }
+
     machine compare_limb_gt(
         left: BigInt,
         right: BigInt,
@@ -720,8 +717,7 @@ public machine bi_cmp_mag(
         right_limb: u64
     ) -> u8
         requires limb_index < 16
-        terminates by limb_index + limb_index + limb_index + 1
-    {
+        terminates by limb_index + limb_index + limb_index + 1 {
         transition left_limb > right_limb {
             true -> CMP_GT,
             _ -> compare_limbs_loop(left, right, limb_index)
@@ -737,6 +733,7 @@ public machine bi_cmp(
         true -> CMP_UNORDERED,
         _ -> cmp_signs(left, right)
     }
+
     machine cmp_signs(
         left: BigInt,
         right: BigInt
@@ -748,6 +745,7 @@ public machine bi_cmp(
             _ -> compare_opposite_signs(left, right, left_neg, right_neg)
         }
     }
+
     machine compare_opposite_signs(
         left: BigInt,
         right: BigInt,
@@ -759,6 +757,7 @@ public machine bi_cmp(
             _ -> compare_same_sign(left, right, left_neg)
         }
     }
+
     machine compare_same_sign(
         left: BigInt,
         right: BigInt,
@@ -770,6 +769,7 @@ public machine bi_cmp(
             _ -> mag_order
         }
     }
+
     machine invert_order(
         mag_order: u8
     ) -> u8 {
@@ -858,11 +858,11 @@ machine bi_add_mag(
         limb_index: u64,
         carry_limb: u64
     )
-        requires limb_index < 16
-    {
+        requires limb_index < 16 {
         result_int.limbs[limb_index] = carry_limb;
         result_int.len = (limb_index + 1) as u16;
     }
+
     machine add_limbs_loop(
         left: BigInt,
         right: BigInt,
@@ -872,13 +872,13 @@ machine bi_add_mag(
         carry: u64
     ) -> u64
         requires limb_limit <= 16, limb_index <= limb_limit
-        terminates by 2 * (limb_limit - limb_index) + 1
-    {
+        terminates by 2 * (limb_limit - limb_index) + 1 {
         transition limb_index < limb_limit {
             true -> add_limb_step(left, right, result_int, limb_index, limb_limit, carry),
             _ -> carry
         }
     }
+
     machine add_limb_step(
         left: BigInt,
         right: BigInt,
@@ -888,8 +888,7 @@ machine bi_add_mag(
         carry: u64
     ) -> u64
         requires limb_limit <= 16, limb_index < limb_limit
-        terminates by 2 * (limb_limit - limb_index)
-    {
+        terminates by 2 * (limb_limit - limb_index) {
         let left_limb: u64 = match limb_index < (left.len as u64) {
             true -> left.limbs[limb_index],
             _ -> 0
@@ -953,13 +952,13 @@ machine bi_sub_mag(
         borrow: u64
     )
         requires limb_limit <= 16, limb_index <= limb_limit
-        terminates by 2 * (limb_limit - limb_index) + 1
-    {
+        terminates by 2 * (limb_limit - limb_index) + 1 {
         transition limb_index < limb_limit {
             true -> sub_limb_step(left, right, result_int, limb_index, limb_limit, borrow),
             _ -> {}
         }
     }
+
     machine sub_limb_step(
         left: BigInt,
         right: BigInt,
@@ -969,8 +968,7 @@ machine bi_sub_mag(
         borrow: u64
     )
         requires limb_limit <= 16, limb_index < limb_limit
-        terminates by 2 * (limb_limit - limb_index)
-    {
+        terminates by 2 * (limb_limit - limb_index) {
         let left_limb: u64 = left.limbs[limb_index];
         let right_limb: u64 = match limb_index < (right.len as u64) {
             true -> right.limbs[limb_index],
@@ -1003,6 +1001,7 @@ public machine bi_add(
         true -> bi_overflow(),
         _ -> check_zero(left, right)
     }
+
     machine check_zero(
         left: BigInt,
         right: BigInt
@@ -1016,6 +1015,7 @@ public machine bi_add(
                 }
         }
     }
+
     machine dispatch(
         left: BigInt,
         right: BigInt
@@ -1034,6 +1034,7 @@ public machine bi_add(
             _ -> subtract_opposite_signs(left, right)
         }
     }
+
     machine subtract_opposite_signs(
         left: BigInt,
         right: BigInt
@@ -1080,6 +1081,7 @@ public machine bi_mul(
         true -> bi_overflow(),
         _ -> check_zero(left, right)
     }
+
     machine check_zero(
         left: BigInt,
         right: BigInt
@@ -1109,6 +1111,7 @@ public machine bi_mul(
                 }
         }
     }
+
     machine mul_one_limb(
         left_limb: u64,
         right_limb: u64,
@@ -1124,6 +1127,7 @@ public machine bi_mul(
         };
         result_int
     }
+
     machine mul_body(
         left: BigInt,
         right: BigInt
@@ -1160,6 +1164,7 @@ public machine bi_mul(
             }
         }
     }
+
     machine mul_outer_loop(
         left: BigInt,
         right: BigInt,
@@ -1169,13 +1174,13 @@ public machine bi_mul(
         right_len: u64
     ) -> bool
         requires left_len <= 16, right_len <= 16, left_index <= left_len
-        terminates by 2 * (left_len - left_index) + 1
-    {
+        terminates by 2 * (left_len - left_index) + 1 {
         transition left_index < left_len {
             true -> mul_outer_step(left, right, result_int, left_index, left_len, right_len),
             _ -> false
         }
     }
+
     machine mul_outer_step(
         left: BigInt,
         right: BigInt,
@@ -1185,8 +1190,7 @@ public machine bi_mul(
         right_len: u64
     ) -> bool
         requires left_len <= 16, right_len <= 16, left_index < left_len
-        terminates by 2 * (left_len - left_index)
-    {
+        terminates by 2 * (left_len - left_index) {
         transition left.limbs[left_index] == 0u64 {
             true -> mul_outer_loop(left, right, result_int, left_index + 1, left_len, right_len),
             _ -> {
@@ -1198,6 +1202,7 @@ public machine bi_mul(
             }
         }
     }
+
     machine mul_inner_loop(
         left_word: u64,
         right: BigInt,
@@ -1208,13 +1213,13 @@ public machine bi_mul(
         carry: u64
     ) -> bool
         requires left_index < 16, right_len <= 16, right_index <= right_len
-        terminates by 3 * (right_len - right_index) + 2
-    {
+        terminates by 3 * (right_len - right_index) + 2 {
         transition right_index < right_len {
             true -> mul_inner_step(left_word, right, result_int, left_index, right_index, right_len, carry),
             _ -> store_carry(result_int, left_index + right_len, carry)
         }
     }
+
     machine store_carry(
         result_int: @mutable BigInt,
         dest_index: u64,
@@ -1230,27 +1235,27 @@ public machine bi_mul(
             }
         }
     }
+
     machine propagate_carry(
         result_int: @mutable BigInt,
         dest_index: u64,
         carry: u64
     ) -> bool
         requires dest_index <= 16
-        terminates by 2 * (16 - dest_index) + 1
-    {
+        terminates by 2 * (16 - dest_index) + 1 {
         transition dest_index < 16 {
             true -> add_carry_limb(result_int, dest_index, carry),
             _ -> true
         }
     }
+
     machine add_carry_limb(
         result_int: @mutable BigInt,
         dest_index: u64,
         carry: u64
     ) -> bool
         requires dest_index < 16
-        terminates by 2 * (16 - dest_index)
-    {
+        terminates by 2 * (16 - dest_index) {
         let current_limb: u64 = result_int.limbs[dest_index];
         let limb_sum: u64 = u64_wrap_add(current_limb, carry);
         result_int.limbs[dest_index] = limb_sum;
@@ -1259,6 +1264,7 @@ public machine bi_mul(
             _ -> false
         }
     }
+
     machine mul_inner_step(
         left_word: u64,
         right: BigInt,
@@ -1269,8 +1275,7 @@ public machine bi_mul(
         carry: u64
     ) -> bool
         requires left_index < 16, right_len <= 16, right_index < right_len
-        terminates by 3 * (right_len - right_index) + 1
-    {
+        terminates by 3 * (right_len - right_index) + 1 {
         let product_pair: Mul64Pair = u64_mul_wide(left_word, right.limbs[right_index]);
         let dest_index: u64 = left_index + right_index;
         transition dest_index >= 16 {
@@ -1282,6 +1287,7 @@ public machine bi_mul(
             _ -> accumulate_product(left_word, right, result_int, left_index, right_index, right_len, dest_index, product_pair.lo, product_pair.hi, carry)
         }
     }
+
     machine accumulate_product(
         left_word: u64,
         right: BigInt,
@@ -1295,8 +1301,7 @@ public machine bi_mul(
         carry: u64
     ) -> bool
         requires left_index < 16, right_len <= 16, right_index < right_len, dest_index < 16
-        terminates by 3 * (right_len - right_index)
-    {
+        terminates by 3 * (right_len - right_index) {
         let current_limb: u64 = result_int.limbs[dest_index];
         let partial_sum: u64 = u64_wrap_add(current_limb, prod_low);
         let carry_from_prod: u64 = match partial_sum < current_limb {
@@ -1354,8 +1359,7 @@ public machine bi_square(
         value: BigInt,
         limb_len: u64
     ) -> BigInt
-        requires limb_len >= 2u64 && limb_len <= 8u64
-    {
+        requires limb_len >= 2u64 && limb_len <= 8u64 {
         mutable acc: BigInt = bi_zero();
         let out_len: u64 = limb_len * 2u64;
         cross_outer(value, @mutable acc, 0u64, limb_len);
@@ -1373,8 +1377,7 @@ public machine bi_square(
         limb_len: u64
     )
         requires limb_len <= 8u64 && i <= limb_len
-        terminates by limb_len - i
-    {
+        terminates by limb_len - i {
         transition i < limb_len {
             false -> {},
             true -> {
@@ -1400,8 +1403,7 @@ public machine bi_square(
         carry: u64
     )
         requires limb_len <= 8u64 && i < limb_len && j <= limb_len
-        terminates by limb_len - j
-    {
+        terminates by limb_len - j {
         transition j < limb_len {
             false -> {
                 let end_pos: u64 = i + limb_len;
@@ -1434,8 +1436,7 @@ public machine bi_square(
         carry: u64
     )
         requires pos <= 16u64
-        terminates by 16u64 - pos
-    {
+        terminates by 16u64 - pos {
         transition carry == 0u64 || pos >= 16u64 {
             true -> {},
             _ -> {
@@ -1457,8 +1458,7 @@ public machine bi_square(
         bit_carry: u64
     )
         requires out_len <= 16u64 && k <= out_len
-        terminates by out_len - k
-    {
+        terminates by out_len - k {
         transition k < out_len {
             false -> {},
             true -> {
@@ -1477,8 +1477,7 @@ public machine bi_square(
         carry: u64
     )
         requires limb_len <= 8u64 && i <= limb_len
-        terminates by limb_len - i
-    {
+        terminates by limb_len - i {
         transition i < limb_len {
             false -> {},
             true -> {
@@ -1529,6 +1528,7 @@ public machine bi_shl_bits(
         true -> bi_overflow(),
         _ -> check_zero(value, bits)
     }
+
     machine check_zero(
         value: BigInt,
         bits: u64
@@ -1538,6 +1538,7 @@ public machine bi_shl_bits(
             _ -> check_range(value, bits)
         }
     }
+
     machine check_range(
         value: BigInt,
         bits: u64
@@ -1548,12 +1549,12 @@ public machine bi_shl_bits(
             _ -> shift_left_limbs(value, bits)
         }
     }
+
     machine shift_left_limbs(
         value: BigInt,
         bits: u64
     ) -> BigInt
-        requires bits <= 1024
-    {
+        requires bits <= 1024 {
         mutable result_int: BigInt = bi_zero();
         let word_shift: u64 = bits / 64;
         let bit_shift: u64 = bits % 64;
@@ -1592,15 +1593,16 @@ public machine bi_shl_bits(
         };
         result_int
     }
+
     machine put_top(
         result_int: @mutable BigInt,
         limb_index: u64,
         carry_limb: u64
     )
-        requires limb_index < 16
-    {
+        requires limb_index < 16 {
         result_int.limbs[limb_index] = carry_limb;
     }
+
     machine shift_left_loop(
         value: BigInt,
         result_int: @mutable BigInt,
@@ -1611,13 +1613,13 @@ public machine bi_shl_bits(
         carry: u64
     ) -> u64
         requires limb_count <= 16, limb_index <= limb_count, word_shift <= 16, bit_shift < 64
-        terminates by 2 * (limb_count - limb_index) + 1
-    {
+        terminates by 2 * (limb_count - limb_index) + 1 {
         transition limb_index < limb_count {
             true -> shift_left_step(value, result_int, limb_index, limb_count, word_shift, bit_shift, carry),
             _ -> carry
         }
     }
+
     machine shift_left_step(
         value: BigInt,
         result_int: @mutable BigInt,
@@ -1628,8 +1630,7 @@ public machine bi_shl_bits(
         carry: u64
     ) -> u64
         requires limb_count <= 16, limb_index < limb_count, word_shift <= 16, bit_shift < 64
-        terminates by 2 * (limb_count - limb_index)
-    {
+        terminates by 2 * (limb_count - limb_index) {
         let limb: u64 = value.limbs[limb_index];
         let dest_index: u64 = limb_index + word_shift;
         let shifted_word: u64 = match bit_shift == 0 {
@@ -1648,12 +1649,12 @@ public machine bi_shl_bits(
             _ -> shift_left_loop(value, result_int, limb_index + 1, limb_count, word_shift, bit_shift, next_carry)
         }
     }
+
     machine shift_right_carry(
         limb: u64,
         bit_shift: u64
     ) -> u64
-        requires bit_shift >= 1, bit_shift < 64
-    {
+        requires bit_shift >= 1, bit_shift < 64 {
         limb >>((64 - bit_shift) as u8)
     }
 }
@@ -1666,6 +1667,7 @@ public machine bi_shr_bits_mag(
         true -> bi_overflow(),
         _ -> check_zero(value, bits)
     }
+
     machine check_zero(
         value: BigInt,
         bits: u64
@@ -1675,6 +1677,7 @@ public machine bi_shr_bits_mag(
             _ -> shift_right_limbs(value, bits)
         }
     }
+
     machine shift_right_limbs(
         value: BigInt,
         bits: u64
@@ -1690,14 +1693,14 @@ public machine bi_shr_bits_mag(
             _ -> run_shift_right(value, word_shift, bit_shift, limb_count)
         }
     }
+
     machine run_shift_right(
         value: BigInt,
         word_shift: u64,
         bit_shift: u64,
         limb_count: u64
     ) -> BigInt
-        requires limb_count <= 16, word_shift < limb_count, bit_shift < 64
-    {
+        requires limb_count <= 16, word_shift < limb_count, bit_shift < 64 {
         mutable result_int: BigInt = bi_zero();
         let out_limbs: u64 = limb_count - word_shift;
         shift_right_loop(value, @mutable result_int, 0, out_limbs, word_shift, bit_shift, limb_count);
@@ -1705,6 +1708,7 @@ public machine bi_shr_bits_mag(
         bi_normalize(@mutable result_int);
         result_int
     }
+
     machine shift_right_loop(
         value: BigInt,
         result_int: @mutable BigInt,
@@ -1715,13 +1719,13 @@ public machine bi_shr_bits_mag(
         limb_count: u64
     )
         requires limb_count <= 16, out_limbs <= 16, word_shift < 16, limb_index <= out_limbs, word_shift + out_limbs == limb_count, bit_shift < 64
-        terminates by 2 * (out_limbs - limb_index) + 1
-    {
+        terminates by 2 * (out_limbs - limb_index) + 1 {
         transition limb_index < out_limbs {
             true -> shift_right_step(value, result_int, limb_index, out_limbs, word_shift, bit_shift, limb_count),
             _ -> {}
         }
     }
+
     machine shift_right_step(
         value: BigInt,
         result_int: @mutable BigInt,
@@ -1732,8 +1736,7 @@ public machine bi_shr_bits_mag(
         limb_count: u64
     )
         requires limb_count <= 16, out_limbs <= 16, word_shift < 16, limb_index < out_limbs, word_shift + out_limbs == limb_count, bit_shift < 64
-        terminates by 2 * (out_limbs - limb_index)
-    {
+        terminates by 2 * (out_limbs - limb_index) {
         let source_index: u64 = limb_index + word_shift;
         let low_part: u64 = match source_index < 16 {
             true -> read_shifted_right(value, source_index, bit_shift),
@@ -1748,22 +1751,22 @@ public machine bi_shr_bits_mag(
             _ -> shift_right_loop(value, result_int, limb_index + 1, out_limbs, word_shift, bit_shift, limb_count)
         }
     }
+
     machine read_shifted_right(
         value: BigInt,
         source_index: u64,
         bit_shift: u64
     ) -> u64
-        requires source_index < 16, bit_shift < 64
-    {
+        requires source_index < 16, bit_shift < 64 {
         value.limbs[source_index] >>(bit_shift as u8)
     }
+
     machine read_carry_left(
         value: BigInt,
         limb_index: u64,
         bit_shift: u64
     ) -> u64
-        requires limb_index < 16, bit_shift >= 1, bit_shift < 64
-    {
+        requires limb_index < 16, bit_shift >= 1, bit_shift < 64 {
         u64_wrap_shl(value.limbs[limb_index], 64 - bit_shift)
     }
 }
@@ -1775,8 +1778,7 @@ public machine bi_shr_bits_mag(
 machine word_trailing_bits(
     word: u64
 ) -> u64
-    ensures result <= 64
-{
+    ensures result <= 64 {
     let lowest: u64 = word & u64_wrap_sub(0, word);
     64 - clz64(u64_wrap_sub(lowest, 1))
 }
@@ -1784,17 +1786,16 @@ machine word_trailing_bits(
 machine trailing_bits(
     value: BigInt
 ) -> u64
-    ensures result <= 1024
-{
+    ensures result <= 1024 {
     scan_limbs(value, 0)
+
     machine scan_limbs(
         value: BigInt,
         limb_index: u64
     ) -> u64
         requires limb_index <= 16
         ensures result <= 1024
-        terminates by 16 - limb_index
-    {
+        terminates by 16 - limb_index {
         transition limb_index < 16 && limb_index < (value.len as u64) {
             true -> {
                 let word: u64 = value.limbs[limb_index];
@@ -1841,6 +1842,7 @@ public machine bi_div_rem(
         true -> BigDivRem { q: bi_zero(), r: bi_zero(), ok: false },
         _ -> check_single(dividend, divisor)
     }
+
     machine check_single(
         dividend: BigInt,
         divisor: BigInt
@@ -1882,6 +1884,7 @@ public machine bi_div_rem(
                 }
         }
     }
+
     machine check_mag(
         dividend: BigInt,
         divisor: BigInt
@@ -1909,6 +1912,7 @@ public machine bi_div_rem(
                 }
         }
     }
+
     machine div_power_of_two(
         dividend: BigInt,
         divisor: BigInt
@@ -1933,6 +1937,7 @@ public machine bi_div_rem(
         };
         BigDivRem { q: quotient, r: remainder, ok: true }
     }
+
     // Base-2^32 Knuth Algorithm D (single-32-bit-word fast path + full D1..D8).
     // All intermediate arithmetic fits strictly within u64 without u128.
     machine run_div(
@@ -1946,23 +1951,23 @@ public machine bi_div_rem(
             _ -> run_knuth(dividend, divisor, abs_dividend, abs_divisor)
         }
     }
+
     machine unpack_u32_words(
         src: BigInt,
         dst: @mutable [u32]
     ) -> u64
         requires src.len > 0 && src.len <= 16 && dst.length >= 32
-        ensures result <= 32
-    {
+        ensures result <= 32 {
         fill_words(src, dst, 0);
         trim_words(dst, (src.len as u64) * 2)
+
         machine fill_words(
             src: BigInt,
             dst: @mutable [u32],
             limb_index: u64
         )
             requires src.len <= 16 && dst.length >= 32 && limb_index <= 16
-            terminates by 16 - limb_index
-        {
+            terminates by 16 - limb_index {
             transition limb_index < (src.len as u64) && limb_index < 16 {
                 true -> {
                     let limb: u64 = src.limbs[limb_index];
@@ -1973,14 +1978,14 @@ public machine bi_div_rem(
                 _ -> {}
             }
         }
+
         machine trim_words(
             words: @mutable [u32],
             word_len: u64
         ) -> u64
             requires word_len <= 32 && words.length >= 32
             ensures result <= word_len
-            terminates by word_len
-        {
+            terminates by word_len {
             transition word_len == 0 {
                 true -> 0,
                 _ -> {
@@ -1992,18 +1997,19 @@ public machine bi_div_rem(
             }
         }
     }
+
     machine pack_u32_words(
         words: @[u32],
         word_count: u64
     ) -> BigInt
-        requires word_count <= 32 && word_count <= words.length
-    {
+        requires word_count <= 32 && word_count <= words.length {
         mutable out: BigInt = bi_zero();
         let limb_count: u64 = (word_count + 1) / 2;
         pack_limbs(words, word_count, @mutable out, 0, limb_count);
         out.len = limb_count as u16;
         bi_normalize(@mutable out);
         out
+
         machine pack_limbs(
             words: @[u32],
             word_count: u64,
@@ -2012,8 +2018,7 @@ public machine bi_div_rem(
             limb_count: u64
         )
             requires word_count <= 32 && word_count <= words.length && limb_count <= 16 && limb_index <= limb_count
-            terminates by limb_count - limb_index
-        {
+            terminates by limb_count - limb_index {
             transition limb_index < limb_count {
                 true -> {
                     let lo_index: u64 = limb_index * 2;
@@ -2026,29 +2031,30 @@ public machine bi_div_rem(
                 _ -> {}
             }
         }
+
         machine read_word_or_zero(
             words: @[u32],
             word_count: u64,
             index: u64
         ) -> u64
             requires word_count <= words.length
-            ensures result <= 4294967295u64
-        {
+            ensures result <= 4294967295u64 {
             transition index < word_count {
                 true -> words[index] as u64,
                 _ -> 0
             }
         }
     }
+
     machine shl_u32_words(
         words: @mutable [u32],
         word_len: u64,
         shift: u64
     ) -> u64
         requires word_len <= 32 && word_len <= words.length && shift > 0 && shift < 32
-        ensures result <= 4294967295u64
-    {
+        ensures result <= 4294967295u64 {
         shl_loop(words, word_len, shift, 0, 0)
+
         machine shl_loop(
             words: @mutable [u32],
             word_len: u64,
@@ -2058,8 +2064,7 @@ public machine bi_div_rem(
         ) -> u64
             requires word_len <= 32 && word_len <= words.length && shift > 0 && shift < 32 && index <= word_len && carry <= 4294967295u64
             ensures result <= 4294967295u64
-            terminates by word_len - index
-        {
+            terminates by word_len - index {
             transition index < word_len {
                 true -> {
                     let shifted: u64 = u64_wrap_shl(words[index] as u64, shift) | carry;
@@ -2070,14 +2075,15 @@ public machine bi_div_rem(
             }
         }
     }
+
     machine shr_u32_words(
         words: @mutable [u32],
         word_len: u64,
         shift: u64
     )
-        requires word_len <= 32 && word_len <= words.length && shift > 0 && shift < 32
-    {
+        requires word_len <= 32 && word_len <= words.length && shift > 0 && shift < 32 {
         shr_loop(words, word_len, shift, 0);
+
         machine shr_loop(
             words: @mutable [u32],
             word_len: u64,
@@ -2085,8 +2091,7 @@ public machine bi_div_rem(
             index: u64
         )
             requires word_len <= 32 && word_len <= words.length && shift > 0 && shift < 32 && index <= word_len
-            terminates by word_len - index
-        {
+            terminates by word_len - index {
             transition index < word_len {
                 true -> {
                     let lo: u64 = (words[index] as u64) >>(shift as u8);
@@ -2097,20 +2102,21 @@ public machine bi_div_rem(
                 _ -> {}
             }
         }
+
         machine read_next_high(
             words: @mutable [u32],
             word_len: u64,
             shift: u64,
             index: u64
         ) -> u64
-            requires word_len <= words.length && shift > 0 && shift < 32 && index < word_len
-        {
+            requires word_len <= words.length && shift > 0 && shift < 32 && index < word_len {
             transition index + 1 < word_len {
                 true -> u64_wrap_shl(words[index + 1] as u64, 32 - shift) & 4294967295u64,
                 _ -> 0
             }
         }
     }
+
     machine div_single_u32(
         u_words: @[u32],
         u_len: u64,
@@ -2126,8 +2132,7 @@ public machine bi_div_rem(
             && divisor_word <= 4294967295u64
             && index <= u_len
             && rem < divisor_word
-        terminates by index
-    {
+        terminates by index {
         transition index == 0 {
             true -> rem,
             _ -> {
@@ -2138,6 +2143,7 @@ public machine bi_div_rem(
             }
         }
     }
+
     machine refine_q_hat(
         q_hat: @mutable u64,
         r_hat: @mutable u64,
@@ -2145,8 +2151,7 @@ public machine bi_div_rem(
         v_second: u64,
         u_lo: u64
     )
-        requires v_hi <= 4294967295u64 && v_second <= 4294967295u64 && u_lo <= 4294967295u64
-    {
+        requires v_hi <= 4294967295u64 && v_second <= 4294967295u64 && u_lo <= 4294967295u64 {
         transition $r_hat < 4294967296u64 && $q_hat > 0 && $q_hat <= 4294967295u64 {
             true -> {
                 let lhs: u64 = $q_hat * v_second;
@@ -2162,6 +2167,7 @@ public machine bi_div_rem(
             _ -> {}
         }
     }
+
     machine mul_sub_words(
         u_words: @mutable [u32],
         v_words: @[u32],
@@ -2169,9 +2175,9 @@ public machine bi_div_rem(
         v_len: u64,
         q_hat: u64
     ) -> bool
-        requires v_len >= 2 && v_len <= 32 && offset <= 32 && v_len <= v_words.length && offset + v_len < u_words.length && q_hat <= 4294967295u64
-    {
+        requires v_len >= 2 && v_len <= 32 && offset <= 32 && v_len <= v_words.length && offset + v_len < u_words.length && q_hat <= 4294967295u64 {
         sub_loop(u_words, v_words, offset, v_len, q_hat, 0, 0, 0)
+
         machine sub_loop(
             u_words: @mutable [u32],
             v_words: @[u32],
@@ -2191,8 +2197,7 @@ public machine bi_div_rem(
                 && index <= v_len
                 && prod_carry <= 4294967295u64
                 && sub_borrow <= 1
-            terminates by v_len - index
-        {
+            terminates by v_len - index {
             transition index < v_len {
                 true -> {
                     let prod: u64 = q_hat * (v_words[index] as u64) + prod_carry;
@@ -2228,15 +2233,16 @@ public machine bi_div_rem(
             }
         }
     }
+
     machine add_back_words(
         u_words: @mutable [u32],
         v_words: @[u32],
         offset: u64,
         v_len: u64
     )
-        requires v_len >= 2 && v_len <= 32 && offset <= 32 && v_len <= v_words.length && offset + v_len < u_words.length
-    {
+        requires v_len >= 2 && v_len <= 32 && offset <= 32 && v_len <= v_words.length && offset + v_len < u_words.length {
         add_loop(u_words, v_words, offset, v_len, 0, 0);
+
         machine add_loop(
             u_words: @mutable [u32],
             v_words: @[u32],
@@ -2246,8 +2252,7 @@ public machine bi_div_rem(
             carry: u64
         )
             requires v_len >= 2 && v_len <= 32 && offset <= 32 && v_len <= v_words.length && offset + v_len < u_words.length && index <= v_len && carry <= 1
-            terminates by v_len - index
-        {
+            terminates by v_len - index {
             transition index < v_len {
                 true -> {
                     let sum: u64 = (u_words[offset + index] as u64) + (v_words[index] as u64) + carry;
@@ -2261,6 +2266,7 @@ public machine bi_div_rem(
             }
         }
     }
+
     machine knuth_loop(
         u_words: @mutable [u32],
         v_words: @[u32],
@@ -2279,8 +2285,7 @@ public machine bi_div_rem(
             && step_plus_one <= 32
             && step_plus_one <= q_words.length
             && step_plus_one + v_len <= u_words.length
-        terminates by step_plus_one
-    {
+        terminates by step_plus_one {
         transition step_plus_one == 0 {
             true -> {},
             _ -> {
@@ -2322,6 +2327,7 @@ public machine bi_div_rem(
             }
         }
     }
+
     machine apply_div_signs(
         dividend: BigInt,
         divisor: BigInt,
@@ -2344,14 +2350,14 @@ public machine bi_div_rem(
         };
         BigDivRem { q: quotient, r: remainder, ok: true }
     }
+
     machine run_knuth(
         dividend: BigInt,
         divisor: BigInt,
         abs_dividend: BigInt,
         abs_divisor: BigInt
     ) -> BigDivRem
-        requires abs_dividend.len > 0 && abs_dividend.len <= 16 && abs_divisor.len > 0 && abs_divisor.len <= 16
-    {
+        requires abs_dividend.len > 0 && abs_dividend.len <= 16 && abs_divisor.len > 0 && abs_divisor.len <= 16 {
         mutable u_words: [u32; 33] = [
             0u32,
             0u32,
@@ -2478,6 +2484,7 @@ public machine bi_div_rem(
             }
         }
     }
+
     machine run_knuth_multi(
         dividend: BigInt,
         divisor: BigInt,
@@ -2487,8 +2494,7 @@ public machine bi_div_rem(
         u_len: u64,
         v_len: u64
     ) -> BigDivRem
-        requires v_len >= 2 && v_len <= u_len && u_len <= 32 && u_words.length >= 33 && v_words.length >= 32 && q_words.length >= 32
-    {
+        requires v_len >= 2 && v_len <= u_len && u_len <= 32 && u_words.length >= 33 && v_words.length >= 32 && q_words.length >= 32 {
         let v_top: u64 = v_words[v_len - 1] as u64;
         let clz: u64 = clz64(v_top);
         transition clz < 32 || clz >= 64 {
@@ -2538,6 +2544,7 @@ public machine bi_gcd(
         true -> bi_overflow(),
         _ -> start_gcd(abs_left, abs_right)
     }
+
     machine start_gcd(
         abs_left: BigInt,
         abs_right: BigInt
@@ -2552,6 +2559,7 @@ public machine bi_gcd(
             }
         }
     }
+
     machine strip_common_twos(
         abs_left: BigInt,
         abs_right: BigInt
@@ -2566,25 +2574,25 @@ public machine bi_gcd(
             _ -> gcd_loop(abs_left, abs_right, 0)
         }
     }
+
     machine gcd_u64(
         current_a: u64,
         current_b: u64
     ) -> u64
-        terminates by current_b
-    {
+        terminates by current_b {
         transition current_b == 0 {
             true -> current_a,
             _ -> gcd_u64(current_b, current_a % current_b)
         }
     }
+
     machine gcd_loop(
         current_a: BigInt,
         current_b: BigInt,
         iteration_count: u64
     ) -> BigInt
         requires iteration_count <= 2048
-        terminates by 3 * (2048 - iteration_count) + 2
-    {
+        terminates by 3 * (2048 - iteration_count) + 2 {
         transition current_b.len == 0 {
             true -> current_a,
             _ ->
@@ -2594,14 +2602,14 @@ public machine bi_gcd(
                 }
         }
     }
+
     machine gcd_fast_path(
         current_a: BigInt,
         current_b: BigInt,
         iteration_count: u64
     ) -> BigInt
         requires iteration_count < 2048
-        terminates by 3 * (2048 - iteration_count) + 1
-    {
+        terminates by 3 * (2048 - iteration_count) + 1 {
         transition current_a.len == 1 && current_b.len == 1 {
             true -> bi_from_u64(gcd_u64(current_a.limbs[0], current_b.limbs[0])),
             _ ->
@@ -2611,14 +2619,14 @@ public machine bi_gcd(
                 }
         }
     }
+
     machine gcd_divide_step(
         current_a: BigInt,
         current_b: BigInt,
         iteration_count: u64
     ) -> BigInt
         requires iteration_count < 2048
-        terminates by 3 * (2048 - iteration_count)
-    {
+        terminates by 3 * (2048 - iteration_count) {
         let division: BigDivRem = bi_div_rem(current_a, current_b);
         transition division.ok {
             true -> gcd_loop(current_b, division.r, iteration_count + 1),
@@ -2683,6 +2691,7 @@ public machine br_new(
         true -> br_invalid(),
         _ -> reduce(num, den)
     }
+
     machine reduce(
         num: BigInt,
         den: BigInt
@@ -2692,6 +2701,7 @@ public machine br_new(
             _ -> normalize_sign(num, den)
         }
     }
+
     machine normalize_sign(
         num: BigInt,
         den: BigInt
@@ -2730,6 +2740,7 @@ public machine br_new(
                 }
         }
     }
+
     machine reduce_gcd(
         signed_num: BigInt,
         abs_den: BigInt
@@ -3253,8 +3264,7 @@ machine rounded_scaled_quotient(
         negative: bool,
         rounding: u8
     ) -> RoundedQuotient
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0 {
             true -> RoundedQuotient {
                     value: round_quotient(quotient, remainder, divisor, negative, rounding),
@@ -3310,8 +3320,7 @@ machine br_floor_log2(
     num: BigInt,
     den: BigInt
 ) -> i64
-    ensures result >= -2048, result <= 2048
-{
+    ensures result >= -2048, result <= 2048 {
     let num_bits: i64 = bi_bit_length(num) as i64;
     let den_bits: i64 = bi_bit_length(den) as i64;
     let estimated_exp: i64 = num_bits - den_bits;
@@ -3337,8 +3346,7 @@ machine br_to_ieee_bits(
     frac_bits: u64,
     rounding: u8
 ) -> u64
-    requires exp_bits >= 2, exp_bits <= 11, frac_bits >= 1, frac_bits <= 52, exp_bits + frac_bits <= 63
-{
+    requires exp_bits >= 2, exp_bits <= 11, frac_bits >= 1, frac_bits <= 52, exp_bits + frac_bits <= 63 {
     let sign_shift: u64 = exp_bits + frac_bits;
     let is_negative: bool = br_is_neg(rational);
     let sign: u64 = match is_negative {
@@ -3349,6 +3357,7 @@ machine br_to_ieee_bits(
         true -> ((((1u64 << (exp_bits as u8)) - 1) << (frac_bits as u8)) | (1u64 << ((frac_bits - 1) as u8))),
         _ -> check_zero(rational, exp_bits, frac_bits, rounding, is_negative, sign)
     }
+
     machine check_zero(
         rational: BigRational,
         exp_bits: u64,
@@ -3357,13 +3366,13 @@ machine br_to_ieee_bits(
         is_negative: bool,
         sign: u64
     ) -> u64
-        requires exp_bits >= 2, exp_bits <= 11, frac_bits >= 1, frac_bits <= 52
-    {
+        requires exp_bits >= 2, exp_bits <= 11, frac_bits >= 1, frac_bits <= 52 {
         transition rational.num.len == 0 {
             true -> sign,
             _ -> convert(rational, exp_bits, frac_bits, rounding, is_negative, sign)
         }
     }
+
     machine convert(
         rational: BigRational,
         exp_bits: u64,
@@ -3372,8 +3381,7 @@ machine br_to_ieee_bits(
         is_negative: bool,
         sign: u64
     ) -> u64
-        requires exp_bits >= 2, exp_bits <= 11, frac_bits >= 1, frac_bits <= 52
-    {
+        requires exp_bits >= 2, exp_bits <= 11, frac_bits >= 1, frac_bits <= 52 {
         let bias_u64: u64 = (1u64 << ((exp_bits - 1) as u8)) - 1;
         let bias: i64 = (
             match bias_u64 <= 1023 {
@@ -3402,13 +3410,13 @@ machine br_to_ieee_bits(
                 }
         }
     }
+
     machine finish_subnormal(
         significand: u64,
         frac_bits: u64,
         sign: u64
     ) -> u64
-        requires frac_bits >= 1, frac_bits <= 52
-    {
+        requires frac_bits >= 1, frac_bits <= 52 {
         let min_norm: u64 = 1u64 << (frac_bits as u8);
         transition significand == 0 {
             true -> sign,
@@ -3420,6 +3428,7 @@ machine br_to_ieee_bits(
             }
         }
     }
+
     machine finish_normal(
         raw_significand: u64,
         raw_exponent: i64,
@@ -3431,8 +3440,7 @@ machine br_to_ieee_bits(
         rounding: u8,
         sign: u64
     ) -> u64
-        requires exp_bits >= 2, exp_bits <= 11, frac_bits >= 1, frac_bits <= 52, raw_exponent >= -2048, raw_exponent <= 2048, bias >= 0, bias <= 1023
-    {
+        requires exp_bits >= 2, exp_bits <= 11, frac_bits >= 1, frac_bits <= 52, raw_exponent >= -2048, raw_exponent <= 2048, bias >= 0, bias <= 1023 {
         let carry_bit: u64 = 1u64 << ((frac_bits + 1) as u8);
         let significand: u64 = match raw_significand == carry_bit {
             true -> raw_significand >> 1,
@@ -3530,8 +3538,7 @@ public machine ef_cancel_bits(
     significand: u64,
     exponent: i64
 ) -> u64
-    ensures result <= 63
-{
+    ensures result <= 63 {
     transition exponent < 0 && exponent >= -1074 && significand != 0 {
         true -> {
             let zeros: u64 = word_trailing_bits(significand);
@@ -3554,8 +3561,7 @@ machine ef_from_ieee_bits(
     exp_bits: u64,
     frac_bits: u64
 ) -> ExactFloat
-    requires exp_bits >= 2, exp_bits <= 11, frac_bits >= 1, frac_bits <= 52, exp_bits + frac_bits <= 63
-{
+    requires exp_bits >= 2, exp_bits <= 11, frac_bits >= 1, frac_bits <= 52, exp_bits + frac_bits <= 63 {
     let sign_shift: u64 = exp_bits + frac_bits;
     let is_negative: bool = ((bits >>(sign_shift as u8)) & 1) != 0;
     let exp_mask: u64 = (1u64 << (exp_bits as u8)) - 1;
@@ -3572,6 +3578,7 @@ machine ef_from_ieee_bits(
         },
         _ -> check_zero(exp_field, fraction_bits, is_negative, exp_bits, frac_bits)
     }
+
     machine check_zero(
         exp_field: u64,
         fraction_bits: u64,
@@ -3579,13 +3586,13 @@ machine ef_from_ieee_bits(
         exp_bits: u64,
         frac_bits: u64
     ) -> ExactFloat
-        requires exp_bits >= 2, exp_bits <= 11, frac_bits >= 1, frac_bits <= 52
-    {
+        requires exp_bits >= 2, exp_bits <= 11, frac_bits >= 1, frac_bits <= 52 {
         transition exp_field == 0 && fraction_bits == 0 {
             true -> ef_finite(br_signed_zero(is_negative)),
             _ -> decode_finite(exp_field, fraction_bits, is_negative, exp_bits, frac_bits)
         }
     }
+
     machine decode_finite(
         exp_field: u64,
         fraction_bits: u64,
@@ -3593,8 +3600,7 @@ machine ef_from_ieee_bits(
         exp_bits: u64,
         frac_bits: u64
     ) -> ExactFloat
-        requires exp_bits >= 2, exp_bits <= 11, frac_bits >= 1, frac_bits <= 52
-    {
+        requires exp_bits >= 2, exp_bits <= 11, frac_bits >= 1, frac_bits <= 52 {
         let bias_u64: u64 = (1u64 << ((exp_bits - 1) as u8)) - 1;
         let bias: i64 = (
             match bias_u64 <= 1023 {
@@ -3669,6 +3675,7 @@ public machine ef_add(
         true -> ef_nan(),
         _ -> check_inf(left, right, rounding)
     }
+
     machine check_inf(
         left: ExactFloat,
         right: ExactFloat,
@@ -3684,6 +3691,7 @@ public machine ef_add(
             _ -> check_one_inf(left, right, rounding)
         }
     }
+
     machine check_one_inf(
         left: ExactFloat,
         right: ExactFloat,
@@ -3699,6 +3707,7 @@ public machine ef_add(
             }
         }
     }
+
     machine add_finite(
         left: ExactFloat,
         right: ExactFloat,
@@ -3734,6 +3743,7 @@ public machine ef_mul(
         true -> ef_nan(),
         _ -> check_inf(left, right)
     }
+
     machine check_inf(
         left: ExactFloat,
         right: ExactFloat
@@ -3779,6 +3789,7 @@ public machine ef_div(
         true -> ef_nan(),
         _ -> check_inf(left, right)
     }
+
     machine check_inf(
         left: ExactFloat,
         right: ExactFloat
@@ -3788,6 +3799,7 @@ public machine ef_div(
             _ -> check_one_inf(left, right)
         }
     }
+
     machine check_one_inf(
         left: ExactFloat,
         right: ExactFloat
@@ -3802,6 +3814,7 @@ public machine ef_div(
                 }
         }
     }
+
     machine check_div_zero(
         left: ExactFloat,
         right: ExactFloat,
@@ -3826,6 +3839,7 @@ public machine ef_cmp_value(
         true -> CMP_UNORDERED,
         _ -> check_inf(left, right)
     }
+
     machine check_inf(
         left: ExactFloat,
         right: ExactFloat
@@ -3844,6 +3858,7 @@ public machine ef_cmp_value(
             _ -> check_single_inf(left, right)
         }
     }
+
     machine check_single_inf(
         left: ExactFloat,
         right: ExactFloat
@@ -3904,8 +3919,7 @@ public machine ef_to_f64_bits(
 public machine bignum_clz64(
     x: u64
 ) -> u64
-    ensures result <= 64u64
-{
+    ensures result <= 64u64 {
     clz64(x)
 }
 

@@ -86,8 +86,7 @@ machine resolve_dir_components_slice_loop(
     requires open_outcomes.length <= MAX_DIR_COMPONENTS_SLICE
     requires idx <= open_outcomes.length
     requires syscalls <= 1u64 + idx * 3u64
-    terminates by open_outcomes.length - idx
-{
+    terminates by open_outcomes.length - idx {
     transition (idx >= open_outcomes.length) {
         true -> ParentResolvePlan {
                 err: OPEN_OK,
@@ -156,8 +155,7 @@ machine verify_tree_entries_slice_loop(
     idx: u64
 ) -> TreeVerifyResult
     requires idx <= entries.length
-    terminates by entries.length - idx
-{
+    terminates by entries.length - idx {
     transition (idx >= entries.length) {
         true -> TreeVerifyResult {
                 err: VERIFY_OK,

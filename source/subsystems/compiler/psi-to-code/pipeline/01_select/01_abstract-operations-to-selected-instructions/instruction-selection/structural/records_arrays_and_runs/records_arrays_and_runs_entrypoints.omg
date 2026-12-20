@@ -10,8 +10,7 @@ public machine records_arrays_natural_chunk_width(
 ) -> u64
     requires remaining >= 1u64
     ensures result >= 1u64
-    ensures result <= remaining
-{
+    ensures result <= remaining {
     |rr|::natural_chunk_width(remaining, offset)
 }
 
@@ -32,8 +31,7 @@ public machine records_arrays_structural_operand_writes_whole_shape_into(
     frag_scratch: @mutable [|rr|::ByteRange]
 ) -> bool
     requires pointer_len <= pointers.length
-    requires fragment_len <= fragments.length
-{
+    requires fragment_len <= fragments.length {
     |ral|::structural_operand_writes_whole_shape_into(pointers, pointer_len, fragments, fragment_len, src_place, src_path_len, field_byte_size, frag_scratch)
 }
 
@@ -52,8 +50,7 @@ public machine records_arrays_emit_zero_uncovered_storage_into(
     raw_chunks_scratch: @mutable [|ral|::RaZeroChunk],
     coal_chunks_scratch: @mutable [|ral|::RaZeroChunk]
 ) -> |ral|::RaStatus
-    requires covered_len <= covered_ranges.length
-{
+    requires covered_len <= covered_ranges.length {
     |ral|::emit_zero_uncovered_storage_into(
         st,
         insts,
@@ -87,8 +84,7 @@ public machine records_arrays_emit_initialize_storage_with_covered_into(
     raw_chunks_scratch: @mutable [|ral|::RaZeroChunk],
     coal_chunks_scratch: @mutable [|ral|::RaZeroChunk]
 ) -> |ral|::RaRegResult
-    requires covered_len <= covered_ranges.length
-{
+    requires covered_len <= covered_ranges.length {
     |ral|::emit_initialize_storage_with_covered_into(
         st,
         insts,
@@ -124,8 +120,7 @@ public machine records_arrays_emit_record_establish_into(
     raw_chunks_scratch: @mutable [|ral|::RaZeroChunk],
     coal_chunks_scratch: @mutable [|ral|::RaZeroChunk]
 ) -> |ral|::RaStatus
-    requires field_count <= fields.length
-{
+    requires field_count <= fields.length {
     |ral|::emit_record_establish_into(
         st,
         insts,
@@ -162,8 +157,7 @@ public machine records_arrays_emit_structural_array_establish_into(
     raw_chunks_scratch: @mutable [|ral|::RaZeroChunk],
     coal_chunks_scratch: @mutable [|ral|::RaZeroChunk]
 ) -> |ral|::RaStatus
-    requires elem_count <= elements.length
-{
+    requires elem_count <= elements.length {
     |ral|::emit_structural_array_establish_into(
         st,
         insts,

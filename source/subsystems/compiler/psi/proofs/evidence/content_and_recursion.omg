@@ -75,8 +75,7 @@ machine cmp_u64(
     a: u64,
     b: u64
 ) -> i8
-    reaches none
-{
+    reaches none {
     match a < b {
         true -> -1i8,
         _ ->
@@ -91,8 +90,7 @@ machine cmp_u8(
     a: u8,
     b: u8
 ) -> i8
-    reaches none
-{
+    reaches none {
     match a < b {
         true -> -1i8,
         _ ->
@@ -107,8 +105,7 @@ public machine claim_projection_cmp(
     a: ContentClaimProjection,
     b: ContentClaimProjection
 ) -> i8
-    reaches none
-{
+    reaches none {
     let c1: i8 = cmp_u64(a.claim, b.claim);
     match c1 != 0i8 {
         true -> c1,
@@ -132,8 +129,7 @@ public machine address_transport_cmp(
     a: ContentBackingAddressTransport,
     b: ContentBackingAddressTransport
 ) -> i8
-    reaches none
-{
+    reaches none {
     let c1: i8 = cmp_u64(a.in_claim, b.in_claim);
     match c1 != 0i8 {
         true -> c1,
@@ -156,8 +152,7 @@ public machine address_transport_cmp(
 machine canonicalize_conservation(
     c: ContentConservationPair
 ) -> ContentConservationPair
-    reaches none
-{
+    reaches none {
     let swap: bool = c.left_proj > c.right_proj || (c.left_proj == c.right_proj && c.left_root > c.right_root);
     match swap {
         true ->
@@ -180,8 +175,7 @@ machine lookup_place_map_loop(
 ) -> u64
     requires idx <= keys.length
     reaches none
-    terminates by keys.length - idx
-{
+    terminates by keys.length - idx {
     match idx >= keys.length || idx >= vals.length {
         true -> root,
         _ ->
@@ -200,8 +194,7 @@ machine map_projections_loop(
 )
     requires idx <= projs.length
     reaches none
-    terminates by projs.length - idx
-{
+    terminates by projs.length - idx {
     match idx >= projs.length {
         true -> {},
         _ -> {
@@ -219,8 +212,7 @@ machine sift_down_projs(
 )
     requires heap_len <= projs.length && root < heap_len
     reaches none
-    terminates by heap_len - root
-{
+    terminates by heap_len - root {
     let tail_count: u64 = heap_len - root;
     transition tail_count > root + 1u64 {
         true -> {
@@ -257,8 +249,7 @@ machine heapify_projs(
 )
     requires len <= projs.length && remaining <= len
     reaches none
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> {},
         false -> {
@@ -275,8 +266,7 @@ machine drain_heap_projs(
 )
     requires heap_len <= projs.length
     reaches none
-    terminates by heap_len
-{
+    terminates by heap_len {
     match heap_len <= 1u64 {
         true -> {},
         false -> {
@@ -293,8 +283,7 @@ machine drain_heap_projs(
 machine heapsort_projs(
     projs: @mutable [ContentClaimProjection]
 )
-    reaches none
-{
+    reaches none {
     let len: u64 = projs.length;
     match len <= 1u64 {
         true -> {},
@@ -313,8 +302,7 @@ machine map_addrs_loop(
 )
     requires idx <= addrs.length
     reaches none
-    terminates by addrs.length - idx
-{
+    terminates by addrs.length - idx {
     match idx >= addrs.length {
         true -> {},
         _ -> {
@@ -334,8 +322,7 @@ machine sift_down_addrs(
 )
     requires heap_len <= addrs.length && root < heap_len
     reaches none
-    terminates by heap_len - root
-{
+    terminates by heap_len - root {
     let tail_count: u64 = heap_len - root;
     transition tail_count > root + 1u64 {
         true -> {
@@ -372,8 +359,7 @@ machine heapify_addrs(
 )
     requires len <= addrs.length && remaining <= len
     reaches none
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> {},
         false -> {
@@ -390,8 +376,7 @@ machine drain_heap_addrs(
 )
     requires heap_len <= addrs.length
     reaches none
-    terminates by heap_len
-{
+    terminates by heap_len {
     match heap_len <= 1u64 {
         true -> {},
         false -> {
@@ -408,8 +393,7 @@ machine drain_heap_addrs(
 machine heapsort_addrs(
     addrs: @mutable [ContentBackingAddressTransport]
 )
-    reaches none
-{
+    reaches none {
     let len: u64 = addrs.length;
     match len <= 1u64 {
         true -> {},
@@ -426,8 +410,7 @@ machine projs_is_sorted(
 ) -> bool
     requires i <= projs.length
     reaches none
-    terminates by projs.length - i
-{
+    terminates by projs.length - i {
     match i == 0u64 || i >= projs.length {
         true -> true,
         _ ->
@@ -444,8 +427,7 @@ machine addrs_is_sorted(
 ) -> bool
     requires i <= addrs.length
     reaches none
-    terminates by addrs.length - i
-{
+    terminates by addrs.length - i {
     match i == 0u64 || i >= addrs.length {
         true -> true,
         _ ->
@@ -467,8 +449,7 @@ public machine content_derivation_map_places_slice(
     keys: @[u64],
     vals: @[u64]
 )
-    reaches none
-{
+    reaches none {
     let old_l: u64 = conservation.left_root;
     let old_r: u64 = conservation.right_root;
     conservation.left_root = lookup_place_map_loop(keys, vals, old_l, 0u64);
@@ -502,8 +483,7 @@ public machine content_derivation_map_places(
     keys: @[u64],
     vals: @[u64]
 )
-    reaches none
-{
+    reaches none {
     let in_len: u64 = match (st.input_len as u64) <= 16u64 {
         true -> st.input_len as u64,
         _ -> 16u64
@@ -539,8 +519,7 @@ public machine crash_contract_covers_routes(
     c: OperationCrashContractHeader,
     required_mask: u32
 ) -> bool
-    reaches none
-{
+    reaches none {
     let covered: u32 = c.published_routes_mask | c.crash_continuations_mask;
     (required_mask & covered) == required_mask
 }
@@ -565,8 +544,7 @@ public machine recursive_call_site_cmp(
     a: ProofRecursiveCallSite,
     b: ProofRecursiveCallSite
 ) -> i8
-    reaches none
-{
+    reaches none {
     let c1: i8 = cmp_u8(a.kind, b.kind);
     match c1 != 0i8 {
         true -> c1,
@@ -595,8 +573,7 @@ public machine recursive_edge_is_strictly_decreasing(
     ranking_relation: u8,
     edge: ProofRecursiveEdgeHeader
 ) -> bool
-    reaches none
-{
+    reaches none {
     match ranking_relation {
         0u8 -> edge.strict_member_depth > 0u32,
         1u8 -> edge.strict_member_depth > 0u32,
@@ -652,8 +629,7 @@ public machine theorem_application_arity_matches(
     contract: TheoremContractHeader,
     app: TheoremApplicationHeader
 ) -> bool
-    reaches none
-{
+    reaches none {
     app.arg_count == contract.parameter_count && app.data_arg_count == contract.data_subject_count && app.requirement_count == contract.requires_count
         && app.instantiation_count == contract.proof_parameter_count
 }

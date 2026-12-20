@@ -10,8 +10,7 @@ public trait CliSubcommandArgumentsTests {
 machine assert_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -22,8 +21,7 @@ machine assert_true(
 
 public machine test_package_policies()
     satisfies CliSubcommandArgumentsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty: [u8; 0] = [];
     let add_tok: [u8; 3] = [97u8, 100u8, 100u8];
     let upd_tok: [u8; 6] = [117u8, 112u8, 100u8, 97u8, 116u8, 101u8];
@@ -144,8 +142,7 @@ public machine test_package_policies()
 
 public machine test_source_and_token_policies()
     satisfies CliSubcommandArgumentsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let local_tok: [u8; 5] = [108u8, 111u8, 99u8, 97u8, 108u8];
     let git_tok: [u8; 3] = [103u8, 105u8, 116u8];
     let ws_only: [u8; 3] = [32u8, 9u8, 10u8];
@@ -328,8 +325,7 @@ public machine test_source_and_token_policies()
 
 public machine test_rewrite_keeps_the_last_positional_and_skips_global_flags()
     satisfies CliSubcommandArgumentsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // The cursor advances over --verbose and --check between positionals.
     let first: |rewrite|::Positionals = |rewrite|::push_positional(|rewrite|::Positionals::Empty, 4, "redundant-invokes");
     match first {
@@ -360,8 +356,7 @@ public machine test_rewrite_keeps_the_last_positional_and_skips_global_flags()
 
 public machine test_rewrite_reports_the_first_bad_rule_after_options()
     satisfies CliSubcommandArgumentsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let first: |rewrite|::Positionals = |rewrite|::push_positional(|rewrite|::Positionals::Empty, 3, "redundant-invokes");
     let repeated: |rewrite|::Positionals = |rewrite|::push_positional(first, 4, "redundant-invokes");
     let invalid: |rewrite|::Positionals = |rewrite|::push_positional(repeated, 5, "all");
@@ -382,8 +377,7 @@ public machine test_rewrite_reports_the_first_bad_rule_after_options()
 
 public machine test_run_target_and_timeout_twins()
     satisfies CliSubcommandArgumentsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Positive twins: valid target name, positive decimal timeout.
     match |args|::validate_run_target_name("linux_x86_64") {
         |args|::RunTargetStatus::Valid -> {},

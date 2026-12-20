@@ -91,8 +91,7 @@ machine validate_steps_loop(
     requires count <= steps.length
     requires depth <= idx
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx >= count {
         true -> {
             transition depth == 1u64 {
@@ -145,8 +144,7 @@ public machine validate_range_condition_steps(
     steps: @[BoundStep],
     count: u64
 ) -> u8
-    requires count <= steps.length
-{
+    requires count <= steps.length {
     transition (req.kind != REQ_FIXED && req.kind != REQ_ADDRESS_MODEL) || (req.kind == REQ_FIXED && req.minimum > req.maximum) {
         true -> ERR_INVERTED_REQ,
         false -> validate_steps_loop(steps, 0u64, count, 0u64)
@@ -199,8 +197,7 @@ machine check_one_pred_node(
     idx: u64,
     kinds: @[u8]
 ) -> KindCheck
-    requires idx <= kinds.length
-{
+    requires idx <= kinds.length {
     transition node.kind == PN_MISSING || node.kind == PN_VAL_UNKNOWN || node.kind == PN_LEAF_MISSING {
         true -> KindCheck { err: PRED_ERR_ABSENT, kind: VK_NONE },
         false -> {
@@ -248,8 +245,7 @@ machine validate_pred_loop(
     requires count <= nodes.length
     requires count <= kinds.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx >= count {
         true -> {
             transition root_idx >= count {
@@ -282,8 +278,7 @@ public machine validate_predicate_nodes(
     kinds_scratch: @mutable [u8]
 ) -> u8
     requires count <= nodes.length
-    requires count <= kinds_scratch.length
-{
+    requires count <= kinds_scratch.length {
     validate_pred_loop(nodes, 0u64, count, root_idx, kinds_scratch)
 }
 
@@ -387,8 +382,7 @@ machine eval_one_node(
     obs_is_int: @[u8],
     evals: @[EvalOutcome]
 ) -> EvalOutcome
-    requires idx <= evals.length
-{
+    requires idx <= evals.length {
     transition node.kind == PN_VAL_INT || node.kind == PN_LEAF_LIT {
         true -> EvalOutcome {
                 valid: true,
@@ -461,8 +455,7 @@ machine eval_pred_loop(
     requires count <= nodes.length
     requires count <= evals.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx >= count {
         true -> {
             transition root_idx < count {
@@ -488,7 +481,6 @@ public machine evaluate_predicate_nodes(
     evals_scratch: @mutable [EvalOutcome]
 ) -> EvalOutcome
     requires count <= nodes.length
-    requires count <= evals_scratch.length
-{
+    requires count <= evals_scratch.length {
     eval_pred_loop(nodes, 0u64, count, root_idx, obs_int_val, obs_valid, obs_is_int, evals_scratch)
 }

@@ -8,16 +8,14 @@ public trait AdmitCallingPolicySelectionTests {
 public data AdmitCallingPolicySelectionTestFn = machine() crashes? Trap;
 
 public machine run_admit_calling_policy_selection_test<const Test: AdmitCallingPolicySelectionTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition condition {
         true -> {},
         false -> {
@@ -28,8 +26,7 @@ machine assert_true(
 
 public machine test_opaque_shape_path_and_movement()
     satisfies AdmitCallingPolicySelectionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Postorder shape graph:
     // 0: scalar (target opaque node)
     // 1: scalar (other field)
@@ -191,8 +188,7 @@ public machine test_opaque_shape_path_and_movement()
 
 public machine test_calling_policy_roster_validation()
     satisfies AdmitCallingPolicySelectionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let valid_requests: [|calling_policy_selection|::CallingPolicyRequestSummary; 1] = [|calling_policy_selection|::CallingPolicyRequestSummary { has_declaration: true, declaration_identifier: 42u64, instance_count: 1u64 }];
     assert_true(|calling_policy_selection|::validate_calling_policy_roster(@valid_requests[..]) == |calling_policy_selection|::POLICY_ROSTER_ACCEPTED);
 
@@ -207,8 +203,7 @@ public machine test_calling_policy_roster_validation()
 
 public machine test_calling_application_selection_and_owner_fallback()
     satisfies AdmitCallingPolicySelectionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let settled: [|calling_policy_selection|::SettledCallingApplicationRecord; 1] = [|calling_policy_selection|::SettledCallingApplicationRecord { abi_identifier: 100u64, target_identifier: 1u64, owner_application_identifier: 200u64, application_identifier: 777u64 }];
     let policy_instances: [|calling_policy_selection|::CallingPolicyInstanceRecord; 1] = [|calling_policy_selection|::CallingPolicyInstanceRecord { declaring_application_identifier: 200u64 }];
 
@@ -290,8 +285,7 @@ public machine test_calling_application_selection_and_owner_fallback()
 
 public machine test_sorted_calling_abi_index_dedup_and_lookup()
     satisfies AdmitCallingPolicySelectionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_entry: |calling_policy_selection|::SortedAbiIndexEntry = |calling_policy_selection|::SortedAbiIndexEntry { abi_identifier: 0u64, row_index: 0u64 };
     mutable entries: [|calling_policy_selection|::SortedAbiIndexEntry; 4] = [empty_entry, empty_entry, empty_entry, empty_entry];
 
@@ -360,8 +354,7 @@ public machine test_sorted_calling_abi_index_dedup_and_lookup()
 
 public machine test_calling_policy_custody_gate_matches_selected_policies()
     satisfies AdmitCallingPolicySelectionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Zero calling policy requests do not fail closed when publication metadata
     // or calling custody is absent (`#19436`).
     let empty_requests: [|calling_policy_selection|::CallingPolicyRequestSummary; 0] = [];

@@ -105,8 +105,7 @@ machine verify_projections_loop(
     requires idx <= rows.length
     requires matched_count <= idx
     requires !has_first || first_idx < rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     match idx < rows.length {
         false ->
             match has_first {
@@ -171,8 +170,7 @@ machine u64_contains_loop(
 ) -> bool
     requires count <= items.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> false,
         true ->
@@ -189,8 +187,7 @@ public machine retain_calling_policy_body(
     body_id: u64
 ) -> u64
     requires count <= bodies.length
-    ensures result <= bodies.length
-{
+    ensures result <= bodies.length {
     match u64_contains_loop(@bodies[..], count, body_id, 0u64) {
         true -> count,
         false ->
@@ -209,8 +206,7 @@ public machine keeps_witness_body(
     count: u64,
     body_id: u64
 ) -> bool
-    requires count <= bodies.length
-{
+    requires count <= bodies.length {
     u64_contains_loop(bodies, count, body_id, 0u64)
 }
 
@@ -223,8 +219,7 @@ machine find_published_boundary_loop(
     requires count <= published.length
     requires idx <= count
     ensures result <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> count,
         true ->
@@ -245,8 +240,7 @@ machine publish_boundaries_loop(
 ) -> PublishCallingResult
     requires idx <= incoming.length
     requires pub_count <= published.length
-    terminates by incoming.length - idx
-{
+    terminates by incoming.length - idx {
     match idx < incoming.length {
         false -> PublishCallingResult {
                 status: ABI_OK,
@@ -299,8 +293,7 @@ public machine publish_boundary_calling_signatures(
     published: @mutable [BoundaryCallingRow],
     pub_count: u64
 ) -> PublishCallingResult
-    requires pub_count <= published.length
-{
+    requires pub_count <= published.length {
     let skipped_identities: bool = declaration_count == 0u64;
     publish_boundaries_loop(known_boundaries, incoming, 0u64, published, pub_count, skipped_identities)
 }
@@ -321,8 +314,7 @@ machine clear_abi_index_slots(
     idx: u64
 )
     requires idx <= slots.length
-    terminates by slots.length - idx
-{
+    terminates by slots.length - idx {
     transition idx < slots.length {
         false -> {},
         true -> {
@@ -338,8 +330,7 @@ machine insert_known_boundary_slot(
     known_idx: u64,
     boundary_id: u64
 )
-    requires known_idx < known_boundaries.length
-{
+    requires known_idx < known_boundaries.length {
     transition slots.length == 0u64 {
         true -> {},
         false -> probe(known_boundaries, slots, known_idx, boundary_id, hash_u64_exact(boundary_id) % slots.length, slots.length)
@@ -354,8 +345,7 @@ machine insert_known_boundary_slot(
         remaining: u64
     )
         requires known_idx < known_boundaries.length && slot < slots.length && remaining <= slots.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> {},
             false -> {
@@ -392,8 +382,7 @@ machine build_known_boundaries_index_loop(
     idx: u64
 )
     requires idx <= known_boundaries.length
-    terminates by known_boundaries.length - idx
-{
+    terminates by known_boundaries.length - idx {
     transition idx < known_boundaries.length {
         false -> {},
         true -> {
@@ -421,8 +410,7 @@ machine known_boundary_contains_indexed(
         remaining: u64
     ) -> bool
         requires slot < slots.length && remaining <= slots.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> false,
             false -> {
@@ -458,8 +446,7 @@ machine insert_existing_published_slot(
     row_idx: u64,
     boundary_id: u64
 )
-    requires pub_count <= published.length && row_idx < pub_count
-{
+    requires pub_count <= published.length && row_idx < pub_count {
     transition slots.length == 0u64 {
         true -> {},
         false -> probe(published, pub_count, slots, row_idx, boundary_id, hash_u64_exact(boundary_id) % slots.length, slots.length)
@@ -475,8 +462,7 @@ machine insert_existing_published_slot(
         remaining: u64
     )
         requires pub_count <= published.length && row_idx < pub_count && slot < slots.length && remaining <= slots.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> {},
             false -> {
@@ -514,8 +500,7 @@ machine build_published_index_loop(
     idx: u64
 )
     requires pub_count <= published.length && idx <= pub_count
-    terminates by pub_count - idx
-{
+    terminates by pub_count - idx {
     transition idx < pub_count {
         false -> {},
         true -> {
@@ -537,8 +522,7 @@ machine published_boundary_check_or_insert(
     app: BoundaryCallingRow
 ) -> PublishSlotOutcome
     requires pub_count <= published.length
-    ensures result.next_pub_count <= published.length
-{
+    ensures result.next_pub_count <= published.length {
     transition slots.length == 0u64 {
         true -> PublishSlotOutcome { status: ABI_FOREIGN, next_pub_count: pub_count },
         false -> probe(published, pub_count, slots, app, hash_u64_exact(app.boundary_id) % slots.length, slots.length)
@@ -554,8 +538,7 @@ machine published_boundary_check_or_insert(
     ) -> PublishSlotOutcome
         requires pub_count <= published.length && slot < slots.length && remaining <= slots.length
         ensures result.next_pub_count <= published.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> PublishSlotOutcome { status: ABI_FOREIGN, next_pub_count: pub_count },
             false -> {
@@ -617,8 +600,7 @@ machine publish_boundaries_indexed_loop(
 ) -> PublishCallingResult
     requires idx <= incoming.length
     requires pub_count <= published.length
-    terminates by incoming.length - idx
-{
+    terminates by incoming.length - idx {
     transition idx < incoming.length {
         false -> PublishCallingResult {
                 status: ABI_OK,
@@ -671,8 +653,7 @@ public machine publish_boundary_calling_signatures_indexed(
     known_slots: @mutable [u64],
     published_slots: @mutable [u64]
 ) -> PublishCallingResult
-    requires pub_count <= published.length
-{
+    requires pub_count <= published.length {
     let skipped_identities: bool = declaration_count == 0u64;
     transition incoming.length == 0u64 {
         true -> PublishCallingResult {
@@ -791,8 +772,7 @@ machine count_selection_method_boundaries(
     boundary_count: u64
 ) -> u64
     requires method_index <= method_end && method_end <= methods.length
-    terminates by method_end - method_index
-{
+    terminates by method_end - method_index {
     transition method_index < method_end {
         false -> boundary_count,
         true -> {
@@ -817,8 +797,7 @@ machine publish_calling_selections_loop(
     queued_unselected: u64
 ) -> CallingPolicyPublishResult
     requires selection_index <= selections.length
-    terminates by selections.length - selection_index
-{
+    terminates by selections.length - selection_index {
     transition selection_index < selections.length {
         false ->
             CallingPolicyPublishResult {
@@ -923,8 +902,7 @@ machine heapsort_u64_slice(
     values: @mutable [u64],
     count: u64
 )
-    requires count <= values.length
-{
+    requires count <= values.length {
     transition count <= 1u64 {
         true -> {},
         false -> {
@@ -939,8 +917,7 @@ machine heapsort_u64_slice(
         root_index: u64
     )
         requires heap_size <= heap.length && root_index < heap_size
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         transition root_index < remaining_after_root {
             false -> {},
@@ -976,8 +953,7 @@ machine heapsort_u64_slice(
         remaining: u64
     )
         requires heap_size <= heap.length && remaining <= heap_size
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> {},
             false -> {
@@ -993,8 +969,7 @@ machine heapsort_u64_slice(
         heap_size: u64
     )
         requires heap_size <= heap.length
-        terminates by heap_size
-    {
+        terminates by heap_size {
         transition heap_size <= 1u64 {
             true -> {},
             false -> {
@@ -1017,8 +992,7 @@ machine dedup_sorted_u64_tail(
 ) -> u64
     requires end_idx <= values.length && read_idx <= end_idx && write_idx >= 1u64 && write_idx <= read_idx
     ensures result <= end_idx
-    terminates by end_idx - read_idx
-{
+    terminates by end_idx - read_idx {
     transition read_idx < end_idx {
         false -> write_idx,
         true -> {
@@ -1056,8 +1030,7 @@ machine collect_raw_parent_receivers_loop(
     requires method_index <= methods.length
     requires raw_end >= 1u64 && raw_end - 1u64 <= method_index
     ensures result.raw_end >= 1u64 && result.raw_end <= out_receiver_owners.length
-    terminates by methods.length - method_index
-{
+    terminates by methods.length - method_index {
     transition method_index < methods.length {
         false -> RawReceiversResult { raw_end: raw_end, is_strictly_asc: is_asc },
         true -> {
@@ -1087,8 +1060,7 @@ machine lower_bound_u64_range(
 ) -> u64
     requires end_bound <= owners.length && lo <= end_bound && span <= end_bound - lo
     ensures result <= end_bound
-    terminates by span
-{
+    terminates by span {
     transition span == 0u64 {
         true -> lo,
         false -> {
@@ -1114,8 +1086,7 @@ machine shift_u64_right(
     cursor: u64
 )
     requires insert_position <= cursor && cursor < values.length
-    terminates by cursor - insert_position
-{
+    terminates by cursor - insert_position {
     transition cursor > insert_position {
         false -> {},
         true -> {
@@ -1135,8 +1106,7 @@ machine collect_parent_receivers_tight_loop(
     requires method_index <= methods.length
     requires receiver_count >= 1u64 && receiver_count <= out_receiver_owners.length
     ensures result.receiver_count <= out_receiver_owners.length
-    terminates by methods.length - method_index
-{
+    terminates by methods.length - method_index {
     transition method_index < methods.length {
         false -> CollectReceiversResult { status: ABI_OK, receiver_count: receiver_count },
         true -> {
@@ -1200,8 +1170,7 @@ public machine collect_inherited_receiver_owners(
     methods: @[InheritedMethodOwnerRow],
     out_receiver_owners: @mutable [u64]
 ) -> CollectReceiversResult
-    ensures result.receiver_count <= out_receiver_owners.length
-{
+    ensures result.receiver_count <= out_receiver_owners.length {
     match trait_owner_id == 0u64 || out_receiver_owners.length == 0u64 {
         true -> CollectReceiversResult { status: ABI_UNSERVED, receiver_count: 0u64 },
         false -> {

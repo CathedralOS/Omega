@@ -10,8 +10,7 @@ public trait FlagCcmpAddrCseTests {
 public data FlagCcmpAddrCseTestFn = machine() crashes? Trap;
 
 public machine run_flag_ccmp_addr_cse_test<const Test: FlagCcmpAddrCseTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
@@ -19,8 +18,7 @@ machine require_true(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         _ -> {
@@ -31,8 +29,7 @@ machine require_true(
 
 public machine test_flag_reuse_duplicate_compare_and_ccmp_chain_fold()
     satisfies FlagCcmpAddrCseTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Flag reuse + duplicate compare elision over a single block:
     //   [0] CompareI64(v1, v2)
     //   [1] MaterializeBool(cond=4/UGe) -> v3
@@ -281,8 +278,7 @@ public machine test_flag_reuse_duplicate_compare_and_ccmp_chain_fold()
 
 public machine test_aarch64_large_offset_split_and_same_block_address_cse()
     satisfies FlagCcmpAddrCseTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. AArch64 large-offset split:
     //   [0] AddressOffset(v1, 0x18008) -> v2; used by Load64(v2, 0) & Store8(v2, 8) -> split to 0x18000 + #8/#16!
     //   [1] AddressOffset(v1, 0x18010) -> v3; used by Load64(v3, 0) -> split to 0x18000 + #16!
@@ -639,8 +635,7 @@ public machine test_aarch64_large_offset_split_and_same_block_address_cse()
 
 public machine test_flag_ccmp_and_addr_cse_fail_closed()
     satisfies FlagCcmpAddrCseTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. plan_ccmp_chain_fold rejects invalid condition codes and chain_len == 0.
     let base_q: |frc|::CcmpFoldQuery = |frc|::CcmpFoldQuery {
         sel_cond: 0u8,
@@ -956,8 +951,7 @@ public machine test_flag_ccmp_and_addr_cse_fail_closed()
 // defs, and `Argument | Structural | Case` edge-use non-local protection.
 public machine test_address_cse_entry_defs_and_structural_case_edge_roles()
     satisfies FlagCcmpAddrCseTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Entry fixed view + instruction def -> def_count == 2 (multi-def).
     //    CaseParameter edge def + instruction def -> def_count == 2 (multi-def).
     //    Duplicate Parameter + CaseParameter on v4 -> deduplicated to 1 block-entry def.
@@ -1011,8 +1005,7 @@ public machine test_address_cse_entry_defs_and_structural_case_edge_roles()
 
 public machine test_wired_all_flag_ccmp_addr_cse_entrypoints()
     satisfies FlagCcmpAddrCseTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|entry|::flag_ccmp_is_address_cse_edge_use_role(|acse|::ADDR_EDGE_ROLE_STRUCTURAL));
     require_true(!|entry|::flag_ccmp_is_address_cse_edge_use_role(|acse|::ADDR_EDGE_ROLE_PARAMETER));
     require_true(|entry|::flag_ccmp_invert_condition(0u8) == 1u8);

@@ -15,8 +15,7 @@ machine assert_true(
     cond: bool
 )
     ensures cond
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -27,8 +26,7 @@ machine assert_true(
 
 public machine test_cleanup_write_ends_and_at_point_respect_case_tags_windows_and_vacancies()
     satisfies StorageLifecycleTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // segments[0..1] = [Field(0)], segments[1..2] = [Field(1)]
     let segs: [|cln|::PathSeg; 2] = [
         |cln|::PathSeg { kind: |cln|::SEG_FIELD, value: 0u64 },
@@ -89,8 +87,7 @@ public machine test_cleanup_write_ends_and_at_point_respect_case_tags_windows_an
 
 public machine test_cleanup_arrival_requires_all_edges_for_window_closure_and_retires_contents_on_any()
     satisfies StorageLifecycleTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let segs: [|cln|::PathSeg; 1] = [|cln|::PathSeg { kind: |cln|::SEG_FIELD, value: 0u64 }];
     let root_place: |cln|::BackingPlace = |cln|::BackingPlace { root: 7u64, path_start: 0u64, path_len: 0u64 };
     let edges: [|cln|::SuccessorEdgeRow; 3] = [
@@ -127,8 +124,7 @@ public machine test_cleanup_arrival_requires_all_edges_for_window_closure_and_re
 
 public machine test_cleanup_untouched_and_catalog_validate_predecessor_writes_and_erased_formals()
     satisfies StorageLifecycleTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let segs: [|cln|::PathSeg; 2] = [
         |cln|::PathSeg { kind: |cln|::SEG_FIELD, value: 0u64 },
         |cln|::PathSeg { kind: |cln|::SEG_FIELD, value: 1u64 }
@@ -178,8 +174,7 @@ public machine test_cleanup_untouched_and_catalog_validate_predecessor_writes_an
 
 public machine test_operation_touch_and_storage_effect_classification_matches_rust()
     satisfies StorageLifecycleTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let op_inv: [bool; 4] = [false, true, false, false];
     let leaf_touch: |eff|::OperationTouchDecision = |eff|::classify_operation_touch(
         |eff|::OperationTouchInput {
@@ -243,8 +238,7 @@ public machine test_operation_touch_and_storage_effect_classification_matches_ru
 
 public machine test_edge_sorted_cleanup_write_spans_and_indexed_arrival()
     satisfies StorageLifecycleTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let segs: [|cln|::PathSeg; 2] = [
         |cln|::PathSeg { kind: |cln|::SEG_FIELD, value: 0u64 },
         |cln|::PathSeg { kind: |cln|::SEG_FIELD, value: 1u64 }
@@ -306,8 +300,7 @@ public machine test_edge_sorted_cleanup_write_spans_and_indexed_arrival()
 
 public machine test_cleanup_fails_closed_on_unknown_asked_and_content_tags()
     satisfies StorageLifecycleTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let segs: [|cln|::PathSeg; 1] = [|cln|::PathSeg { kind: |cln|::SEG_FIELD, value: 0u64 }];
     let root_place: |cln|::BackingPlace = |cln|::BackingPlace { root: 7u64, path_start: 0u64, path_len: 0u64 };
     let field0: |cln|::BackingPlace = |cln|::BackingPlace { root: 7u64, path_start: 0u64, path_len: 1u64 };
@@ -335,8 +328,7 @@ public machine test_cleanup_fails_closed_on_unknown_asked_and_content_tags()
 
 public machine test_lifecycle_entrypoints_wiring()
     satisfies StorageLifecycleTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let segs: [|cln|::PathSeg; 1] = [|cln|::PathSeg { kind: |cln|::SEG_FIELD, value: 0u64 }];
     let root_place: |cln|::BackingPlace = |cln|::BackingPlace { root: 7u64, path_start: 0u64, path_len: 0u64 };
     let field0: |cln|::BackingPlace = |cln|::BackingPlace { root: 7u64, path_start: 0u64, path_len: 1u64 };
@@ -368,8 +360,7 @@ public machine test_lifecycle_entrypoints_wiring()
 
 public machine test_recast_use_csr_sorts_dedups_compacts_and_fails_closed()
     satisfies StorageLifecycleTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let pairs: [|cln|::RecastUsePair; 6] = [
         |cln|::RecastUsePair {
             recast_index: 2u32,
@@ -446,8 +437,7 @@ public machine test_recast_use_csr_sorts_dedups_compacts_and_fails_closed()
 
 public machine test_recast_use_csr_heapsort_reverse_duplicates_across_buckets()
     satisfies StorageLifecycleTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 80 reverse-ordered duplicate pairs across 2 buckets (40 -> 20 unique per bucket).
     mutable pairs: [|cln|::RecastUsePair; 80] = zero_value::<[|cln|::RecastUsePair; 80]>();
     seed_pairs(@mutable pairs[..], 0u64, 20u64);
@@ -467,8 +457,7 @@ public machine test_recast_use_csr_heapsort_reverse_duplicates_across_buckets()
         n: u64
     )
         requires n <= 20u64 && i <= n && dst.length >= 80u64
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             false -> {},
             true -> {
@@ -493,8 +482,7 @@ public machine test_recast_use_csr_heapsort_reverse_duplicates_across_buckets()
     )
         requires n <= 20u64 && base <= 20u64 && block_base <= 100u64 && base + n <= pts.length && i <= n
         crashes? Trap
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             false -> {},
             true -> {

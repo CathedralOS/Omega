@@ -70,8 +70,7 @@ machine copy_bytes_loop(
     src_end: u64
 ) -> |leb|::EncodeResult
     requires src_end <= src_bytes.length && src_index <= src_end && out_cursor <= out_bytes.length
-    terminates by src_end - src_index
-{
+    terminates by src_end - src_index {
     transition src_index < src_end {
         false -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: out_cursor },
         _ ->
@@ -94,8 +93,7 @@ machine write_byte_checked(
     byte: u8
 ) -> |leb|::EncodeResult
     requires out_cursor <= out_bytes.length
-    ensures result.next_cursor <= out_bytes.length
-{
+    ensures result.next_cursor <= out_bytes.length {
     match out_cursor < out_bytes.length {
         false -> |leb|::EncodeResult {
                 status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL,
@@ -115,8 +113,7 @@ machine shift_bytes_right_loop(
     dst_end: u64
 )
     requires src_start <= src_end && src_end <= dst_end && dst_end <= buf_bytes.length
-    terminates by src_end - src_start
-{
+    terminates by src_end - src_start {
     transition src_end > src_start {
         false -> {},
         _ -> {
@@ -135,8 +132,7 @@ machine trim_trailing_dashes_loop(
 ) -> u64
     requires out_start <= out_cursor && out_cursor <= out_bytes.length
     ensures result >= out_start && result <= out_cursor
-    terminates by out_cursor - out_start
-{
+    terminates by out_cursor - out_start {
     transition out_cursor > out_start {
         false -> out_cursor,
         _ -> {
@@ -160,8 +156,7 @@ machine to_kebab_ident_loop(
     requires raw_index <= raw_bytes.length
     requires out_start <= out_cursor && out_cursor <= out_bytes.length
     ensures result.next_cursor >= out_start && result.next_cursor <= out_bytes.length
-    terminates by raw_bytes.length - raw_index
-{
+    terminates by raw_bytes.length - raw_index {
     transition raw_index < raw_bytes.length {
         false -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: out_cursor },
         _ -> {
@@ -220,8 +215,7 @@ public machine to_kebab_ident(
     out_bytes: @mutable [u8],
     out_start: u64
 ) -> |leb|::EncodeResult
-    requires out_start <= out_bytes.length
-{
+    requires out_start <= out_bytes.length {
     let loop_res: |leb|::EncodeResult = to_kebab_ident_loop(raw_bytes, 0u64, out_bytes, out_start, out_start, true);
     match loop_res.status == |leb|::CODEC_OK {
         false -> loop_res,
@@ -335,8 +329,7 @@ public machine scalar_to_wit_kind(
 public machine wit_kind_flat_len(
     wit_kind: u8
 ) -> u64
-    ensures result >= 1u64 && result <= 2u64
-{
+    ensures result >= 1u64 && result <= 2u64 {
     match wit_kind == WIT_KIND_STRING || wit_kind == WIT_KIND_LIST_U8 {
         true -> 2u64,
         _ -> 1u64
@@ -351,8 +344,7 @@ public machine write_wit_type_syntax(
     out_bytes: @mutable [u8],
     cursor: u64
 ) -> |leb|::EncodeResult
-    requires cursor <= out_bytes.length
-{
+    requires cursor <= out_bytes.length {
     match wit_kind {
         0u8 -> {
             let text: [u8; 4] = [0x62u8, 0x6Fu8, 0x6Fu8, 0x6Cu8]; // "bool"
@@ -427,8 +419,7 @@ public machine render_wit_world_header(
     cursor: u64,
     kebab_scratch: @mutable [u8]
 ) -> |leb|::EncodeResult
-    requires cursor <= out_bytes.length
-{
+    requires cursor <= out_bytes.length {
     let fallback_component: [u8; 9] = [
         0x63u8,
         0x6Fu8,
@@ -519,8 +510,7 @@ public machine render_wit_export_run(
     out_bytes: @mutable [u8],
     cursor: u64
 ) -> |leb|::EncodeResult
-    requires cursor <= out_bytes.length
-{
+    requires cursor <= out_bytes.length {
     // "  export wasi:cli/run@0.2.0;\n" (29 bytes)
     let line: [u8; 29] = [
         0x20u8,

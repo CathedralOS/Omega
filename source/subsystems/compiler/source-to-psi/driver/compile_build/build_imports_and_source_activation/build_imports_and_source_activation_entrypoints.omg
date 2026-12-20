@@ -10,8 +10,7 @@ public machine span_key_equal(
     left: |imports|::DeclarationSpanKey,
     right: |imports|::DeclarationSpanKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     |imports|::span_key_equal(left, right)
 }
 
@@ -19,16 +18,14 @@ public machine span_key_less(
     left: |imports|::DeclarationSpanKey,
     right: |imports|::DeclarationSpanKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     |imports|::span_key_less(left, right)
 }
 
 public machine check_pending_imports_have_declarations(
     declaration_counts: @[u64]
 ) -> u8
-    reaches none
-{
+    reaches none {
     |imports|::check_pending_imports_have_declarations(declaration_counts)
 }
 
@@ -38,8 +35,7 @@ public machine require_deferred_build_imports_into(
     out_import_indices: @mutable [u64]
 ) -> |imports|::MissingImportOutcome
     reaches none
-    ensures result.count <= out_import_indices.length
-{
+    ensures result.count <= out_import_indices.length {
     |imports|::require_deferred_build_imports_into(sorted_links, required_declarations, out_import_indices)
 }
 
@@ -48,8 +44,7 @@ public machine require_deferred_build_imports(
     required_declarations: @[|imports|::DeclarationSpanKey],
     report: @mutable |imports|::MissingImportReport
 ) -> u8
-    reaches none
-{
+    reaches none {
     |imports|::require_deferred_build_imports(sorted_links, required_declarations, report)
 }
 
@@ -60,8 +55,7 @@ public machine check_snapshot_compatibility(
     current_build_helper_identity_id: u64,
     candidate: |activation|::RetainedSnapshotCandidate
 ) -> u8
-    reaches none
-{
+    reaches none {
     |activation|::check_snapshot_compatibility(current_purpose, current_build_helper_identity_id, candidate)
 }
 
@@ -70,7 +64,6 @@ public machine select_best_retained_snapshot(
     current_build_helper_identity_id: u64,
     candidates: @[|activation|::RetainedSnapshotCandidate]
 ) -> |activation|::SourceActivationSelection
-    reaches none
-{
+    reaches none {
     |activation|::select_best_retained_snapshot(current_purpose, current_build_helper_identity_id, candidates)
 }

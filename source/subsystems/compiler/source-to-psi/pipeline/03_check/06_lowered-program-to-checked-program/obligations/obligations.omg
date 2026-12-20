@@ -103,7 +103,6 @@ public machine obligation_lookup_machine_input(
     machine_count: u64,
     machine_id: u64
 ) -> |mi|::InputLookup
-    requires machine_count <= inputs.length
-{
+    requires machine_count <= inputs.length {
     |mi|::lookup_machine_input(inputs, machine_count, machine_id)
 }

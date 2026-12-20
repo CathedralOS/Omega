@@ -20,8 +20,7 @@ public trait InterfaceSummaryStoreTests {
 public data StoreTestFn = machine(bufs: @mutable StoreTestBufs) crashes? Trap;
 
 public machine with_store_test_bufs<const Test: StoreTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: StoreTestBufs;
     Test(@mutable bufs);
 }
@@ -30,8 +29,7 @@ machine require_true(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         false -> {
@@ -43,8 +41,7 @@ machine require_true(
 machine make_digest(
     seed: u8
 ) -> [u8; 32]
-    requires seed >= 1u8 && seed <= 200u8
-{
+    requires seed >= 1u8 && seed <= 200u8 {
     mutable out: [u8; 32] = |imp|::bytes32_zero();
     fill_loop(@mutable out, seed, 0u64);
     out
@@ -55,8 +52,7 @@ machine make_digest(
         byte_index: u64
     )
         requires seed >= 1u8 && seed <= 200u8 && byte_index <= 32u64
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             false -> {},
             true -> {
@@ -102,8 +98,7 @@ public machine test_positive_envelope_roundtrip_and_source_change_invalidation(
     bufs: @mutable StoreTestBufs
 )
     satisfies InterfaceSummaryStoreTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let compiler_id: [u8; 10] = "omega-v0.1";
     let pkg_name: [u8; 12] = "upstream_pkg";
     let paths: [u8; 12] = "upstream.omg";
@@ -185,8 +180,7 @@ public machine test_negative_tampered_magic_version_digest_and_trust(
     bufs: @mutable StoreTestBufs
 )
     satisfies InterfaceSummaryStoreTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let key: [u8; 32] = make_digest(7u8);
     let s6_payload: [u8; 16] = [
         80u8,
@@ -285,8 +279,7 @@ public machine test_machine_summary_parity_positive_and_negative(
     bufs: @mutable StoreTestBufs
 )
     satisfies InterfaceSummaryStoreTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let good_s6: [|imp|::ImportedMachineSummary; 2] = [
         sample_machine(10u64, 1024i64),
         sample_machine(20u64, 65535i64)
@@ -313,8 +306,7 @@ public machine test_positive_in_process_sorted_store(
     bufs: @mutable StoreTestBufs
 )
     satisfies InterfaceSummaryStoreTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable slots: [|store|::InProcessInterfaceSlot; 3];
     mutable count: u64 = 0u64;
     let key_c: [u8; 32] = make_digest(30u8);

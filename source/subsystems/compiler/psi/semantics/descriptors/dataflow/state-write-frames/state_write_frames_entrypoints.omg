@@ -12,8 +12,7 @@ public machine state_write_frames_index_root(
     storage: |al|::RootStorage
 ) -> u64
     requires count < rows.length
-    ensures result <= rows.length && result <= count + 1u64
-{
+    ensures result <= rows.length && result <= count + 1u64 {
     |al|::index_root(rows, count, root, storage)
 }
 
@@ -26,8 +25,7 @@ public machine state_write_frames_dest_path_make(
 ) -> |rd|::DestPath
     requires length <= |rd|::RD_MAX_SEGMENTS
     ensures result.len == length
-    reaches none
-{
+    reaches none {
     |rd|::dest_path_make(length, first, second, third, fourth)
 }
 
@@ -43,8 +41,7 @@ public machine state_write_frames_dest_path_cmp_slices(
     a: @[u64],
     b: @[u64]
 ) -> i8
-    reaches none
-{
+    reaches none {
     |rd|::dest_path_cmp_slices(a, b)
 }
 
@@ -52,8 +49,7 @@ public machine state_write_frames_dest_path_starts_with_slices(
     full: @[u64],
     prefix: @[u64]
 ) -> bool
-    reaches none
-{
+    reaches none {
     |rd|::dest_path_starts_with_slices(full, prefix)
 }
 
@@ -67,8 +63,7 @@ public machine state_write_frames_root_destinations_insert_spans(
 ) -> |rd|::DestinationInsert
     requires count <= rows.length
     ensures result.count <= rows.length
-    reaches none
-{
+    reaches none {
     |rd|::root_destinations_insert_spans(rows, count, segs, path, strong, parameter)
 }
 
@@ -79,8 +74,7 @@ public machine state_write_frames_root_destinations_accepts_spans(
     strong: bool,
     parameter: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     |rd|::root_destinations_accepts_spans(rows, segs, path, strong, parameter)
 }
 
@@ -90,8 +84,7 @@ public machine state_write_frames_find_sorted_site_row(
     target_kind: u8,
     target_id: u64
 ) -> u64
-    requires entry_count <= entries.length
-{
+    requires entry_count <= entries.length {
     |wf|::find_sorted_site_row(entries, entry_count, target_kind, target_id)
 }
 
@@ -101,7 +94,6 @@ public machine state_write_frames_lookup_static_callback_site(
     owner_kind: u8,
     owner_id: u64
 ) -> u64
-    requires entry_count <= entries.length
-{
+    requires entry_count <= entries.length {
     |wf|::lookup_static_callback_site(entries, entry_count, owner_kind, owner_id)
 }

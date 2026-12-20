@@ -56,8 +56,7 @@ machine run(
     step: Step,
     remaining: u64
 ) -> CopyResult
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0 {
         false -> CopyResult::NotPlace,
         true -> {

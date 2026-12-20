@@ -148,8 +148,7 @@ machine find_template_param(
         name_hash: u64
     ) -> u32
         requires idx <= params.length
-        terminates by params.length - idx
-    {
+        terminates by params.length - idx {
         match idx == params.length {
             true -> TE_ABSENT,
             false ->
@@ -173,8 +172,7 @@ machine is_invocation_lifetime(
         lifetime_hash: u64
     ) -> bool
         requires idx <= lifetimes.length
-        terminates by lifetimes.length - idx
-    {
+        terminates by lifetimes.length - idx {
         match idx == lifetimes.length {
             true -> false,
             false ->
@@ -197,8 +195,7 @@ machine push_u32_checked(
     value: u32
 ) -> PushLenResult
     requires stack_len <= stack.length
-    ensures result.len <= stack.length
-{
+    ensures result.len <= stack.length {
     match value == TE_ABSENT {
         true -> PushLenResult { ok: true, len: stack_len },
         false ->
@@ -220,8 +217,7 @@ machine push_arg_handles_checked(
     stack_len: u64
 ) -> PushLenResult
     requires start <= 4294967295u64 && count <= 4294967295u64 && stack_len <= stack.length
-    ensures result.len <= stack.length
-{
+    ensures result.len <= stack.length {
     push_step(arg_handles, start, count, 0u64, stack, stack_len)
 
     machine push_step(
@@ -234,8 +230,7 @@ machine push_arg_handles_checked(
     ) -> PushLenResult
         requires start <= 4294967295u64 && count <= 4294967295u64 && offset <= count && stack_len <= stack.length
         ensures result.len <= stack.length
-        terminates by count - offset
-    {
+        terminates by count - offset {
         match offset == count {
             true -> PushLenResult { ok: true, len: stack_len },
             false -> {
@@ -284,8 +279,7 @@ public machine has_binder_mention(
         budget: u64
     ) -> bool
         requires stack_len <= work_stack.length
-        terminates by budget
-    {
+        terminates by budget {
         match stack_len == 0u64 {
             true -> false,
             false ->
@@ -457,8 +451,7 @@ machine push_match_item(
     item: MatchWorkItem
 ) -> PushLenResult
     requires work_len <= worklist.length
-    ensures result.len <= worklist.length
-{
+    ensures result.len <= worklist.length {
     match work_len < worklist.length {
         true -> {
             worklist[work_len] = item;
@@ -479,8 +472,7 @@ machine push_app_arg_items(
     work_len: u64
 ) -> PushLenResult
     requires p_start <= 4294967295u64 && a_start <= 4294967295u64 && spec_start <= 4294967295u64 && count <= 4294967295u64 && work_len <= worklist.length
-    ensures result.len <= worklist.length
-{
+    ensures result.len <= worklist.length {
     push_step(p_start, a_start, spec_start, count, count, arg_handles, param_specs, worklist, work_len)
 
     machine push_step(
@@ -501,8 +493,7 @@ machine push_app_arg_items(
             && remaining <= count
             && work_len <= worklist.length
         ensures result.len <= worklist.length
-        terminates by remaining
-    {
+        terminates by remaining {
         match remaining == 0u64 {
             true -> PushLenResult { ok: true, len: work_len },
             false -> {
@@ -545,8 +536,7 @@ machine bind_int_slot(
     pos_idx: u64,
     value: i64
 ) -> u32
-    requires pos_idx < bindings.length
-{
+    requires pos_idx < bindings.length {
     let existing: BindingSlot = bindings[pos_idx];
     match existing.tag {
         0u32 -> {
@@ -572,8 +562,7 @@ machine bind_bool_slot(
     pos_idx: u64,
     value: bool
 ) -> u32
-    requires pos_idx < bindings.length
-{
+    requires pos_idx < bindings.length {
     let existing: BindingSlot = bindings[pos_idx];
     match existing.tag {
         0u32 -> {
@@ -609,8 +598,7 @@ public machine match_type_structure(
     worklist: @mutable [MatchWorkItem],
     step_budget: u64
 ) -> u32
-    requires params.length <= bindings.length
-{
+    requires params.length <= bindings.length {
     let seeded: PushLenResult = push_match_item(
         worklist,
         0u64,
@@ -638,8 +626,7 @@ public machine match_type_structure(
         budget: u64
     ) -> u32
         requires params.length <= bindings.length && work_len <= worklist.length
-        terminates by budget
-    {
+        terminates by budget {
         match work_len == 0u64 {
             true -> MATCH_OK,
             false ->
@@ -1111,8 +1098,7 @@ machine push_construct_step(
     step: ConstructStep
 ) -> PushLenResult
     requires step_len <= steps.length
-    ensures result.len <= steps.length
-{
+    ensures result.len <= steps.length {
     match step_len < steps.length {
         true -> {
             steps[step_len] = step;
@@ -1137,8 +1123,7 @@ public machine construct_type_structure(
     step_budget: u64
 ) -> ConstructResult
     requires params.length <= bindings.length && out_len <= out_types.length
-    ensures result.next_arena_len <= out_types.length
-{
+    ensures result.next_arena_len <= out_types.length {
     let seeded: PushLenResult = push_construct_step(
         steps,
         0u64,
@@ -1175,8 +1160,7 @@ public machine construct_type_structure(
     ) -> ConstructResult
         requires params.length <= bindings.length && out_len <= out_types.length && step_len <= steps.length && val_len <= value_stack.length
         ensures result.next_arena_len <= out_types.length
-        terminates by budget
-    {
+        terminates by budget {
         match step_len == 0u64 {
             true ->
                 match val_len > 0u64 {

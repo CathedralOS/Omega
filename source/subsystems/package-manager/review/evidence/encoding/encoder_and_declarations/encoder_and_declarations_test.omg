@@ -8,8 +8,7 @@ public trait EncoderAndDeclarationsTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -20,8 +19,7 @@ machine assert_true(
 
 public machine test_encoder_modes_limits_and_header_encoding()
     satisfies EncoderAndDeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Measure mode (`write_binary = false`) counts bytes without mutating output_len.
     mutable meas: |ead|::ReviewEncoder = |ead|::encoder_init_row_measure(64u64, 10u64, 2u64);
     assert_true(|ead|::encoder_enter_nested(@mutable meas) == |ead|::ENC_OK);
@@ -53,8 +51,7 @@ public machine test_encoder_modes_limits_and_header_encoding()
 
 public machine test_declaration_target_register_and_data_encodings()
     satisfies EncoderAndDeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable enc: |ead|::ReviewEncoder = |ead|::encoder_init_bounded(128u64);
 
     // Representation target: LinuxX64 (1), X86_64 (1), Elf (0), ptr_size=8, ptr_align=8.
@@ -87,8 +84,7 @@ public machine test_declaration_target_register_and_data_encodings()
 
 public machine test_fail_closed_encoder_and_declarations()
     satisfies EncoderAndDeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Depth ceiling rejection does not leak element budget.
     mutable depth_enc: |ead|::ReviewEncoder = |ead|::encoder_init_row_measure(64u64, 5u64, 1u64);
     assert_true(|ead|::encoder_enter_nested(@mutable depth_enc) == |ead|::ENC_OK);
@@ -136,8 +132,7 @@ public machine test_fail_closed_encoder_and_declarations()
         requires enc.output_len <= |ead|::MAX_OUT
         requires idx <= total
         ensures enc.output_len <= |ead|::MAX_OUT
-        terminates by total - idx
-    {
+        terminates by total - idx {
         match idx < total {
             false -> {},
             true -> {
@@ -155,8 +150,7 @@ machine encode_twenty_records_slice(
 )
     requires enc.output_len <= out.length && idx <= 20u64
     ensures enc.output_len <= out.length
-    terminates by 20u64 - idx
-{
+    terminates by 20u64 - idx {
     transition idx < 20u64 {
         false -> {},
         true -> {
@@ -173,8 +167,7 @@ machine encode_twenty_records_slice(
 
 public machine test_unbounded_slice_encoder_and_declarations()
     satisfies EncoderAndDeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Write 400 bytes (> MAX_OUT = 128) into a caller-owned slice.
     mutable buf400: [u8; 400];
     mutable enc: |ead|::ReviewSliceEncoder = |ead|::slice_encoder_init_row_output(400u64, 100u64, 4u64);

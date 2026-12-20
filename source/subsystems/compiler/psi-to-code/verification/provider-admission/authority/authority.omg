@@ -328,8 +328,7 @@ public machine authority_encode_mechanism_identity_into(
     intrinsic_bytes: @[u8],
     out: @mutable [u8]
 ) -> |mech|::EncodedMechanismSlice
-    ensures result.len <= out.length
-{
+    ensures result.len <= out.length {
     |mech|::encode_terminal_mechanism_identity_into(header, intrinsic_bytes, out)
 }
 

@@ -128,8 +128,7 @@ public machine source_operation_position(
         found_ord: u32
     ) -> SourceOpPositionResult
         requires row_index <= rows.length
-        terminates by rows.length - row_index
-    {
+        terminates by rows.length - row_index {
         transition row_index < rows.length {
             true -> {
                 let r: SourceOpRow = rows[row_index];
@@ -172,8 +171,7 @@ public machine source_operation_position_sorted(
         idx: u64
     ) -> bool
         requires idx <= rows.length
-        terminates by rows.length - idx
-    {
+        terminates by rows.length - idx {
         transition idx < rows.length {
             true ->
                 match idx > 0u64 && rows[idx - 1u64].psi_operation > rows[idx].psi_operation {
@@ -193,8 +191,7 @@ public machine source_operation_position_sorted(
         found_ord: u32
     ) -> SourceOpPositionResult
         requires idx <= rows.length
-        terminates by rows.length - idx
-    {
+        terminates by rows.length - idx {
         transition idx < rows.length && rows[idx].psi_operation == target_op {
             true -> {
                 let r: SourceOpRow = rows[idx];
@@ -223,8 +220,7 @@ public machine source_operation_position_sorted(
     ) -> u64
         requires low_index <= rows.length && remaining_span <= rows.length - low_index
         ensures result <= rows.length
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
@@ -298,8 +294,7 @@ public machine verify_resident_backing(
         found_index: u64
     ) -> u8
         requires plan_index <= plans.length && (!seen || found_index < plans.length)
-        terminates by plans.length - plan_index
-    {
+        terminates by plans.length - plan_index {
         transition plan_index < plans.length {
             true ->
                 match plans[plan_index].carrier == carrier {
@@ -361,8 +356,7 @@ public machine verify_resident_backing_sorted(
         idx: u64
     ) -> bool
         requires idx <= plans.length
-        terminates by plans.length - idx
-    {
+        terminates by plans.length - idx {
         transition idx < plans.length {
             true ->
                 match idx > 0u64 && plans[idx - 1u64].carrier > plans[idx].carrier {
@@ -381,8 +375,7 @@ public machine verify_resident_backing_sorted(
     ) -> u64
         requires low_index <= plans.length && remaining_span <= plans.length - low_index
         ensures result <= plans.length
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
@@ -427,8 +420,7 @@ public machine verify_ram_backing_geometry(
         found_index: u64
     ) -> u8
         requires slot_index <= slots.length && (!seen || found_index < slots.length)
-        terminates by slots.length - slot_index
-    {
+        terminates by slots.length - slot_index {
         transition slot_index < slots.length {
             true -> {
                 let s: LocalAllocationSlot = slots[slot_index];
@@ -506,8 +498,7 @@ public machine verify_incoming_origin_closure(
         frame_index: u64
     ) -> bool
         requires top <= stack_m.length && top <= stack_o.length && frame_index <= top
-        terminates by top - frame_index
-    {
+        terminates by top - frame_index {
         transition frame_index < top {
             true ->
                 match stack_m[frame_index] == m && stack_o[frame_index] == o {
@@ -534,8 +525,7 @@ public machine verify_incoming_origin_closure(
             && stack_had_in.length >= MAX_BG_WORK
             && top <= MAX_BG_WORK
             && steps <= 256u64
-        terminates by 256u64 - steps
-    {
+        terminates by 256u64 - steps {
         transition top > 0u64 {
             true ->
                 match steps >= 256u64 {
@@ -630,8 +620,7 @@ machine bg_zero_u32_step(
 )
     requires limit <= buf.length && idx <= limit
     reaches none
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx == limit {
         true -> {},
         false -> {
@@ -648,8 +637,7 @@ machine bg_zero_u8_step(
 )
     requires limit <= buf.length && idx <= limit
     reaches none
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx == limit {
         true -> {},
         false -> {
@@ -667,8 +655,7 @@ machine bg_count_in_degrees_step(
 ) -> bool
     requires node_count <= cursors.length && idx <= edges.length
     reaches none
-    terminates by edges.length - idx
-{
+    terminates by edges.length - idx {
     transition idx == edges.length {
         true -> true,
         false -> {
@@ -701,8 +688,7 @@ machine bg_prefix_sum_step(
 ) -> bool
     requires node_count < offsets.length && node_count <= cursors.length && idx <= node_count && running <= BG_U32_CSR_MAX
     reaches none
-    terminates by node_count - idx
-{
+    terminates by node_count - idx {
     transition idx == node_count {
         true -> {
             offsets[node_count] = running as u32;
@@ -731,8 +717,7 @@ machine bg_scatter_edges_step(
 ) -> bool
     requires node_count <= cursors.length && edges.length < BG_U32_CSR_MAX && idx <= edges.length
     reaches none
-    terminates by edges.length - idx
-{
+    terminates by edges.length - idx {
     transition idx == edges.length {
         true -> true,
         false -> {
@@ -772,8 +757,7 @@ machine bg_origin_dfs_csr_step(
     requires node_count + 1u64 <= offsets.length && node_count <= state.length && node_count <= stack.length
     requires top <= node_count
     reaches none
-    terminates by steps_left
-{
+    terminates by steps_left {
     transition top == 0u64 {
         true -> BG_OK,
         false ->
@@ -918,8 +902,7 @@ public machine verify_incoming_origin_closure_csr_u32(
     state_scratch: @mutable [u8],
     stack_scratch: @mutable [OriginDfsFrame]
 ) -> u8
-    reaches none
-{
+    reaches none {
     let start_u: u64 = start_node_idx as u64;
     match node_count == 0u64 || node_count >= BG_U32_CSR_MAX || edges.length >= BG_U32_CSR_MAX || start_u >= node_count || node_count > nodes.length {
         true -> BG_ERR_NO_INCOMING_CALLERS,

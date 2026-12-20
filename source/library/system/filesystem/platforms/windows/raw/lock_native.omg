@@ -38,6 +38,7 @@ boundary trait WindowsFilesystemLockIo {
             && request.offset_high == 0
             && request.event == 0
         blocks?;
+
     machine release(
         handle: i64 in |transfer_io|::WindowsSynchronousFileOrAbsent,
         offset_low: u32,

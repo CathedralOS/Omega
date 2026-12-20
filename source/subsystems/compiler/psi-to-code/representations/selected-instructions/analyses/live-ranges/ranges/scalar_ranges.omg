@@ -83,8 +83,7 @@ public machine find_block_by_source(
 ) -> u64
     requires block_count <=
     blocks.length
-    ensures result <= block_count
-{
+    ensures result <= block_count {
     bsearch_loop(blocks, block_count, target_source, 0u64, block_count)
 
     machine bsearch_loop(
@@ -96,8 +95,7 @@ public machine find_block_by_source(
     ) -> u64
         requires limit <= rows.length && lo <= limit && span <= limit - lo
         ensures result <= limit
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             false -> limit,
             true -> {
@@ -131,8 +129,7 @@ public machine block_has_call_in_fragment(
     frag_start: u32,
     frag_end: u32
 ) -> bool
-    requires call_start <= call_end && call_end <= call_points.length
-{
+    requires call_start <= call_end && call_end <= call_points.length {
     let idx: u64 = upper_bound_loop(call_points, frag_start, call_start, call_end - call_start);
     match idx < call_end {
         true -> call_points[idx] < frag_end,
@@ -147,8 +144,7 @@ public machine block_has_call_in_fragment(
     ) -> u64
         requires lo <= points.length && span <= points.length - lo
         ensures result <= points.length
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             false -> lo,
             true -> {
@@ -180,8 +176,7 @@ machine sort_scalar_events(
     events: @mutable [ScalarEvent],
     count: u64
 )
-    requires count <= events.length
-{
+    requires count <= events.length {
     transition count <= 1u64 {
         true -> {},
         false -> {
@@ -196,8 +191,7 @@ machine sort_scalar_events(
         root: u64
     )
         requires heap_len <= arr.length && root < heap_len
-        terminates by heap_len - root
-    {
+        terminates by heap_len - root {
         let tail_count: u64 = heap_len - root;
         transition tail_count > root + 1u64 {
             false -> {},
@@ -233,8 +227,7 @@ machine sort_scalar_events(
         remaining: u64
     )
         requires len <= arr.length && remaining <= len
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             false -> {},
             true -> {
@@ -250,8 +243,7 @@ machine sort_scalar_events(
         heap_len: u64
     )
         requires heap_len <= arr.length
-        terminates by heap_len
-    {
+        terminates by heap_len {
         transition heap_len > 1u64 {
             false -> {},
             true -> {
@@ -270,8 +262,7 @@ machine sort_u32_slice(
     items: @mutable [u32],
     count: u64
 )
-    requires count <= items.length
-{
+    requires count <= items.length {
     transition count <= 1u64 {
         true -> {},
         false -> {
@@ -286,8 +277,7 @@ machine sort_u32_slice(
         root: u64
     )
         requires heap_len <= arr.length && root < heap_len
-        terminates by heap_len - root
-    {
+        terminates by heap_len - root {
         let tail_count: u64 = heap_len - root;
         transition tail_count > root + 1u64 {
             false -> {},
@@ -323,8 +313,7 @@ machine sort_u32_slice(
         remaining: u64
     )
         requires len <= arr.length && remaining <= len
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             false -> {},
             true -> {
@@ -340,8 +329,7 @@ machine sort_u32_slice(
         heap_len: u64
     )
         requires heap_len <= arr.length
-        terminates by heap_len
-    {
+        terminates by heap_len {
         transition heap_len > 1u64 {
             false -> {},
             true -> {
@@ -361,8 +349,7 @@ machine init_u32_slice(
     count: u64,
     fill: u32
 )
-    requires count <= buf.length
-{
+    requires count <= buf.length {
     loop_init(buf, count, fill, 0u64)
 
     machine loop_init(
@@ -372,8 +359,7 @@ machine init_u32_slice(
         idx: u64
     )
         requires limit <= arr.length && idx <= limit
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         transition idx < limit {
             false -> {},
             true -> {
@@ -509,8 +495,7 @@ public machine compute_scalar_ranges(
         p_count: u64
     ) -> BuildPassState
         requires b_count <= all_blocks.length && b_count <= p_head.length && s_cur <= s_end && s_end <= all_succs.length
-        terminates by s_end - s_cur
-    {
+        terminates by s_end - s_cur {
         transition s_cur < s_end {
             false -> BuildPassState {
                     status: SCALAR_OK,
@@ -565,8 +550,7 @@ public machine compute_scalar_ranges(
         d_count: u64
     ) -> BuildPassState
         requires p_cur <= p_end && p_end <= all_params.length
-        terminates by p_end - p_cur
-    {
+        terminates by p_end - p_cur {
         transition p_cur < p_end {
             false -> BuildPassState {
                     status: SCALAR_OK,
@@ -606,8 +590,7 @@ public machine compute_scalar_ranges(
         r_count: u64
     ) -> BuildPassState
         requires r_cur <= r_end && r_end <= all_reads.length
-        terminates by r_end - r_cur
-    {
+        terminates by r_end - r_cur {
         transition r_cur < r_end {
             false -> BuildPassState {
                     status: SCALAR_OK,
@@ -649,8 +632,7 @@ public machine compute_scalar_ranges(
         st: BlockInstState
     ) -> BlockInstState
         requires i_cur <= i_end && i_end <= all_insts.length
-        terminates by i_end - i_cur
-    {
+        terminates by i_end - i_cur {
         transition i_cur < i_end {
             false -> st,
             true -> {
@@ -770,8 +752,7 @@ public machine compute_scalar_ranges(
             && b_count < c_offsets.length
             && b_count <= domains.length
             && b_idx <= b_count
-        terminates by b_count - b_idx
-    {
+        terminates by b_count - b_idx {
         transition b_idx < b_count {
             false -> st,
             true -> {
@@ -900,8 +881,7 @@ public machine compute_scalar_ranges(
     ) -> u64
         requires r_count <= sorted_reads.length && r_cur <= r_count && b_count <= b_ends.length && b_count <= b_touched.length
         ensures result <= r_count
-        terminates by r_count - r_cur
-    {
+        terminates by r_count - r_cur {
         transition r_cur < r_count && sorted_reads[r_cur].value == target_value {
             false -> r_cur,
             true -> {
@@ -943,8 +923,7 @@ public machine compute_scalar_ranges(
         t_count: @mutable u64
     )
         requires p_count <= p_nodes.length && b_count <= domains.length && b_count <= b_ends.length && b_count <= b_touched.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition remaining_steps > 0u64 && cursor != PRED_NONE && (cursor as u64) < p_count {
             false -> {},
             true -> {
@@ -985,8 +964,7 @@ public machine compute_scalar_ranges(
             && b_count <= b_ends.length
             && b_count <= b_touched.length
             && pending <= b_count
-        terminates by b_count - pending
-    {
+        terminates by b_count - pending {
         transition pending < $t_count && pending < b_count {
             false -> {},
             true -> {
@@ -1025,8 +1003,7 @@ public machine compute_scalar_ranges(
             && t_cur <= t_count
             && frag_base <= frags_out.length
             && t_count <= frags_out.length - frag_base
-        terminates by t_count - t_cur
-    {
+        terminates by t_count - t_cur {
         transition t_cur < t_count {
             false -> seen_cross,
             true -> {
@@ -1111,8 +1088,7 @@ public machine compute_scalar_ranges(
             && d_cur <= d_count
             && r_cur <= r_count
             && frag_cursor <= frags_out.length
-        terminates by d_count - d_cur
-    {
+        terminates by d_count - d_cur {
         transition d_cur < d_count {
             false ->
                 match r_cur < r_count {

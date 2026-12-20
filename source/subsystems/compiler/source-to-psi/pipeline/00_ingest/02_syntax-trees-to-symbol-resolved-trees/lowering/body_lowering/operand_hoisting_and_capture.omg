@@ -138,8 +138,7 @@ machine push_expr(
     node: u32
 ) -> ExprPushResult
     requires len <= stack.length
-    ensures result.len <= stack.length
-{
+    ensures result.len <= stack.length {
     match len < stack.length {
         true -> {
             stack[len] = node;
@@ -156,8 +155,7 @@ machine check_numeric_literal_loop(
     budget: u64
 ) -> bool
     requires stack_len <= stack.length
-    terminates by budget
-{
+    terminates by budget {
     match stack_len == 0u64 {
         true -> true,
         false ->

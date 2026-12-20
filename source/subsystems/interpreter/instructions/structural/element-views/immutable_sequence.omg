@@ -55,8 +55,7 @@ machine checked_mul_seq_loop(
     b: u64,
     acc: u64
 ) -> CheckedMulSeq
-    terminates by b
-{
+    terminates by b {
     transition (b == 0u64) {
         true -> CheckedMulSeq { ok: true, value: acc },
         false -> {
@@ -97,8 +96,7 @@ machine validate_elements_loop(
     idx: u64
 ) -> bool
     requires count <= MAX_SEQ_LEN && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx == count) {
         true -> true,
         false -> {
@@ -121,8 +119,7 @@ public machine build_immutable_sequence(
     budget_bytes: u64,
     values: [StructuralValueSummary; 8]
 ) -> ImmutableSequenceResult
-    requires expected_len <= MAX_SEQ_LEN
-{
+    requires expected_len <= MAX_SEQ_LEN {
     transition (provided_len != expected_len) {
         true -> fail_sequence(),
         false -> {
@@ -176,8 +173,7 @@ machine validate_and_copy_elements_slice_loop(
     requires element_count <= values.length
     requires element_count <= out_elements.length
     requires element_index <= element_count
-    terminates by element_count - element_index
-{
+    terminates by element_count - element_index {
     transition (element_index == element_count) {
         true -> true,
         false -> {

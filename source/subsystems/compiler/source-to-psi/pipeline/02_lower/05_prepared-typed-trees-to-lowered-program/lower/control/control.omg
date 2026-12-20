@@ -15,8 +15,7 @@ public machine group_distinct_case_arms(
     out_cases: @mutable [u64]
 ) -> |ag|::CaseGroupingSummary
     requires arm_count <= arm_cases.length
-    requires arm_count <= out_cases.length
-{
+    requires arm_count <= out_cases.length {
     |ag|::group_distinct_case_arms(arm_cases, arm_count, out_cases)
 }
 

@@ -283,8 +283,7 @@ public machine scope_contains_binder_loop(
     binder: u64
 ) -> bool
     requires index <= scope.length
-    terminates by scope.length - index
-{
+    terminates by scope.length - index {
     match index >= count || index >= scope.length {
         true -> false,
         false ->
@@ -303,8 +302,7 @@ public machine has_unbound_type_param_loop(
     scope_count: u64
 ) -> bool
     requires index <= params.length
-    terminates by params.length - index
-{
+    terminates by params.length - index {
     match index >= param_count || index >= params.length {
         true -> false,
         false -> {
@@ -332,8 +330,7 @@ public machine count_matching_bindings_loop(
     matched_idx: u64
 ) -> BindingMatch
     requires index <= bindings.length
-    terminates by bindings.length - index
-{
+    terminates by bindings.length - index {
     match index >= binding_count || index >= bindings.length {
         true -> BindingMatch { count: found_count, matched_idx: matched_idx },
         false ->
@@ -417,8 +414,7 @@ public machine bind_callable_params_loop(
     value_arg_count: @mutable u64
 ) -> u64
     requires index <= params.length
-    terminates by params.length - index
-{
+    terminates by params.length - index {
     match index >= param_count || index >= params.length {
         true -> 0u64,
         false -> {
@@ -573,8 +569,7 @@ public machine find_symbol_meta_loop(
     symbol: u64
 ) -> u64
     requires index <= metas.length
-    terminates by metas.length - index
-{
+    terminates by metas.length - index {
     // Returns index, or metas.length if not found.
     match index >= meta_count || index >= metas.length {
         true -> metas.length,
@@ -599,8 +594,7 @@ public machine find_static_reach_owner_loop(
     rem_unvisited: u64
 ) -> ReachResult
     requires rem_unvisited <= 16u64
-    terminates by rem_unvisited
-{
+    terminates by rem_unvisited {
     match current == invalid_handle() || rem_unvisited == 0u64 {
         true -> ReachResult { found: false, position: 0u64 },
         false -> {
@@ -633,8 +627,7 @@ public machine extend_scope_loop(
     index: u64
 ) -> bool
     requires index <= entries.length
-    terminates by entries.length - index
-{
+    terminates by entries.length - index {
     match index >= entry_count || index >= entries.length {
         true -> true,
         false -> {

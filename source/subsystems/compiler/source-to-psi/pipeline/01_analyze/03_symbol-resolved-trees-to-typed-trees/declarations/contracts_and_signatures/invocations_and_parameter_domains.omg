@@ -66,8 +66,7 @@ public machine is_plain_qualified_identifier_path(
         segment_length: u32
     ) -> bool
         requires byte_index <= path_bytes.length
-        terminates by path_bytes.length - byte_index
-    {
+        terminates by path_bytes.length - byte_index {
         transition byte_index >= path_bytes.length {
             true -> {
                 segment_length > 0u32
@@ -146,8 +145,7 @@ public machine collect_parameter_domain_constraints(
         output_domain_symbols: @mutable [u32],
         output_count: u64
     ) -> u64
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 || offset >= constraint_domain_symbols.length || output_count >= output_domain_symbols.length {
             true -> output_count,
             false -> {
@@ -165,8 +163,7 @@ public machine collect_parameter_domain_constraints(
         output_count: u64,
         remaining_steps: u32
     ) -> u64
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         let slot: u64 = current_type_node as u64;
         transition remaining_steps == 0u32 || slot >= type_nodes.length {
             true -> output_count,

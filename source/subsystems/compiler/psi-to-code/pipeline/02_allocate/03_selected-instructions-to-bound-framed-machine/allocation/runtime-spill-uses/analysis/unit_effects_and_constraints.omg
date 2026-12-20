@@ -91,8 +91,7 @@ machine index_in_bounds(
     offset: u64,
     limit: u64
 ) -> u64
-    ensures result <= limit
-{
+    ensures result <= limit {
     match start <= limit {
         true ->
             match offset < limit - start {
@@ -117,8 +116,7 @@ machine search_defer_anchor_loop(
     k: u64
 ) -> DeferSearchResult
     requires k <= ilen
-    terminates by ilen - k
-{
+    terminates by ilen - k {
     transition k < ilen {
         true -> {
             let pos: u64 = index_in_bounds(istart, k, insts.length);
@@ -152,8 +150,7 @@ machine check_defs_live_units_loop(
     def_ordinal: u64
 ) -> u8
     requires def_ordinal <= defs.length
-    terminates by defs.length - def_ordinal
-{
+    terminates by defs.length - def_ordinal {
     transition def_ordinal < defs.length {
         true -> {
             let def_spec: UnitDefSpec = defs[def_ordinal];
@@ -230,8 +227,7 @@ machine check_uses_live_units_loop(
     use_index: u64
 ) -> u8
     requires use_index <= uses.length
-    terminates by uses.length - use_index
-{
+    terminates by uses.length - use_index {
     transition use_index < uses.length {
         true -> {
             let site: UnitUseSite = uses[use_index];

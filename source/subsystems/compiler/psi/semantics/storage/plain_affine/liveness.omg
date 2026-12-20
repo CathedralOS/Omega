@@ -26,8 +26,7 @@ public machine compute_live_entries(
         && block_count <= uses_masks.length
         && block_count <= def_masks.length
         && block_count <= succ_masks.length
-        && block_count <= live_out.length
-{
+        && block_count <= live_out.length {
     zero_live(block_count, live_out, 0u64);
     rounds(block_count, uses_masks, def_masks, succ_masks, live_out, 0u64);
 
@@ -37,8 +36,7 @@ public machine compute_live_entries(
         i: u64
     )
         requires block_count <= live_out.length && i <= block_count
-        terminates by block_count - i
-    {
+        terminates by block_count - i {
         transition i < block_count {
             true -> {
                 live_out[i] = 0u64;
@@ -56,8 +54,7 @@ public machine compute_live_entries(
         acc: u64
     ) -> u64
         requires block_count <= MAX_BLOCKS && block_count <= live_out.length && s <= block_count
-        terminates by block_count - s
-    {
+        terminates by block_count - s {
         transition s < block_count {
             true -> {
                 let next_acc: u64 = match (succ_mask & bit_u64(s)) != 0u64 {
@@ -85,8 +82,7 @@ public machine compute_live_entries(
             && block_count <= succ_masks.length
             && block_count <= live_out.length
             && b <= block_count
-        terminates by block_count - b
-    {
+        terminates by block_count - b {
         transition b < block_count {
             true -> {
                 let out_union: u64 = union_succs(block_count, succ_masks[b], live_out, 0u64, 0u64);
@@ -113,8 +109,7 @@ public machine compute_live_entries(
             && block_count <= succ_masks.length
             && block_count <= live_out.length
             && iter <= block_count + 1u64
-        terminates by block_count + 1u64 - iter
-    {
+        terminates by block_count + 1u64 - iter {
         transition iter < block_count + 1u64 {
             true -> {
                 let changed: bool = sweep(block_count, uses_masks, def_masks, succ_masks, live_out, 0u64, false);
@@ -179,8 +174,7 @@ public machine compute_live_entries_csr(
         end_pos: u64
     ) -> bool
         requires cursor <= end_pos && end_pos <= succ_targets.length
-        terminates by end_pos - cursor
-    {
+        terminates by end_pos - cursor {
         transition cursor < end_pos {
             false -> true,
             true ->
@@ -198,8 +192,7 @@ public machine compute_live_entries_csr(
         b: u64
     ) -> bool
         requires block_count <= 1000000u64 && block_count + 1u64 <= succ_offsets.length && b <= block_count
-        terminates by block_count - b
-    {
+        terminates by block_count - b {
         transition b < block_count {
             false -> true,
             true -> {
@@ -223,8 +216,7 @@ public machine compute_live_entries_csr(
         i: u64
     )
         requires block_count <= live_out.length && i <= block_count
-        terminates by block_count - i
-    {
+        terminates by block_count - i {
         transition i < block_count {
             true -> {
                 live_out[i] = 0u64;
@@ -243,8 +235,7 @@ public machine compute_live_entries_csr(
         acc: u64
     ) -> u64
         requires block_count <= live_out.length && cursor <= end_pos && end_pos <= succ_targets.length
-        terminates by end_pos - cursor
-    {
+        terminates by end_pos - cursor {
         transition cursor < end_pos {
             false -> acc,
             true -> {
@@ -274,8 +265,7 @@ public machine compute_live_entries_csr(
             && block_count + 1u64 <= succ_offsets.length
             && block_count <= live_out.length
             && remaining <= block_count
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> changed,
             false -> {
@@ -308,8 +298,7 @@ public machine compute_live_entries_csr(
             && block_count <= def_masks.length
             && block_count + 1u64 <= succ_offsets.length
             && block_count <= live_out.length
-        terminates by remaining_rounds
-    {
+        terminates by remaining_rounds {
         transition remaining_rounds == 0u64 {
             true -> false,
             false -> {

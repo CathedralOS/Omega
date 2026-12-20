@@ -22,8 +22,7 @@ public data ValidatorBodyTestBufs {
 public data ValidatorBodyTestFn = machine(bufs: @mutable ValidatorBodyTestBufs) crashes? Trap;
 
 public machine with_validator_body_bufs<const Test: ValidatorBodyTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: ValidatorBodyTestBufs;
     Test(@mutable bufs);
 }
@@ -38,8 +37,7 @@ public trait WasmValidatorBodyTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         _ -> {
@@ -77,8 +75,7 @@ public machine test_wasm_validator_full_module_core_simd_atomics_and_bulk_memory
     bufs: @mutable ValidatorBodyTestBufs
 )
     satisfies WasmValidatorBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Valid multi-function Wasm module exercising Type, Function, Table (funcref),
     // shared Memory32, Global, Export, DataCount, Code (locals, globals, loads,
     // if/else, 0xFE atomics, 0xFD SIMD v128.const/shuffle/any_true, 0xFC bulk
@@ -283,8 +280,7 @@ public machine test_wasm_validator_body_rejects_br_table_rci_simd_and_atomic_err
     bufs: @mutable ValidatorBodyTestBufs
 )
     satisfies WasmValidatorBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Case 1: `br_table` targeting blocks of same arity (1) but mismatched types (i64 vs i32).
     let bad_br_type: [u8; 40] = [
         0x00u8,

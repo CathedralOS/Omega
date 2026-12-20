@@ -124,8 +124,7 @@ machine collect_declarations_loop(
     requires idx <= callables.length
     requires out_len <= out.length
     ensures result.count <= out.length
-    terminates by callables.length - idx
-{
+    terminates by callables.length - idx {
     match idx < callables.length {
         false -> CollectDeclOutcome { ok: true, count: out_len },
         true -> {
@@ -184,8 +183,7 @@ machine sift_down_declarations(
 )
     requires heap_size <= entries.length
     requires root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -222,8 +220,7 @@ machine build_declarations_heap(
 )
     requires entry_count <= entries.length
     requires remaining_roots <= entry_count
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -239,8 +236,7 @@ machine drain_declarations_heap(
     heap_size: u64
 )
     requires heap_size <= entries.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -258,8 +254,7 @@ machine sort_declarations_heapsort(
     entries: @mutable [DeclarationSpanEntry],
     entry_count: u64
 )
-    requires entry_count <= entries.length
-{
+    requires entry_count <= entries.length {
     match entry_count <= 1u64 {
         true -> {},
         false -> {
@@ -285,8 +280,7 @@ machine dedup_and_check_conflicts_loop(
     requires read_idx <= len
     requires write_idx <= len
     ensures result.count <= len
-    terminates by len - read_idx
-{
+    terminates by len - read_idx {
     match read_idx < len {
         false -> DedupOutcome { conflict: false, count: write_idx },
         true -> {
@@ -382,8 +376,7 @@ machine bsearch_declaration_loop(
 ) -> SpanLookupResult
     requires lo <= declarations.length
     requires span <= declarations.length - lo
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> SpanLookupResult { found: false, span: zero_span() },
         false -> {
@@ -414,8 +407,7 @@ public machine lookup_declaration_span(
     declaration_count: u64,
     declaration_id: u64
 ) -> SpanLookupResult
-    requires declaration_count <= declarations.length
-{
+    requires declaration_count <= declarations.length {
     bsearch_declaration_loop(declarations, 0u64, declaration_count, declaration_id)
 }
 
@@ -457,8 +449,7 @@ machine consent_allows_selection_loop(
     idx: u64
 ) -> bool
     requires idx <= rules.length
-    terminates by rules.length - idx
-{
+    terminates by rules.length - idx {
     match idx < rules.length {
         false -> false,
         true -> {
@@ -478,8 +469,7 @@ machine consent_allows_supplied_library_loop(
     idx: u64
 ) -> bool
     requires idx <= rules.length
-    terminates by rules.length - idx
-{
+    terminates by rules.length - idx {
     match idx < rules.length {
         false -> false,
         true -> {

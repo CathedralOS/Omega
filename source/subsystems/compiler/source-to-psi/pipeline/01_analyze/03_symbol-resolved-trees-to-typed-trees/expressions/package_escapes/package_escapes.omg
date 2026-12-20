@@ -57,8 +57,7 @@ machine binary_search_witness_loop(
 ) -> WitnessLookupResult
     requires low_index <= bindings.length, remaining_span <= bindings.length - low_index
     ensures result.slot_index <= bindings.length
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span > 0u64 {
         false -> WitnessLookupResult { found: false, slot_index: low_index, stale: false },
         true -> {
@@ -87,8 +86,7 @@ public machine lookup_witness_binding(
     target_symbol: SymbolKey
 ) -> WitnessLookupResult
     requires binding_count <= bindings.length
-    ensures result.slot_index <= bindings.length
-{
+    ensures result.slot_index <= bindings.length {
     binary_search_witness_loop(bindings, 0u64, binding_count, target_symbol)
 }
 
@@ -98,8 +96,7 @@ machine shift_bindings_right_loop(
     insert_index: u64
 )
     requires insert_index <= cursor_index, cursor_index < bindings.length
-    terminates by cursor_index - insert_index
-{
+    terminates by cursor_index - insert_index {
     transition cursor_index > insert_index {
         false -> {},
         true -> {
@@ -118,8 +115,7 @@ public machine record_witness_binding(
     stale: bool
 ) -> u64
     requires binding_count <= bindings.length
-    ensures result <= bindings.length
-{
+    ensures result <= bindings.length {
     match binding_count == 0u64 {
         true ->
             match bindings.length > 0u64 {
@@ -175,8 +171,7 @@ machine invalidate_bindings_loop(
     binding_count: u64
 )
     requires binding_index <= binding_count, binding_count <= bindings.length
-    terminates by binding_count - binding_index
-{
+    terminates by binding_count - binding_index {
     transition binding_index < binding_count {
         false -> {},
         true -> {
@@ -192,8 +187,7 @@ public machine invalidate_all_witness_bindings(
     bindings: @mutable [WitnessBinding],
     binding_count: u64
 )
-    requires binding_count <= bindings.length
-{
+    requires binding_count <= bindings.length {
     invalidate_bindings_loop(bindings, 0u64, binding_count);
 }
 
@@ -214,8 +208,7 @@ machine merge_sorted_bindings_loop(
 ) -> WitnessMergeResult
     requires left_index <= left_count, left_count <= left.length, right_index <= right_count, right_count <= right.length, written_count <= output.length
     ensures result.count <= output.length
-    terminates by (output.length - written_count)
-{
+    terminates by (output.length - written_count) {
     transition left_index < left_count || right_index < right_count {
         false -> WitnessMergeResult { count: written_count, overflow: false },
         true ->
@@ -294,8 +287,7 @@ public machine merge_witness_bindings(
     output: @mutable [WitnessBinding]
 ) -> WitnessMergeResult
     requires left_count <= left.length, right_count <= right.length
-    ensures result.count <= output.length
-{
+    ensures result.count <= output.length {
     merge_sorted_bindings_loop(left, 0u64, left_count, right, 0u64, right_count, output, 0u64)
 }
 
@@ -307,8 +299,7 @@ machine lower_bound_state_loop(
 ) -> u64
     requires low_index <= rows.length, remaining_span <= rows.length - low_index
     ensures result <= rows.length
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span > 0u64 {
         false -> low_index,
         true -> {
@@ -336,8 +327,7 @@ machine count_matching_state_loop(
     matched_count: u64
 ) -> u64
     requires scan_index <= row_count, row_count <= rows.length, matched_count <= scan_index
-    terminates by row_count - scan_index
-{
+    terminates by row_count - scan_index {
     transition scan_index < row_count {
         false -> matched_count,
         true ->
@@ -354,8 +344,7 @@ public machine build_state_opening_envelope(
     row_count: u64
 ) -> StateEnvelope
     requires row_count <= sorted_rows.length
-    ensures result.row_count == row_count
-{
+    ensures result.row_count == row_count {
     match row_count == 0u64 {
         true -> StateEnvelope {
                 row_count: 0u64,
@@ -376,8 +365,7 @@ public machine find_state_openings(
     envelope: StateEnvelope,
     state_symbol: SymbolKey
 ) -> StateOpeningRange
-    requires envelope.row_count <= sorted_rows.length
-{
+    requires envelope.row_count <= sorted_rows.length {
     match {
         !state_symbol.valid || envelope.row_count == 0u64 -> StateOpeningRange { start_index: 0u64, row_count: 0u64 },
         state_symbol.arena_index < envelope.min_arena_index || state_symbol.arena_index > envelope.max_arena_index ->

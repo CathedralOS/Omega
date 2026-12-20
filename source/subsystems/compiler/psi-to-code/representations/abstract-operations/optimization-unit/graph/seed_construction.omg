@@ -64,8 +64,7 @@ machine check_strictly_ascending_u64(
     error_code: u8
 ) -> SeedOrderCheck
     requires values.length > 1u64 && pair_index <= values.length - 1u64
-    terminates by values.length - 1u64 - pair_index
-{
+    terminates by values.length - 1u64 - pair_index {
     transition pair_index < values.length - 1u64 {
         true ->
             match values[pair_index] >= values[pair_index + 1u64] {
@@ -95,8 +94,7 @@ machine check_block_order(
     blocks.length > 1u64 && block_index <=
     blocks.length - 1u64
     terminates by
-    blocks.length - 1u64 - block_index
-{
+    blocks.length - 1u64 - block_index {
     transition block_index < blocks.length - 1u64 {
         true ->
             match blocks[block_index].block_id >= blocks[block_index + 1u64].block_id {
@@ -121,8 +119,7 @@ machine classify_u64_prefix_order(
     has_duplicate: bool
 ) -> u8
     requires count <= values.length && count > 1u64 && scan_index <= count - 1u64
-    terminates by count - 1u64 - scan_index
-{
+    terminates by count - 1u64 - scan_index {
     transition scan_index < count - 1u64 {
         true -> {
             let left_value: u64 = values[scan_index];
@@ -146,8 +143,7 @@ machine sift_down_u64_prefix(
     heap_count: u64
 )
     requires heap_count <= values.length && root_index < heap_count
-    terminates by heap_count - root_index
-{
+    terminates by heap_count - root_index {
     let tail_count: u64 = heap_count - root_index;
     transition tail_count > root_index + 1u64 {
         false -> {},
@@ -183,8 +179,7 @@ machine build_u64_prefix_heap(
     value_count: u64
 )
     requires value_count <= values.length && remaining_roots <= value_count
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -200,8 +195,7 @@ machine drain_u64_prefix_heap(
     heap_count: u64
 )
     requires heap_count <= values.length
-    terminates by heap_count
-{
+    terminates by heap_count {
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -219,8 +213,7 @@ machine sort_u64_prefix_heapsort(
     values: @mutable [u64],
     value_count: u64
 )
-    requires value_count <= values.length
-{
+    requires value_count <= values.length {
     match value_count <= 1u64 {
         true -> {},
         false -> {
@@ -238,8 +231,7 @@ machine dedup_sorted_u64_prefix(
 ) -> u64
     requires count <= values.length && count >= 1u64 && write_index >= 1u64 && write_index <= read_index && read_index <= count
     ensures result <= count
-    terminates by count - read_index
-{
+    terminates by count - read_index {
     transition read_index < count {
         true -> {
             let current_value: u64 = values[read_index];
@@ -267,8 +259,7 @@ public machine sort_and_dedup_u64_prefix(
     count: u64
 ) -> u64
     requires count <= values.length
-    ensures result <= count
-{
+    ensures result <= count {
     match count <= 1u64 {
         true -> count,
         false -> {
@@ -302,8 +293,7 @@ machine append_u64_slice(
 ) -> AppendOutcome
     requires source_index <= source.length && written_count <= target.length
     ensures result.next_count <= target.length
-    terminates by source.length - source_index
-{
+    terminates by source.length - source_index {
     transition source_index < source.length {
         true ->
             match written_count < target.length {
@@ -329,8 +319,7 @@ machine append_entry_claim_inputs(
 ) -> AppendOutcome
     requires claim_index <= claims.length && claims.length <= target_claims.length && place_count <= target_places.length
     ensures result.next_count <= target_places.length
-    terminates by claims.length - claim_index
-{
+    terminates by claims.length - claim_index {
     transition claim_index < claims.length {
         true ->
             match place_count < target_places.length {
@@ -361,8 +350,7 @@ machine append_operation_places_and_facts(
 ) -> OperationScanOutcome
     requires operation_index <= operations.length && place_count <= target_places.length && fact_count <= operation_index
     ensures result.place_count <= target_places.length
-    terminates by operations.length - operation_index
-{
+    terminates by operations.length - operation_index {
     transition operation_index < operations.length {
         true -> {
             let entry: SeedOperationPlace = operations[operation_index];
@@ -426,8 +414,7 @@ machine chain_block_effect_links(
     requires local_index <= operation_count && operation_count <= MAX_U32_INDEX
     requires node_count <= links.length && effect_token <= links.length
     ensures result.next_node_count <= links.length && result.next_effect_token <= links.length
-    terminates by operation_count - local_index
-{
+    terminates by operation_count - local_index {
     transition local_index < operation_count {
         true ->
             match node_count < links.length && effect_token < links.length {
@@ -465,8 +452,7 @@ machine chain_all_blocks(
     blocks.length && node_count <= links.length && effect_token <= links.length
     ensures result.next_node_count <= links.length && result.next_effect_token <= links.length
     terminates by
-    blocks.length - block_index
-{
+    blocks.length - block_index {
     transition block_index < blocks.length {
         true -> {
             let block: SeedBlockInput = blocks[block_index];
@@ -520,8 +506,7 @@ machine seed_error(
     status: u8,
     offending_id: u64
 ) -> SeedFunctionSummary
-    ensures result.declared_place_count == 0u64 && result.entry_claim_count == 0u64 && result.node_count == 0u64
-{
+    ensures result.declared_place_count == 0u64 && result.entry_claim_count == 0u64 && result.node_count == 0u64 {
     SeedFunctionSummary {
         status: status,
         offending_id: offending_id,
@@ -551,8 +536,7 @@ public machine reconstruct_function_seed_with_scratch(
 ) -> SeedFunctionSummary
     ensures result.declared_place_count <= declared_places_out.length
     ensures result.entry_claim_count <= entry_claims_out.length
-    ensures result.node_count <= effect_links_out.length
-{
+    ensures result.node_count <= effect_links_out.length {
     match blocks.length == 0u64 {
         true -> seed_error(SEED_ERR_MISSING_BLOCKS, machine_id),
         false -> {

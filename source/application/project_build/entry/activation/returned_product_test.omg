@@ -36,8 +36,7 @@ machine check(
     condition: bool
 )
     ensures condition
-    crashes? Trap
-{
+    crashes? Trap {
     transition condition {
         true -> {},
         false -> {
@@ -51,8 +50,7 @@ machine check(
 machine publish_plan(
     b: @mutable |fixtures|::Buffers
 ) -> |publish|::CanonicalPublishResult
-    crashes? Trap
-{
+    crashes? Trap {
     |publish|::reset_publish_input(@mutable b.input);
     b.input.entry = |prefix|::CallableEntry::Machine { id: 1 };
     let machine_name: u64 = |publish|::push_name_bytes(@mutable b.input, "pkg::build");
@@ -221,8 +219,7 @@ public machine test_product_projects_the_active_case_on_the_returned_record(
 )
     satisfies ReturnedProductTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     let published: |publish|::CanonicalPublishResult = publish_plan(b);
     check(published.ok && published.written > 0 && published.written <= b.artifact.length);
     let artifact: @[u8] = @b.artifact[..published.written];
@@ -296,8 +293,7 @@ machine exercise(
     root: u64
 )
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     let types: @[|catalog|::StructuralRow] = @tables.structural_types[..6];
     mutable out: [u8; 32];
     check(|product|::read(semantic, ids, types, vm, 3, root, @mutable out[..]) in |product|::Destination::Unselected);
@@ -492,8 +488,7 @@ machine check_plan(
     root: u64,
     successor: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     mutable manifest: |planner|::ParsedBuildManifest;
     mutable validated: |planner|::ValidatedBuildPlan;
     |planner|::manifest_init(@mutable manifest);
@@ -552,8 +547,7 @@ machine check_named_variant(
     name: @[u8],
     root: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     mutable manifest: |planner|::ParsedBuildManifest;
     mutable validated: |planner|::ValidatedBuildPlan;
     |planner|::manifest_init(@mutable manifest);

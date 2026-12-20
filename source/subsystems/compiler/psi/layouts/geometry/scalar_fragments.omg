@@ -161,8 +161,7 @@ public machine layout_target_facts_validate(
 public machine low_mask(
     width: u16
 ) -> u64
-    requires width <= 64u16
-{
+    requires width <= 64u16 {
     |bit_ranges|::bit_width_mask_u64(width as u64)
 }
 
@@ -316,8 +315,7 @@ machine ranges_prefix_is_sorted(
     range_index: u64
 ) -> bool
     requires count <= ranges.length, range_index <= count
-    terminates by count - range_index
-{
+    terminates by count - range_index {
     transition range_index < count && range_index + 1u64 < count {
         true ->
             match range_greater_than(ranges[range_index], ranges[range_index + 1u64]) {
@@ -334,8 +332,7 @@ machine sift_down_ranges(
     end_index: u64
 )
     requires end_index <= ranges.length, current_index < end_index
-    terminates by end_index - current_index
-{
+    terminates by end_index - current_index {
     transition current_index < 4611686018427387904u64 {
         true -> {
             let left_child: u64 = current_index + current_index + 1u64;
@@ -374,8 +371,7 @@ machine sort_ranges(
     ranges: @mutable [|tag|::ByteRange],
     count: u64
 )
-    requires count <= ranges.length
-{
+    requires count <= ranges.length {
     transition count > 1u64 && !ranges_prefix_is_sorted(ranges, count, 0u64) {
         true -> {
             heapify(ranges, count, count / 2u64);
@@ -390,8 +386,7 @@ machine sort_ranges(
         remaining_roots: u64
     )
         requires count <= ranges.length, remaining_roots <= count
-        terminates by remaining_roots
-    {
+        terminates by remaining_roots {
         transition remaining_roots > 0u64 {
             true -> {
                 sift_down_ranges(ranges, remaining_roots - 1u64, count);
@@ -406,8 +401,7 @@ machine sort_ranges(
         last_index: u64
     )
         requires last_index < ranges.length
-        terminates by last_index
-    {
+        terminates by last_index {
         transition last_index > 0u64 {
             true -> {
                 let swapped_range: |tag|::ByteRange = ranges[0u64];
@@ -449,8 +443,7 @@ public machine validate_private_callback_placements(
         storage_alignment: u64,
         out_destinations: @mutable [|tag|::ByteRange]
     ) -> PrivateCallbackResult
-        requires pointer_alignment > 0u64
-    {
+        requires pointer_alignment > 0u64 {
         let end_result: |geom|::CheckedU64 = |geom|::checked_add_u64(offset, pointer_size);
         let start_bits: |geom|::CheckedU64 = |geom|::checked_mul_u64(offset, 8u64);
         let end_bits: |geom|::CheckedU64 = |geom|::checked_mul_u64(end_result.value, 8u64);
@@ -476,8 +469,7 @@ public machine validate_private_callback_placements(
         placement_index: u64
     ) -> PrivateCallbackResult
         requires placements.length <= source_scratch.length, placements.length <= out_destinations.length, placement_index <= placements.length
-        terminates by placements.length - placement_index
-    {
+        terminates by placements.length - placement_index {
         transition placement_index < placements.length {
             false -> verify_coverage_and_disjoint(placements.length, source_bits, source_scratch, out_destinations),
             true -> {
@@ -511,8 +503,7 @@ public machine validate_private_callback_placements(
         source_scratch: @mutable [|tag|::ByteRange],
         out_destinations: @mutable [|tag|::ByteRange]
     ) -> PrivateCallbackResult
-        requires count <= source_scratch.length, count <= out_destinations.length
-    {
+        requires count <= source_scratch.length, count <= out_destinations.length {
         sort_ranges(source_scratch, count);
         let coverage_error: u8 = check_source_coverage(source_scratch, count, source_bits, 0u64, 0u64);
         transition coverage_error == CB_ERR_NONE {
@@ -535,8 +526,7 @@ public machine validate_private_callback_placements(
         covered: u64
     ) -> u8
         requires count <= sources.length, range_index <= count
-        terminates by count - range_index
-    {
+        terminates by count - range_index {
         transition range_index < count {
             true -> {
                 let current_range: |tag|::ByteRange = sources[range_index];
@@ -559,8 +549,7 @@ public machine validate_private_callback_placements(
         range_index: u64
     ) -> bool
         requires count <= destinations.length, range_index <= count
-        terminates by count - range_index
-    {
+        terminates by count - range_index {
         transition range_index < count {
             false -> false,
             true -> {
@@ -596,8 +585,7 @@ public machine compose_private_callback_placements(
         placement_index: u64
     ) -> ComposeResult
         requires placements.length <= out_placements.length, placement_index <= placements.length
-        terminates by placements.length - placement_index
-    {
+        terminates by placements.length - placement_index {
         transition placement_index < placements.length {
             true -> {
                 let placement: LayoutPlacementReport = placements[placement_index];

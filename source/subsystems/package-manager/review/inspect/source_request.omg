@@ -70,8 +70,7 @@ machine is_blank(
         i: u64
     ) -> bool
         requires i <= bytes.length
-        terminates by bytes.length - i
-    {
+        terminates by bytes.length - i {
         transition i < bytes.length {
             true ->
                 match is_ascii_whitespace(bytes[i]) {

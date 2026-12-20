@@ -12,8 +12,7 @@ public machine membership_contains_requirement_id(
     len: u64,
     target: u64
 ) -> bool
-    requires len <= sorted_reqs.length
-{
+    requires len <= sorted_reqs.length {
     |du|::contains_requirement_id(sorted_reqs, len, target)
 }
 

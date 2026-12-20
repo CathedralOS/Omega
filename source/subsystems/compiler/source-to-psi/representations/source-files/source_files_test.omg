@@ -20,8 +20,7 @@ public trait SourceFilesTests {
 public data SourceFilesTestFn = machine(bufs: @mutable SourceFilesTestBufs) crashes? Trap;
 
 public machine with_source_files_bufs<const Test: SourceFilesTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: SourceFilesTestBufs;
     Test(@mutable bufs);
 }
@@ -29,17 +28,17 @@ public machine with_source_files_bufs<const Test: SourceFilesTestFn>()
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -48,8 +47,7 @@ public machine test_loaded_sources_and_origin_classification(
     bufs: @mutable SourceFilesTestBufs
 )
     satisfies SourceFilesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // SourceOrigin::is_toolchain parity
     require_true(!|sf|::source_origin_is_toolchain(|sf|::SOURCE_ORIGIN_NONE));
     require_true(!|sf|::source_origin_is_toolchain(|sf|::SOURCE_ORIGIN_USER));
@@ -90,8 +88,7 @@ public machine test_wired_bundled_declarations_and_custody_entrypoints(
     _bufs: @mutable SourceFilesTestBufs
 )
     satisfies SourceFilesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. bundled-declarations: exact bundled core file recognition (positive + tampered/wrong path fail-closed).
     let core_path: [u8; 20] = "proof/foundation.omg";
     let wrong_path: [u8; 9] = "other.omg";

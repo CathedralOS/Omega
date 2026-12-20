@@ -321,8 +321,7 @@ machine cmp_spans_loop(
     requires a_start <= bytes.length && a_len <= bytes.length - a_start
     requires b_start <= bytes.length && b_len <= bytes.length - b_start
     requires min_len <= a_len && min_len <= b_len && idx <= min_len
-    terminates by min_len - idx
-{
+    terminates by min_len - idx {
     transition idx < min_len {
         false ->
             match a_len < b_len {
@@ -385,8 +384,7 @@ machine plans_strictly_sorted_loop(
     idx: u64
 ) -> bool
     requires idx <= plans.length
-    terminates by plans.length - idx
-{
+    terminates by plans.length - idx {
     transition idx < plans.length {
         false -> true,
         true -> {
@@ -410,8 +408,7 @@ machine bsearch_plan_by_report_id(
     hi: u64
 ) -> PlanLookupResult
     requires lo <= hi && hi <= plans.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     transition lo < hi {
         false -> PlanLookupResult { found: false, plan_index: 0u64 },
         true -> {
@@ -441,8 +438,7 @@ machine linear_first_plan_by_report_id(
     idx: u64
 ) -> PlanLookupResult
     requires idx <= plans.length
-    terminates by plans.length - idx
-{
+    terminates by plans.length - idx {
     transition idx < plans.length {
         false -> PlanLookupResult { found: false, plan_index: 0u64 },
         true ->
@@ -475,8 +471,7 @@ machine plan_contains_raw_req_loop(
     end: u64
 ) -> bool
     requires idx <= end && end <= plan_reqs.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx < end {
         false -> false,
         true ->
@@ -507,8 +502,7 @@ machine resolve_selected_req_loop(
     end: u64
 ) -> ReqSpan
     requires idx <= end && end <= plan_reqs.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx < end {
         false -> requirement,
         true ->
@@ -539,8 +533,7 @@ machine plan_contains_selected_req_loop(
     end: u64
 ) -> bool
     requires idx <= end && end <= plan_reqs.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx < end {
         false -> false,
         true ->
@@ -561,8 +554,7 @@ machine find_unique_plan_by_req_loop(
     matched_idx: u64
 ) -> RequirementMatchResult
     requires idx <= plans.length
-    terminates by plans.length - idx
-{
+    terminates by plans.length - idx {
     transition idx < plans.length {
         false ->
             match has_match {
@@ -603,8 +595,7 @@ machine any_plan_matches_kernel_loop(
     idx: u64
 ) -> bool
     requires idx <= plans.length
-    terminates by plans.length - idx
-{
+    terminates by plans.length - idx {
     transition idx < plans.length {
         false -> false,
         true -> {
@@ -629,8 +620,7 @@ machine retained_rows_strictly_sorted_loop(
     idx: u64
 ) -> bool
     requires idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     transition idx < rows.length {
         false -> true,
         true -> {
@@ -654,8 +644,7 @@ machine bsearch_retained_row(
     hi: u64
 ) -> UniqueRowResult
     requires lo <= hi && hi <= rows.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     transition lo < hi {
         false -> UniqueRowResult { kind: ROW_MATCH_ABSENT, row_index: 0u64 },
         true -> {
@@ -687,8 +676,7 @@ machine linear_unique_retained_row(
     matched_idx: u64
 ) -> UniqueRowResult
     requires idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     transition idx < rows.length {
         false ->
             match has_match {
@@ -726,8 +714,7 @@ machine calling_apps_strictly_sorted_loop(
     idx: u64
 ) -> bool
     requires idx <= apps.length
-    terminates by apps.length - idx
-{
+    terminates by apps.length - idx {
     transition idx < apps.length {
         false -> true,
         true -> {
@@ -751,8 +738,7 @@ machine bsearch_calling_app(
     hi: u64
 ) -> UniqueRowResult
     requires lo <= hi && hi <= apps.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     transition lo < hi {
         false -> UniqueRowResult { kind: ROW_MATCH_ABSENT, row_index: 0u64 },
         true -> {
@@ -784,8 +770,7 @@ machine linear_unique_calling_app(
     matched_idx: u64
 ) -> UniqueRowResult
     requires idx <= apps.length
-    terminates by apps.length - idx
-{
+    terminates by apps.length - idx {
     transition idx < apps.length {
         false ->
             match has_match {
@@ -1189,8 +1174,7 @@ machine validate_plan_reqs_strict_loop(
     end: u64
 ) -> bool
     requires idx <= end && end <= plan_reqs.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx < end {
         false -> true,
         true -> {
@@ -1243,8 +1227,7 @@ machine validate_selected_plans_canonical_loop(
     prior_id: u64
 ) -> u64
     requires idx <= plans.length
-    terminates by plans.length - idx
-{
+    terminates by plans.length - idx {
     transition idx < plans.length {
         false -> REPLAY_OK,
         true -> {
@@ -1273,8 +1256,7 @@ machine validate_reported_execs_loop(
     idx: u64
 ) -> u64
     requires idx <= reported.length
-    terminates by reported.length - idx
-{
+    terminates by reported.length - idx {
     transition idx < reported.length {
         false -> REPLAY_OK,
         true -> {
@@ -1320,8 +1302,7 @@ machine compare_reported_to_required_loop(
     idx: u64
 ) -> bool
     requires reported.length == required.length && idx <= reported.length
-    terminates by reported.length - idx
-{
+    terminates by reported.length - idx {
     transition idx < reported.length {
         false -> true,
         true ->
@@ -1372,8 +1353,7 @@ machine report_keys_is_sorted_loop(
     idx: u64
 ) -> bool
     requires count <= buf.length && idx > 0u64 && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> true,
         true -> {
@@ -1394,8 +1374,7 @@ machine report_keys_sift_down(
     root_index: u64
 )
     requires heap_len <= buf.length && root_index < heap_len
-    terminates by heap_len - root_index
-{
+    terminates by heap_len - root_index {
     let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -1435,8 +1414,7 @@ machine report_keys_heapify_loop(
     next_root: u64
 )
     requires heap_len <= buf.length && next_root <= heap_len
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -1453,8 +1431,7 @@ machine report_keys_extract_loop(
     heap_len: u64
 )
     requires heap_len <= buf.length
-    terminates by heap_len
-{
+    terminates by heap_len {
     match heap_len <= 1u64 {
         true -> {},
         false -> {
@@ -1474,8 +1451,7 @@ machine sort_report_keys_loop(
     idx: u64,
     count: u64
 )
-    requires idx <= count && count <= buf.length
-{
+    requires idx <= count && count <= buf.length {
     match count <= 1u64 {
         true -> {},
         false ->
@@ -1497,8 +1473,7 @@ machine dedup_report_keys_loop(
     count: u64
 ) -> u64
     requires write_idx <= read_idx && read_idx <= count && count <= buf.length
-    terminates by count - read_idx
-{
+    terminates by count - read_idx {
     transition read_idx < count {
         false -> write_idx,
         true -> {
@@ -1531,8 +1506,7 @@ machine find_boundary_decl_loop(
     idx: u64
 ) -> UniqueRowResult
     requires idx <= boundaries.length
-    terminates by boundaries.length - idx
-{
+    terminates by boundaries.length - idx {
     transition idx < boundaries.length {
         false -> UniqueRowResult { kind: ROW_MATCH_ABSENT, row_index: 0u64 },
         true ->
@@ -1552,8 +1526,7 @@ machine find_sole_operation_loop(
     matched_idx: u64
 ) -> UniqueRowResult
     requires idx <= operations.length
-    terminates by operations.length - idx
-{
+    terminates by operations.length - idx {
     transition idx < operations.length {
         false ->
             match has_match {
@@ -1581,8 +1554,7 @@ machine find_sole_external_completion_loop(
     matched_idx: u64
 ) -> UniqueRowResult
     requires idx <= completions.length
-    terminates by completions.length - idx
-{
+    terminates by completions.length - idx {
     transition idx < completions.length {
         false ->
             match has_match {
@@ -1618,8 +1590,7 @@ machine push_unique_sorted_key(
     strictly_increasing: bool,
     key: ProviderExecutionReportKey
 ) -> PushKeyState
-    requires count <= scratch.length
-{
+    requires count <= scratch.length {
     match count > 0u64 {
         true -> {
             let last: ProviderExecutionReportKey = scratch[count - 1u64];
@@ -1705,8 +1676,7 @@ machine replay_settlements_loop(
     strictly_increasing: bool
 ) -> PushKeyState
     requires idx <= settlements.length && count <= scratch.length
-    terminates by settlements.length - idx
-{
+    terminates by settlements.length - idx {
     transition idx < settlements.length {
         false -> PushKeyState {
                 status: REPLAY_OK,
@@ -1887,8 +1857,7 @@ machine replay_foreign_calls_loop(
     strictly_increasing: bool
 ) -> PushKeyState
     requires idx <= foreign_calls.length && count <= scratch.length
-    terminates by foreign_calls.length - idx
-{
+    terminates by foreign_calls.length - idx {
     transition idx < foreign_calls.length {
         false -> PushKeyState {
                 status: REPLAY_OK,

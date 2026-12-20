@@ -325,8 +325,7 @@ machine arithmetic_shr_u64(
     value: u64,
     shift_amount: u64
 ) -> u64
-    requires shift_amount < 64u64
-{
+    requires shift_amount < 64u64 {
     match shift_amount == 0u64 {
         true -> value,
         false -> {
@@ -661,8 +660,7 @@ machine clear_workspace_slice_loop(
 )
     requires class_index <= class_count
     requires class_count <= facts.length && class_count <= topo_state.length
-    terminates by class_count - class_index
-{
+    terminates by class_count - class_index {
     transition class_index < class_count {
         true -> {
             facts[class_index] = known_bits_unknown();
@@ -705,8 +703,7 @@ machine topo_dfs_step_slice_loop(
     requires class_count <= topo_stack_child_slot.length
     requires class_count <= topo_order.length
     requires stack_depth <= class_count
-    terminates by steps_left
-{
+    terminates by steps_left {
     transition stack_depth == 0u64 || steps_left == 0u64 {
         true -> {},
         false -> {
@@ -895,8 +892,7 @@ machine compute_topo_order_slice_loop(
     requires class_count <= topo_stack_node_cursor.length
     requires class_count <= topo_stack_child_slot.length
     requires class_count <= topo_order.length
-    terminates by class_count - class_index
-{
+    terminates by class_count - class_index {
     transition class_index < class_count {
         true -> {
             let canon: u64 = canonical_class_id(class_index as u32, canonical_class) as u64;
@@ -960,8 +956,7 @@ machine collect_class_nodes_slice_loop(
     accumulated: KnownBits
 ) -> KnownBits
     requires node_offset <= nodes_len
-    terminates by nodes_len - node_offset
-{
+    terminates by nodes_len - node_offset {
     match node_offset < nodes_len {
         true -> {
             let node_index: u64 = nodes_start +% node_offset;
@@ -1012,8 +1007,7 @@ machine collect_topo_classes_slice_loop(
     requires order_count <= topo_order.length
     requires class_count <= facts.length
     requires class_count <= classes.length
-    terminates by order_count - order_index
-{
+    terminates by order_count - order_index {
     transition order_index < order_count {
         true -> {
             let class_id: u32 = topo_order[order_index];
@@ -1207,8 +1201,7 @@ machine lookup_parameter_range_loop(
     entry_index: u64
 ) -> EntryRangeLookup
     requires entry_index <= parameter_ranges.length
-    terminates by parameter_ranges.length - entry_index
-{
+    terminates by parameter_ranges.length - entry_index {
     match entry_index < parameter_ranges.length {
         true -> {
             let entry: EntryParameterRange = parameter_ranges[entry_index];
@@ -1250,8 +1243,7 @@ machine find_virtual_register_index_loop(
     register_index: u64
 ) -> u64
     requires register_index <= virtual_registers.length
-    terminates by virtual_registers.length - register_index
-{
+    terminates by virtual_registers.length - register_index {
     match register_index < virtual_registers.length {
         true ->
             match virtual_registers[register_index].register_id == register_id {
@@ -1307,8 +1299,7 @@ machine collect_normalized_bindings_loop(
     binding_count: u64
 ) -> u64
     requires instruction_index <= entry_instructions.length
-    terminates by entry_instructions.length - instruction_index
-{
+    terminates by entry_instructions.length - instruction_index {
     match instruction_index < entry_instructions.length {
         true -> {
             let inst: EntryInstruction = entry_instructions[instruction_index];

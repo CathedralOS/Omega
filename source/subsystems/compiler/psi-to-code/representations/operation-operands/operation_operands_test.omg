@@ -15,33 +15,31 @@ public trait OperationOperandsTests {
 public data OperationOperandsTestFn = machine() crashes? Trap;
 
 public machine run_operation_operands_test<const Test: OperationOperandsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
     }
+
     machine ok() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_values_calls_and_integer_arithmetic()
     satisfies OperationOperandsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Values & function result accessors.
     let res_scalar: |val|::AbstractFunctionResult = |val|::func_result_scalar(|val|::AbstractResult {
         value: 7u64,
@@ -94,8 +92,7 @@ public machine test_values_calls_and_integer_arithmetic()
 
 public machine test_stores_references_and_lifecycles()
     satisfies OperationOperandsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // InstantiatedFieldTypes canonicalization + binary search + duplicate rejection.
     mutable fields: [|ss|::InstantiatedFieldEntry; 3] = [
         |ss|::InstantiatedFieldEntry {
@@ -209,8 +206,7 @@ public machine test_stores_references_and_lifecycles()
 
 public machine test_wired_all_operation_operands_entrypoints()
     satisfies OperationOperandsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. access_lifecycles + access_references
     let emp: |al|::StructuralArgRef = |oo_ep|::oo_empty_arg_ref();
     require_true(emp.place == 0u64 && emp.path_len == 0u64);

@@ -18,8 +18,7 @@ machine check(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     transition ok {
         true -> {},
         false -> {
@@ -47,8 +46,7 @@ machine imported(
     generic: bool
 )
     requires split <= bytes.length
-    crashes? Trap
-{
+    crashes? Trap {
     let files: [|custody|::SourceFile; 2] = [file(0, 0, split), file(1, split, bytes.length - split)];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
     let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 0, import_ordinal: 0, declaration_source_id: 1 }];
@@ -89,8 +87,7 @@ machine imported(
 
 public machine test_cleanup_uses_the_selected_file()
     satisfies DomainPolicyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     imported(
         "use other.omg as other; data Lease dropped by |other|::release {} machine release() {}public data Marker {} public machine release() {}",
         86,
@@ -110,8 +107,7 @@ machine root_declaration(
 
 public machine test_cleanup_selects_the_machine_for_data_and_domains()
     satisfies DomainPolicyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let bytes: @[u8] = "data Lease dropped by release { mark: u32; } data Guard { mark: u32; } domain Guard::Held dropped by unlock; machine release(lease: Lease) {} machine unlock(guard: Guard) {}";
     mutable page: |syntax|::ParsedText;
     mutable resolved: |side|::ResolvedSyntaxSideTable;
@@ -141,8 +137,7 @@ public machine test_cleanup_selects_the_machine_for_data_and_domains()
 
 public machine test_cleanup_subject_uses_declaration_order_independent_of_machine_arguments()
     satisfies DomainPolicyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let bytes: @[u8] = "data Lease<Resource, Owner> dropped by release<Owner, Resource> { value: Resource; owner: Owner; } machine release<Owner, Resource>(lease: Lease<Resource, Owner>) {}";
     mutable page: |syntax|::ParsedText;
     mutable resolved: |side|::ResolvedSyntaxSideTable;
@@ -168,8 +163,7 @@ public machine test_cleanup_subject_uses_declaration_order_independent_of_machin
 
 public machine test_cleanup_binds_explicit_lifetimes_in_authored_order()
     satisfies DomainPolicyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let bytes: @[u8] = "data Lease<'storage, 'view> dropped by release<'view, 'storage> { mark: u32; } machine release<'first, 'second>(lease: Lease<'second, 'first>) {}";
     mutable page: |syntax|::ParsedText;
     mutable resolved: |side|::ResolvedSyntaxSideTable;
@@ -219,8 +213,7 @@ public machine test_cleanup_binds_explicit_lifetimes_in_authored_order()
 
 public machine test_cleanup_lifetime_arguments_must_match_the_selected_machine()
     satisfies DomainPolicyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let bytes: @[u8] = "data Guard<'storage> dropped by release<'storage> { mark: u32; } machine release(guard: Guard) {}";
     mutable page: |syntax|::ParsedText;
     mutable resolved: |side|::ResolvedSyntaxSideTable;
@@ -235,8 +228,7 @@ public machine test_cleanup_lifetime_arguments_must_match_the_selected_machine()
 
 public machine test_cleanup_application_retains_the_data_parameter()
     satisfies DomainPolicyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let bytes: @[u8] = "data Lease<Element> dropped by release<Element> { mark: Element; } machine release<Element>(lease: Lease<Element>) {}";
     mutable page: |syntax|::ParsedText;
     mutable resolved: |side|::ResolvedSyntaxSideTable;
@@ -252,16 +244,14 @@ public machine test_cleanup_application_retains_the_data_parameter()
 
 public machine test_cleanup_does_not_guess_a_machine()
     satisfies DomainPolicyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     unresolved("data Lease dropped by Missing::Policy::release { mark: u32; } machine release(lease: Lease) {}");
     unresolved("data Lease dropped by release { mark: u32; } machine release(lease: Lease) {} machine release(mark: u32) {}")
 
     machine unresolved(
         bytes: @[u8]
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         mutable page: |syntax|::ParsedText;
         mutable resolved: |side|::ResolvedSyntaxSideTable;
         check(|syntax|::parse_text(bytes, @mutable page) in |syntax|::ParseResult::Complete);
@@ -276,8 +266,7 @@ machine local_policy(
     accepted: bool,
     generic: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     mutable page: |syntax|::ParsedText;
     mutable resolved: |side|::ResolvedSyntaxSideTable;
     check(|syntax|::parse_text(bytes, @mutable page) in |syntax|::ParseResult::Complete);
@@ -304,8 +293,7 @@ machine local_policy(
 // evaluator checks which trait the selected implementation satisfies.
 public machine test_access_policy_selects_only_the_declared_implementation()
     satisfies DomainPolicyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     local_policy("trait Permit {} Policy satisfies Permit {} data Seal {} domain Seal::Issued access Policy;", true, false);
     local_policy("data Policy {} trait Permit {} Policy satisfies Permit {} data Seal {} domain Seal::Issued access Policy;", true, false);
     local_policy("data Seal {} domain Seal::Issued access Policy; trait Permit {} Policy satisfies Permit {} ", true, false);
@@ -350,8 +338,7 @@ machine typed_domain(
     status: u32,
     name_start: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     mutable page: |syntax|::ParsedText;
     mutable resolved: |side|::ResolvedSyntaxSideTable;
     mutable typed: |types|::TypedSyntaxSideTable;
@@ -371,8 +358,7 @@ machine typed_domain(
 
 public machine test_progress_profile_requires_policy_and_forbids_predicates()
     satisfies DomainPolicyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     typed_domain(
         "trait Permit {} Policy satisfies Permit {} public data Token [copy] { id: u64; } public domain Token::Fair satisfies ProgressProfile access Policy;",
         0,

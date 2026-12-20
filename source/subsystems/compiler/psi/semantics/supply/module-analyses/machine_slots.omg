@@ -38,8 +38,7 @@ machine copy_ids_loop(
 ) -> bool
     requires index <= machine_ids.length
     requires machine_ids.length <= entries.length
-    terminates by machine_ids.length - index
-{
+    terminates by machine_ids.length - index {
     transition index < machine_ids.length {
         true -> {
             let id: u64 = machine_ids[index];
@@ -57,8 +56,7 @@ machine sift_down_machine_slots(
     root_index: u64
 )
     requires heap_len <= entries.length && root_index < heap_len
-    terminates by heap_len - root_index
-{
+    terminates by heap_len - root_index {
     let tail_count: u64 = heap_len - root_index;
     transition tail_count > root_index + 1u64 {
         true -> {
@@ -94,8 +92,7 @@ machine build_machine_slots_heap(
     remaining: u64
 )
     requires count <= entries.length && remaining <= count
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
@@ -111,8 +108,7 @@ machine extract_machine_slots_heap(
     heap_len: u64
 )
     requires heap_len <= entries.length
-    terminates by heap_len
-{
+    terminates by heap_len {
     transition heap_len > 1u64 {
         true -> {
             let last_index: u64 = heap_len - 1u64;
@@ -130,8 +126,7 @@ machine sort_machine_slots_heapsort(
     entries: @mutable [MachineSlotEntry],
     count: u64
 )
-    requires count <= entries.length
-{
+    requires count <= entries.length {
     transition count <= 1u64 {
         true -> {},
         false -> {
@@ -147,8 +142,7 @@ machine first_duplicate(
     index: u64
 ) -> u64
     requires index <= entries.length
-    terminates by entries.length - index
-{
+    terminates by entries.length - index {
     transition index < entries.length {
         true -> {
             transition index > 0 && entries[index - 1].id == entries[index].id {
@@ -166,8 +160,7 @@ machine clear_dense_handles(
     index: u64
 )
     requires index <= handles.length
-    terminates by handles.length - index
-{
+    terminates by handles.length - index {
     transition index < handles.length {
         true -> {
             handles[index] = 0u32;
@@ -183,8 +176,7 @@ machine fill_dense_handles(
     slot: u64
 )
     requires slot <= machine_ids.length && machine_ids.length <= 4294967295u64
-    terminates by machine_ids.length - slot
-{
+    terminates by machine_ids.length - slot {
     transition slot < machine_ids.length {
         true -> {
             let identity: u64 = machine_ids[slot];
@@ -208,8 +200,7 @@ public machine build_machine_slots(
     dense_handles: @mutable [u32]
 ) -> MachineSlotsBuildResult
     ensures result.count <= by_id.length
-    ensures result.dense_len <= dense_handles.length
-{
+    ensures result.dense_len <= dense_handles.length {
     let count: u64 = machine_ids.length;
     match count > by_id.length {
         true -> MachineSlotsBuildResult {
@@ -269,8 +260,7 @@ machine binary_search_slot_loop(
     remaining: u64
 ) -> SlotLookup
     requires start <= by_id.length && remaining <= by_id.length - start
-    terminates by remaining
-{
+    terminates by remaining {
     let missing: SlotLookup = SlotLookup { found: false, slot: 0 };
     match remaining == 0 {
         true -> missing,
@@ -304,8 +294,7 @@ machine entries_strictly_sorted_loop(
 ) -> bool
     requires count <= by_id.length
     requires idx >= 1u64 && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> true,
         true ->
@@ -320,8 +309,7 @@ public machine entries_strictly_sorted(
     by_id: @[MachineSlotEntry],
     count: u64
 ) -> bool
-    requires count <= by_id.length
-{
+    requires count <= by_id.length {
     match count <= 1u64 {
         true -> true,
         false -> entries_strictly_sorted_loop(by_id, count, 1u64)
@@ -334,8 +322,7 @@ public machine lookup_machine_slot(
     count: u64,
     dense_handles: @[u32]
 ) -> SlotLookup
-    requires count <= by_id.length
-{
+    requires count <= by_id.length {
     match dense_handles.length == 0 {
         true ->
             match count == 0u64 || !entries_strictly_sorted(by_id, count) {

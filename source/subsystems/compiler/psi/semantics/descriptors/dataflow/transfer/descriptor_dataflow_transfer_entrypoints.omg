@@ -9,8 +9,7 @@ use transfer_policy.omg as tp;
 public machine loc_whole(
     root: u64
 ) -> |ot|::Location4
-    ensures result.len == 0u64
-{
+    ensures result.len == 0u64 {
     |ot|::loc_whole(root)
 }
 
@@ -18,8 +17,7 @@ public machine loc_1(
     root: u64,
     s0: u64
 ) -> |ot|::Location4
-    ensures result.len == 1u64
-{
+    ensures result.len == 1u64 {
     |ot|::loc_1(root, s0)
 }
 
@@ -28,8 +26,7 @@ public machine loc_2(
     s0: u64,
     s1: u64
 ) -> |ot|::Location4
-    ensures result.len == 2u64
-{
+    ensures result.len == 2u64 {
     |ot|::loc_2(root, s0, s1)
 }
 
@@ -39,8 +36,7 @@ public machine loc_3(
     s1: u64,
     s2: u64
 ) -> |ot|::Location4
-    ensures result.len == 3u64
-{
+    ensures result.len == 3u64 {
     |ot|::loc_3(root, s0, s1, s2)
 }
 
@@ -49,8 +45,7 @@ public machine loc_contains(
     inner: |ot|::Location4
 ) -> bool
     requires outer.len <= 4u64
-    requires inner.len <= 4u64
-{
+    requires inner.len <= 4u64 {
     |ot|::loc_contains(outer, inner)
 }
 
@@ -59,8 +54,7 @@ public machine loc_equal(
     b: |ot|::Location4
 ) -> bool
     requires a.len <= 4u64
-    requires b.len <= 4u64
-{
+    requires b.len <= 4u64 {
     |ot|::loc_equal(a, b)
 }
 
@@ -72,8 +66,7 @@ public machine overlap_tracker_check_and_insert(
     parameter: u64
 ) -> |ot|::InsertOutcome
     requires count <= entries.length
-    ensures result.count <= entries.length
-{
+    ensures result.count <= entries.length {
     |ot|::overlap_tracker_check_and_insert(entries, count, location, strong, parameter)
 }
 
@@ -82,8 +75,7 @@ public machine compact_sorted_locations_in_place(
     item_count: u64
 ) -> u64
     requires item_count <= locations.length
-    ensures result <= item_count
-{
+    ensures result <= item_count {
     |ot|::compact_sorted_locations_in_place(locations, item_count)
 }
 
@@ -127,8 +119,7 @@ public machine overlap_tracker_check_and_insert_spans(
     parameter: u64
 ) -> |ot|::InsertOutcome
     requires count <= entries.length
-    ensures result.count <= entries.length
-{
+    ensures result.count <= entries.length {
     |ot|::overlap_tracker_check_and_insert_spans(entries, count, segs, location, strong, parameter)
 }
 
@@ -138,8 +129,7 @@ public machine compact_sorted_locations_spans_in_place(
     segs: @[u64]
 ) -> u64
     requires item_count <= locations.length
-    ensures result <= item_count
-{
+    ensures result <= item_count {
     |ot|::compact_sorted_locations_spans_in_place(locations, item_count, segs)
 }
 
@@ -192,7 +182,6 @@ public machine validate_cleanup_sequence(
     calls: @[|tp|::CleanupCallMeta],
     target_edge: u64
 ) -> |tp|::CleanupValidationResult
-    requires target_edge != 0u64
-{
+    requires target_edge != 0u64 {
     |tp|::validate_cleanup_sequence(calls, target_edge)
 }

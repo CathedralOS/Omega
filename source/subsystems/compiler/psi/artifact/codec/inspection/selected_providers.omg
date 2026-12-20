@@ -83,8 +83,7 @@ machine clear(
     i: u64
 )
     requires i <= bodies.length
-    terminates by bodies.length - i
-{
+    terminates by bodies.length - i {
     transition i < bodies.length {
         true -> {
             bodies[i] = |scope|::ProviderBody { .. };
@@ -101,8 +100,7 @@ machine checked_bodies(
     i: u64
 ) -> bool
     requires i <= rows.length
-    terminates by rows.length - i
-{
+    terminates by rows.length - i {
     transition i == rows.length {
         true -> true,
         false -> {
@@ -129,8 +127,7 @@ machine choices_for_target(
     i: u64
 ) -> bool
     requires i <= choices.length
-    terminates by choices.length - i
-{
+    terminates by choices.length - i {
     transition i == choices.length {
         true ->
             counts.provider_candidate_count <= tables.provider_candidates.length && covered(
@@ -182,8 +179,7 @@ machine covered(
     i: u64
 ) -> bool
     requires i <= bodies.length
-    terminates by bodies.length - i
-{
+    terminates by bodies.length - i {
     transition {
         i == bodies.length -> true,
         i >= selected.length || bodies[i].callee == 0 -> false,
@@ -198,8 +194,7 @@ machine covered(
         i: u64
     ) -> bool
         requires i <= rows.length
-        terminates by rows.length - i
-    {
+        terminates by rows.length - i {
         transition {
             i == rows.length -> true,
             rows[i].boundary == body.boundary && rows[i].provider_identity == selected.provider && rows[i].provider_declaration == selected.declaration && rows[i].candidate != body.callee ->
@@ -215,8 +210,7 @@ machine schema_slot(
     i: u64
 ) -> u64
     requires i <= rows.length
-    terminates by rows.length - i
-{
+    terminates by rows.length - i {
     transition {
         i == rows.length -> i,
         rows[i].declaration == choice.schema_declaration && rows[i].application == choice.schema_application -> i,
@@ -257,8 +251,7 @@ machine methods(
     cursor: u64,
     left: u64
 ) -> bool
-    terminates by left
-{
+    terminates by left {
     transition {
         left == 0 -> cursor == schema_row.offset,
         counts.provider_candidate_count > tables.provider_candidates.length -> false,
@@ -326,8 +319,7 @@ machine collect(
     count: u64
 ) -> u64
     requires i <= rows.length
-    terminates by rows.length - i
-{
+    terminates by rows.length - i {
     let used: u64 = schema_row.header.identity_count as u64;
     let failed: u64 = surface.methods.length +| 1;
     transition {
@@ -540,8 +532,7 @@ machine guarantees(
     provided_end: u64,
     left: u64
 ) -> bool
-    terminates by left
-{
+    terminates by left {
     transition {
         left == 0 -> expected.offset == expected_end && provided.offset == provided_end,
         expected.offset >= expected_end || provided.offset >= provided_end || provided_end > bytes.length || expected_end > bytes.length -> false,
@@ -593,8 +584,7 @@ machine matches_receiver(
     cursor: u64,
     left: u64
 ) -> bool
-    terminates by left
-{
+    terminates by left {
     transition left == 0 || id == 0 {
         true -> false,
         false -> {
@@ -617,8 +607,7 @@ machine synchronous_entries(
     i: u64
 ) -> bool
     requires i <= boundaries.length
-    terminates by boundaries.length - i
-{
+    terminates by boundaries.length - i {
     transition {
         i == boundaries.length -> true,
         i >= surface.synchronous.length -> false,
@@ -643,8 +632,7 @@ machine synchronous_entries(
         choices: @mutable [SynchronousChoice],
         left: u32
     ) -> bool
-        terminates by left
-    {
+        terminates by left {
         transition left == 0 {
             true -> true,
             false -> {
@@ -665,8 +653,7 @@ machine synchronous_entries(
         found: bool
     ) -> bool
         requires i <= rows.length
-        terminates by rows.length - i
-    {
+        terminates by rows.length - i {
         transition {
             i == rows.length -> found,
             !rows[i].has_owning_service || rows[i].owning_service != service -> leaves(rows, choices, service, i + 1, found),
@@ -708,8 +695,7 @@ machine review_service(
     surface: @mutable Surface,
     n: u64
 ) -> bool
-    terminates by n
-{
+    terminates by n {
     transition {
         n == 0 -> true,
         n > surface.synchronous.length || n > tables.boundary_machines.length || decoded.header.identity_count as u64 > surface.names.length -> false,

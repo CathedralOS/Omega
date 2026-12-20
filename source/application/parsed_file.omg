@@ -28,8 +28,7 @@ public machine inspect(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let result: |input|::Result = blocks? |input|::read(path);
     transition result {
         |input|::Result::Failed { kind } -> {
@@ -62,8 +61,7 @@ machine read_error(
     path: @[u8],
     kind: |fs|::ErrorKind
 )
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     match query {
         Query::BuildProfiles -> |err|::ErrorConsole::write("error: cannot read "),
         Query::Syntax -> {}
@@ -80,8 +78,7 @@ machine parse_in_workspace(
     slots: @mutable [|syntax|::ParsedText]
 ) -> bool
     reaches |process|::StandardOutput + |process|::StandardError
-    crashes? Trap
-{
+    crashes? Trap {
     transition slots.length > 0 {
         false -> allocation_failed(),
         true -> {
@@ -116,8 +113,7 @@ machine parse_in_workspace(
 
 machine allocation_failed(
 ) -> bool
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     |err|::ErrorConsole::write_line("omega: cannot allocate parser workspace");
     false
 }
@@ -131,8 +127,7 @@ machine parse_valid_source(
 ) -> bool
     reaches |process|::StandardOutput + |process|::StandardError + |vm|::OsPageMemory
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let size: u64 = size_of::<|syntax|::ParsedText>();
     let rounded: u64 = |vm|::page_round_up_4k(size);
     transition rounded >= size && rounded > 0 {
@@ -164,8 +159,7 @@ machine parse_bytes(
 ) -> bool
     reaches |process|::StandardOutput + |process|::StandardError + |vm|::OsPageMemory
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     mutable message: [u8; 1152];
     transition |src|::validate_source_encoding(bytes) {
         |src|::SourceEncoding::Invalid { diagnostic } -> {
@@ -197,8 +191,7 @@ machine report(
     end: u64,
     reason: @[u8]
 ) -> bool
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     mutable message: [u8; 1152];
     match query {
         Query::Syntax -> {

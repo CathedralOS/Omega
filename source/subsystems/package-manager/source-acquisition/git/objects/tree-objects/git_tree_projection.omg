@@ -17,8 +17,7 @@ machine has_prefix_slice_loop(
     idx: u64
 ) -> bool
     requires idx <= prefix.length && prefix.length <= path.length
-    terminates by prefix.length - idx
-{
+    terminates by prefix.length - idx {
     transition idx < prefix.length {
         false -> true,
         true -> {
@@ -60,8 +59,7 @@ machine partition_point_loop(
     requires lo <= hi
     requires hi <= 16u64
     ensures result <= 16u64
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     transition lo < hi {
         true -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
@@ -97,8 +95,7 @@ machine project_slice_loop(
 ) -> ProjectionResult
     requires idx <= total_len
     requires total_len <= 16u64
-    terminates by total_len - idx
-{
+    terminates by total_len - idx {
     transition (idx >= total_len || scanned >= 1000u64 || projected >= 16u64) {
         true -> ProjectionResult {
                 err: |gp|::GIT_OK,
@@ -209,8 +206,7 @@ machine entries_strictly_sorted_step(
     requires count <= 16u64
     requires idx >= 1u64
     requires idx <= 16u64
-    terminates by 16u64 - idx
-{
+    terminates by 16u64 - idx {
     transition idx < count && idx < 16u64 {
         false -> true,
         true -> {
@@ -226,8 +222,7 @@ machine entries_strictly_sorted(
     entries: @[|gp|::GitEntryRow; 16],
     count: u64
 ) -> bool
-    requires count <= 16u64
-{
+    requires count <= 16u64 {
     transition count == 0u64 {
         true -> true,
         false -> {
@@ -347,8 +342,7 @@ machine span_entries_strictly_sorted_step(
     idx: u64
 ) -> bool
     requires idx >= 1u64 && idx <= entries.length
-    terminates by entries.length - idx
-{
+    terminates by entries.length - idx {
     transition idx >= entries.length {
         true -> true,
         false -> {
@@ -392,8 +386,7 @@ machine partition_point_span_loop(
 ) -> u64
     requires lo <= hi && hi <= entries.length
     ensures result <= entries.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     transition lo < hi {
         true -> {
             let span: u64 = hi - lo;
@@ -430,8 +423,7 @@ machine project_span_slice_loop(
 ) -> ProjectionResult
     requires idx <= entries.length
     requires projected <= idx && scanned <= idx
-    terminates by entries.length - idx
-{
+    terminates by entries.length - idx {
     transition (idx >= entries.length) {
         true -> ProjectionResult {
                 err: |gp|::GIT_OK,

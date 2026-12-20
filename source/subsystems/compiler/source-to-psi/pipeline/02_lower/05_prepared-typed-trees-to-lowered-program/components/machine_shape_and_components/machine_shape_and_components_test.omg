@@ -10,8 +10,7 @@ public trait Stage05MachineShapeAndComponentsTests {
 machine require_ok(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -22,8 +21,7 @@ machine require_ok(
 
 public machine test_served_and_declaration()
     satisfies Stage05MachineShapeAndComponentsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let rows: [|sh|::DeferredRefusalRow; 4] = [
         |sh|::DeferredRefusalRow {
             decl_symbol: 10u64,
@@ -115,8 +113,7 @@ public machine test_served_and_declaration()
 
 public machine test_machine_shape_modes()
     satisfies Stage05MachineShapeAndComponentsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let params: [|sh|::TypeParamRow; 3] = [
         |sh|::TypeParamRow {
             symbol: 100u64,
@@ -265,8 +262,7 @@ public machine test_machine_shape_modes()
 
 public machine test_generic_scope_and_maps()
     satisfies Stage05MachineShapeAndComponentsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let map_a: |cp|::ConformanceMapRow = |cp|::ConformanceMapRow {
         owner_symbol: 50u64,
         type_param_count: 1u64,
@@ -327,8 +323,7 @@ public machine test_generic_scope_and_maps()
 
 public machine test_private_contracts_and_outcomes()
     satisfies Stage05MachineShapeAndComponentsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let rows: [|cp|::MachineComponentRow; 4] = [
         |cp|::MachineComponentRow {
             machine_id: 1u64,
@@ -420,8 +415,7 @@ public machine test_private_contracts_and_outcomes()
 
 public machine test_machine_shape_and_components_entrypoints_wiring()
     satisfies Stage05MachineShapeAndComponentsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let owner: |cp|::ConformanceMapRow = |cp|::ConformanceMapRow {
         owner_symbol: 1u64,
         type_param_count: 1u64,

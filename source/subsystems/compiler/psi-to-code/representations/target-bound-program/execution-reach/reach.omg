@@ -38,8 +38,7 @@ machine is_non_decreasing_u64_arr(
     arr: @[u64],
     n: u64
 ) -> bool
-    requires n <= arr.length
-{
+    requires n <= arr.length {
     match n <= 1u64 {
         true -> true,
         _ -> step(arr, n, 1u64)
@@ -51,8 +50,7 @@ machine is_non_decreasing_u64_arr(
         idx: u64
     ) -> bool
         requires n <= arr.length && idx >= 1u64 && idx <= n
-        terminates by n - idx
-    {
+        terminates by n - idx {
         transition idx < n {
             false -> true,
             true ->
@@ -68,8 +66,7 @@ machine sort_u64(
     arr: @mutable [u64],
     n: u64
 )
-    requires n <= arr.length
-{
+    requires n <= arr.length {
     match n <= 1u64 || is_non_decreasing_u64_arr(@arr[..], n) {
         true -> {},
         false -> {
@@ -84,8 +81,7 @@ machine sort_u64(
         heap_size: u64
     )
         requires heap_size <= values.length && root_index < heap_size
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         transition root_index < remaining_after_root {
             false -> {},
@@ -121,8 +117,7 @@ machine sort_u64(
         value_count: u64
     )
         requires value_count <= values.length && remaining_roots <= value_count
-        terminates by remaining_roots
-    {
+        terminates by remaining_roots {
         match remaining_roots == 0u64 {
             true -> {},
             false -> {
@@ -138,8 +133,7 @@ machine sort_u64(
         heap_size: u64
     )
         requires heap_size <= values.length
-        terminates by heap_size
-    {
+        terminates by heap_size {
         match heap_size <= 1u64 {
             true -> {},
             false -> {
@@ -183,8 +177,7 @@ public machine reach_contains_sorted_u64_slice(
         target: u64
     ) -> bool
         requires low_index <= arr.length && remaining_span <= arr.length - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
@@ -228,8 +221,7 @@ public machine reach_build_slices(
 ) -> ExecutionReachCounts
     ensures result.machine_count <= out_machines.length
     ensures result.boundary_count <= out_boundaries.length
-    ensures result.callback_count <= out_callbacks.length
-{
+    ensures result.callback_count <= out_callbacks.length {
     match machines.length <= out_machines.length && boundaries.length <= out_boundaries.length && callbacks.length <= out_callbacks.length {
         true -> {
             copy_u64(out_machines, machines, 0u64);
@@ -258,8 +250,7 @@ public machine reach_build_slices(
         i: u64
     )
         requires i <= src.length && src.length <= dst.length
-        terminates by src.length - i
-    {
+        terminates by src.length - i {
         transition i < src.length {
             true -> {
                 dst[i] = src[i];
@@ -275,8 +266,7 @@ public machine reach_build_slices(
         i: u64
     )
         requires i <= src.length && src.length <= dst.length
-        terminates by src.length - i
-    {
+        terminates by src.length - i {
         transition i < src.length {
             true -> {
                 dst[i] = src[i];
@@ -319,8 +309,7 @@ machine linear_contains_u64_arr(
     idx: u64
 ) -> bool
     requires n <= arr.length && idx <= n
-    terminates by n - idx
-{
+    terminates by n - idx {
     transition idx < n {
         false -> false,
         true ->

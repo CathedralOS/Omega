@@ -12,8 +12,7 @@ public trait SynchronizationTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -23,16 +22,14 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_sync_row_admission_and_report_accounting()
     satisfies SynchronizationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. `declarations_do_not_authorize_suspension_or_unknown_tags` across all 256 u8 tags.
     require_true(|sync|::sync_row_reviewed(|sync|::sync_row_may_block()));
     check_all_other_tags(0u16);
@@ -113,8 +110,7 @@ public machine test_sync_row_admission_and_report_accounting()
     )
         requires tag <= 256u16
         terminates by 256u16 - tag
-        crashes? Trap
-    {
+        crashes? Trap {
         transition tag < 256u16 {
             false -> {},
             true -> {
@@ -130,8 +126,7 @@ public machine test_sync_row_admission_and_report_accounting()
 
 public machine test_sync_publication_and_calling_policy_review()
     satisfies SynchronizationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let no_boundaries: [|sync|::BoundaryDeclRow; 0] = [];
     // Machines sorted strictly by sparse IDs:
     //   10 = registrar / entry
@@ -449,8 +444,7 @@ machine fill_digest32(
 // crossings, and bijective callback binder registration review.
 public machine test_sync_build_waits_and_callback_registrations()
     satisfies SynchronizationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Build dependency waits (`#19068`):
     //    Machine 10 (entry, may_suspend) -> direct call (op 100, crossing 1) to machine 20 (may_suspend)
     //    Machine 20 -> boundary wait (op 200, crossing 2) on provider unit boundary 7.
@@ -751,8 +745,7 @@ public machine test_sync_build_waits_and_callback_registrations()
 // unrelated callback registrar exclusion, and registration callback validation.
 public machine test_sync_static_interrupt_scope_review()
     satisfies SynchronizationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let c1: [u8; 32] = fill_digest32(11u8);
     let c2: [u8; 32] = fill_digest32(22u8);
     let c3: [u8; 32] = fill_digest32(33u8);
@@ -974,8 +967,7 @@ public machine test_sync_static_interrupt_scope_review()
 
 public machine test_portable_provider_calls_publication_review()
     satisfies SynchronizationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Mirrors Rust `#19940` (`synchronization.rs` + `transfers.rs::portable_provider_calls`):
     // machine 10 calls suspending Provider boundary 200 (non-unit result allowed in portable mode),
     // with matching frontier plan & site -> admitted during Publication, refused without portable
@@ -1107,8 +1099,7 @@ public machine test_portable_provider_calls_publication_review()
 
 public machine test_package_policies_heapsort_dedup_and_exact_capacity_compaction()
     satisfies SynchronizationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Entryless package with calling policy requests and an unreviewed non-policy op on machine 0
     // so `package_policies` must collect, heapsort, deduplicate, and review declared policy roots.
     // 24 reverse-ordered unique policy roots (IDs 10..33) duplicated twice + skipped undeclared rows
@@ -1211,8 +1202,7 @@ public machine test_package_policies_heapsort_dedup_and_exact_capacity_compactio
         n: u64
     )
         requires n <= 24u64 && i <= n && ops_buf.length >= 25u64 && blocks_buf.length >= 25u64 && machines_buf.length >= 25u64
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             false -> {},
             true -> {
@@ -1253,8 +1243,7 @@ public machine test_package_policies_heapsort_dedup_and_exact_capacity_compactio
         n: u64
     )
         requires n <= 24u64 && i <= n && decl_buf.length >= 52u64
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             false -> {},
             true -> {
@@ -1273,8 +1262,7 @@ public machine test_package_policies_heapsort_dedup_and_exact_capacity_compactio
     )
         requires n <= roots.length && n <= 24u64 && i <= n
         crashes? Trap
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             false -> {},
             true -> {

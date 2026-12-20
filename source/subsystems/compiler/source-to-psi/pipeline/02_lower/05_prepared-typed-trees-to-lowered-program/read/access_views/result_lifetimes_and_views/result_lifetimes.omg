@@ -382,8 +382,7 @@ machine path_eq_loop(
     idx: u64
 ) -> bool
     requires idx <= 8u64
-    terminates by 8u64 - idx
-{
+    terminates by 8u64 - idx {
     match idx < a.len && idx < 8u64 {
         true ->
             match a.seg_kind[idx] == b.seg_kind[idx] && a.seg_id[idx] == b.seg_id[idx] {
@@ -409,8 +408,7 @@ machine path_has_fixed_index_loop(
     idx: u64
 ) -> bool
     requires idx <= 8u64
-    terminates by 8u64 - idx
-{
+    terminates by 8u64 - idx {
     match idx < p.len && idx < 8u64 {
         true ->
             match p.seg_kind[idx] == seg_fixed_index() {
@@ -426,8 +424,7 @@ machine rewrite_fixed_index_loop(
     idx: u64
 ) -> bool
     requires idx <= 8u64
-    terminates by 8u64 - idx
-{
+    terminates by 8u64 - idx {
     match idx < out.len && idx < 8u64 {
         true -> {
             match out.seg_kind[idx] == seg_fixed_index() {
@@ -461,8 +458,7 @@ machine writable_path_valid_loop(
     idx: u64
 ) -> bool
     requires idx <= 8u64
-    terminates by 8u64 - idx
-{
+    terminates by 8u64 - idx {
     match idx < p.len && idx < 8u64 {
         true -> {
             let k: u64 = p.seg_kind[idx];
@@ -480,8 +476,7 @@ machine find_sub_rev_loop(
     rem: u64,
     param: RegionKey
 ) -> RegionResolveResult
-    terminates by rem
-{
+    terminates by rem {
     match rem == 0u64 {
         true -> RegionResolveResult { status: rl_ok(), known: false, region: param },
         false -> {
@@ -506,8 +501,7 @@ machine resolve_region_loop(
     sub_count: u64,
     steps_left: u64
 ) -> RegionResolveResult
-    terminates by steps_left
-{
+    terminates by steps_left {
     match steps_left == 0u64 {
         true -> RegionResolveResult { status: err_sub_cycle(), known: false, region: region },
         false ->
@@ -551,8 +545,7 @@ machine member_has_region_loop(
     target: RegionKey
 ) -> bool
     requires idx <= members.length
-    terminates by members.length - idx
-{
+    terminates by members.length - idx {
     match idx < end && idx < members.length {
         true ->
             match region_key_eq(members[idx].region, target) {
@@ -573,8 +566,7 @@ machine append_erased_regions_loop(
     member_count: @mutable u64
 ) -> bool
     requires idx <= regions.length
-    terminates by regions.length - idx
-{
+    terminates by regions.length - idx {
     match idx < limit && idx < regions.length {
         false -> true,
         true -> {
@@ -609,8 +601,7 @@ machine push_borrowing_opaque_members_loop(
     member_count: @mutable u64
 ) -> bool
     requires idx <= regions.length
-    terminates by regions.length - idx
-{
+    terminates by regions.length - idx {
     match idx < count && idx < regions.length {
         false -> true,
         true -> {
@@ -635,8 +626,7 @@ machine copy_region_window(
     idx: u64
 )
     requires idx <= dst.length
-    terminates by dst.length - idx
-{
+    terminates by dst.length - idx {
     match idx < count && idx < dst.length && start <= src.length && idx < src.length - start {
         false -> {},
         true -> {
@@ -670,8 +660,7 @@ machine push_record_fields_rev_loop(
     stack: @mutable [WorkFrame],
     sp: @mutable u64
 ) -> bool
-    terminates by rem
-{
+    terminates by rem {
     match rem == 0u64 {
         true -> true,
         false -> {
@@ -1032,8 +1021,7 @@ machine stack_potential(
 ) -> u64
     requires idx <= stack.length
     requires acc <= 1000000000u64
-    terminates by stack.length - idx
-{
+    terminates by stack.length - idx {
     match idx < sp && idx < stack.length {
         false -> acc,
         true -> {
@@ -1059,8 +1047,7 @@ machine walk_frontier_loop(
     saw_borrowing_opaque: @mutable bool,
     potential: u64
 ) -> u64
-    terminates by potential
-{
+    terminates by potential {
     let cur_sp: u64 = $sp;
     match cur_sp == 0u64 {
         true -> rl_ok(),
@@ -1208,8 +1195,7 @@ machine find_matching_stored_count_loop(
     found_region: RegionKey
 ) -> RegionResolveResult
     requires idx <= inputs.length
-    terminates by inputs.length - idx
-{
+    terminates by inputs.length - idx {
     match idx < input_count && idx < inputs.length {
         true -> {
             let inp: InputDependency = inputs[idx];
@@ -1247,8 +1233,7 @@ machine count_readable_anchors_loop(
     count: u64
 ) -> u64
     requires idx <= inputs.length
-    terminates by inputs.length - idx
-{
+    terminates by inputs.length - idx {
     match idx < input_count && idx < inputs.length {
         true -> {
             let inp: InputDependency = inputs[idx];
@@ -1274,8 +1259,7 @@ machine eval_ref_outputs_loop(
     requires slot_count <= slots.length
     requires slot_count <= out_entries.length
     requires idx <= slot_count
-    terminates by slot_count - idx
-{
+    terminates by slot_count - idx {
     match idx == slot_count {
         true -> rl_ok(),
         false -> {
@@ -1391,8 +1375,7 @@ public machine loan_index_range_at(
         requires low <= high
         requires high <= rows.length
         terminates by high - low
-        ensures result <= high
-    {
+        ensures result <= high {
         match low >= high {
             true -> low,
             false -> {
@@ -1424,8 +1407,7 @@ public machine loan_index_range_at(
         requires low <= high
         requires high <= rows.length
         terminates by high - low
-        ensures result <= high
-    {
+        ensures result <= high {
         match low >= high {
             true -> low,
             false -> {

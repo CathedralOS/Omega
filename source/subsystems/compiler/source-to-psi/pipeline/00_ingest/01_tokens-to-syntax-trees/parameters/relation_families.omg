@@ -39,8 +39,7 @@ public machine relation_family_signature(
         first: u32,
         remaining: u64
     ) -> Result
-        terminates by remaining
-    {
+        terminates by remaining {
         let slot: u64 = current.arena_index as u64;
         let count: u32 = page.used.parameters;
         transition remaining > 0 && slot > 0 && slot <= (page.used.types as u64) && slot <= page.types.length && first <= count {

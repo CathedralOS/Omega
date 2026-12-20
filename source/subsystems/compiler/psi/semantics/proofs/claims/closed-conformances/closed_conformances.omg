@@ -113,8 +113,7 @@ machine all_kinds_valid_binder_loop(
     idx: u64
 ) -> bool
     requires idx <= kinds.length
-    terminates by kinds.length - idx
-{
+    terminates by kinds.length - idx {
     match idx < kinds.length {
         false -> true,
         true -> {
@@ -132,8 +131,7 @@ machine all_kinds_in_finite_range_loop(
     idx: u64
 ) -> bool
     requires idx <= kinds.length
-    terminates by kinds.length - idx
-{
+    terminates by kinds.length - idx {
     match idx < kinds.length {
         false -> true,
         true -> {
@@ -152,8 +150,7 @@ machine all_tuple_lens_match_loop(
     idx: u64
 ) -> bool
     requires idx <= tuple_lens.length
-    terminates by tuple_lens.length - idx
-{
+    terminates by tuple_lens.length - idx {
     match idx < tuple_lens.length {
         false -> true,
         true ->
@@ -227,8 +224,7 @@ machine strictly_increasing_u64_loop(
     idx: u64
 ) -> bool
     requires idx <= keys.length
-    terminates by keys.length - idx
-{
+    terminates by keys.length - idx {
     match idx < keys.length {
         false -> true,
         true ->
@@ -251,8 +247,7 @@ machine count_schema_rows_loop(
 ) -> u64
     requires idx <= rows.length
     requires count <= idx
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     match idx < rows.length {
         false -> count,
         true -> {
@@ -274,8 +269,7 @@ machine count_matching_tuple_rows_loop(
 ) -> u64
     requires idx <= rows.length
     requires count <= idx
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     match idx < rows.length {
         false -> count,
         true -> {
@@ -298,8 +292,7 @@ machine check_nongeneric_row_loop(
 ) -> u32
     requires idx <= rows.length
     requires found <= 1u64
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     match idx < rows.length {
         false ->
             match found == 1u64 {
@@ -327,8 +320,7 @@ machine check_finite_tuples_covered_loop(
     idx: u64
 ) -> bool
     requires idx <= tuple_keys.length
-    terminates by tuple_keys.length - idx
-{
+    terminates by tuple_keys.length - idx {
     match idx < tuple_keys.length {
         false -> true,
         true ->
@@ -405,8 +397,7 @@ machine apps_sorted_non_decreasing_loop(
     idx: u64
 ) -> bool
     requires idx <= apps.length
-    terminates by apps.length - idx
-{
+    terminates by apps.length - idx {
     match idx < apps.length {
         false -> true,
         true ->
@@ -433,8 +424,7 @@ machine lower_bound_dispatch_loop(
     span: u64
 ) -> u64
     requires lo <= apps.length && span <= apps.length - lo
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> lo,
         false -> {
@@ -512,8 +502,7 @@ machine clauses_sorted_non_decreasing_loop(
     idx: u64
 ) -> bool
     requires idx <= entries.length
-    terminates by entries.length - idx
-{
+    terminates by entries.length - idx {
     match idx < entries.length {
         false -> true,
         true ->
@@ -539,8 +528,7 @@ machine lower_bound_clause_loop(
     span: u64
 ) -> u64
     requires lo <= entries.length && span <= entries.length - lo
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> lo,
         false -> {

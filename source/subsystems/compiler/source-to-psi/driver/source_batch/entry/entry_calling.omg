@@ -74,8 +74,7 @@ machine calling_import(
     found: u64
 ) -> u64
     requires index <= roots.import_count
-    terminates by roots.import_count - index
-{
+    terminates by roots.import_count - index {
     transition {
         index == roots.import_count -> found,
         index >= roots.imports.length -> roots.import_count,
@@ -100,8 +99,7 @@ machine provider(
     found: u64
 ) -> u64
     requires index <= roots.count
-    terminates by roots.count - index
-{
+    terminates by roots.count - index {
     transition {
         index == roots.count -> found,
         index >= roots.items.length -> roots.count,

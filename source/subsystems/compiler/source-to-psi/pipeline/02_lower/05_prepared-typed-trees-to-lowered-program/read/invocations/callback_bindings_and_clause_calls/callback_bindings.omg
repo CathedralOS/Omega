@@ -361,8 +361,7 @@ machine lower_bound_forwarded_pair(
 ) -> u64
     requires end_bound <= out.length && lo <= end_bound && span <= end_bound - lo
     ensures result <= end_bound
-    terminates by span
-{
+    terminates by span {
     transition span == 0u64 {
         true -> lo,
         false -> {
@@ -388,8 +387,7 @@ public machine insert_sorted_unique_pair_loop(
     pair: ForwardedPair,
     index: u64
 ) -> bool
-    requires index <= out.length
-{
+    requires index <= out.length {
     let cur: u64 = $count;
     transition cur > out.length || index >= cur {
         true ->
@@ -442,8 +440,7 @@ public machine shift_pairs_right_loop(
     pos: u64,
     stop: u64
 ) -> bool
-    terminates by pos
-{
+    terminates by pos {
     match pos <= stop || pos >= out.length {
         true -> pos < out.length,
         false -> {
@@ -462,8 +459,7 @@ public machine collect_explicit_forwarded_loop(
     out_count: @mutable u64
 ) -> bool
     requires index <= entries.length
-    terminates by entries.length - index
-{
+    terminates by entries.length - index {
     match index >= entry_count || index >= entries.length {
         true -> true,
         false -> {
@@ -485,8 +481,7 @@ public machine collect_same_inst_forwarded_loop(
     out_count: @mutable u64
 ) -> bool
     requires index <= binding_kinds.length
-    terminates by binding_kinds.length - index
-{
+    terminates by binding_kinds.length - index {
     match index >= binding_count || index >= binding_kinds.length {
         true -> true,
         false -> {
@@ -551,8 +546,7 @@ machine clear_forwarded_slots(
     idx: u64
 )
     requires idx <= slots.length
-    terminates by slots.length - idx
-{
+    terminates by slots.length - idx {
     transition idx < slots.length {
         false -> {},
         true -> {
@@ -566,8 +560,7 @@ machine heapsort_forwarded_pairs(
     out: @mutable [ForwardedPair],
     count: u64
 )
-    requires count <= out.length
-{
+    requires count <= out.length {
     transition count <= 1u64 {
         true -> {},
         false -> {
@@ -582,8 +575,7 @@ machine heapsort_forwarded_pairs(
         root_index: u64
     )
         requires heap_size <= heap.length && root_index < heap_size
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         transition root_index < remaining_after_root {
             false -> {},
@@ -619,8 +611,7 @@ machine heapsort_forwarded_pairs(
         remaining: u64
     )
         requires heap_size <= heap.length && remaining <= heap_size
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> {},
             false -> {
@@ -636,8 +627,7 @@ machine heapsort_forwarded_pairs(
         heap_size: u64
     )
         requires heap_size <= heap.length
-        terminates by heap_size
-    {
+        terminates by heap_size {
         transition heap_size <= 1u64 {
             true -> {},
             false -> {
@@ -666,8 +656,7 @@ machine insert_unique_forwarded_indexed(
     pair: ForwardedPair
 ) -> InsertPairIndexedOutcome
     requires cur_count <= out.length
-    ensures result.next_count <= out.length
-{
+    ensures result.next_count <= out.length {
     transition callee_slots.length == 0u64 {
         true -> InsertPairIndexedOutcome {
                 status: cb_unserved(),
@@ -688,8 +677,7 @@ machine insert_unique_forwarded_indexed(
     ) -> InsertPairIndexedOutcome
         requires cur_count <= out.length && slot < callee_slots.length && remaining <= callee_slots.length
         ensures result.next_count <= out.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> InsertPairIndexedOutcome {
                     status: cb_unserved(),
@@ -759,8 +747,7 @@ machine collect_explicit_forwarded_indexed_loop(
 ) -> InsertPairIndexedOutcome
     requires limit <= entries.length && index <= limit && cur_count <= out.length
     ensures result.next_count <= out.length
-    terminates by limit - index
-{
+    terminates by limit - index {
     transition index < limit {
         false -> InsertPairIndexedOutcome {
                 status: cb_ok(),
@@ -798,8 +785,7 @@ machine collect_same_inst_forwarded_checked_loop(
 ) -> ForwardedIndexedResult
     requires limit <= binding_kinds.length && index <= limit && cur_count <= out.length
     ensures result.count <= out.length
-    terminates by limit - index
-{
+    terminates by limit - index {
     transition index < limit {
         false -> ForwardedIndexedResult { status: cb_ok(), count: cur_count },
         true -> {
@@ -833,8 +819,7 @@ public machine collect_forwarded_machine_binders_indexed(
     callee_slots: @mutable [u64],
     out: @mutable [ForwardedPair]
 ) -> ForwardedIndexedResult
-    ensures result.count <= out.length
-{
+    ensures result.count <= out.length {
     match has_application && (explicit_count > 0u64) {
         true -> {
             let limit: u64 = match explicit_count <= explicit_entries.length {
@@ -913,8 +898,7 @@ public machine bind_callable_args_loop(
     witness_count: @mutable u64
 ) -> u64
     requires index <= args.length
-    terminates by args.length - index
-{
+    terminates by args.length - index {
     match index >= arg_count || index >= args.length {
         true -> cb_ok(),
         false -> {
@@ -1004,8 +988,7 @@ public machine bind_record_members_loop(
     binding_count: @mutable u64
 ) -> u64
     requires index <= members.length
-    terminates by members.length - index
-{
+    terminates by members.length - index {
     match index >= member_count || index >= members.length {
         true -> cb_ok(),
         false -> {

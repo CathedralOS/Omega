@@ -56,8 +56,7 @@ public machine lookup_scalar_literal(
 ) -> OptU64
     requires literal_count <= literals.length
     requires cursor <= literal_count
-    terminates by literal_count - cursor
-{
+    terminates by literal_count - cursor {
     transition cursor == literal_count {
         true -> OptU64 { present: false, value: 0u64 },
         false -> {
@@ -77,8 +76,7 @@ machine slice_contains_u64(
 ) -> bool
     requires count <= items.length
     requires cursor <= count
-    terminates by count - cursor
-{
+    terminates by count - cursor {
     transition cursor == count {
         true -> false,
         false -> {
@@ -100,8 +98,7 @@ machine min_formal_limit(
 ) -> OptU64
     requires limit_count <= limits.length
     requires cursor <= limit_count
-    terminates by limit_count - cursor
-{
+    terminates by limit_count - cursor {
     transition cursor == limit_count {
         true -> OptU64 { present: has_min, value: current_min },
         false -> {
@@ -130,8 +127,7 @@ public machine formal_parameter_limit(
     value_id: u64
 ) -> OptU64
     requires machine_param_count <= machine_parameters.length
-    requires requires_count <= requires_limits.length
-{
+    requires requires_count <= requires_limits.length {
     transition !slice_contains_u64(machine_parameters, 0u64, machine_param_count, value_id) {
         true -> OptU64 { present: false, value: 0u64 },
         false -> min_formal_limit(requires_limits, 0u64, requires_count, value_id, false, 0u64)
@@ -149,8 +145,7 @@ machine component_matches_cycle(
     requires count <= rank_rows.length - rows_start
     requires count <= sorted_cycle_blocks.length
     requires cursor <= count
-    terminates by count - cursor
-{
+    terminates by count - cursor {
     transition cursor == count {
         true -> true,
         false -> {
@@ -171,8 +166,7 @@ machine all_ranks_unsigned(
     requires rows_start <= rank_rows.length
     requires count <= rank_rows.length - rows_start
     requires cursor <= count
-    terminates by count - cursor
-{
+    terminates by count - cursor {
     transition cursor == count {
         true -> true,
         false -> {
@@ -200,8 +194,7 @@ machine find_matching_component(
     requires component_count <= components.length
     requires cursor <= component_count
     requires cycle_count <= sorted_cycle_blocks.length
-    terminates by component_count - cursor
-{
+    terminates by component_count - cursor {
     transition cursor == component_count {
         true -> ComponentFindOutcome { found: false, rows_start: 0u64 },
         false -> {
@@ -224,8 +217,7 @@ machine binary_search_position(
 ) -> OptU64
     requires low <= high
     requires high <= sorted_values.length
-    terminates by high - low
-{
+    terminates by high - low {
     transition low == high {
         true -> OptU64 { present: false, value: 0u64 },
         false -> {
@@ -265,8 +257,7 @@ machine find_block_param_position(
 ) -> OptU64
     requires range_count <= block_param_ranges.length
     requires cursor <= range_count
-    terminates by range_count - cursor
-{
+    terminates by range_count - cursor {
     transition cursor == range_count {
         true -> OptU64 { present: false, value: 0u64 },
         false -> {
@@ -294,8 +285,7 @@ machine find_value_offset(
     requires start <= values.length
     requires count <= values.length - start
     requires cursor <= count
-    terminates by count - cursor
-{
+    terminates by count - cursor {
     transition cursor == count {
         true -> OptU64 { present: false, value: 0u64 },
         false -> {
@@ -337,8 +327,7 @@ machine scan_entry_edges(
     requires literal_count <= literals.length
     requires machine_param_count <= machine_parameters.length
     requires requires_count <= requires_limits.length
-    terminates by edge_count - cursor
-{
+    terminates by edge_count - cursor {
     transition cursor == edge_count {
         true -> OptU64 { present: has_max, value: current_max },
         false -> {
@@ -480,8 +469,7 @@ public machine visits_upper_bound(
     requires block_param_range_count <= block_param_ranges.length
     requires literal_count <= literals.length
     requires machine_param_count <= machine_parameters.length
-    requires requires_count <= requires_limits.length
-{
+    requires requires_count <= requires_limits.length {
     transition !has_natural_ranked_scc || |induction|::binary_search_u64(sorted_cycle_blocks, 0u64, cycle_count, machine_entry_block_id) {
         true -> VisitsBoundOutcome { found: false, max_visits: 0u64 },
         false -> {

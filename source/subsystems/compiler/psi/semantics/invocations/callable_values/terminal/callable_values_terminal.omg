@@ -95,8 +95,7 @@ machine check_impls_loop(
     idx: u64
 ) -> u32
     requires idx <= bindings.length
-    terminates by bindings.length - idx
-{
+    terminates by bindings.length - idx {
     match idx < bindings.length {
         false -> ERR_OK,
         true -> {
@@ -127,8 +126,7 @@ machine u64_prefix_is_nondecreasing(
 ) -> bool
     requires count <= values.length
     requires value_cursor >= 1u64 && value_cursor <= count
-    terminates by count - value_cursor
-{
+    terminates by count - value_cursor {
     transition value_cursor < count {
         false -> true,
         true ->
@@ -146,8 +144,7 @@ machine sift_down_u64(
 )
     requires heap_size <= values.length
     requires root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let tail_count: u64 = heap_size - root_index;
     transition tail_count > root_index + 1u64 {
         true -> {
@@ -184,8 +181,7 @@ machine build_max_heap_u64(
 )
     requires heap_size <= values.length
     requires remaining_roots <= heap_size
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     transition remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -201,8 +197,7 @@ machine drain_max_heap_u64(
     heap_size: u64
 )
     requires heap_size <= values.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     transition heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -220,8 +215,7 @@ machine heapsort_u64_prefix(
     values: @mutable [u64],
     count: u64
 )
-    requires count <= values.length
-{
+    requires count <= values.length {
     transition count > 1u64 {
         false -> {},
         true -> {
@@ -246,8 +240,7 @@ machine dedup_sorted_u64_prefix_loop(
     requires read_cursor <= count
     requires write_cursor >= 1u64 && write_cursor <= read_cursor
     ensures result <= count
-    terminates by count - read_cursor
-{
+    terminates by count - read_cursor {
     transition read_cursor < count {
         false -> write_cursor,
         true -> {
@@ -269,8 +262,7 @@ machine dedup_sorted_u64_prefix(
     count: u64
 ) -> u64
     requires count <= values.length
-    ensures result <= count
-{
+    ensures result <= count {
     transition count <= 1u64 {
         true -> count,
         false -> dedup_sorted_u64_prefix_loop(values, count, 1u64, 1u64)
@@ -286,8 +278,7 @@ machine copy_u64_prefix_loop(
     requires count <= source_values.length
     requires count <= target_values.length
     requires copy_cursor <= count
-    terminates by count - copy_cursor
-{
+    terminates by count - copy_cursor {
     transition copy_cursor < count {
         false -> {},
         true -> {
@@ -332,8 +323,7 @@ machine validate_specs_and_count_boundaries(
     requires invocation_cursor <= invocations.length
     requires raw_count <= invocation_cursor
     ensures result.raw_boundary_count <= invocations.length
-    terminates by invocations.length - invocation_cursor
-{
+    terminates by invocations.length - invocation_cursor {
     transition invocation_cursor < invocations.length {
         false -> SpecCountResult { status: ERR_OK, raw_boundary_count: raw_count },
         true -> {
@@ -362,8 +352,7 @@ machine copy_raw_boundaries_loop(
     requires invocation_cursor <= invocations.length
     requires write_cursor <= out_boundaries.length
     ensures result <= out_boundaries.length
-    terminates by invocations.length - invocation_cursor
-{
+    terminates by invocations.length - invocation_cursor {
     transition invocation_cursor < invocations.length {
         false -> write_cursor,
         true -> {
@@ -387,8 +376,7 @@ machine boundary_seen_before_loop(
 ) -> bool
     requires scan_cursor <= limit
     requires limit <= invocations.length
-    terminates by limit - scan_cursor
-{
+    terminates by limit - scan_cursor {
     transition scan_cursor < limit {
         false -> false,
         true -> {
@@ -410,8 +398,7 @@ machine collect_unique_verified_fallback(
     requires invocation_cursor <= invocations.length
     requires write_cursor <= out_boundaries.length
     ensures result <= out_boundaries.length
-    terminates by invocations.length - invocation_cursor
-{
+    terminates by invocations.length - invocation_cursor {
     transition invocation_cursor < invocations.length {
         false -> write_cursor,
         true -> {
@@ -435,8 +422,7 @@ machine count_unique_within_capacity(
 ) -> bool
     requires invocation_cursor <= invocations.length
     requires unique_count <= capacity
-    terminates by invocations.length - invocation_cursor
-{
+    terminates by invocations.length - invocation_cursor {
     transition invocation_cursor < invocations.length {
         false -> true,
         true -> {
@@ -595,8 +581,7 @@ machine unique_stored_read_loop(
 ) -> LookupResult
     requires idx <= reads.length
     requires found_count <= 1u64
-    terminates by reads.length - idx
-{
+    terminates by reads.length - idx {
     match idx < reads.length {
         false -> LookupResult { found: found_count == 1u64, value: found_loc },
         true -> {
@@ -638,8 +623,7 @@ machine lower_bound_flow_loop(
 ) -> u64
     requires lo <= entries.length
     requires span <= entries.length - lo
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> lo,
         false -> {
@@ -664,8 +648,7 @@ machine flow_entries_sorted_nondecreasing(
     idx: u64
 ) -> bool
     requires idx <= entries.length
-    terminates by entries.length - idx
-{
+    terminates by entries.length - idx {
     match idx < entries.length {
         false -> true,
         true ->

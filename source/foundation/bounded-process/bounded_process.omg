@@ -18,8 +18,7 @@ public const PREP_OK: u8 = |bp|::PREP_OK;
 public machine validate_process_limits(
     limits: |bp|::BoundedProcessLimits
 ) -> u8
-    reaches none
-{
+    reaches none {
     |bp|::validate_process_limits(limits)
 }
 
@@ -27,8 +26,7 @@ public machine validate_retained_descriptor(
     raw_descriptor: i32,
     has_private_root: bool
 ) -> u8
-    reaches none
-{
+    reaches none {
     |bp|::validate_retained_descriptor(raw_descriptor, has_private_root)
 }
 
@@ -50,8 +48,7 @@ public machine host_elapsed_nanoseconds(
     start_snapshot: |hspawn|::HostClockSnapshot,
     end_snapshot: |hspawn|::HostClockSnapshot
 ) -> u64
-    reaches none
-{
+    reaches none {
     |hspawn|::host_elapsed_nanoseconds(start_snapshot, end_snapshot)
 }
 

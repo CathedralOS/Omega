@@ -11,16 +11,14 @@ public trait PostAllocationOptTests {
 public data PostAllocationOptTestFn = machine() crashes? Trap;
 
 public machine run_post_allocation_opt_test<const Test: PostAllocationOptTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_ok(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         _ -> {
@@ -31,8 +29,7 @@ machine require_ok(
 
 public machine test_extra_units_and_frame_address_preserve_clobbers()
     satisfies PostAllocationOptTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let flags_bit: u64 = 1u64;
     let gpr_bit: u64 = 2u64;
     // Baseline writes GPR (bit 1); xor-zero form writes GPR + clobbers FLAGS (bits 0|1) => extra = FLAGS.
@@ -67,8 +64,7 @@ public machine test_extra_units_and_frame_address_preserve_clobbers()
 
 public machine test_worklist_liveness_propagates_through_transparent_and_stops_at_kill()
     satisfies PostAllocationOptTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // CFG: 0 (Transparent) -> 1 (Kills) -> 2 (Transparent) -> 3 (Reads)
     //      0 (Transparent) -> 4 (Transparent) -> 3 (Reads)
     // Expected live_in: 3=true (Reads), 2=true, 4=true, 0=true (via 4), 1=false (Kills blocks propagation).
@@ -99,8 +95,7 @@ public machine test_worklist_liveness_propagates_through_transparent_and_stops_a
 
 public machine test_worklist_liveness_dead_loop_back_edge_stays_dead()
     satisfies PostAllocationOptTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Loop: 0 (Transparent) -> 1 (Transparent) -> 2 (Kills) -> 1 (back-edge), 2 -> 3 (Transparent exit)
     // No block reads FLAGS => all live_in are false!
     let effects: [u8; 4] = [
@@ -167,8 +162,7 @@ machine make_valid_roots(
 
 public machine test_validate_roots_checks_all_upstream_digests()
     satisfies PostAllocationOptTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ok: |pl|::PlanRootFacts = make_valid_roots();
     require_ok(|pl|::validate_roots(ok) == |pl|::PLAN_OK);
     mutable bad_sel: |pl|::PlanRootFacts = ok;
@@ -190,8 +184,7 @@ public machine test_validate_roots_checks_all_upstream_digests()
 
 public machine test_prepared_homes_stable_sort_and_first_match_lookup()
     satisfies PostAllocationOptTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Unsorted with duplicate vreg 2 (first has view 10, second has view 11) and sparse vreg 42.
     mutable homes: [|pl|::VirtualRegisterHome; 5] = [
         |pl|::VirtualRegisterHome { virtual_register: 42u32, class_id: 0u16, view_id: 3u16 },
@@ -270,8 +263,7 @@ machine make_fp(
 
 public machine test_subtract_home_partition_and_opt_selected_exclusion()
     satisfies PostAllocationOptTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let views: [|pl|::PhysicalViewDesc; 4] = make_test_views();
     let alts: [|pl|::AlternativeDesc; 4] = [
         |pl|::AlternativeDesc {
@@ -362,8 +354,7 @@ public machine test_subtract_home_partition_and_opt_selected_exclusion()
 
 public machine test_build_instruction_plan_and_address_classification()
     satisfies PostAllocationOptTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let views: [|pl|::PhysicalViewDesc; 4] = make_test_views();
     let homes: [|pl|::VirtualRegisterHome; 3] = [
         |pl|::VirtualRegisterHome { virtual_register: 0u32, class_id: 0u16, view_id: 0u16 },
@@ -533,8 +524,7 @@ machine make_generous_budget(
 
 public machine test_opt_zero_materialization_dead_flags_and_later_reader()
     satisfies PostAllocationOptTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let flags_bit: u64 = 1u64;
     let rules: [u16; 4] = [
         |opt|::OPT_X86_SELECT_XOR_ZERO_I64_MATERIALIZATION,
@@ -589,8 +579,7 @@ public machine test_opt_zero_materialization_dead_flags_and_later_reader()
 
 public machine test_opt_flag_kill_frame_address_and_loop_back_edge()
     satisfies PostAllocationOptTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let flags_bit: u64 = 1u64;
     let rules: [u16; 4] = [
         |opt|::OPT_X86_SELECT_XOR_ZERO_I64_MATERIALIZATION,
@@ -686,8 +675,7 @@ public machine test_opt_flag_kill_frame_address_and_loop_back_edge()
 
 public machine test_opt_empty_extra_preserves_table_and_error_guards()
     satisfies PostAllocationOptTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let flags_bit: u64 = 1u64;
     let rules: [u16; 4] = [
         |opt|::OPT_X86_SELECT_XOR_ZERO_I64_MATERIALIZATION,
@@ -794,8 +782,7 @@ public machine test_opt_empty_extra_preserves_table_and_error_guards()
 
 public machine test_fail_closed_oob_successor_liveness_and_action_capacity()
     satisfies PostAllocationOptTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Out-of-bounds CFG successor is treated fail-closed as live (true).
     let live_in: [bool; 2] = [false, false];
     let oob_edges: [|ul|::CfgEdge; 1] = [|ul|::CfgEdge { src: 0u32, dst: 99u32 }];
@@ -905,8 +892,7 @@ public machine test_fail_closed_oob_successor_liveness_and_action_capacity()
         idx: u64
     )
         requires count <= |opt|::MAX_INSTRUCTIONS && idx <= count && base_id <= 100u32
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             true -> {
                 let id: u32 = base_id + (idx as u32);
@@ -921,8 +907,7 @@ public machine test_fail_closed_oob_successor_liveness_and_action_capacity()
 
 public machine test_fail_closed_unknown_tags_views_and_instruction_id_mismatch()
     satisfies PostAllocationOptTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Unknown block effect or OOB CFG edge marks all live_in = true; unknown suffix_effect returns live = true.
     let bad_eff: [u8; 2] = [|ul|::EFFECT_KILLS, 9u8];
     let ok_edges: [|ul|::CfgEdge; 1] = [|ul|::CfgEdge { src: 0u32, dst: 1u32 }];
@@ -1118,8 +1103,7 @@ public machine test_fail_closed_unknown_tags_views_and_instruction_id_mismatch()
 
 public machine test_find_declared_form_wide_slice_and_single_rule_slice()
     satisfies PostAllocationOptTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let flags_bit: u64 = 1u64;
     // 6-element alternatives slice (> MAX_ALTERNATIVES = 4) finds optimization-selected form at index 5.
     mutable alts: [|opt|::AlternativeFormDesc; 6];
@@ -1164,8 +1148,7 @@ public machine test_find_declared_form_wide_slice_and_single_rule_slice()
 
 public machine test_store64_frame_preserves_live_condition_flags()
     satisfies PostAllocationOptTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let flags_bit: u64 = 1u64;
     let rules: [u16; 1] = [|opt|::OPT_X86_SELECT_XOR_ZERO_I64_MATERIALIZATION];
     // Negative twin: FAMILY_STORE64 conservatively declares FLAGS clobber on the rare
@@ -1221,8 +1204,7 @@ machine verify_live_range_loop(
     expected: bool
 ) -> bool
     requires idx <= end && end <= live_in.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx < end {
         false -> true,
         true ->
@@ -1235,8 +1217,7 @@ machine verify_live_range_loop(
 
 public machine test_unbounded_csr_unit_liveness_and_fail_closed()
     satisfies PostAllocationOptTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 20-block CFG (> old 16-block ceiling):
     //    Blocks 0..17: 18 transparent blocks chained 0 -> 1 -> ... -> 18.
     //    Block 18: reads FLAGS (1 instruction), no successors.
@@ -1627,8 +1608,7 @@ public machine test_unbounded_csr_unit_liveness_and_fail_closed()
 
 public machine test_wired_all_post_allocation_entrypoints()
     satisfies PostAllocationOptTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_ok(|entry|::post_allocation_may_preserve_clobbers_family(|opt|::FAMILY_FRAME_ADDRESS));
     let st: |pl|::PlanStatus = |entry|::post_allocation_plan_ok();
     require_ok(st.error_code == |pl|::PLAN_OK);
@@ -1637,8 +1617,7 @@ public machine test_wired_all_post_allocation_entrypoints()
 
 public machine test_unbounded_post_allocation_opt_beyond_all_caps()
     satisfies PostAllocationOptTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Exceed all 7 legacy optimization.omg caps simultaneously:
     // - 6 functions (> MAX_FUNCTIONS = 4)
     // - 10 blocks in fn 0 (> MAX_BLOCKS = 8), 15 blocks total
@@ -1867,8 +1846,7 @@ public machine test_unbounded_post_allocation_opt_beyond_all_caps()
         i: u64
     )
         requires alts.length == 6u64 && i <= 6u64
-        terminates by 6u64 - i
-    {
+        terminates by 6u64 - i {
         transition i < 6u64 {
             true -> {
                 alts[i] = match i == 5u64 {
@@ -1905,8 +1883,7 @@ public machine test_unbounded_post_allocation_opt_beyond_all_caps()
         i: u64
     )
         requires fns.length == 6u64 && efns.length == 6u64 && i <= 6u64
-        terminates by 6u64 - i
-    {
+        terminates by 6u64 - i {
         transition i < 6u64 {
             true -> {
                 let b_start: u64 = match i == 0u64 {
@@ -1937,8 +1914,7 @@ public machine test_unbounded_post_allocation_opt_beyond_all_caps()
         i: u64
     )
         requires blks.length == 15u64 && eblks.length == 15u64 && i <= 10u64
-        terminates by 10u64 - i
-    {
+        terminates by 10u64 - i {
         transition i < 10u64 {
             true -> {
                 let i_start: u64 = match i == 0u64 {
@@ -1978,8 +1954,7 @@ public machine test_unbounded_post_allocation_opt_beyond_all_caps()
         i: u64
     )
         requires blks.length == 15u64 && eblks.length == 15u64 && i <= 5u64
-        terminates by 5u64 - i
-    {
+        terminates by 5u64 - i {
         transition i < 5u64 {
             true -> {
                 let b_idx: u64 = 10u64 + i;
@@ -2001,8 +1976,7 @@ public machine test_unbounded_post_allocation_opt_beyond_all_caps()
     machine init_fn0_edges(
         edges: @mutable [u32]
     )
-        requires edges.length == 18u64
-    {
+        requires edges.length == 18u64 {
         // Blocks 0..3 flow strictly into block 4 (which kills FLAGS).
         edges[0u64] = 1u32;
         edges[1u64] = 4u32;
@@ -2031,8 +2005,7 @@ public machine test_unbounded_post_allocation_opt_beyond_all_caps()
         i: u64
     )
         requires insts.length == 38u64 && einsts.length == 38u64 && i <= 38u64
-        terminates by 38u64 - i
-    {
+        terminates by 38u64 - i {
         transition i < 38u64 {
             true -> {
                 let iid: u32 = 100u32 + (i as u32);
@@ -2085,8 +2058,7 @@ public machine test_unbounded_post_allocation_opt_beyond_all_caps()
 
 public machine test_prepare_homes_stable_sort_with_scratch()
     satisfies PostAllocationOptTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable homes: [|pl|::VirtualRegisterHome; 5];
     homes[0u64] = |pl|::VirtualRegisterHome { virtual_register: 30u32, class_id: 1u16, view_id: 10u16 };
     homes[1u64] = |pl|::VirtualRegisterHome { virtual_register: 10u32, class_id: 2u16, view_id: 20u16 };

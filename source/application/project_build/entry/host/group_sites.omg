@@ -18,8 +18,7 @@ machine collect(
     index: u64
 ) -> bool
     requires index <= rows.count
-    terminates by rows.count - index
-{
+    terminates by rows.count - index {
     transition {
         count > calls.length || rows.count > rows.rows.length -> false,
         index == rows.count -> true,
@@ -62,8 +61,7 @@ machine contains(
     index: u64
 ) -> bool
     requires index <= rows.length
-    terminates by rows.length - index
-{
+    terminates by rows.length - index {
     transition {
         index == rows.length -> false,
         rows[index].prepare.machine_id == site.machine_id && rows[index].prepare.operation_id == site.operation_id ->

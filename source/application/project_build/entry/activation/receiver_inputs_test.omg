@@ -37,8 +37,7 @@ public data TestFunction = machine(buffers: @mutable Buffers) terminates? crashe
 
 public machine with_buffers<const Test: TestFunction>()
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buffers: Buffers;
     Test(@mutable buffers);
 }
@@ -55,8 +54,7 @@ machine check(
     condition: bool
 )
     ensures condition
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -72,8 +70,7 @@ machine program(
     buffers: @mutable Buffers,
     access: u8
 ) -> |publish|::CanonicalPublishResult
-    crashes? Trap
-{
+    crashes? Trap {
     |publish|::reset_publish_input(@mutable buffers.input);
     buffers.input.entry = |prefix|::CallableEntry::Machine { id: 1 };
     let name: u64 = |publish|::push_name_bytes(@mutable buffers.input, "pkg::build");
@@ -185,8 +182,7 @@ machine program(
 machine publish_program(
     buffers: @mutable Buffers
 ) -> |publish|::CanonicalPublishResult
-    crashes? Trap
-{
+    crashes? Trap {
     let result: |publish|::CanonicalPublishResult = |publish|::publish_canonical_psiart_v4(
         @buffers.input,
         @mutable buffers.scratch,
@@ -204,8 +200,7 @@ machine invoke(
     bytes: @[u8]
 ) -> |receiver|::Invocation
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     let size: u64 = published.written;
     buffers.companion.entry_id = selected;
     buffers.companion.fingerprint = published.fingerprint;
@@ -238,8 +233,7 @@ public machine test_returned_receiver_has_default_policy_and_retained_arguments(
 )
     satisfies ReceiverInputTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     let published: |publish|::CanonicalPublishResult = program(buffers, |tags|::ACCESS_MUTABLE_BORROW);
     let spans: [|views|::FieldSpan; 3] = [
         |views|::FieldSpan { offset: 0, length: 9 },
@@ -285,8 +279,7 @@ public machine test_disabled_flag_follows_the_executed_store(
 )
     satisfies ReceiverInputTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     _ = program(buffers, |tags|::ACCESS_MUTABLE_BORROW);
     let facet: u64 = |publish|::push_name_bytes(@mutable buffers.input, "pkg::Tests");
     let parent: u64 = |publish|::push_name_bytes(@mutable buffers.input, "tests");
@@ -394,8 +387,7 @@ public machine test_declared_flag_requires_a_boolean_on_the_returned_root(
 )
     satisfies ReceiverInputTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     let parent: |storage|::PathKey = |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, 8);
     let path: |storage|::PathKey = |storage|::path_append(parent, |storage|::SEG_KIND_FIELD, 5);
     let flag: |tests|::Selection = |tests|::Selection::Declared { path: path };
@@ -419,8 +411,7 @@ public machine test_proof_limit_reads_the_returned_value_only_on_success(
 )
     satisfies ReceiverInputTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     let parent: |storage|::PathKey = |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, 8);
     let path: |storage|::PathKey = |storage|::path_append(parent, |storage|::SEG_KIND_FIELD, 5);
     let returned: |engine|::RecordInvocation = |engine|::RecordInvocation { event: |engine|::RunEvent::CompleteUnit, root_id: 3 };
@@ -451,8 +442,7 @@ public machine test_refuse_unbound_machines_invalid_arguments_and_wrong_loans(
 )
     satisfies ReceiverInputTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     mutable published: |publish|::CanonicalPublishResult = program(buffers, |tags|::ACCESS_MUTABLE_BORROW);
     let spans: [|views|::FieldSpan; 2] = [
         |views|::FieldSpan { offset: 0, length: 5 },

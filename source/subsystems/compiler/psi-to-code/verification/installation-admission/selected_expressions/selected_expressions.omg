@@ -269,8 +269,7 @@ machine is_pow2_ge2(
 machine trailing_zeros_clamped63(
     v: u64
 ) -> u64
-    ensures result <= 63
-{
+    ensures result <= 63 {
     match (v & 0x7fffffffffffffffu64) == 0u64 {
         true -> 63u64,
         false -> {
@@ -441,8 +440,7 @@ machine expr_binary_inner_slice(
     left_id: u64,
     right_id: u64
 ) -> ExprRef
-    terminates by left_id
-{
+    terminates by left_id {
     match !is_valid_bin_op(op) {
         true -> ExprRef { status: ERR_INVALID_OP, node_id: 0 },
         _ -> {
@@ -651,8 +649,7 @@ machine eq_pow2_step(
 ) -> u64
     requires exp <= MAX_EQ_DEPTH && acc >= 1 && acc <= 65536
     ensures result >= 1 && result <= 65536
-    terminates by exp
-{
+    terminates by exp {
     transition exp == 0 {
         true -> acc,
         _ -> {
@@ -668,8 +665,7 @@ machine eq_depth_weight(
     d: u64
 ) -> u64
     requires d <= MAX_EQ_DEPTH
-    ensures result >= 1 && result <= 131071
-{
+    ensures result >= 1 && result <= 131071 {
     (2 * eq_pow2_step(d, 1)) - 1
 }
 
@@ -683,8 +679,7 @@ machine expr_eq_worklist_slice(
     steps_remaining: u64
 ) -> bool
     requires cnt <= nodes.length && top <= stack_a.length && stack_a.length == stack_b.length && stack_a.length == stack_d.length
-    terminates by steps_remaining
-{
+    terminates by steps_remaining {
     transition top > 0 {
         true ->
             match steps_remaining == 0 {
@@ -784,8 +779,7 @@ public machine expr_eq(
     b_id: u64,
     depth: u64
 ) -> bool
-    requires depth <= MAX_EQ_DEPTH
-{
+    requires depth <= MAX_EQ_DEPTH {
     match arena.count > MAX_NODES {
         true -> false,
         _ -> {
@@ -816,8 +810,7 @@ machine find_unique_operand_loop(
     matches: u64
 ) -> OperandLookup
     requires count <= operands.length && i <= count && matches <= i
-    terminates by count - i
-{
+    terminates by count - i {
     transition i < count {
         true ->
             match operands[i].operand_index == target_index {

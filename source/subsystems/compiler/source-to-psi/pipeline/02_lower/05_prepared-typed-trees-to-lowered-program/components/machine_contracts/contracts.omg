@@ -240,8 +240,7 @@ machine visited_has_handle(
 ) -> bool
     requires count <= visited.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> false,
         true ->
@@ -263,8 +262,7 @@ machine unqual_peel_loop(
 ) -> UnqualResult
     requires vlen <= visited.length
     requires step <= 64u64
-    terminates by 64u64 - step
-{
+    terminates by 64u64 - step {
     match step == 64u64 || handle >= nodes.length {
         true -> UnqualResult { status: MC_FOREIGN, handle: 0u64, peeled_depth: step },
         false ->
@@ -348,8 +346,7 @@ machine states_nothing_loop(
     steps_left: u64
 ) -> StatesNothingResult
     requires sp <= stack.length
-    terminates by steps_left
-{
+    terminates by steps_left {
     match sp == 0u64 {
         true -> StatesNothingResult { status: MC_OK, nothing: nothing },
         false ->
@@ -444,8 +441,7 @@ machine count_scalar_formals_loop(
     requires idx <= slots.length
     requires count <= idx
     ensures result <= slots.length
-    terminates by slots.length - idx
-{
+    terminates by slots.length - idx {
     match idx < slots.length {
         false -> count,
         true -> {
@@ -462,8 +458,7 @@ machine count_scalar_formals_loop(
 public machine result_value_id(
     slots: @[FormalSlotSummary]
 ) -> u64
-    requires slots.length < 1000000u64
-{
+    requires slots.length < 1000000u64 {
     count_scalar_formals_loop(slots, 0u64, 0u64) + 1u64
 }
 

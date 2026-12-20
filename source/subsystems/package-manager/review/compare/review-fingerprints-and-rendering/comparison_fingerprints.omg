@@ -202,8 +202,7 @@ machine hash_row_set_loop(
     row_count: u64
 )
     requires row_cursor <= row_count && row_count <= rows.length
-    terminates by row_count - row_cursor
-{
+    terminates by row_count - row_cursor {
     transition (row_cursor < row_count) {
         true -> {
             hash_row(state, rows[row_cursor]);
@@ -405,8 +404,7 @@ machine clear_row_fingerprints(
     slot_cursor: u64
 )
     requires slot_cursor <= row_fingerprints_out.length
-    terminates by row_fingerprints_out.length - slot_cursor
-{
+    terminates by row_fingerprints_out.length - slot_cursor {
     transition (slot_cursor < row_fingerprints_out.length) {
         false -> {},
         true -> {
@@ -422,8 +420,7 @@ machine rows_have_valid_change_kinds(
     row_count: u64
 ) -> bool
     requires row_cursor <= row_count && row_count <= rows.length
-    terminates by row_count - row_cursor
-{
+    terminates by row_count - row_cursor {
     transition (row_cursor < row_count) {
         false -> true,
         true -> {
@@ -443,8 +440,7 @@ machine finish_rows_loop(
     row_count: u64
 )
     requires row_cursor <= row_count && row_count <= rows.length && row_count <= row_fingerprints_out.length
-    terminates by row_count - row_cursor
-{
+    terminates by row_count - row_cursor {
     transition (row_cursor < row_count) {
         true -> {
             mutable state: HashState = row_prefix;
@@ -629,7 +625,6 @@ public machine source_replacement(
     baseline_key: u64,
     candidate_key: u64
 ) -> u64
-    requires site.kind == SITE_ROOT || site.kind == SITE_DEPENDENCY
-{
+    requires site.kind == SITE_ROOT || site.kind == SITE_DEPENDENCY {
     source_replacement_checked(context_fp, site, baseline_key, candidate_key).fingerprint
 }

@@ -21,8 +21,7 @@ machine assert_check(
     cond: bool
 )
     ensures cond
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         _ -> {
@@ -33,8 +32,7 @@ machine assert_check(
 
 public machine test_flat_signature_tables_insert_lookup_and_prefix()
     satisfies SignatureTablesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable storage: SigTablesTestBufs;
     let bufs: @mutable SigTablesTestBufs = @mutable storage;
     |st|::st_tables_reset(@mutable bufs.sig, 20u32);
@@ -158,8 +156,7 @@ public machine test_flat_signature_tables_insert_lookup_and_prefix()
 
 public machine test_assumption_closure_beyond_prefix_and_inductive_search()
     satisfies SignatureTablesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable storage: SigTablesTestBufs;
     let bufs: @mutable SigTablesTestBufs = @mutable storage;
     // Declarations:
@@ -277,8 +274,7 @@ public machine test_assumption_closure_beyond_prefix_and_inductive_search()
 
 public machine test_signature_tables_and_closure_slices_beyond_64()
     satisfies SignatureTablesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable storage: SigTablesTestBufs;
     let bufs: @mutable SigTablesTestBufs = @mutable storage;
     let _unused: u32 = bufs.sig.decl_len;
@@ -406,8 +402,7 @@ public machine test_signature_tables_and_closure_slices_beyond_64()
     )
         requires i <= 80u64
         terminates by 80u64 - i
-        crashes? Trap
-    {
+        crashes? Trap {
         transition i < 80u64 {
             false -> {},
             true -> {
@@ -446,8 +441,7 @@ public machine test_signature_tables_and_closure_slices_beyond_64()
         i: u64
     )
         requires terms.length == 80u64 && decls.length == 80u64 && i <= 80u64
-        terminates by 80u64 - i
-    {
+        terminates by 80u64 - i {
         transition i < 80u64 {
             false -> {},
             true -> {
@@ -480,8 +474,7 @@ public machine test_signature_tables_and_closure_slices_beyond_64()
         i: u64
     )
         requires terms.length == 80u64 && i <= 80u64
-        terminates by 80u64 - i
-    {
+        terminates by 80u64 - i {
         transition i < 80u64 {
             false -> {},
             true -> {
@@ -516,8 +509,7 @@ machine fill_u32_const(
     idx: u64
 )
     requires idx <= buf.length
-    terminates by buf.length - idx
-{
+    terminates by buf.length - idx {
     transition idx < buf.length {
         true -> {
             buf[idx] = val;
@@ -532,8 +524,7 @@ machine fill_fst_chain_300(
     idx: u64
 )
     requires terms.length == 300u64 && idx >= 2u64 && idx <= 300u64
-    terminates by 300u64 - idx
-{
+    terminates by 300u64 - idx {
     transition idx < 300u64 {
         true -> {
             let prev: u32 = match idx == 2u64 {
@@ -559,8 +550,7 @@ machine fill_fst_chain_300(
 // and 256-term visited bitset cap.
 public machine test_signature_and_proof_evidence_slices_beyond_legacy_caps()
     satisfies SignatureTablesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable storage: SigTablesTestBufs;
     let bufs: @mutable SigTablesTestBufs = @mutable storage;
     // 1. Verify proof evidence with 40 context bindings (> legacy 32-binding cap).

@@ -8,8 +8,7 @@ public trait MembershipValidationTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -19,16 +18,14 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_roster_and_scalar_binding_transport()
     satisfies MembershipValidationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Strictly ascending roster -> valid.
     let ok_roster: [|mv|::RosterRow; 3] = [
         |mv|::RosterRow {
@@ -101,8 +98,7 @@ public machine test_roster_and_scalar_binding_transport()
 
 public machine test_strip_carrier_qualified_identity_and_domain_lookup()
     satisfies MembershipValidationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // "3:Dom@2:Ty" -> family = "Dom" (start=2, len=3), carrier = "Ty"
     // ASCII: '3'=51, ':'=58, 'D'=68, 'o'=111, 'm'=109, '@'=64, '2'=50, 'T'=84, 'y'=121
     let qualified: [u8; 10] = [51u8, 58u8, 68u8, 111u8, 109u8, 64u8, 50u8, 58u8, 84u8, 121u8];
@@ -160,8 +156,7 @@ public machine test_strip_carrier_qualified_identity_and_domain_lookup()
 
 public machine test_membership_validation_fail_closed_soundness()
     satisfies MembershipValidationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let sentinel: |mv|::ScalarFactRow = |mv|::ScalarFactRow { value_id: 999u64, domain_kind: 1u8, domain_id: 777u64 };
     mutable out: [|mv|::ScalarFactRow; 2] = [sentinel, sentinel];
 

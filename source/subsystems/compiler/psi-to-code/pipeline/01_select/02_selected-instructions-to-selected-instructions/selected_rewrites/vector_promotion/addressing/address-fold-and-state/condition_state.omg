@@ -50,8 +50,7 @@ machine inst_defines_reg(
 ) -> bool
     requires op_index <= op_end
     requires op_end <= operands.length
-    terminates by op_end - op_index
-{
+    terminates by op_end - op_index {
     transition op_index >= op_end {
         true -> false,
         _ -> {
@@ -78,8 +77,7 @@ machine find_unique_mat_producer(
     found_idx: u64
 ) -> ProducerScan
     requires inst_index <= insts.length
-    terminates by insts.length - inst_index
-{
+    terminates by insts.length - inst_index {
     transition inst_index >= insts.length {
         true -> ProducerScan { count: count, inst_idx: found_idx },
         _ -> {
@@ -229,8 +227,7 @@ machine same_block_last_event_loop(
     best_pos: u32
 ) -> ReachingEventResult
     requires inst_index <= insts.length
-    terminates by insts.length - inst_index
-{
+    terminates by insts.length - inst_index {
     transition inst_index >= insts.length {
         true -> {
             transition found {
@@ -277,8 +274,7 @@ machine push_preds_loop(
     requires pred_end <= preds.length
     requires f_len <= frontier.length
     ensures result.len >= f_len && result.len <= frontier.length
-    terminates by pred_end - pred_index
-{
+    terminates by pred_end - pred_index {
     transition pred_index >= pred_end {
         true -> PushPredsResult { len: f_len, overflow: false },
         _ -> {
@@ -315,8 +311,7 @@ machine cone_bfs_loop(
     rem_unvisited: u64
 ) -> u8
     requires f_len <= frontier.length && frontier.length <= 1048576u64 && rem_unvisited <= 1048576u64
-    terminates by 2u64 * rem_unvisited + f_len
-{
+    terminates by 2u64 * rem_unvisited + f_len {
     transition f_len == 0u64 {
         true -> CS_OK,
         _ -> {
@@ -363,8 +358,7 @@ machine clear_cone_loop(
     idx: u64
 )
     requires count <= cone.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx >= count {
         true -> {},
         _ -> {
@@ -452,8 +446,7 @@ machine init_entry_events(
     block_index: u64
 )
     requires block_index <= entry_events.length
-    terminates by entry_events.length - block_index
-{
+    terminates by entry_events.length - block_index {
     transition block_index >= entry_events.length {
         true -> {},
         false -> {
@@ -474,8 +467,7 @@ machine propagate_to_successors(
 ) -> RelaxStepResult
     requires succ_index <= succ_end && succ_end <= succs.length
     requires cone.length == entry_events.length
-    terminates by succ_end - succ_index
-{
+    terminates by succ_end - succ_index {
     transition succ_index >= succ_end {
         true -> RelaxStepResult { changed: changed, ok: true },
         false -> {
@@ -519,8 +511,7 @@ machine sweep_reaching_round(
     requires succ_starts.length == block_write_pos.length
     requires succ_starts.length == entry_events.length
     requires block_index <= succ_starts.length
-    terminates by succ_starts.length - block_index
-{
+    terminates by succ_starts.length - block_index {
     transition block_index >= succ_starts.length {
         true -> RelaxStepResult { changed: changed, ok: true },
         false -> {
@@ -605,8 +596,7 @@ machine run_reaching_fixpoint(
     requires succ_starts.length == block_has_write.length
     requires succ_starts.length == block_write_pos.length
     requires succ_starts.length == entry_events.length
-    terminates by remaining_rounds
-{
+    terminates by remaining_rounds {
     transition remaining_rounds == 0u64 {
         true -> false,
         false -> {
@@ -642,8 +632,7 @@ public machine reaching_event_multi_block(
     requires succ_starts.length == cone.length
     requires succ_starts.length == block_has_write.length
     requires succ_starts.length == block_write_pos.length
-    requires succ_starts.length == entry_events.length
-{
+    requires succ_starts.length == entry_events.length {
     let entry_index: u64 = entry_block as u64;
     let target_index: u64 = target_block as u64;
     transition entry_index >= entry_events.length || target_index >= entry_events.length {
@@ -698,8 +687,7 @@ public machine reaching_event_multi_block_worklist(
     requires succ_starts.length == block_write_pos.length
     requires succ_starts.length == entry_events.length
     requires worklist.length >= succ_starts.length
-    requires in_worklist.length >= succ_starts.length
-{
+    requires in_worklist.length >= succ_starts.length {
     let entry_index: u64 = entry_block as u64;
     let target_index: u64 = target_block as u64;
     transition entry_index >= entry_events.length || target_index >= entry_events.length {
@@ -746,8 +734,7 @@ public machine reaching_event_multi_block_worklist(
         idx: u64
     )
         requires limit <= flags.length && idx <= limit
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         transition idx < limit {
             false -> {},
             true -> {
@@ -773,8 +760,7 @@ public machine reaching_event_multi_block_worklist(
         requires blk <= cone.length
         requires stack_len <= blk
         ensures result <= cone.length
-        terminates by cone.length - blk
-    {
+        terminates by cone.length - blk {
         transition blk < cone.length {
             false -> stack_len,
             true ->
@@ -806,8 +792,7 @@ public machine reaching_event_multi_block_worklist(
         requires in_worklist.length >= cone.length
         requires stack_len <= worklist.length
         ensures result.stack_len <= worklist.length
-        terminates by succ_end - succ_index
-    {
+        terminates by succ_end - succ_index {
         transition succ_index >= succ_end {
             true -> WorklistPushStep { ok: true, stack_len: stack_len },
             false -> {
@@ -903,8 +888,7 @@ public machine reaching_event_multi_block_worklist(
         requires worklist.length >= succ_starts.length
         requires in_worklist.length >= succ_starts.length
         requires stack_len <= worklist.length
-        terminates by budget
-    {
+        terminates by budget {
         transition stack_len == 0u64 {
             true -> true,
             false -> {

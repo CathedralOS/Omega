@@ -120,8 +120,7 @@ machine find_binding_slot_step(
 ) -> u64
     requires count <= rows.length && idx <= count
     ensures result <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx == count {
         true -> count,
         false ->
@@ -236,8 +235,7 @@ machine checked_add_within(
     delta: u64,
     limit: u64
 ) -> CheckedSumOutcome
-    ensures !result.ok || result.total <= limit
-{
+    ensures !result.ok || result.total <= limit {
     match delta <= limit && base <= limit - delta {
         true -> CheckedSumOutcome { ok: true, total: base + delta },
         false -> CheckedSumOutcome { ok: false, total: base }
@@ -403,8 +401,7 @@ machine u64_slice_contains_step(
     idx: u64
 ) -> bool
     requires idx <= items.length
-    terminates by items.length - idx
-{
+    terminates by items.length - idx {
     match idx == items.length {
         true -> false,
         false ->
@@ -424,8 +421,7 @@ machine sab_collect_compact_step(
 ) -> u64
     requires old_count <= rows.length && read_idx <= old_count && write_idx <= read_idx
     ensures result <= old_count
-    terminates by old_count - read_idx
-{
+    terminates by old_count - read_idx {
     match read_idx == old_count {
         true -> write_idx,
         false -> {
@@ -450,8 +446,7 @@ machine sab_sum_live_cells_step(
     limit: u64
 ) -> u64
     requires count <= rows.length && idx <= count && acc <= limit
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx == count {
         true -> acc,
         false -> {
@@ -544,8 +539,7 @@ machine find_exact_init_row_step(
 ) -> u64
     requires idx <= rows.length
     ensures result <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     match idx == rows.length {
         true -> rows.length,
         false -> {
@@ -564,8 +558,7 @@ machine walk_containing_prefix(
     cur_len: u32
 ) -> ContainingOutcome
     requires cur_len <= home.seg.len
-    terminates by cur_len
-{
+    terminates by cur_len {
     let probe: |sstor|::RefHome = |sstor|::RefHome {
         opaque_identity: home.opaque_identity,
         seg: prefix_chain(home.seg, cur_len)
@@ -601,8 +594,7 @@ machine prune_init_rows_step(
     idx: u64
 )
     requires idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     match idx == rows.length {
         true -> {},
         false -> {
@@ -630,8 +622,7 @@ machine find_dead_init_slot_step(
 ) -> u64
     requires idx <= rows.length
     ensures result <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     match idx == rows.length {
         true -> rows.length,
         false ->
@@ -711,8 +702,7 @@ public machine array_init_retire(
 machine expected_u64_mask(
     literal_length: u64
 ) -> u64
-    requires literal_length <= 64u64
-{
+    requires literal_length <= 64u64 {
     transition {
         literal_length == 0u64 -> 0u64,
         literal_length == 64u64 -> |bsb|::BSB_U64_MAX,
@@ -727,8 +717,7 @@ machine build_u64_coverage_mask_step(
     mask: u64
 ) -> u32
     requires literal_length <= 64u64 && idx <= child_indices.length
-    terminates by child_indices.length - idx
-{
+    terminates by child_indices.length - idx {
     match idx == child_indices.length {
         true ->
             match mask == expected_u64_mask(literal_length) {
@@ -763,8 +752,7 @@ machine clear_coverage_words_step(
     idx: u64
 )
     requires limit <= words.length && idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx == limit {
         true -> {},
         false -> {
@@ -782,8 +770,7 @@ machine mark_coverage_words_step(
     needed_words: u64
 ) -> u32
     requires needed_words <= words.length && idx <= child_indices.length
-    terminates by child_indices.length - idx
-{
+    terminates by child_indices.length - idx {
     match idx == child_indices.length {
         true -> SAB_OK,
         false -> {
@@ -807,8 +794,7 @@ machine verify_full_coverage_words_step(
     idx: u64
 ) -> bool
     requires full_words <= words.length && idx <= full_words
-    terminates by full_words - idx
-{
+    terminates by full_words - idx {
     match idx == full_words {
         true -> true,
         false ->
@@ -897,8 +883,7 @@ machine all_in_slice_step(
     idx: u64
 ) -> bool
     requires idx <= needles.length
-    terminates by needles.length - idx
-{
+    terminates by needles.length - idx {
     match idx == needles.length {
         true -> true,
         false ->

@@ -21,8 +21,7 @@ public trait TablesTests {
 public data TablesTestFn = machine(bufs: @mutable TablesTestBufs) crashes? Trap;
 
 public machine with_tables_bufs<const Test: TablesTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: TablesTestBufs;
     Test(@mutable bufs);
 }
@@ -31,8 +30,7 @@ machine require_true(
     ok: bool
 )
     ensures ok
-    crashes? Trap
-{
+    crashes? Trap {
     match ok {
         true -> {},
         _ -> {
@@ -45,8 +43,7 @@ public machine test_machine_knowledge_body_sharing_and_dense_ids(
     bufs: @mutable TablesTestBufs
 )
     satisfies TablesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |kn|::mk_init(@mutable bufs.mk);
     require_true(|kn|::mk_is_empty(@bufs.mk));
 
@@ -80,8 +77,7 @@ public machine test_place_projection_interning_order_and_snapshot_rules(
     bufs: @mutable TablesTestBufs
 )
     satisfies TablesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |bnd|::place_table_init(@mutable bufs.places);
     let root: u64 = |bnd|::place_push_root(@mutable bufs.places, 1u64);
     require_true(root == 1u64);
@@ -125,8 +121,7 @@ public machine test_machine_pages_and_capacity(
     bufs: @mutable TablesTestBufs
 )
     satisfies TablesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |lpir|::init_lowered_program(@mutable bufs.program);
     fill(@mutable bufs.program, 0);
     require_true(bufs.program.machine_count == MACHINE_CAPACITY && bufs.program.machine_spec_indexed_count == MACHINE_CAPACITY);
@@ -146,8 +141,7 @@ public machine test_machine_pages_and_capacity(
     )
         requires count <= MACHINE_CAPACITY
         terminates by MACHINE_CAPACITY - count
-        crashes? Trap
-    {
+        crashes? Trap {
         transition count == MACHINE_CAPACITY {
             true -> {},
             false -> {
@@ -165,8 +159,7 @@ public machine test_machine_pages_and_capacity(
     )
         requires count <= MACHINE_CAPACITY
         terminates by MACHINE_CAPACITY - count
-        crashes? Trap
-    {
+        crashes? Trap {
         transition count == MACHINE_CAPACITY {
             true -> {},
             false -> {
@@ -182,8 +175,7 @@ public machine test_lowered_program_machine_spec_o1_index_epoch_and_fallback(
     bufs: @mutable TablesTestBufs
 )
     satisfies TablesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. ZII program activates O(1) indexing on first append_machine.
     let m0: u32 = |lpir|::append_machine(@mutable bufs.program, |lpir|::LoweredMachine { sym_id: 10u32, spec_id: 77u32,.. });
     require_true(m0 == 1u32 && bufs.program.machine_spec_epoch == 1u16 && bufs.program.machine_spec_indexed_count == 1u32);
@@ -221,8 +213,7 @@ public machine test_lowered_program_comparison_and_crash_route_indices(
     bufs: @mutable TablesTestBufs
 )
     satisfies TablesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |lpir|::init_lowered_program(@mutable bufs.program);
     let m1: u32 = |lpir|::append_machine(@mutable bufs.program, |lpir|::LoweredMachine { sym_id: 1u32, spec_id: 1u32,.. });
     let m2: u32 = |lpir|::append_machine(@mutable bufs.program, |lpir|::LoweredMachine { sym_id: 2u32, spec_id: 2u32,.. });
@@ -302,8 +293,7 @@ public machine test_lowered_program_field_and_param_field_bound_indices(
     bufs: @mutable TablesTestBufs
 )
     satisfies TablesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |lpir|::init_lowered_program(@mutable bufs.program);
     let m1: u32 = |lpir|::append_machine(@mutable bufs.program, |lpir|::LoweredMachine { sym_id: 1u32, spec_id: 1u32,.. });
     let m2: u32 = |lpir|::append_machine(@mutable bufs.program, |lpir|::LoweredMachine { sym_id: 2u32, spec_id: 2u32,.. });
@@ -530,8 +520,7 @@ public machine test_place_projection_slices_unbounded_prime_and_sorted(
     bufs: @mutable TablesTestBufs
 )
     satisfies TablesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |bnd|::place_table_init(@mutable bufs.places);
 
     // 98 places (> legacy 64 cap) with 50 children on root (> legacy 16 cap) and 97 prime slots at 100% load.
@@ -630,8 +619,7 @@ public machine test_place_projection_slices_unbounded_prime_and_sorted(
         idx: u64
     )
         requires idx <= buf.length
-        terminates by buf.length - idx
-    {
+        terminates by buf.length - idx {
         match idx < buf.length {
             false -> {},
             true -> {
@@ -650,8 +638,7 @@ public machine test_place_projection_slices_unbounded_prime_and_sorted(
     )
         requires step <= 20u64
         terminates by 20u64 - step
-        crashes? Trap
-    {
+        crashes? Trap {
         match step < 20u64 {
             false -> {},
             true -> {
@@ -674,8 +661,7 @@ public machine test_place_projection_slices_unbounded_prime_and_sorted(
     )
         requires step <= 20u64
         terminates by 20u64 - step
-        crashes? Trap
-    {
+        crashes? Trap {
         match step < 20u64 {
             false -> {},
             true -> {
@@ -698,8 +684,7 @@ public machine test_place_projection_slices_unbounded_prime_and_sorted(
     )
         requires cur <= limit && limit <= 50u64
         terminates by limit - cur
-        crashes? Trap
-    {
+        crashes? Trap {
         match cur < limit {
             false -> {},
             true -> {
@@ -721,8 +706,7 @@ public machine test_place_projection_slices_unbounded_prime_and_sorted(
     )
         requires sorted.length == 50u64 && idx <= 50u64
         terminates by 50u64 - idx
-        crashes? Trap
-    {
+        crashes? Trap {
         match idx < 50u64 {
             false -> {},
             true -> {
@@ -760,8 +744,7 @@ public machine test_place_projection_slices_unbounded_prime_and_sorted(
     )
         requires step <= limit && limit <= 47u64
         terminates by limit - step
-        crashes? Trap
-    {
+        crashes? Trap {
         match step < limit {
             false -> {},
             true -> {
@@ -783,8 +766,7 @@ public machine test_place_projection_slices_unbounded_prime_and_sorted(
     )
         requires step <= limit && limit <= 47u64
         terminates by limit - step
-        crashes? Trap
-    {
+        crashes? Trap {
         match step < limit {
             false -> {},
             true -> {

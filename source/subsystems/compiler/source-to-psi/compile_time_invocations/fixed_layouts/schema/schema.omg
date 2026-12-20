@@ -168,8 +168,7 @@ machine fill_field_list_loop(
     requires dst_start <= dst.length && capacity <= dst.length - dst_start
     requires idx <= capacity
     requires src_len <= capacity
-    terminates by capacity - idx
-{
+    terminates by capacity - idx {
     match idx < capacity {
         false -> SCHEMA_OK,
         true -> {
@@ -203,8 +202,7 @@ machine fill_field_list(
     dst_start: u64,
     capacity: u64
 ) -> u8
-    requires src_len <= capacity
-{
+    requires src_len <= capacity {
     match dst_start <= dst.length && capacity <= dst.length - dst_start {
         false -> SCHEMA_ERR_BUFFER_TOO_SMALL,
         true ->
@@ -228,8 +226,7 @@ machine fill_retirements_loop(
     requires dst_start <= dst.length && capacity <= dst.length - dst_start
     requires idx <= capacity
     requires src_len <= capacity
-    terminates by capacity - idx
-{
+    terminates by capacity - idx {
     match idx < capacity {
         false -> SCHEMA_OK,
         true -> {
@@ -257,8 +254,7 @@ machine fill_retirements(
     dst_start: u64,
     capacity: u64
 ) -> u8
-    requires src_len <= capacity
-{
+    requires src_len <= capacity {
     match dst_start <= dst.length && capacity <= dst.length - dst_start {
         false -> SCHEMA_ERR_BUFFER_TOO_SMALL,
         true ->
@@ -280,8 +276,7 @@ machine fill_cases_loop(
 ) -> u8
     requires idx <= CASE_CAPACITY
     requires cases.length <= CASE_CAPACITY
-    terminates by CASE_CAPACITY - idx
-{
+    terminates by CASE_CAPACITY - idx {
     match idx < CASE_CAPACITY {
         false -> SCHEMA_OK,
         true -> {
@@ -538,8 +533,7 @@ machine visited_contains_loop(
 ) -> bool
     requires visited_len <= visited.length
     requires idx <= visited_len
-    terminates by visited_len - idx
-{
+    terminates by visited_len - idx {
     match idx < visited_len {
         false -> false,
         true -> {
@@ -571,8 +565,7 @@ machine compute_recast_step_budget(
 ) -> RecastStepBudget
     requires idx <= nodes.length && acc <= MAX_RECAST_STEP_BUDGET
     ensures !result.ok || result.max_pops <= MAX_RECAST_STEP_BUDGET
-    terminates by nodes.length - idx
-{
+    terminates by nodes.length - idx {
     transition idx < nodes.length {
         false -> RecastStepBudget { ok: true, max_pops: acc },
         true -> {
@@ -599,8 +592,7 @@ machine clear_visited_flags_loop(
     count: u64
 )
     requires count <= flags.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -623,8 +615,7 @@ machine push_non_erased_members_loop(
     requires rel <= len
     requires pending_len <= pending.length
     ensures result.pending_len <= pending.length
-    terminates by len - rel
-{
+    terminates by len - rel {
     transition rel < len {
         false -> PushMembersOutcome { ok: true, pending_len: pending_len },
         true -> {
@@ -658,8 +649,7 @@ machine recast_storage_dfs_loop(
 ) -> RecastStorageOutcome
     requires pending_len <= pending.length
     requires visited_len <= visited.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition pending_len > 0u64 {
         false -> RecastStorageOutcome { ok: true, count: out_len },
         true ->
@@ -679,7 +669,18 @@ machine recast_storage_dfs_loop(
                                     let node: TypeRefNode = nodes[canonical];
                                     let seen: bool = visited_contains_loop(@visited[..], visited_len, node.arena_index, node.generation, 0u64);
                                     match seen {
-                                        true -> recast_storage_dfs_loop(nodes, members, pending, next_pending, visited, visited_len, out_storage_ids, out_len, next_steps),
+                                        true ->
+                                            recast_storage_dfs_loop(
+                                                nodes,
+                                                members,
+                                                pending,
+                                                next_pending,
+                                                visited,
+                                                visited_len,
+                                                out_storage_ids,
+                                                out_len,
+                                                next_steps
+                                            ),
                                         false ->
                                             match visited_len < visited.length {
                                                 false -> RecastStorageOutcome { ok: false, count: out_len },
@@ -817,8 +818,7 @@ machine recast_storage_dfs_indexed_loop(
 ) -> RecastStorageOutcome
     requires pending_len <= pending.length
     requires nodes.length <= visited_flags.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition pending_len > 0u64 {
         false -> RecastStorageOutcome { ok: true, count: out_len },
         true ->
@@ -836,16 +836,17 @@ machine recast_storage_dfs_indexed_loop(
                                 false -> RecastStorageOutcome { ok: false, count: out_len },
                                 true ->
                                     match visited_flags[canonical] {
-                                        true -> recast_storage_dfs_indexed_loop(
-                                            nodes,
-                                            members,
-                                            pending,
-                                            next_pending,
-                                            visited_flags,
-                                            out_storage_ids,
-                                            out_len,
-                                            next_steps
-                                        ),
+                                        true ->
+                                            recast_storage_dfs_indexed_loop(
+                                                nodes,
+                                                members,
+                                                pending,
+                                                next_pending,
+                                                visited_flags,
+                                                out_storage_ids,
+                                                out_len,
+                                                next_steps
+                                            ),
                                         false -> {
                                             visited_flags[canonical] = true;
                                             let node: TypeRefNode = nodes[canonical];

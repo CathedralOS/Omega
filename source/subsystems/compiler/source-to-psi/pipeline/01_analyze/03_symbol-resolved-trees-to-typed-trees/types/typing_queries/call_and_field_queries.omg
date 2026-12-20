@@ -127,8 +127,7 @@ machine peel_constrained_carrier(
     current_node: u32,
     remaining_steps: u64
 ) -> u32
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition remaining_steps == 0 || current_node == QUERY_ABSENT || (current_node as u64) >= carriers.length {
         true -> QUERY_ABSENT,
         false -> {

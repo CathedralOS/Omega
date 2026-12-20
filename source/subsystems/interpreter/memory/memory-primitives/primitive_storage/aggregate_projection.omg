@@ -94,8 +94,7 @@ machine shift_left_u64_bits(
     shift_bits: u64
 ) -> u64
     requires shift_bits <= 64u64
-    terminates by shift_bits
-{
+    terminates by shift_bits {
     match shift_bits == 0u64 {
         true -> value,
         false -> {
@@ -131,8 +130,7 @@ machine projection_bits_loop(
     requires fragment_count <= fragments.length
     requires fragment_count <= fragment_values.length
     requires fragment_index <= fragment_count
-    terminates by fragment_count - fragment_index
-{
+    terminates by fragment_count - fragment_index {
     match fragment_index == fragment_count {
         true -> ProjectionBitsOutcome { status: PROJECTION_OK, bits: accumulated_bits },
         false -> {
@@ -209,8 +207,7 @@ machine collect_geometry_fragments_slice_loop(
     requires geometry_count <= geometry_fragments.length
     requires geometry_index <= geometry_count
     requires fragment_count <= out_fragments.length
-    terminates by geometry_count - geometry_index
-{
+    terminates by geometry_count - geometry_index {
     match geometry_index == geometry_count {
         true -> CollectFragmentsState {
                 status: PROJECTION_OK,
@@ -352,8 +349,7 @@ public machine aggregate_projection_storage_into(
     out_fragments: @mutable [|ps|::PrimitiveStorageFragment]
 ) -> SliceProjectionPlanOutcome
     requires geometry_count <= geometry_fragments.length
-    ensures result.fragment_count <= out_fragments.length
-{
+    ensures result.fragment_count <= out_fragments.length {
     let expected_bytes: u64 = |ps|::reference_storage_byte_width(stored_scalar_type);
     match expected_bytes == 0u64 || expected_bytes != byte_length {
         true ->
@@ -491,8 +487,7 @@ machine read_and_assemble_fragments_slice_loop(
     requires fragment_count <= fragments.length
     requires cell_count <= cells.length
     requires fragment_index <= fragment_count
-    terminates by fragment_count - fragment_index
-{
+    terminates by fragment_count - fragment_index {
     match fragment_index == fragment_count {
         true -> ProjectionBitsOutcome { status: PROJECTION_OK, bits: accumulated_bits },
         false -> {
@@ -530,8 +525,7 @@ public machine read_storage_projection_slices(
     expected_scalar_type: u8
 ) -> ProjectionReadOutcome
     requires fragment_count <= fragments.length
-    requires cell_count <= cells.length
-{
+    requires cell_count <= cells.length {
     let bits_outcome: ProjectionBitsOutcome = read_and_assemble_fragments_slice_loop(fragments, fragment_count, cells, cell_count, 0u64, 0u64);
     match bits_outcome.status != PROJECTION_OK {
         true -> ProjectionReadOutcome { status: bits_outcome.status, raw_bits: 0u64 },
@@ -570,8 +564,7 @@ machine find_latest_staged_write_slice_loop(
     requires write_count <= writes.length
     requires remaining_entries <= write_count
     ensures result <= write_count
-    terminates by remaining_entries
-{
+    terminates by remaining_entries {
     match remaining_entries == 0u64 {
         true -> write_count,
         false -> {
@@ -597,8 +590,7 @@ public machine pending_storage_value_slices(
     encoding: |ps|::PrimitiveStorageEncoding
 ) -> PendingValueOutcome
     requires write_count <= writes.length
-    requires cell_count <= cells.length
-{
+    requires cell_count <= cells.length {
     let staged_slot: u64 = find_latest_staged_write_slice_loop(writes, write_count, endpoint, write_count);
     match staged_slot < write_count {
         true -> {
@@ -680,8 +672,7 @@ machine stage_projection_fragments_slice_loop(
     requires fragment_count <= fragments.length
     requires fragment_index <= fragment_count
     ensures result.write_count <= writes.length
-    terminates by fragment_count - fragment_index
-{
+    terminates by fragment_count - fragment_index {
     match fragment_index == fragment_count {
         true -> SliceStageOutcome { status: PROJECTION_OK, write_count: write_count },
         false -> {
@@ -770,8 +761,7 @@ public machine stage_projection_slices(
     requires write_count <= writes.length
     requires cell_count <= cells.length
     requires fragment_count <= fragments.length
-    ensures result.write_count <= writes.length
-{
+    ensures result.write_count <= writes.length {
     match value_scalar_type != logical_scalar_type {
         true -> SliceStageOutcome { status: PROJECTION_SCALAR_MISMATCH, write_count: write_count },
         false ->

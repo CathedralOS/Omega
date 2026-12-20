@@ -45,8 +45,7 @@ public machine common_factor(
         b: u64,
         remaining: u64
     ) -> u64
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             b == 0 -> a,
             remaining == 0 -> 1,

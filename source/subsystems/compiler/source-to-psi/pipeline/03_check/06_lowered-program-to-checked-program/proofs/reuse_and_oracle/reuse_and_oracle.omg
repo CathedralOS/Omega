@@ -12,8 +12,7 @@ use transport_and_oracle_tables.omg as tables;
 public machine reuse_hash_node_address(
     node_address: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     |tables|::hash_node_address(node_address)
 }
 
@@ -21,8 +20,7 @@ public machine reuse_table_clear_buckets(
     buckets: @mutable [u32]
 ) -> u64
     ensures result == 0u64
-    reaches none
-{
+    reaches none {
     |tables|::table_clear_buckets(buckets)
 }
 
@@ -33,8 +31,7 @@ public machine reuse_transported_proof_index_get(
     source_node_address: u64
 ) -> |tables|::TransportedProofLookup
     requires entry_count <= entries.length
-    reaches none
-{
+    reaches none {
     |tables|::transported_proof_index_get(entries, entry_count, buckets, source_node_address)
 }
 
@@ -47,8 +44,7 @@ public machine reuse_transported_proof_index_insert(
 ) -> |tables|::TableInsertOutcome
     requires entry_count <= entries.length
     ensures result.entry_count <= entries.length
-    reaches none
-{
+    reaches none {
     |tables|::transported_proof_index_insert(entries, entry_count, buckets, source_node_address, transported_node_id)
 }
 
@@ -59,8 +55,7 @@ public machine reuse_oracle_relation_table_get(
     target_key: |tables|::RelationTableKey
 ) -> |tables|::RelationTableLookup
     requires entry_count <= entries.length
-    reaches none
-{
+    reaches none {
     |tables|::oracle_relation_table_get(entries, entry_count, buckets, target_key)
 }
 
@@ -73,8 +68,7 @@ public machine reuse_oracle_relation_table_insert(
 ) -> |tables|::TableInsertOutcome
     requires entry_count <= entries.length
     ensures result.entry_count <= entries.length
-    reaches none
-{
+    reaches none {
     |tables|::oracle_relation_table_insert(entries, entry_count, buckets, target_key, proved)
 }
 
@@ -86,8 +80,7 @@ public machine reuse_oracle_fixed_index_table_get(
     extent: u64
 ) -> |tables|::FixedIndexTableLookup
     requires entry_count <= entries.length
-    reaches none
-{
+    reaches none {
     |tables|::oracle_fixed_index_table_get(entries, entry_count, buckets, target_key, extent)
 }
 
@@ -101,8 +94,7 @@ public machine reuse_oracle_fixed_index_table_insert(
 ) -> |tables|::TableInsertOutcome
     requires entry_count <= entries.length
     ensures result.entry_count <= entries.length
-    reaches none
-{
+    reaches none {
     |tables|::oracle_fixed_index_table_insert(entries, entry_count, buckets, target_key, has_constant_index, constant_index)
 }
 
@@ -207,8 +199,7 @@ public machine reuse_collect_proposition_leaf_terms_slice(
     work_stack: @mutable [u64],
     max_steps: u64
 ) -> |st|::LeafCollectResult
-    ensures result.leaf_count <= out_leaves.length
-{
+    ensures result.leaf_count <= out_leaves.length {
     |st|::collect_proposition_leaf_terms_slice(terms, props, children, prop_root, out_leaves, work_stack, max_steps)
 }
 
@@ -235,8 +226,7 @@ public machine reuse_transport_scalar_term_slice(
     ensures result.counts.proof_child_count == counts.proof_child_count
     ensures result.counts.def_axiom_count == counts.def_axiom_count
     ensures result.counts.lit_axiom_count == counts.lit_axiom_count
-    ensures result.counts.transport_index_entry_count == counts.transport_index_entry_count
-{
+    ensures result.counts.transport_index_entry_count == counts.transport_index_entry_count {
     |st|::transport_scalar_term_slice(
         policy,
         instantiation,
@@ -276,8 +266,7 @@ public machine reuse_transport_integer_math_term_slice(
     ensures result.counts.proof_child_count == counts.proof_child_count
     ensures result.counts.def_axiom_count == counts.def_axiom_count
     ensures result.counts.lit_axiom_count == counts.lit_axiom_count
-    ensures result.counts.transport_index_entry_count == counts.transport_index_entry_count
-{
+    ensures result.counts.transport_index_entry_count == counts.transport_index_entry_count {
     |st|::transport_integer_math_term_slice(
         policy,
         instantiation,
@@ -326,8 +315,7 @@ public machine reuse_transport_proposition_slice(
     ensures result.counts.proof_child_count == counts.proof_child_count
     ensures result.counts.def_axiom_count == counts.def_axiom_count
     ensures result.counts.lit_axiom_count == counts.lit_axiom_count
-    ensures result.counts.transport_index_entry_count == counts.transport_index_entry_count
-{
+    ensures result.counts.transport_index_entry_count == counts.transport_index_entry_count {
     |st|::transport_proposition_slice(
         policy,
         instantiation,
@@ -398,8 +386,7 @@ public machine reuse_transport_proof_dag_slice(
     ensures result.counts.proof_child_count <= dest_proof_children.length
     ensures result.counts.def_axiom_count <= dest_def_axioms.length
     ensures result.counts.lit_axiom_count <= dest_lit_axioms.length
-    ensures result.counts.transport_index_entry_count <= transport_entries.length
-{
+    ensures result.counts.transport_index_entry_count <= transport_entries.length {
     |st|::transport_proof_dag_slice(
         policy,
         instantiation,
@@ -448,8 +435,7 @@ public machine reuse_instantiation_match_structural_type_slice(
     max_steps: u64
 ) -> |st|::StructuralMatchResult
     requires visited_count <= visited.length
-    ensures result.next_visited_count <= visited.length
-{
+    ensures result.next_visited_count <= visited.length {
     |st|::instantiation_match_structural_type_slice(
         state,
         generic_machine_id,
@@ -643,8 +629,7 @@ public machine reuse_lift_fixed_integer_relation_slice(
     ensures result.counts.proof_child_count == counts.proof_child_count
     ensures result.counts.def_axiom_count == counts.def_axiom_count
     ensures result.counts.lit_axiom_count == counts.lit_axiom_count
-    ensures result.counts.transport_index_entry_count == counts.transport_index_entry_count
-{
+    ensures result.counts.transport_index_entry_count == counts.transport_index_entry_count {
     |st|::lift_fixed_integer_relation_slice(
         source_terms,
         source_props,
@@ -715,8 +700,7 @@ public machine reuse_carry_match_unique_proof_slice(
     requires counts.proof_node_count <= proofs.length
     ensures result.counts.math_term_count <= maths.length
     ensures result.counts.proposition_count <= props.length
-    ensures result.counts.proof_node_count <= proofs.length
-{
+    ensures result.counts.proof_node_count <= proofs.length {
     |st|::carry_match_unique_proof_slice(
         candidates,
         goal_prop,

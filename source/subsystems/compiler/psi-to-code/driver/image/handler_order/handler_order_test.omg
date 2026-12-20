@@ -8,16 +8,14 @@ public trait HandlerOrderTests {
 public data HandlerOrderTestFn = machine() crashes? Trap;
 
 public machine run_handler_order_test<const Test: HandlerOrderTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -28,8 +26,7 @@ machine assert_true(
 
 public machine test_shared_handlers_cycle_and_out_of_bounds()
     satisfies HandlerOrderTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Exact graph from handler_order.rs unit test:
     // edges = [[2], [2], [], [1], [4]]
     let dep_offsets: [u64; 6] = [0u64, 1u64, 2u64, 2u64, 3u64, 4u64];
@@ -100,8 +97,7 @@ public machine test_shared_handlers_cycle_and_out_of_bounds()
 
 public machine test_deep_chain_and_empty_fast_path()
     satisfies HandlerOrderTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Chain 0 -> 1 -> 2 -> 3 -> 4 -> 5 -> 6 -> 7 (must plan in reverse 7..=0).
     let dep_offsets: [u64; 9] = [0u64, 1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 7u64];
     let dep_targets: [u64; 7] = [1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64];
@@ -161,8 +157,7 @@ machine build_chain_edges_u32_loop(
     idx: u64
 )
     requires idx <= 127u64 && edges.length == 127u64
-    terminates by 127u64 - idx
-{
+    terminates by 127u64 - idx {
     match idx >= 127u64 {
         true -> {},
         false -> {
@@ -177,8 +172,7 @@ machine verify_reverse_128_loop(
     idx: u64
 ) -> bool
     requires idx <= 128u64 && order.length >= 128u64
-    terminates by 128u64 - idx
-{
+    terminates by 128u64 - idx {
     match idx >= 128u64 {
         true -> true,
         false ->
@@ -191,8 +185,7 @@ machine verify_reverse_128_loop(
 
 public machine test_handler_planning_order_csr_u32_128_chain_and_fail_closed()
     satisfies HandlerOrderTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 128-node chain built via `build_handler_dependency_csr_u32` plans strictly in reverse (127..=0).
     mutable chain_edges: [|ho|::HandlerEdgeU32; 127];
     build_chain_edges_u32_loop(@mutable chain_edges[..], 0u64);

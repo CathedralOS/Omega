@@ -14,8 +14,7 @@ public trait Stage05TypingTypesTests {
 machine expect_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -26,8 +25,7 @@ machine expect_true(
 
 public machine test_wholly_anonymous_root_fast_path_and_tree_walk()
     satisfies Stage05TypingTypesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 0: anon int, 1: anon float, 2: exact binary(0, 1), 3: policy binary(0, 1),
     // 4: landed int, 5: exact binary(2, 4), 6: exact binary(2, 0)
     let nodes: [|lit|::ExprNodeRow; 7] = [
@@ -60,8 +58,7 @@ public machine test_wholly_anonymous_root_fast_path_and_tree_walk()
 
 public machine test_anonymous_landing_parametric_carrier_and_literal_carrier()
     satisfies Stage05TypingTypesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Fractional intermediate fails on implicit landing, succeeds on explicit `as`.
     expect_true(|lit|::check_anonymous_integer_landing(|lit|::SCALAR_INTEGER, true, true, |lit|::LANDING_IMPLICIT) == |lit|::LAND_FRACTIONAL_INTERMEDIATE_IMPLICIT,);
     expect_true(|lit|::check_anonymous_integer_landing(|lit|::SCALAR_INTEGER, true, true, |lit|::LANDING_EXPLICIT_AS) == |lit|::LAND_OK);
@@ -80,8 +77,7 @@ public machine test_anonymous_landing_parametric_carrier_and_literal_carrier()
 
 public machine test_closed_scalar_equality_and_static_truth_bindings()
     satisfies Stage05TypingTypesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let u32_t: |tt|::ScalarTypeDesc = |tt|::ScalarTypeDesc {
         id: 1u64,
         is_integer: true,
@@ -119,8 +115,7 @@ public machine test_closed_scalar_equality_and_static_truth_bindings()
 
 public machine test_type_truth_dag_kleene_logic_and_guarded_false()
     satisfies Stage05TypingTypesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // DAG:
     // 0: TypeEq(KnownFalse)   (e.g. T == u8 when T=u16)
     // 1: Other (non-static, e.g. result == 7u8) -> TRUTH_NONE
@@ -217,8 +212,7 @@ public machine test_type_truth_dag_kleene_logic_and_guarded_false()
 
 public machine test_wired_all_typing_types_entrypoints()
     satisfies Stage05TypingTypesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // literals.omg through facade
     expect_true(|ep|::check_anonymous_integer_landing(|lit|::SCALAR_INTEGER, true, false, |lit|::LANDING_IMPLICIT) == |lit|::LAND_OK);
     expect_true(|ep|::check_anonymous_integer_landing(|lit|::SCALAR_BOOLEAN, true, false, |lit|::LANDING_IMPLICIT) == |lit|::LAND_NON_NUMERIC_DEST);
@@ -240,8 +234,7 @@ data LargeAnonTreeScratch {
 
 public machine test_wholly_anonymous_into_beyond_1024_nodes_and_fail_closed()
     satisfies Stage05TypingTypesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable scratch: LargeAnonTreeScratch;
     // Build a 1,500-node diamond binary DAG (exceeding the old 1,024-node cap):
     // node 0 = EXPR_ANON_INT, node i = EXPR_EXACT_BINARY(i - 1, i - 1) for i in 1..1500.
@@ -287,8 +280,7 @@ public machine test_wholly_anonymous_into_beyond_1024_nodes_and_fail_closed()
     )
         requires nodes.length == 1500u64
         requires idx >= 1u64 && idx <= 1500u64
-        terminates by 1500u64 - idx
-    {
+        terminates by 1500u64 - idx {
         transition idx < 1500u64 {
             false -> {},
             true -> {
@@ -305,8 +297,7 @@ public machine test_wholly_anonymous_into_beyond_1024_nodes_and_fail_closed()
     )
         requires visited.length == 24u64
         requires idx <= 24u64
-        terminates by 24u64 - idx
-    {
+        terminates by 24u64 - idx {
         transition idx < 24u64 {
             false -> {},
             true -> {

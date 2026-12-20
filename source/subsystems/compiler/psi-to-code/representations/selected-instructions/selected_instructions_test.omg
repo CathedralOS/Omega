@@ -13,8 +13,7 @@ public data SiTestBufs {
 public data SiTestFn = machine(bufs: @mutable SiTestBufs) crashes? Trap;
 
 public machine with_si_bufs<const Test: SiTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: SiTestBufs;
     Test(@mutable bufs);
 }
@@ -29,8 +28,7 @@ public trait SelectedInstructionsTests {
 machine require_ok(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         _ -> {
@@ -43,8 +41,7 @@ public machine test_vreg_and_local_slot_compaction(
     bufs: @mutable SiTestBufs
 )
     satisfies SelectedInstructionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 5 vregs with sparse IDs:
     //   id=2: EntryParameter (always survives -> new id 0)
     //   id=5: InstructionResult of dead inst 9 (pruned)
@@ -158,8 +155,7 @@ public machine test_effect_catalog_roster_validation(
     bufs: @mutable SiTestBufs
 )
     satisfies SelectedInstructionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_ok(bufs.ws.remap[0u64] <= 4294967295u32);
     let keys_ok: [u32; 3] = [10u32, 20u32, 30u32];
     let keys_dup: [u32; 3] = [10u32, 20u32, 10u32];
@@ -185,8 +181,7 @@ public machine test_foreign_argument_register_ordering(
     bufs: @mutable SiTestBufs
 )
     satisfies SelectedInstructionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Operands:
     //   [0] Float reg 100
     //   [1] Int callback param (excluded)
@@ -249,8 +244,7 @@ public machine test_shifted_alu_results(
     bufs: @mutable SiTestBufs
 )
     satisfies SelectedInstructionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 13 and (3 << 1) distinguish the arithmetic and logical operations.
     check_result(1u8, 13u64, 3u64, 1u8, 19u64);
     check_result(2u8, 13u64, 3u64, 1u8, 7u64);
@@ -283,8 +277,7 @@ machine check_result(
     encoding: u8,
     expected: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let actual: |shifted|::ShiftedValue = |shifted|::evaluate(operation, left, right, encoding);
     require_ok(actual.known && actual.value == expected);
 }
@@ -293,8 +286,7 @@ public machine test_wired_selected_instructions_subpackages(
     bufs: @mutable SiTestBufs
 )
     satisfies SelectedInstructionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. analysis (`selected_instruction_compaction`)
     require_ok(|se|::si_dense_idset_roundtrip(7u32, 7u32));
     require_ok(!|se|::si_dense_idset_roundtrip(7u32, 8u32));
@@ -350,8 +342,7 @@ public machine test_unbounded_vreg_compaction_over_64_and_sorted_slot_prune(
     bufs: @mutable SiTestBufs
 )
     satisfies SelectedInstructionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_ok(bufs.ws.remap[0u64] <= 4294967295u32);
     // 80 virtual registers (>64 single-word cap) across 2 u64 bitset words:
     // - id 0..75: ORIGIN_INST_OWNED (odd ids referenced -> 38 kept)
@@ -407,8 +398,7 @@ public machine test_unbounded_vreg_compaction_over_64_and_sorted_slot_prune(
         used_w: u64
     )
         requires vregs.length == 80u64 && used_ids.length == 39u64 && idx <= 80u64 && used_w <= 39u64
-        terminates by 80u64 - idx
-    {
+        terminates by 80u64 - idx {
         transition idx < 80u64 {
             true -> {
                 let id32: u32 = idx as u32;

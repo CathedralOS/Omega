@@ -10,8 +10,7 @@ public trait Stage05MathematicsAndPredicatesTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -22,8 +21,7 @@ machine assert_true(
 
 public machine test_universe_levels_and_sort_with_levels()
     satisfies Stage05MathematicsAndPredicatesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Level expressions: 0, 1, succ(0), max(1, succ(0)) = 1, succ(max) = 2.
     let exprs: [|math|::LevelExpr; 5] = [
         |math|::LevelExpr { kind: |math|::LVL_EXPR_INT, arg0: 0u64, arg1: 0u64 },
@@ -133,8 +131,7 @@ public machine test_universe_levels_and_sort_with_levels()
 
 public machine test_is_mathematical_term_and_leading_level_elision()
     satisfies Stage05MathematicsAndPredicatesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let nodes: [|math|::MathTermNode; 5] = [
         |math|::MathTermNode {
             kind: |math|::TERM_OTHER,
@@ -220,8 +217,7 @@ public machine test_is_mathematical_term_and_leading_level_elision()
 
 public machine test_formal_subject_linear_scan_and_ancestors()
     satisfies Stage05MathematicsAndPredicatesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let slots: [|preds|::FormalSlot; 4] = [
         |preds|::FormalSlot {
             erased: false,
@@ -303,8 +299,7 @@ public machine test_formal_subject_linear_scan_and_ancestors()
 
 public machine test_collect_predicates_cycle_and_of_value_plan()
     satisfies Stage05MathematicsAndPredicatesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let defs: [|preds|::DomainDef; 3] = [
         |preds|::DomainDef {
             domain_id: 0u64,
@@ -428,8 +423,7 @@ public machine test_collect_predicates_cycle_and_of_value_plan()
 
 public machine test_mathematics_and_predicates_entrypoints_wiring()
     satisfies Stage05MathematicsAndPredicatesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let kinds: [u64; 2] = [|math|::BINDER_LEVEL, |math|::BINDER_TYPE];
     let el: |math|::ElisionResult = |entry|::elide_leading_levels(@kinds[..], 1u64);
     assert_true((el.status == |math|::MATH_OK) && (el.elided == 1u64));
@@ -440,8 +434,7 @@ public machine test_mathematics_and_predicates_entrypoints_wiring()
 
 public machine test_mathematics_unbounded_level_and_term_slices()
     satisfies Stage05MathematicsAndPredicatesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 160-node `Succ` chain of LevelExpr (> 128 nodes and > 64 stack depth):
     // expr[i] = Succ(expr[i + 1]) for i < 159, expr[159] = Const(0) -> level value 159.
     mutable level_exprs: [|math|::LevelExpr; 160];
@@ -544,8 +537,7 @@ public machine test_mathematics_unbounded_level_and_term_slices()
         idx: u64
     )
         requires out.length == 160u64 && idx <= 160u64
-        terminates by 160u64 - idx
-    {
+        terminates by 160u64 - idx {
         transition idx < 160u64 {
             false -> {},
             true -> {
@@ -563,8 +555,7 @@ public machine test_mathematics_unbounded_level_and_term_slices()
         idx: u64
     )
         requires out.length == 160u64 && idx <= 160u64
-        terminates by 160u64 - idx
-    {
+        terminates by 160u64 - idx {
         transition idx < 160u64 {
             false -> {},
             true -> {
@@ -583,8 +574,7 @@ public machine test_mathematics_unbounded_level_and_term_slices()
         leaf_is_math: bool
     )
         requires out.length == 160u64 && idx <= 160u64
-        terminates by 160u64 - idx
-    {
+        terminates by 160u64 - idx {
         transition idx < 160u64 {
             false -> {},
             true -> {
@@ -615,8 +605,7 @@ machine init_1100_formal_slots(
     idx: u64
 )
     requires slots.length == 1100u64 && idx <= 1100u64
-    terminates by 1100u64 - idx
-{
+    terminates by 1100u64 - idx {
     transition idx < 1100u64 {
         false -> {},
         true -> {
@@ -639,8 +628,7 @@ machine init_50_nested_domains(
     idx: u64
 )
     requires defs.length == 50u64 && facts.length == 50u64 && idx <= 50u64
-    terminates by 50u64 - idx
-{
+    terminates by 50u64 - idx {
     transition idx < 50u64 {
         false -> {},
         true -> {
@@ -683,8 +671,7 @@ machine init_50_nested_domains(
 
 public machine test_lifted_predicate_slot_and_frame_caps()
     satisfies Stage05MathematicsAndPredicatesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. formal_subject_matches on 1,100 slots (> old 1,024-slot cap).
     mutable slots: [|preds|::FormalSlot; 1100];
     init_1100_formal_slots(@mutable slots[..], 0u64);

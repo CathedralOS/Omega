@@ -81,8 +81,7 @@ machine clear_u8_prefix(
     idx: u64
 )
     requires count <= buf.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -298,8 +297,7 @@ machine count_shape_edges(
 ) -> EdgeCountOut
     requires idx <= types.length && acc <= EDGE_BUDGET_CAP
     ensures result.total <= EDGE_BUDGET_CAP
-    terminates by types.length - idx
-{
+    terminates by types.length - idx {
     match idx == types.length {
         true -> EdgeCountOut { ok: true, total: acc },
         _ -> {
@@ -338,8 +336,7 @@ machine owned_shape_dfs(
         && state.length >= types.length
         && stack_idx.length >= types.length
         && stack_cur.length >= types.length
-    terminates by 2u64 * rem_white + rem_edges + sp
-{
+    terminates by 2u64 * rem_white + rem_edges + sp {
     match sp == 0u64 {
         true -> true,
         _ -> {
@@ -605,8 +602,7 @@ machine plain_referent_dfs(
         && owned_state.length >= types.length
         && owned_stack_idx.length >= types.length
         && owned_stack_cur.length >= types.length
-    terminates by 2u64 * rem_white + rem_edges + sp
-{
+    terminates by 2u64 * rem_white + rem_edges + sp {
     match sp == 0u64 {
         true -> true,
         _ -> {
@@ -956,8 +952,7 @@ machine seed_supplied_domains(
 ) -> ClosureOut
     requires supplied_index <= supplied.length && count <= closure.length
     ensures result.len <= closure.length
-    terminates by supplied.length - supplied_index
-{
+    terminates by supplied.length - supplied_index {
     transition supplied_index < supplied.length {
         false -> ClosureOut { ok: true, len: count },
         true -> {
@@ -988,8 +983,7 @@ machine claim_loop(
     routed_count: u64
 ) -> TransferGapOut
     requires idx <= claimed.length && routed_count <= out_routed.length
-    terminates by claimed.length - idx
-{
+    terminates by claimed.length - idx {
     transition idx < claimed.length {
         false -> {
             let st: u8 = match routed_count > 0u64 {
@@ -1041,8 +1035,7 @@ machine expand_domain_closure(
 ) -> ClosureOut
     requires q_idx <= closure.length && count <= closure.length
     ensures result.len <= closure.length
-    terminates by closure.length - q_idx
-{
+    terminates by closure.length - q_idx {
     transition q_idx < closure.length && q_idx < count {
         false -> ClosureOut { ok: true, len: count },
         true -> {
@@ -1065,8 +1058,7 @@ machine add_req_neighbors(
 ) -> ClosureOut
     requires idx <= edges.length && count <= closure.length
     ensures result.len <= closure.length
-    terminates by edges.length - idx
-{
+    terminates by edges.length - idx {
     transition idx < edges.length {
         false -> ClosureOut { ok: true, len: count },
         true -> {
@@ -1107,8 +1099,7 @@ machine collect_missing_routed(
 ) -> ClosureOut
     requires idx <= req_closure.length && rc <= out_routed.length
     ensures result.len <= out_routed.length
-    terminates by req_closure.length - idx
-{
+    terminates by req_closure.length - idx {
     transition idx < req_closure.length {
         false -> ClosureOut { ok: true, len: rc },
         true -> {
@@ -1135,8 +1126,7 @@ machine find_shape_type(
     idx: u64
 ) -> u64
     requires idx <= types.length
-    terminates by types.length - idx
-{
+    terminates by types.length - idx {
     transition idx < types.length {
         false -> types.length,
         true ->
@@ -1153,8 +1143,7 @@ machine find_domain(
     idx: u64
 ) -> u64
     requires idx <= domains.length
-    terminates by domains.length - idx
-{
+    terminates by domains.length - idx {
     transition idx < domains.length {
         false -> domains.length,
         true ->
@@ -1172,8 +1161,7 @@ machine contains_u64(
     idx: u64
 ) -> bool
     requires len <= arr.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         false -> false,
         true ->

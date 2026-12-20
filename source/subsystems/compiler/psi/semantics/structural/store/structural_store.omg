@@ -92,8 +92,7 @@ machine clear_store_visit_marks(
 )
     requires mark_cursor <= types_len
     requires types_len <= visit_marks.length
-    terminates by types_len - mark_cursor
-{
+    terminates by types_len - mark_cursor {
     transition mark_cursor == types_len {
         true -> {},
         false -> {
@@ -113,8 +112,7 @@ machine find_unique_type_step(
 ) -> TypeLookup
     requires type_cursor <= types_len
     requires types_len <= types.length
-    terminates by types_len - type_cursor
-{
+    terminates by types_len - type_cursor {
     transition type_cursor == types_len {
         true -> TypeLookup { unique: found_count == 1u64, index: first_position },
         false -> {
@@ -199,8 +197,7 @@ machine disposable_dfs_step(
     requires stack_depth <= frames.length && stack_depth <= MAX_UNBOUNDED_STORE_FRAMES
     requires remaining_edges <= MAX_UNBOUNDED_STORE_EDGES
     requires remaining_pushes <= MAX_UNBOUNDED_STORE_PUSHES
-    terminates by 4294967296u64 * remaining_pushes + 2u64 * remaining_edges + stack_depth
-{
+    terminates by 4294967296u64 * remaining_pushes + 2u64 * remaining_edges + stack_depth {
     transition stack_depth == 0u64 {
         true -> true,
         false -> {
@@ -567,8 +564,7 @@ public machine discardable_store_value_with_scratch(
     frames: @mutable [WalkFrame],
     visit_marks: @mutable [u8]
 ) -> bool
-    requires types_len <= types.length
-{
+    requires types_len <= types.length {
     transition has_claims {
         true -> false,
         false -> {
@@ -673,8 +669,7 @@ public machine discardable_store_value(
     multiplicity: u8,
     has_claims: bool
 ) -> bool
-    requires types_len <= types.length
-{
+    requires types_len <= types.length {
     mutable frames: [WalkFrame; 32];
     mutable visit_marks: [u8; 128];
     discardable_store_value_with_scratch(types, types_len, fields, root_type_id, multiplicity, has_claims, @mutable frames[..], @mutable visit_marks[..])
@@ -690,8 +685,7 @@ machine find_unique_place_step(
 ) -> TypeLookup
     requires decl_cursor <= decls_len
     requires decls_len <= decls.length
-    terminates by decls_len - decl_cursor
-{
+    terminates by decls_len - decl_cursor {
     transition decl_cursor == decls_len {
         true -> TypeLookup { unique: found_count == 1u64, index: first_position },
         false -> {
@@ -716,8 +710,7 @@ machine slice_contains_u32_step(
 ) -> bool
     requires item_cursor <= items_len
     requires items_len <= items.length
-    terminates by items_len - item_cursor
-{
+    terminates by items_len - item_cursor {
     transition item_cursor == items_len {
         true -> false,
         false -> {
@@ -748,8 +741,7 @@ machine validate_stores_step_with_scratch(
     requires entry_claims_len <= entry_claimed_places.length
     requires store_cursor <= stores_len
     requires stores_len <= stores.length
-    terminates by stores_len - store_cursor
-{
+    terminates by stores_len - store_cursor {
     transition store_cursor == stores_len {
         true -> STORE_OK,
         false -> {
@@ -835,8 +827,7 @@ public machine validate_structural_store_values_with_scratch(
     requires types_len <= types.length
     requires decls_len <= decls.length
     requires entry_claims_len <= entry_claimed_places.length
-    requires stores_len <= stores.length
-{
+    requires stores_len <= stores.length {
     validate_stores_step_with_scratch(
         types,
         types_len,
@@ -868,8 +859,7 @@ public machine validate_structural_store_values(
     requires types_len <= types.length
     requires decls_len <= decls.length
     requires entry_claims_len <= entry_claimed_places.length
-    requires stores_len <= stores.length
-{
+    requires stores_len <= stores.length {
     mutable frames: [WalkFrame; 32];
     mutable visit_marks: [u8; 128];
     validate_structural_store_values_with_scratch(

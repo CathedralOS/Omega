@@ -244,8 +244,7 @@ public machine digest32_eq(
         i: u64
     ) -> bool
         requires i <= 32u64
-        terminates by 32u64 - i
-    {
+        terminates by 32u64 - i {
         transition i < 32u64 {
             true -> {
                 transition a[i] != b[i] {
@@ -437,8 +436,7 @@ public machine find_unique_primitive_local(
         found_idx: u64
     ) -> PrimitiveLocalLookup
         requires i <= rows.length
-        terminates by rows.length - i
-    {
+        terminates by rows.length - i {
         transition i < rows.length {
             true -> {
                 transition rows[i].place_id == place_id {
@@ -488,8 +486,7 @@ public machine publication_site_ordinal(
         i: u64
     ) -> bool
         requires i >= 1u64 && i <= sites.length
-        terminates by sites.length - i
-    {
+        terminates by sites.length - i {
         transition i < sites.length {
             true -> {
                 transition site_lt(sites[i - 1u64].kind, sites[i - 1u64].id, sites[i].kind, sites[i].id) {
@@ -509,8 +506,7 @@ public machine publication_site_ordinal(
         id: u64
     ) -> OptU32
         requires low_index <= sites.length && remaining_span <= sites.length - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
@@ -579,8 +575,7 @@ public machine seal_publication_facts(
         i: u64
     ) -> u8
         requires i <= functions.length
-        terminates by functions.length - i
-    {
+        terminates by functions.length - i {
         transition i < functions.length {
             true -> {
                 let f: PublicationFunctionSpan = functions[i];
@@ -631,8 +626,7 @@ public machine seal_publication_facts(
         i: u64
     ) -> u8
         requires i <= sites.length
-        terminates by sites.length - i
-    {
+        terminates by sites.length - i {
         transition i < sites.length {
             true -> {
                 let row: PublicationSiteRow = sites[i];
@@ -666,8 +660,7 @@ public machine seal_publication_facts(
         i: u64
     ) -> u8
         requires i <= calls.length
-        terminates by calls.length - i
-    {
+        terminates by calls.length - i {
         transition i < calls.length {
             true -> {
                 let row: PublicationCallTargetRow = calls[i];
@@ -697,8 +690,7 @@ public machine seal_publication_facts(
         i: u64
     ) -> u8
         requires i <= lits.length
-        terminates by lits.length - i
-    {
+        terminates by lits.length - i {
         transition i < lits.length {
             true -> {
                 let row: PublicationLiteralRow = lits[i];
@@ -757,8 +749,7 @@ public machine seal_publication_facts(
         i: u64
     )
         requires i <= functions.length
-        terminates by functions.length - i
-    {
+        terminates by functions.length - i {
         transition i < functions.length {
             true -> {
                 let f: PublicationFunctionSpan = functions[i];
@@ -852,8 +843,7 @@ public machine seal_publication_facts(
         i: u64
     )
         requires i <= sites.length
-        terminates by sites.length - i
-    {
+        terminates by sites.length - i {
         transition i < sites.length {
             true -> {
                 let row: PublicationSiteRow = sites[i];
@@ -898,8 +888,7 @@ public machine seal_publication_facts(
         i: u64
     )
         requires i <= lits.length
-        terminates by lits.length - i
-    {
+        terminates by lits.length - i {
         transition i < lits.length {
             true -> {
                 let row: PublicationLiteralRow = lits[i];
@@ -938,8 +927,7 @@ public machine seal_publication_facts(
         i: u64
     )
         requires i <= calls.length
-        terminates by calls.length - i
-    {
+        terminates by calls.length - i {
         transition i < calls.length {
             true -> {
                 let row: PublicationCallTargetRow = calls[i];

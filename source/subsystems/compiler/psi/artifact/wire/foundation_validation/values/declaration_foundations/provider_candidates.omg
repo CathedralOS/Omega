@@ -35,8 +35,7 @@ machine candidates(
     index: u64
 ) -> bool
     requires index <= rows.length
-    terminates by rows.length - index
-{
+    terminates by rows.length - index {
     let machines: u64 = counts.machine_count;
     let boundaries: u64 = counts.boundary_machine_count;
     transition {
@@ -64,8 +63,7 @@ machine boundary_index(
     index: u64
 ) -> u64
     requires index <= boundaries.length
-    terminates by boundaries.length - index
-{
+    terminates by boundaries.length - index {
     transition {
         index == boundaries.length || boundaries[index].boundary_id > row.boundary -> boundaries.length,
         boundaries[index].boundary_id < row.boundary -> boundary_index(boundaries, row, index + 1),
@@ -101,8 +99,7 @@ machine identities(
         reader: @mutable |wire|::WireReader,
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0 {
             true -> true,
             false -> {
@@ -141,8 +138,7 @@ machine signature(
         reader: @mutable |wire|::WireReader,
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0 {
             true -> true,
             false -> {
@@ -188,8 +184,7 @@ machine references(
         size: u64,
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0 {
             true -> true,
             false -> {
@@ -209,8 +204,7 @@ machine contains(
     id: u64,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0 {
         true -> false,
         false -> {

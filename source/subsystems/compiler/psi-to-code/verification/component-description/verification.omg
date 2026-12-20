@@ -26,8 +26,7 @@ public const VER_CAPACITY_EXCEEDED: u8 = 16u8;
 public machine digest32_is_zero(
     d: @[u8]
 ) -> bool
-    requires d.length == 32u64
-{
+    requires d.length == 32u64 {
     check(d, 0u64)
 
     machine check(
@@ -35,8 +34,7 @@ public machine digest32_is_zero(
         idx: u64
     ) -> bool
         requires d.length == 32u64 && idx <= 32u64
-        terminates by 32u64 - idx
-    {
+        terminates by 32u64 - idx {
         transition idx < 32u64 {
             false -> true,
             _ ->
@@ -52,8 +50,7 @@ public machine digest32_eq(
     a: @[u8],
     b: @[u8]
 ) -> bool
-    requires a.length == 32u64 && b.length == 32u64
-{
+    requires a.length == 32u64 && b.length == 32u64 {
     cmp(a, b, 0u64)
 
     machine cmp(
@@ -62,8 +59,7 @@ public machine digest32_eq(
         idx: u64
     ) -> bool
         requires a.length == 32u64 && b.length == 32u64 && idx <= 32u64
-        terminates by 32u64 - idx
-    {
+        terminates by 32u64 - idx {
         transition idx < 32u64 {
             false -> true,
             _ ->
@@ -82,8 +78,7 @@ public machine require_bound_assumption_slices(
     assumption_count: u64,
     digest: @[u8]
 ) -> u8
-    requires digest.length == 32u64
-{
+    requires digest.length == 32u64 {
     match assumption_count > assumptions.length {
         true -> VER_MALFORMED_DESCRIPTION,
         _ ->
@@ -100,8 +95,7 @@ public machine require_bound_assumption_slices(
         count: u64
     ) -> u8
         requires digest.length == 32u64 && assumption_index <= count && count <= assumptions.length
-        terminates by count - assumption_index
-    {
+        terminates by count - assumption_index {
         transition assumption_index < count {
             false -> VER_UNBOUND_ASSUMPTION,
             _ ->
@@ -119,8 +113,7 @@ public machine require_bound_assumption(
     desc: @|r|::ComponentDescription,
     digest: @[u8]
 ) -> u8
-    requires digest.length == 32u64
-{
+    requires digest.length == 32u64 {
     require_bound_assumption_slices(@desc.assumptions[..], desc.assumption_count, digest)
 }
 
@@ -160,8 +153,7 @@ machine kind_span_eq(
             && start_b <= pool_b.length
             && length <= pool_b.length - start_b
             && byte_index <= length
-        terminates by length - byte_index
-    {
+        terminates by length - byte_index {
         transition byte_index < length {
             false -> true,
             _ ->
@@ -228,8 +220,7 @@ public machine verify_entries_slices(
         entry_index: u64
     ) -> bool
         requires entry_index <= derived_entry_count && derived_entry_count <= derived_entries.length
-        terminates by derived_entry_count - entry_index
-    {
+        terminates by derived_entry_count - entry_index {
         transition entry_index < derived_entry_count {
             false -> false,
             _ -> {
@@ -252,8 +243,7 @@ public machine verify_entries_slices(
         entry_index: u64
     ) -> bool
         requires entry_index <= described_entry_count && described_entry_count <= described_entries.length
-        terminates by described_entry_count - entry_index
-    {
+        terminates by described_entry_count - entry_index {
         transition entry_index < described_entry_count {
             false -> false,
             _ -> {
@@ -281,8 +271,7 @@ public machine verify_entries_slices(
             && described_entry_count <= described_entries.length
             && derived_entry_count <= derived_entries.length
             && described_assumption_count <= described_assumptions.length
-        terminates by described_entry_count - entry_index
-    {
+        terminates by described_entry_count - entry_index {
         transition entry_index < described_entry_count {
             false -> VER_OK,
             _ -> {
@@ -340,8 +329,7 @@ public machine verify_entries_slices(
         entry_index: u64
     ) -> u8
         requires entry_index <= derived_entry_count && derived_entry_count <= derived_entries.length && described_entry_count <= described_entries.length
-        terminates by derived_entry_count - entry_index
-    {
+        terminates by derived_entry_count - entry_index {
         transition entry_index < derived_entry_count {
             false -> VER_OK,
             _ -> {
@@ -445,8 +433,7 @@ public machine verify_exports_slices(
         export_index: u64
     ) -> bool
         requires export_index <= derived_export_count && derived_export_count <= derived_exports.length
-        terminates by derived_export_count - export_index
-    {
+        terminates by derived_export_count - export_index {
         transition export_index < derived_export_count {
             false -> false,
             _ ->
@@ -466,8 +453,7 @@ public machine verify_exports_slices(
         export_index: u64
     ) -> bool
         requires export_index <= described_export_count && described_export_count <= described_exports.length
-        terminates by described_export_count - export_index
-    {
+        terminates by described_export_count - export_index {
         transition export_index < described_export_count {
             false -> false,
             _ ->
@@ -488,8 +474,7 @@ public machine verify_exports_slices(
         export_index: u64
     ) -> u8
         requires export_index <= described_export_count && described_export_count <= described_exports.length && derived_export_count <= derived_exports.length
-        terminates by described_export_count - export_index
-    {
+        terminates by described_export_count - export_index {
         transition export_index < described_export_count {
             false -> VER_OK,
             _ ->
@@ -530,8 +515,7 @@ public machine verify_exports_slices(
         export_index: u64
     ) -> u8
         requires export_index <= derived_export_count && derived_export_count <= derived_exports.length && described_export_count <= described_exports.length
-        terminates by derived_export_count - export_index
-    {
+        terminates by derived_export_count - export_index {
         transition export_index < derived_export_count {
             false -> VER_OK,
             _ ->
@@ -609,8 +593,7 @@ public machine verify_imports_slices(
         outgoing_index: u64
     ) -> bool
         requires outgoing_index <= outgoing_count && outgoing_count <= outgoing.length
-        terminates by outgoing_count - outgoing_index
-    {
+        terminates by outgoing_count - outgoing_index {
         transition outgoing_index < outgoing_count {
             false -> false,
             _ -> {
@@ -638,8 +621,7 @@ public machine verify_imports_slices(
         import_index: u64
     ) -> bool
         requires import_index <= import_count && import_count <= imports.length
-        terminates by import_count - import_index
-    {
+        terminates by import_count - import_index {
         transition import_index < import_count {
             false -> false,
             _ ->
@@ -659,8 +641,7 @@ public machine verify_imports_slices(
         import_index: u64
     ) -> u8
         requires import_index <= import_count && import_count <= imports.length && outgoing_count <= outgoing.length
-        terminates by import_count - import_index
-    {
+        terminates by import_count - import_index {
         transition import_index < import_count {
             false -> VER_OK,
             _ ->
@@ -684,8 +665,7 @@ public machine verify_imports_slices(
         outgoing_index: u64
     ) -> u8
         requires outgoing_index <= outgoing_count && outgoing_count <= outgoing.length && import_count <= imports.length
-        terminates by outgoing_count - outgoing_index
-    {
+        terminates by outgoing_count - outgoing_index {
         transition outgoing_index < outgoing_count {
             false -> VER_OK,
             _ -> {
@@ -751,8 +731,7 @@ public machine verify_obligations_slices(
         obligation_index: u64
     ) -> bool
         requires obligation_index <= obligation_count && obligation_count <= obligations.length
-        terminates by obligation_count - obligation_index
-    {
+        terminates by obligation_count - obligation_index {
         transition obligation_index < obligation_count {
             false -> false,
             _ -> {
@@ -774,8 +753,7 @@ public machine verify_obligations_slices(
         import_index: u64
     ) -> u8
         requires import_index <= import_count && import_count <= imports.length && obligation_count <= obligations.length
-        terminates by import_count - import_index
-    {
+        terminates by import_count - import_index {
         transition import_index < import_count {
             false -> VER_OK,
             _ ->
@@ -795,8 +773,7 @@ public machine verify_obligations_slices(
         custody_index: u64
     ) -> u8
         requires custody_index <= custody_count && custody_count <= custody.length && obligation_count <= obligations.length
-        terminates by custody_count - custody_index
-    {
+        terminates by custody_count - custody_index {
         transition custody_index < custody_count {
             false -> VER_OK,
             _ -> {
@@ -840,8 +817,7 @@ public machine verify_provider_roster_invariants_slices(
     provider_count: u64,
     provider_closure_digest: @[u8]
 ) -> u8
-    requires provider_closure_digest.length == 32u64
-{
+    requires provider_closure_digest.length == 32u64 {
     match provider_count > providers.length {
         true -> VER_MALFORMED_DESCRIPTION,
         _ -> {
@@ -864,8 +840,7 @@ public machine verify_provider_roster_invariants_slices(
         provider_index: u64
     ) -> bool
         requires digest.length == 32u64 && provider_index <= limit && limit <= providers.length
-        terminates by limit - provider_index
-    {
+        terminates by limit - provider_index {
         transition provider_index < limit {
             false -> false,
             _ ->
@@ -882,8 +857,7 @@ public machine verify_provider_roster_invariants_slices(
         provider_index: u64
     ) -> u8
         requires provider_index <= provider_count && provider_count <= providers.length
-        terminates by provider_count - provider_index
-    {
+        terminates by provider_count - provider_index {
         transition provider_index < provider_count {
             false -> VER_OK,
             _ -> {
@@ -940,8 +914,7 @@ public machine verify_provider_claims_disjoint_slices(
         needle: |r|::ByteSpan
     ) -> bool
         requires low_index <= high_index && high_index <= req_cap && req_cap <= req_spans.length
-        terminates by high_index - low_index
-    {
+        terminates by high_index - low_index {
         transition low_index < high_index {
             false -> false,
             _ -> {
@@ -978,8 +951,7 @@ public machine verify_provider_claims_disjoint_slices(
         provider_index: u64
     ) -> bool
         requires provider_index <= limit && limit <= providers.length && req_cap <= req_spans.length
-        terminates by limit - provider_index
-    {
+        terminates by limit - provider_index {
         transition provider_index < limit {
             false -> false,
             _ -> {
@@ -1009,8 +981,7 @@ public machine verify_provider_claims_disjoint_slices(
         span_index: u64
     ) -> u8
         requires provider_index <= providers.length && req_cap <= req_spans.length && span_index >= start && span_index <= end && end <= req_cap
-        terminates by end - span_index
-    {
+        terminates by end - span_index {
         transition span_index < end {
             false -> VER_OK,
             _ -> {
@@ -1044,8 +1015,7 @@ public machine verify_provider_claims_disjoint_slices(
         provider_index: u64
     ) -> u8
         requires provider_index <= provider_count && provider_count <= providers.length && req_cap <= req_spans.length
-        terminates by provider_count - provider_index
-    {
+        terminates by provider_count - provider_index {
         transition provider_index < provider_count {
             false -> VER_OK,
             _ -> {
@@ -1106,8 +1076,7 @@ public machine verify_outgoing_boundary_evidence_slices(
         span_index: u64
     ) -> bool
         requires span_index >= start && span_index <= end && end <= req_cap && req_cap <= req_spans.length
-        terminates by end - span_index
-    {
+        terminates by end - span_index {
         transition span_index < end {
             false -> false,
             _ ->
@@ -1129,8 +1098,7 @@ public machine verify_outgoing_boundary_evidence_slices(
         provider_index: u64
     ) -> bool
         requires digest.length == 32u64 && provider_index <= provider_count && provider_count <= providers.length && req_cap <= req_spans.length
-        terminates by provider_count - provider_index
-    {
+        terminates by provider_count - provider_index {
         transition provider_index < provider_count {
             false -> false,
             _ -> {
@@ -1158,8 +1126,7 @@ public machine verify_outgoing_boundary_evidence_slices(
         import_index: u64
     ) -> bool
         requires import_index <= import_count && import_count <= imports.length
-        terminates by import_count - import_index
-    {
+        terminates by import_count - import_index {
         transition import_index < import_count {
             false -> false,
             _ ->
@@ -1187,8 +1154,7 @@ public machine verify_outgoing_boundary_evidence_slices(
             && provider_count <= providers.length
             && import_count <= imports.length
             && req_cap <= req_spans.length
-        terminates by outgoing_count - outgoing_index
-    {
+        terminates by outgoing_count - outgoing_index {
         transition outgoing_index < outgoing_count {
             false -> VER_OK,
             _ -> {
@@ -1293,8 +1259,7 @@ machine plan_contains_requirement(
     row_index: u64
 ) -> bool
     requires row_count <= |rp|::MAX_PLAN_ROWS && row_index <= row_count
-    terminates by row_count - row_index
-{
+    terminates by row_count - row_index {
     transition row_index < row_count {
         false -> false,
         true ->
@@ -1312,8 +1277,7 @@ machine claimed_requirements_valid_subset(
     claim_index: u64
 ) -> bool
     requires row_count <= |rp|::MAX_PLAN_ROWS && claim_index <= claimed_requirements.length
-    terminates by claimed_requirements.length - claim_index
-{
+    terminates by claimed_requirements.length - claim_index {
     transition claim_index < claimed_requirements.length {
         false -> true,
         true -> {
@@ -1337,8 +1301,7 @@ machine binary_search_u64_sorted(
     high: u64
 ) -> bool
     requires low <= high && high <= sorted_values.length
-    terminates by high - low
-{
+    terminates by high - low {
     transition low < high {
         false -> false,
         true -> {
@@ -1368,8 +1331,7 @@ machine find_called_sealed_status(
     entry_index: u64
 ) -> u8
     requires expected_digest.length == 32u64 && entry_index <= called_sealed.length
-    terminates by called_sealed.length - entry_index
-{
+    terminates by called_sealed.length - entry_index {
     // Returns: 0 = not called, 1 = called and sealed to expected_digest, 2 = called with mismatched digest.
     transition entry_index < called_sealed.length {
         false -> 0u8,
@@ -1395,8 +1357,7 @@ machine count_matching_checked_exports(
     match_count: u64
 ) -> u64
     requires candidate_index <= checked_exports.length && match_count <= candidate_index
-    terminates by checked_exports.length - candidate_index
-{
+    terminates by checked_exports.length - candidate_index {
     transition candidate_index < checked_exports.length {
         false -> match_count,
         true -> {
@@ -1441,8 +1402,7 @@ public machine verify_retained_provider_plan_closure(
     called_sealed: @[SealedRequirementRow],
     checked_exports: @[CheckedExportCandidate]
 ) -> u8
-    requires provider_plan_digest.length == 32u64
-{
+    requires provider_plan_digest.length == 32u64 {
     match plan.status != |rp|::STATUS_OK || plan.row_count > |rp|::MAX_PLAN_ROWS || digest32_is_zero(provider_plan_digest) || claimed_requirements.length == 0u64 {
         true -> VER_INCONSISTENT_PROVIDER,
         false ->
@@ -1462,8 +1422,7 @@ public machine verify_retained_provider_plan_closure(
         row_index: u64
     ) -> u8
         requires row_count <= |rp|::MAX_PLAN_ROWS && provider_plan_digest.length == 32u64 && row_index <= row_count
-        terminates by row_count - row_index
-    {
+        terminates by row_count - row_index {
         transition row_index < row_count {
             false -> VER_OK,
             true -> {
@@ -1541,8 +1500,7 @@ public machine verify_retained_provider_plan_input(
         && calling_app_total <= calling_apps.length
         && row_count <= |rp|::MAX_PLAN_ROWS
         && row_count <= raw_rows.length
-        && provider_plan_digest.length == 32u64
-{
+        && provider_plan_digest.length == 32u64 {
     let plan: |rp|::ProviderPlanInput = |rp|::read_provider_plan_input(
         header,
         methods,
@@ -1577,8 +1535,7 @@ machine ver_rows_reqs_strictly_sorted(
     n: u64
 ) -> bool
     requires i <= n && n <= rows.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true ->
             match i > 0u64 && rows[i - 1u64].requirement_id >= rows[i].requirement_id {
@@ -1596,8 +1553,7 @@ machine ver_bsearch_row_req_direct(
     hi: u64
 ) -> bool
     requires lo <= hi && hi <= rows.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     transition lo < hi {
         false -> false,
         true -> {
@@ -1627,8 +1583,7 @@ machine ver_copy_row_reqs(
     n: u64
 )
     requires i <= n && n <= rows.length && n <= dst.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             dst[i] = rows[i].requirement_id;
@@ -1644,8 +1599,7 @@ machine ver_u64_sift_down(
     heap_size: u64
 )
     requires root_index < heap_size && heap_size <= arr.length
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         true -> {
@@ -1681,8 +1635,7 @@ machine ver_u64_heapify(
     n: u64
 )
     requires remaining <= n && n <= arr.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         true -> {
             let pos: u64 = remaining - 1u64;
@@ -1698,8 +1651,7 @@ machine ver_u64_drain(
     end: u64
 )
     requires end <= arr.length
-    terminates by end
-{
+    terminates by end {
     transition end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
@@ -1717,8 +1669,7 @@ machine ver_heapsort_u64(
     arr: @mutable [u64],
     n: u64
 )
-    requires n <= arr.length
-{
+    requires n <= arr.length {
     match n > 1u64 {
         true -> {
             ver_u64_heapify(arr, n / 2u64, n);
@@ -1737,8 +1688,7 @@ machine ver_claimed_subset_unbounded(
     claim_index: u64
 ) -> bool
     requires row_count <= plan_rows.length && (rows_direct || row_count <= sorted_plan_reqs.length) && claim_index <= claimed_requirements.length
-    terminates by claimed_requirements.length - claim_index
-{
+    terminates by claimed_requirements.length - claim_index {
     transition claim_index < claimed_requirements.length {
         false -> true,
         true -> {
@@ -1765,8 +1715,7 @@ machine ver_sealed_strictly_sorted(
     n: u64
 ) -> bool
     requires i <= n && n <= rows.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true ->
             match i > 0u64 && rows[i - 1u64].requirement_id >= rows[i].requirement_id {
@@ -1785,8 +1734,7 @@ machine ver_bsearch_called_sealed_status(
     hi: u64
 ) -> u8
     requires expected_digest.length == 32u64 && lo <= hi && hi <= called_sealed.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     transition lo < hi {
         false -> 0u8,
         true -> {
@@ -1821,8 +1769,7 @@ machine ver_count_matching_checked_exports_summary(
     match_count: u64
 ) -> u64
     requires candidate_index <= checked_exports.length && match_count <= candidate_index
-    terminates by checked_exports.length - candidate_index
-{
+    terminates by checked_exports.length - candidate_index {
     transition candidate_index < checked_exports.length {
         false -> match_count,
         true -> {
@@ -1863,8 +1810,7 @@ machine ver_verify_claimed_rows_unbounded(
     row_index: u64
 ) -> u8
     requires row_count <= plan_rows.length && provider_plan_digest.length == 32u64 && row_index <= row_count
-    terminates by row_count - row_index
-{
+    terminates by row_count - row_index {
     transition row_index < row_count {
         false -> VER_OK,
         true -> {
@@ -1933,8 +1879,7 @@ public machine verify_retained_provider_plan_closure_unbounded(
     checked_exports: @[CheckedExportCandidate],
     plan_req_scratch: @mutable [u64]
 ) -> u8
-    requires provider_plan_digest.length == 32u64
-{
+    requires provider_plan_digest.length == 32u64 {
     match plan.status == |rp|::ERR_CAPACITY {
         true -> VER_CAPACITY_EXCEEDED,
         false ->
@@ -2011,8 +1956,7 @@ public machine verify_retained_provider_plan_input_unbounded(
         && premise_total <= premises.length
         && calling_app_total <= calling_apps.length
         && row_count <= raw_rows.length
-        && provider_plan_digest.length == 32u64
-{
+        && provider_plan_digest.length == 32u64 {
     let plan: |rp|::ProviderPlanSummary = |rp|::read_provider_plan_input_unbounded(
         header,
         methods,

@@ -16,8 +16,7 @@ machine require_true(
     condition: bool
 )
     ensures condition
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -29,8 +28,7 @@ machine require_true(
 machine write_ok(
     status: u8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(status == |codec|::CODEC_OK);
 }
 
@@ -47,8 +45,7 @@ machine fill_digest(
         byte_index: u64
     )
         requires byte_index <= 32u64
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             true -> {
                 destination[byte_index] = value;
@@ -67,8 +64,7 @@ machine write_sample_machine_declaration(
     include_specialization: bool,
     parameter_types: @[u32]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let contract_digest: [u8; 32] = fill_digest(0x33u8);
     let specialization_digest: [u8; 32] = fill_digest(0x44u8);
     let capture_template_digest: [u8; 32] = fill_digest(0x55u8);
@@ -119,8 +115,7 @@ machine write_sample_callback_application(
     include_specialization: bool,
     parameter_types: @[u32]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let published_contract: [u8; 32] = fill_digest(0x22u8);
     write_ok(|wire|::write_u32(writer, buffer, application_index));
     write_ok(|wire|::write_id(writer, buffer, registrar_machine));
@@ -141,8 +136,7 @@ machine write_sample_boundary_demand(
     include_package: bool,
     include_arguments: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let package_digest: [u8; 32] = fill_digest(0x11u8);
     write_ok(|wire|::write_id(writer, buffer, terminal_operation));
     write_ok(|wire|::write_u32(writer, buffer, 3u32));
@@ -177,8 +171,7 @@ machine write_sample_task_demand(
     entry_index: u32,
     include_frames_and_crossings: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let owner_package: [u8; 32] = fill_digest(0x77u8);
     let specialization_commitment: [u8; 32] = fill_digest(0x88u8);
     match is_runtime_origin {
@@ -303,8 +296,7 @@ machine write_sample_task_demand(
 
 public machine test_boundary_application_demands_positive_and_refusals()
     satisfies TailApplicationCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buffer: [u8; 512];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     // Write 2 prefix bytes so non-zero offset handling is verified.
@@ -506,8 +498,7 @@ public machine test_boundary_application_demands_positive_and_refusals()
 
 public machine test_callback_applications_positive_and_refusals()
     satisfies TailApplicationCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buffer: [u8; 768];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     let parameter_types: [u32; 2] = [100u32, 101u32];
@@ -669,8 +660,7 @@ public machine test_callback_applications_positive_and_refusals()
 
 public machine test_installed_interrupt_registrations_positive_and_refusals()
     satisfies TailApplicationCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buffer: [u8; 640];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     let slot_commitment: [u8; 32] = fill_digest(0x41u8);
@@ -752,8 +742,7 @@ public machine test_installed_interrupt_registrations_positive_and_refusals()
 
 public machine test_boundary_application_candidates_positive_and_refusals()
     satisfies TailApplicationCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buffer: [u8; 768];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     let requirement_package: [u8; 32] = fill_digest(0x12u8);
@@ -899,8 +888,7 @@ public machine test_boundary_application_candidates_positive_and_refusals()
 
 public machine test_task_activation_demands_positive_and_refusals()
     satisfies TailApplicationCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buffer: [u8; 1024];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
 
@@ -1090,8 +1078,7 @@ public machine test_task_activation_demands_positive_and_refusals()
 
 public machine test_package_catalog_positive_and_refusals()
     satisfies TailApplicationCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buffer: [u8; 512];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     let schema_witnesses: [u64; 2] = [9u64, 8u64];
@@ -1288,8 +1275,7 @@ public machine test_package_catalog_positive_and_refusals()
 
 public machine test_assembly_linear_disposals_and_combined_tail_catalogs()
     satisfies TailApplicationCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable disposal_buffer: [u8; 128];
     mutable disposal_writer: |wire|::WireWriter = |wire|::writer_new();
     write_ok(|wire|::write_u32(@mutable disposal_writer, @mutable disposal_buffer[..], 3u32));

@@ -21,8 +21,7 @@ public trait PsiToNativeFacadeTests {
 public data PsiToNativeFacadeTestFn = machine() crashes? Trap;
 
 public machine run_psi_to_native_facade_test<const Test: PsiToNativeFacadeTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
@@ -30,8 +29,7 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     match condition {
         true -> {},
         _ -> {
@@ -102,8 +100,7 @@ machine sample_program(
 
 public machine test_policy_overrides_queries_and_request_assembly()
     satisfies PsiToNativeFacadeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let base: |facade|::NativeProgram = sample_program(true, true);
     require_true(|facade|::check_target(base) == |facade|::FACADE_OK);
     require_true(|facade|::check_target(sample_program(false, true)) == |facade|::FACADE_ERR_TARGET_INPUTS);
@@ -135,8 +132,7 @@ public machine test_policy_overrides_queries_and_request_assembly()
 
 public machine test_emit_cohort_and_runtime_admission_contracts()
     satisfies PsiToNativeFacadeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let base: |facade|::NativeProgram = sample_program(true, true);
     let no_validators: |facade|::StageValidatorSpec = |facade|::StageValidatorSpec { validator_count: 0u64, all_validators_pass: true };
     let passing_validators: |facade|::StageValidatorSpec = |facade|::StageValidatorSpec { validator_count: 3u64, all_validators_pass: true };
@@ -492,8 +488,7 @@ machine run_baseline_driver(
 
 public machine test_canonical_driver_full_native_image_positive_twins()
     satisfies PsiToNativeFacadeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let base_program: |facade|::NativeProgram = sample_program(true, true);
 
     // 1. Full end-to-end native image orchestration across hosted target profiles (linux_x86_64=1, windows_x86_64=2, macos_arm64=3).
@@ -647,8 +642,7 @@ public machine test_canonical_driver_full_native_image_positive_twins()
 
 public machine test_canonical_driver_inputs_and_installation_negative_twins()
     satisfies PsiToNativeFacadeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let base_program: |facade|::NativeProgram = sample_program(true, true);
     let base_config: |facade|::CanonicalDriverConfig = baseline_driver_config(2u32);
 
@@ -766,8 +760,7 @@ public machine test_canonical_driver_inputs_and_installation_negative_twins()
 
 public machine test_canonical_driver_suppliers_and_settlement_negative_twins()
     satisfies PsiToNativeFacadeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let base_program: |facade|::NativeProgram = sample_program(true, true);
 
     // Contained execution with components -> ORCH_ERR_CONTAINED_COMPONENTS.
@@ -929,8 +922,7 @@ public machine test_canonical_driver_suppliers_and_settlement_negative_twins()
 
 public machine test_canonical_driver_dispatch_callbacks_body_and_image_negative_twins()
     satisfies PsiToNativeFacadeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let base_program: |facade|::NativeProgram = sample_program(true, true);
     let base_config: |facade|::CanonicalDriverConfig = baseline_driver_config(2u32);
 
@@ -1123,8 +1115,7 @@ public machine test_canonical_driver_dispatch_callbacks_body_and_image_negative_
 
 public machine test_side_table_provider_bridge_and_cohort_prepare_twins()
     satisfies PsiToNativeFacadeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let provider_rows: [|inputs_and_suppliers|::SideTableProviderChoiceRow; 3] = [
         |inputs_and_suppliers|::SideTableProviderChoiceRow {
             is_independent_composition: true,
@@ -1226,8 +1217,7 @@ public machine test_side_table_provider_bridge_and_cohort_prepare_twins()
 
 public machine test_psi_to_native_facade_entrypoints()
     satisfies PsiToNativeFacadeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // psi_to_native: check_target positive + fail-closed
     mutable prog: |facade|::NativeProgram;
     require_true(|fep|::check_target(prog) == |facade|::FACADE_ERR_TARGET_INPUTS);
@@ -1307,8 +1297,7 @@ machine fill_facade_unbounded_inputs(
     assumptions: @mutable [|installation_inputs|::InstallationAssumptionRow]
 )
     requires idx <= count && count <= callbacks.length && count <= interrupts.length && count <= assumptions.length && count <= 100u64
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> {},
         true -> {
@@ -1343,8 +1332,7 @@ machine fill_facade_unbounded_handlers_and_callbacks(
         && count <= occs.length
         && count <= refs.length
         && count <= 100u64
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> {
             dep_offsets[count] = match count > 0u64 {
@@ -1382,8 +1370,7 @@ machine fill_facade_unbounded_handlers_and_callbacks(
 
 public machine test_driver_inputs_and_callbacks_stages_unbounded_over_16()
     satisfies PsiToNativeFacadeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 24 callback entries, interrupt ops, and bootstrap assumptions (> legacy 16-row cap).
     mutable callbacks: [u32; 24];
     mutable interrupts: [u32; 24];
@@ -1578,8 +1565,7 @@ machine fill_unbounded_components_csr(
     products: @mutable [|component_settlement|::ComponentProductRow]
 )
     requires idx <= count && count <= catalog.length && count <= dep_targets.length && count <= products.length && count >= 1u64 && count <= 100u64
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> {},
         true -> {
@@ -1624,8 +1610,7 @@ machine fill_unbounded_components_csr(
 
 public machine test_driver_components_stage_csr_unbounded_24_suppliers()
     satisfies PsiToNativeFacadeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 24-node CSR supplier chain + 24 distinct component products (> legacy 16-supplier / 16-product caps).
     mutable catalog: [|inputs_and_suppliers|::SupplierCsrNode; 24];
     mutable dep_targets: [u64; 24];
@@ -1766,8 +1751,7 @@ machine fill_unbounded_providers_and_pairs(
     providers: @mutable [|inputs_and_suppliers|::SideTableProviderChoiceRow]
 )
     requires idx <= count && count <= pkg_ids.length && count <= comp_ids.length && count <= providers.length && count <= 100u64
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> {},
         true -> {
@@ -1786,8 +1770,7 @@ machine fill_unbounded_providers_and_pairs(
 
 public machine test_orchestrate_native_driver_csr_and_side_table_unbounded()
     satisfies PsiToNativeFacadeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. collect_component_descriptions_slice over 24 pairs (> legacy 16 cap) + truncation twin.
     mutable pkg_ids: [u64; 24];
     mutable comp_ids: [u64; 24];

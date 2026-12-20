@@ -10,16 +10,14 @@ public trait ScalarArrayAndValueTransportTests {
 public data ScalarArrayAndValueTransportTestFn = machine() crashes? Trap;
 
 public machine run_scalar_array_and_value_transport_test<const Test: ScalarArrayAndValueTransportTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -29,16 +27,14 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_byte_slice_array_alias_plan()
     satisfies ScalarArrayAndValueTransportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Immutable byte sequence 0 -> subslice 1 -> leaf copy 2; write to unrelated place 3 is safe.
     mutable is_imm: [bool; 4];
     is_imm[0u64] = true;
@@ -118,8 +114,7 @@ public machine test_byte_slice_array_alias_plan()
 
 public machine test_required_values_bitset_and_elidability()
     satisfies ScalarArrayAndValueTransportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|svt|::is_elidable_pure_scalar_policy(false, true, 64u16, |svt|::ScalarInstructionElideKind::PureSmallScalar));
     require_true(!|svt|::is_elidable_pure_scalar_policy(false, true, 128u16, |svt|::ScalarInstructionElideKind::PureSmallScalar));
     require_true(!|svt|::is_elidable_pure_scalar_policy(true, true, 64u16, |svt|::ScalarInstructionElideKind::PureSmallScalar));
@@ -145,8 +140,7 @@ public machine test_required_values_bitset_and_elidability()
 
 public machine test_scalar_array_and_value_transport_fail_closed_soundness()
     satisfies ScalarArrayAndValueTransportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Out-of-bounds derivation edge or write place fails closed without mutating is_immutable_sequence.
     mutable is_imm: [bool; 3];
     is_imm[0u64] = true;
@@ -241,8 +235,7 @@ machine insert_high_places_desc(
     remaining: u64
 ) -> bool
     requires remaining <= 36u64
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         false -> true,
         true -> {
@@ -263,8 +256,7 @@ machine verify_high_places_asc(
     step: u64
 ) -> bool
     requires step <= 36u64
-    terminates by 36u64 - step
-{
+    terminates by 36u64 - step {
     transition step < 36u64 {
         false -> true,
         true -> {
@@ -279,8 +271,7 @@ machine verify_high_places_asc(
 
 public machine test_immutable_byte_seq_set_dense_and_high_places()
     satisfies ScalarArrayAndValueTransportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable set: |sal|::ImmutableByteSeqSet = |sal|::immutable_byte_seq_set_new();
     require_true(|sal|::immutable_byte_seq_set_is_empty(@set));
 
@@ -464,8 +455,7 @@ machine run_alias_analysis_case(
 
 public machine test_byte_slice_array_alias_plan_full_analysis()
     satisfies ScalarArrayAndValueTransportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Positive: contiguous offsets [4, 5, 6, 7] on shared `@[u8]` subslice alias cleanly
     // and mark all 4 ByteSequenceRead operations as elidable.
     let plan: |sal|::ByteSliceArrayAliasPlan = run_alias_analysis_case(4u64, 5u64, 6u64, 7u64, |sal|::SaStructuralAccess::SharedBorrow, false);
@@ -494,8 +484,7 @@ public machine test_byte_slice_array_alias_plan_full_analysis()
 
 public machine test_scalar_array_establish_pooled_unpooled_aliased_and_wide()
     satisfies ScalarArrayAndValueTransportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_plan: |sal|::ByteSliceArrayAliasPlan = |sal|::byte_slice_alias_plan_empty();
     let elems2: [u32; 2] = [1u32, 2u32];
 
@@ -713,8 +702,7 @@ public machine test_scalar_array_establish_pooled_unpooled_aliased_and_wide()
 
 public machine test_wired_scalar_array_and_value_transport_entrypoints()
     satisfies ScalarArrayAndValueTransportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|ep|::scalar_array_is_byte_slice_candidate(16u64, true, 16u64, 1u64));
     require_true(!|ep|::scalar_array_is_byte_slice_candidate(16u64, false, 16u64, 1u64));
     let h1: u64 = |ep|::scalar_array_hash_place_id(11u64);
@@ -724,8 +712,7 @@ public machine test_wired_scalar_array_and_value_transport_entrypoints()
 
 public machine test_byte_slice_array_alias_plan_reverse_order_heapsorts()
     satisfies ScalarArrayAndValueTransportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Exercises unsorted heapsort paths for all 4 tables:
     // - ValueConstEntry (descending result_value_id: 40, 30, 20, 10)
     // - BlockRead64 (descending result_value_id: 41, 31, 21, 11)
@@ -886,8 +873,7 @@ machine insert_high_place_range_loop(
     count: u64
 ) -> bool
     requires count <= 1000000u64 && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> true,
         true -> {
@@ -908,8 +894,7 @@ machine check_high_place_range_loop(
     count: u64
 ) -> bool
     requires count <= 1000000u64 && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> true,
         true ->
@@ -926,8 +911,7 @@ machine fill_large_alias_workload(
     step: u64
 )
     requires rows.length == 770u64 && elem_pool.length == 356u64 && step <= 280u64
-    terminates by 280u64 - step
-{
+    terminates by 280u64 - step {
     transition step < 280u64 {
         false -> {},
         true -> {
@@ -1026,8 +1010,7 @@ machine fill_large_emit_values(
     idx: u64
 )
     requires values.length == 80u64 && elems.length == 80u64 && idx <= 80u64
-    terminates by 80u64 - idx
-{
+    terminates by 80u64 - idx {
     transition idx < 80u64 {
         false -> {},
         true -> {
@@ -1046,8 +1029,7 @@ machine fill_large_emit_values(
 
 public machine test_unbounded_scalar_array_slices_and_fail_closed_overflow()
     satisfies ScalarArrayAndValueTransportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. ImmutableByteSeqSet slices: 300 high place IDs (> former 256 cap, rehashes to 1024 slots > former 512 cap).
     mutable set_hdr: |sal|::ImmutableByteSeqSetHeader = |sal|::immutable_byte_seq_set_header_new();
     mutable set_entries: [u64; 512];
@@ -1243,8 +1225,7 @@ machine init_1100_chain_csr(
     requires targets.length == 1099u64
     requires immutable_flags.length == 1100u64
     requires idx <= 1100u64
-    terminates by 1100u64 - idx
-{
+    terminates by 1100u64 - idx {
     match idx >= 1100u64 {
         true -> {
             offsets[1100u64] = 1099u32;
@@ -1273,8 +1254,7 @@ machine init_1100_sorted_reads(
     requires element_values.length == 1100u64
     requires sorted_reads.length == 1100u64
     requires idx <= 1100u64
-    terminates by 1100u64 - idx
-{
+    terminates by 1100u64 - idx {
     match idx >= 1100u64 {
         true -> {},
         false -> {
@@ -1293,8 +1273,7 @@ machine init_1100_sorted_reads(
 
 public machine test_unbounded_transport_caps_and_csr_worklists()
     satisfies ScalarArrayAndValueTransportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. O(P+E) propagate_immutable_byte_sequences_csr over 1100-place chain (> 1024 legacy cap).
     mutable offsets: [u32; 1101];
     mutable targets: [u32; 1099];

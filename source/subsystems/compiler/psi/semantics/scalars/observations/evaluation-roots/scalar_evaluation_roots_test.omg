@@ -8,8 +8,7 @@ public trait ScalarEvaluationRootsTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -20,8 +19,7 @@ machine assert_true(
 
 public machine test_fixed_point_closure_and_sorting()
     satisfies ScalarEvaluationRootsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // App 0: LayoutObservation(type 0) -> type 0 reaches type 1 -> array extent app 1
     // App 1: Evaluate(boundary 20 -> machine 2) -> machine 2 reads app 2
     // App 2: Evaluate(machine 1) -> dep app 3
@@ -87,8 +85,7 @@ public machine test_fixed_point_closure_and_sorting()
 
 public machine test_unretained_app_and_lazy_proof_walk()
     satisfies ScalarEvaluationRootsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let decls: [|ser|::ScalarAppDecl; 2] = [
         |ser|::ScalarAppDecl { kind: |ser|::APP_EVALUATE_MACHINE, target: 1u64 },
         |ser|::ScalarAppDecl { kind: |ser|::APP_MISSING, target: 0u64 }
@@ -141,8 +138,7 @@ public machine test_unretained_app_and_lazy_proof_walk()
 
 public machine test_capacity_and_budget_exhaustion_fail_closed()
     satisfies ScalarEvaluationRootsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Negative 1: pending capacity too small for 2 seeded module apps -> ERR_CAPACITY_EXHAUSTED.
     let small_decls: [|ser|::ScalarAppDecl; 2] = [
         |ser|::ScalarAppDecl { kind: |ser|::APP_EVALUATE_MACHINE, target: 0u64 },
@@ -229,8 +225,7 @@ public machine test_capacity_and_budget_exhaustion_fail_closed()
         i: u64
     )
         requires i <= 17u64 && decls.length >= 18u64 && deps.length >= 17u64
-        terminates by 17u64 - i
-    {
+        terminates by 17u64 - i {
         match i < 17u64 {
             false -> {
                 decls[17u64] = |ser|::ScalarAppDecl { kind: |ser|::APP_MISSING, target: 0u64 };
@@ -246,8 +241,7 @@ public machine test_capacity_and_budget_exhaustion_fail_closed()
 
 public machine test_heapsort_eval_entries_compaction_and_capacity()
     satisfies ScalarEvaluationRootsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 160 apps in two interleaved reverse-ordered waves of 80 distinct entries:
     // 40 machines (ids 39..0) + 40 boundaries (ids 139..100), duplicated in wave 2,
     // into an exact-capacity 80-slot `evaluated` slice -> exercises mid-round compaction + dedup + canonical sort!
@@ -329,8 +323,7 @@ public machine test_heapsort_eval_entries_compaction_and_capacity()
         i: u64
     )
         requires d.length >= 160u64 && a.length >= 160u64 && i <= 40u64
-        terminates by 40u64 - i
-    {
+        terminates by 40u64 - i {
         transition i < 40u64 {
             false -> {},
             true -> {
@@ -357,8 +350,7 @@ public machine test_heapsort_eval_entries_compaction_and_capacity()
     )
         requires ev.length >= 80u64 && i <= 40u64
         terminates by 40u64 - i
-        crashes? Trap
-    {
+        crashes? Trap {
         transition i < 40u64 {
             false -> {},
             true -> {

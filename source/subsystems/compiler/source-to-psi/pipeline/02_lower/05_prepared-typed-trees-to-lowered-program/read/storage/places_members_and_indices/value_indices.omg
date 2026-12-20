@@ -5,18 +5,22 @@ public machine vi_ok(
 ) -> u64 {
     0u64
 }
+
 public machine vi_err_non_scalar_index(
 ) -> u64 {
     1u64
 }
+
 public machine vi_err_erased_zero(
 ) -> u64 {
     2u64
 }
+
 public machine vi_err_dynamic_array_unserved(
 ) -> u64 {
     3u64
 }
+
 public machine vi_err_rigid_zero(
 ) -> u64 {
     4u64
@@ -26,22 +30,27 @@ public machine shape_record(
 ) -> u64 {
     1u64
 }
+
 public machine shape_sum(
 ) -> u64 {
     2u64
 }
+
 public machine shape_fixed_array(
 ) -> u64 {
     3u64
 }
+
 public machine shape_dynamic_array(
 ) -> u64 {
     4u64
 }
+
 public machine shape_byte_seq_shared(
 ) -> u64 {
     5u64
 }
+
 public machine shape_opaque(
 ) -> u64 {
     6u64
@@ -51,22 +60,27 @@ public machine zero_kind_direct(
 ) -> u64 {
     1u64
 }
+
 public machine zero_kind_mutable_default(
 ) -> u64 {
     2u64
 }
+
 public machine zero_kind_byte_literal(
 ) -> u64 {
     3u64
 }
+
 public machine zero_kind_record_fields(
 ) -> u64 {
     4u64
 }
+
 public machine zero_kind_sum_case0_fields(
 ) -> u64 {
     5u64
 }
+
 public machine zero_kind_fixed_array_elems(
 ) -> u64 {
     6u64
@@ -132,8 +146,7 @@ machine any_value_index_loop(
     idx: u64
 ) -> bool
     requires idx <= erased.length
-    terminates by erased.length - idx
-{
+    terminates by erased.length - idx {
     match idx < count && idx < erased.length {
         true ->
             match erased[idx].value_index {
@@ -163,8 +176,7 @@ machine collect_indices_loop(
     idx: u64
 ) -> bool
     requires idx <= erased.length
-    terminates by erased.length - idx
-{
+    terminates by erased.length - idx {
     match idx < count && idx < erased.length {
         true -> {
             let row: ErasedFieldRow = erased[idx];
@@ -228,8 +240,7 @@ machine erased_hits_case_loop(
     idx: u64
 ) -> bool
     requires idx <= erased.length
-    terminates by erased.length - idx
-{
+    terminates by erased.length - idx {
     match idx < count && idx < erased.length {
         true -> {
             let row: ErasedFieldRow = erased[idx];
@@ -280,8 +291,7 @@ machine all_cases_nullary_loop(
     idx: u64
 ) -> bool
     requires idx <= 4u64
-    terminates by 4u64 - idx
-{
+    terminates by 4u64 - idx {
     match idx < info.case_count && idx < 4u64 {
         true ->
             match is_nullary_constructor(info, true, idx) {
@@ -533,8 +543,7 @@ machine collect_word_bits_ascending_step(
     requires bit_offset <= 64u64
     requires out_len <= out_ids.length
     ensures result <= out_ids.length
-    terminates by 64u64 - bit_offset
-{
+    terminates by 64u64 - bit_offset {
     transition bit_offset == 64u64 {
         true -> out_len,
         false -> {
@@ -559,8 +568,7 @@ machine collect_record_set_words_ascending_step(
     requires word_index <= words.length
     requires out_len <= out_ids.length
     ensures result <= out_ids.length
-    terminates by words.length - word_index
-{
+    terminates by words.length - word_index {
     transition word_index == words.length {
         true -> out_len,
         false -> {
@@ -582,8 +590,7 @@ public machine collect_record_set_ids_ascending(
     words: @[u64],
     out_ids: @mutable [u64]
 ) -> u64
-    ensures result <= out_ids.length
-{
+    ensures result <= out_ids.length {
     match !set.any_recorded {
         true -> 0u64,
         false -> collect_record_set_words_ascending_step(words, 0u64, out_ids, 0u64)

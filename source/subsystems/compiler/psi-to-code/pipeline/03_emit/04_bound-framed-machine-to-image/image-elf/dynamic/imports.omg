@@ -89,8 +89,7 @@ public machine format_origin_component_path(
     out: @mutable [u8]
 ) -> |cb|::WriteResult
     ensures result.next_pos <= out.length
-    reaches none
-{
+    reaches none {
     match filename.length <= 18446744073709551607u64 && out.length >= 8u64 && filename.length <= out.length - 8u64 {
         false -> |cb|::WriteResult { ok: false, next_pos: 0u64 },
         true -> {
@@ -115,8 +114,7 @@ public machine format_origin_component_path(
         requires idx <= src.length && pos <= dst.length
         ensures result.next_pos <= dst.length
         reaches none
-        terminates by src.length - idx
-    {
+        terminates by src.length - idx {
         transition idx < src.length && pos < dst.length {
             false -> |cb|::WriteResult { ok: idx >= src.length, next_pos: pos },
             true -> {
@@ -131,8 +129,7 @@ machine is_valid_symbol(
     symbols: @[SymbolRecord],
     handle: SymbolHandle
 ) -> bool
-    reaches none
-{
+    reaches none {
     let slot: u64 = handle.slot as u64;
     match slot < symbols.length {
         false -> false,
@@ -148,8 +145,7 @@ machine fail_imports(
     row: u64
 ) -> CanonicalImportsResult
     ensures result.request_count == 0u64
-    reaches none
-{
+    reaches none {
     CanonicalImportsResult { status: status, request_count: 0u64, offending_row: row }
 }
 
@@ -168,8 +164,7 @@ public machine canonical_referenced_imports(
     out_requests: @mutable [ElfImportRequest]
 ) -> CanonicalImportsResult
     ensures result.request_count <= out_requests.length
-    reaches none
-{
+    reaches none {
     match slot_to_row.length >= symbols.length && reloc_counts.length >= imports.length && seen_identities.length >= imports.length && out_requests.length >= imports.length
             && imports.length < 4294967295u64 {
         false -> fail_imports(ELF_IMPORT_ERR_CAPACITY, 0u64),
@@ -209,8 +204,7 @@ public machine canonical_referenced_imports(
         requires idx <= rels.length
         ensures result.request_count == 0u64
         reaches none
-        terminates by rels.length - idx
-    {
+        terminates by rels.length - idx {
         transition idx < rels.length {
             false -> CanonicalImportsResult {
                     status: ELF_IMPORT_OK,
@@ -240,8 +234,7 @@ public machine canonical_referenced_imports(
     ) -> u64
         requires count <= buf.length && idx <= count
         reaches none
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             false -> idx,
             true -> {
@@ -259,8 +252,7 @@ public machine canonical_referenced_imports(
     ) -> u64
         requires count <= buf.length && idx <= count
         reaches none
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             false -> idx,
             true -> {
@@ -278,8 +270,7 @@ public machine canonical_referenced_imports(
     ) -> bool
         requires count <= seen.length && idx <= count
         reaches none
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             false -> false,
             true ->
@@ -302,8 +293,7 @@ public machine canonical_referenced_imports(
         requires s2r.length >= syms.length && seen.length >= imps.length && imps.length < 4294967295u64 && row <= imps.length
         ensures result.request_count == 0u64
         reaches none
-        terminates by imps.length - row
-    {
+        terminates by imps.length - row {
         transition row < imps.length {
             false -> CanonicalImportsResult {
                     status: ELF_IMPORT_OK,
@@ -370,8 +360,7 @@ public machine canonical_referenced_imports(
         requires s2r.length == syms.length && counts.length >= imp_len && idx <= rels.length
         ensures result.request_count == 0u64
         reaches none
-        terminates by rels.length - idx
-    {
+        terminates by rels.length - idx {
         transition idx < rels.length {
             false -> CanonicalImportsResult {
                     status: ELF_IMPORT_OK,
@@ -421,8 +410,7 @@ public machine canonical_referenced_imports(
         requires counts.length == imps.length && out.length >= imps.length && row <= imps.length && out_idx <= row
         ensures result.request_count <= out.length
         reaches none
-        terminates by imps.length - row
-    {
+        terminates by imps.length - row {
         transition row < imps.length {
             false -> CanonicalImportsResult {
                     status: ELF_IMPORT_OK,

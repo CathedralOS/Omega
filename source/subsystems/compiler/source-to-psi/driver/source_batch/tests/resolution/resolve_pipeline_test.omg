@@ -20,8 +20,7 @@ machine require_ok(
     condition: bool
 )
     ensures condition
-    crashes? Trap
-{
+    crashes? Trap {
     transition condition {
         true -> {},
         false -> {
@@ -32,8 +31,7 @@ machine require_ok(
 
 public machine test_parse_and_resolve_full_program()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "data Point { x: u64; y: u64; } data Coord = u64; const ORIGIN: u64 = 0u64; public machine sum_point(point: Point, delta: Coord) -> u64 { let total: u64 = ORIGIN; transition { _ -> finish(total) } machine finish(value: u64) -> u64 { value } }";
     mutable workspace: |envelope|::Stage02Workspace;
     require_ok(|envelope|::parse_and_resolve_text(source, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
@@ -53,8 +51,7 @@ public machine test_parse_and_resolve_full_program()
 
 public machine test_parse_and_resolve_generics_and_match_bindings()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "data Option<T> { case Some(value: T); case None; } machine unwrap_or(input: Option<u64>, fallback: u64) -> u64 { match input { Option::Some { value } -> value, Option::None -> fallback } }";
     mutable workspace: |envelope|::Stage02Workspace;
     require_ok(|envelope|::parse_and_resolve_text(source, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
@@ -66,8 +63,7 @@ public machine test_parse_and_resolve_generics_and_match_bindings()
 
 public machine test_domain_carriers_and_indices_resolve_in_their_own_scope()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "data C {} public domain C::Point; domain<T> T::Live; domain<T, P> T::Selected<P>;";
     mutable workspace: |envelope|::Stage02Workspace;
     require_ok(|envelope|::parse_and_resolve_text(source, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
@@ -94,8 +90,7 @@ public machine test_domain_carriers_and_indices_resolve_in_their_own_scope()
 // In these single-expression bodies the subject is slot 0 and membership is slot 1.
 public machine test_membership_selects_the_variant_through_forward_aliases()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage02Workspace;
     let root: u32 = |envelope|::STAGE02_ROOT_SYMBOL;
     let source: @[u8] = "data A { case One(value: u8); case Two; } machine f(x: A) -> bool { x in A::One }";
@@ -115,8 +110,7 @@ public machine test_membership_selects_the_variant_through_forward_aliases()
 
 public machine test_membership_selects_only_a_unique_visible_domain()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage02Workspace;
     let root: u32 = |envelope|::STAGE02_ROOT_SYMBOL;
     let source: @[u8] = "data A {} data B {} domain A::Point; domain B::Point; machine f(x: A) -> bool { x in A :: Point }";
@@ -141,8 +135,7 @@ public machine test_membership_selects_only_a_unique_visible_domain()
 
 public machine test_membership_rejects_duplicate_members()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage02Workspace;
     let attached: @[u8] = "data A { case One; } domain A::One;";
     match |envelope|::parse_and_resolve_text(attached, @mutable workspace) {
@@ -164,8 +157,7 @@ public machine test_membership_rejects_duplicate_members()
 
 public machine test_membership_checks_the_operand_indices_and_ambiguity()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage02Workspace;
     let subject: @[u8] = "domain<T, P> T::Selected<P>; machine f() -> bool { missing in Selected::<u8> }";
     match |envelope|::parse_and_resolve_text(subject, @mutable workspace) {
@@ -193,8 +185,7 @@ public machine test_membership_checks_the_operand_indices_and_ambiguity()
 
 public machine test_case_membership_requires_the_selected_owner_and_no_indices()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage03Workspace;
     let same_leaf: @[u8] = "data A { case One; } data B { case One; } machine f(x: B) -> bool { x in A::One }";
     match |envelope|::parse_resolve_and_type_text(same_leaf, @mutable workspace) {
@@ -221,8 +212,7 @@ public machine test_case_membership_requires_the_selected_owner_and_no_indices()
 
 public machine test_case_membership_checks_the_tag_without_constructing_payload()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let source: @[u8] = "data A { case One(value: u8); case Two; } data Alias = A; machine f(x: @Alias) -> bool { x in Alias::One }";
     require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
@@ -253,8 +243,7 @@ public machine test_case_membership_checks_the_tag_without_constructing_payload(
 
 public machine test_membership_refuses_an_unknown_target_during_typing()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage03Workspace;
     let unknown: @[u8] = "data A { case One; } machine f(x: A) -> bool { x in A::Missing }";
     match |envelope|::parse_resolve_and_type_text(unknown, @mutable workspace) {
@@ -272,8 +261,7 @@ public machine test_membership_refuses_an_unknown_target_during_typing()
 
 public machine test_membership_uses_the_operand_to_choose_a_domain()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage04Workspace;
     let forward: @[u8] = "machine f(x: u16) -> bool { x in Small } domain u16::Small; domain u8::Small;";
     require_ok(|envelope|::parse_through_prepare_text(forward, @mutable workspace) in |envelope|::ParseThroughPrepareResult::Complete);
@@ -298,8 +286,7 @@ public machine test_membership_uses_the_operand_to_choose_a_domain()
 
 public machine test_membership_respects_fixed_carriers_and_written_indices()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage04Workspace;
     let mismatch: @[u8] = "domain u8::Small; machine f(x: u16) -> bool { x in Small }";
     match |envelope|::parse_through_prepare_text(mismatch, @mutable workspace) {
@@ -325,8 +312,7 @@ public machine test_membership_respects_fixed_carriers_and_written_indices()
 
 public machine test_domain_const_parameter_types_are_visible_in_the_predicate()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage03Workspace;
     let source: @[u8] = "domain<const Bound: u64> u64::AtMost<Bound> requires self <= Bound; machine above() -> bool { 8u64 in u64::AtMost::<7> } machine exact() -> bool { 8u64 in AtMost::<8> }";
     require_ok(|envelope|::parse_resolve_and_type_text(source, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
@@ -339,8 +325,7 @@ public machine test_domain_const_parameter_types_are_visible_in_the_predicate()
 
 public machine test_domain_const_indices_check_the_declared_value_type()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage03Workspace;
     let type_name: @[u8] = "domain<const Bound: u64> u64::AtMost<Bound>; machine f(x: u64) -> bool { x in AtMost::<bool> }";
     let narrow: @[u8] = "domain<const Bound: u64> u64::AtMost<Bound>; machine f(x: u64) -> bool { x in AtMost::<8u8> }";
@@ -353,8 +338,7 @@ public machine test_domain_const_indices_check_the_declared_value_type()
         source: @[u8],
         workspace: @mutable |envelope|::Stage03Workspace
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         match |envelope|::parse_resolve_and_type_text(source, workspace) {
             |envelope|::ParseResolveAndTypeResult::TypeRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE03_REFUSAL_TYPE_MISMATCH),
             _ -> require_ok(false)
@@ -364,8 +348,7 @@ public machine test_domain_const_indices_check_the_declared_value_type()
 
 public machine test_domain_const_indices_in_direct_facts_use_their_own_binder()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage03Workspace;
     let source: @[u8] = "domain<const Bound: u64> u64::AtMost<Bound> requires self <= Bound; domain<const Bound: u64> u64::Nested<Bound> requires self in AtMost::<Bound>; domain u64::Small requires self in AtMost::<8>;";
     require_ok(|envelope|::parse_resolve_and_type_text(source, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
@@ -374,8 +357,7 @@ public machine test_domain_const_indices_in_direct_facts_use_their_own_binder()
 
 public machine test_domain_const_indices_use_the_generic_machines_parameter_type()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage03Workspace;
     let valid: @[u8] = "domain<const N: u64> u64::AtMost<N> requires self <= N; machine f<const K: u64>(x: u64) -> bool { x in AtMost::<K> }";
     require_ok(|envelope|::parse_resolve_and_type_text(valid, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
@@ -391,8 +373,7 @@ public machine test_domain_const_indices_use_the_generic_machines_parameter_type
 
 public machine test_domain_predicates_bind_the_subject_and_forward_names()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage03Workspace;
     let bounds: @[u8] = "domain u8::Small requires self > zero, self < 9; const zero: u8 = 0;";
     require_ok(|envelope|::parse_resolve_and_type_text(bounds, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
@@ -408,8 +389,7 @@ public machine test_domain_predicates_bind_the_subject_and_forward_names()
 
 public machine test_domain_membership_evaluates_the_subject_once_even_without_clauses()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let bounds: @[u8] = "domain u64::Small requires self > zero, self < 9u64; const zero: u64 = 0u64; machine tick() -> u64 { 4u64 } machine f() -> bool { tick() in Small }";
     require_ok(|envelope|::parse_through_check_text(bounds, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
@@ -434,8 +414,7 @@ public machine test_domain_membership_evaluates_the_subject_once_even_without_cl
 
 public machine test_indexed_domain_rebinds_each_closed_argument()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let source: @[u8] = "domain<const Bound: u64> u64::AtMost<Bound> requires self <= Bound; machine f() -> bool { (8u64 in u64::AtMost::<7>) || (8u64 in AtMost::<8>) }";
     require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
@@ -453,8 +432,7 @@ public machine test_indexed_domain_rebinds_each_closed_argument()
 
 public machine test_indexed_domain_facts_keep_the_outer_parameter()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let nested: @[u8] = "domain<const N: u64> u64::AtMost<N> requires self <= N; domain<const N: u64> u64::Except<N> requires self in AtMost::<9>, self != N; machine f() -> bool { 4u64 in Except::<6> }";
     require_ok(|envelope|::parse_through_check_text(nested, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
@@ -469,8 +447,7 @@ public machine test_indexed_domain_facts_keep_the_outer_parameter()
 
 public machine test_indexed_domain_prepares_each_fact_over_one_subject()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let shared: @[u8] = "domain<const N: u64> u64::AtMost<N> requires self <= N; domain u64::Both requires self in AtMost::<9> & AtMost::<7>; machine f() -> bool { 4u64 in Both }";
     require_ok(|envelope|::parse_through_check_text(shared, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
@@ -482,8 +459,7 @@ public machine test_indexed_domain_prepares_each_fact_over_one_subject()
 
 public machine test_indexed_domain_folds_and_binds_multiple_constants()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let bounds: @[u8] = "domain<const L: u64, const H: u64> u64::Between<L, H> requires self >= L, self <= H; machine f() -> bool { 5u64 in Between::<1, 3u64 + 4u64> }";
     require_ok(|envelope|::parse_through_check_text(bounds, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
@@ -496,8 +472,7 @@ public machine test_indexed_domain_folds_and_binds_multiple_constants()
 
 public machine test_indexed_domain_rejects_overflow_and_undefined_constants()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let outside: @[u8] = "domain<const N: u8> u64::Bound<N> requires N != 0u8; machine f() -> bool { 2u64 in Bound::<256> }";
     match |envelope|::parse_through_check_text(outside, @mutable workspace) {
@@ -513,8 +488,7 @@ public machine test_indexed_domain_rejects_overflow_and_undefined_constants()
 
 public machine test_unused_domain_checks_closed_indices_at_the_parameter_width()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let limit: @[u8] = "domain<const N: u8> u64::D<N>; domain u64::Unused requires self in D::<255>; machine main() {}";
     let outside: @[u8] = "domain<const N: u8> u64::D<N>; domain u64::Unused requires self in D::<256>; machine main() {}";
@@ -530,8 +504,7 @@ public machine test_unused_domain_checks_closed_indices_at_the_parameter_width()
 
 public machine test_domain_index_checks_only_the_folded_result()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage04Workspace;
     let fits: @[u8] = "domain<const N: u8> u64::D<N>; domain u64::Unused requires self in D::<256 - 1>; machine main() {}";
     let above: @[u8] = "domain<const N: u8> u64::D<N>; domain u64::Unused requires self in D::<255 + 1>; machine main() {}";
@@ -548,8 +521,7 @@ public machine test_domain_index_checks_only_the_folded_result()
         source: @[u8],
         workspace: @mutable |envelope|::Stage04Workspace
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         match |envelope|::parse_through_prepare_text(source, workspace) {
             |envelope|::ParseThroughPrepareResult::PrepareRefused { refusal } ->
                 require_ok(refusal.kind == |envelope|::STAGE04_REFUSAL_CONST_OVERFLOW && refusal.related_symbol != 0),
@@ -560,8 +532,7 @@ public machine test_domain_index_checks_only_the_folded_result()
 
 public machine test_indexed_domain_keeps_an_uninstantiated_parameter_symbolic()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let symbolic: @[u8] = "domain<const N: u64> u64::AtMost<N> requires self <= N; machine f<const K: u64>(x: u64) -> bool { x in AtMost::<K> } machine g() -> u64 { 42u64 }";
     require_ok(|envelope|::parse_through_check_text(symbolic, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
@@ -572,8 +543,7 @@ public machine test_indexed_domain_keeps_an_uninstantiated_parameter_symbolic()
 
 public machine test_indexed_domain_requires_parameters_in_declaration_order()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let duplicate: @[u8] = "domain<const A: u64, const B: u64> u64::D<A,A> requires self <= A; machine f() -> bool { 4u64 in D::<2,8> }";
     let reversed: @[u8] = "domain<const A: u64, const B: u64> u64::D<B,A> requires self <= A; machine f() -> bool { 4u64 in D::<2,8> }";
@@ -583,8 +553,7 @@ public machine test_indexed_domain_requires_parameters_in_declaration_order()
 
 public machine test_indexed_domain_checks_arithmetic_before_substitution()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let unused: @[u8] = "domain<const N: u8> u8::Bound<N> requires self / N == 1u8; machine f() {}";
     let applied: @[u8] = "domain<const N: u8> u8::Bound<N> requires self / N == 1u8; machine f() -> bool { 3u8 in Bound::<3> }";
@@ -594,8 +563,7 @@ public machine test_indexed_domain_checks_arithmetic_before_substitution()
 
 public machine test_domain_predicate_rebinds_self_for_each_membership()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let source: @[u8] = "domain bool::Live requires self; machine f(x: bool, y: bool) -> bool { (x in Live) && (y in Live) }";
     require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
@@ -610,8 +578,7 @@ public machine test_domain_predicate_rebinds_self_for_each_membership()
 
 public machine test_domain_predicate_replays_the_selected_case_fact()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let source: @[u8] = "data Player { case Alive; case Dead; } domain Player::Ready requires self in Player::Alive; machine f(x: Player) -> bool { x in Ready }";
     require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
@@ -624,8 +591,7 @@ public machine test_domain_predicate_replays_the_selected_case_fact()
 
 public machine test_domain_predicates_compose_and_restore_the_outer_subject()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let nested: @[u8] = "domain u64::Small requires self < 8u64; domain u64::Positive requires self > 1u64; domain u64::Both requires self in Small & Positive, self != 6u64; machine f(x: u64) -> bool { x in Both }";
     require_ok(|envelope|::parse_through_check_text(nested, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
@@ -639,8 +605,7 @@ public machine test_domain_predicates_compose_and_restore_the_outer_subject()
 
 public machine test_domain_membership_reads_the_carrier_and_checks_literal_width()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let borrowed: @[u8] = "domain bool::Live requires self; machine f(x: @bool) -> bool { x in Live }";
     require_ok(|envelope|::parse_through_check_text(borrowed, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
@@ -652,8 +617,7 @@ public machine test_domain_membership_reads_the_carrier_and_checks_literal_width
 
 public machine test_short_circuit_value_in_a_call_argument()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let source: @[u8] = "machine tick(x: bool) -> bool { x } machine choose(a: bool, b: bool, c: bool) -> bool { tick(a || b && tick(c)) }";
     require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
@@ -674,8 +638,7 @@ public machine test_short_circuit_value_in_a_call_argument()
 
 public machine test_crash_arms_have_no_normal_result()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let guarded: @[u8] = "machine must(x: bool) -> bool crashes? Trap { transition x { true -> true, false -> { crash Trap; } } }";
     require_ok(|envelope|::parse_through_check_text(guarded, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
@@ -687,8 +650,7 @@ public machine test_crash_arms_have_no_normal_result()
 
 public machine test_application_publishes_short_circuit_values()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
@@ -703,8 +665,7 @@ public machine test_application_publishes_short_circuit_values()
         publication: @mutable |envelope|::ApplicationPublicationWorkspace,
         bytes: @mutable [u8]
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         require_ok(|envelope|::parse_through_check_text(source, workspace) in |envelope|::ParseThroughCheckResult::Complete);
         let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, workspace, publication, bytes);
         require_ok(result.ok && result.written > 0 && result.written <= bytes.length);
@@ -714,8 +675,7 @@ public machine test_application_publishes_short_circuit_values()
 
 public machine test_domain_call_binds_once_and_runs_for_each_subject()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let source: @[u8] = "domain bool::Live requires echo(self); machine echo(x: bool) -> bool { x } machine f(a: bool, b: bool) -> bool { (a in Live) && (b in Live) }";
     require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
@@ -734,8 +694,7 @@ public machine test_domain_call_binds_once_and_runs_for_each_subject()
 
 public machine test_domain_facts_share_the_prepared_call_and_its_result()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let source: @[u8] = "domain u64::Small requires self < 8u64; domain u64::Positive requires self > 1u64; machine tick(x: u64) -> u64 { x } domain u64::Both requires tick(self) in Small & Positive, self != 6u64; machine f(x: u64) -> bool { x in Both }";
     require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
@@ -750,8 +709,7 @@ public machine test_domain_facts_share_the_prepared_call_and_its_result()
 
 public machine test_unused_domain_checks_constant_subexpressions()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage04Workspace;
     let source: @[u8] = "domain u64::Bad requires self < 1u64 / 0u64;";
     match |envelope|::parse_through_prepare_text(source, @mutable workspace) {
@@ -762,8 +720,7 @@ public machine test_unused_domain_checks_constant_subexpressions()
 
 public machine test_unused_domain_predicates_are_checked_in_their_own_scope()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage03Workspace;
     let missing: @[u8] = "domain u8::Bad requires missing > 0;";
     match |envelope|::parse_resolve_and_type_text(missing, @mutable workspace) {
@@ -781,8 +738,7 @@ public machine test_unused_domain_predicates_are_checked_in_their_own_scope()
 
 public machine test_domain_membership_facts_keep_separate_targets_for_one_subject()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage03Workspace;
     let shared: @[u8] = "domain u8::Both requires self in Small & Odd; domain u8::Small; domain u8::Odd;";
     require_ok(|envelope|::parse_resolve_and_type_text(shared, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
@@ -805,8 +761,7 @@ public machine test_domain_membership_facts_keep_separate_targets_for_one_subjec
 
 public machine test_domain_constraints_require_the_complete_domain_name()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage02Workspace;
     let source: @[u8] = "data A {} domain A::Point; domain<T> T::Live; machine ok(x: A in A :: Point, y: A in Live, z: u64 in Wrapping) {}";
     require_ok(|envelope|::parse_and_resolve_text(source, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
@@ -825,8 +780,7 @@ public machine test_domain_constraints_require_the_complete_domain_name()
 
 public machine test_duplicate_domain_reports_the_second_terminal_name()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "data C {} domain C::Point; domain C::Point;";
     mutable workspace: |envelope|::Stage02Workspace;
     match |envelope|::parse_and_resolve_text(source, @mutable workspace) {
@@ -844,8 +798,7 @@ public machine test_duplicate_domain_reports_the_second_terminal_name()
 // published for the expression, since both declarations have the same type.
 public machine test_type_scoped_constants_keep_the_whole_name()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage05Workspace;
     let source: @[u8] = "const A :: N: u64 = 13u64; data A {} data B {} const B::N: u64 = 22u64; const N: u64 = 7u64; const SUM: u64 = A::N + B :: N + N; machine total() -> u64 { SUM }";
     require_ok(|envelope|::parse_through_lower_text(source, @mutable workspace) in |envelope|::ParseThroughLowerResult::Complete);
@@ -855,8 +808,7 @@ public machine test_type_scoped_constants_keep_the_whole_name()
 
 public machine test_type_scoped_constant_refusals()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage02Workspace;
     refuse("data A {} const A::N: u64 = 1u64; machine f() -> u64 { N }", |envelope|::STAGE02_REFUSAL_UNDECLARED_IDENTIFIER, @mutable workspace);
     refuse("data A {} const A::N: u64 = 1u64; const A :: N: u64 = 2u64;", |envelope|::STAGE02_REFUSAL_DUPLICATE_DECLARATION, @mutable workspace);
@@ -867,8 +819,7 @@ public machine test_type_scoped_constant_refusals()
         expected: u8,
         workspace: @mutable |envelope|::Stage02Workspace
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         match |envelope|::parse_and_resolve_text(source, workspace) {
             |envelope|::ParseAndResolveResult::ResolveRefused { refusal } -> require_ok(refusal.kind == expected),
             _ -> require_ok(false)
@@ -878,8 +829,7 @@ public machine test_type_scoped_constant_refusals()
 
 public machine test_nested_machine_reads_package_constant()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "const port: u32 = 1; machine connect() -> u32 { let port: u32 = 99; default_port() machine default_port() -> u32 { port } }";
     mutable workspace: |envelope|::Stage02Workspace;
     require_ok(|envelope|::parse_and_resolve_text(source, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
@@ -894,8 +844,7 @@ machine selects(
     index: u64
 ) -> bool
     requires index <= symbols.length
-    terminates by symbols.length - index
-{
+    terminates by symbols.length - index {
     transition {
         index == symbols.length -> false,
         symbols[index] == expected -> true,
@@ -905,8 +854,7 @@ machine selects(
 
 public machine test_nested_machines_have_their_own_runtime_scope()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage02Workspace;
     match |envelope|::parse_and_resolve_text("machine outer(x: u32) -> u32 { child() machine child() -> u32 { match true { _ -> x } } }", @mutable workspace) {
         |envelope|::ParseAndResolveResult::ResolveRefused { refusal } -> {
@@ -930,8 +878,7 @@ public machine test_nested_machines_have_their_own_runtime_scope()
 
 public machine test_parse_and_resolve_refuses_duplicate_undeclared_and_self_let()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage02Workspace;
 
     // Negative 1: duplicate top-level data declaration.
@@ -965,8 +912,7 @@ public machine test_parse_and_resolve_refuses_duplicate_undeclared_and_self_let(
 
 public machine test_callable_alias_resolves_in_its_own_scope()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage02Workspace;
     let source: @[u8] = "data Visit<T> = machine<K>(ctx: @mutable T, key: @K) -> K; data More = machine(v: Visit<u64>) -> bool;";
     require_ok(|envelope|::parse_and_resolve_text(source, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
@@ -987,8 +933,7 @@ public machine test_callable_alias_resolves_in_its_own_scope()
 
 public machine test_callable_aliases_have_structural_machine_types()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage03Workspace;
     let source: @[u8] = "data Box<T> { value: T; } data Read = machine(x: Box<u64>, enabled: bool) -> u64; data Other = machine(x: Box<u64>, enabled: u64) -> u64; machine read(item: Box<u64>, flag: bool) -> u64 { 1u64 }";
     require_ok(|envelope|::parse_resolve_and_type_text(source, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
@@ -1000,8 +945,7 @@ public machine test_callable_aliases_have_structural_machine_types()
 
 public machine test_parse_resolve_and_type_full_program()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "data Point { x: u64; y: u64; } data Coord = u64; const ORIGIN: u64 = 0u64; public machine add_u64(a: u64, b: Coord) -> u64 { a + b } public machine sum_point(point: Point, delta: Coord) -> u64 { let total: u64 = add_u64(point.x, delta); total + ORIGIN }";
     mutable workspace: |envelope|::Stage03Workspace;
     require_ok(|envelope|::parse_resolve_and_type_text(source, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
@@ -1018,8 +962,7 @@ public machine test_parse_resolve_and_type_full_program()
 
 public machine test_parse_resolve_and_type_refuses_mismatch_arity_and_unknown_field()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage03Workspace;
 
     // Negative 1: return type mismatch.
@@ -1056,8 +999,7 @@ machine conflict(
     source: @[u8],
     start: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match |envelope|::parse_and_resolve_text(source, workspace) {
         |envelope|::ParseAndResolveResult::ResolveRefused { refusal } -> {
             require_ok(refusal.kind == |envelope|::STAGE02_REFUSAL_BINDING_NAME_CONFLICT);
@@ -1070,8 +1012,7 @@ machine conflict(
 
 public machine test_local_and_pattern_bindings_require_fresh_names()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage02Workspace;
     conflict(@mutable workspace, "machine f(x: u32) -> u32 { let x: u32 = x; x }", 31);
     conflict(@mutable workspace, "machine f() -> u32 { let a: u32 = 1; let a: u32 = 2; a }", 41);
@@ -1081,8 +1022,7 @@ public machine test_local_and_pattern_bindings_require_fresh_names()
 
 public machine test_arm_bindings_use_the_enclosing_scope()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage02Workspace;
     conflict(@mutable workspace, "machine f(x: u32) -> u32 { match x { x -> x } }", 37);
     conflict(@mutable workspace, "machine f(x: u32) -> u32 { transition x { x if true -> x, x -> x } }", 42);
@@ -1093,8 +1033,7 @@ public machine test_arm_bindings_use_the_enclosing_scope()
 
 public machine test_parameter_and_subject_errors_precede_arm_bindings()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage02Workspace;
     match |envelope|::parse_and_resolve_text("machine f(x: u32, x: u32) -> u32 { x }", @mutable workspace) {
         |envelope|::ParseAndResolveResult::ResolveRefused { refusal } -> {
@@ -1114,8 +1053,7 @@ public machine test_parameter_and_subject_errors_precede_arm_bindings()
 
 public machine test_disjoint_bindings_and_initializers_can_reuse_names()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage02Workspace;
     require_ok(|envelope|::parse_and_resolve_text(
         "machine f(flag: bool) -> u32 { match flag { true -> { let x: u32 = 1; x }, _ -> { let x: u32 = 2; x } } }",
@@ -1139,8 +1077,7 @@ public machine test_disjoint_bindings_and_initializers_can_reuse_names()
 
 public machine test_binding_conflict_stops_before_typing()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage03Workspace;
     match |envelope|::parse_resolve_and_type_text("machine f(x: u32) -> u32 { let x: u32 = 1; x }", @mutable workspace) {
         |envelope|::ParseResolveAndTypeResult::ResolveRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE02_REFUSAL_BINDING_NAME_CONFLICT),
@@ -1150,8 +1087,7 @@ public machine test_binding_conflict_stops_before_typing()
 
 public machine test_full_root_page_reaches_lowering()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage05Workspace;
     mutable source: [u8; 16384];
     let capacity: u64 = workspace.parsed.roots.items.length;
@@ -1177,8 +1113,7 @@ public machine test_full_root_page_reaches_lowering()
     ) -> u64
         requires start <= output.length
         ensures result <= output.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0 {
             true -> start,
             false -> {
@@ -1193,8 +1128,7 @@ public machine test_full_root_page_reaches_lowering()
 
 public machine test_transition_compares_each_pattern_with_its_own_subject()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage04Workspace;
     let scalar: @[u8] = "machine choose(x: u64) -> u64 { transition x { 42 -> 1u64, _ -> 0u64 } }";
     require_ok(|envelope|::parse_through_prepare_text(scalar, @mutable workspace) in |envelope|::ParseThroughPrepareResult::Complete);
@@ -1212,8 +1146,7 @@ public machine test_transition_compares_each_pattern_with_its_own_subject()
 
 public machine test_transition_types_and_prepares_field_tests_and_guards()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage04Workspace;
     let borrowed: @[u8] = "data Packet<T> { case Hit(flag: bool, item: T); case Empty; } machine take(x: @Packet<u64>) -> u64 { transition x { Packet::Hit { flag: true, item } -> item, _ -> 0u64 } }";
     require_ok(|envelope|::parse_through_prepare_text(borrowed, @mutable workspace) in |envelope|::ParseThroughPrepareResult::Complete);
@@ -1228,8 +1161,7 @@ public machine test_transition_types_and_prepares_field_tests_and_guards()
 
 public machine test_prepare_dispatch_visits_guards_and_targets_once()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage04Workspace;
     let guards: @[u8] = "machine allowed(x: u64) -> bool { x == 1u64 } machine sample(x: u64) -> u64 { x } machine choose(x: u64) -> u64 { transition { allowed(x) -> sample(x) +% 1u64, _ -> sample(2u64) +% x } }";
     require_ok(|envelope|::parse_through_prepare_text(guards, @mutable workspace) in |envelope|::ParseThroughPrepareResult::Complete);
@@ -1244,8 +1176,7 @@ public machine test_prepare_dispatch_visits_guards_and_targets_once()
 
 public machine test_prepare_dispatch_checks_arithmetic_inside_every_arm()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage04Workspace;
     let target: @[u8] = "machine choose(flag: bool) -> u64 { transition flag { true -> 1u64, false -> 10u64 / 0u64 } }";
     require_ok(|envelope|::parse_through_prepare_text(target, @mutable workspace) in |envelope|::ParseThroughPrepareResult::PrepareRefused);
@@ -1257,8 +1188,7 @@ public machine test_prepare_dispatch_checks_arithmetic_inside_every_arm()
 
 public machine test_module_constants_use_resolved_layout_queries()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage04Workspace;
     let source: @[u8] = "const TOTAL: u64 = WIDTH + align_of::<i24>(); const WIDTH: u64 = size_of::<u24>();";
     require_ok(|envelope|::parse_through_prepare_text(source, @mutable workspace) in |envelope|::ParseThroughPrepareResult::Complete);
@@ -1278,8 +1208,7 @@ public machine test_module_constants_use_resolved_layout_queries()
 
 public machine test_fixed_record_queries_follow_storage_order()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage04Workspace;
     let source: @[u8] = "const HEADER: u64 = size_of::<Header>(); data Header { tag: u8; code: u24; flags: u8; } data Page { values: [u24; 3]; tail: u8; } data Row { tag: u8; proof [erased]: u64; flags: u8; } const PAGE: u64 = size_of::<Page>(); const ALIGNMENT: u64 = align_of::<Header>(); const ROW: u64 = size_of::<Row>();";
     require_ok(|envelope|::parse_through_prepare_text(source, @mutable workspace) in |envelope|::ParseThroughPrepareResult::Complete);
@@ -1302,8 +1231,7 @@ public machine test_fixed_record_queries_follow_storage_order()
         name: @[u8],
         expected: u64
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         let result: |envelope|::Stage04ConstValue = |envelope|::prepared_lookup_const(workspace, name);
         require_ok(result.kind == |envelope|::STAGE04_CONST_UINT && result.u64_val == expected);
     }
@@ -1311,8 +1239,7 @@ public machine test_fixed_record_queries_follow_storage_order()
 
 public machine test_parse_through_prepare_const_eval_and_specs()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "data Point { x: u64; y: u64; } const BASE: u64 = 10u64; const SCALE: u64 = (BASE * 3u64) + 12u64; public machine add_u64(a: u64, b: u64) -> u64 { a + b } public machine compute(point: Point) -> u64 { add_u64(point.x, SCALE) }";
     mutable workspace: |envelope|::Stage04Workspace;
     require_ok(|envelope|::parse_through_prepare_text(source, @mutable workspace) in |envelope|::ParseThroughPrepareResult::Complete);
@@ -1334,8 +1261,7 @@ public machine test_parse_through_prepare_const_eval_and_specs()
 
 public machine test_generic_fields_keep_the_selected_declaration_through_lowering()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage05Workspace;
     let source: @[u8] = "data Plan<T> { first: T; value: T; } machine read(p: Plan<u64>) -> u64 { p.value } machine update(p: @mutable Plan<u64>) { p.value = 7u64; }";
     require_ok(|envelope|::parse_through_lower_text(source, @mutable workspace) in |envelope|::ParseThroughLowerResult::Complete);
@@ -1349,8 +1275,7 @@ public machine test_generic_fields_keep_the_selected_declaration_through_lowerin
 
 public machine test_each_case_numbers_its_own_typed_fields()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "data Which { case Left(n: u64, flag: bool); case Right(flag: bool, n: u64); } machine f(x: Which) -> u64 { match x { Which::Left { n, .. } -> n, Which::Right { n, .. } -> n } }";
     mutable workspace: |envelope|::Stage04Workspace;
     require_ok(|envelope|::parse_through_prepare_text(source, @mutable workspace) in |envelope|::ParseThroughPrepareResult::Complete);
@@ -1363,8 +1288,7 @@ public machine test_each_case_numbers_its_own_typed_fields()
         remaining: u64,
         seen: u32
     ) -> u32
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0 {
             true -> seen,
             false -> {
@@ -1396,8 +1320,7 @@ public machine test_each_case_numbers_its_own_typed_fields()
 
 public machine test_parse_through_lower_to_flat_ssa()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "data Point { x: u64; y: u64; } const BASE: u64 = 10u64; const SCALE: u64 = (BASE * 3u64) + 12u64; public machine add_u64(a: u64, b: u64) -> u64 { a + b } public machine compute(point: Point) -> u64 { add_u64(point.x, SCALE) }";
     mutable workspace: |envelope|::Stage05Workspace;
     require_ok(|envelope|::parse_through_lower_text(source, @mutable workspace) in |envelope|::ParseThroughLowerResult::Complete);
@@ -1418,8 +1341,7 @@ public machine test_parse_through_lower_to_flat_ssa()
 
 public machine test_early_refusals_revoke_previous_admission()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let valid: @[u8] = "machine main() {}";
     let malformed: @[u8] = "machine main(";
@@ -1440,8 +1362,7 @@ public machine test_early_refusals_revoke_previous_admission()
 
 public machine test_parse_through_check_verdict_admits_and_refuses()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
 
     // Wrapping addition is defined for every pair of input words. The
@@ -1470,8 +1391,7 @@ public machine test_parse_through_check_verdict_admits_and_refuses()
 
 public machine test_guarded_byte_slice_index_uses_the_measured_receiver()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     mutable output: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 32768];
@@ -1490,8 +1410,7 @@ public machine test_guarded_byte_slice_index_uses_the_measured_receiver()
 
 public machine test_guarded_record_slice_index_keeps_both_operands()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::CanonicalPsiartWorkspace;
     mutable bytes: [u8; 32768];
@@ -1525,8 +1444,7 @@ public machine test_guarded_record_slice_index_keeps_both_operands()
         source: @[u8],
         workspace: @mutable |envelope|::Stage06Workspace
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         require_ok(|envelope|::parse_through_check_text(source, workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
         require_ok(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
     }
@@ -1534,8 +1452,7 @@ public machine test_guarded_record_slice_index_keeps_both_operands()
 
 public machine test_canonical_publication_refuses_unproved_lowered_records()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "data Point { x: u64; y: u64; } const BASE: u64 = 10u64; const SCALE: u64 = (BASE * 3u64) + 12u64; public machine add_u64(a: u64, b: u64) -> u64 { a + b } public machine compute(point: Point) -> u64 { add_u64(point.x, SCALE) }";
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::CanonicalPsiartWorkspace;
@@ -1556,8 +1473,7 @@ public machine test_canonical_publication_refuses_unproved_lowered_records()
 
 public machine test_compile_source_to_canonical_psiart_v4_roundtrip()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "public machine helper(x: u64) -> u64 { transition x < 100u64 { true -> x + 23u64, false -> x } } public machine main() -> u64 { helper(19u64) }";
     mutable workspace: |envelope|::Stage06Workspace;
     mutable pub_ws: |envelope|::CanonicalPsiartWorkspace;
@@ -1590,8 +1506,7 @@ public machine test_compile_source_to_canonical_psiart_v4_roundtrip()
 
 public machine test_canonical_publication_requires_exact_arithmetic_proofs()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::CanonicalPsiartWorkspace;
     mutable bytes: [u8; 16384];
@@ -1621,8 +1536,7 @@ public machine test_canonical_publication_requires_exact_arithmetic_proofs()
 
 public machine test_defaulted_application_locals()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
@@ -1642,8 +1556,7 @@ public machine test_defaulted_application_locals()
 
 public machine test_defaulted_case_application()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
@@ -1673,8 +1586,7 @@ public machine test_defaulted_case_application()
 
 public machine test_direct_application_lends_a_scalar_array_to_a_helper()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 32768];
@@ -1690,8 +1602,7 @@ public machine test_direct_application_lends_a_scalar_array_to_a_helper()
 
 public machine test_layout_queries_retain_their_checked_type_operands()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
@@ -1708,8 +1619,7 @@ public machine test_layout_queries_retain_their_checked_type_operands()
 
 public machine test_address_observes_the_borrowed_referent()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
@@ -1739,8 +1649,7 @@ public machine test_address_observes_the_borrowed_referent()
 
 public machine test_alignment_observes_the_selected_location()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
@@ -1781,8 +1690,7 @@ public machine test_alignment_observes_the_selected_location()
 
 public machine test_value_alignment_requires_an_addressable_builtin_operand()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let temporary: @[u8] = "machine main() { let n: u64 = align_of(1u64); }";
     require_ok(|envelope|::parse_through_check_text(temporary, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
@@ -1794,8 +1702,7 @@ public machine test_value_alignment_requires_an_addressable_builtin_operand()
 
 public machine test_direct_application_measures_a_fixed_array()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
@@ -1813,8 +1720,7 @@ public machine test_direct_application_measures_a_fixed_array()
 
 public machine test_defaulted_array_application()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
@@ -1830,8 +1736,7 @@ public machine test_defaulted_array_application()
 
 public machine test_application_passes_and_returns_fixed_arrays()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable work: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 32768];
@@ -1850,8 +1755,7 @@ public machine test_application_passes_and_returns_fixed_arrays()
 
 public machine test_direct_application_publishes_fixed_byte_literals()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
@@ -1868,8 +1772,7 @@ public machine test_direct_application_publishes_fixed_byte_literals()
 
 public machine test_fixed_byte_operands_share_only_visible_constants()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
@@ -1892,8 +1795,7 @@ public machine test_fixed_byte_operands_share_only_visible_constants()
 
 public machine test_array_elements_consume_affine_values_once()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let valid: @[u8] = "data Row { key: u64; } machine main() { let a: Row = Row { key: 17 }; let b: Row = Row { key: 23 }; let rows: [Row; 2] = [a, b]; }";
     require_ok(|envelope|::parse_through_check_text(valid, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
@@ -1912,8 +1814,7 @@ public machine test_array_elements_consume_affine_values_once()
         workspace: @|envelope|::Stage06Workspace,
         moved: bool
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         let count: u64 = workspace.lowered.arg_count as u64;
         require_ok(count >= 2 && count <= workspace.lowered.args.length);
         let a: u64 = position(@workspace.verdict.moved_into_argument[..], workspace.lowered.args[count - 2]);
@@ -1930,8 +1831,7 @@ public machine test_array_elements_consume_affine_values_once()
         transfers: @[u32],
         value: u32
     ) -> u64
-        crashes? Trap
-    {
+        crashes? Trap {
         let id: u64 = value as u64;
         transition id > 0 && id <= transfers.length {
             true -> transfers[id - 1] as u64,
@@ -1944,8 +1844,7 @@ public machine test_array_elements_consume_affine_values_once()
 
 public machine test_direct_application_reads_record_array()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 32768];
@@ -1962,8 +1861,7 @@ public machine test_direct_application_reads_record_array()
 
 public machine test_direct_application_packs_owned_record_operands()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 32768];
@@ -1980,8 +1878,7 @@ public machine test_direct_application_packs_owned_record_operands()
 
 public machine test_direct_application_projects_a_call_result()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable work: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 32768];
@@ -1995,8 +1892,7 @@ public machine test_direct_application_projects_a_call_result()
 
 public machine test_direct_application_indexes_an_array_field()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 32768];
@@ -2013,8 +1909,7 @@ public machine test_direct_application_indexes_an_array_field()
 
 public machine test_direct_application_reads_tagged_array()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 32768];
@@ -2026,8 +1921,7 @@ public machine test_direct_application_reads_tagged_array()
 
 public machine test_record_bounds_at_construction_and_publication()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
@@ -2061,8 +1955,7 @@ public machine test_record_bounds_at_construction_and_publication()
 
 public machine test_direct_record_and_case_construction()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
@@ -2083,8 +1976,7 @@ public machine test_direct_record_and_case_construction()
 
 public machine test_direct_application_lends_a_byte_array_to_a_helper()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 32768];
@@ -2104,8 +1996,7 @@ public machine test_direct_application_lends_a_byte_array_to_a_helper()
 
 public machine test_direct_application_lends_a_record_array_to_a_helper()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 32768];
@@ -2140,8 +2031,7 @@ public machine test_direct_application_lends_a_record_array_to_a_helper()
 
 public machine test_direct_application_borrows_record_fields()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 32768];
@@ -2158,8 +2048,7 @@ public machine test_direct_application_borrows_record_fields()
         publication: @mutable |envelope|::ApplicationPublicationWorkspace,
         bytes: @mutable [u8]
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         require_ok(|envelope|::parse_through_check_text(source, workspace) in |envelope|::ParseThroughCheckResult::Complete);
         let output: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, workspace, publication, bytes);
         require_ok(output.ok && output.written > 0 && output.written <= bytes.length);
@@ -2170,8 +2059,7 @@ public machine test_direct_application_borrows_record_fields()
 
 public machine test_direct_application_reads_bound_fields()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
@@ -2193,8 +2081,7 @@ public machine test_direct_application_reads_bound_fields()
 
 public machine test_direct_application_dispatches_on_bound_payload()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
@@ -2208,8 +2095,7 @@ public machine test_direct_application_dispatches_on_bound_payload()
 
 public machine test_copy_record_local_before_mutation()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable work: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
@@ -2227,8 +2113,7 @@ public machine test_copy_record_local_before_mutation()
 
 public machine test_replace_whole_local_preserves_its_destination()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable work: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
@@ -2253,8 +2138,7 @@ public machine test_replace_whole_local_preserves_its_destination()
 
 public machine test_replace_a_constructed_record_twice()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable work: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
@@ -2273,8 +2157,7 @@ public machine test_replace_a_constructed_record_twice()
 
 public machine test_direct_application_binds_a_record_case_payload()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 32768];
@@ -2290,8 +2173,7 @@ public machine test_direct_application_binds_a_record_case_payload()
 
 public machine test_direct_application_reads_explicit_nested_records()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
@@ -2310,8 +2192,7 @@ public machine test_direct_application_reads_explicit_nested_records()
 
 public machine test_direct_application_joins_a_record_result()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable work: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 32768];
@@ -2327,8 +2208,7 @@ public machine test_direct_application_joins_a_record_result()
 
 public machine test_direct_application_joins_a_sum_result()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable work: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 32768];
@@ -2342,8 +2222,7 @@ public machine test_direct_application_joins_a_sum_result()
 
 public machine test_defaulted_record_field_access()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
@@ -2360,8 +2239,7 @@ public machine test_defaulted_record_field_access()
 
 public machine test_checked_application_publishes_division_and_remainder()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
@@ -2383,8 +2261,7 @@ public machine test_checked_application_publishes_division_and_remainder()
         index: u64
     ) -> bool
         requires index <= 8
-        terminates by 8 - index
-    {
+        terminates by 8 - index {
         transition {
             index == 8 -> true,
             published.input.struct_ops[index].id_a != 1 || published.input.struct_ops[index].id_b != 2 -> false,
@@ -2409,8 +2286,7 @@ public machine test_checked_application_publishes_division_and_remainder()
 // Rust publishes tags 27 through 32 with machine-local obligations 1 through 6.
 public machine test_source_publishes_division_obligations()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::CanonicalPsiartWorkspace;
     mutable bytes: [u8; 16384];
@@ -2430,8 +2306,7 @@ public machine test_source_publishes_division_obligations()
         slot: u64
     ) -> bool
         requires slot <= 6
-        terminates by 6 - slot
-    {
+        terminates by 6 - slot {
         transition slot < 6 {
             false -> true,
             true -> {
@@ -2450,8 +2325,7 @@ public machine test_source_publishes_division_obligations()
 // Reuse workspace across a successful core binding and refusal twins.
 public machine test_build_selected_application_entry()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
@@ -2500,8 +2374,7 @@ public machine test_build_selected_application_entry()
 
 public machine test_variant_constructors_use_the_selected_case_payload()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage03Workspace;
     let valid: @[u8] = "data Item { case Empty; case Count(n: u64); case Flag(n: bool); } machine empty() -> Item { Item::Empty {} } machine number() -> Item { Item :: Count { n: 7 } } machine flag() -> Item { Item::Flag { n: true } }";
     require_ok(|envelope|::parse_resolve_and_type_text(valid, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
@@ -2522,8 +2395,7 @@ public machine test_variant_constructors_use_the_selected_case_payload()
 
 public machine test_applied_match_head_resolves_its_type_arguments()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage02Workspace;
     let valid: @[u8] = "data Option<T> { case Some(value: T); case None; } machine f(x: Option<u64>) -> u64 { match x { Option::<u64>::Some { value } -> value, _ -> 0 } }";
     require_ok(|envelope|::parse_and_resolve_text(valid, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
@@ -2536,8 +2408,7 @@ public machine test_applied_match_head_resolves_its_type_arguments()
 
 public machine test_applied_constructor_resolves_owner_and_case()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage03Workspace;
     let missing: @[u8] = "data Item<T> { case Flag(n: bool); } machine f() -> Item<u32> { Item::<u32>::Missing { n: true } }";
     require_ok(|envelope|::parse_resolve_and_type_text(missing, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::ResolveRefused);
@@ -2551,8 +2422,7 @@ public machine test_applied_constructor_resolves_owner_and_case()
 
 public machine test_applied_case_payload_uses_the_owner_arguments()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage03Workspace;
     let generic: @[u8] = "data Item<T> { case Flag(n: T); } machine f() -> Item<u32> { Item::<u32>::Flag { n: 3u32 } }";
     require_ok(|envelope|::parse_resolve_and_type_text(generic, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
@@ -2572,8 +2442,7 @@ public machine test_applied_case_payload_uses_the_owner_arguments()
 
 public machine test_applied_arguments_keep_their_static_types()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage03Workspace;
     let open: @[u8] = "data Item<T> { value: T; } machine take<T>(x: Item<T>) {} machine f(x: Item<u8>) { take(x); }";
     let nested: @[u8] = "data Item<T> { value: T; } machine f(x: Item<Item<u8>>) -> Item<Item<u16>> { x }";
@@ -2587,8 +2456,7 @@ public machine test_applied_arguments_keep_their_static_types()
 
 public machine test_applied_record_arguments_reach_fields_and_members()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage03Workspace;
     let record: @[u8] = "data Pair<A, B> { first: A; second: B; } machine f() -> Pair<bool, u32> { Pair::<bool, u32> { first: true, second: 3u32 } }";
     require_ok(|envelope|::parse_resolve_and_type_text(record, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
@@ -2603,8 +2471,7 @@ public machine test_applied_record_arguments_reach_fields_and_members()
 
 public machine test_applied_fields_substitute_inside_type_arguments_and_arrays()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage03Workspace;
     let nested_field: @[u8] = "data Box<T> { value: T; } data Wrap<X> { inner: Box<X>; } machine f() -> Wrap<bool> { Wrap::<bool> { inner: Box::<bool> { value: true } } }";
     require_ok(|envelope|::parse_resolve_and_type_text(nested_field, @mutable workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
@@ -2620,8 +2487,7 @@ public machine test_applied_fields_substitute_inside_type_arguments_and_arrays()
 
 public machine test_fixed_array_extent_identity()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage03Workspace;
     accept("machine total(xs: @[i64; 2]) -> i64 { xs[0] } machine main() { let n: i64 = total(@[1, 2]); }", @mutable workspace);
     accept("machine take(xs: @[u8; 2]) {} machine main() { take(@[0, 255]); }", @mutable workspace);
@@ -2647,8 +2513,7 @@ public machine test_fixed_array_extent_identity()
         source: @[u8],
         workspace: @mutable |envelope|::Stage03Workspace
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         require_ok(|envelope|::parse_resolve_and_type_text(source, workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
     }
 
@@ -2656,16 +2521,14 @@ public machine test_fixed_array_extent_identity()
         source: @[u8],
         workspace: @mutable |envelope|::Stage03Workspace
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         require_ok(|envelope|::parse_resolve_and_type_text(source, workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
     }
 }
 
 public machine test_check_case_tag_and_payload_order()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let source: @[u8] = "data Item { case Empty; case Pair(n: u64, flag: bool); } machine f() -> Item { Item::Pair { flag: true, n: 9u64 } } machine empty() -> Item { Item::Empty }";
     require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
@@ -2690,8 +2553,7 @@ public machine test_check_case_tag_and_payload_order()
 
 public machine test_checked_integer_widths_reach_array_publication()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
@@ -2716,8 +2578,7 @@ public machine test_checked_integer_widths_reach_array_publication()
 
 public machine test_checked_result_lifetime_reaches_its_consumer()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
@@ -2736,8 +2597,7 @@ public machine test_checked_result_lifetime_reaches_its_consumer()
         publication: @mutable |envelope|::ApplicationPublicationWorkspace,
         bytes: @mutable [u8]
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         require_ok(|envelope|::parse_through_check_text(source, workspace) in |envelope|::ParseThroughCheckResult::Complete);
         let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, workspace, publication, bytes);
         require_ok(result.ok && result.written > 0 && result.written <= bytes.length);
@@ -2747,8 +2607,7 @@ public machine test_checked_result_lifetime_reaches_its_consumer()
 
 public machine test_forwarded_lifetime_follows_actual_arguments()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let swapped: @[u8] = "machine pick<'a, 'b>(x: @'a u32, y: @'b u32) -> @'a u32 { x } machine pass<'a, 'b>(x: @'a u32, y: @'b u32) -> @'b u32 { pick(y, x) }";
     require_ok(|envelope|::parse_through_check_text(swapped, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
@@ -2762,8 +2621,7 @@ public machine test_forwarded_lifetime_follows_actual_arguments()
 
 public machine test_checked_integer_widths_reach_reference_publication()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
@@ -2790,8 +2648,7 @@ public machine test_checked_integer_widths_reach_reference_publication()
 
 public machine test_reference_binding_and_referent_have_distinct_write_access()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let fields: @[u8] = "data Plan { first: u64; value: u64; } machine update(p: @mutable Plan, a: @mutable [u64; 2]) { p.value = 7; a[1] = 9; }";
     require_ok(|envelope|::parse_through_check_text(fields, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
@@ -2805,8 +2662,7 @@ public machine test_reference_binding_and_referent_have_distinct_write_access()
         source: @[u8],
         workspace: @mutable |envelope|::Stage06Workspace
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         match |envelope|::parse_through_check_text(source, workspace) {
             |envelope|::ParseThroughCheckResult::LowerRefused { refusal } -> require_ok(refusal.kind == |lpir|::LOWER_REFUSAL_IMMUTABLE_WRITE),
             _ -> require_ok(false)
@@ -2816,8 +2672,7 @@ public machine test_reference_binding_and_referent_have_distinct_write_access()
 
 public machine test_record_and_case_defaults_follow_the_declaration()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let pair: @[u8] = "data Pair { first: u64; second: u64; } machine f() -> Pair { Pair { second: 7, .. } }";
     require_ok(|envelope|::parse_through_check_text(pair, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
@@ -2841,8 +2696,7 @@ public machine test_record_and_case_defaults_follow_the_declaration()
 
 public machine test_application_checks_arithmetic_even_after_a_tail_value()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
@@ -2909,8 +2763,7 @@ public machine test_application_checks_arithmetic_even_after_a_tail_value()
         publication: @mutable |envelope|::ApplicationPublicationWorkspace,
         bytes: @mutable [u8]
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         match |envelope|::parse_through_check_text(source, workspace) {
             |envelope|::ParseThroughCheckResult::Complete -> {
                 let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, workspace, publication, bytes);
@@ -2925,8 +2778,7 @@ public machine test_application_checks_arithmetic_even_after_a_tail_value()
 
 public machine test_integer_suffix_is_checked_before_a_mask_can_hide_overflow()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage04Workspace;
     let valid: @[u8] = "const MASK: u8 = 255u8 & 1u8;";
     require_ok(|envelope|::parse_through_prepare_text(valid, @mutable workspace) in |envelope|::ParseThroughPrepareResult::Complete);
@@ -2944,8 +2796,7 @@ public machine test_integer_suffix_is_checked_before_a_mask_can_hide_overflow()
         start: u64,
         workspace: @mutable |envelope|::Stage04Workspace
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         match |envelope|::parse_through_prepare_text(source, workspace) {
             |envelope|::ParseThroughPrepareResult::PrepareRefused { refusal } -> {
                 require_ok(refusal.kind == |envelope|::STAGE04_REFUSAL_CONST_OVERFLOW);
@@ -2958,8 +2809,7 @@ public machine test_integer_suffix_is_checked_before_a_mask_can_hide_overflow()
 
 public machine test_integer_suffix_uses_the_written_width_and_sign()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage04Workspace;
     let boundaries: @[u8] = "machine low() -> i8 { -128i8 } machine high() -> u64 { 18446744073709551615u64 }";
     let narrow: @[u8] = "machine f() -> bool { 7u3 == 7u8 } machine g() -> bool { -4i3 == -4i8 }";
@@ -2974,8 +2824,7 @@ public machine test_integer_suffix_uses_the_written_width_and_sign()
         source: @[u8],
         workspace: @mutable |envelope|::Stage04Workspace
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         match |envelope|::parse_through_prepare_text(source, workspace) {
             |envelope|::ParseThroughPrepareResult::PrepareRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE04_REFUSAL_CONST_OVERFLOW),
             _ -> require_ok(false)
@@ -2985,8 +2834,7 @@ public machine test_integer_suffix_uses_the_written_width_and_sign()
 
 public machine test_prepare_respects_typed_limits_and_preserves_suffixes()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let narrow: @[u8] = "machine f() -> i8 { 127i8 + 1i8 }";
     require_ok(|envelope|::parse_through_check_text(narrow, @mutable workspace) in |envelope|::ParseThroughCheckResult::PrepareRefused);
@@ -3003,8 +2851,7 @@ public machine test_prepare_respects_typed_limits_and_preserves_suffixes()
 
 public machine test_application_publishes_evaluated_scalar_constants()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
@@ -3021,8 +2868,7 @@ public machine test_application_publishes_evaluated_scalar_constants()
 
 public machine test_constant_casts_check_each_destination_before_widening()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
@@ -3038,8 +2884,7 @@ public machine test_constant_casts_check_each_destination_before_widening()
         source: @[u8],
         workspace: @mutable |envelope|::Stage06Workspace
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         match |envelope|::parse_through_check_text(source, workspace) {
             |envelope|::ParseThroughCheckResult::PrepareRefused { refusal } -> require_ok(refusal.kind == |envelope|::STAGE04_REFUSAL_CONST_OVERFLOW),
             _ -> require_ok(false)
@@ -3049,8 +2894,7 @@ public machine test_constant_casts_check_each_destination_before_widening()
 
 public machine test_nested_application_helpers_keep_their_lexical_names()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
@@ -3073,8 +2917,7 @@ public machine test_nested_application_helpers_keep_their_lexical_names()
         expected: @[u8]
     )
         requires index < publication.publication.input.machines.length
-        crashes? Trap
-    {
+        crashes? Trap {
         let start: u64 = publication.publication.input.machines[index].name_start;
         let length: u64 = publication.publication.input.machines[index].name_len;
         require_ok(|text|::source_bytes_eq(
@@ -3088,8 +2931,7 @@ public machine test_nested_application_helpers_keep_their_lexical_names()
 
 public machine test_nested_application_checks_every_helper_contract()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
@@ -3122,8 +2964,7 @@ public machine test_nested_application_checks_every_helper_contract()
 
 public machine test_application_publishes_guaranteed_crashes()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
@@ -3147,8 +2988,7 @@ public machine test_application_publishes_guaranteed_crashes()
 
 public machine test_nested_crash_routes_belong_to_the_declaring_machine()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let child: @[u8] = "machine f() crashes? Trap { g(); machine g() crashes? Trap { crash Trap; } }";
     require_ok(|envelope|::parse_through_check_text(child, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
@@ -3162,8 +3002,7 @@ public machine test_nested_crash_routes_belong_to_the_declaring_machine()
 
 public machine test_call_statement_owes_only_a_normal_result()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let bare: @[u8] = "machine g() { f(); } machine f() -> u64 { 1 }";
     require_ok(|envelope|::parse_through_check_text(bare, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
@@ -3186,8 +3025,7 @@ public machine test_call_statement_owes_only_a_normal_result()
 
 public machine test_checks_explicit_crashes_and_callers_by_cause()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let missing: @[u8] = "machine f() { crash Trap; }";
     require_ok(|envelope|::parse_through_check_text(missing, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
@@ -3211,8 +3049,7 @@ public machine test_checks_explicit_crashes_and_callers_by_cause()
 
 public machine test_application_publishes_a_fixed_array_read_before_a_match()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
@@ -3238,8 +3075,7 @@ public machine test_application_publishes_a_fixed_array_read_before_a_match()
 
 public machine test_application_publishes_checked_block_results()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
@@ -3259,8 +3095,7 @@ public machine test_application_publishes_checked_block_results()
         publication: @mutable |envelope|::ApplicationPublicationWorkspace,
         bytes: @mutable [u8]
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         require_ok(|envelope|::parse_through_check_text(source, workspace) in |envelope|::ParseThroughCheckResult::Complete);
         let output: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, workspace, publication, bytes);
         require_ok(output.ok && output.written > 0 && output.written <= bytes.length);
@@ -3270,8 +3105,7 @@ public machine test_application_publishes_checked_block_results()
 
 public machine test_application_publishes_scalar_match_joins()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
@@ -3289,8 +3123,7 @@ public machine test_application_publishes_scalar_match_joins()
         publication: @mutable |envelope|::ApplicationPublicationWorkspace,
         bytes: @mutable [u8]
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         require_ok(|envelope|::parse_through_check_text(source, workspace) in |envelope|::ParseThroughCheckResult::Complete);
         let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, workspace, publication, bytes);
         require_ok(result.ok && result.written > 0 && result.written <= bytes.length);
@@ -3300,8 +3133,7 @@ public machine test_application_publishes_scalar_match_joins()
 
 public machine test_match_arms_land_at_the_integer_destination()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
@@ -3321,8 +3153,7 @@ public machine test_match_arms_land_at_the_integer_destination()
 
 public machine test_match_publication_still_requires_exact_arithmetic_proofs()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
@@ -3335,8 +3166,7 @@ public machine test_match_publication_still_requires_exact_arithmetic_proofs()
 
 public machine test_application_publishes_a_domain_guard_over_a_call()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
@@ -3350,8 +3180,7 @@ public machine test_application_publishes_a_domain_guard_over_a_call()
 
 public machine test_application_publishes_a_folded_domain_index_over_a_call()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
@@ -3368,8 +3197,7 @@ public machine test_application_publishes_a_folded_domain_index_over_a_call()
 
 public machine test_application_passes_a_signed_domain_index_to_the_predicate_call()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
@@ -3385,8 +3213,7 @@ public machine test_application_passes_a_signed_domain_index_to_the_predicate_ca
         publication: @mutable |envelope|::ApplicationPublicationWorkspace,
         bytes: @mutable [u8]
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         require_ok(|envelope|::parse_through_check_text(source, workspace) in |envelope|::ParseThroughCheckResult::Complete);
         require_ok(workspace.lowered.arg_count == 2 && workspace.lowered.args[1] == 5);
         let argument: |lpir|::LoweredInst = workspace.lowered.insts[4];
@@ -3399,8 +3226,7 @@ public machine test_application_passes_a_signed_domain_index_to_the_predicate_ca
 
 public machine test_application_publishes_scalar_domain_tests()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
@@ -3425,8 +3251,7 @@ public machine test_application_publishes_scalar_domain_tests()
         publication: @mutable |envelope|::ApplicationPublicationWorkspace,
         bytes: @mutable [u8]
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         require_ok(|envelope|::parse_through_check_text(source, workspace) in |envelope|::ParseThroughCheckResult::Complete);
         let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, workspace, publication, bytes);
         require_ok(result.ok && result.written > 0 && result.written <= bytes.length);
@@ -3436,8 +3261,7 @@ public machine test_application_publishes_scalar_domain_tests()
 
 public machine test_signed_complement_keeps_the_carrier()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage04Workspace;
     let source: @[u8] = "const LOW: i8 = ~127i8; const HIGH: i8 = ~(-128i8); const ALL: u8 = ~0u8;";
     require_ok(|envelope|::parse_through_prepare_text(source, @mutable workspace) in |envelope|::ParseThroughPrepareResult::Complete);
@@ -3452,8 +3276,7 @@ public machine test_signed_complement_keeps_the_carrier()
 
 public machine test_check_only_rejects_unproved_exact_arithmetic()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable ws: |envelope|::Stage06Workspace;
     let source: @[u8] = "public machine calc(x: i64) -> i64 { let up: i64 = x + 1i64; let down: i64 = x - 1i64; x * 2i64 }";
     require_ok(|envelope|::parse_through_check_text(source, @mutable ws) in |envelope|::ParseThroughCheckResult::CheckRefused);
@@ -3470,8 +3293,7 @@ public machine test_check_only_rejects_unproved_exact_arithmetic()
 
 public machine test_integer_widening_preserves_checked_bounds()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let guarded: @[u8] = "machine plus(x: u8) -> u16 { transition x < 32u8 { true -> (x as u16) * 2048u16, false -> 0u16 } }";
     require_ok(|envelope|::parse_through_check_text(guarded, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
@@ -3491,8 +3313,7 @@ public machine test_integer_widening_preserves_checked_bounds()
 
 public machine test_signed_widening_preserves_arithmetic_images()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     prove("machine calc(x: i8) -> i16 { (x as i16) - 1i16 }", -129, 126, @mutable workspace);
     prove("machine calc(x: i8, y: i8) -> i16 { (x as i16) - (y as i16) }", -255, 255, @mutable workspace);
@@ -3515,8 +3336,7 @@ public machine test_signed_widening_preserves_arithmetic_images()
         high: i128,
         ws: @mutable |envelope|::Stage06Workspace
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         require_ok(|envelope|::parse_through_check_text(source, ws) in |envelope|::ParseThroughCheckResult::Complete);
         let count: u64 = ws.lowered.inst_count as u64;
         require_ok(count > 0 && count <= ws.verdict.ranges.length);
@@ -3527,8 +3347,7 @@ public machine test_signed_widening_preserves_arithmetic_images()
 
 public machine test_signed_range_checks_both_endpoints()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     refuse("machine calc(x: i8) -> i16 { (x as i16) - 32641i16 }", @mutable workspace);
     refuse("machine calc(x: i8) -> i16 { (x as i16) + 32641i16 }", @mutable workspace);
@@ -3543,16 +3362,14 @@ public machine test_signed_range_checks_both_endpoints()
         source: @[u8],
         ws: @mutable |envelope|::Stage06Workspace
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         require_ok(|envelope|::parse_through_check_text(source, ws) in |envelope|::ParseThroughCheckResult::CheckRefused);
     }
 }
 
 public machine test_signed_comparison_edges_keep_carrier_limits()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let up: @[u8] = "machine calc(x: i8) -> i8 { transition x < 127i8 { true -> x + 1i8, false -> x } }";
     let down: @[u8] = "machine calc(x: i8) -> i8 { transition x > -128i8 { true -> x - 1i8, false -> x } }";
@@ -3566,8 +3383,7 @@ public machine test_signed_comparison_edges_keep_carrier_limits()
 
 public machine test_exact_cast_proof_belongs_to_the_conversion()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let valid: @[u8] = "machine cast() -> u8 { let n: u16 = 255u16; n as u8 }";
     require_ok(|envelope|::parse_through_check_text(valid, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
@@ -3583,8 +3399,7 @@ public machine test_exact_cast_proof_belongs_to_the_conversion()
 
 public machine test_exact_cast_checks_the_entire_operand_interval()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     check("machine cast(x: u16) -> u8 { transition x < 256u16 { true -> x as u8, false -> 0u8 } }", true, @mutable workspace);
     check("machine cast(x: u16) -> u8 { transition x <= 256u16 { true -> x as u8, false -> 0u8 } }", false, @mutable workspace);
@@ -3601,8 +3416,7 @@ public machine test_exact_cast_checks_the_entire_operand_interval()
         fits: bool,
         ws: @mutable |envelope|::Stage06Workspace
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         let result: |envelope|::ParseThroughCheckResult = |envelope|::parse_through_check_text(source, ws);
         match fits {
             true -> require_ok(result in |envelope|::ParseThroughCheckResult::Complete),
@@ -3616,8 +3430,7 @@ public machine test_exact_cast_checks_the_entire_operand_interval()
 
 public machine test_exact_cast_preserves_index_bounds()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let bounded: @[u8] = "machine lookup(value: i32) -> i32 requires value >= 0 && value <= 1 { let mapping: [i32; 2] = [0x40, 0x41]; mapping[value as u64] }";
     require_ok(|envelope|::parse_through_check_text(bounded, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
@@ -3628,8 +3441,7 @@ public machine test_exact_cast_preserves_index_bounds()
 
 public machine test_explicit_integer_landing_after_fractional_intermediates()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let exact: @[u8] = "machine main() { let x: u8 = ((5 / 2) * 2) as u8; }";
     let implicit: @[u8] = "machine main() { let x: u8 = (5 / 2) * 2; }";
@@ -3643,8 +3455,7 @@ public machine test_explicit_integer_landing_after_fractional_intermediates()
 
 public machine test_application_publishes_lossless_integer_casts()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
@@ -3729,8 +3540,7 @@ public machine test_application_publishes_lossless_integer_casts()
         output: @mutable |envelope|::ApplicationPublicationWorkspace,
         buffer: @mutable [u8]
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         let checked_source: |envelope|::ParseThroughCheckResult = |envelope|::parse_through_check_text(source, ws);
         match accepted {
             true -> require_ok(checked_source in |envelope|::ParseThroughCheckResult::Complete),
@@ -3750,8 +3560,7 @@ public machine test_application_publishes_lossless_integer_casts()
 
 public machine test_application_publishes_mixed_integer_comparisons()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
@@ -3764,8 +3573,7 @@ public machine test_application_publishes_mixed_integer_comparisons()
 
 public machine test_closed_domain_cast_proof()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let valid: @[u8] = "domain u64::Small requires self < 9u64; machine main() { let x: u64 in Small = 8u64 as +Small; }";
     let edge: @[u8] = "domain u64::Small requires self < 9u64; machine main() { let x: u64 in Small = 9u64 as +Small; }";
@@ -3784,8 +3592,7 @@ public machine test_closed_domain_cast_proof()
         source: @[u8],
         workspace: @mutable |envelope|::Stage06Workspace
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         require_ok(|envelope|::parse_through_check_text(source, workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
         require_ok(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_DOMAIN_RESTORATION);
     }
@@ -3793,8 +3600,7 @@ public machine test_closed_domain_cast_proof()
 
 public machine test_local_scalar_domain_identity()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage03Workspace;
     accept("domain u64::Small; machine main() { let x: u64 in Small = 4u64 as +Small; let y: u64 in u64::Small = x; }", @mutable workspace);
     accept("domain u64::Small; machine main() { let x: u64 in u64::Small = 4u64 as +u64::Small; let y: u64 = x as -Small; }", @mutable workspace);
@@ -3809,8 +3615,7 @@ public machine test_local_scalar_domain_identity()
         source: @[u8],
         workspace: @mutable |envelope|::Stage03Workspace
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         require_ok(|envelope|::parse_resolve_and_type_text(source, workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
     }
 
@@ -3818,16 +3623,14 @@ public machine test_local_scalar_domain_identity()
         source: @[u8],
         workspace: @mutable |envelope|::Stage03Workspace
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         require_ok(|envelope|::parse_resolve_and_type_text(source, workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
     }
 }
 
 public machine test_application_refuses_unproved_qualifications_and_unsupported_domains()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
@@ -3850,8 +3653,7 @@ public machine test_application_refuses_unproved_qualifications_and_unsupported_
         publication: @mutable |envelope|::ApplicationPublicationWorkspace,
         bytes: @mutable [u8]
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         require_ok(|envelope|::parse_through_check_text(source, workspace) in |envelope|::ParseThroughCheckResult::Complete);
         let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, workspace, publication, bytes);
         require_ok(!result.ok && result.written == 0);
@@ -3860,8 +3662,7 @@ public machine test_application_refuses_unproved_qualifications_and_unsupported_
 
 public machine test_match_argument_bounds_include_every_arrival()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let bounded_case: @[u8] = "machine choose(flag: bool) -> u8 { let value: u8 = match flag { true -> 11u8, _ -> 22u8 }; value + 1u8 }";
     require_ok(|envelope|::parse_through_check_text(bounded_case, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
@@ -3883,8 +3684,7 @@ public machine test_match_argument_bounds_include_every_arrival()
         proved: bool,
         maximum: u64
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         let count: u64 = ws.lowered.inst_count as u64;
         require_ok(count > 0 && count <= ws.lowered.insts.length && count <= ws.verdict.ranges.length);
         let slot: u64 = count - 1;
@@ -3897,8 +3697,7 @@ public machine test_match_argument_bounds_include_every_arrival()
 
 public machine test_boolean_decisions_retain_the_selected_path()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let and_guard: @[u8] = "machine down(x: u64, ok: bool) -> u64 { transition x > 0u64 && ok { true -> x - 1u64, false -> 0u64 } }";
     check(and_guard, 4, 1, @mutable workspace);
@@ -3917,8 +3716,7 @@ public machine test_boolean_decisions_retain_the_selected_path()
         proofs: u32,
         ws: @mutable |envelope|::Stage06Workspace
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         require_ok(|envelope|::parse_through_check_text(source, ws) in |envelope|::ParseThroughCheckResult::Complete);
         require_ok(ws.lowered.block_count == blocks);
         require_ok(ws.verdict.discharged_obligations == proofs);
@@ -3927,8 +3725,7 @@ public machine test_boolean_decisions_retain_the_selected_path()
 
 public machine test_boolean_decisions_preserve_captures_and_opposite_edges()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let wrong: @[u8] = "machine down(x: u64, ok: bool) -> u64 { transition x > 0u64 && ok { true -> 0u64, false -> x - 1u64 } }";
     require_ok(|envelope|::parse_through_check_text(wrong, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
@@ -3942,8 +3739,7 @@ public machine test_boolean_decisions_preserve_captures_and_opposite_edges()
 
 public machine test_closed_division_is_decided_in_preparation()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let valid: @[u8] = "machine compute(x: u64, y: u64) -> u64 { 1u64 / (10u64 % 3u64) }";
     require_ok(|envelope|::parse_through_check_text(valid, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
@@ -3960,8 +3756,7 @@ public machine test_closed_division_is_decided_in_preparation()
 
 public machine test_quotient_and_remainder_bounds_reach_later_operations()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     prove("machine compute(x: u64, y: u64) -> u64 { (x / 2u64) * 2u64 }", @mutable workspace);
     prove("machine compute(x: u64, y: u64) -> u64 { transition y >= 2u64 { true -> (x / y) * 2u64, false -> 0u64 } }", @mutable workspace);
@@ -3977,8 +3772,7 @@ public machine test_quotient_and_remainder_bounds_reach_later_operations()
         source: @[u8],
         workspace: @mutable |envelope|::Stage06Workspace
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         require_ok(|envelope|::parse_through_check_text(source, workspace) in |envelope|::ParseThroughCheckResult::Complete);
         require_ok(workspace.verdict.discharged_obligations == 2);
     }
@@ -3986,8 +3780,7 @@ public machine test_quotient_and_remainder_bounds_reach_later_operations()
 
 public machine test_numeric_suffix_applies_to_one_operation()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     refuse("machine compute(x: u64) -> u64 { (x +% 1u64) + 1u64 }", @mutable workspace);
     refuse("machine compute(x: u64) -> u64 { (x +| 1u64) + 1u64 }", @mutable workspace);
@@ -3999,8 +3792,7 @@ public machine test_numeric_suffix_applies_to_one_operation()
         source: @[u8],
         workspace: @mutable |envelope|::Stage06Workspace
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         require_ok(|envelope|::parse_through_check_text(source, workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
         require_ok(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
     }
@@ -4008,8 +3800,7 @@ public machine test_numeric_suffix_applies_to_one_operation()
 
 public machine test_division_bounds_keep_zero_and_overflow_obligations()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     refuse("machine compute(x: u64, y: u64) -> u64 { transition y >= 1u64 { true -> (x / y) * 2u64, false -> 0u64 } }", @mutable workspace);
     refuse("machine compute(x: u64, y: u64) -> u64 { (x % 2u64) + 18446744073709551615u64 }", @mutable workspace);
@@ -4023,16 +3814,14 @@ public machine test_division_bounds_keep_zero_and_overflow_obligations()
         source: @[u8],
         workspace: @mutable |envelope|::Stage06Workspace
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         require_ok(|envelope|::parse_through_check_text(source, workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
     }
 }
 
 public machine test_unsigned_branch_bounds_discharge_exact_arithmetic()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let down: @[u8] = "machine down(x: u64) -> u64 { transition x > 0u64 { true -> x - 1u64, false -> 0u64 } }";
     require_ok(|envelope|::parse_through_check_text(down, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
@@ -4049,8 +3838,7 @@ public machine test_unsigned_branch_bounds_discharge_exact_arithmetic()
 
 public machine test_guarded_subtraction_uses_dominating_comparisons()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     prove("machine diff(x: u64, y: u64, z: u64, flag: bool) -> u64 { transition x >= y { true -> x - y, false -> 0u64 } }", 1, @mutable workspace);
     prove("machine diff(x: u64, y: u64, z: u64, flag: bool) -> u64 { transition y < x { true -> x - y, false -> 0u64 } }", 1, @mutable workspace);
@@ -4071,8 +3859,7 @@ public machine test_guarded_subtraction_uses_dominating_comparisons()
         count: u32,
         ws: @mutable |envelope|::Stage06Workspace
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         require_ok(|envelope|::parse_through_check_text(source, ws) in |envelope|::ParseThroughCheckResult::Complete);
         require_ok(ws.verdict.discharged_obligations == count);
     }
@@ -4080,8 +3867,7 @@ public machine test_guarded_subtraction_uses_dominating_comparisons()
 
 public machine test_guarded_subtraction_requires_the_order_on_every_path()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     refuse("machine diff(x: u64, y: u64, z: u64, flag: bool) -> u64 { transition x < y { true -> x - y, false -> 0u64 } }", @mutable workspace);
     refuse("machine diff(x: u64, y: u64, z: u64, flag: bool) -> u64 { let p: u64 = match x >= y { true -> 1u64, _ -> 0u64 }; x - y }", @mutable workspace);
@@ -4095,16 +3881,14 @@ public machine test_guarded_subtraction_requires_the_order_on_every_path()
         source: @[u8],
         ws: @mutable |envelope|::Stage06Workspace
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         require_ok(|envelope|::parse_through_check_text(source, ws) in |envelope|::ParseThroughCheckResult::CheckRefused);
     }
 }
 
 public machine test_boolean_guards_follow_the_comparison_edge()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     prove("machine down(x: u64, flag: bool) -> u64 { transition !(x == 0u64) { true -> x - 1u64, false -> 0u64 } }", @mutable workspace);
     prove("machine down(x: u64, flag: bool) -> u64 { transition !(!(x != 0u64)) { true -> x - 1u64, false -> 0u64 } }", @mutable workspace);
@@ -4118,8 +3902,7 @@ public machine test_boolean_guards_follow_the_comparison_edge()
         source: @[u8],
         ws: @mutable |envelope|::Stage06Workspace
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         require_ok(|envelope|::parse_through_check_text(source, ws) in |envelope|::ParseThroughCheckResult::Complete);
         require_ok(ws.verdict.discharged_obligations == 1);
     }
@@ -4127,8 +3910,7 @@ public machine test_boolean_guards_follow_the_comparison_edge()
 
 public machine test_boolean_guards_do_not_invert_unrelated_facts()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let wrong: @[u8] = "machine down(x: u64, flag: bool) -> u64 { transition !(x > 0u64) { true -> x - 1u64, false -> 0u64 } }";
     let equal: @[u8] = "machine down(x: u64, flag: bool) -> u64 { transition (x == 0u64) == true { true -> x - 1u64, false -> 0u64 } }";
@@ -4142,8 +3924,7 @@ public machine test_boolean_guards_do_not_invert_unrelated_facts()
 
 public machine test_unsigned_branch_bounds_follow_the_chosen_edge()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let reversed: @[u8] = "machine down(x: u64) -> u64 { transition 0u64 >= x { true -> 0u64, false -> x - 1u64 } }";
     require_ok(|envelope|::parse_through_check_text(reversed, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
@@ -4157,8 +3938,7 @@ public machine test_unsigned_branch_bounds_follow_the_chosen_edge()
 
 public machine test_application_publishes_checked_terminal_branches()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
@@ -4186,8 +3966,7 @@ public machine test_application_publishes_checked_terminal_branches()
         publication: @mutable |envelope|::ApplicationPublicationWorkspace,
         bytes: @mutable [u8]
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         require_ok(|envelope|::parse_through_check_text(source, workspace) in |envelope|::ParseThroughCheckResult::Complete);
         require_ok(workspace.lowered.blocks[0].terminator_kind == |lpir|::TERM_BRANCH);
         let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, workspace, publication, bytes);
@@ -4198,8 +3977,7 @@ public machine test_application_publishes_checked_terminal_branches()
 // Rust tests/patterns/pattern_payloads.rs::one_subject_is_tested_against_each_value_in_written_order.
 public machine test_transition_scalar_rows_share_the_call_result()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let source: @[u8] = "machine sample(x: u64) -> u64 { x } machine choose(x: u64) -> u64 { transition sample(x) { 42 -> 1u64, 7 -> 2u64, _ -> 0u64 } }";
     require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
@@ -4217,8 +3995,7 @@ public machine test_transition_scalar_rows_share_the_call_result()
 
 public machine test_transition_projects_payload_after_the_tag_and_tests_before_the_guard()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let source: @[u8] = "data Packet<T> { case Hit(flag: bool, item: T); case Empty; } machine take(x: @Packet<u64>) -> u64 { transition x { Packet::Hit { flag: true, item } if item > 0u64 -> item, _ -> 0u64 } }";
     require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
@@ -4234,8 +4011,7 @@ public machine test_transition_projects_payload_after_the_tag_and_tests_before_t
 
 public machine test_transition_capture_binding_and_coverage()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let complete: @[u8] = "data State { case Full(item: u64); case Empty; } machine choose(x: State, ok: bool) -> u64 { transition (x, ok) { (State::Full { item }, true) -> item, (_, false) -> 0u64, (State::Empty, true) -> 1u64 } }";
     require_ok(|envelope|::parse_through_check_text(complete, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
@@ -4254,8 +4030,7 @@ public machine test_transition_capture_binding_and_coverage()
 
 public machine test_complementary_guards_keep_subject_identity()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let flags: @[u8] = "machine choose(x: bool) -> u64 { transition { x == true -> 1u64, false == x -> 2u64 } }";
     require_ok(|envelope|::parse_through_check_text(flags, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
@@ -4270,8 +4045,7 @@ public machine test_complementary_guards_keep_subject_identity()
 
 public machine test_different_guard_reads_do_not_cover_each_other()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let other: @[u8] = "machine choose(x: bool, y: bool) { transition { x == true -> {}, y == false -> {} } }";
     require_ok(|envelope|::parse_through_check_text(other, @mutable workspace) in |envelope|::ParseThroughCheckResult::LowerRefused);
@@ -4285,8 +4059,7 @@ public machine test_different_guard_reads_do_not_cover_each_other()
 
 public machine test_ordered_transition_guards_and_fallback()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let guards: @[u8] = "machine choose(a: bool, b: bool, c: bool) -> u64 { transition { a && b -> 1u64, c -> 2u64, _ -> 3u64 } }";
     require_ok(|envelope|::parse_through_check_text(guards, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
@@ -4304,8 +4077,7 @@ public machine test_ordered_transition_guards_and_fallback()
 
 public machine test_application_publishes_terminal_calls()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
@@ -4317,8 +4089,7 @@ public machine test_application_publishes_terminal_calls()
 
 public machine test_terminal_call_results_leave_the_selected_arm()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let source: @[u8] = "machine step(x: u64) -> u64 { x } machine choose(ok: bool, x: u64) -> u64 { transition ok { true -> step(x), false -> step(2u64) } }";
     require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
@@ -4333,8 +4104,7 @@ public machine test_terminal_call_results_leave_the_selected_arm()
 
 public machine test_terminal_calls_check_arguments_and_result_destinations()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let result: @[u8] = "machine step(x: u64) -> bool { x == 1u64 } machine choose(ok: bool, x: u64) -> u64 { transition ok { true -> step(x), false -> 2u64 } }";
     match |envelope|::parse_through_check_text(result, @mutable workspace) {
@@ -4352,8 +4122,7 @@ public machine test_terminal_calls_check_arguments_and_result_destinations()
 
 public machine test_recursive_calls_need_progress_across_machine_boundaries()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let direct: @[u8] = "machine main() { main(); }";
     let nested: @[u8] = "machine main() { again(); machine again() { again(); } }";
@@ -4380,8 +4149,7 @@ public machine test_recursive_calls_need_progress_across_machine_boundaries()
 
 public machine test_saved_ranks_need_the_original_decrease()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let saved: @[u8] = "machine fill(remaining: u64) terminates by remaining { transition remaining > 0 { true -> { let ordinal: u64 = remaining - 1; let next: u64 = ordinal; fill(next) }, false -> {} } }";
     let same: @[u8] = "machine fill(remaining: u64) terminates by remaining { let next: u64 = remaining; fill(next) }";
@@ -4395,8 +4163,7 @@ public machine test_saved_ranks_need_the_original_decrease()
 
 public machine test_preserving_calls_need_a_decrease_on_every_return_path()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let valid: @[u8] = "machine first(left: u64, right: u64) -> u64 terminates by right { second(right, left) } machine second(current: u64, other: u64) -> u64 terminates by current { transition current > 0u64 { true -> first(other, current - 1u64), false -> other } }";
     require_ok(|envelope|::parse_through_check_text(valid, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
@@ -4416,8 +4183,7 @@ public machine test_preserving_calls_need_a_decrease_on_every_return_path()
 // preserves the length after the first call has consumed one element.
 public machine test_slice_rank_tracks_the_checked_window_across_calls()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let valid: @[u8] = "machine walk(xs: @[u8]) -> u64 terminates by xs -> Slice::Length { transition xs.length > 0 { false -> 0u64, true -> relay(xs[0], xs[1..]) } } machine relay(item: u8, rest: @[u8]) -> u64 terminates by rest -> Slice::Length { walk(rest) }";
     let same: @[u8] = "machine walk(xs: @[u8]) -> u64 terminates by xs -> Slice::Length { transition xs.length > 0 { false -> 0u64, true -> relay(xs[0], xs[0..]) } } machine relay(item: u8, rest: @[u8]) -> u64 terminates by rest -> Slice::Length { walk(rest) }";
@@ -4431,8 +4197,7 @@ machine refuse_cycle(
     source: @[u8],
     workspace: @mutable |envelope|::Stage06Workspace
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match |envelope|::parse_through_check_text(source, workspace) {
         |envelope|::ParseThroughCheckResult::CheckRefused { refusal } ->
             require_ok(refusal.kind == |checked|::CHECK_REFUSAL_UNRANKED_CYCLE && !workspace.verdict.admitted),
@@ -4442,8 +4207,7 @@ machine refuse_cycle(
 
 public machine test_terminal_call_completion()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let unit: @[u8] = "machine finish() {} machine choose(x: bool) { transition x { true -> finish(), false -> finish() } }";
     require_ok(|envelope|::parse_through_check_text(unit, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
@@ -4458,8 +4222,7 @@ public machine test_terminal_call_completion()
 
 public machine test_transition_prepares_and_branches_on_calls()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let guards: @[u8] = "machine allowed(x: u64) -> bool { x == 1u64 } machine sample(x: u64) -> u64 { x } machine choose(x: u64) -> u64 { transition { allowed(x) -> sample(x) +% 1u64, _ -> sample(2u64) +% x } }";
     require_ok(|envelope|::parse_through_check_text(guards, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
@@ -4477,8 +4240,7 @@ public machine test_transition_prepares_and_branches_on_calls()
 
 public machine test_transition_checks_boolean_tuple_coverage()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let complete: @[u8] = "machine choose(x: bool, y: bool) -> u64 { transition (x, y) { (true, true) -> 1u64, (false, _) -> 2u64, (true, false) -> 3u64 } }";
     require_ok(|envelope|::parse_through_check_text(complete, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
@@ -4491,8 +4253,7 @@ public machine test_transition_checks_boolean_tuple_coverage()
 
 public machine test_ordered_match_shares_one_subject_and_one_join()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage05Workspace;
     let source: @[u8] = "machine sample(x: u16) -> u16 { x } machine choose(x: u16) -> u8 { 1u8 +% match sample(x) { 300u16 -> 4u8, 2u16 -> 5u8, _ -> 6u8, } }";
     require_ok(|envelope|::parse_through_lower_text(source, @mutable workspace) in |envelope|::ParseThroughLowerResult::Complete);
@@ -4523,8 +4284,7 @@ public machine test_ordered_match_shares_one_subject_and_one_join()
 
 public machine test_ordered_match_enters_guards_only_on_a_hit()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage05Workspace;
     let guarded: @[u8] = "machine choose(a: bool, b: bool) -> u64 { match a { true if b -> 1u64, true -> 2u64, false -> 3u64 } }";
     require_ok(|envelope|::parse_through_lower_text(guarded, @mutable workspace) in |envelope|::ParseThroughLowerResult::Complete);
@@ -4548,8 +4308,7 @@ public machine test_ordered_match_enters_guards_only_on_a_hit()
 
 public machine test_case_projections_read_the_tested_subject()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let borrowed: @[u8] = "data Packet<T> { case Hit(flag: bool, item: T); case Empty; } machine take(x: @Packet<u64>) -> u64 { match x { Packet::Hit { item, .. } -> item, Packet::Empty -> 0u64 } }";
     require_ok(|envelope|::parse_through_check_text(borrowed, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
@@ -4571,8 +4330,7 @@ public machine test_case_projections_read_the_tested_subject()
 
 public machine test_case_fallback_requires_all_other_tags_to_be_excluded()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let covered: @[u8] = "data State { case One; case Two; case Three; } machine f(x: State) -> u8 { match x { State::Three -> 3u8, State::One -> 1u8, State::Two -> 2u8 } }";
     require_ok(|envelope|::parse_through_check_text(covered, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
@@ -4588,8 +4346,7 @@ public machine test_case_fallback_requires_all_other_tags_to_be_excluded()
 
 public machine test_match_field_conditions_follow_the_case_test()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let source: @[u8] = "data Packet { case Hit(flag: bool, ready: bool, item: u64); case Empty; } machine take(x: Packet, ok: bool) -> u64 { match x { Packet::Hit { flag: true, ready: false, item } if ok -> item, _ -> 0u64 } }";
     require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
@@ -4608,8 +4365,7 @@ public machine test_match_field_conditions_follow_the_case_test()
 
 public machine test_match_field_operands_use_the_enclosing_scope()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let record: @[u8] = "data Pair { a: u64; b: u64; } machine choose(x: Pair, expected: u64) -> u64 { match x { Pair { a: expected, b } -> b, _ -> 0u64 } }";
     require_ok(|envelope|::parse_through_check_text(record, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
@@ -4628,8 +4384,7 @@ public machine test_match_field_operands_use_the_enclosing_scope()
 
 public machine test_match_guard_short_circuits_nested_boolean_conditions()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let source: @[u8] = "machine choose(x: bool, a: bool, b: bool, c: bool) -> u64 { match x { true if a || b && c -> 1u64, _ -> 0u64 } }";
     require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
@@ -4642,8 +4397,7 @@ public machine test_match_guard_short_circuits_nested_boolean_conditions()
 
 public machine test_tuple_captures_precede_every_component_test()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let source: @[u8] = "machine sample(x: u64) -> u64 { x } machine choose(x: u64) -> u64 { match (sample(x), sample(2u64)) { (1u64, value) -> value, (value, _) -> value } }";
     require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
@@ -4657,8 +4411,7 @@ public machine test_tuple_captures_precede_every_component_test()
 
 public machine test_tuple_coverage_uses_the_whole_row()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let source: @[u8] = "machine choose(x: bool, y: bool) -> u64 { match (x, y) { (true, true) -> 1u64, (false, _) -> 2u64, (true, false) -> 3u64 } }";
     require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
@@ -4679,8 +4432,7 @@ public machine test_tuple_coverage_uses_the_whole_row()
 
 public machine test_tuple_payloads_and_guards_use_their_own_capture()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     let mixed: @[u8] = "data State { case Full(item: u64); case Empty; } machine choose(x: State, ok: bool) -> u64 { match (x, ok) { (State::Full { item }, true) -> item, (_, false) -> 0u64, (State::Empty, true) -> 1u64 } }";
     require_ok(|envelope|::parse_through_check_text(mixed, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
@@ -4697,8 +4449,7 @@ public machine test_tuple_payloads_and_guards_use_their_own_capture()
 
 public machine test_signed_division_propagates_truncated_ranges()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     prove("machine calc(x: i8, y: i8) -> i8 { x / -2i8 }", -63, 64, @mutable workspace);
     prove("machine calc(x: i8, y: i8) -> i8 { x % -2i8 }", -1, 1, @mutable workspace);
@@ -4713,8 +4464,7 @@ public machine test_signed_division_propagates_truncated_ranges()
         high: i128,
         ws: @mutable |envelope|::Stage06Workspace
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         require_ok(|envelope|::parse_through_check_text(source, ws) in |envelope|::ParseThroughCheckResult::Complete);
         let count: u64 = ws.lowered.inst_count as u64;
         require_ok(count > 0 && count <= ws.verdict.ranges.length);
@@ -4725,8 +4475,7 @@ public machine test_signed_division_propagates_truncated_ranges()
 
 public machine test_signed_division_uses_dominating_bounds()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     require_ok(|envelope|::parse_through_check_text(
         "machine calc(x: i8, y: i8) -> i8 { transition y < -1i8 { true -> x / y, false -> 0i8 } }",
@@ -4756,8 +4505,7 @@ public machine test_signed_division_uses_dominating_bounds()
 
 public machine test_signed_division_respects_policy()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     require_ok(|envelope|::parse_through_check_text("machine calc(x: i8, y: i8) -> i8 { x /% -1i8 }", @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     require_ok(|envelope|::parse_through_check_text("machine calc(x: i8, y: i8) -> i8 { x /| -1i8 }", @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
@@ -4770,8 +4518,7 @@ public machine test_signed_division_respects_policy()
 
 public machine test_signed_division_requires_safe_operands()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     require_ok(|envelope|::parse_through_check_text("machine calc(x: i8, y: i8) -> i8 { x / -1i8 }", @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
     require_ok(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
@@ -4801,8 +4548,7 @@ public machine test_signed_division_requires_safe_operands()
 
 public machine test_signed_division_rejects_overflow_after_truncation()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     require_ok(|envelope|::parse_through_check_text("machine calc(x: i8, y: i8) -> i8 { (x / -2i8) + 64i8 }", @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
     require_ok(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
@@ -4816,8 +4562,7 @@ public machine test_signed_division_rejects_overflow_after_truncation()
 
 public machine test_source_publishes_trapping_division_and_remainder()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::CanonicalPsiartWorkspace;
     mutable bytes: [u8; 16384];
@@ -4847,8 +4592,7 @@ public machine test_source_publishes_trapping_division_and_remainder()
         offset: u64
     ) -> bool
         requires offset <= artifact.length
-        terminates by artifact.length - offset
-    {
+        terminates by artifact.length - offset {
         transition {
             offset == artifact.length || row.length > artifact.length - offset -> false,
             |text|::source_bytes_eq(artifact, |text|::SourceByteRange { start: offset, end: offset + row.length }, row, |text|::SourceByteRange { start: 0, end: row.length }) ->
@@ -4860,8 +4604,7 @@ public machine test_source_publishes_trapping_division_and_remainder()
 
 public machine test_application_publishes_sum_membership_with_both_cleanups()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 16384];
@@ -4888,8 +4631,7 @@ public machine test_application_publishes_sum_membership_with_both_cleanups()
 
 public machine test_service_reach_resolves_only_declared_boundary_traits()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage02Workspace;
     let forward: @[u8] = "machine read() reaches Device {} boundary trait Device {}";
     require_ok(|envelope|::parse_and_resolve_text(forward, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
@@ -4910,8 +4652,7 @@ public machine test_service_reach_resolves_only_declared_boundary_traits()
 
 public machine test_invokes_resolves_the_formal_before_a_same_named_service()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage02Workspace;
     let source: @[u8] = "data Callback = machine() reaches none; machine relay(Handler: Callback) reaches Handler invokes Handler invokes Other {} boundary trait Handler {} boundary trait Other {}";
     require_ok(|envelope|::parse_and_resolve_text(source, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
@@ -4938,8 +4679,7 @@ public machine test_invokes_resolves_the_formal_before_a_same_named_service()
 
 public machine test_boundary_parent_symbols_are_direct_and_distinct()
     satisfies ResolvePipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |envelope|::Stage02Workspace;
     let source: @[u8] = "boundary trait Leaf: Middle + Ordinary + Middle {} boundary trait Middle: Base {} trait Ordinary {} boundary trait Base {} machine visit() reaches Leaf invokes Leaf {}";
     require_ok(|envelope|::parse_and_resolve_text(source, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);

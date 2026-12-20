@@ -70,8 +70,7 @@ public machine publish(
         entry_index: u64
     )
         requires limit <= out.length && limit <= |ir|::MAX_LOWERED_MACHINES && entry_index <= limit
-        terminates by limit - entry_index
-    {
+        terminates by limit - entry_index {
         transition entry_index < limit {
             true -> {
                 let lowered_machine: |ir|::LoweredMachine = lowered.machines[entry_index];

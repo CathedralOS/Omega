@@ -15,8 +15,7 @@ public machine resolve_callable_type(
     contracts: @mutable [|cb|::CallableContractRow],
     contract_count: u64
 ) -> |cb|::CallableTypeResult
-    requires contract_count <= contracts.length
-{
+    requires contract_count <= contracts.length {
     |cb|::resolve_callable_type(input, contracts, contract_count)
 }
 
@@ -32,8 +31,7 @@ public machine retain_calling_policy_body(
     body_id: u64
 ) -> u64
     requires count <= bodies.length
-    ensures result <= bodies.length
-{
+    ensures result <= bodies.length {
     |abi|::retain_calling_policy_body(bodies, count, body_id)
 }
 
@@ -42,8 +40,7 @@ public machine keeps_witness_body(
     count: u64,
     body_id: u64
 ) -> bool
-    requires count <= bodies.length
-{
+    requires count <= bodies.length {
     |abi|::keeps_witness_body(bodies, count, body_id)
 }
 
@@ -75,8 +72,7 @@ public machine collect_inherited_receiver_owners(
     methods: @[|abi|::InheritedMethodOwnerRow],
     out_receiver_owners: @mutable [u64]
 ) -> |abi|::CollectReceiversResult
-    ensures result.receiver_count <= out_receiver_owners.length
-{
+    ensures result.receiver_count <= out_receiver_owners.length {
     |abi|::collect_inherited_receiver_owners(trait_owner_id, methods, out_receiver_owners)
 }
 
@@ -89,7 +85,6 @@ public machine publish_boundary_calling_signatures_indexed(
     known_slots: @mutable [u64],
     published_slots: @mutable [u64]
 ) -> |abi|::PublishCallingResult
-    requires pub_count <= published.length
-{
+    requires pub_count <= published.length {
     |abi|::publish_boundary_calling_signatures_indexed(declaration_count, known_boundaries, incoming, published, pub_count, known_slots, published_slots)
 }

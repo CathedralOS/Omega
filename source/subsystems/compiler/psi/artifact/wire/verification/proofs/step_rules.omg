@@ -50,8 +50,7 @@ public machine conclusions_match(
         index: u64
     ) -> bool
         requires index <= premises.length
-        terminates by premises.length - index
-    {
+        terminates by premises.length - index {
         transition {
             index == premises.length -> true,
             conclusion.start > conclusion.end || conclusion.end > bytes.length -> false,

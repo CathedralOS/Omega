@@ -88,8 +88,7 @@ public data NarrowLoadExact [copy] {
 public machine family_for_width(
     width: u16
 ) -> u8
-    reaches none
-{
+    reaches none {
     match width == 1u16 {
         true -> |harness|::ALTERNATIVE_FAMILY_LOAD8,
         false -> |harness|::ALTERNATIVE_FAMILY_LOAD16
@@ -100,8 +99,7 @@ public machine load_kind_for_width(
     width: u16,
     byte_offset: u32
 ) -> SelectedLoadKind
-    reaches none
-{
+    reaches none {
     match width == 1u16 {
         true -> SelectedLoadKind { kind: SELECTED_KIND_LOAD8, byte_offset: byte_offset },
         false -> SelectedLoadKind { kind: SELECTED_KIND_LOAD16, byte_offset: byte_offset }
@@ -110,8 +108,7 @@ public machine load_kind_for_width(
 
 public machine footprint_invalid(
 ) -> NarrowLoadFootprint
-    reaches none
-{
+    reaches none {
     NarrowLoadFootprint {
         ok: false,
         stream: |harness|::byte_stream_empty(),
@@ -128,8 +125,7 @@ public machine footprints_equal(
     left: NarrowLoadFootprint,
     right: NarrowLoadFootprint
 ) -> bool
-    reaches none
-{
+    reaches none {
     left.ok == right.ok && |harness|::byte_streams_equal(left.stream, right.stream) && |harness|::register_view_lists_equal(
         left.register_reads,
         right.register_reads
@@ -147,8 +143,7 @@ public machine encode_narrow_load(
     operands: |harness|::RegisterViewList,
     displacement: i64
 ) -> NarrowLoadFootprint
-    reaches none
-{
+    reaches none {
     let width: u16 = match kind.kind == SELECTED_KIND_LOAD8 {
         true -> 1u16,
         false -> 2u16
@@ -178,8 +173,7 @@ public machine encode_narrow_load(
         destination: u16,
         byte_offset: u32
     ) -> NarrowLoadFootprint
-        reaches none
-    {
+        reaches none {
         // Canonical AArch64 GPR64 views: x0..=x28 (0..=28). sp(31), w*(100+), d*(200+) refused.
         let views_valid: bool = base <= 28u16 && destination <= 28u16;
         let offset_valid: bool = match width == 1u16 {
@@ -229,8 +223,7 @@ public machine encode_narrow_load(
         destination: u16,
         byte_offset: u32
     ) -> NarrowLoadFootprint
-        reaches none
-    {
+        reaches none {
         // Canonical x86_64 GPR64 views: 0..=15 excluding rsp(4).
         let views_valid: bool = base <= 15u16 && base != 4u16 && destination <= 15u16 && destination != 4u16;
         let offset_valid: bool = byte_offset <= 2147483647u32;
@@ -317,8 +310,7 @@ public machine validate_narrow_load(
     displacement: i64,
     stream: |harness|::ByteStream
 ) -> NarrowLoadFootprint
-    reaches none
-{
+    reaches none {
     let expected: NarrowLoadFootprint = encode_narrow_load(architecture, kind, alternative, operands, displacement);
     match expected.ok && |harness|::byte_streams_equal(expected.stream, stream) {
         true -> expected,
@@ -337,8 +329,7 @@ public machine run_narrow_load_conformance_slice(
     invalid_views: @[u16],
     invalid_offsets: @[InvalidOffsetSpec]
 ) -> |harness|::ConformanceVerdict
-    reaches none
-{
+    reaches none {
     match architecture != |harness|::ARCH_AARCH64 && architecture != |harness|::ARCH_X86_64 {
         true -> |harness|::verdict_fail(NARROW_LOAD_ERR_ENCODE_FAILED, 0u64, 0u64, 0u8, 0u64, 0u64),
         false -> {
@@ -385,8 +376,7 @@ public machine run_narrow_load_conformance_slice(
     ) -> |harness|::ConformanceVerdict
         reaches none
         requires offset_index <= offsets.length
-        terminates by offsets.length - offset_index
-    {
+        terminates by offsets.length - offset_index {
         match offset_index < offsets.length {
             false -> |harness|::verdict_pass(checked_cases, checked_mutations),
             true -> {
@@ -431,8 +421,7 @@ public machine run_narrow_load_conformance_slice(
     ) -> |harness|::ConformanceVerdict
         reaches none
         requires base_index <= target_bases.length
-        terminates by target_bases.length - base_index
-    {
+        terminates by target_bases.length - base_index {
         match base_index < target_bases.length {
             false -> |harness|::verdict_pass(checked_cases, checked_mutations),
             true -> {
@@ -527,8 +516,7 @@ public machine run_narrow_load_conformance_slice(
         checked_mutations: u64
     ) -> |harness|::ConformanceVerdict
         reaches none
-        requires displacement >= 0i64 && displacement <= 4294967295i64
-    {
+        requires displacement >= 0i64 && displacement <= 4294967295i64 {
         match stream.length <= |harness|::MAX_STREAM_BYTES {
             false -> |harness|::verdict_fail(NARROW_LOAD_ERR_ENCODE_FAILED, case_index, 0u64, 0u8, checked_cases, checked_mutations),
             true -> {
@@ -751,8 +739,7 @@ public machine run_narrow_load_conformance_slice(
     ) -> |harness|::ConformanceVerdict
         reaches none
         requires byte_index <= stream_length && stream_length <= |harness|::MAX_STREAM_BYTES
-        terminates by stream_length - byte_index
-    {
+        terminates by stream_length - byte_index {
         match byte_index < stream_length {
             false -> |harness|::verdict_pass(checked_cases, checked_mutations),
             true -> {
@@ -805,8 +792,7 @@ public machine run_narrow_load_conformance_slice(
     ) -> |harness|::ConformanceVerdict
         reaches none
         requires bit_index <= 8u8
-        terminates by 8u8 - bit_index
-    {
+        terminates by 8u8 - bit_index {
         match bit_index < 8u8 {
             false -> |harness|::verdict_pass(checked_cases, checked_mutations),
             true -> {
@@ -847,8 +833,7 @@ public machine run_narrow_load_conformance_slice(
     ) -> |harness|::ConformanceVerdict
         reaches none
         requires prefix_length <= stream_length && stream_length <= |harness|::MAX_STREAM_BYTES
-        terminates by stream_length - prefix_length
-    {
+        terminates by stream_length - prefix_length {
         match prefix_length < stream_length {
             false -> |harness|::verdict_pass(checked_cases, checked_mutations),
             true -> {
@@ -882,8 +867,7 @@ public machine run_narrow_load_conformance_slice(
         checked_cases: u64,
         checked_mutations: u64
     ) -> |harness|::ConformanceVerdict
-        reaches none
-    {
+        reaches none {
         let exact_w1: |harness|::ConformanceVerdict = check_one_exact_width(target_arch, 1u16, spec, invalid_views, checked_cases, checked_mutations);
         match exact_w1.passed {
             false -> exact_w1,
@@ -912,8 +896,7 @@ public machine run_narrow_load_conformance_slice(
         checked_cases: u64,
         checked_mutations: u64
     ) -> |harness|::ConformanceVerdict
-        reaches none
-    {
+        reaches none {
         let operands: |harness|::RegisterViewList = |harness|::register_view_list_two(spec.base_operand, spec.destination_operand);
         let alternative: |harness|::MachineAlternativeKey = |harness|::MachineAlternativeKey { family: family_for_width(width), variant: 0u16 };
         let kind: SelectedLoadKind = load_kind_for_width(width, 0u32);
@@ -974,8 +957,7 @@ public machine run_narrow_load_conformance_slice(
     ) -> |harness|::ConformanceVerdict
         reaches none
         requires view_index <= invalid_views.length
-        terminates by invalid_views.length - view_index
-    {
+        terminates by invalid_views.length - view_index {
         match view_index < invalid_views.length {
             false -> |harness|::verdict_pass(checked_cases, checked_mutations),
             true -> {
@@ -1016,8 +998,7 @@ public machine run_narrow_load_conformance_slice(
     ) -> |harness|::ConformanceVerdict
         reaches none
         requires offset_index <= invalid_offsets.length
-        terminates by invalid_offsets.length - offset_index
-    {
+        terminates by invalid_offsets.length - offset_index {
         match offset_index < invalid_offsets.length {
             false -> |harness|::verdict_pass(checked_cases, checked_mutations),
             true -> {
@@ -1048,8 +1029,7 @@ public machine run_narrow_load_conformance(
     roster: NarrowLoadRoster,
     exact: NarrowLoadExact
 ) -> |harness|::ConformanceVerdict
-    reaches none
-{
+    reaches none {
     match architecture != |harness|::ARCH_AARCH64 && architecture != |harness|::ARCH_X86_64 {
         true -> |harness|::verdict_fail(NARROW_LOAD_ERR_ENCODE_FAILED, 0u64, 0u64, 0u8, 0u64, 0u64),
         false -> {

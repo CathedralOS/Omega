@@ -101,8 +101,7 @@ public machine reject_member_collisions(
         root_index: u64
     )
         requires heap_len <= table.length && root_index < heap_len
-        terminates by heap_len - root_index
-    {
+        terminates by heap_len - root_index {
         let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
         transition root_index < remaining_after_root {
             true -> {
@@ -138,8 +137,7 @@ public machine reject_member_collisions(
         remaining: u64
     )
         requires total_count <= table.length && remaining <= total_count
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             true -> {
                 let node_index: u64 = remaining - 1u64;
@@ -155,8 +153,7 @@ public machine reject_member_collisions(
         heap_len: u64
     )
         requires heap_len <= table.length
-        terminates by heap_len
-    {
+        terminates by heap_len {
         transition heap_len > 1u64 {
             true -> {
                 let last_index: u64 = heap_len - 1u64;
@@ -174,8 +171,7 @@ public machine reject_member_collisions(
         table: @mutable [DataMemberEntryRow],
         total_count: u64
     )
-        requires total_count <= table.length
-    {
+        requires total_count <= table.length {
         transition total_count <= 1u64 {
             true -> {},
             false -> {
@@ -193,8 +189,7 @@ public machine reject_member_collisions(
         collision_count: u64
     ) -> u32
         requires current_index <= total_count
-        terminates by total_count - current_index
-    {
+        terminates by total_count - current_index {
         transition current_index == 0u64 || current_index >= total_count || current_index >= table.length {
             true -> clamp_u64_to_u32(collision_count),
             false -> {
@@ -242,8 +237,7 @@ machine bitmap_has_any_bit(
     word_index: u64
 ) -> bool
     requires word_index <= bitmap.length
-    terminates by bitmap.length - word_index
-{
+    terminates by bitmap.length - word_index {
     transition word_index == bitmap.length {
         true -> false,
         false -> {
@@ -381,8 +375,7 @@ public machine reject_private_types_in_public_signatures_with_visited(
         stack: @mutable [u32],
         stack_depth: u64
     ) -> PushArgumentsResult
-        terminates by remaining_count
-    {
+        terminates by remaining_count {
         transition remaining_count == 0u64 {
             true -> PushArgumentsResult { depth: stack_depth, overflow: false },
             false -> {
@@ -402,8 +395,7 @@ public machine reject_private_types_in_public_signatures_with_visited(
         idx: u64
     )
         requires idx <= bm.length
-        terminates by bm.length - idx
-    {
+        terminates by bm.length - idx {
         transition idx == bm.length {
             true -> {},
             false -> {
@@ -433,8 +425,7 @@ public machine reject_private_types_in_public_signatures_with_visited(
         requires visited.length <= 16384u64
         requires visited_cap <= 1048576u64
         requires rem_unvisited <= visited_cap
-        terminates by 1048577u64 * rem_unvisited + stack_depth
-    {
+        terminates by 1048577u64 * rem_unvisited + stack_depth {
         transition stack_depth == 0u64 {
             true -> ExposureStepResult { count: exposure_count, overflow: false },
             false -> {
@@ -560,8 +551,7 @@ public machine reject_private_types_in_public_signatures_with_visited(
         exposure_count: u64
     ) -> PrivateExposureResult
         requires root_index <= roots.length
-        terminates by roots.length - root_index
-    {
+        terminates by roots.length - root_index {
         transition root_index == roots.length {
             true -> PrivateExposureResult { count: clamp_u64_to_u32(exposure_count), overflow: false },
             false -> {

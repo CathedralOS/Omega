@@ -48,8 +48,7 @@ public machine dcq_plan_domain_cast_step_types(
     steps_out: @mutable [|osa|::CastStepTypePlan]
 ) -> |osa|::CastStepSummary
     requires entry_kinds.length <= |osa|::MAX_CAST_STEP_ENTRIES
-    requires entry_kinds.length <= steps_out.length
-{
+    requires entry_kinds.length <= steps_out.length {
     |osa|::plan_domain_cast_step_types(entry_kinds, steps_out)
 }
 

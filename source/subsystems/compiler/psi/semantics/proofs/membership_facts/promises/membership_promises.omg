@@ -421,8 +421,7 @@ machine bfs_domains_into(
     count: u64
 ) -> DomainSupplyResult
     requires q_idx <= visited.length && count <= visited.length
-    terminates by visited.length - q_idx
-{
+    terminates by visited.length - q_idx {
     match q_idx >= count || q_idx >= visited.length {
         true -> DomainSupplyResult { ok: true, supplies: false },
         _ -> {
@@ -451,8 +450,7 @@ machine scan_domain_edges(
 ) -> EdgeScanRes
     requires idx <= edges.length && count <= visited.length
     ensures result.count <= visited.length
-    terminates by edges.length - idx
-{
+    terminates by edges.length - idx {
     match idx >= edges.length {
         true -> EdgeScanRes { found: false, overflow: false, count: count },
         _ -> {
@@ -487,8 +485,7 @@ machine contains_u64_prefix(
     idx: u64
 ) -> bool
     requires len <= arr.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx >= len {
         true -> false,
         _ ->
@@ -508,8 +505,7 @@ machine check_required_loop_into(
     idx: u64
 ) -> RefinementCheckResult
     requires idx <= required.length
-    terminates by required.length - idx
-{
+    terminates by required.length - idx {
     match idx >= required.length {
         true -> RefinementCheckResult { ok: true, holds: true },
         _ -> {
@@ -550,8 +546,7 @@ machine any_fact_proves_into(
     idx: u64
 ) -> RefinementCheckResult
     requires idx <= facts.length
-    terminates by facts.length - idx
-{
+    terminates by facts.length - idx {
     match idx >= facts.length {
         true -> RefinementCheckResult { ok: true, holds: false },
         _ -> {
@@ -587,8 +582,7 @@ machine find_domain(
     idx: u64
 ) -> u64
     requires idx <= domains.length
-    terminates by domains.length - idx
-{
+    terminates by domains.length - idx {
     match idx >= domains.length {
         true -> domains.length,
         _ -> {
@@ -611,8 +605,7 @@ machine any_law_conserves(
     idx: u64
 ) -> bool
     requires idx <= laws.length
-    terminates by laws.length - idx
-{
+    terminates by laws.length - idx {
     match idx >= laws.length {
         true -> false,
         _ -> {
@@ -676,8 +669,7 @@ machine all_terms_consumed(
     domain_id: u64
 ) -> bool
     requires cur <= end && end <= terms.length
-    terminates by end - cur
-{
+    terminates by end - cur {
     match cur >= end {
         true -> true,
         _ -> {
@@ -703,8 +695,7 @@ machine has_owned_qualified_param(
     idx: u64
 ) -> bool
     requires idx <= params.length
-    terminates by params.length - idx
-{
+    terminates by params.length - idx {
     match idx >= params.length {
         true -> false,
         _ -> {
@@ -730,8 +721,7 @@ machine collect_loop_checked(
 ) -> PromiseCollectResult
     requires idx <= candidates.length && count <= out.length
     ensures result.count <= out.length
-    terminates by candidates.length - idx
-{
+    terminates by candidates.length - idx {
     match idx >= candidates.length {
         true -> PromiseCollectResult { ok: true, count: count },
         _ -> {
@@ -783,8 +773,7 @@ machine collect_loop(
     count: u64
 ) -> u64
     requires idx <= candidates.length && count <= out.length
-    terminates by candidates.length - idx
-{
+    terminates by candidates.length - idx {
     match idx >= candidates.length {
         true -> count,
         _ -> {
@@ -860,8 +849,7 @@ machine promise_sift_down(
     heap_size: u64
 )
     requires heap_size <= arr.length && root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -897,8 +885,7 @@ machine promise_heapify(
     remaining: u64
 )
     requires heap_len <= arr.length && remaining <= heap_len
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         false -> {},
         true -> {
@@ -914,8 +901,7 @@ machine promise_drain_heap(
     heap_len: u64
 )
     requires heap_len <= arr.length
-    terminates by heap_len
-{
+    terminates by heap_len {
     transition heap_len > 1u64 {
         false -> {},
         true -> {
@@ -933,8 +919,7 @@ machine promise_heapsort(
     arr: @mutable [ReturnPromise],
     len: u64
 )
-    requires len <= arr.length
-{
+    requires len <= arr.length {
     match len > 1u64 {
         false -> {},
         true -> {
@@ -948,8 +933,7 @@ machine dedup_promises(
     arr: @mutable [ReturnPromise],
     len: u64
 ) -> u64
-    requires len <= arr.length
-{
+    requires len <= arr.length {
     match len <= 1u64 {
         true -> len,
         _ -> dedup_loop(arr, len, 1u64, 1u64)
@@ -963,8 +947,7 @@ machine dedup_loop(
     write_idx: u64
 ) -> u64
     requires len <= arr.length && read_idx <= len && write_idx >= 1u64 && write_idx <= read_idx
-    terminates by len - read_idx
-{
+    terminates by len - read_idx {
     match read_idx >= len {
         true -> write_idx,
         _ -> {
@@ -988,8 +971,7 @@ machine copy_u64_slice(
     offset: u64
 ) -> u64
     requires idx <= src.length && offset <= dst.length && src.length <= dst.length - offset
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     match idx >= src.length {
         true -> 0u64,
         _ -> {

@@ -45,8 +45,7 @@ machine clear_visited_prefix(
 )
     requires count <= visited.length && idx <= count
     reaches none
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -72,8 +71,7 @@ machine scan_incoming_edges_slice(
     requires tail <= queue.length
     ensures result.tail <= queue.length
     reaches none
-    terminates by edges.length - edge_idx
-{
+    terminates by edges.length - edge_idx {
     match edge_idx < edges.length {
         false -> ScanIncomingStep { hit_entry: false, tail: tail },
         true -> {
@@ -118,8 +116,7 @@ machine bfs_reaches_entry_slice(
     requires pos_count <= known.length && pos_count <= visited.length && pos_count <= queue.length
     requires head <= tail && tail <= queue.length
     reaches none
-    terminates by queue.length - head
-{
+    terminates by queue.length - head {
     match head < tail {
         false -> EntryReachOutcome { valid: true, reaches: false },
         true -> {
@@ -144,8 +141,7 @@ machine all_edges_in_bounds(
 ) -> bool
     requires edge_idx <= edges.length
     reaches none
-    terminates by edges.length - edge_idx
-{
+    terminates by edges.length - edge_idx {
     match edge_idx < edges.length {
         false -> true,
         true -> {
@@ -170,8 +166,7 @@ public machine reaches_entry_dense_with_scratch(
     visited_scratch: @mutable [bool],
     queue_scratch: @mutable [u64]
 ) -> EntryReachOutcome
-    reaches none
-{
+    reaches none {
     match pos_count == 0u64 || known.length != pos_count || visited_scratch.length < pos_count || queue_scratch.length < pos_count || entry >= pos_count
             || query >= pos_count || !all_edges_in_bounds(edges, pos_count, 0u64) {
         true -> EntryReachOutcome { valid: false, reaches: false },
@@ -217,8 +212,7 @@ public machine reaches_entry_dense(
     query: u64,
     known: @mutable [bool]
 ) -> EntryReachOutcome
-    reaches none
-{
+    reaches none {
     match pos_count > ER_MAX_POSITIONS {
         true -> EntryReachOutcome { valid: false, reaches: false },
         false -> {
@@ -243,8 +237,7 @@ machine home_lower_bound(
 ) -> u64
     requires lo <= xs.length && span <= xs.length - lo
     reaches none
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> lo,
         false -> {
@@ -270,8 +263,7 @@ machine home_is_strictly_ascending(
 ) -> bool
     requires idx <= xs.length
     reaches none
-    terminates by xs.length - idx
-{
+    terminates by xs.length - idx {
     match xs.length > 1u64 && idx < xs.length - 1u64 {
         false -> true,
         true ->
@@ -289,8 +281,7 @@ machine home_shift_left_slice(
 )
     requires cur <= last && last < ids.length
     reaches none
-    terminates by last - cur
-{
+    terminates by last - cur {
     transition cur < last {
         true -> {
             ids[cur] = ids[cur + 1u64];
@@ -307,8 +298,7 @@ public machine pending_homes_remove_slice(
     len: u64,
     capture_id: u64
 ) -> PendingHomesRemoveResult
-    reaches none
-{
+    reaches none {
     match len > ids.length {
         true -> PendingHomesRemoveResult { valid: false, removed: false, empty: false, new_len: len },
         false ->
@@ -346,8 +336,7 @@ public machine pending_homes_remove(
     pending: @mutable PendingHomes,
     capture_id: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     let len: u64 = pending.len;
     match len <= ER_MAX_POSITIONS {
         false -> false,

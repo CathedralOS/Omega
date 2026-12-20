@@ -112,8 +112,7 @@ machine bounded_add_u64(
     limit: u64
 ) -> u64
     requires b <= limit && a <= limit - b
-    ensures result <= limit
-{
+    ensures result <= limit {
     a + b
 }
 
@@ -139,8 +138,7 @@ machine copy_paths(
     dst: @mutable [StoragePathSegment],
     dst_pos: u64
 ) -> bool
-    requires len <= src.length && dst_pos <= dst.length
-{
+    requires len <= src.length && dst_pos <= dst.length {
     transition len <= dst.length - dst_pos {
         true -> {
             walk(src, len, dst, dst_pos, 0u64);
@@ -160,8 +158,7 @@ machine copy_paths(
         i: u64
     )
         requires n <= s.length && base <= d.length && n <= d.length - base && i <= n
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true -> {
                 d[base + i] = s[i];
@@ -178,8 +175,7 @@ machine copy_reps(
     dst: @mutable [StorageRepetition],
     dst_pos: u64
 ) -> bool
-    requires len <= src.length && dst_pos <= dst.length
-{
+    requires len <= src.length && dst_pos <= dst.length {
     transition len <= dst.length - dst_pos {
         true -> {
             walk(src, len, dst, dst_pos, 0u64);
@@ -199,8 +195,7 @@ machine copy_reps(
         i: u64
     )
         requires n <= s.length && base <= d.length && n <= d.length - base && i <= n
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true -> {
                 d[base + i] = s[i];
@@ -217,8 +212,7 @@ machine init_active(
     i: u64
 )
     requires n <= active.length && i <= n
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             active[i] = false;
@@ -254,8 +248,7 @@ machine collect_resolved_fields(
     pos: u64
 ) -> |tl|::OptU64Idx
     requires fi <= fend && fend <= fields.length && pos <= out_shapes.length
-    terminates by fend - fi
-{
+    terminates by fend - fi {
     transition fi < fend {
         true -> {
             let f: |tl|::StructuralFieldDecl = fields[fi];
@@ -295,8 +288,7 @@ machine collect_resolved_cases(
     out_ranges: @mutable [|geom|::U64SliceRange]
 ) -> |tl|::OptU64Idx
     requires ci <= cend && cend <= cases.length && pos <= out_shapes.length && out_idx <= out_ranges.length
-    terminates by cend - ci
-{
+    terminates by cend - ci {
     transition ci < cend {
         true -> {
             transition out_idx < out_ranges.length {
@@ -333,8 +325,7 @@ machine copy_packed(
     i: u64
 )
     requires len <= src.length && base <= dst.length && len <= dst.length - base && i <= len
-    terminates by len - i
-{
+    terminates by len - i {
     transition i < len {
         true -> {
             dst[base + i] = src[i];
@@ -356,8 +347,7 @@ machine copy_ranges_shifted(
     i: u64
 )
     requires len <= src.length && base <= dst.length && len <= dst.length - base && i <= len && shift <= 1073741823u64
-    terminates by len - i
-{
+    terminates by len - i {
     transition i < len {
         true -> {
             let r: |geom|::U64SliceRange = src[i];
@@ -398,8 +388,7 @@ machine prepare_sum_layout(
     out_pf_s: @mutable [|agg|::PackedFieldLayout],
     out_cr_s: @mutable [|geom|::U64SliceRange]
 ) -> SumPrepResult
-    requires pool_sp <= packed_pool.length && range_sp <= range_pool.length
-{
+    requires pool_sp <= packed_pool.length && range_sp <= range_pool.length {
     let fail_hdr: |agg|::ConventionalSumLayoutHeader = |agg|::ConventionalSumLayoutHeader {
         error: |agg|::AGG_LAYOUT_ERR_INCONSISTENT_GEOMETRY,
         shape: |voc|::shape_integer(0u32, 0u16),
@@ -509,8 +498,7 @@ machine emit_case_tags(
     i: u64
 )
     requires cstart <= cases.length && clen <= cases.length - cstart && tag_base <= out_tags.length && clen <= out_tags.length - tag_base && i <= clen
-    terminates by clen - i
-{
+    terminates by clen - i {
     transition i < clen {
         true -> {
             out_tags[tag_base + i] = BorrowedCaseTag { case_id: cases[cstart + i].case_id, native_tag: i };
@@ -555,8 +543,7 @@ public machine collect_borrowed_storage_into(
     out_pf_scratch: @mutable [|agg|::PackedFieldLayout],
     out_cr_scratch: @mutable [|geom|::U64SliceRange]
 ) -> BorrowedStorageSummary
-    requires decls.length <= resolved.length && decls.length <= active_scratch.length
-{
+    requires decls.length <= resolved.length && decls.length <= active_scratch.length {
     transition root_idx < decls.length && frames_scratch.length > 0u64 {
         true -> {
             let root_res: |tl|::ShapeResult = resolved[root_idx];
@@ -684,8 +671,7 @@ public machine collect_borrowed_storage_into(
             && cnt.opaques <= out_o.length
             && cnt.paths <= out_p.length
             && cnt.reps <= out_r.length
-        terminates by fuel
-    {
+        terminates by fuel {
         transition {
             fsp == 0u64 ->
                 BorrowedStorageSummary {
@@ -1053,8 +1039,7 @@ public machine collect_borrowed_storage_into(
             && cnt.tags <= out_t.length
             && cnt.opaques <= out_o.length
             && cnt.paths <= out_p.length
-            && cnt.reps <= out_r.length
-    {
+            && cnt.reps <= out_r.length {
         transition fr.type_idx < ds.length && !active[fr.type_idx] {
             true -> {
                 let d: |tl|::StructuralDecl = ds[fr.type_idx];
@@ -1570,8 +1555,7 @@ public machine collect_borrowed_storage_into(
             && cnt.tags <= out_t.length
             && cnt.opaques <= out_o.length
             && cnt.paths <= out_p.length
-            && cnt.reps <= out_r.length
-    {
+            && cnt.reps <= out_r.length {
         transition fr.cur_idx < fr.end_idx {
             true -> {
                 transition fr.cur_idx < cs.length && fr.packed_pos < fr.packed_end && fr.packed_pos < rpool.length && frames.length >= 3u64 && top_idx <= frames.length - 3u64
@@ -1765,8 +1749,7 @@ public machine collect_borrowed_storage_into(
             && cnt.tags <= out_t.length
             && cnt.opaques <= out_o.length
             && cnt.paths <= out_p.length
-            && cnt.reps <= out_r.length
-    {
+            && cnt.reps <= out_r.length {
         transition fr.cur_idx < fr.end_idx {
             true -> {
                 transition fr.cur_idx < fs.length {
@@ -2028,8 +2011,7 @@ public machine collect_borrowed_storage_into(
             && cnt.opaques <= out_o.length
             && cnt.paths <= out_p.length
             && cnt.reps <= out_r.length
-            && fr.cur_idx < fr.end_idx
-    {
+            && fr.cur_idx < fr.end_idx {
         let pl: |tl|::NativeFieldPlacementResult = match is_packed {
             true -> packed_field_placement(ppool, fr.packed_pos, fr.packed_end, f),
             _ -> |tl|::field_placement(ds, res, f, fr.type_idx, fr.cursor)
@@ -2324,8 +2306,7 @@ public machine collect_borrowed_storage(
     out_paths: @mutable [StoragePathSegment],
     out_reps: @mutable [StorageRepetition]
 ) -> BorrowedStorageSummary
-    requires decls.length <= resolved.length && decls.length <= active_scratch.length
-{
+    requires decls.length <= resolved.length && decls.length <= active_scratch.length {
     mutable frames: [DfsFrame; 32];
     mutable path_stack: [StoragePathSegment; 32];
     mutable rep_stack: [StorageRepetition; 16];

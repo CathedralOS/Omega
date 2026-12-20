@@ -50,8 +50,7 @@ machine parameter(
     tables: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Read
-    crashes? Trap
-{
+    crashes? Trap {
     transition |input|::take_identifier(stream, cursor, generation) {
         |input|::IdentifierResult::Refused { refusal } -> Read::Refused { error: |expected|::identifier(refusal) },
         |input|::IdentifierResult::Taken { member, rest } -> {
@@ -101,8 +100,7 @@ machine parameters(
     fuel: u64
 ) -> Read
     terminates by fuel
-    crashes? Trap
-{
+    crashes? Trap {
     transition {
         fuel == 0 -> Read::Incomplete,
         first == tables.mathematics.used.parameters && |input|::cursor_code(stream, cursor) == CLOSE ->
@@ -134,8 +132,7 @@ machine body(
     fuel: u64
 ) -> Read
     terminates by fuel
-    crashes? Trap
-{
+    crashes? Trap {
     transition {
         fuel == 0 -> Read::Incomplete,
         |input|::cursor_code(stream, cursor) != OPEN -> read(stream, |annotations|::term_with_stack(source, stream, cursor, generation, tables, stack)),
@@ -170,8 +167,7 @@ machine finish(
     tables: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Result
-    crashes? Trap
-{
+    crashes? Trap {
     let code: u8 = |input|::cursor_code(stream, cursor);
     transition {
         boundary && code != |input|::PUNCT_SEMICOLON -> Result::Refused {
@@ -225,8 +221,7 @@ machine signature(
     tables: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Result
-    crashes? Trap
-{
+    crashes? Trap {
     let first: u32 = tables.mathematics.used.parameters;
     transition parameters(source, stream, cursor, generation, tables, stack, first, |tokens|::COMPACT_MAX_TOKENS) {
         Read::Refused { error } -> Result::Refused { error: error },
@@ -266,8 +261,7 @@ public machine parse_let_definition(
     tables: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Result
-    crashes? Trap
-{
+    crashes? Trap {
     transition |input|::take_identifier(stream, cursor, generation) {
         |input|::IdentifierResult::Refused { refusal } -> Result::Refused { error: |expected|::identifier(refusal) },
         |input|::IdentifierResult::Taken { member, rest } -> {

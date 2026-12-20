@@ -9,8 +9,7 @@ machine assert_eq_u64(
     actual: u64,
     expected: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (actual == expected) {
         true -> {},
         false -> {
@@ -23,8 +22,7 @@ machine assert_eq_bool(
     actual: bool,
     expected: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (actual == expected) {
         true -> {},
         false -> {
@@ -35,8 +33,7 @@ machine assert_eq_bool(
 
 public machine test_remote_object_format_discovery()
     satisfies GitCacheLifecycleAndCustodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_row: |gclc|::LsRemoteRow = |gclc|::LsRemoteRow {
         is_empty: true,
         is_symref: false,
@@ -117,8 +114,7 @@ public machine test_remote_object_format_discovery()
 
 public machine test_repository_tree_custody_and_ceilings()
     satisfies GitCacheLifecycleAndCustodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let pad: |gclc|::RepoTreeEntry = |gclc|::RepoTreeEntry { kind: |gclc|::NODE_FILE, nlink: 1u64, depth: 1u64 };
     let clean_entries: [|gclc|::RepoTreeEntry; 8] = [
         |gclc|::RepoTreeEntry { kind: |gclc|::NODE_DIR, nlink: 2u64, depth: 1u64 },
@@ -166,8 +162,7 @@ public machine test_repository_tree_custody_and_ceilings()
 
 public machine test_indirection_rejection_and_cache_preservation()
     satisfies GitCacheLifecycleAndCustodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Direct leaf (`commondir`) absent vs present
     assert_eq_u64(|gclc|::verify_forbidden_indirection_absent(false, |gclc|::NODE_ABSENT, |gclc|::NODE_ABSENT), |gclc|::STATUS_OK);
     assert_eq_u64(|gclc|::verify_forbidden_indirection_absent(false, |gclc|::NODE_ABSENT, |gclc|::NODE_FILE), |gclc|::ERR_INDIRECTION_PRESENT);
@@ -188,8 +183,7 @@ public machine test_indirection_rejection_and_cache_preservation()
 
 public machine test_fail_closed_counts_algorithms_and_file_depth()
     satisfies GitCacheLifecycleAndCustodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let sha1_row: |gclc|::LsRemoteRow = |gclc|::LsRemoteRow {
         is_empty: false,
         is_symref: false,
@@ -235,8 +229,7 @@ machine fill_sha256_rows_48_loop(
     idx: u64
 )
     requires rows.length == 48u64 && idx <= 48u64
-    terminates by 48u64 - idx
-{
+    terminates by 48u64 - idx {
     transition (idx >= 48u64) {
         true -> {},
         false -> {
@@ -274,8 +267,7 @@ machine fill_repo_tree_64_loop(
     idx: u64
 )
     requires entries.length == 64u64 && idx <= 64u64
-    terminates by 64u64 - idx
-{
+    terminates by 64u64 - idx {
     transition (idx >= 64u64) {
         true -> {},
         false -> {
@@ -298,8 +290,7 @@ machine fill_repo_tree_64_loop(
 
 public machine test_unbounded_slice_remote_format_and_tree_custody_64()
     satisfies GitCacheLifecycleAndCustodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable rows: [|gclc|::LsRemoteRow; 48];
     fill_sha256_rows_48_loop(@mutable rows[..], 0u64);
     let ok_fmt: |gclc|::FormatDiscoveryResult = |gclc|::parse_git_remote_object_format_slice(@rows[..]);

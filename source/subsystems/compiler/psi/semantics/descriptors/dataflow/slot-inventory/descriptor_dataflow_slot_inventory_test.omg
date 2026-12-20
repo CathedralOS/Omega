@@ -10,8 +10,7 @@ public trait DescriptorDataflowSlotInventoryTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -22,8 +21,7 @@ machine assert_true(
 
 public machine test_slot_kind_classification_and_keys()
     satisfies DescriptorDataflowSlotInventoryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|sk|::tracks_views(0u64) && |sk|::tracks_views(2u64));
     assert_true(!|sk|::tracks_views(1u64) && !|sk|::tracks_views(3u64));
     assert_true(|sk|::tracks_references(1u64) && |sk|::tracks_references(2u64));
@@ -76,8 +74,7 @@ public machine test_slot_kind_classification_and_keys()
 
 public machine test_write_targets_and_overwrites()
     satisfies DescriptorDataflowSlotInventoryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let t_root: |wto|::WriteTarget = |wto|::WriteTarget {
         kind: 0u64,
         id: 5u64,
@@ -160,8 +157,7 @@ public machine test_write_targets_and_overwrites()
 
 public machine test_writable_path_referent_crossings()
     satisfies DescriptorDataflowSlotInventoryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let inl: |wto|::PathAccessStep = |wto|::step_inline();
     let ref_mut: |wto|::PathAccessStep = |wto|::step_referent(2u64);
     let ref_shared: |wto|::PathAccessStep = |wto|::step_referent(1u64);
@@ -188,8 +184,7 @@ public machine test_writable_path_referent_crossings()
 
 public machine test_fail_closed_slot_inventory_and_writability()
     satisfies DescriptorDataflowSlotInventoryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Unknown slot_kind >= 4 maps to invalid Referent scope (2) rejected by slot_inventory_key.
     let bad_scope: u64 = |sk|::entry_inventory_scope(4u64);
     assert_true(bad_scope == 2u64 && !|sk|::slot_inventory_key(4u64, bad_scope).valid);
@@ -214,8 +209,7 @@ public machine test_fail_closed_slot_inventory_and_writability()
 
 public machine test_wired_all_slot_inventory_entrypoints()
     satisfies DescriptorDataflowSlotInventoryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // slot_kind_and_keys through facade
     assert_true(|ep|::tracks_views(0u64) || !|ep|::tracks_views(0u64));
     assert_true(|ep|::tracks_references(1u64) || !|ep|::tracks_references(1u64));
@@ -241,8 +235,7 @@ public machine test_wired_all_slot_inventory_entrypoints()
 
 public machine test_unbounded_slot_inventory_slices_past_caps()
     satisfies DescriptorDataflowSlotInventoryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. destination_overwrites_resident_slices past legacy 8-segment cap (16 segments).
     mutable dest16: [|wto|::StructSeg; 16];
     mutable res16: [|wto|::StructSeg; 16];
@@ -303,8 +296,7 @@ public machine test_unbounded_slot_inventory_slices_past_caps()
         idx: u64
     )
         requires idx <= segs.length
-        terminates by segs.length - idx
-    {
+        terminates by segs.length - idx {
         transition (idx < segs.length) {
             false -> {},
             true -> {
@@ -320,8 +312,7 @@ public machine test_unbounded_slot_inventory_slices_past_caps()
     )
         requires segs.length <= 1000u64
         requires idx <= segs.length
-        terminates by segs.length - idx
-    {
+        terminates by segs.length - idx {
         transition (idx < segs.length) {
             false -> {},
             true -> {
@@ -336,8 +327,7 @@ public machine test_unbounded_slot_inventory_slices_past_caps()
         idx: u64
     )
         requires idx <= steps.length
-        terminates by steps.length - idx
-    {
+        terminates by steps.length - idx {
         transition (idx < steps.length) {
             false -> {},
             true -> {

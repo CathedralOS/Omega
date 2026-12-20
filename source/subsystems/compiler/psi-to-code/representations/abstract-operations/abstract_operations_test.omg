@@ -31,8 +31,7 @@ public data AoTestBufs {
 public data AoTestFn = machine(bufs: @mutable AoTestBufs) crashes? Trap;
 
 public machine with_ao_bufs<const Test: AoTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: AoTestBufs;
     Test(@mutable bufs);
 }
@@ -47,8 +46,7 @@ public trait AbstractOperationsTests {
 machine require_ok(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         _ -> {
@@ -61,8 +59,7 @@ public machine test_linear_write_read_and_overwritten_refusal(
     bufs: @mutable AoTestBufs
 )
     satisfies AbstractOperationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Single block 0 (entry):
     //   [0] Atomic write op=10 on loc=1
     //   [1] Atomic write op=11 on loc=1 (overwrites op=10)
@@ -161,8 +158,7 @@ public machine test_diamond_path_alternatives_and_incomplete_frontier(
     bufs: @mutable AoTestBufs
 )
     satisfies AbstractOperationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Diamond CFG:
     //   block 0 (entry): empty
     //   block 1 (pred 0): atomic write op=20 on loc=1
@@ -279,8 +275,7 @@ public machine test_residency_claim_order_and_exact_coverage(
     buffers: @mutable AoTestBufs
 )
     satisfies AbstractOperationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let events: [|ac|::AtomicEventInfo; 1] = [|ac|::AtomicEventInfo { psi_operation: 2u32, block_idx: 0u32, position: 0u32, location_id: 1u32, joins_modification_order: true }];
     buffers.ws.reached[0] = |ac|::ReachingWrite { kind: |ac|::WRITE_ATOMIC, block_or_op: 0u32, position: 0u32 };
     buffers.ws.reached[1] = |ac|::ReachingWrite { kind: |ac|::WRITE_EFFECT, block_or_op: 1u32, position: 0u32 };
@@ -351,8 +346,7 @@ public machine test_residency_claim_order_and_exact_coverage(
         events: @[|ac|::AtomicEventInfo],
         sources: @[|ac|::AtomicResidencySource]
     ) -> u32
-        requires reached_count <= |ac|::MAX_REACHED
-    {
+        requires reached_count <= |ac|::MAX_REACHED {
         let edge: |ac|::AtomicResidencyEdge = |ac|::AtomicResidencyEdge {
             kind: |ac|::EDGE_PATH_ALTERNATIVES,
             alt_count: sources.length,
@@ -368,8 +362,7 @@ public machine test_residency_claim_order_and_exact_coverage(
         index: u64
     )
         requires index <= 32u64 && 32u64 <= reached.length && 33u64 <= sources.length
-        terminates by 32u64 - index
-    {
+        terminates by 32u64 - index {
         let operation: u32 = (index + 1u64) as u32;
         sources[index] = |ac|::AtomicResidencySource { kind: |ac|::SOURCE_AFTER_EFFECT, operation: operation };
         transition index < 32u64 {
@@ -390,8 +383,7 @@ public machine test_reaching_writes_preserve_unknown_predecessors_and_loop_write
     buffers: @mutable AoTestBufs
 )
     satisfies AbstractOperationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let blocks: [|ac|::BlockSpan; 2] = [
         |ac|::BlockSpan { .. },
         |ac|::BlockSpan { op_count: 1u64, pred_count: 2u64, .. }
@@ -477,8 +469,7 @@ public machine test_after_effect_and_membership_refusals(
     bufs: @mutable AoTestBufs
 )
     satisfies AbstractOperationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Block 0: [0] invalidating effect op=77 on loc=2; [1] atomic load op=78 on loc=2.
     let blocks: [|ac|::BlockSpan; 1] = [|ac|::BlockSpan { op_start: 0u64, op_count: 2u64, pred_start: 0u64, pred_count: 0u64 }];
     let ops: [|ac|::AtomicOpRow; 2] = [
@@ -532,8 +523,7 @@ public machine test_calls_and_control_flow(
     bufs: @mutable AoTestBufs
 )
     satisfies AbstractOperationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // AbstractBoundaryResult and AbstractCallSignature.
     let unit_res: |calls|::AbstractBoundaryResult = |calls|::AbstractBoundaryResult {
         kind: |calls|::RESULT_UNIT,
@@ -747,8 +737,7 @@ public machine test_arrival_parameter_ownership_and_invalid_places(
     buffers: @mutable AoTestBufs
 )
     satisfies AbstractOperationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty: |calls|::StructuralParamRow = |calls|::StructuralParamRow { .. };
     let entrance: |calls|::StructuralParamRow = |calls|::StructuralParamRow { place: 10u64, .. };
     let first: |calls|::StructuralParamRow = |calls|::StructuralParamRow { place: 30u64, .. };
@@ -833,8 +822,7 @@ public machine test_quotients_and_replay_requirements(
     bufs: @mutable AoTestBufs
 )
     satisfies AbstractOperationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Quotient licensed_copy: Mint, Input, Result, and fail-closed checks.
     let reps: [|quot|::QuotientRepresentationRow; 1] = [|quot|::QuotientRepresentationRow { carrier: 10u64, quotient: 20u64 }];
     let qops: [|quot|::QuotientOperationRow; 1] = [|quot|::QuotientOperationRow { public_machine: 1u64, call_op: 50u64, representative_machine: 2u64 }];
@@ -946,8 +934,7 @@ public machine test_publication_synchronizes_with_rmw_chain_fences_and_cycles(
     buffers: @mutable AoTestBufs
 )
     satisfies AbstractOperationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Sorted trace:
     //   op 10: NoOrdering store preceded by publish fence (heads publication sequence)
     //   op 20: NoOrdering RMW reading from 10 (extends sequence)
@@ -1030,8 +1017,7 @@ public machine test_publication_synchronizes_with_long_traces(
     buffers: @mutable AoTestBufs
 )
     satisfies AbstractOperationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable trace: [|ac|::PublicationTraceRow; 140];
     fill_trace(@mutable trace[..], 0u64);
     require_ok(|ac|::publication_synchronizes_with(@trace[..], 140u64, 130u32, 140u32));
@@ -1072,8 +1058,7 @@ public machine test_publication_synchronizes_with_long_traces(
         index: u64
     )
         requires index <= 140u64 && 140u64 <= trace.length
-        terminates by 140u64 - index
-    {
+        terminates by 140u64 - index {
         transition index < 140u64 {
             true -> {
                 let operation: u32 = (index + 1u64) as u32;
@@ -1113,8 +1098,7 @@ public machine test_sort_dedup_reaching_writes_heapsort(
     bufs: @mutable AoTestBufs
 )
     satisfies AbstractOperationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     fill_unsorted_writes(@mutable bufs.ws.reached[..], 0u64);
     let unique_count: u64 = |ac|::sort_dedup_writes(@mutable bufs.ws.reached[..], 32u64);
     require_ok(unique_count == 8u64);
@@ -1125,8 +1109,7 @@ public machine test_sort_dedup_reaching_writes_heapsort(
         slot_index: u64
     )
         requires slot_index <= 32u64 && 32u64 <= buf.length
-        terminates by 32u64 - slot_index
-    {
+        terminates by 32u64 - slot_index {
         match slot_index < 32u64 {
             false -> {},
             true -> {
@@ -1148,8 +1131,7 @@ public machine test_sort_dedup_reaching_writes_heapsort(
     )
         requires slot_index <= limit && limit <= buf.length && limit <= 1024u64
         crashes? Trap
-        terminates by limit - slot_index
-    {
+        terminates by limit - slot_index {
         match slot_index < limit {
             false -> {},
             true -> {
@@ -1169,8 +1151,7 @@ machine check_single_mutation(
     expected_count: u64,
     expected_field: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_args: [|sm|::StructuralArgumentDescriptor; 0] = [];
     let mutation: |sm|::StorageMutation = |sm|::next_storage_mutation(@operation, @empty_args[..], 0u64);
     require_ok(mutation.place_id == expected_place && mutation.field_id == expected_field);
@@ -1184,8 +1165,7 @@ public machine test_storage_mutations_inventory_and_carrier_conflicts(
     bufs: @mutable AoTestBufs
 )
     satisfies AbstractOperationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable atomic: |sm|::MutationOperationDescriptor = |sm|::MutationOperationDescriptor {
         op_kind: |sm|::OP_ATOMIC_EVENT,
         joins_modification_order: true,
@@ -1323,8 +1303,7 @@ public machine test_integer_result_types(
     bufs: @mutable AoTestBufs
 )
     satisfies AbstractOperationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_ok(!|ir|::is_integer(|ir|::SCALAR_TYPE_UNIT) && !|ir|::is_integer(|ir|::SCALAR_TYPE_BOOL));
     require_ok(!|ir|::is_integer(|ir|::integer_type(0, true)) && !|ir|::is_integer(|ir|::integer_type(65, false)));
     require_ok(!|ir|::signed_integer(|ir|::SCALAR_TYPE_INVALID) && |ir|::integer_bits(130) == 0);
@@ -1339,8 +1318,7 @@ public machine test_integer_result_types(
     )
         crashes? Trap
         requires bits > 0 && bits <= 64
-        terminates by bits
-    {
+        terminates by bits {
         let i: u8 = |ir|::integer_type(bits, true);
         let u: u8 = |ir|::integer_type(bits, false);
         require_ok(|ir|::integer_bits(i) == bits && |ir|::signed_integer(i));
@@ -1360,8 +1338,7 @@ public machine test_wired_semantics_and_verified_input_entrypoints(
     bufs: @mutable AoTestBufs
 )
     satisfies AbstractOperationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let _ws_ptr: @mutable |ac|::AtomicWorkspace = @mutable bufs.ws;
     // Positive + fail-closed negative twin for optimization-unit-semantics slot kinds.
     require_ok(|aoe|::slot_kind_tracks_views_or_references(|ous|::SLOT_KIND_VIEWS));
@@ -1397,8 +1374,7 @@ public machine test_wired_all_abstract_operations_subpackage_entrypoints(
     bufs: @mutable AoTestBufs
 )
     satisfies AbstractOperationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. optimization_unit/dominance: diamond 1 -> {2,3} -> 4 (1 dominates 4; 2 does not dominate 4)
     let dom_blocks: [u64; 4] = [1u64, 2u64, 3u64, 4u64];
     let inc_offsets: [u64; 5] = [0u64, 0u64, 1u64, 2u64, 4u64];
@@ -1592,8 +1568,7 @@ public machine test_wired_abstract_operations_direct_modules(
     bufs: @mutable AoTestBufs
 )
     satisfies AbstractOperationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable writes: [|ac|::ReachingWrite; 2] = [
         |ac|::ReachingWrite { kind: |ac|::WRITE_ATOMIC, block_or_op: 2u32, position: 0u32 },
         |ac|::ReachingWrite { kind: |ac|::WRITE_ATOMIC, block_or_op: 2u32, position: 0u32 }
@@ -1633,8 +1608,7 @@ public machine test_wired_all_direct_abstract_operations_entrypoints(
     bufs: @mutable AoTestBufs
 )
     satisfies AbstractOperationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. abstract_operation_program.omg (positive integer type vs fail-closed non-integer tag)
     let ty_i64: u8 = |aoe|::ao_integer_type(64u16, true);
     require_ok(|aoe|::ao_is_integer(ty_i64));
@@ -1675,8 +1649,7 @@ machine fill_atomic_fan_in_graph(
         && writer_count <= events.length
         && writer_count <= alts.length
         && writer_count <= 70u64
-    terminates by writer_count - idx
-{
+    terminates by writer_count - idx {
     transition idx < writer_count {
         true -> {
             let block_idx: u64 = idx + 1u64;
@@ -1717,8 +1690,7 @@ public machine test_atomic_coherence_unbounded_72_blocks_and_70_alternatives(
     bufs: @mutable AoTestBufs
 )
     satisfies AbstractOperationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 72 blocks (0 = entry, 1..70 = 70 distinct atomic writer blocks, 71 = join reader block).
     // Exceeds legacy MAX_BLOCKS (16), MAX_REACHED (32), and the 64-bit bitmask ceiling simultaneously.
     require_ok(bufs.ws.reached.length == 32u64);

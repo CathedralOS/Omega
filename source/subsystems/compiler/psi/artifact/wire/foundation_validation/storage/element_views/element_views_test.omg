@@ -9,8 +9,7 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    ensures cond
-{
+    ensures cond {
     match cond {
         true -> {},
         false -> {
@@ -21,8 +20,7 @@ machine require_true(
 
 public machine test_establish_and_subslice_element_views()
     satisfies ElementViewsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let shared_view: |ev|::ViewResultSpec = |ev|::ViewResultSpec {
         is_structural: true,
         multiplicity: |ev|::MULT_UNRESTRICTED,
@@ -102,8 +100,7 @@ public machine test_establish_and_subslice_element_views()
 
 public machine test_fixed_array_length_and_read()
     satisfies ElementViewsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let affine_ref: |ev|::ViewResultSpec = |ev|::ViewResultSpec {
         is_structural: true,
         multiplicity: |ev|::MULT_AFFINE,

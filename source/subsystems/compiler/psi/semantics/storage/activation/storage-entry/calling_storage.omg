@@ -68,8 +68,7 @@ machine clear_calling_marks_step(
 )
     requires slot_cursor <= slot_count
     requires slot_count <= marks.length
-    terminates by slot_count - slot_cursor
-{
+    terminates by slot_count - slot_cursor {
     transition slot_cursor == slot_count {
         true -> {},
         false -> {
@@ -86,8 +85,7 @@ machine push_cursor(
     slot: u64
 )
     requires depth < frames.length
-    requires slot < marks.length
-{
+    requires slot < marks.length {
     frames[depth] = StorageCursor { slot: slot, .. };
     marks[slot] = CALLING_MARK_ENTERED;
 }
@@ -102,8 +100,7 @@ machine find_type_slot_unique(
 ) -> u64
     requires position <= count
     requires count <= types.length
-    terminates by count - position
-{
+    terminates by count - position {
     transition position == count {
         true -> {
             transition found_count == 1u64 {
@@ -132,8 +129,7 @@ machine find_type_slot(
     identity: u32
 ) -> u64
     requires position <= count
-    requires count <= types.length
-{
+    requires count <= types.length {
     transition identity == 0u32 {
         true -> count,
         false -> find_type_slot_unique(types, position, count, identity, 0u64, count)
@@ -154,8 +150,7 @@ machine storage_child(
     identity: u32,
     next_field: u64
 ) -> StorageChild
-    requires types.length <= marks.length
-{
+    requires types.length <= marks.length {
     let slot: u64 = find_type_slot(types, 0u64, types.length, identity);
     transition {
         slot >= types.length -> StorageChild { status: CS_ERR_MISSING_DECL, .. },
@@ -174,8 +169,7 @@ machine next_record_child(
 ) -> StorageChild
     requires types.length <= marks.length
     requires position <= fields.length
-    terminates by fields.length - position
-{
+    terminates by fields.length - position {
     transition position == fields.length {
         true -> StorageChild { .. },
         false -> {
@@ -209,8 +203,7 @@ machine record_child(
     position: u64,
     query: StorageQuery
 ) -> StorageChild
-    requires types.length <= marks.length
-{
+    requires types.length <= marks.length {
     let start: u64 = row.fields_start;
     let length: u64 = row.fields_len;
     transition start <= fields.length && length <= fields.length - start && position <= length {
@@ -226,8 +219,7 @@ machine next_extent_child(
     row: CallingTypeRow,
     position: u64
 ) -> StorageChild
-    requires types.length <= marks.length
-{
+    requires types.length <= marks.length {
     transition {
         row.has_opaque_carrier || row.shape == CS_SHAPE_FIXED_ARRAY -> {
             let identity: u32 = match row.has_opaque_carrier {
@@ -257,8 +249,7 @@ machine record_extent_application(
 ) -> u64
     requires count <= applications.length
     requires !emit || count < applications.length
-    ensures result <= applications.length
-{
+    ensures result <= applications.length {
     transition emit {
         false -> count,
         true -> {
@@ -282,8 +273,7 @@ machine walk_extents(
     requires types.length <= marks.length
     requires depth <= frames.length
     requires count <= applications.length
-    terminates by remaining
-{
+    terminates by remaining {
     let capacity: ExtentDepsResult = ExtentDepsResult { status: CS_ERR_CAPACITY, count: count };
     transition {
         depth == 0u64 -> ExtentDepsResult { status: CS_OK, count: count },
@@ -338,8 +328,7 @@ machine walk_roots(
     requires frames.length >= 1u64
     requires position <= roots.length
     requires count <= applications.length
-    terminates by roots.length - position
-{
+    terminates by roots.length - position {
     transition position == roots.length {
         true -> ExtentDepsResult { status: CS_OK, count: count },
         false -> {
@@ -368,8 +357,7 @@ machine is_sorted_u32(
 ) -> bool
     requires value_count <= values.length
     requires value_index >= 1u64 && value_index <= value_count
-    terminates by value_count - value_index
-{
+    terminates by value_count - value_index {
     match value_index < value_count {
         false -> true,
         true ->
@@ -387,8 +375,7 @@ machine sift_down_u32(
 )
     requires heap_count <= values.length
     requires root_index < heap_count
-    terminates by heap_count - root_index
-{
+    terminates by heap_count - root_index {
     let tail_count: u64 = heap_count - root_index;
     transition tail_count > root_index + 1u64 {
         false -> {},
@@ -425,8 +412,7 @@ machine heapify_u32(
 )
     requires value_count <= values.length
     requires next_cursor <= value_count
-    terminates by next_cursor
-{
+    terminates by next_cursor {
     match next_cursor == 0u64 {
         true -> {},
         false -> {
@@ -442,8 +428,7 @@ machine extract_u32(
     heap_count: u64
 )
     requires heap_count <= values.length
-    terminates by heap_count
-{
+    terminates by heap_count {
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -461,8 +446,7 @@ machine sort_u32_heapsort(
     values: @mutable [u32],
     value_count: u64
 )
-    requires value_count <= values.length
-{
+    requires value_count <= values.length {
     match value_count <= 1u64 {
         true -> {},
         false ->
@@ -486,8 +470,7 @@ machine dedup_u32_step(
     requires write_cursor <= value_count
     requires value_count <= values.length
     requires write_cursor >= 1u64
-    terminates by value_count - read_cursor
-{
+    terminates by value_count - read_cursor {
     transition read_cursor == value_count {
         true -> write_cursor,
         false -> {
@@ -518,8 +501,7 @@ machine copy_u32_loop(
     requires value_cursor <= value_count
     requires value_count <= source_values.length
     requires value_count <= destination_values.length
-    terminates by value_count - value_cursor
-{
+    terminates by value_count - value_cursor {
     transition value_cursor == value_count {
         true -> {},
         false -> {
@@ -543,8 +525,7 @@ public machine collect_foreign_extent_dependencies_with_scratch(
     out_apps: @mutable [u32]
 ) -> ExtentDepsResult
     requires types_len <= types.length
-    requires roots_len <= roots.length
-{
+    requires roots_len <= roots.length {
     transition {
         roots_len == 0u64 -> ExtentDepsResult { .. },
         types_len == 0u64 -> ExtentDepsResult { status: CS_ERR_MISSING_DECL, .. },
@@ -591,8 +572,7 @@ public machine collect_foreign_extent_dependencies(
     out_apps: @mutable [u32]
 ) -> ExtentDepsResult
     requires types_len <= types.length
-    requires roots_len <= roots.length
-{
+    requires roots_len <= roots.length {
     mutable marks: [u8; 64];
     mutable frames: [StorageCursor; 64];
     mutable staged_apps: [u32; 64];
@@ -621,8 +601,7 @@ machine walk_callbacks(
 ) -> u8
     requires types.length <= marks.length
     requires depth <= frames.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         depth == 0u64 -> CB_NO_SLOTS,
         remaining == 0u64 -> CB_ERR_CYCLE,
@@ -666,8 +645,7 @@ public machine callback_storage_has_slots_with_scratch(
     marks: @mutable [u8],
     frames: @mutable [StorageCursor]
 ) -> u8
-    requires types_len <= types.length
-{
+    requires types_len <= types.length {
     transition types_len > MAX_UNBOUNDED_CALLING_TYPES || marks.length < types_len {
         true -> CB_ERR_MISSING_DECL,
         false -> {
@@ -695,8 +673,7 @@ public machine callback_storage_has_slots(
     fields: @[CallingFieldRow],
     root_type_id: u32
 ) -> u8
-    requires types_len <= types.length
-{
+    requires types_len <= types.length {
     mutable marks: [u8; 64];
     mutable frames: [StorageCursor; 64];
     callback_storage_has_slots_with_scratch(types, types_len, fields, root_type_id, @mutable marks[..], @mutable frames[..])

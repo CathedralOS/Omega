@@ -70,8 +70,7 @@ machine bytes_eq(
     a: @[u8],
     b: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition a.length != b.length {
         true -> false,
         _ -> cmp(a, b, 0u64)
@@ -84,8 +83,7 @@ machine bytes_eq(
     ) -> bool
         requires a.length == b.length, byte_index <= a.length
         reaches none
-        terminates by a.length - byte_index
-    {
+        terminates by a.length - byte_index {
         transition {
             byte_index >= a.length -> true,
             a[byte_index] != b[byte_index] -> false,
@@ -98,8 +96,7 @@ machine match_bundled(
     path: @[u8],
     file: u8
 ) -> BundledFileResult
-    reaches none
-{
+    reaches none {
     match bytes_eq(path, bundled_file_core_relative_path(file)) {
         true -> BundledFileResult { found: true, file: file },
         _ -> BundledFileResult { found: false, file: 0u8 }
@@ -109,8 +106,7 @@ machine match_bundled(
 public machine bundled_file_core_relative_path(
     file: u8
 ) -> @[u8]
-    reaches none
-{
+    reaches none {
     match file {
         0u8 -> "memory/access.omg",
         1u8 -> "concurrency/activation.omg",
@@ -173,8 +169,7 @@ public machine bundled_file_core_relative_path(
 public machine bundled_file_from_core_relative_path(
     path: @[u8]
 ) -> BundledFileResult
-    reaches none
-{
+    reaches none {
     transition path.length == 0u64 {
         true -> BundledFileResult { found: false, file: 0u8 },
         _ -> lookup_nonempty(path)
@@ -184,8 +179,7 @@ public machine bundled_file_from_core_relative_path(
         path: @[u8]
     ) -> BundledFileResult
         requires path.length > 0u64
-        reaches none
-    {
+        reaches none {
         let none: BundledFileResult = BundledFileResult { found: false, file: 0u8 };
         match path[0] {
             97u8 ->
@@ -312,8 +306,7 @@ public machine bundled_file_from_core_relative_path(
 public machine bundled_file_has_pinned_revision(
     file: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     file < 64u8 && ((PINNED_REVISION_MASK >>(file as u64)) & 1u64) != 0u64
 }
 
@@ -334,8 +327,7 @@ public data BuildCompanionResult [copy] {
 public machine companion_package_directory(
     companion: u8
 ) -> @[u8]
-    reaches none
-{
+    reaches none {
     match companion {
         0u8 -> "core",
         1u8 -> "build",
@@ -349,8 +341,7 @@ public machine companion_package_directory(
 public machine companion_package_relative_path(
     companion: u8
 ) -> @[u8]
-    reaches none
-{
+    reaches none {
     match companion {
         0u8 -> "sandbox/streams.omg",
         1u8 -> "program.omg",
@@ -365,8 +356,7 @@ public machine companion_from_package_path(
     directory: @[u8],
     path: @[u8]
 ) -> BuildCompanionResult
-    reaches none
-{
+    reaches none {
     let none: BuildCompanionResult = BuildCompanionResult { found: false, companion: 0u8 };
     match directory.length {
         4u64 -> {

@@ -389,8 +389,7 @@ machine scan_last_referent_loop(
     last_index: u64
 ) -> ReferentCrossingResult
     requires segment_index <= segments.length
-    terminates by segments.length - segment_index
-{
+    terminates by segments.length - segment_index {
     transition segment_index < segments.length {
         false -> ReferentCrossingResult { found: found_so_far, crossing_index: last_index },
         true ->

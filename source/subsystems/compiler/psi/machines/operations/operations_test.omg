@@ -20,8 +20,7 @@ public trait MachineOperationsTests {
 public data TestFn = machine(buffers: @mutable TestBufs) crashes? Trap;
 
 public machine with_bufs<const Test: TestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buffers: TestBufs;
     Test(@mutable buffers);
 }
@@ -29,8 +28,7 @@ public machine with_bufs<const Test: TestFn>()
 machine require_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition condition {
         true -> {},
         _ -> {
@@ -44,8 +42,7 @@ public machine operands_and_fields_test(
     buffers: @mutable TestBufs
 )
     satisfies MachineOperationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|operands|::store_disposition_required_access(|operands|::STORE_VACANT) == |operands|::ACCESS_MUTABLE_BORROW);
     require_true(|operands|::store_disposition_required_access(|operands|::STORE_REPLACE_DISCARDABLE) == |operands|::ACCESS_WRITE_ONLY_BORROW);
 
@@ -101,8 +98,7 @@ public machine operation_result_test(
     buffers: @mutable TestBufs
 )
     satisfies MachineOperationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable plain_unrestricted: |operation_result|::StructuralOperationResult;
     plain_unrestricted.multiplicity = |operation_result|::MULT_UNRESTRICTED;
     require_true(|operation_result|::structural_result_is_unrestricted_plain(plain_unrestricted));
@@ -134,8 +130,7 @@ public machine process_exit_reach_test(
     buffers: @mutable TestBufs
 )
     satisfies MachineOperationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Machine 1 (isolated, cycles to Machine 2) -> cannot end process.
     mutable machine_one: |instructions|::MachineProcessSummary;
     machine_one.id = 1u32;
@@ -192,8 +187,7 @@ public machine test_zero_exit_status_includes_truncated_values_and_sealed_provid
     buffers: @mutable TestBufs
 )
     satisfies MachineOperationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Low-byte truncation check (`project_build.rs::tests::zero_exit_status_includes_truncated_values`, #19941).
     require_true(!|instructions|::literal_excludes_zero_status(true, 0i64));
     require_true(!|instructions|::literal_excludes_zero_status(true, 256i64));
@@ -269,8 +263,7 @@ public machine test_wired_operations_entrypoints(
     buffers: @mutable TestBufs
 )
     satisfies MachineOperationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|moe|::mo_store_disposition_required_access(0u8) <= 3u8);
     let res_z: |operation_result|::StructuralOperationResult = zero_value::<|operation_result|::StructuralOperationResult>();
     require_true(|moe|::mo_structural_result_is_unrestricted_plain(res_z) || !|moe|::mo_structural_result_is_affine_plain(res_z));
@@ -281,8 +274,7 @@ public machine test_instructions_unbounded_slices(
     buffers: @mutable TestBufs
 )
     satisfies MachineOperationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. psi_can_end_the_process_from_into on a 34-machine graph (> MAX_MACHINES = 16):
     //    Chain 0 -> 1 -> ... -> 31 (machine 31 has_external_completion), plus isolated cycle 100 <-> 101.
     mutable m34: [|instructions|::MachineProcessSummary; 34] = zero_value::<[|instructions|::MachineProcessSummary; 34]>();
@@ -458,8 +450,7 @@ public machine test_instructions_unbounded_slices(
         i: u64
     )
         requires m.length >= 32u64 && i <= 31u64
-        terminates by 31u64 - i
-    {
+        terminates by 31u64 - i {
         transition i < 31u64 {
             false -> {},
             true -> {
@@ -476,8 +467,7 @@ public machine test_instructions_unbounded_slices(
         i: u64
     )
         requires i <= m.length && m.length <= 1000u64
-        terminates by m.length - i
-    {
+        terminates by m.length - i {
         transition i < m.length {
             false -> {},
             true -> {

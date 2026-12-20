@@ -74,8 +74,7 @@ public machine artifact_identity_eq(
         byte_index: u64
     ) -> bool
         requires byte_index <= 32u64
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             true -> {
                 let left_byte: u8 = left[byte_index];
@@ -119,8 +118,7 @@ public machine host_trust_accept(
         byte_index: u64
     )
         requires byte_index <= source.length && source.length <= TRUST_MAX_DESC
-        terminates by source.length - byte_index
-    {
+        terminates by source.length - byte_index {
         transition byte_index < source.length {
             true -> {
                 out.desc[byte_index] = source[byte_index];

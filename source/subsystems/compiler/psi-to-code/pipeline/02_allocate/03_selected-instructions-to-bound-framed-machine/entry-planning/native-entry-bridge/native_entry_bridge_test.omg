@@ -11,16 +11,14 @@ public trait NativeEntryBridgeTests {
 public data NativeEntryBridgeTestFn = machine() crashes? Trap;
 
 public machine run_native_entry_bridge_test<const Test: NativeEntryBridgeTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -33,8 +31,7 @@ machine last_op_kind(
     ops: @[|neb|::BridgeOpRow],
     op_count: u64
 ) -> u64
-    crashes? Trap
-{
+    crashes? Trap {
     match op_count >= 1u64 && op_count <= ops.length {
         true -> ops[op_count - 1u64].op_kind,
         false -> {
@@ -78,8 +75,7 @@ machine empty_state(
 
 public machine test_ordinary_call_return_bridge_x64_and_aarch64()
     satisfies NativeEntryBridgeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let src_p0: |pr|::ValuePlacementSpec = |pr|::ValuePlacementSpec {
         class_kind: |pr|::CLASS_INTEGER,
         byte_size: 8u32,
@@ -200,8 +196,7 @@ public machine test_ordinary_call_return_bridge_x64_and_aarch64()
 
 public machine test_interrupt_return_protocol_and_vector_rejection()
     satisfies NativeEntryBridgeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let good_state: |pr|::InboundStateSpec = |pr|::InboundStateSpec {
         initial_arch: |pr|::ARCH_X86_64,
         saved_state: |pr|::ST_INTERRUPT_RESTORED,
@@ -240,8 +235,7 @@ public machine test_interrupt_return_protocol_and_vector_rejection()
 
 public machine test_installed_interrupt_bridge_21_word_arrival_frame()
     satisfies NativeEntryBridgeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|pr|::arrival_frame_saved_offset(0u64) == 112u32);
     assert_true(|pr|::arrival_frame_saved_offset(1u64) == 88u32);
     assert_true(|pr|::arrival_frame_saved_offset(6u64) == 80u32);
@@ -333,8 +327,7 @@ public machine test_installed_interrupt_bridge_21_word_arrival_frame()
 
 public machine test_installed_fatal_context_bridge_and_guards()
     satisfies NativeEntryBridgeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let req: |neb|::NativeEntryBridgeRequestSpec = |neb|::NativeEntryBridgeRequestSpec {
         arch: |pr|::ARCH_X86_64,
         internal_arch: |pr|::ARCH_X86_64,
@@ -528,8 +521,7 @@ public machine test_installed_fatal_context_bridge_and_guards()
 
 public machine test_aligned_slot_offsets_indirect_copy_and_stack_touches()
     satisfies NativeEntryBridgeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable ops: [|neb|::BridgeOpRow; 96];
     let no_params: [|pr|::ValuePlacementSpec; 1] = [empty_placement()];
     let no_joins: [|neb|::ParameterJoinSpec; 1] = [|neb|::ParameterJoinSpec { inbound_ordinal: 0u32, scalar_codec: 0u64 }];
@@ -738,8 +730,7 @@ public machine test_aligned_slot_offsets_indirect_copy_and_stack_touches()
 
 public machine test_native_entry_bridge_entrypoints_wiring()
     satisfies NativeEntryBridgeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|pr|::is_vector_reg(|pr|::REG_VEC_BASE));
     assert_true(!|pr|::is_vector_reg(|pr|::REG_X86_RAX));
     assert_true(|pr|::is_pow2_u16(16u16));

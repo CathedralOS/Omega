@@ -17,8 +17,7 @@ machine bsearch_value_type_step(
     span: u64,
     value_id: u32
 ) -> u64
-    terminates by span
-{
+    terminates by span {
     transition span == 0u64 {
         true -> entries.length,
         false -> {
@@ -59,8 +58,7 @@ machine value_types_strictly_sorted_step(
     idx: u64
 ) -> bool
     requires 1u64 <= idx && idx <= entries.length
-    terminates by entries.length - idx
-{
+    terminates by entries.length - idx {
     transition idx < entries.length {
         true ->
             match entries[idx - 1u64].value_id < entries[idx].value_id {
@@ -110,8 +108,7 @@ machine ids_has_dup_inner(
 ) -> bool
     requires i < ids.length
     requires j <= ids.length
-    terminates by ids.length - j
-{
+    terminates by ids.length - j {
     transition j == ids.length {
         true -> false,
         false -> {
@@ -128,8 +125,7 @@ machine ids_has_dup_outer(
     i: u64
 ) -> bool
     requires i <= ids.length
-    terminates by ids.length - i
-{
+    terminates by ids.length - i {
     transition i == ids.length {
         true -> false,
         false -> {

@@ -176,8 +176,7 @@ machine bytes_valid_nonempty_no_nul(
     start: u64,
     len: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     match len == 0u64 || start > pool.length || len > pool.length - start {
         true -> false,
         false -> scan(pool, start, len, 0u64)
@@ -190,8 +189,7 @@ machine bytes_valid_nonempty_no_nul(
         idx: u64
     ) -> bool
         requires start <= pool.length && len <= pool.length - start && idx <= len
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx < len {
             false -> true,
             true ->
@@ -209,8 +207,7 @@ public machine validate_foreign_locator(
     target: u8,
     bytes: @[u8]
 ) -> u8
-    reaches none
-{
+    reaches none {
     let is_pe: bool = target == TARGET_WINDOWS_X64 || target == TARGET_WINDOWS_ARM64;
     let is_linux: bool = target == TARGET_LINUX_X64 || target == TARGET_LINUX_ARM64;
     let is_macos: bool = target == TARGET_MACOS_X64 || target == TARGET_MACOS_ARM64;
@@ -256,8 +253,7 @@ public machine matches_owner(
     has_expected_pkg: bool,
     expected_pkg: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     match has_expected_pkg {
         true -> owner_kind == |bv|::OWNER_KIND_PACKAGE && owner_pkg == expected_pkg,
         false -> owner_kind == |bv|::OWNER_KIND_TOOLCHAIN
@@ -269,8 +265,7 @@ public machine validate_provider_row_binding(
     row: ProviderRowSummary,
     target: u8
 ) -> u8
-    reaches none
-{
+    reaches none {
     match row.has_intrinsic_exec && row.binding_kind != BINDING_COMPILER_INTRINSIC {
         true -> PROV_ERR_BINDING_INTRINSIC_MISMATCH,
         false ->
@@ -323,8 +318,7 @@ public machine find_provider_row_in_plan(
     row_len: u64,
     requirement_id: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     match row_start <= rows.length && row_len <= rows.length - row_start {
         false -> rows.length,
         true -> search(rows, requirement_id, row_start, row_len)
@@ -336,8 +330,7 @@ public machine find_provider_row_in_plan(
         lo: u64,
         span: u64
     ) -> u64
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             false -> rows.length,
             true -> {
@@ -379,8 +372,7 @@ public machine find_family_coordinate(
     requirement_id: u64,
     operator_decl_id: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     match coord_start <= coords.length && coord_len <= coords.length - coord_start {
         false -> coords.length,
         true -> search(coords, requirement_id, operator_decl_id, coord_start, coord_len)
@@ -393,8 +385,7 @@ public machine find_family_coordinate(
         lo: u64,
         span: u64
     ) -> u64
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             false -> coords.length,
             true -> {
@@ -440,8 +431,7 @@ public machine validate_selected_providers(
     families: @[ProviderFamilySummary],
     coords: @[ProviderFamilyCoordinateSummary]
 ) -> u8
-    reaches none
-{
+    reaches none {
     let p_ord: bool = match plans.length <= 1u64 {
         true -> true,
         false -> plans_ordered(plans, 1u64)
@@ -462,8 +452,7 @@ public machine validate_selected_providers(
         idx: u64
     ) -> bool
         requires idx >= 1u64 && idx <= plans.length
-        terminates by plans.length - idx
-    {
+        terminates by plans.length - idx {
         transition idx < plans.length {
             false -> true,
             true ->
@@ -481,8 +470,7 @@ public machine validate_selected_providers(
         idx: u64
     ) -> bool
         requires start <= rows.length && len <= rows.length - start && idx >= 1u64 && idx <= len
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx < len {
             false -> true,
             true ->
@@ -503,8 +491,7 @@ public machine validate_selected_providers(
         idx: u64
     ) -> u8
         requires m_start <= methods.length && m_len <= methods.length - m_start && idx <= m_len
-        terminates by m_len - idx
-    {
+        terminates by m_len - idx {
         transition idx < m_len {
             false -> PROV_OK,
             true -> {
@@ -531,8 +518,7 @@ public machine validate_selected_providers(
         idx: u64
     ) -> bool
         requires res_start <= service_pool.length && res_len <= service_pool.length - res_start && idx <= res_len
-        terminates by res_len - idx
-    {
+        terminates by res_len - idx {
         transition idx < res_len {
             false -> true,
             true ->
@@ -553,8 +539,7 @@ public machine validate_selected_providers(
         idx: u64
     ) -> u8
         requires r_start <= rows.length && r_len <= rows.length - r_start && idx <= r_len
-        terminates by r_len - idx
-    {
+        terminates by r_len - idx {
         transition idx < r_len {
             false -> PROV_OK,
             true -> {
@@ -617,8 +602,7 @@ public machine validate_selected_providers(
         idx: u64
     ) -> u8
         requires idx <= plans.length
-        terminates by plans.length - idx
-    {
+        terminates by plans.length - idx {
         transition idx < plans.length {
             false -> PROV_OK,
             true -> {
@@ -660,8 +644,7 @@ public machine validate_selected_providers(
         idx: u64
     ) -> bool
         requires idx >= 1u64 && idx <= families.length
-        terminates by families.length - idx
-    {
+        terminates by families.length - idx {
         transition idx < families.length {
             false -> true,
             true ->
@@ -679,8 +662,7 @@ public machine validate_selected_providers(
         idx: u64
     ) -> bool
         requires start <= coords.length && len <= coords.length - start && idx >= 1u64 && idx <= len
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx < len {
             false -> true,
             true -> {
@@ -704,8 +686,7 @@ public machine validate_selected_providers(
         idx: u64
     ) -> u8
         requires c_start <= coords.length && c_len <= coords.length - c_start && idx <= c_len
-        terminates by c_len - idx
-    {
+        terminates by c_len - idx {
         transition idx < c_len {
             false -> PROV_OK,
             true -> {
@@ -740,8 +721,7 @@ public machine validate_selected_providers(
         idx: u64
     ) -> u8
         requires r_start <= rows.length && r_len <= rows.length - r_start && idx <= r_len
-        terminates by r_len - idx
-    {
+        terminates by r_len - idx {
         transition idx < r_len {
             false -> PROV_OK,
             true -> {
@@ -763,8 +743,7 @@ public machine validate_selected_providers(
         pi: u64
     ) -> u8
         requires pi <= plans.length
-        terminates by plans.length - pi
-    {
+        terminates by plans.length - pi {
         transition pi < plans.length {
             false -> PROV_OK,
             true -> {
@@ -795,8 +774,7 @@ public machine validate_selected_providers(
         families: @[ProviderFamilySummary],
         coords: @[ProviderFamilyCoordinateSummary]
     ) -> u8
-        reaches none
-    {
+        reaches none {
         let f_ord: bool = match families.length <= 1u64 {
             true -> true,
             false -> families_ordered(families, 1u64)
@@ -815,8 +793,7 @@ public machine validate_selected_providers(
             fi: u64
         ) -> u8
             requires fi <= families.length
-            terminates by families.length - fi
-        {
+            terminates by families.length - fi {
             transition fi < families.length {
                 false -> PROV_OK,
                 true -> {
@@ -858,8 +835,7 @@ public machine validate_terminal_permissions(
     method_req_ids: @[u64],
     perms: @[TerminalPermissionSummary]
 ) -> u8
-    reaches none
-{
+    reaches none {
     let s_ord: bool = match services.length <= 1u64 {
         true -> true,
         false -> services_ordered(services, 1u64)
@@ -874,8 +850,7 @@ public machine validate_terminal_permissions(
         idx: u64
     ) -> bool
         requires idx >= 1u64 && idx <= services.length
-        terminates by services.length - idx
-    {
+        terminates by services.length - idx {
         transition idx < services.length {
             false -> true,
             true ->
@@ -893,8 +868,7 @@ public machine validate_terminal_permissions(
         idx: u64
     ) -> bool
         requires start <= perms.length && len <= perms.length - start && idx >= 1u64 && idx <= len
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx < len {
             false -> true,
             true ->
@@ -913,8 +887,7 @@ public machine validate_terminal_permissions(
         idx: u64
     ) -> bool
         requires start <= method_req_ids.length && len <= method_req_ids.length - start && idx <= len
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx < len {
             false -> false,
             true ->
@@ -939,8 +912,7 @@ public machine validate_terminal_permissions(
             && p_start <= perms.length
             && p_len <= perms.length - p_start
             && idx <= p_len
-        terminates by p_len - idx
-    {
+        terminates by p_len - idx {
         transition idx < p_len {
             false -> PROV_OK,
             true ->
@@ -958,8 +930,7 @@ public machine validate_terminal_permissions(
         idx: u64
     ) -> u8
         requires idx <= services.length
-        terminates by services.length - idx
-    {
+        terminates by services.length - idx {
         transition idx < services.length {
             false -> PROV_OK,
             true -> {
@@ -1001,8 +972,7 @@ public machine validate_boundary_applications(
     demand_req_ordinals: @[u32],
     realizations: @[BoundaryRealizationSummary]
 ) -> u8
-    reaches none
-{
+    reaches none {
     match providers_package_id != package_id || providers_target != target {
         true -> PROV_ERR_BOUNDARY_PKG_OR_TARGET,
         false -> {
@@ -1032,8 +1002,7 @@ public machine validate_boundary_applications(
         idx: u64
     ) -> bool
         requires idx >= 1u64 && idx <= demands.length
-        terminates by demands.length - idx
-    {
+        terminates by demands.length - idx {
         transition idx < demands.length {
             false -> true,
             true ->
@@ -1049,8 +1018,7 @@ public machine validate_boundary_applications(
         idx: u64
     ) -> bool
         requires idx >= 1u64 && idx <= realizations.length
-        terminates by realizations.length - idx
-    {
+        terminates by realizations.length - idx {
         transition idx < realizations.length {
             false -> true,
             true ->
@@ -1068,8 +1036,7 @@ public machine validate_boundary_applications(
         idx: u64
     ) -> bool
         requires start <= ordinals.length && len <= ordinals.length - start && idx <= len
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx < len {
             false -> true,
             true ->
@@ -1087,8 +1054,7 @@ public machine validate_boundary_applications(
         idx: u64
     ) -> u8
         requires idx <= demands.length
-        terminates by demands.length - idx
-    {
+        terminates by demands.length - idx {
         transition idx < demands.length {
             false -> PROV_OK,
             true -> {
@@ -1113,8 +1079,7 @@ public machine validate_boundary_applications(
         idx: u64
     ) -> u8
         requires idx <= realizations.length
-        terminates by realizations.length - idx
-    {
+        terminates by realizations.length - idx {
         transition idx < realizations.length {
             false -> PROV_OK,
             true -> {

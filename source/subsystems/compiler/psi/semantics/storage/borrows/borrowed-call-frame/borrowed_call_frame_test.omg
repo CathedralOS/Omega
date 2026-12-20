@@ -8,8 +8,7 @@ public trait BorrowedCallFrameTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -20,8 +19,7 @@ machine assert_true(
 
 public machine test_numeric_storage_and_opened_callbacks()
     satisfies BorrowedCallFrameTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_fields: [|bcf|::RecordFieldScalarSpec; 0] = [];
     assert_true(|bcf|::numeric_storage(|bcf|::SHAPE_PRIMITIVE_SCALAR, |bcf|::SCALAR_BOOL, @empty_fields[..]));
     assert_true(|bcf|::numeric_storage(|bcf|::SHAPE_PRIMITIVE_SCALAR, |bcf|::SCALAR_FLOAT, @empty_fields[..]));
@@ -83,8 +81,7 @@ public machine test_numeric_storage_and_opened_callbacks()
 
 public machine test_opened_callback_write_count()
     satisfies BorrowedCallFrameTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let envelope: |bcf|::CallableEnvelopeSpec = |bcf|::CallableEnvelopeSpec { .. };
     let shared: |bcf|::OpenedCallbackArgSpec = |bcf|::OpenedCallbackArgSpec {
         access: |bcf|::ACCESS_SHARED_BORROW,
@@ -119,8 +116,7 @@ public machine test_opened_callback_write_count()
 
 public machine test_frame_rejects_partial_writes()
     satisfies BorrowedCallFrameTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let envelope: |bcf|::CallableEnvelopeSpec = |bcf|::CallableEnvelopeSpec { .. };
     let view: |bcf|::FrameArgumentSpec = |bcf|::FrameArgumentSpec {
         access: |bcf|::ACCESS_MUTABLE_BORROW,
@@ -191,8 +187,7 @@ public machine test_frame_rejects_partial_writes()
 
 public machine test_borrowed_call_frame_argument_writes()
     satisfies BorrowedCallFrameTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let direct_env: |bcf|::CallableEnvelopeSpec = |bcf|::CallableEnvelopeSpec {
         service_reach_count: 0u64,
         invocation_count: 1u64,

@@ -21,8 +21,7 @@ machine borrowed_leaf_loop(
     steps: u64
 ) -> bool
     requires steps <= 24u64
-    terminates by 24u64 - steps
-{
+    terminates by 24u64 - steps {
     match $top == 0u64 {
         true -> false,
         false ->
@@ -83,8 +82,7 @@ machine shared_byte_only_loop(
     steps: u64
 ) -> bool
     requires steps <= 24u64
-    terminates by 24u64 - steps
-{
+    terminates by 24u64 - steps {
     match $top == 0u64 {
         true -> true,
         false ->

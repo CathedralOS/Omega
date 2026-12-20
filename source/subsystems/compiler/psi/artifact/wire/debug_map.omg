@@ -122,8 +122,7 @@ machine find_file_record(
         remaining_span: u64
     ) -> |loading|::DebugFileLookupResult
         requires low_index <= files.length && remaining_span <= files.length - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
@@ -170,8 +169,7 @@ machine validate_file_records(
         prev_id: u32
     ) -> u8
         requires file_index <= files.length
-        terminates by files.length - file_index
-    {
+        terminates by files.length - file_index {
         transition file_index < files.length {
             true -> {
                 let file: DebugSourceFileRecord = files[file_index];
@@ -203,8 +201,7 @@ machine validate_site_records(
         prev_subject: DebugSubjectRecord
     ) -> u8
         requires site_index <= sites.length
-        terminates by sites.length - site_index
-    {
+        terminates by sites.length - site_index {
         transition site_index < sites.length {
             true -> {
                 let site: DebugSiteRecord = sites[site_index];
@@ -287,8 +284,7 @@ public machine encode_debug_map(
         file_index: u64
     ) -> bool
         requires file_index <= files.length
-        terminates by files.length - file_index
-    {
+        terminates by files.length - file_index {
         transition file_index < files.length {
             true -> {
                 let file: DebugSourceFileRecord = files[file_index];
@@ -317,8 +313,7 @@ public machine encode_debug_map(
         site_index: u64
     ) -> bool
         requires site_index <= sites.length
-        terminates by sites.length - site_index
-    {
+        terminates by sites.length - site_index {
         transition site_index < sites.length {
             true -> {
                 let site: DebugSiteRecord = sites[site_index];
@@ -370,8 +365,7 @@ machine copy_bytes_slice(
     byte_index: u64
 )
     requires dst_start <= dst.length && src.length <= dst.length - dst_start && byte_index <= src.length
-    terminates by src.length - byte_index
-{
+    terminates by src.length - byte_index {
     transition byte_index < src.length {
         true -> {
             dst[dst_start + byte_index] = src[byte_index];
@@ -385,8 +379,7 @@ machine read_fixed32(
     src: @[u8],
     start: u64
 ) -> [u8; 32]
-    requires start <= src.length && src.length - start >= 32u64
-{
+    requires start <= src.length && src.length - start >= 32u64 {
     mutable out: [u8; 32] = |loading|::bytes32_zero();
     copy_loop(@src[start..(start + 32u64)], @mutable out, 0u64);
     out
@@ -397,8 +390,7 @@ machine read_fixed32(
         byte_index: u64
     )
         requires slice.length == 32u64 && byte_index <= 32u64
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             true -> {
                 out[byte_index] = slice[byte_index];
@@ -434,8 +426,7 @@ public machine decode_debug_map(
         path_pool_out: @mutable [u8],
         sites_out: @mutable [DebugSiteRecord]
     ) -> DebugMapDecodeResult
-        requires encoded.length >= DEBUG_MAP_HEADER_BYTES
-    {
+        requires encoded.length >= DEBUG_MAP_HEADER_BYTES {
         let magic_ok: bool = encoded[0u64] == DEBUG_MAP_MAGIC[0] && encoded[1u64] == DEBUG_MAP_MAGIC[1] && encoded[2u64] == DEBUG_MAP_MAGIC[2]
             && encoded[3u64] == DEBUG_MAP_MAGIC[3] && encoded[4u64] == DEBUG_MAP_MAGIC[4] && encoded[5u64] == DEBUG_MAP_MAGIC[5] && encoded[6u64] == DEBUG_MAP_MAGIC[6]
             && encoded[7u64] == DEBUG_MAP_MAGIC[7];
@@ -491,8 +482,7 @@ public machine decode_debug_map(
         path_pool_out: @mutable [u8],
         sites_out: @mutable [DebugSiteRecord]
     ) -> DebugMapDecodeResult
-        requires file_count <= files_out.length
-    {
+        requires file_count <= files_out.length {
         mutable path_cursor: PathCursor = PathCursor { written: 0u64 };
         let files_status: u8 = read_files_loop(reader, encoded, file_count, 0u64, files_out, path_pool_out, @mutable path_cursor);
         transition files_status != DEBUG_MAP_OK {
@@ -559,8 +549,7 @@ public machine decode_debug_map(
         path_cursor: @mutable PathCursor
     ) -> u8
         requires file_index <= file_count && file_count <= files_out.length
-        terminates by file_count - file_index
-    {
+        terminates by file_count - file_index {
         transition file_index < file_count {
             true -> {
                 let id_res: |records|::ReadU32Result = |records|::read_u32(reader, encoded);
@@ -642,8 +631,7 @@ public machine decode_debug_map(
         sites_out: @mutable [DebugSiteRecord]
     ) -> u8
         requires site_index <= site_count && site_count <= sites_out.length
-        terminates by site_count - site_index
-    {
+        terminates by site_count - site_index {
         transition site_index < site_count {
             true -> {
                 let tag_res: |records|::ReadU8Result = |records|::read_u8(reader, encoded);

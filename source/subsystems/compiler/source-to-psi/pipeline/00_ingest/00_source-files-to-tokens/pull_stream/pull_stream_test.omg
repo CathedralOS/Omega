@@ -14,25 +14,24 @@ public trait PullStreamTests {
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_pull_stream_ring_lookahead_drain_and_cold_spans()
     satisfies PullStreamTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "/* nested /* comment */ */ machine add(x: u64) -> u64 { // line\n    x +% 42u64\n}";
     mutable cursor: |pull|::PullLexerCursor = |pull|::pull_cursor_init(source, 1u32);
 
@@ -63,8 +62,7 @@ public machine test_pull_stream_ring_lookahead_drain_and_cold_spans()
 
 public machine test_pull_stream_refuses_unterminated_block_comment_and_bad_token()
     satisfies PullStreamTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let bad_comment: @[u8] = "/* unterminated";
     mutable comment_cursor: |pull|::PullLexerCursor = |pull|::pull_cursor_init(bad_comment, 2u32);
     let comment_entry: |pull|::PullTokenEntry = |pull|::pull_cursor_advance(bad_comment, @mutable comment_cursor);

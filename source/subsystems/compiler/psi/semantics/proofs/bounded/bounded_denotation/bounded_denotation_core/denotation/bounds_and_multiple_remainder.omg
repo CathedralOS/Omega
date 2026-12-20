@@ -174,8 +174,7 @@ public machine u128_naf_weight(
         hi: u64,
         bit_index: u64
     ) -> u8
-        ensures result <= 1u8
-    {
+        ensures result <= 1u8 {
         match bit_index < 64u64 {
             true -> ((lo >> bit_index) & 1u64) as u8,
             false ->
@@ -196,8 +195,7 @@ public machine u128_naf_weight(
         requires bit_index <= 129u64
         requires weight <= bit_index
         requires carry <= 1u8
-        terminates by 129u64 - bit_index
-    {
+        terminates by 129u64 - bit_index {
         transition bit_index < 129u64 {
             true -> {
                 let bit: u8 = bit_at(lo, hi, bit_index);
@@ -417,8 +415,7 @@ public machine validate_chain_witness_arity(
         acc: u64
     ) -> u64
         requires idx <= flags.length && acc <= idx
-        terminates by flags.length - idx
-    {
+        terminates by flags.length - idx {
         transition idx < flags.length {
             true -> {
                 let next_acc: u64 = match flags[idx] {
@@ -588,8 +585,7 @@ public machine known_divisible_get(
         idx: u64
     ) -> KnownDivisibleLookup
         requires limit <= entries.length && idx <= limit
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         transition idx < limit {
             true -> {
                 let e: KnownDivisibleEntry = entries[idx];
@@ -705,8 +701,7 @@ public machine poly_term_is_divisible(
         idx: u64
     ) -> bool
         requires var_types.length == var_ids.length && idx <= var_types.length
-        terminates by var_types.length - idx
-    {
+        terminates by var_types.length - idx {
         transition idx < var_types.length {
             true ->
                 match known_divisible_get(known, var_types[idx], var_ids[idx]).found {
@@ -746,8 +741,7 @@ public machine poly_all_terms_divisible(
         requires coeffs.length == var_starts.length && coeffs.length == var_counts.length
         requires var_types.length == var_ids.length
         requires idx <= coeffs.length
-        terminates by coeffs.length - idx
-    {
+        terminates by coeffs.length - idx {
         transition idx < coeffs.length {
             true -> {
                 let start: u64 = var_starts[idx] as u64;

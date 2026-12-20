@@ -47,8 +47,7 @@ public machine external_coalescing_propagate_vector_ranges_csr_worklist(
     requires worklist.length >= slot_count + 1u64
     requires in_worklist.length >= slot_count
     requires pop_counts.length >= slot_count
-    ensures result.range_count <= vector_ranges.length
-{
+    ensures result.range_count <= vector_ranges.length {
     |ec|::propagate_vector_ranges_csr_worklist(
         slot_count,
         quads,
@@ -128,8 +127,7 @@ public machine external_coalescing_propagate_vector_slot_mask_with_scratch(
     adj_masks: @mutable [u64],
     worklist: @mutable [u64]
 ) -> u64
-    requires quad_count <= src_slots.length && quad_count <= dst_slots.length && adj_masks.length >= 64u64 && worklist.length >= 64u64
-{
+    requires quad_count <= src_slots.length && quad_count <= dst_slots.length && adj_masks.length >= 64u64 && worklist.length >= 64u64 {
     |ec|::propagate_vector_slot_mask_with_scratch(src_slots, dst_slots, quad_count, initial_mask, adj_masks, worklist)
 }
 
@@ -139,7 +137,6 @@ public machine external_coalescing_collect_slot_ptrs_in_block_into(
     is_multi_def: @[bool],
     out_ptrs: @mutable [u32]
 ) -> |ec|::CollectSlotPtrsResult
-    ensures result.count <= out_ptrs.length
-{
+    ensures result.count <= out_ptrs.length {
     |ec|::collect_slot_ptrs_in_block_into(insts, slot, is_multi_def, out_ptrs)
 }

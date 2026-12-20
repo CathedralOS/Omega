@@ -49,8 +49,7 @@ machine find_direct_leaf_iter(
     first_idx: u64
 ) -> MatchLeafOutcome
     requires idx <= leaves.length
-    terminates by leaves.length - idx
-{
+    terminates by leaves.length - idx {
     transition (idx >= leaves.length) {
         true -> MatchLeafOutcome { count: count, first_idx: first_idx },
         false -> {

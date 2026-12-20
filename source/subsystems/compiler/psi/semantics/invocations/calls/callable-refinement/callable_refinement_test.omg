@@ -8,25 +8,24 @@ public trait CallableRefinementTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
     }
+
     machine ok() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_substitutions_normalization_and_goals()
     satisfies CallableRefinementTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let req_order: [u64; 2] = [0u64, 1u64];
     let sel_order: [u64; 2] = [0u64, 1u64];
     let req_scalars: [|cr|::ScalarFormal; 2] = [
@@ -202,8 +201,7 @@ public machine test_substitutions_normalization_and_goals()
 
 public machine test_evidence_correspondence_and_roster()
     satisfies CallableRefinementTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let decls: [|cr|::PropDeclaration; 1] = [|cr|::PropDeclaration { id: 1u64, body_hash: 999u64 }];
     let terms: [|cr|::EvidenceTerm; 2] = [
         |cr|::EvidenceTerm { id: 10u64, interface_hash: 55u64, proposition_id: 100u64 },
@@ -398,8 +396,7 @@ machine fill_atom_correspondence_loop(
 )
     requires step <= limit && limit <= 64u64
     terminates by limit - step
-    crashes? Trap
-{
+    crashes? Trap {
     transition step == limit {
         true -> {},
         false -> {
@@ -419,8 +416,7 @@ machine fill_retained_obligations_loop(
 )
     requires step <= limit && limit <= 64u64
     terminates by limit - step
-    crashes? Trap
-{
+    crashes? Trap {
     transition step == limit {
         true -> {},
         false -> {
@@ -434,8 +430,7 @@ machine fill_retained_obligations_loop(
 
 public machine test_atom_correspondence_and_retained_obligation_tables()
     satisfies CallableRefinementTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable atoms: |cr|::AtomCorrespondenceTable = |cr|::atom_correspondence_table_new();
     fill_atom_correspondence_loop(@mutable atoms, 0u64, 16u64);
     require_true(!atoms.promoted && atoms.entry_count == 16u64);
@@ -456,8 +451,7 @@ public machine test_atom_correspondence_and_retained_obligation_tables()
 
 public machine test_unbounded_refinement_tables_beyond_64_entries()
     satisfies CallableRefinementTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Unbounded AtomCorrespondence slice table with 80 entries (> legacy 64 cap)
     //    and prime-191 u32 slot table pre-dirtied to verify clearing on promotion.
     mutable atom_hdr: |cr|::RefinementTableHeader = |cr|::refinement_table_header_new();
@@ -512,8 +506,7 @@ public machine test_unbounded_refinement_tables_beyond_64_entries()
     )
         requires step <= limit && limit <= 80u64
         terminates by limit - step
-        crashes? Trap
-    {
+        crashes? Trap {
         transition step == limit {
             true -> {},
             false -> {
@@ -535,8 +528,7 @@ public machine test_unbounded_refinement_tables_beyond_64_entries()
     )
         requires step <= limit && limit <= 80u64
         terminates by limit - step
-        crashes? Trap
-    {
+        crashes? Trap {
         transition step == limit {
             true -> {},
             false -> {

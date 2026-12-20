@@ -133,8 +133,7 @@ public machine structural_parameter(
     parameters: @[StructuralParameterDesc],
     place: u64
 ) -> u64
-    ensures result <= parameters.length
-{
+    ensures result <= parameters.length {
     let start: u64 = block.struct_param_start;
     let count: u64 = block.struct_param_len;
     transition {
@@ -151,8 +150,7 @@ public machine structural_parameter(
     ) -> u64
         requires index <= end && end <= parameters.length
         ensures result <= end && result <= parameters.length
-        terminates by end - index
-    {
+        terminates by end - index {
         transition {
             index == end -> 0u64,
             parameters[index].place != place -> scan(parameters, index + 1u64, end, place),
@@ -168,8 +166,7 @@ public machine structural_binding(
     bindings: @[StructuralBindingDesc],
     parameter: u64
 ) -> u64
-    ensures result <= bindings.length
-{
+    ensures result <= bindings.length {
     let start: u64 = successor.binding_start;
     let count: u64 = successor.binding_len;
     transition {
@@ -186,8 +183,7 @@ public machine structural_binding(
     ) -> u64
         requires index <= end && end <= bindings.length
         ensures result <= end && result <= bindings.length
-        terminates by end - index
-    {
+        terminates by end - index {
         transition {
             index == end -> 0u64,
             bindings[index].parameter != parameter -> scan(bindings, index + 1u64, end, parameter),
@@ -221,8 +217,7 @@ public machine graph_operation_count(
     ) -> u64
         requires i <= end && end <=
         blocks.length
-        terminates by end - i
-    {
+        terminates by end - i {
         transition i < end {
             true -> {
                 let n: u64 = blocks[i].op_len;

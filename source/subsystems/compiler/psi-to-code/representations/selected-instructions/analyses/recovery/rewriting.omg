@@ -82,8 +82,7 @@ machine last_def_scan_loop(
     best_pos: u64
 ) -> LastDefResult
     requires op_len <= operands.length && idx <= op_len
-    terminates by op_len - idx
-{
+    terminates by op_len - idx {
     transition (idx >= op_len) {
         true -> LastDefResult { found: found, position: best_pos },
         false -> {
@@ -117,8 +116,7 @@ machine count_register_occurrences_capped(
     count: u64
 ) -> u64
     requires op_len <= operands.length && idx <= op_len && count <= 2u64
-    terminates by op_len - idx
-{
+    terminates by op_len - idx {
     transition (count > 1u64 || idx >= op_len) {
         true -> count,
         false -> {
@@ -149,8 +147,7 @@ machine validate_settlements_loop(
     body_len: u32
 ) -> bool
     requires len <= rows.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx >= len) {
         true -> true,
         false -> {
@@ -171,8 +168,7 @@ machine apply_shift_settlements_loop(
     removed: u32
 )
     requires len <= rows.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx >= len) {
         true -> {},
         false -> {

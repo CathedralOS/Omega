@@ -40,8 +40,7 @@ machine find_body_instr_step(
     idx: u64
 ) -> u64
     requires idx <= body_len
-    terminates by body_len - idx
-{
+    terminates by body_len - idx {
     match idx < body_len && idx < body.length {
         false -> body_len,
         true ->
@@ -115,8 +114,7 @@ machine has_duplicate_use_before(
     operand_slot: u64
 ) -> bool
     requires idx <= end_pos && end_pos <= future_uses.length
-    terminates by end_pos - idx
-{
+    terminates by end_pos - idx {
     match idx < end_pos {
         false -> false,
         true -> {
@@ -142,8 +140,7 @@ machine validate_all_uses_step(
     first_pos: u64
 ) -> bool
     requires body_len <= body.length && off <= future_uses.length && len <= future_uses.length - off && step <= len
-    terminates by len - step
-{
+    terminates by len - step {
     match step < len {
         false -> true,
         true -> {
@@ -184,8 +181,7 @@ machine settlements_can_shift_step(
     idx: u64
 ) -> bool
     requires idx <= settlements.length
-    terminates by settlements.length - idx
-{
+    terminates by settlements.length - idx {
     match idx < settlements.length {
         false -> true,
         true -> {
@@ -210,8 +206,7 @@ machine rewrite_all_uses_step(
     fresh_vreg: u64
 ) -> bool
     requires off <= future_uses.length && len <= future_uses.length - off && step <= len
-    terminates by len - step
-{
+    terminates by len - step {
     match step < len {
         false -> true,
         true -> {
@@ -232,8 +227,7 @@ machine shift_settlements_step(
     idx: u64
 )
     requires idx <= settlements.length
-    terminates by settlements.length - idx
-{
+    terminates by settlements.length - idx {
     match idx < settlements.length {
         true -> {
             let s: BoundarySettlementRow = settlements[idx];
@@ -257,8 +251,7 @@ machine shift_body_right_step(
     insert_at: u64,
     cur: u64
 )
-    terminates by cur
-{
+    terminates by cur {
     match cur > insert_at && cur < body.length {
         true -> {
             body[cur] = body[cur - 1u64];
@@ -278,8 +271,7 @@ machine any_use_hits_terminator_step(
     step: u64
 ) -> bool
     requires body_len <= body.length && off <= future_uses.length && len <= future_uses.length - off && step <= len
-    terminates by len - step
-{
+    terminates by len - step {
     match step < len {
         false -> false,
         true -> {

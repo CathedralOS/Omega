@@ -8,25 +8,24 @@ public trait OperationalDependenciesTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
     }
+
     machine ok() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_ceilings_crash_routes_and_forwarded_deps()
     satisfies OperationalDependenciesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // fixed_ceilings clears Some(true) when parameter-dependent under an application.
     let c1: |od|::CeilingPair = |od|::fixed_ceilings(|od|::CEILING_TRUE, |od|::CEILING_TRUE, true, true, false);
     require_true(c1.suspension == |od|::CEILING_NONE);
@@ -263,8 +262,7 @@ public machine test_ceilings_crash_routes_and_forwarded_deps()
 
 public machine test_published_parameter_window()
     satisfies OperationalDependenciesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let required: [u64; 1] = [0u64];
     let published: [u64; 2] = [7u64, 0u64];
     let valid: |od|::ContractDepSlice = |od|::ContractDepSlice { start: 1u64, len: 1u64, .. };
@@ -285,8 +283,7 @@ public machine test_published_parameter_window()
 
 public machine test_normalize_repeated_binders()
     satisfies OperationalDependenciesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable parameters: [u64; 7] = [5u64, 1u64, 0u64, 5u64, 3u64, 0u64, 1u64];
     let count: u64 = |od|::normalize_dep(false, @mutable parameters[..], 7u64);
     require_true(count == 4u64);
@@ -296,8 +293,7 @@ public machine test_normalize_repeated_binders()
 
 public machine test_aggregate_proof_matching()
     satisfies OperationalDependenciesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Types:
     // 0: Scalar u64 (id 1, identity 100)
     // 1: FixedArray<Scalar, 2> (id 2, identity 200)
@@ -598,8 +594,7 @@ machine fill_dirty_finish_flags(
     dirty_value: u8
 )
     requires flag_cursor <= flags.length
-    terminates by flags.length - flag_cursor
-{
+    terminates by flags.length - flag_cursor {
     transition flag_cursor == flags.length {
         true -> {},
         false -> {
@@ -623,8 +618,7 @@ machine build_deep_aggregate_chain(
     requires chain_len <= terms.length
     requires chain_len <= field_terms.length
     requires chain_len <= 1000u64
-    terminates by chain_len - node_cursor
-{
+    terminates by chain_len - node_cursor {
     transition node_cursor == chain_len {
         true -> {},
         false -> {
@@ -676,8 +670,7 @@ machine build_deep_aggregate_chain(
 
 public machine test_aggregate_proof_matches_unbounded_scratch_past_64_cap()
     satisfies OperationalDependenciesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable scratch: DeepAggregateScratch = DeepAggregateScratch { .. };
     let empty_formals: [|od|::ProofFormalRow; 0] = [];
     let empty_array_elems: [u64; 0] = [];

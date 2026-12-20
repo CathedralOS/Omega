@@ -16,8 +16,7 @@ machine assert_true(
     condition: bool
 )
     ensures condition
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -158,8 +157,7 @@ machine make_supplier(
 
 public machine test_bridged_integer_and_refusal_classification()
     satisfies DeclarationsAndSearchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1:1 with Rust `the_bridge_takes_only_two_operands_of_one_integer_type`.
     let narrow_i32: |equality_core|::ScalarTypeSpec = make_int_scalar(true, 32u64, false);
     let wide_i64: |equality_core|::ScalarTypeSpec = make_int_scalar(true, 64u64, false);
@@ -215,8 +213,7 @@ public machine test_bridged_integer_and_refusal_classification()
 
 public machine test_declaration_table_gating_and_type_checks()
     satisfies DeclarationsAndSearchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable nodes: [|abstraction|::TermNode; 32];
     mutable entries: [|equality_core|::DeclarationEntry; 16];
     // 0: TypeA, 1: TypeB
@@ -350,8 +347,7 @@ public machine test_declaration_table_gating_and_type_checks()
 
 public machine test_product_tuples_field_paths_and_cycles()
     satisfies DeclarationsAndSearchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable nodes: [|abstraction|::TermNode; 64];
     nodes[0u64] = make_constant_node(1u64);
     nodes[1u64] = make_constant_node(2u64);
@@ -486,8 +482,7 @@ public machine test_product_tuples_field_paths_and_cycles()
 
 public machine test_law_citation_validation_and_identity_table_laws()
     satisfies DeclarationsAndSearchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable nodes: [|abstraction|::TermNode; 64];
     // 0: law_handle, 1: arg_a, 2: arg_b, 3: add_op, 4: mul_op, 5: law_comm, 6: law_assoc, 7: law_dist, 8: law_unit
     nodes[0u64] = make_constant_node(50u64);
@@ -682,8 +677,7 @@ public machine test_law_citation_validation_and_identity_table_laws()
 
 public machine test_discharge_filters_and_connected_scalar_closure()
     satisfies DeclarationsAndSearchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let i32_type: |equality_core|::ScalarTypeSpec = make_int_scalar(true, 32u64, false);
     let f64_type: |equality_core|::ScalarTypeSpec = make_float_scalar(64u64);
     let dummy_type: |equality_core|::ScalarTypeSpec = make_bool_scalar();
@@ -811,8 +805,7 @@ public machine test_discharge_filters_and_connected_scalar_closure()
 
 public machine test_plug_occurs_order_first_rewrite_and_quantified_instances()
     satisfies DeclarationsAndSearchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable nodes: [|abstraction|::TermNode; 64];
     // 0: f, 1: a, 2: b, 3: f(a), 4: f(b), 5: Two, 6: Var(0), 7: lam(Two, f(a)), 8: f(Var(0)), 9: lam(Two, f(Var(0)))
     nodes[0u64] = make_constant_node(10u64);
@@ -880,8 +873,7 @@ public machine test_plug_occurs_order_first_rewrite_and_quantified_instances()
 
 public machine test_bounded_congruence_transitivity_ac_search_and_completion()
     satisfies DeclarationsAndSearchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable nodes: [|abstraction|::TermNode; 256];
     // 0: f, 1: a, 2: b, 3: c, 4: d, 5: Two, 6: f(a), 7: f(d), 8: lam(Two, f(a)), 9: lam(Two, f(d))
     // 10: add, 11: mul, 12: zero, 13: add(a, zero)
@@ -1057,8 +1049,7 @@ public machine test_bounded_congruence_transitivity_ac_search_and_completion()
 
 public machine test_finite_sum_equality_product_decomposition_and_quotient_fallback()
     satisfies DeclarationsAndSearchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable nodes: [|abstraction|::TermNode; 256];
     // 0: Two, 1: left_sum, 2: right_sum, 3: TwoZero, 4: left_rec, 5: right_rec, 6: rep_left, 7: rep_right
     nodes[0u64] = make_two_node();
@@ -1295,8 +1286,7 @@ public machine test_finite_sum_equality_product_decomposition_and_quotient_fallb
 
 public machine test_licensed_multi_attempt_and_expansion_budget()
     satisfies DeclarationsAndSearchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable nodes: [|abstraction|::TermNode; 64];
     // 0: add, 1: mul, 2: a, 3: b, 4: c, 5: d, 6: e, 7: unused_op
     nodes[0u64] = make_constant_node(10u64);
@@ -1365,8 +1355,7 @@ public machine test_licensed_multi_attempt_and_expansion_budget()
 
 public machine test_named_entry_bucket_index_lookup_and_collisions()
     satisfies DeclarationsAndSearchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_carrier: |equality_core|::FieldCarrierSpec = make_scalar_carrier(make_int_scalar(false, 64u64, false));
     let no_supplier: |equality_core|::SupplierId = |equality_core|::SupplierId { has_supplier: false, arena_index: 0u64, generation: 0u64 };
     let key0: |equality_core|::NamedKey = |equality_core|::NamedKey {
@@ -1455,8 +1444,7 @@ machine insert_reverse_record_decls_step(
 ) -> bool
     requires base_record_id <= 500u64
     requires remaining <= 100u64
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true -> true,
         false -> {
@@ -1479,8 +1467,7 @@ machine verify_record_decls_step(
 ) -> bool
     requires cursor <= limit
     requires limit <= 500u64
-    terminates by limit - cursor
-{
+    terminates by limit - cursor {
     transition cursor == limit {
         true -> true,
         false -> {
@@ -1504,8 +1491,7 @@ machine verify_record_decls_step(
 
 public machine test_record_declaration_table_inline_overwrite_and_spill()
     satisfies DeclarationsAndSearchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let zero_entry: |equality_core|::RecordDeclarationEntry = |equality_core|::RecordDeclarationEntry { record_id: 0u64, declaration_handle: 0u64 };
     mutable entries: [|equality_core|::RecordDeclarationEntry; 24] = [
         zero_entry,
@@ -1630,8 +1616,7 @@ machine fill_bool_flags_step(
     idx: u64
 )
     requires idx <= flags.length
-    terminates by flags.length - idx
-{
+    terminates by flags.length - idx {
     match idx == flags.length {
         true -> {},
         false -> {
@@ -1654,8 +1639,7 @@ machine init_many_binders_step(
     requires count <= binders.length
     requires count <= orig_vals.length
     requires count <= actual_vals.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx == count {
         true -> {},
         false -> {
@@ -1690,8 +1674,7 @@ machine init_scalar_chain_premises_step(
     requires idx <= count
     requires count <= 1024u64
     requires count <= premises.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx == count {
         true -> {},
         false -> {
@@ -1735,8 +1718,7 @@ machine build_right_apply_chain_step(
 ) -> u64
     requires idx <= depth
     requires depth <= slots.length
-    terminates by depth - idx
-{
+    terminates by depth - idx {
     match idx == depth || node_count >= nodes.length {
         true -> current_term,
         false -> {
@@ -1749,8 +1731,7 @@ machine build_right_apply_chain_step(
 
 public machine test_unbounded_slice_citation_scalar_closure_order_and_rewrite()
     satisfies DeclarationsAndSearchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. validate_and_instantiate_law_citation_slice beyond old 32-binder cap with dirty bound_flags.
     mutable cite_nodes: [|abstraction|::TermNode; 64];
     cite_nodes[0u64] = make_constant_node(10u64);
@@ -1910,8 +1891,7 @@ machine init_constant_chain_nodes_step(
     requires idx <= count
     requires count <= 512u64
     requires count <= nodes.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx == count {
         true -> {},
         false -> {
@@ -1929,8 +1909,7 @@ machine init_constant_chain_rules_step(
     requires idx <= count
     requires count <= 512u64
     requires count <= rules.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx == count {
         true -> {},
         false -> {
@@ -1956,8 +1935,7 @@ machine init_deep_product_chain_step(
     requires depth <= 64u64
     requires depth <= records.length
     requires depth <= fields.length
-    terminates by depth - idx
-{
+    terminates by depth - idx {
     match idx == depth {
         true -> {},
         false -> {
@@ -1992,8 +1970,7 @@ machine init_deep_product_chain_step(
 
 public machine test_unbounded_slice_search_equality()
     satisfies DeclarationsAndSearchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 70-step equality chain (c0 = c1 = ... = c70), exceeding legacy 64-rule and 64-reached caps.
     mutable nodes: [|abstraction|::TermNode; 256];
     init_constant_chain_nodes_step(@mutable nodes[..], 71u64, 0u64);
@@ -2072,8 +2049,7 @@ public machine test_unbounded_slice_search_equality()
 
 public machine test_unbounded_slice_settle_and_completion()
     satisfies DeclarationsAndSearchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable nodes: [|abstraction|::TermNode; 256];
     init_constant_chain_nodes_step(@mutable nodes[..], 71u64, 0u64);
     mutable chain_rules: [|equality_core|::EqualityRule; 70];
@@ -2153,8 +2129,7 @@ public machine test_unbounded_slice_settle_and_completion()
 
 public machine test_unbounded_slice_licensed_equality()
     satisfies DeclarationsAndSearchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable nodes: [|abstraction|::TermNode; 16];
     init_constant_chain_nodes_step(@mutable nodes[..], 4u64, 0u64);
     mutable chain_rules: [|equality_core|::EqualityRule; 2];
@@ -2212,8 +2187,7 @@ public machine test_unbounded_slice_licensed_equality()
 
 public machine test_unbounded_slice_product_decomposition()
     satisfies DeclarationsAndSearchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // prove_identity_with_decomposition_slice descends 18 nested product levels (> legacy 16-frame cap).
     mutable deep_nodes: [|abstraction|::TermNode; 256];
     deep_nodes[0u64] = make_constant_node(11u64);

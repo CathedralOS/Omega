@@ -24,8 +24,7 @@ machine min_u64(
     b: u64
 ) -> u64
     ensures result <= a
-    ensures result <= b
-{
+    ensures result <= b {
     transition (a < b) {
         true -> a,
         false -> b
@@ -36,8 +35,7 @@ machine sat_inc_8(
     n: u64
 ) -> u64
     requires n <= MAX_OP_FRONTIER
-    ensures result <= MAX_OP_FRONTIER
-{
+    ensures result <= MAX_OP_FRONTIER {
     transition (n < MAX_OP_FRONTIER) {
         true -> {
             n + 1u64
@@ -56,8 +54,7 @@ machine lower_bound_op_place(
     requires hi <= MAX_OP_FRONTIER
     requires lo <= hi
     requires span <= hi - lo
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> lo,
         false -> {
@@ -158,8 +155,7 @@ machine scan_op_affine(
 ) -> OperandStageResult
     requires pos <= MAX_OP_FRONTIER
     requires inspected <= MAX_OP_FRONTIER
-    terminates by MAX_OP_FRONTIER - pos
-{
+    terminates by MAX_OP_FRONTIER - pos {
     transition (pos >= len || pos >= MAX_OP_FRONTIER) {
         true -> OperandStageResult {
                 status: OP_STAGE_OK,
@@ -203,8 +199,7 @@ machine lower_bound_operand_place_slice(
     requires high_index <= rows.length
     requires low_index <= high_index
     ensures result <= high_index
-    terminates by high_index - low_index
-{
+    terminates by high_index - low_index {
     transition (low_index == high_index) {
         true -> low_index,
         false -> {
@@ -237,8 +232,7 @@ machine scan_operand_affine_slice(
 ) -> OperandStageResult
     requires frontier_len <= frontier.length
     requires row_index <= frontier_len
-    terminates by frontier_len - row_index
-{
+    terminates by frontier_len - row_index {
     transition (row_index >= frontier_len) {
         true -> OperandStageResult {
                 status: OP_STAGE_OK,

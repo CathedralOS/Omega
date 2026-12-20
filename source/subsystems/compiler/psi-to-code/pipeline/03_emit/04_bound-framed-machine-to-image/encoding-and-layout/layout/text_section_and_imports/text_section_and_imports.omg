@@ -68,8 +68,7 @@ machine sift_down_import_keys(
     heap_count: u64
 )
     requires heap_count <= items.length && root_index < heap_count
-    terminates by heap_count - root_index
-{
+    terminates by heap_count - root_index {
     let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -105,8 +104,7 @@ machine build_import_keys_heap(
     item_count: u64
 )
     requires item_count <= items.length && remaining_roots <= item_count
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -122,8 +120,7 @@ machine drain_import_keys_heap(
     heap_count: u64
 )
     requires heap_count <= items.length
-    terminates by heap_count
-{
+    terminates by heap_count {
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -141,8 +138,7 @@ machine sort_import_keys_heapsort(
     items: @mutable [NormalizedImportDecl],
     item_count: u64
 )
-    requires item_count <= items.length
-{
+    requires item_count <= items.length {
     match item_count <= 1u64 {
         true -> {},
         false -> {
@@ -160,8 +156,7 @@ machine dedup_and_assign_symbols_loop(
     write_idx: u64
 ) -> u64
     requires count <= items.length && read_idx <= count && write_idx <= read_idx && function_count <= 0xffffffffu64 && count <= 0xffffffffu64
-    terminates by count - read_idx
-{
+    terminates by count - read_idx {
     match read_idx >= count {
         true -> write_idx,
         false -> {
@@ -189,8 +184,7 @@ machine find_import_symbol_bsearch(
     span: u64
 ) -> u64
     requires lo <= imports.length && span <= imports.length - lo
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> 0u64,
         false -> {
@@ -221,8 +215,7 @@ machine find_import_symbol(
     boundary: u64,
     ordinal: u64
 ) -> u64
-    requires import_count <= imports.length
-{
+    requires import_count <= imports.length {
     match import_count == 1u64 {
         true -> {
             let decl: NormalizedImportDecl = imports[0u64];
@@ -248,8 +241,7 @@ machine validate_and_count_foreign_fields(
     fixed_count: u64
 ) -> PartitionCounts
     requires index <= fields.length && imp_count <= index && fixed_count <= index && fields.length <= 1073741824u64
-    terminates by fields.length - index
-{
+    terminates by fields.length - index {
     match index >= fields.length {
         true -> PartitionCounts {
                 ok: true,
@@ -278,8 +270,7 @@ machine collect_import_keys_loop(
     fixed_count: u64
 ) -> PartitionCounts
     requires index <= fields.length && imp_count <= out_imports.length && imp_count <= index && fixed_count <= index && fields.length <= 1073741824u64
-    terminates by fields.length - index
-{
+    terminates by fields.length - index {
     match index >= fields.length {
         true -> PartitionCounts {
                 ok: true,
@@ -316,8 +307,7 @@ machine bind_import_fields_loop(
     written: u64
 ) -> BuildImportsResult
     requires index <= fields.length && import_count <= imports.length && written <= out_bindings.length && fields.length <= 1073741824u64
-    terminates by fields.length - index
-{
+    terminates by fields.length - index {
     match index >= fields.length {
         true -> BuildImportsResult {
                 ok: true,
@@ -364,8 +354,7 @@ machine import_keys_sorted_loop(
     index: u64
 ) -> bool
     requires count <= items.length && index <= count && count <= 1073741824u64
-    terminates by count - index
-{
+    terminates by count - index {
     match index + 1u64 >= count {
         true -> true,
         false ->
@@ -459,8 +448,7 @@ machine validate_imports_canonical_loop(
     index: u64
 ) -> bool
     requires index <= imports.length && function_count <= 0xffffffffu64 && imports.length <= 1073741824u64
-    terminates by imports.length - index
-{
+    terminates by imports.length - index {
     match index >= imports.length {
         true -> true,
         false -> {
@@ -489,8 +477,7 @@ machine clear_seen_overflow_loop(
     index: u64
 )
     requires count <= seen.length && index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     match index >= count {
         true -> {},
         false -> {
@@ -522,8 +509,7 @@ machine validate_bound_fields_loop(
         && imports.length <= 1073741824u64
         && bindings.length <= 1073741824u64
         && (imports.length <= 64u64 || imports.length <= seen_overflow.length)
-    terminates by fields.length - field_idx
-{
+    terminates by fields.length - field_idx {
     match field_idx >= fields.length {
         true -> bound_idx == bindings.length && fixed_seen == expected_fixed_activation_count && used_count == imports.length,
         false -> {
@@ -713,8 +699,7 @@ machine write_u32_le(
     offset: u64,
     value: u32
 )
-    requires out.length >= 4u64 && offset <= out.length - 4u64
-{
+    requires out.length >= 4u64 && offset <= out.length - 4u64 {
     out[offset] = (value & 0xffu32) as u8;
     out[offset + 1u64] = ((value >> 8u32) & 0xffu32) as u8;
     out[offset + 2u64] = ((value >> 16u32) & 0xffu32) as u8;

@@ -37,8 +37,7 @@ machine wasi32_read_command_line_slice(
     out_line: @mutable [u8]
 ) -> u64
     ensures result <= out_line.length
-    reaches |process|::ProcessArguments
-{
+    reaches |process|::ProcessArguments {
     mutable argc_buf: [u32; 1] = [0u32];
     mutable size_buf: [u32; 1] = [0u32];
     let argc_raw: u64 = address_of(@mutable argc_buf) as u64;
@@ -63,8 +62,7 @@ machine wasi32_read_command_line_slice(
     ) -> u64
         requires argc <= 256u64, buf_size <= 4096u64
         ensures result <= out_line.length
-        reaches |process|::ProcessArguments
-    {
+        reaches |process|::ProcessArguments {
         mutable ptrs: [u32; 256];
         mutable raw_buf: [u8; 4096];
         let ptrs_raw: u64 = address_of(@ptrs) as u64;
@@ -91,8 +89,7 @@ machine wasi32_read_command_line_slice(
     ) -> u64
         requires src <= buf_size, buf_size <= 4096u64, dst <= out_line.length
         ensures result <= out_line.length
-        terminates by buf_size - src
-    {
+        terminates by buf_size - src {
         transition src < buf_size && dst < out_line.length {
             true -> {
                 let b: u8 = raw_buf[src];
@@ -127,8 +124,7 @@ public Wasm32WasiCommandLine satisfies |arguments|::CommandLine {
         out_line: @mutable [u8]
     ) -> u64
         ensures result <= out_line.length
-        reaches |process|::ProcessArguments
-    {
+        reaches |process|::ProcessArguments {
         wasi32_read_command_line_slice(out_line)
     }
 }
@@ -138,8 +134,7 @@ public Wasm32WasiArgumentReader satisfies |arguments|::ProcessArgumentReader {
         index: u64,
         output: @mutable [u8]
     ) -> |arguments|::ArgumentRead
-        reaches |process|::ProcessArguments
-    {
+        reaches |process|::ProcessArguments {
         mutable argc_buf: [u32; 1] = [0u32];
         mutable size_buf: [u32; 1] = [0u32];
         let argc_raw: u64 = address_of(@mutable argc_buf) as u64;
@@ -163,8 +158,7 @@ public Wasm32WasiArgumentReader satisfies |arguments|::ProcessArgumentReader {
             argc: u64,
             buf_size: u64
         ) -> |arguments|::ArgumentRead
-            reaches |process|::ProcessArguments
-        {
+            reaches |process|::ProcessArguments {
             transition index >= argc {
                 true -> (|arguments|::ArgumentRead::End),
                 false -> check_cap(index, output, argc, buf_size)
@@ -178,8 +172,7 @@ public Wasm32WasiArgumentReader satisfies |arguments|::ProcessArgumentReader {
             buf_size: u64
         ) -> |arguments|::ArgumentRead
             requires index < argc
-            reaches |process|::ProcessArguments
-        {
+            reaches |process|::ProcessArguments {
             transition argc > 256u64 || buf_size > 4096u64 {
                 true -> (|arguments|::ArgumentRead::Error),
                 false -> read_all(index, output, argc, buf_size)
@@ -193,8 +186,7 @@ public Wasm32WasiArgumentReader satisfies |arguments|::ProcessArgumentReader {
             buf_size: u64
         ) -> |arguments|::ArgumentRead
             requires index < argc, argc <= 256u64, buf_size <= 4096u64
-            reaches |process|::ProcessArguments
-        {
+            reaches |process|::ProcessArguments {
             mutable ptrs: [u32; 256];
             mutable raw_buf: [u8; 4096];
             let ptrs_raw: u64 = address_of(@ptrs) as u64;
@@ -220,8 +212,7 @@ public Wasm32WasiArgumentReader satisfies |arguments|::ProcessArgumentReader {
             pos: u64
         ) -> |arguments|::ArgumentRead
             requires cur_idx <= pos, pos <= buf_size, buf_size <= 4096u64
-            terminates by buf_size - pos
-        {
+            terminates by buf_size - pos {
             transition cur_idx == target_idx {
                 true -> measure_and_copy(raw_buf, buf_size, pos, output),
                 false -> {
@@ -244,8 +235,7 @@ public Wasm32WasiArgumentReader satisfies |arguments|::ProcessArgumentReader {
             start: u64,
             output: @mutable [u8]
         ) -> |arguments|::ArgumentRead
-            requires start <= buf_size, buf_size <= 4096u64
-        {
+            requires start <= buf_size, buf_size <= 4096u64 {
             let end: u64 = argument_end(raw_buf, buf_size, start);
             let token: @[u8] = @raw_buf[start..end];
             transition token.length > output.length {
@@ -261,8 +251,7 @@ public Wasm32WasiArgumentReader satisfies |arguments|::ProcessArgumentReader {
         ) -> u64
             requires pos <= buf_size, buf_size <= 4096u64
             ensures pos <= result, result <= buf_size
-            terminates by buf_size - pos
-        {
+            terminates by buf_size - pos {
             transition pos < buf_size {
                 true -> {
                     transition raw_buf[pos] == 0u8 {
@@ -280,8 +269,7 @@ public Wasm32WasiArgumentReader satisfies |arguments|::ProcessArgumentReader {
             idx: u64
         ) -> |arguments|::ArgumentRead
             requires idx <= token.length, token.length <= output.length
-            terminates by token.length - idx
-        {
+            terminates by token.length - idx {
             transition idx < token.length {
                 true -> {
                     output[idx] = token[idx];

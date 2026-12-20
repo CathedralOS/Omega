@@ -12,8 +12,7 @@ public trait ElementViewReadTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -28,8 +27,7 @@ machine same_bytes(
     remaining: u64
 ) -> bool
     requires remaining <= left.length && remaining <= right.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0 -> true,
         left[remaining - 1] != right[remaining - 1] -> false,
@@ -39,8 +37,7 @@ machine same_bytes(
 
 public machine test_element_view_read_whole_descriptor()
     satisfies ElementViewReadTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Legacy encodings from Rust block_wire/element_view_tests.rs.
     mutable bytes: [u8; 46];
     mutable operation: |views|::ElementViewRead;
@@ -75,8 +72,7 @@ public machine test_element_view_read_whole_descriptor()
 
 public machine test_element_view_read_projected_descriptor()
     satisfies ElementViewReadTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Rust export of t.items[i].y. The descriptor selects field 6 and
     // the element selects field 2, on opposite sides of the three IDs.
     let expected: [u8; 64] = "\x5c\0\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\x02\x01\0\0\0\x01\x06\0\0\0\x01\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x02\0\0\0";
@@ -104,8 +100,7 @@ public machine test_element_view_read_projected_descriptor()
 
 public machine test_element_view_read_rejections()
     satisfies ElementViewReadTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bytes: [u8; 71];
     mutable operation: |views|::ElementViewRead;
     operation.source.place = 6;
@@ -167,8 +162,7 @@ public machine test_element_view_read_rejections()
         length: u64
     ) -> bool
         requires length <= input.length
-        terminates by length
-    {
+        terminates by length {
         transition {
             length == 0 -> true,
             !reject(@input[..length], |codec|::CODEC_ERR_UNEXPECTED_END) -> false,

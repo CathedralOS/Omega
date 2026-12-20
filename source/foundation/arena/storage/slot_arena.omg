@@ -43,8 +43,7 @@ public machine slot_arena_init(
         slot_index: u64
     )
         requires slot_index <= ARENA_MAX_SLOTS
-        terminates by ARENA_MAX_SLOTS - slot_index
-    {
+        terminates by ARENA_MAX_SLOTS - slot_index {
         transition slot_index < ARENA_MAX_SLOTS {
             true -> {
                 arena.generations[slot_index] = 0u32;
@@ -91,8 +90,7 @@ machine materialize_metadata(
         generation: u32
     )
         requires slot_index <= slot_count && slot_count <= ARENA_MAX_SLOTS
-        terminates by slot_count - slot_index
-    {
+        terminates by slot_count - slot_index {
         transition slot_index < slot_count {
             true -> {
                 arena.generations[slot_index] = generation;
@@ -218,8 +216,7 @@ public machine slot_arena_alloc_span(
         generation: u32
     )
         requires slot_index <= end_len && end_len <= ARENA_MAX_SLOTS
-        terminates by end_len - slot_index
-    {
+        terminates by end_len - slot_index {
         transition slot_index < end_len {
             true -> {
                 arena.generations[slot_index] = generation;
@@ -298,8 +295,7 @@ public machine slot_arena_span_valid(
         generation: u32
     ) -> bool
         requires slot_index <= end && end <= ARENA_MAX_SLOTS
-        terminates by end - slot_index
-    {
+        terminates by end - slot_index {
         transition slot_index < end {
             true ->
                 match arena.occupied[slot_index] && arena.generations[slot_index] == generation {
@@ -391,8 +387,7 @@ public machine slot_arena_clear(
         best_gen: u32
     ) -> u32
         requires slot_index <= slot_count && slot_count <= ARENA_MAX_SLOTS
-        terminates by slot_count - slot_index
-    {
+        terminates by slot_count - slot_index {
         transition slot_index < slot_count {
             true -> {
                 let slot_gen: u32 = arena.generations[slot_index];
@@ -421,8 +416,7 @@ public machine hierarchy_parents_acyclic_with_stats(
     state: @mutable [u8],
     chain: @mutable [u64]
 ) -> HierarchyAcyclicStats
-    requires parents.length <= state.length && parents.length <= chain.length
-{
+    requires parents.length <= state.length && parents.length <= chain.length {
     zero_state(state, 0u64, parents.length);
     check_all(parents, state, chain, 0u64, 0u64)
 
@@ -432,8 +426,7 @@ public machine hierarchy_parents_acyclic_with_stats(
         node_count: u64
     )
         requires node_index <= node_count && node_count <= state.length
-        terminates by node_count - node_index
-    {
+        terminates by node_count - node_index {
         transition node_index < node_count {
             true -> {
                 state [node_index] = 0u8;
@@ -460,8 +453,7 @@ public machine hierarchy_parents_acyclic_with_stats(
         chain_pushes: u64
     ) -> HierarchyAcyclicStats
         requires node_index <= parents.length && parents.length <= state.length && parents.length <= chain.length
-        terminates by parents.length - node_index
-    {
+        terminates by parents.length - node_index {
         transition node_index < parents.length {
             true ->
                 match state [node_index] == 2u8 {
@@ -513,8 +505,7 @@ public machine hierarchy_parents_acyclic_with_stats(
         chain_pushes: u64
     ) -> HierarchyAcyclicStats
         requires current_node < parents.length && chain_length <= parents.length && parents.length <= state.length && parents.length <= chain.length
-        terminates by parents.length - chain_length
-    {
+        terminates by parents.length - chain_length {
         match state [current_node] {
             2u8 -> {
                 mark_done(state, chain, 0u64, chain_length);
@@ -554,8 +545,7 @@ public machine hierarchy_parents_acyclic_with_stats(
         chain_length: u64
     )
         requires entry_index <= chain_length && chain_length <= chain.length
-        terminates by chain_length - entry_index
-    {
+        terminates by chain_length - entry_index {
         transition entry_index < chain_length {
             true -> {
                 let node_position: u64 = chain[entry_index];
@@ -577,8 +567,7 @@ public machine hierarchy_parents_acyclic(
     state: @mutable [u8],
     chain: @mutable [u64]
 ) -> bool
-    requires parents.length <= state.length && parents.length <= chain.length
-{
+    requires parents.length <= state.length && parents.length <= chain.length {
     hierarchy_parents_acyclic_with_stats(parents, state, chain).acyclic
 }
 
@@ -644,8 +633,7 @@ public machine slot_arena_validate_storage(
         all_fresh: bool
     ) -> u8
         requires idx <= generations.length
-        terminates by generations.length - idx
-    {
+        terminates by generations.length - idx {
         transition idx < generations.length {
             true -> {
                 let g: u32 = generations[idx];
@@ -668,8 +656,7 @@ public machine slot_arena_validate_storage(
         end: u64
     ) -> bool
         requires idx <= end && end <= occupied.length
-        terminates by end - idx
-    {
+        terminates by end - idx {
         transition idx < end {
             true ->
                 match !occupied[idx] {
@@ -686,8 +673,7 @@ public machine slot_arena_validate_storage(
         acc: u64
     ) -> u64
         requires idx <= occupied.length && acc <= idx
-        terminates by occupied.length - idx
-    {
+        terminates by occupied.length - idx {
         transition idx < occupied.length {
             true ->
                 match !occupied[idx] {
@@ -703,8 +689,7 @@ public machine slot_arena_validate_storage(
         occupied: @[bool],
         free_indices: @[u32]
     ) -> u8
-        requires item_count <= ARENA_MAX_SLOTS && occupied.length == item_count
-    {
+        requires item_count <= ARENA_MAX_SLOTS && occupied.length == item_count {
         match free_indices.length == 0u64 {
             true ->
                 match has_false(occupied, 0u64, item_count) {
@@ -754,8 +739,7 @@ public machine slot_arena_validate_storage(
         idx: u64
     ) -> u8
         requires item_count <= ARENA_MAX_SLOTS && occupied.length == item_count && idx <= free_indices.length
-        terminates by free_indices.length - idx
-    {
+        terminates by free_indices.length - idx {
         transition idx < free_indices.length {
             true -> {
                 let raw: u32 = free_indices[idx];
@@ -834,8 +818,7 @@ public machine slot_arena_view_init(
     )
         requires slot_index <= capacity
         requires capacity <= generations.length && capacity <= occupied.length && capacity <= free_indices.length
-        terminates by capacity - slot_index
-    {
+        terminates by capacity - slot_index {
         transition slot_index < capacity {
             true -> {
                 generations[slot_index] = 0u32;
@@ -880,8 +863,7 @@ machine slot_view_materialize_metadata(
         generation: u32
     )
         requires slot_index <= slot_count && slot_count <= generations.length && slot_count <= occupied.length
-        terminates by slot_count - slot_index
-    {
+        terminates by slot_count - slot_index {
         transition slot_index < slot_count {
             true -> {
                 generations[slot_index] = generation;
@@ -1082,8 +1064,7 @@ public machine slot_arena_view_grow(
         requires slot_index <= slot_count
         requires slot_count <= src_gen.length && slot_count <= src_occ.length
         requires slot_count <= dst_gen.length && slot_count <= dst_occ.length
-        terminates by slot_count - slot_index
-    {
+        terminates by slot_count - slot_index {
         transition slot_index < slot_count {
             true -> {
                 dst_gen[slot_index] = src_gen[slot_index];
@@ -1101,8 +1082,7 @@ public machine slot_arena_view_grow(
         free_count: u64
     )
         requires free_index <= free_count && free_count <= src_free.length && free_count <= dst_free.length
-        terminates by free_count - free_index
-    {
+        terminates by free_count - free_index {
         transition free_index < free_count {
             true -> {
                 dst_free[free_index] = src_free[free_index];

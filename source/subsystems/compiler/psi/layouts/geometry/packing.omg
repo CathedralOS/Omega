@@ -67,8 +67,7 @@ machine validate_pack_fields(
         field_index: u64
     ) -> PackResult
         requires field_index <= fields.length
-        terminates by fields.length - field_index
-    {
+        terminates by fields.length - field_index {
         transition field_index < fields.length {
             false -> {
                 let final_size: AlignResult = align_up(current_end_offset, alignment);
@@ -143,8 +142,7 @@ public machine pack_fields_at(
         field_index: u64
     )
         requires out_start <= out_offsets.length, fields.length <= out_offsets.length - out_start, field_index <= fields.length
-        terminates by fields.length - field_index
-    {
+        terminates by fields.length - field_index {
         transition field_index < fields.length {
             false -> {},
             true -> {
@@ -192,8 +190,7 @@ machine scan_case_field_alignment(
     payload_alignment: u64
 ) -> PayloadAlignmentResult
     requires case_field_index <= range.len
-    terminates by range.len - case_field_index
-{
+    terminates by range.len - case_field_index {
     transition case_field_index < range.len {
         false -> PayloadAlignmentResult { error: |geom|::AGG_ERR_NONE, alignment: payload_alignment },
         true -> {
@@ -218,8 +215,7 @@ machine find_payload_alignment(
     payload_alignment: u64
 ) -> PayloadAlignmentResult
     requires case_index <= case_field_ranges.length
-    terminates by case_field_ranges.length - case_index
-{
+    terminates by case_field_ranges.length - case_index {
     transition case_index < case_field_ranges.length {
         false -> PayloadAlignmentResult { error: |geom|::AGG_ERR_NONE, alignment: payload_alignment },
         true -> {
@@ -295,8 +291,7 @@ public machine conventional_sum_geometry(
         output_cursor: u64
     ) -> ConventionalSumResult
         requires case_index <= case_field_ranges.length, output_cursor <= out_case_offsets_capacity
-        terminates by case_field_ranges.length - case_index
-    {
+        terminates by case_field_ranges.length - case_index {
         transition case_index < case_field_ranges.length {
             false -> finish_sum(tag, common_count, common_geometry, payload_alignment, payload_offset, max_end_offset, case_field_ranges.length, output_cursor),
             true -> {
@@ -343,8 +338,7 @@ public machine conventional_sum_geometry(
         output_cursor: u64
     )
         requires case_field_ranges.length <= out_case_offset_ranges.length, case_index <= case_field_ranges.length
-        terminates by case_field_ranges.length - case_index
-    {
+        terminates by case_field_ranges.length - case_index {
         transition case_index < case_field_ranges.length {
             false -> {},
             true -> {

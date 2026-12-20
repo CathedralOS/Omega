@@ -48,8 +48,7 @@ machine trim(
     prefix: u64,
     windows: bool
 ) -> u64
-    terminates by end
-{
+    terminates by end {
     transition {
         end <= prefix || end > path.length -> end,
         separator(path[end - 1], windows) && end - 1 > prefix -> trim(path, end - 1, prefix, windows),
@@ -64,8 +63,7 @@ machine component(
     prefix: u64,
     windows: bool
 ) -> u64
-    terminates by end
-{
+    terminates by end {
     transition {
         end <= prefix || end > path.length || separator(path[end - 1], windows) -> end,
         _ -> component(path, end - 1, prefix, windows)
@@ -135,8 +133,7 @@ public machine check_root_length(
         server: bool
     ) -> u64
         requires index <= path.length
-        terminates by path.length - index
-    {
+        terminates by path.length - index {
         transition {
             index == path.length ->
                 match server {

@@ -358,8 +358,7 @@ machine bytes_range_eq(
     start: u64,
     end: u64
 ) -> bool
-    requires start <= end && end <= a.length && end <= b.length
-{
+    requires start <= end && end <= a.length && end <= b.length {
     let sa: @[u8] = @a[start..end];
     let sb: @[u8] = @b[start..end];
     cmp(sa, sb, 0u64)
@@ -370,8 +369,7 @@ machine bytes_range_eq(
         i: u64
     ) -> bool
         requires sa.length == sb.length && i <= sa.length
-        terminates by sa.length - i
-    {
+        terminates by sa.length - i {
         transition i < sa.length {
             true ->
                 match sa[i] == sb[i] {
@@ -406,8 +404,7 @@ machine is_sorted_spans(
 ) -> bool
     requires span_count <= spans.length
     requires span_index >= 1u64 && span_index <= span_count
-    terminates by span_count - span_index
-{
+    terminates by span_count - span_index {
     match span_index < span_count {
         false -> true,
         true ->
@@ -425,8 +422,7 @@ machine sift_down_span(
 )
     requires heap_count <= spans.length
     requires root_index < heap_count
-    terminates by heap_count - root_index
-{
+    terminates by heap_count - root_index {
     let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -463,8 +459,7 @@ machine heapify_spans(
 )
     requires span_count <= spans.length
     requires next_cursor <= span_count
-    terminates by next_cursor
-{
+    terminates by next_cursor {
     match next_cursor == 0u64 {
         true -> {},
         false -> {
@@ -480,8 +475,7 @@ machine extract_spans(
     heap_count: u64
 )
     requires heap_count <= spans.length
-    terminates by heap_count
-{
+    terminates by heap_count {
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -499,8 +493,7 @@ machine sort_spans_heapsort(
     spans: @mutable [SpanEntry],
     span_count: u64
 )
-    requires span_count <= spans.length
-{
+    requires span_count <= spans.length {
     match span_count <= 1u64 {
         true -> {},
         false ->
@@ -553,8 +546,7 @@ public machine validate_final_initialized_data_relocation_envelope_with_scratch(
         count: u64
     ) -> CollectRes
         requires i <= relocs.length && count <= spans.length
-        terminates by relocs.length - i
-    {
+        terminates by relocs.length - i {
         transition i < relocs.length {
             true -> {
                 let r: RelocationRecord = relocs[i];
@@ -599,8 +591,7 @@ public machine validate_final_initialized_data_relocation_envelope_with_scratch(
         cursor: u64
     ) -> u8
         requires encoded.length == final_bytes.length && n <= spans.length && i <= n && cursor <= encoded.length
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true -> {
                 let sp: SpanEntry = spans[i];
@@ -671,8 +662,7 @@ public machine validate_final_text_relocation_envelope_with_scratch(
         count: u64
     ) -> CollectRes
         requires i <= relocs.length && count <= spans.length
-        terminates by relocs.length - i
-    {
+        terminates by relocs.length - i {
         transition i < relocs.length {
             true -> {
                 let r: RelocationRecord = relocs[i];
@@ -718,8 +708,7 @@ public machine validate_final_text_relocation_envelope_with_scratch(
         width: u64
     ) -> bool
         requires encoded.length == final_prefix.length && width <= mask_bytes.length && width <= encoded.length && i <= width
-        terminates by width - i
-    {
+        terminates by width - i {
         transition i < width {
             true -> {
                 let changed: u8 = encoded[i] ^ final_prefix[i];
@@ -741,8 +730,7 @@ public machine validate_final_text_relocation_envelope_with_scratch(
         cursor: u64
     ) -> u8
         requires encoded.length == final_prefix.length && n <= spans.length && i <= n && cursor <= encoded.length
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true -> {
                 let sp: SpanEntry = spans[i];
@@ -821,8 +809,7 @@ machine copy_exact_bytes(
     source: @[u8],
     destination: @mutable [u8]
 )
-    requires source.length == destination.length
-{
+    requires source.length == destination.length {
     copy_step(source, destination, 0u64)
 
     machine copy_step(
@@ -831,8 +818,7 @@ machine copy_exact_bytes(
         index: u64
     )
         requires src.length == dst.length && index <= src.length
-        terminates by src.length - index
-    {
+        terminates by src.length - index {
         transition index < src.length {
             true -> {
                 dst[index] = src[index];
@@ -925,8 +911,7 @@ machine apply_relocation_in_window(
     local_offset: u64,
     site: RelocationPatchSite
 ) -> u8
-    requires window_length <= window.length
-{
+    requires window_length <= window.length {
     match site.kind {
         0u8 -> patch_absolute64(@mutable window[0u64..window_length], local_offset, site.target_addr),
         1u8 -> patch_x86_64_relative32(@mutable window[0u64..window_length], local_offset, window_vaddr, site.target_addr),
@@ -982,8 +967,7 @@ public machine patch_relocations_sliding_window(
         state: @mutable SlidingWindowState
     ) -> SlidingWindowResult
         requires site_index <= sites.length
-        terminates by sites.length - site_index
-    {
+        terminates by sites.length - site_index {
         transition site_index < sites.length {
             false -> {
                 let final_flush: u8 = flush_relocation_window(backing, @window[..], state);

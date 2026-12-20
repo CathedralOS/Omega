@@ -11,8 +11,7 @@ machine require_true(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         _ -> {
@@ -23,8 +22,7 @@ machine require_true(
 
 public machine test_canonical_proposition_order_and_crash_routes()
     satisfies OrderAndDomainsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Proposition tree validation:
     // 0: Leaf (order_key=10)
     // 1: SymmetricCompare (left=5 <= right=9, order_key=20)
@@ -147,8 +145,7 @@ public machine test_canonical_proposition_order_and_crash_routes()
 
 public machine test_domain_wire_tags_and_quotient_licenses()
     satisfies OrderAndDomainsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. ByteSequencePredicate bitmasks (0, 1, 2, 4, 8 valid; 3, 5 invalid)
     require_true(|dqw|::decode_optional_byte_predicate(0u8) == 0u8);
     require_true(|dqw|::decode_optional_byte_predicate(1u8) == 1u8);
@@ -236,8 +233,7 @@ public machine test_domain_wire_tags_and_quotient_licenses()
 
 public machine test_wired_order_and_domains_entrypoints()
     satisfies OrderAndDomainsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|ep|::order_and_domains_decode_multiplicity_tag(2u8) == 2u8);
     require_true(|ep|::order_and_domains_decode_multiplicity_tag(9u8) == 0u8);
 

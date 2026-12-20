@@ -119,7 +119,9 @@ public data SelectionJoin [copy] {
     question: u64;
     declaration: u64;
     original_target: u64;
+
     machine: u64;
+
     block_or_head: u64;
     site_kind: u8;
     site_id: u64;
@@ -144,6 +146,7 @@ public data EmittedBoundaryInfo [copy] {
 
 public data EmittedCallInfo [copy] {
     machine: u64;
+
     site_kind: u8;
     site_id: u64;
     site_ordinal: u32;
@@ -154,6 +157,7 @@ public data EmittedCallInfo [copy] {
 
 public data EmittedDescriptorInfo [copy] {
     machine: u64;
+
     operation: u64;
     descriptor: u64;
     target_machine: u64;
@@ -161,6 +165,7 @@ public data EmittedDescriptorInfo [copy] {
 
 public data EmittedEdgeInfo [copy] {
     machine: u64;
+
     edge: u64;
     head: u64;
 }
@@ -295,8 +300,7 @@ public machine push_bytes_slice(
         byte_index: u64
     )
         requires byte_index <= bytes.length && base <= pool.length && bytes.length <= pool.length - base
-        terminates by bytes.length - byte_index
-    {
+        terminates by bytes.length - byte_index {
         transition byte_index < bytes.length {
             true -> {
                 pool[base + byte_index] = bytes[byte_index];
@@ -349,8 +353,7 @@ machine pool_eq(
             && span_len <= left_pool.length - left_start
             && right_start <= right_pool.length
             && span_len <= right_pool.length - right_start
-        terminates by span_len - byte_index
-    {
+        terminates by span_len - byte_index {
         transition byte_index < span_len {
             true -> {
                 let left_byte: u8 = left_pool[left_start + byte_index];
@@ -389,8 +392,7 @@ machine is_zero32(
         byte_index: u64
     ) -> bool
         requires byte_index <= 32u64
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             true -> {
                 let current_byte: u8 = digest[byte_index];
@@ -434,8 +436,7 @@ public machine product_schema_custody_build_slice(
     ) -> u64
         requires row_index <= row_count && row_count <= row_texts.length
         ensures result <= row_count
-        terminates by row_count - row_index
-    {
+        terminates by row_count - row_index {
         transition row_index < row_count {
             true ->
                 match pool_eq(module_pool, row_texts[row_index], module_pool, req_text) {
@@ -452,8 +453,7 @@ public machine product_schema_custody_build_slice(
         identity: u32
     ) -> u64
         requires row_count <= out_rows.length
-        ensures result <= row_count
-    {
+        ensures result <= row_count {
         bsearch_insert(out_rows, row_count, identity, 0u64, row_count)
 
         machine bsearch_insert(
@@ -465,8 +465,7 @@ public machine product_schema_custody_build_slice(
         ) -> u64
             requires row_count <= rows.length && lo <= row_count && span <= row_count - lo
             ensures result <= row_count
-            terminates by span
-        {
+            terminates by span {
             transition span > 0u64 {
                 true -> {
                     let half: u64 = span / 2u64;
@@ -494,8 +493,7 @@ public machine product_schema_custody_build_slice(
         cursor: u64
     )
         requires insert_at <= cursor && cursor < out_rows.length && cursor < row_texts.length
-        terminates by cursor - insert_at
-    {
+        terminates by cursor - insert_at {
         transition cursor > insert_at {
             true -> {
                 let prev: u64 = cursor - 1u64;
@@ -523,8 +521,7 @@ public machine product_schema_custody_build_slice(
             && request_count <= schema_reqs.length
             && declaration_count <= decls.length
             && out_rows.length <= row_texts.length
-        terminates by request_count - request_index
-    {
+        terminates by request_count - request_index {
         transition request_index < request_count {
             true -> {
                 let req: SchemaRequestInfo = schema_reqs[request_index];
@@ -610,8 +607,7 @@ public machine product_schema_custody_build_slice(
         row: @mutable SchemaDeclarationRow
     )
         requires declaration_index <= declaration_count && declaration_count <= decls.length
-        terminates by declaration_count - declaration_index
-    {
+        terminates by declaration_count - declaration_index {
         transition declaration_index < declaration_count {
             true -> {
                 let decl_row: SelectionDeclaration = decls[declaration_index];
@@ -765,8 +761,7 @@ public machine product_schema_custody_lookup_slice(
         requires row_count <= rows.length
         requires lo <= row_count
         requires span <= row_count - lo
-        terminates by span
-    {
+        terminates by span {
         transition span == 0u64 {
             true -> SchemaCustodyResult {
                     status: SQ_ERR_CUSTODY_REFUSED,
@@ -824,8 +819,7 @@ machine find_decl_idx_slice(
 ) -> u64
     requires declaration_index <= declaration_count && declaration_count <= decls.length
     ensures result <= declaration_count
-    terminates by declaration_count - declaration_index
-{
+    terminates by declaration_count - declaration_index {
     transition declaration_index < declaration_count {
         true ->
             match decls[declaration_index].id == id {
@@ -844,8 +838,7 @@ machine find_question_idx_slice(
 ) -> u64
     requires question_index <= question_count && question_count <= questions.length
     ensures result <= question_count
-    terminates by question_count - question_index
-{
+    terminates by question_count - question_index {
     transition question_index < question_count {
         true ->
             match questions[question_index].id == id {
@@ -1048,8 +1041,7 @@ public machine validate_selection_questions_slice(
         slot_index: u64
     )
         requires slot_index <= count && count <= flags.length
-        terminates by count - slot_index
-    {
+        terminates by count - slot_index {
         transition slot_index < count {
             true -> {
                 flags[slot_index] = false;
@@ -1067,8 +1059,7 @@ public machine validate_selection_questions_slice(
         candidate_index: u64
     ) -> bool
         requires first_index < declaration_count && candidate_index <= declaration_count && declaration_count <= decls.length
-        terminates by declaration_count - candidate_index
-    {
+        terminates by declaration_count - candidate_index {
         transition candidate_index < declaration_count {
             true ->
                 match decls[first_index].id == decls[candidate_index].id || (decls[first_index].purpose == decls[candidate_index].purpose && pool_eq(
@@ -1091,8 +1082,7 @@ public machine validate_selection_questions_slice(
         declaration_index: u64
     ) -> u8
         requires declaration_index <= declaration_count && declaration_count <= decls.length
-        terminates by declaration_count - declaration_index
-    {
+        terminates by declaration_count - declaration_index {
         transition declaration_index < declaration_count {
             true -> {
                 let d: SelectionDeclaration = decls[declaration_index];
@@ -1120,8 +1110,7 @@ public machine validate_selection_questions_slice(
         candidate_index: u64
     ) -> bool
         requires first_index < question_count && candidate_index <= question_count && question_count <= questions.length
-        terminates by question_count - candidate_index
-    {
+        terminates by question_count - candidate_index {
         transition candidate_index < question_count {
             true ->
                 match questions[first_index].id == questions[candidate_index].id {
@@ -1140,8 +1129,7 @@ public machine validate_selection_questions_slice(
         question_index: u64
     ) -> u8
         requires question_index <= question_count && declaration_count <= decls.length && question_count <= questions.length
-        terminates by question_count - question_index
-    {
+        terminates by question_count - question_index {
         transition question_index < question_count {
             true -> {
                 let q: SelectionQuestion = questions[question_index];
@@ -1226,8 +1214,7 @@ public machine validate_selection_questions_slice(
     ) -> u64
         requires machine_index <= machine_count && machine_count <= machines.length
         ensures result <= machine_count
-        terminates by machine_count - machine_index
-    {
+        terminates by machine_count - machine_index {
         transition machine_index < machine_count {
             true ->
                 match machines[machine_index].id == id {
@@ -1246,8 +1233,7 @@ public machine validate_selection_questions_slice(
     ) -> u64
         requires boundary_index <= boundary_count && boundary_count <= boundaries.length
         ensures result <= boundary_count
-        terminates by boundary_count - boundary_index
-    {
+        terminates by boundary_count - boundary_index {
         transition boundary_index < boundary_count {
             true ->
                 match boundaries[boundary_index].id == id {
@@ -1267,8 +1253,7 @@ public machine validate_selection_questions_slice(
         origin_index: u64
     ) -> bool
         requires origin_index <= origin_count && origin_count <= origin_machine.length && origin_count <= origin_decl.length
-        terminates by origin_count - origin_index
-    {
+        terminates by origin_count - origin_index {
         transition origin_index < origin_count {
             true ->
                 match origin_machine[origin_index] == machine && origin_decl[origin_index] == decl {
@@ -1293,8 +1278,7 @@ public machine validate_selection_questions_slice(
             && origin_count <= origin_machine.length
             && origin_count <= origin_decl.length
             && origin_count <= origin_head.length
-        terminates by origin_count - origin_index
-    {
+        terminates by origin_count - origin_index {
         transition origin_index < origin_count {
             true ->
                 match origin_machine[origin_index] == machine && origin_decl[origin_index] == decl && origin_head[origin_index] == head {
@@ -1321,8 +1305,7 @@ public machine validate_selection_questions_slice(
             && origin_count <= origin_machine.length
             && origin_count <= origin_decl.length
             && origin_count <= origin_head.length
-        terminates by origin_count - origin_index
-    {
+        terminates by origin_count - origin_index {
         transition origin_index < origin_count {
             true ->
                 match origin_machine[origin_index] == machine && origin_decl[origin_index] == decl {
@@ -1371,8 +1354,7 @@ public machine validate_selection_questions_slice(
         borigin_index: u64
     ) -> u64
         requires borigin_index <= borigin_count && borigin_count <= borigin_boundary.length && borigin_count <= borigin_decl.length
-        terminates by borigin_count - borigin_index
-    {
+        terminates by borigin_count - borigin_index {
         transition borigin_index < borigin_count {
             true ->
                 match borigin_boundary[borigin_index] == boundary {
@@ -1412,8 +1394,7 @@ public machine validate_selection_questions_slice(
             && borigin_boundary.length == borigin_decl.length
             && counts.origin_count <= origin_machine.length
             && counts.borigin_count <= borigin_boundary.length
-        terminates by join_count - join_index
-    {
+        terminates by join_count - join_index {
         transition join_index < join_count {
             true -> {
                 let jn: SelectionJoin = joins[join_index];
@@ -1442,7 +1423,9 @@ public machine validate_selection_questions_slice(
                                         match oc < origin_machine.length {
                                             true -> {
                                                 origin_machine[oc] = jn.
+
                                                 machine;
+
                                                 origin_decl[oc] = jn.declaration;
                                                 origin_head[oc] = jn.block_or_head;
                                                 counts.origin_count = oc + 1u64;
@@ -1590,8 +1573,7 @@ public machine validate_selection_questions_slice(
             && origin_count <= origin_decl.length
             && origin_count <= origin_head.length
             && dc <= decls.length
-        terminates by origin_count - origin_index
-    {
+        terminates by origin_count - origin_index {
         transition origin_index < origin_count {
             true -> {
                 match origin_machine[origin_index] == mi.id && origin_head[origin_index] == mi.entry {
@@ -1652,8 +1634,7 @@ public machine validate_selection_questions_slice(
             && origin_count <= origin_machine.length
             && origin_count <= origin_decl.length
             && origin_count <= origin_head.length
-        terminates by machine_count - machine_index
-    {
+        terminates by machine_count - machine_index {
         transition machine_index < machine_count {
             true ->
                 match machine_has_entry_origin_step(
@@ -1700,8 +1681,7 @@ public machine validate_selection_questions_slice(
             && boundary_count <= boundaries.length
             && borigin_count <= borigin_boundary.length
             && borigin_count <= borigin_decl.length
-        terminates by boundary_count - boundary_index
-    {
+        terminates by boundary_count - boundary_index {
         transition boundary_index < boundary_count {
             true -> {
                 let b: EmittedBoundaryInfo = boundaries[boundary_index];
@@ -1725,8 +1705,7 @@ public machine validate_selection_questions_slice(
     ) -> u64
         requires call_index <= call_count && call_count <= calls.length
         ensures result <= call_count
-        terminates by call_count - call_index
-    {
+        terminates by call_count - call_index {
         transition call_index < call_count {
             true -> {
                 let c: EmittedCallInfo = calls[call_index];
@@ -1748,8 +1727,7 @@ public machine validate_selection_questions_slice(
     ) -> u64
         requires descriptor_index <= descriptor_count && descriptor_count <= descs.length
         ensures result <= descriptor_count
-        terminates by descriptor_count - descriptor_index
-    {
+        terminates by descriptor_count - descriptor_index {
         transition descriptor_index < descriptor_count {
             true -> {
                 let d: EmittedDescriptorInfo = descs[descriptor_index];
@@ -1771,8 +1749,7 @@ public machine validate_selection_questions_slice(
         edge_index: u64
     ) -> bool
         requires edge_index <= edge_count && edge_count <= edges.length
-        terminates by edge_count - edge_index
-    {
+        terminates by edge_count - edge_index {
         transition edge_index < edge_count {
             true -> {
                 let e: EmittedEdgeInfo = edges[edge_index];
@@ -1794,8 +1771,7 @@ public machine validate_selection_questions_slice(
         folded_index: u64
     ) -> bool
         requires folded_index <= folded_count && folded_count <= folded_machine.length && folded_count <= folded_edge.length
-        terminates by folded_count - folded_index
-    {
+        terminates by folded_count - folded_index {
         transition folded_index < folded_count {
             true ->
                 match folded_machine[folded_index] == machine && folded_edge[folded_index] == edge {
@@ -1868,8 +1844,7 @@ public machine validate_selection_questions_slice(
             && borigin_count <= borigin_decl.length
             && folded_machine.length == folded_edge.length
             && counts.folded_count <= folded_machine.length
-        terminates by join_count - join_index
-    {
+        terminates by join_count - join_index {
         transition join_index < join_count {
             true -> {
                 let jn: SelectionJoin = joins[join_index];
@@ -2056,7 +2031,9 @@ public machine validate_selection_questions_slice(
                                                                 match fc < folded_machine.length {
                                                                     true -> {
                                                                         folded_machine[fc] = jn.
+
                                                                         machine;
+
                                                                         folded_edge[fc] = jn.site_id;
                                                                         counts.folded_count = fc + 1u64;
                                                                         match push_joined_q(counts, joined_questions, jn.question) && counts.folded_count <= folded_machine.length {
@@ -2151,8 +2128,7 @@ public machine validate_selection_questions_slice(
         flag_index: u64
     ) -> bool
         requires flag_index <= flag_count && flag_count <= flags.length
-        terminates by flag_count - flag_index
-    {
+        terminates by flag_count - flag_index {
         transition flag_index < flag_count {
             true ->
                 match flags[flag_index] {
@@ -2170,8 +2146,7 @@ public machine validate_selection_questions_slice(
         joined_index: u64
     ) -> bool
         requires joined_index <= joined_count && joined_count <= joined_questions.length
-        terminates by joined_count - joined_index
-    {
+        terminates by joined_count - joined_index {
         transition joined_index < joined_count {
             true ->
                 match joined_questions[joined_index] == qid {
@@ -2192,8 +2167,7 @@ public machine validate_selection_questions_slice(
         question_index: u64
     ) -> u8
         requires question_index <= question_count && question_count <= questions.length && cc <= calls.length && joined_count <= joined_questions.length
-        terminates by question_count - question_index
-    {
+        terminates by question_count - question_index {
         transition question_index < question_count {
             true -> {
                 let q: SelectionQuestion = questions[question_index];
@@ -2387,8 +2361,7 @@ public machine admit_selection_questions_with_consent_slice(
         item_index: u64
     ) -> bool
         requires item_index <= item_count && item_count <= arr.length
-        terminates by item_count - item_index
-    {
+        terminates by item_count - item_index {
         transition item_index < item_count {
             true ->
                 match arr[item_index] == qid {
@@ -2417,8 +2390,7 @@ public machine admit_selection_questions_with_consent_slice(
         question_index: u64
     ) -> u8
         requires question_index <= question_count && dc <= decls.length && question_count <= questions.length
-        terminates by question_count - question_index
-    {
+        terminates by question_count - question_index {
         transition question_index < question_count {
             true -> {
                 let q: SelectionQuestion = questions[question_index];
@@ -2689,8 +2661,7 @@ public machine lookup_boundary_origin_dense(
         lo: u64,
         span: u64
     ) -> u64
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             false -> xs.length,
             true -> {
@@ -2758,8 +2729,7 @@ public machine normalize_u64_ids(
         i: u64
     ) -> bool
         requires i >= 1u64 && i <= n && n <= xs.length
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true ->
                 match xs[i - 1u64] >= xs[i] {
@@ -2776,8 +2746,7 @@ public machine normalize_u64_ids(
         i: u64
     ) -> bool
         requires i >= 1u64 && i <= n && n <= xs.length
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true ->
                 match xs[i - 1u64] > xs[i] {
@@ -2795,8 +2764,7 @@ public machine normalize_u64_ids(
     )
         requires heap_count <= values.length
         requires root_index < heap_count
-        terminates by heap_count - root_index
-    {
+        terminates by heap_count - root_index {
         let tail_count: u64 = heap_count - root_index;
         transition tail_count > root_index + 1u64 {
             true -> {
@@ -2833,8 +2801,7 @@ public machine normalize_u64_ids(
     )
         requires value_count <= values.length
         requires next_cursor <= value_count
-        terminates by next_cursor
-    {
+        terminates by next_cursor {
         match next_cursor == 0u64 {
             true -> {},
             false -> {
@@ -2850,8 +2817,7 @@ public machine normalize_u64_ids(
         heap_count: u64
     )
         requires heap_count <= values.length
-        terminates by heap_count
-    {
+        terminates by heap_count {
         match heap_count <= 1u64 {
             true -> {},
             false -> {
@@ -2869,8 +2835,7 @@ public machine normalize_u64_ids(
         values: @mutable [u64],
         value_count: u64
     )
-        requires value_count <= values.length
-    {
+        requires value_count <= values.length {
         match value_count <= 1u64 {
             true -> {},
             false -> {
@@ -2887,8 +2852,7 @@ public machine normalize_u64_ids(
         write: u64
     ) -> u64
         requires write >= 1u64 && write <= read && read <= n && n <= xs.length
-        terminates by n - read
-    {
+        terminates by n - read {
         transition read < n {
             false -> write,
             true -> {

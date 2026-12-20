@@ -218,8 +218,7 @@ machine close_scalar(
     arguments: @mutable [u64],
     native_admission: bool
 ) -> InspectionStatus
-    requires keys.length <= scratch.goals.length
-{
+    requires keys.length <= scratch.goals.length {
     mutable work: |loading|::LoadAccount = module.work;
     let checked: u64 = match native_admission {
         true -> keys.length,
@@ -319,8 +318,7 @@ machine bodies(
     first_argument: u64
 ) -> bool
     requires machine_index <= graph.count
-    terminates by graph.count - machine_index
-{
+    terminates by graph.count - machine_index {
     let pc: u64 = parameters.length;
     let oc: u64 = operations.length;
     transition {
@@ -446,8 +444,7 @@ machine bind_operation_seals(
     i: u64
 ) -> bool
     requires i <= operations.length
-    terminates by operations.length - i
-{
+    terminates by operations.length - i {
     transition i < operations.length {
         false -> true,
         true -> {
@@ -562,8 +559,7 @@ machine linked(
     machine_index: u64
 ) -> bool
     requires machine_index <= graph.count
-    terminates by graph.count - machine_index
-{
+    terminates by graph.count - machine_index {
     transition {
         machine_index == graph.count -> true,
         machine_index >= summary.machines.length -> false,
@@ -603,8 +599,7 @@ machine linked_heads(
     owner: u64,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0 -> true,
         owner >= summary.machines.length -> false,
@@ -659,8 +654,7 @@ machine check_calls(
     ordinal: u64
 ) -> bool
     requires operation_index <= caller.body.operation_count
-    terminates by caller.body.operation_count - operation_index
-{
+    terminates by caller.body.operation_count - operation_index {
     transition {
         operation_index == caller.body.operation_count ->
             |inputs|::complete(@origins) && |scalar|::proves_normal_bound(bytes, @caller.body, @summary.blocks, caller_params, @caller_ops[..], arguments),
@@ -897,8 +891,7 @@ machine call_rows(
     index: u64
 ) -> bool
     requires index <= 128
-    terminates by 128 - index
-{
+    terminates by 128 - index {
     transition {
         index == graph.count -> close_paths(reach, graph.count, 0),
         index >= 128 || index >= summary.machines.length -> false,
@@ -928,8 +921,7 @@ machine call_rows(
         base: u64,
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 -> true,
             base >= heads.length -> false,
@@ -976,8 +968,7 @@ machine call_rows(
         ordinal: u64
     ) -> bool
         requires index <= ops.length
-        terminates by ops.length - index
-    {
+        terminates by ops.length - index {
         transition {
             index >= ops.length -> ordinal == row.call_count,
             !|scalar|::direct_call(ops[index].kind) && ops[index].kind != |scalar|::CALL_MACHINE ->
@@ -1032,8 +1023,7 @@ machine close_paths(
     pivot: u64
 ) -> bool
     requires pivot <= 128
-    terminates by 128 - pivot
-{
+    terminates by 128 - pivot {
     transition {
         pivot == count -> true,
         pivot >= 128 || count > 128 -> false,
@@ -1052,8 +1042,7 @@ machine close_paths(
         index: u64
     )
         requires index <= 128, count <= 128
-        terminates by 128 - index
-    {
+        terminates by 128 - index {
         transition index < count {
             true -> {
                 let row: CallTargets = reach.rows[index];
@@ -1120,8 +1109,7 @@ machine matching_parameters(
     parameter_index: u64
 ) -> bool
     requires parameter_index <= count
-    terminates by count - parameter_index
-{
+    terminates by count - parameter_index {
     transition {
         parameter_index == count -> true,
         parameter_index >= types.length || parameter_index >= values.length -> false,

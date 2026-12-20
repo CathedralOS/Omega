@@ -118,8 +118,7 @@ machine find_method_iter(
     first_idx: u64
 ) -> MethodSelectOutcome
     requires idx <= methods.length
-    terminates by methods.length - idx
-{
+    terminates by methods.length - idx {
     transition (idx >= methods.length) {
         true -> {
             transition (count == 1u64) {
@@ -158,8 +157,7 @@ machine count_machine_id_iter(
     acc: u64
 ) -> u64
     requires idx <= machine_ids.length && acc <= idx
-    terminates by machine_ids.length - idx
-{
+    terminates by machine_ids.length - idx {
     transition (idx >= machine_ids.length) {
         true -> acc,
         false -> {
@@ -362,8 +360,7 @@ machine find_entry_row_for_req_iter(
     plan_digest: u64
 ) -> MatchEntryRowOutcome
     requires idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     transition (idx >= rows.length) {
         true -> MatchEntryRowOutcome {
                 count: count,
@@ -399,8 +396,7 @@ machine scan_entry_occurrences_iter(
     sel_plan_digest: u64
 ) -> BindEntryCallOutcome
     requires idx <= occurrences.length
-    terminates by occurrences.length - idx
-{
+    terminates by occurrences.length - idx {
     transition (idx >= occurrences.length) {
         true -> {
             transition (!has_sel || sel_idx >= occurrences.length) {

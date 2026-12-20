@@ -11,8 +11,7 @@ public trait Stage05LowerBoundariesAndSuspensionTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -23,8 +22,7 @@ machine assert_true(
 
 public machine test_invoke_boundary_no_normal_validation_and_emission()
     satisfies Stage05LowerBoundariesAndSuspensionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable rows: [|bnd|::BoundaryContractRow; 8];
     rows[0u64] = |bnd|::BoundaryContractRow {
         present: true,
@@ -73,8 +71,7 @@ public machine test_invoke_boundary_no_normal_validation_and_emission()
 
 public machine test_publish_crossings_single_pass_lazy_callable_values()
     satisfies Stage05LowerBoundariesAndSuspensionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Direct non-suspending ops -> 0 crossings AND callable_values never computed.
     mutable machines: [|susp|::MachineOps; 4];
     mutable ops0: [|susp|::OpSpec; 4];
@@ -104,8 +101,7 @@ public machine test_publish_crossings_single_pass_lazy_callable_values()
 
 public machine test_publish_crossings_chunking_and_length_gated_sort()
     satisfies Stage05LowerBoundariesAndSuspensionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Machine 0 has 2 suspending ops (op_id 30, 12); Machine 1 has 1 suspending op (op_id 20).
     // Expects 2 frontier_builds (one per machine chunk!), sorted plans by (operation_id, crossing_id) = [12, 20, 30].
     mutable machines: [|susp|::MachineOps; 4];
@@ -144,8 +140,7 @@ public machine test_publish_crossings_chunking_and_length_gated_sort()
 
 public machine test_external_providers_empty_fast_path_and_hoisted_sources()
     satisfies Stage05LowerBoundariesAndSuspensionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable rows: [|ext|::ExternalProviderSpec; 4];
     // Existing providers rejected (err=1) even when rows is empty.
     let overwrite: |ext|::PublishProvidersResult = |ext|::publish_external_providers(1u64, @rows[..], 0u64, true, true);
@@ -190,8 +185,7 @@ public machine test_external_providers_empty_fast_path_and_hoisted_sources()
 
 public machine test_publish_crossings_skips_sort_when_already_sorted()
     satisfies Stage05LowerBoundariesAndSuspensionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable machines: [|susp|::MachineOps; 4];
     mutable ops0: [|susp|::OpSpec; 4];
     ops0[0u64] = |susp|::OpSpec {
@@ -226,8 +220,7 @@ public machine test_publish_crossings_skips_sort_when_already_sorted()
 
 public machine test_wired_boundaries_and_suspension_entrypoints()
     satisfies Stage05LowerBoundariesAndSuspensionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let rows: [|bnd|::BoundaryContractRow; 1] = [|bnd|::BoundaryContractRow { present: true, completion_kind: 1u64, external_kind: 2u64, requires_len: 1u64, crash_route_count: 0u64 }];
     let args: |bnd|::BoundaryCallArgs = |bnd|::BoundaryCallArgs {
         erased_count: 0u64,

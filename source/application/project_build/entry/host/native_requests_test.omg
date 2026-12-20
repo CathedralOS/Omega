@@ -36,8 +36,7 @@ public trait NativeRequestTests {
 machine check(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> {},
         false -> {
@@ -49,8 +48,7 @@ machine check(
 machine imported(
     locator: |adapter|::Locator
 ) -> |decoder|::DecodedImportLocator
-    crashes? Trap
-{
+    crashes? Trap {
     transition locator {
         |adapter|::Locator::Import { value } -> value,
         _ -> {
@@ -74,8 +72,7 @@ machine declaration(
     f: @mutable Fixture,
     sign: u8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // The case ID, field ID and field identity deliberately differ.
     let text: @[u8] = "ForeignBinding::Syscall number";
     f.identities[1] = |prefix|::IdentitySlot { start: 0, end: 23 };
@@ -114,8 +111,7 @@ machine stage(
     f: @mutable Fixture,
     vm: @mutable |storage|::InterpreterState
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let original: |tickets|::Receiver = |tickets|::Receiver { root: 2, record_type: 7 };
     let prepare: |tickets|::Site = |tickets|::Site { machine_id: 1, operation_id: 8, boundary_id: 3 };
     f.owner.invocation = 4;
@@ -173,8 +169,7 @@ machine store(
     vm: @mutable |storage|::InterpreterState,
     value: |values|::ScalarVal
 )
-    crashes? Trap
-{
+    crashes? Trap {
     check(|storage|::cell_set(vm, 5, |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, 2), value));
 }
 
@@ -183,8 +178,7 @@ public machine test_native_syscall_matches_the_active_case_and_retains_zero_once
 )
     satisfies NativeRequestTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     mutable f: Fixture;
     stage(@mutable f, @mutable buffers.vm);
     declaration(@mutable f, |places|::INT_WIRE_UNSIGNED);
@@ -223,8 +217,7 @@ public machine test_native_syscall_requires_the_original_suspension_and_owned_lo
 )
     satisfies NativeRequestTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     mutable f: Fixture;
     stage(@mutable f, @mutable buffers.vm);
     declaration(@mutable f, |places|::INT_WIRE_UNSIGNED);
@@ -311,8 +304,7 @@ public machine test_native_companion_preserves_the_preparation_across_an_unrelat
 )
     satisfies NativeRequestTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     mutable f: Fixture;
     mutable bindings: |sites|::Bindings;
     check(bindings.selections.length == f.host.pairs.length && bindings.locators.length == f.host.native_rows.length);
@@ -384,8 +376,7 @@ public machine test_native_pause_uses_the_installed_receiver_and_publishes_only_
 )
     satisfies NativeRequestTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     mutable f: Fixture;
     stage(@mutable f, @mutable buffers.vm);
     declaration(@mutable f, |places|::INT_WIRE_UNSIGNED);

@@ -25,8 +25,7 @@ public data RecordFieldTestBufs {
 public data RecordFieldTestFn = machine(bufs: @mutable RecordFieldTestBufs) crashes? Trap;
 
 public machine with_record_field_bufs<const Test: RecordFieldTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: RecordFieldTestBufs;
     Test(@mutable bufs);
 }
@@ -42,8 +41,7 @@ machine require_ok(
     condition: bool
 )
     ensures condition
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -58,8 +56,7 @@ machine prepare_record(
     bufs: @mutable RecordFieldTestBufs,
     explicit: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
     let name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::main");
     let owner: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::Row");
@@ -180,8 +177,7 @@ public machine test_record_jump_and_destination_agree_on_scalar_arity(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     prepare_record(bufs, true);
     require_ok(|canonical_publish|::push_block_place(@mutable bufs.publish_input, 2) == 2);
     bufs.publish_input.machines[0].structural_place_count = 2;
@@ -229,8 +225,7 @@ public machine test_array_result_forwards_the_returned_registers_in_element_orde
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable locals: |places|::LocalFields;
     locals.layout.array_elements[0] = |scalar_body|::unsigned_type(8);
     locals.layout.fields[0] = locals.layout.array_elements[0];
@@ -267,8 +262,7 @@ public machine test_whole_array_copy_snapshots_an_incoming_pointer_into_a_new_ho
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable locals: |places|::LocalFields;
     let ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64);
     locals.layout.array_elements[0] = ty;
@@ -321,8 +315,7 @@ public machine test_reference_result_returns_the_pointer_and_reads_the_declared_
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable locals: |places|::LocalFields;
     locals.layout.fields[0] = |scalar_body|::signed_type(32);
     locals.next_register = 6;
@@ -363,8 +356,7 @@ public machine test_mutable_reference_passes_one_address_and_invalidates_incomin
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable locals: |places|::LocalFields;
     locals.layout.fields[0] = |scalar_body|::unsigned_type(32);
     locals.layout.fields[1] = |scalar_body|::unsigned_type(64);
@@ -462,8 +454,7 @@ public machine test_mutable_record_preserves_packed_storage_and_signed_width(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.publish_input.blocks.records.count = 0;
     mutable locals: |places|::LocalFields;
     locals.layout.fields[0] = |scalar_body|::unsigned_type(24);
@@ -531,8 +522,7 @@ public machine test_record_edges_assign_the_same_parameter_registers_from_differ
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable locals: |places|::LocalFields;
     locals.layout.fields[0] = |scalar_body|::unsigned_type(32);
     locals.layout.fields[1] = |scalar_body|::unsigned_type(64);
@@ -593,8 +583,7 @@ public machine test_array_edge_transfers_the_backing_and_checks_the_extent(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable locals: |places|::LocalFields;
     locals.layout.array_elements[0] = |scalar_body|::unsigned_type(8);
     locals.layout.array_elements[1] = locals.layout.array_elements[0];
@@ -646,8 +635,7 @@ public machine test_explicit_record_validates_field_and_reaching_scalar(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     prepare_record(bufs, true);
     require_ok(admit(bufs));
     require_ok(bufs.bridge_workspace.input_program.operations[1].operation_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE);
@@ -676,8 +664,7 @@ public machine test_owned_member_projects_only_within_the_selected_record(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     prepare_record(bufs, true);
     let owner: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::Box");
     let label: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "row");
@@ -757,8 +744,7 @@ public machine test_record_copy_keeps_the_value_before_a_later_store(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     prepare_record(bufs, true);
     // Keep the constructor and move the field read after a whole copy
     // and a distinct write to the original home.
@@ -809,8 +795,7 @@ public machine test_copy_of_a_full_width_record_preserves_written_and_zero_field
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     prepare_record(bufs, false);
     add_fields(@mutable bufs.publish_input, 1);
     bufs.publish_input.structural_field_count = 64;
@@ -852,8 +837,7 @@ public machine test_copy_of_a_full_width_record_preserves_written_and_zero_field
         i: u64
     )
         requires i <= 64
-        terminates by 64 - i
-    {
+        terminates by 64 - i {
         transition i < 64 {
             false -> {},
             true -> {
@@ -873,8 +857,7 @@ public machine test_observe_field_alignment_uses_the_checked_place(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     prepare_record(bufs, true);
     require_ok(admit_published(bufs, true));
     bufs.publish_input.path_segs[0] = |canonical_publish|::PublishedPathSeg {
@@ -920,8 +903,7 @@ public machine test_address_queries_share_the_original_storage(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     prepare_record(bufs, true);
     compare_addresses(bufs, 2, 0);
     let frame: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[1];
@@ -953,8 +935,7 @@ public machine test_address_queries_share_the_original_storage(
         segments: u32
     )
         requires first <= 3
-        crashes? Trap
-    {
+        crashes? Trap {
         bufs.publish_input.struct_args[0] = |canonical_publish|::PublishedStructArg {
             place_id: 1,
             access: |selectors|::ACCESS_SHARED_BORROW,
@@ -999,8 +980,7 @@ public machine test_narrow_record_fields_extend_the_stored_bits(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     prepare_record(bufs, true);
     let byte: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(8);
     bufs.publish_input.structural_fields[0].field_type = |canonical_publish|::field_type_scalar(|canonical_publish|::PublishedScalarSpec {
@@ -1052,8 +1032,7 @@ public machine test_zeroed_local_field_requires_its_declared_place(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let word: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64);
     prepare_record(bufs, false);
     require_ok(admit(bufs));
@@ -1123,8 +1102,7 @@ public machine test_entry_store_reaches_a_later_record_read(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     prepare_record(bufs, false);
     move_read_to_successor(bufs, 2);
     require_ok(admit_published(bufs, true));
@@ -1183,8 +1161,7 @@ public machine test_entry_store_reaches_a_later_record_read(
 machine prepare_record_array(
     bufs: @mutable RecordFieldTestBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     prepare_record(bufs, true);
     bufs.publish_input.ops[6] = bufs.publish_input.ops[2];
     bufs.publish_input.ops[6].id = 7;
@@ -1232,8 +1209,7 @@ public machine test_array_snapshots_record_elements_before_a_later_store(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     prepare_record_array(bufs);
     require_ok(admit_published(bufs, true));
     require_ok(bufs.bridge_workspace.input_program.operations[2].operation_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE);
@@ -1255,8 +1231,7 @@ public machine test_alignment_of_a_field_in_the_second_record(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     prepare_record_array(bufs);
     require_ok(admit_published(bufs, true));
     bufs.publish_input.path_segs[1] = |canonical_publish|::PublishedPathSeg {
@@ -1292,8 +1267,7 @@ public machine test_array_projection_uses_the_declared_field_identity(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     prepare_record_array(bufs);
     let boolean: |scalar_body|::ScalarType = |scalar_body|::boolean_type();
     bufs.publish_input.structural_fields[0].field_type = |canonical_publish|::field_type_scalar(|canonical_publish|::PublishedScalarSpec {
@@ -1332,8 +1306,7 @@ public machine test_zeroed_array_projection_uses_literal_extent(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let word: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64);
     prepare_array(bufs, word);
     require_ok(admit(bufs));
@@ -1353,8 +1326,7 @@ public machine test_array_alignment_uses_the_element_layout_without_a_load(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     prepare_array(bufs, |scalar_body|::unsigned_type(32));
     bufs.publish_input.ops[1].result.scalar_type = |scalar_body|::unsigned_type(64);
     bufs.publish_input.machines[0].result = bufs.publish_input.ops[1].result;
@@ -1380,8 +1352,7 @@ public machine test_empty_array_has_no_readable_index(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     prepare_array_storage(bufs, |scalar_body|::unsigned_type(64), true);
     bufs.publish_input.structural_types[1].array_length = 0;
     bufs.publish_input.struct_ops[0].count_a = 0;
@@ -1416,8 +1387,7 @@ public machine test_sum_membership_compares_the_incoming_discriminant(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable locals: |places|::LocalFields;
     locals.layout.fields[0] = |scalar_body|::unsigned_type(64);
     locals.layout.fields[1] = |scalar_body|::unsigned_type(32);
@@ -1494,8 +1464,7 @@ public machine test_array_argument_forwards_one_home_and_loads_a_fixed_element(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable locals: |places|::LocalFields;
     let word: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64);
     locals.layout.array_elements[0] = word;
@@ -1567,8 +1536,7 @@ public machine test_shared_view_forwards_backing_address_and_count_until_release
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable locals: |places|::LocalFields;
     locals.layout.array_elements[0] = |scalar_body|::unsigned_type(8);
     locals.layout.first[1] = 0;
@@ -1677,8 +1645,7 @@ public machine test_measured_read_uses_the_shared_pointer_and_loads_one_byte(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable locals: |places|::LocalFields;
     locals.layout.fields[0] = |scalar_body|::address_type();
     locals.layout.fields[1] = |scalar_body|::unsigned_type(64);
@@ -1745,8 +1712,7 @@ public machine test_runtime_array_read_binds_the_declared_index_and_extent(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let word: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(32);
     prepare_array_storage(bufs, word, true);
     bufs.publish_input.ops[0].constant = 1;
@@ -1771,8 +1737,7 @@ public machine test_wide_array_keeps_its_address_and_all_stores(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let count: u64 = 1024;
     let end: u64 = |abstract_ir|::MAX_ABSTRACT_OPERATIONS;
     let start: u64 = end - count - 1;
@@ -1859,8 +1824,7 @@ public machine test_wide_array_keeps_its_address_and_all_stores(
         i: u64
     )
         requires i <= args.length
-        terminates by args.length - i
-    {
+        terminates by args.length - i {
         transition i < args.length {
             true -> {
                 args[i] = i + 1;
@@ -1875,8 +1839,7 @@ public machine test_explicit_array_projects_the_ordered_scalar_values(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     prepare_array_storage(bufs, |scalar_body|::unsigned_type(64), true);
     require_ok(admit_published(bufs, true));
     require_ok(bufs.bridge_workspace.input_program.operations[2].operation_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE);
@@ -1902,8 +1865,7 @@ public machine test_explicit_array_projects_the_ordered_scalar_values(
 machine prepare_record_with_array(
     bufs: @mutable RecordFieldTestBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     prepare_array_storage(bufs, |scalar_body|::unsigned_type(64), true);
     let owner: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::Row");
     let name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "tag");
@@ -1948,8 +1910,7 @@ public machine test_copy_of_an_array_field_preserves_its_element_order(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     prepare_record_with_array(bufs);
     let result_value: |scalar_body|::ScalarValue = bufs.publish_input.machines[0].result;
     require_ok(|canonical_publish|::push_field_copy(@mutable bufs.publish_input, 5, 2, 2, 0, 1, 1) == 3);
@@ -1976,8 +1937,7 @@ public machine test_array_field_projects_the_original_element_value(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     prepare_record_with_array(bufs);
     let result_value: |scalar_body|::ScalarValue = bufs.publish_input.machines[0].result;
     require_ok(|canonical_publish|::push_indexed_scalar_read(@mutable bufs.publish_input, 5, 2, 0, result_value));
@@ -2008,8 +1968,7 @@ public machine test_branch_array_dominates_its_reads(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     prepare_array(bufs, |scalar_body|::unsigned_type(64));
     bufs.publish_input.ops[2] = bufs.publish_input.ops[1];
     bufs.publish_input.ops[1] = bufs.publish_input.ops[0];
@@ -2057,8 +2016,7 @@ public machine test_branch_array_dominates_its_reads(
     machine check_paths(
         bufs: @mutable RecordFieldTestBufs
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         bufs.publish_input.blocks.rows[0].exit = branch(2);
         require_ok(admit_published(bufs, true));
         bufs.publish_input.blocks.rows[0].exit = branch(3);
@@ -2080,8 +2038,7 @@ machine prepare_array(
     bufs: @mutable RecordFieldTestBufs,
     word: |scalar_body|::ScalarType
 )
-    crashes? Trap
-{
+    crashes? Trap {
     prepare_array_storage(bufs, word, false);
 }
 
@@ -2090,8 +2047,7 @@ machine prepare_array_storage(
     word: |scalar_body|::ScalarType,
     explicit: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
     publish_array_read(bufs, word, explicit);
 }
@@ -2101,8 +2057,7 @@ machine publish_array_read(
     word: |scalar_body|::ScalarType,
     explicit: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::main");
     let extent: u64 = match explicit {
         true -> 2,
@@ -2171,8 +2126,7 @@ public machine test_zeroed_array_requires_cleanup_on_element_and_array(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     prepare_array(bufs, |scalar_body|::unsigned_type(64));
     require_ok(admit(bufs));
     bufs.publish_input.structural_types[0].no_code_affine_cleanup = false;
@@ -2194,8 +2148,7 @@ public machine test_projected_read_uses_the_program_operation_limit(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Reuse the decoded establishment and read after earlier machines
     // have consumed all but one operation in the output table.
     prepare_array(bufs, |scalar_body|::unsigned_type(64));
@@ -2256,8 +2209,7 @@ public machine test_array_uses_its_own_scalar_declaration(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
     let unsigned: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(32);
     require_ok(|canonical_publish|::scalar_storage_type(@mutable bufs.publish_input, unsigned, true, 2) == 2);
@@ -2277,8 +2229,7 @@ public machine test_zeroed_array_projection_preserves_element_type(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     prepare_array(bufs, |scalar_body|::signed_type(8));
     require_ok(admit(bufs));
     require_ok(bufs.bridge_workspace.input_program.operations[0].result_scalar_type == |abstract_ir|::SCALAR_TYPE_I8);
@@ -2294,8 +2245,7 @@ public machine test_zeroed_array_projection_preserves_element_type(
 machine admit(
     bufs: @mutable RecordFieldTestBufs
 ) -> bool
-    crashes? Trap
-{
+    crashes? Trap {
     admit_published(bufs, false)
 }
 
@@ -2303,8 +2253,7 @@ machine admit_published(
     bufs: @mutable RecordFieldTestBufs,
     require_publication: bool
 ) -> bool
-    crashes? Trap
-{
+    crashes? Trap {
     let wire: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
         @bufs.publish_input,
         @mutable bufs.publish_scratch,
@@ -2329,8 +2278,7 @@ machine admit_published(
 machine prepare_case(
     bufs: @mutable RecordFieldTestBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
     let name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::main");
     let owner: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::Item");
@@ -2428,8 +2376,7 @@ public machine test_case_uses_only_the_selected_payload(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     prepare_case(bufs);
     let word: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64);
     require_ok(admit(bufs));
@@ -2529,8 +2476,7 @@ machine finish_owned_move(
 machine prepare_owned_record_move(
     bufs: @mutable RecordFieldTestBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     prepare_record(bufs, true);
     bufs.publish_input.structural_types[0].multiplicity = 2;
     bufs.publish_input.struct_op_results[0].multiplicity = 2;
@@ -2546,8 +2492,7 @@ public machine test_owned_record_read_follows_the_live_root_across_a_move(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     prepare_owned_record_move(bufs);
     // Carry the local through the second jump and discard it on return.
     bufs.publish_input.block_exts[0].block_slot = 2;
@@ -2587,8 +2532,7 @@ public machine test_owned_record_move_requires_the_destination_cleanup(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     prepare_owned_record_move(bufs);
     require_ok(admit(bufs));
     bufs.publish_input.cleanup_actions[0].place_id = 1;
@@ -2607,8 +2551,7 @@ public machine test_owned_sum_move_requires_the_destination_cleanup(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     prepare_case(bufs);
     // Use Empty to allocate the second result home and dispatch without
     // adding fields. Replace its constructor so the move starts with a vacant local.
@@ -2643,8 +2586,7 @@ public machine test_local_sum_membership_requires_the_live_subject(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     prepare_case(bufs);
     bufs.publish_input.struct_ops[1] = |canonical_publish|::PublishedStructOp {
         op_tag: |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP,
@@ -2677,8 +2619,7 @@ public machine test_copied_view_forwards_both_registers_and_releases_once(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable locals: |places|::LocalFields;
     locals.layout.fields[0] = |scalar_body|::address_type();
     locals.layout.fields[1] = |scalar_body|::unsigned_type(64);
@@ -2757,8 +2698,7 @@ public machine test_projected_loan_offsets_the_existing_record_address(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable locals: |places|::LocalFields;
     locals.layout.fields[0] = |scalar_body|::unsigned_type(32);
     locals.layout.fields[1] = |scalar_body|::unsigned_type(64);
@@ -2872,8 +2812,7 @@ public machine test_stored_field_loan_reuses_the_bound_pointer_until_release(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable locals: |places|::LocalFields;
     locals.layout.fields[0] = |scalar_body|::unsigned_type(32);
     locals.layout.fields[1] = |scalar_body|::unsigned_type(64);
@@ -2974,8 +2913,7 @@ public machine test_stored_write_only_record_passes_one_pointer_for_all_fields(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable locals: |places|::LocalFields;
     locals.layout.fields[0] = |scalar_body|::unsigned_type(32);
     locals.layout.fields[1] = |scalar_body|::unsigned_type(64);
@@ -3046,8 +2984,7 @@ public machine test_replacing_a_live_record_with_implicit_zeros_overwrites_previ
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable locals: |places|::LocalFields;
     locals.layout.fields[0] = |scalar_body|::unsigned_type(32);
     locals.layout.fields[1] = |scalar_body|::unsigned_type(64);
@@ -3102,8 +3039,7 @@ public machine test_scalar_rows_follow_source_order_and_preserve_zero_elements(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable locals: |places|::LocalFields;
     let word: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64);
     locals.layout.array_elements[0] = word;
@@ -3148,8 +3084,7 @@ public machine test_indexed_field_load_uses_member_offset_after_index_scaling(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable locals: |places|::LocalFields;
     let word: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64);
     locals.layout.fields[0] = word;
@@ -3205,8 +3140,7 @@ public machine test_conditional_borrow_uses_storage_from_the_initializer(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable locals: |places|::LocalFields;
     locals.layout.fields[0] = |scalar_body|::unsigned_type(64);
     locals.layout.frame_required[0] = true;
@@ -3270,8 +3204,7 @@ public machine test_subslice_maps_all_bounds_after_descriptor_registers(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable locals: |places|::LocalFields;
     let word: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64);
     locals.layout.fields[0] = |scalar_body|::address_type();
@@ -3354,8 +3287,7 @@ public machine test_array_element_loan_uses_the_materialized_home(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable locals: |places|::LocalFields;
     locals.next_register = 3;
     locals.layout.frame_required[0] = true;
@@ -3424,8 +3356,7 @@ public machine test_reference_edges_bind_the_selected_pointer(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable locals: |places|::LocalFields;
     locals.next_register = 9;
     locals.layout.first[1] = 1;
@@ -3514,8 +3445,7 @@ public machine test_mutable_sum_reads_tag_from_the_borrowed_home(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable locals: |places|::LocalFields;
     locals.layout.fields[0] = |scalar_body|::unsigned_type(64);
     locals.layout.fields[1] = |scalar_body|::unsigned_type(32);
@@ -3546,8 +3476,7 @@ public machine test_projected_array_store_lowers_fixed_and_dynamic_writes(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable locals: |places|::LocalFields;
     let byte_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(8);
     let word_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(32);
@@ -3744,8 +3673,7 @@ public machine test_scalar_element_view_borrow_read_and_subslice_stride(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let unit_type: |scalar_body|::ScalarType = |scalar_body|::unit_result_type();
     let i32_type: |scalar_body|::ScalarType = |scalar_body|::signed_type(32);
     let addr_type: |scalar_body|::ScalarType = |scalar_body|::address_type();
@@ -3893,8 +3821,7 @@ public machine test_mutable_element_view_borrow_and_stride_store(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let unit_type: |scalar_body|::ScalarType = |scalar_body|::unit_result_type();
     let i32_type: |scalar_body|::ScalarType = |scalar_body|::signed_type(32);
     let addr_type: |scalar_body|::ScalarType = |scalar_body|::address_type();
@@ -4016,8 +3943,7 @@ public machine test_indexed_field_store_uses_member_offset_after_index_scaling(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable locals: |places|::LocalFields;
     let word: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64);
     let unit_type: |scalar_body|::ScalarType = |scalar_body|::unit_result_type();
@@ -4077,8 +4003,7 @@ public machine test_embedded_record_array_view_borrow_offsets_member_address(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable locals: |places|::LocalFields;
     let u64_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64);
     let u8_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(8);
@@ -4147,8 +4072,7 @@ public machine test_record_init_from_zeroed_scalar_array_field(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let u64_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64);
     let u8_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(8);
     let unit_type: |scalar_body|::ScalarType = |scalar_body|::unit_result_type();
@@ -4302,8 +4226,7 @@ public machine test_zeroed_record_array_element_replace_and_read(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let u32_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(32);
     let unit_type: |scalar_body|::ScalarType = |scalar_body|::unit_result_type();
 
@@ -4465,8 +4388,7 @@ public machine test_record_array_aligned_stride_and_record_view_ops(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let u8_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(8);
     let u32_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(32);
     let u64_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64);
@@ -4714,8 +4636,7 @@ public machine test_record_view_whole_element_copy_lowering(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let u8_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(8);
     let u32_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(32);
     let u64_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64);
@@ -4917,8 +4838,7 @@ public machine test_byte_sequence_literal_lowering(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable locals: |places|::LocalFields;
     let addr_type: |scalar_body|::ScalarType = |scalar_body|::address_type();
     let u64_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
@@ -5054,8 +4974,7 @@ public machine test_runtime_indexed_record_element_replace_lowering(
     bufs: @mutable RecordFieldTestBufs
 )
     satisfies RecordFieldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let u8_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(8);
     let u32_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(32);
     let u64_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64);

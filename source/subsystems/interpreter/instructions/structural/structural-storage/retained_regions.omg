@@ -60,8 +60,7 @@ machine prefix_matches_slice_loop(
     requires prefix_len <= prefix.length
     requires prefix_len <= full.length
     requires idx <= prefix_len
-    terminates by prefix_len - idx
-{
+    terminates by prefix_len - idx {
     transition (idx >= prefix_len) {
         true -> true,
         false -> {
@@ -101,8 +100,7 @@ machine match_projection_slice_loop(
 ) -> SuffixMatch
     requires proj_idx <= proj.length
     requires storage_idx <= storage.length
-    terminates by proj.length - proj_idx
-{
+    terminates by proj.length - proj_idx {
     transition (proj_idx >= proj.length) {
         true -> SuffixMatch {
                 matched: true,
@@ -197,8 +195,7 @@ public machine region_selected_suffix(
 ) -> SuffixMatch
     requires region.root.len <= 8u64
     requires region.proj_len <= 8u64
-    requires place.len <= 8u64
-{
+    requires place.len <= 8u64 {
     region_selected_suffix_slice(
         region.kind,
         region.root.opaque_identity,
@@ -245,8 +242,7 @@ public machine region_may_retain_field_parent(
 ) -> bool
     requires region.root.len <= 8u64
     requires region.proj_len <= 8u64
-    requires parent.len <= 8u64
-{
+    requires parent.len <= 8u64 {
     region_may_retain_field_parent_slice(
         region.kind,
         region.root.opaque_identity,
@@ -281,8 +277,7 @@ public machine region_retains_reference(
 ) -> bool
     requires region.root.len <= 8u64
     requires region.proj_len <= 8u64
-    requires place.len <= 8u64
-{
+    requires place.len <= 8u64 {
     region_retains_reference_slice(
         region.kind,
         region.root.opaque_identity,
@@ -325,8 +320,7 @@ public machine region_retains_view(
 ) -> bool
     requires region.root.len <= 8u64
     requires region.proj_len <= 8u64
-    requires place.len <= 8u64
-{
+    requires place.len <= 8u64 {
     region_retains_view_slice(
         region.kind,
         region.root.opaque_identity,
@@ -393,8 +387,7 @@ machine proj_prefix_eq_slice_loop(
     requires len <= a.length
     requires len <= b.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx >= len) {
         true -> true,
         false -> {
@@ -448,8 +441,7 @@ public machine retained_region_eq(
     requires a.root.len <= 8u64
     requires b.root.len <= 8u64
     requires a.proj_len <= 8u64
-    requires b.proj_len <= 8u64
-{
+    requires b.proj_len <= 8u64 {
     retained_region_eq_slice(
         a.kind,
         a.root.opaque_identity,
@@ -482,8 +474,7 @@ machine bucket_lower_bound(
     requires lo <= count
     requires span <= count - lo
     ensures result <= count
-    terminates by span
-{
+    terminates by span {
     transition (span == 0u64) {
         true -> lo,
         false -> {
@@ -565,8 +556,7 @@ machine chain_contains_region(
     requires region_count <= next_in_bucket.length
     requires target.root.len <= 8u64
     requires target.proj_len <= 8u64
-    terminates by remaining
-{
+    terminates by remaining {
     transition (remaining == 0u64 || cursor >= region_count) {
         true -> false,
         false -> {
@@ -587,8 +577,7 @@ machine shift_buckets_right(
 )
     requires insert_at <= pos
     requires pos < buckets.length
-    terminates by pos - insert_at
-{
+    terminates by pos - insert_at {
     transition (pos <= insert_at) {
         true -> {},
         false -> {
@@ -721,8 +710,7 @@ machine chain_retains_place(
     requires region_count <= regions.length
     requires region_count <= next_in_bucket.length
     requires place.len <= 8u64
-    terminates by remaining
-{
+    terminates by remaining {
     transition (remaining == 0u64 || cursor >= region_count) {
         true -> false,
         false -> {
@@ -844,8 +832,7 @@ machine copy_path_segments_loop(
     requires dst_offset <= dst.length
     requires src.length <= dst.length - dst_offset
     requires idx <= src.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     transition (idx >= src.length) {
         true -> {},
         false -> {
@@ -864,8 +851,7 @@ machine copy_origin_projections_loop(
     requires dst_offset <= dst.length
     requires src.length <= dst.length - dst_offset
     requires idx <= src.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     transition (idx >= src.length) {
         true -> {},
         false -> {
@@ -892,8 +878,7 @@ machine chain_contains_region_csr(
 ) -> bool
     requires region_count <= regions.length
     requires region_count <= next_in_bucket.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition (remaining == 0u64 || cursor >= region_count) {
         true -> false,
         false -> {
@@ -1163,8 +1148,7 @@ machine chain_retains_place_csr(
 ) -> bool
     requires region_count <= regions.length
     requires region_count <= next_in_bucket.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition (remaining == 0u64 || cursor >= region_count) {
         true -> false,
         false -> {

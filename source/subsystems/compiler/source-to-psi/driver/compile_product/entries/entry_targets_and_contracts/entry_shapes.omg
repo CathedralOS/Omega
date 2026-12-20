@@ -67,8 +67,7 @@ machine find_arrival_requirement(
     target_name_id: u64
 ) -> u64
     reaches none
-    ensures result <= requirements.length
-{
+    ensures result <= requirements.length {
     scan(requirements, requirement_id, needs_target_physical, target_name_id, 0u64)
 
     machine scan(
@@ -81,8 +80,7 @@ machine find_arrival_requirement(
         reaches none
         requires requirement_index <= requirements.length
         ensures result <= requirements.length
-        terminates by requirements.length - requirement_index
-    {
+        terminates by requirements.length - requirement_index {
         match requirement_index == requirements.length {
             true -> requirements.length,
             false -> {
@@ -104,8 +102,7 @@ public machine project_bound_entry_shape(
     requirements: @[ArrivalRequirementDescriptor],
     output: @mutable ProjectedEntryShape
 ) -> u8
-    reaches none
-{
+    reaches none {
     output.status = SHAPE_OK;
     output.visible_parameter_count = 0u64;
     match !binding.is_target_qualified {
@@ -188,8 +185,7 @@ public machine project_bound_entry_shape(
         reaches none
         requires bounded_visible <= |targets|::MAX_VISIBLE_PARAMETERS
         requires visible_index <= bounded_visible
-        terminates by bounded_visible - visible_index
-    {
+        terminates by bounded_visible - visible_index {
         match visible_index == bounded_visible {
             true -> SHAPE_OK,
             false -> {
@@ -216,8 +212,7 @@ public machine project_visible_parameters_into(
     out_ordinals: @mutable [u64],
     out_symbols: @mutable [u64]
 ) -> u8
-    reaches none
-{
+    reaches none {
     match visible_parameter_ordinals.length > out_ordinals.length || visible_parameter_ordinals.length > out_symbols.length {
         true -> SHAPE_OUTPUT_CAPACITY_EXCEEDED,
         false -> walk(visible_parameter_ordinals, requirement_parameter_symbols, out_ordinals, out_symbols, 0u64)
@@ -234,8 +229,7 @@ public machine project_visible_parameters_into(
         requires visible_parameter_ordinals.length <= out_ordinals.length
         requires visible_parameter_ordinals.length <= out_symbols.length
         requires visible_index <= visible_parameter_ordinals.length
-        terminates by visible_parameter_ordinals.length - visible_index
-    {
+        terminates by visible_parameter_ordinals.length - visible_index {
         match visible_index == visible_parameter_ordinals.length {
             true -> SHAPE_OK,
             false -> {
@@ -265,8 +259,7 @@ public machine project_bound_entry_shape_into(
     out_ordinals: @mutable [u64],
     out_symbols: @mutable [u64]
 ) -> ProjectedEntryShapeHeader
-    reaches none
-{
+    reaches none {
     match !binding.is_target_qualified {
         true -> ProjectedEntryShapeHeader { status: SHAPE_SLOT_UNQUALIFIED, .. },
         false ->

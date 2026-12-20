@@ -10,8 +10,7 @@ public trait DescriptorDataflowAnalysisTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -22,8 +21,7 @@ machine assert_true(
 
 public machine test_write_target_normalization_and_flow_cache()
     satisfies DescriptorDataflowAnalysisTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Target 0: root 1, [Field(2), Case(5), Field(9)] -> truncates to [Field(2)]
     let wt0: |sr|::WriteTarget = |sr|::WriteTarget {
         root: 1u64,
@@ -66,8 +64,7 @@ public machine test_write_target_normalization_and_flow_cache()
 
 public machine test_local_return_backing_classification()
     satisfies DescriptorDataflowAnalysisTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let none_obs: |sr|::ReturnSlotObservation = |sr|::ReturnSlotObservation { any_local: false, all_local_nonempty: false };
     let alt_obs: |sr|::ReturnSlotObservation = |sr|::ReturnSlotObservation { any_local: true, all_local_nonempty: false };
     let def_obs: |sr|::ReturnSlotObservation = |sr|::ReturnSlotObservation { any_local: true, all_local_nonempty: true };
@@ -86,8 +83,7 @@ public machine test_local_return_backing_classification()
 
 public machine test_invocation_effect_and_authority_rules()
     satisfies DescriptorDataflowAnalysisTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // All origins keep incoming -> Noop (0)
     let noop_eff: |fi|::StoredEffectWriteInfo = |fi|::StoredEffectWriteInfo {
         origin_count: 1u64,
@@ -185,8 +181,7 @@ machine install_flow_range_reverse_step(
 )
     requires remaining <= 40u64
     terminates by remaining
-    crashes? Trap
-{
+    crashes? Trap {
     transition remaining == 0u64 {
         true -> {},
         false -> {
@@ -205,8 +200,7 @@ machine verify_flow_range_step(
     requires limit <= 40u64
     requires machine_id <= limit + 1u64
     terminates by ((limit + 1u64) - machine_id)
-    crashes? Trap
-{
+    crashes? Trap {
     transition machine_id > limit {
         true -> {},
         false -> {
@@ -223,8 +217,7 @@ machine verify_flow_range_step(
 
 public machine test_prepared_flow_table_open_promotion()
     satisfies DescriptorDataflowAnalysisTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable table: |sr|::PreparedFlowTable;
     |sr|::prepared_flow_table_init(@mutable table);
     install_flow_range_reverse_step(@mutable table, 32u64);
@@ -243,8 +236,7 @@ public machine test_prepared_flow_table_open_promotion()
 
 public machine test_wired_all_descriptor_dataflow_analysis_entrypoints()
     satisfies DescriptorDataflowAnalysisTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // flow_and_invocations: classify_stored_effect_write, transfers_invocation_authority, clears_may_escape_for_pure_call, can_resolve_copied_field_step
     let winfo: |fi|::StoredEffectWriteInfo = |fi|::StoredEffectWriteInfo {
         origin_count: 1u64,
@@ -339,8 +331,7 @@ public machine test_wired_all_descriptor_dataflow_analysis_entrypoints()
 
 public machine test_unbounded_storage_and_results_slices_past_caps()
     satisfies DescriptorDataflowAnalysisTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. CSR write-target normalization past 4-target and 4-segment legacy caps:
     // 6 targets on flat 36-segment CSR (each target up to 6 segments):
     // - span 0 (root 1): 6 segs [F(0), F(1), F(2), F(3), F(4), Case(5)] -> truncated to len 5
@@ -447,8 +438,7 @@ public machine test_unbounded_storage_and_results_slices_past_caps()
         idx: u64
     )
         requires kinds.length == 36u64 && ids.length == 36u64 && idx <= 36u64
-        terminates by 36u64 - idx
-    {
+        terminates by 36u64 - idx {
         transition (idx == 36u64) {
             true -> {},
             false -> {
@@ -464,8 +454,7 @@ public machine test_unbounded_storage_and_results_slices_past_caps()
         idx: u64
     )
         requires idx <= obs.length
-        terminates by obs.length - idx
-    {
+        terminates by obs.length - idx {
         transition (idx == obs.length) {
             true -> {},
             false -> {
@@ -483,8 +472,7 @@ public machine test_unbounded_storage_and_results_slices_past_caps()
     ) -> u64
         requires total <= 20u64 && step <= total && ids.length == 20u64 && handles.length == 20u64
         terminates by total - step
-        crashes? Trap
-    {
+        crashes? Trap {
         transition (step == total) {
             true -> step,
             false -> {
@@ -505,8 +493,7 @@ public machine test_unbounded_storage_and_results_slices_past_caps()
     ) -> |sr|::PreparedFlowTableHeader
         requires step <= limit && limit <= 80u64
         terminates by limit - step
-        crashes? Trap
-    {
+        crashes? Trap {
         transition (step == limit) {
             true -> hdr,
             false -> {

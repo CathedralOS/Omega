@@ -36,8 +36,7 @@ machine find_type_idx_loop(
 ) -> u64
     requires idx <= types.length
     ensures result <= types.length
-    terminates by types.length - idx
-{
+    terminates by types.length - idx {
     transition (idx == types.length) {
         true -> types.length,
         false -> {
@@ -55,8 +54,7 @@ machine has_dup_type_inner(
     idx: u64
 ) -> bool
     requires idx <= types.length
-    terminates by types.length - idx
-{
+    terminates by types.length - idx {
     transition (idx == types.length) {
         true -> false,
         false -> {
@@ -73,8 +71,7 @@ machine has_dup_type_loop(
     idx: u64
 ) -> bool
     requires idx <= types.length
-    terminates by types.length - idx
-{
+    terminates by types.length - idx {
     transition (idx == types.length) {
         true -> false,
         false -> {
@@ -97,8 +94,7 @@ machine scan_ops_loop(
     requires has_bound.length == types.length
     requires max_bound.length == types.length
     requires idx <= ops.length
-    terminates by ops.length - idx
-{
+    terminates by ops.length - idx {
     transition (idx == ops.length) {
         true -> {
             transition (any_bound) {
@@ -154,8 +150,7 @@ machine collect_bounds_loop(
     requires idx <= types.length
     requires count <= out.length
     ensures result.count <= out.length
-    terminates by types.length - idx
-{
+    terminates by types.length - idx {
     transition (idx == types.length) {
         true -> SeqBoundsResult { error: SEQ_OK, count: count },
         false -> {
@@ -182,8 +177,7 @@ machine is_sorted_bounds_loop(
 ) -> bool
     requires count <= rows.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (count <= 1u64 || idx >= count - 1u64) {
         true -> true,
         false -> {
@@ -201,8 +195,7 @@ machine sift_down_bound_rows(
     root_index: u64
 )
     requires heap_len <= rows.length && root_index < heap_len
-    terminates by heap_len - root_index
-{
+    terminates by heap_len - root_index {
     let tail_count: u64 = heap_len - root_index;
     transition (tail_count > root_index + 1u64) {
         true -> {
@@ -238,8 +231,7 @@ machine build_bound_rows_heap(
     remaining: u64
 )
     requires count <= rows.length && remaining <= count
-    terminates by remaining
-{
+    terminates by remaining {
     transition (remaining > 0u64) {
         true -> {
             let node_index: u64 = remaining - 1u64;
@@ -255,8 +247,7 @@ machine extract_bound_rows_heap(
     heap_len: u64
 )
     requires heap_len <= rows.length
-    terminates by heap_len
-{
+    terminates by heap_len {
     transition (heap_len > 1u64) {
         true -> {
             let last_index: u64 = heap_len - 1u64;
@@ -274,8 +265,7 @@ machine sort_bound_rows_heapsort(
     rows: @mutable [SeqBoundRow],
     count: u64
 )
-    requires count <= rows.length
-{
+    requires count <= rows.length {
     transition (count <= 1u64) {
         true -> {},
         false -> {
@@ -292,8 +282,7 @@ machine clear_scratch_loop(
 )
     requires has_bound.length == max_bound.length
     requires idx <= has_bound.length
-    terminates by has_bound.length - idx
-{
+    terminates by has_bound.length - idx {
     transition (idx == has_bound.length) {
         true -> {},
         false -> {
@@ -312,8 +301,7 @@ machine count_bounds_loop(
     requires idx <= has_bound.length
     requires acc <= idx
     ensures result <= has_bound.length
-    terminates by has_bound.length - idx
-{
+    terminates by has_bound.length - idx {
     transition (idx < has_bound.length) {
         false -> acc,
         true -> {
@@ -334,8 +322,7 @@ public machine closed_owned_sequence_bounds(
 ) -> SeqBoundsResult
     requires has_bound.length == types.length
     requires max_bound.length == types.length
-    ensures result.count <= out.length
-{
+    ensures result.count <= out.length {
     transition (has_dup_type_loop(types, 0u64)) {
         true -> SeqBoundsResult { error: SEQ_ERR_DUP_TYPE, count: 0u64 },
         false -> {

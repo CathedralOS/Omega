@@ -74,8 +74,7 @@ public data DecodedProviderGrantSelector [copy] {
 public machine component_envelope_magic(
     component_kind: u8
 ) -> @[u8]
-    reaches none
-{
+    reaches none {
     match component_kind {
         0u8 -> "OMEGA-PACKAGE-POLICY\0",
         1u8 -> "OMEGA-EXTERNAL-SUPPLY-POLICY\0",
@@ -93,8 +92,7 @@ public machine recover_component_envelope_header(
     input_bytes: @[u8],
     component_kind: u8
 ) -> u8
-    reaches none
-{
+    reaches none {
     match component_kind > COMPONENT_CALLABLE {
         true -> |reader|::REC_ERR_INVALID_TAG,
         false -> {
@@ -123,8 +121,7 @@ public machine recover_conformance_const_argument(
     recovery_reader: @mutable |reader|::PolicyRecoveryReader,
     input_bytes: @[u8]
 ) -> DecodedConformanceConstArgument
-    reaches none
-{
+    reaches none {
     mutable empty_digest: [u8; 32];
     let empty_nominal: |enc|::NominalIdentityRecord = |enc|::NominalIdentityRecord {
         owner_kind: |enc|::NOMINAL_OWNER_UNRESOLVED,
@@ -297,8 +294,7 @@ public machine recover_opaque_representation_header(
     recovery_reader: @mutable |reader|::PolicyRecoveryReader,
     input_bytes: @[u8]
 ) -> DecodedOpaqueRepresentationHeader
-    reaches none
-{
+    reaches none {
     mutable empty_digest: [u8; 32];
     let empty_nominal: |enc|::NominalIdentityRecord = |enc|::NominalIdentityRecord {
         owner_kind: |enc|::NOMINAL_OWNER_UNRESOLVED,
@@ -387,8 +383,7 @@ public machine recover_foreign_locator(
     recovery_reader: @mutable |reader|::PolicyRecoveryReader,
     input_bytes: @[u8]
 ) -> DecodedForeignLocator
-    reaches none
-{
+    reaches none {
     let empty_locator: |epv|::ForeignLocatorRecord = |epv|::ForeignLocatorRecord {
         locator_kind: 0u8,
         part_one_start: 0u64,
@@ -532,8 +527,7 @@ public machine recover_carry_policy(
     recovery_reader: @mutable |reader|::PolicyRecoveryReader,
     input_bytes: @[u8]
 ) -> DecodedCarryPolicy
-    reaches none
-{
+    reaches none {
     let empty_policy: |epv|::CarryPolicyRecord = |epv|::CarryPolicyRecord { suspension: 0u8, cpu: 0u8, host_thread: 0u8, address: 0u8 };
     let susp_res: |reader|::ReadU8Result = |reader|::reader_u8(recovery_reader, input_bytes);
     match susp_res.status != |reader|::REC_OK || susp_res.value > |epv|::CARRY_SUSPENSION_ALLOWED {
@@ -601,8 +595,7 @@ public machine recover_service_progress_route(
     recovery_reader: @mutable |reader|::PolicyRecoveryReader,
     input_bytes: @[u8]
 ) -> DecodedServiceProgressRoute
-    reaches none
-{
+    reaches none {
     mutable empty_digest: [u8; 32];
     let empty_nominal: |enc|::NominalIdentityRecord = |enc|::NominalIdentityRecord {
         owner_kind: |enc|::NOMINAL_OWNER_UNRESOLVED,
@@ -646,8 +639,7 @@ public machine recover_provider_grant_selector(
     recovery_reader: @mutable |reader|::PolicyRecoveryReader,
     input_bytes: @[u8]
 ) -> DecodedProviderGrantSelector
-    reaches none
-{
+    reaches none {
     let tag_res: |reader|::ReadU8Result = |reader|::reader_u8(recovery_reader, input_bytes);
     match tag_res.status != |reader|::REC_OK {
         true ->

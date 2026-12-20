@@ -86,8 +86,7 @@ public machine machine_state_for_registers(
         acc: |voc|::MachineStateSet
     ) -> |voc|::MachineStateSet
         requires register_index <= regs.length
-        terminates by regs.length - register_index
-    {
+        terminates by regs.length - register_index {
         transition register_index < regs.length {
             true -> {
                 let st: u8 = |voc|::machine_state_for_register(regs[register_index]);
@@ -232,8 +231,7 @@ public machine validate_generated_entry_evidence(
         source_index: u64
     ) -> CopyRegsRes
         requires dst_len <= dst.length && source_index <= src.length
-        terminates by src.length - source_index
-    {
+        terminates by src.length - source_index {
         transition source_index < src.length {
             true -> {
                 transition dst_len >= dst.length {
@@ -254,8 +252,7 @@ public machine validate_generated_entry_evidence(
         dst: @mutable [|na|::MachineRegister],
         dst_len: u64
     ) -> CopyRegsRes
-        requires dst_len <= dst.length
-    {
+        requires dst_len <= dst.length {
         let start_index: u64 = r.start;
         let end_index: u64 = r.end;
         transition start_index <= end_index && end_index <= pool.length {
@@ -275,8 +272,7 @@ public machine validate_generated_entry_evidence(
         st: GenWalkState
     ) -> GenWalkState
         requires instruction_index <= instructions.length && st.reads_len <= reads_out.length && st.writes_len <= writes_out.length
-        terminates by instructions.length - instruction_index
-    {
+        terminates by instructions.length - instruction_index {
         transition instruction_index < instructions.length {
             true -> {
                 let row: GeneratedEntryInstruction = instructions[instruction_index];
@@ -402,8 +398,7 @@ public machine validate_generated_entry_evidence(
         high_index: u64
     ) -> bool
         requires low_index <= high_index && high_index <= instructions.length
-        terminates by high_index - low_index
-    {
+        terminates by high_index - low_index {
         transition low_index < high_index {
             true -> {
                 let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
@@ -438,8 +433,7 @@ public machine validate_generated_entry_evidence(
         instruction_index: u64
     ) -> bool
         requires instruction_index <= instructions.length
-        terminates by instructions.length - instruction_index
-    {
+        terminates by instructions.length - instruction_index {
         transition instruction_index < instructions.length {
             true -> {
                 let row: GeneratedEntryInstruction = instructions[instruction_index];
@@ -486,8 +480,7 @@ public machine canonicalize_locations_slice(
         location_index: u64
     ) -> bool
         requires location_index >= 1u64 && location_index <= locs.length
-        terminates by locs.length - location_index
-    {
+        terminates by locs.length - location_index {
         transition location_index < locs.length {
             true ->
                 match loc_sort_key(locs[location_index - 1u64]) <= loc_sort_key(locs[location_index]) {
@@ -504,8 +497,7 @@ public machine canonicalize_locations_slice(
         heap_len: u64
     )
         requires heap_len <= locs.length && root < heap_len
-        terminates by heap_len - root
-    {
+        terminates by heap_len - root {
         let tail_count: u64 = heap_len - root;
         transition tail_count > root + 1u64 {
             true -> {
@@ -541,8 +533,7 @@ public machine canonicalize_locations_slice(
         remaining: u64
     )
         requires len <= locs.length && remaining <= len
-        terminates by remaining
-    {
+        terminates by remaining {
         match remaining == 0u64 {
             true -> {},
             _ -> {
@@ -558,8 +549,7 @@ public machine canonicalize_locations_slice(
         heap_len: u64
     )
         requires heap_len <= locs.length
-        terminates by heap_len
-    {
+        terminates by heap_len {
         match heap_len <= 1u64 {
             true -> {},
             _ -> {
@@ -591,8 +581,7 @@ public machine canonicalize_callback_rows(
         row_index: u64
     ) -> bool
         requires row_index >= 1u64 && row_index <= rows.length
-        terminates by rows.length - row_index
-    {
+        terminates by rows.length - row_index {
         transition row_index < rows.length {
             true ->
                 match rows[row_index - 1u64].binder <= rows[row_index].binder {
@@ -609,8 +598,7 @@ public machine canonicalize_callback_rows(
         heap_len: u64
     )
         requires heap_len <= rows.length && root < heap_len
-        terminates by heap_len - root
-    {
+        terminates by heap_len - root {
         let tail_count: u64 = heap_len - root;
         transition tail_count > root + 1u64 {
             true -> {
@@ -646,8 +634,7 @@ public machine canonicalize_callback_rows(
         remaining: u64
     )
         requires len <= rows.length && remaining <= len
-        terminates by remaining
-    {
+        terminates by remaining {
         match remaining == 0u64 {
             true -> {},
             _ -> {
@@ -663,8 +650,7 @@ public machine canonicalize_callback_rows(
         heap_len: u64
     )
         requires heap_len <= rows.length
-        terminates by heap_len
-    {
+        terminates by heap_len {
         match heap_len <= 1u64 {
             true -> {},
             _ -> {
@@ -752,8 +738,7 @@ public machine evaluate_ordinary_boundary_entry_plan(
     scratch_ranges: @mutable [|cpe|::ByteInterval],
     scratch_stack: @mutable [|cpe|::ByteInterval]
 ) -> BoundaryEntryResult
-    requires clobbers_out.length >= 42u64
-{
+    requires clobbers_out.length >= 42u64 {
     let call: |cpe|::CallPlanSummary = |cpe|::evaluate_call_plan(
         policy,
         sig_params,

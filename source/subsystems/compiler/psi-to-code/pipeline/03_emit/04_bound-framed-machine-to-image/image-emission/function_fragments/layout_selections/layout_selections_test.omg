@@ -8,16 +8,14 @@ public trait LayoutSelectionsTests {
 }
 
 public machine run_layout_selections_test<const Test: LayoutSelectionsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -28,16 +26,14 @@ machine assert_true(
 
 public machine test_prepare_selections_ignores_errors_when_no_indexed_addresses()
     satisfies LayoutSelectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let addresses: [|ls|::PlacedImageAddressRow; 1] = [|ls|::PlacedImageAddressRow { machine_id: 1u32, instruction_id: 2u32, reference_kind: |ls|::REF_KIND_OTHER, reference_id: 0u32, is_machine_descriptor: false }];
     assert_true(|ls|::prepare_current_image_selections(@addresses[..], false) == |ls|::PREPARE_ABSENT);
 }
 
 public machine test_prepare_selections_requires_origins_when_indexed()
     satisfies LayoutSelectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let addresses: [|ls|::PlacedImageAddressRow; 1] = [|ls|::PlacedImageAddressRow { machine_id: 1u32, instruction_id: 2u32, reference_kind: |ls|::REF_KIND_CODE_DESCRIPTOR, reference_id: 7u32, is_machine_descriptor: true }];
     assert_true(|ls|::prepare_current_image_selections(@addresses[..], false) == |ls|::PREPARE_MISMATCH);
     assert_true(|ls|::prepare_current_image_selections(@addresses[..], true) == |ls|::PREPARE_PRESENT);
@@ -45,8 +41,7 @@ public machine test_prepare_selections_requires_origins_when_indexed()
 
 public machine test_code_descriptor_selections_positive_and_negative_twins()
     satisfies LayoutSelectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let image_addresses: [|ls|::PlacedImageAddressRow; 2] = [
         |ls|::PlacedImageAddressRow {
             machine_id: 3u32,
@@ -107,8 +102,7 @@ public machine test_code_descriptor_selections_positive_and_negative_twins()
 
 public machine test_native_code_layout_prefix_and_selections()
     satisfies LayoutSelectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let descriptors: [|ls|::CodeDescriptorSpan; 2] = [
         |ls|::CodeDescriptorSpan { data_offset: 0u64, byte_count: 16u64 },
         |ls|::CodeDescriptorSpan { data_offset: 16u64, byte_count: 24u64 }
@@ -152,8 +146,7 @@ public machine test_native_code_layout_prefix_and_selections()
 
 public machine test_multi_namespace_data_relocations_and_overflow_refusal()
     satisfies LayoutSelectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let namespaces: [|ls|::DataNamespaceRow; 2] = [
         |ls|::DataNamespaceRow {
             stage14_matches: true,
@@ -236,8 +229,7 @@ public machine test_multi_namespace_data_relocations_and_overflow_refusal()
 
 public machine test_fail_closed_tags_duplicates_prefixes_and_relocations()
     satisfies LayoutSelectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Unknown reference_kind fails closed in prepare, code-descriptor, layout, and origin lookup.
     let bad_kind_addr: [|ls|::PlacedImageAddressRow; 1] = [|ls|::PlacedImageAddressRow { machine_id: 1u32, instruction_id: 2u32, reference_kind: 9u32, reference_id: 0u32, is_machine_descriptor: false }];
     let ok_addr: [|ls|::PlacedImageAddressRow; 1] = [|ls|::PlacedImageAddressRow { machine_id: 3u32, instruction_id: 10u32, reference_kind: |ls|::REF_KIND_CODE_DESCRIPTOR, reference_id: 42u32, is_machine_descriptor: true }];

@@ -54,8 +54,7 @@ machine find_place_loop(
     place_id: u64
 ) -> BindingLookup
     requires row_len <= rows.length && idx <= row_len
-    terminates by row_len - idx
-{
+    terminates by row_len - idx {
     transition (idx >= row_len) {
         true -> BindingLookup { found: false, index: row_len, backing_id: 0u64 },
         false -> {
@@ -73,8 +72,7 @@ public machine bindings_get_live(
     state: BindingsState,
     place_id: u64
 ) -> BindingLookup
-    requires state.row_len <= rows.length
-{
+    requires state.row_len <= rows.length {
     let hit: BindingLookup = find_place_loop(rows, state.row_len, 0u64, place_id);
     transition (!hit.found || hit.index >= state.row_len) {
         true -> BindingLookup { found: false, index: state.row_len, backing_id: 0u64 },
@@ -92,8 +90,7 @@ public machine bindings_get_backing(
     state: BindingsState,
     place_id: u64
 ) -> BindingLookup
-    requires state.row_len <= rows.length
-{
+    requires state.row_len <= rows.length {
     find_place_loop(rows, state.row_len, 0u64, place_id)
 }
 
@@ -113,8 +110,7 @@ public machine bindings_publish(
     payload_cells: u64
 ) -> BindingsOpResult
     requires state.row_len <= rows.length
-    ensures result.state.row_len <= rows.length
-{
+    ensures result.state.row_len <= rows.length {
     let hit: BindingLookup = find_place_loop(rows, state.row_len, 0u64, place_id);
     transition (hit.found) {
         true -> BindingsOpResult { status: SAB_ERR_OCCUPIED, state: state },
@@ -167,8 +163,7 @@ public machine bindings_remove(
     place_id: u64
 ) -> BindingsState
     requires state.row_len <= rows.length
-    ensures result.row_len <= rows.length
-{
+    ensures result.row_len <= rows.length {
     let hit: BindingLookup = find_place_loop(rows, state.row_len, 0u64, place_id);
     transition (!hit.found || hit.index >= state.row_len) {
         true -> state,
@@ -207,8 +202,7 @@ machine compact_retired_loop(
 ) -> BindingsState
     requires old_len <= rows.length && write_idx <= read_idx && read_idx <= old_len
     ensures result.row_len <= rows.length
-    terminates by old_len - read_idx
-{
+    terminates by old_len - read_idx {
     transition (read_idx >= old_len) {
         true -> BindingsState {
                 row_len: write_idx,
@@ -263,8 +257,7 @@ public machine bindings_collect_retired(
     retained_place_id: u64
 ) -> BindingsState
     requires state.row_len <= rows.length
-    ensures result.row_len <= rows.length
-{
+    ensures result.row_len <= rows.length {
     transition (!bindings_has_retired(state)) {
         true -> state,
         false -> {

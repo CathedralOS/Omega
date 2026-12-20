@@ -34,8 +34,7 @@ machine clear(
     remaining: u64
 )
     requires remaining <= buckets.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         true -> {
             let index: u64 = remaining - 1u64;
@@ -51,8 +50,7 @@ public machine initialize<Tag, const Capacity: u64, const Bytes: u64>(
     pool: @mutable Interner<Tag, Capacity, Bytes>,
     seed: u64
 )
-    reaches none
-{
+    reaches none {
     initialize_with_policy::<Tag, Capacity, Bytes>(pool, Policy::Seeded { seed: seed });
 }
 
@@ -60,8 +58,7 @@ public machine initialize_with_policy<Tag, const Capacity: u64, const Bytes: u64
     pool: @mutable Interner<Tag, Capacity, Bytes>,
     policy: Policy
 )
-    reaches none
-{
+    reaches none {
     pool.policy = policy;
     pool.count = 0u64;
     pool.used = 0u64;
@@ -76,8 +73,7 @@ machine hash(
     state: u64
 ) -> u64
     requires index <= bytes.length
-    terminates by bytes.length - index
-{
+    terminates by bytes.length - index {
     transition index < bytes.length {
         true -> hash(bytes, index + 1u64, (state ^ (bytes[index] as u64)) *% 1099511628211u64),
         _ -> state
@@ -90,8 +86,7 @@ machine equal(
     index: u64
 ) -> bool
     requires index <= left.length, index <= right.length
-    terminates by left.length - index
-{
+    terminates by left.length - index {
     transition index < left.length && index < right.length {
         true ->
             match left[index] == right[index] {
@@ -129,8 +124,7 @@ machine probe(
     slot: u64,
     remaining: u64
 ) -> u64
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 && slot < buckets.length {
         true -> {
             let entry: u64 = buckets[slot];
@@ -172,8 +166,7 @@ public machine lookup<Tag, const Capacity: u64, const Bytes: u64>(
     pool: @Interner<Tag, Capacity, Bytes>,
     key: @[u8]
 ) -> |option|::Optional<|dense|::Id<Tag>>
-    reaches none
-{
+    reaches none {
     let slot: u64 = find_slot(@pool.buckets[..], @pool.spans[..], @pool.keys[..], key, pool.policy);
     match slot < pool.buckets.length && pool.buckets[slot] > 0u64 {
         true -> |option|::Optional::<|dense|::Id<Tag>>::Some {
@@ -184,29 +177,27 @@ public machine lookup<Tag, const Capacity: u64, const Bytes: u64>(
 }
 
 machine view<'storage>(
-    keys: @'storage[u8],
+    keys: @'storage [u8],
     span: Span
-) -> @'storage[u8]
-    requires span.start <= span.end, span.end <= keys.length
-{
+) -> @'storage [u8]
+    requires span.start <= span.end, span.end <= keys.length {
     @keys[span.start..span.end]
 }
 
 public machine resolve<'storage, Tag, const Capacity: u64, const Bytes: u64>(
     pool: @'storage Interner<Tag, Capacity, Bytes>,
     id: |dense|::Id<Tag>
-) -> |option|::Optional<@'storage[u8]>
-    reaches none
-{
+) -> |option|::Optional<@'storage [u8]>
+    reaches none {
     match id.index < pool.count && id.index < pool.spans.length {
         true -> {
             let span: Span = pool.spans[id.index];
             match span.start <= span.end && span.end <= pool.keys.length {
-                true -> |option|::Optional::<@'storage[u8]>::Some { value: view(@pool.keys[..], span) },
-                _ -> |option|::Optional::<@'storage[u8]>::None
+                true -> |option|::Optional::<@'storage [u8]>::Some { value: view(@pool.keys[..], span) },
+                _ -> |option|::Optional::<@'storage [u8]>::None
             }
         },
-        _ -> |option|::Optional::<@'storage[u8]>::None
+        _ -> |option|::Optional::<@'storage [u8]>::None
     }
 }
 
@@ -217,8 +208,7 @@ machine store(
     index: u64
 )
     requires index <= key.length, offset <= bytes.length, key.length <= bytes.length - offset
-    terminates by key.length - index
-{
+    terminates by key.length - index {
     transition index < key.length {
         true -> {
             let position: u64 = offset + index;
@@ -235,8 +225,7 @@ public machine intern<Tag, const Capacity: u64, const Bytes: u64>(
     pool: @mutable Interner<Tag, Capacity, Bytes>,
     key: @[u8]
 ) -> Result<Tag>
-    reaches none
-{
+    reaches none {
     let slot: u64 = find_slot(@pool.buckets[..], @pool.spans[..], @pool.keys[..], key, pool.policy);
     match slot < pool.buckets.length {
         true -> {
@@ -273,8 +262,7 @@ machine rebuild<Tag, const Capacity: u64, const Bytes: u64>(
     target: @mutable Interner<Tag, Capacity, Bytes>
 ) -> bool
     requires index <= spans.length
-    terminates by spans.length - index
-{
+    terminates by spans.length - index {
     transition index < spans.length {
         true -> {
             let span: Span = spans[index];
@@ -301,8 +289,7 @@ public machine rebuild_into<Tag, const C: u64, const B: u64, const NewC: u64, co
     target: @mutable Interner<Tag, NewC, NewB>,
     policy: Policy
 ) -> bool
-    reaches none
-{
+    reaches none {
     let count: u64 = source.count;
     let used: u64 = source.used;
     match target.count == 0u64 && count <= target.spans.length && used <= target.keys.length && count <= source.spans.length && used <= source.keys.length {

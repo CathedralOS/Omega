@@ -61,8 +61,7 @@ machine check_substitutions_loop(
     requires len <= dst_subs.length - dst_start
     requires offset <= len
     requires ob_len <= out_obligations.length
-    terminates by len - offset
-{
+    terminates by len - offset {
     match offset == len {
         true ->
             match ob_len == 0u64 {

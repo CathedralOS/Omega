@@ -9,8 +9,7 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    ensures cond
-{
+    ensures cond {
     match cond {
         true -> {},
         false -> {
@@ -21,8 +20,7 @@ machine require_true(
 
 public machine test_catalog_envelopes_fast_and_last_wins()
     satisfies CallableContractsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let contracts: [|cc|::CatalogContractSpec; 2] = [
         |cc|::CatalogContractSpec {
             id: 1u64,
@@ -159,8 +157,7 @@ public machine test_catalog_envelopes_fast_and_last_wins()
 
 public machine test_disjointness_ceilings_and_entry_claims()
     satisfies CallableContractsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let body_unsorted: [u64; 3] = [30u64, 10u64, 20u64];
     let no_sel: [bool; 3] = [false, false, false];
     let with_sel: [bool; 3] = [false, true, false];
@@ -245,8 +242,7 @@ public machine test_disjointness_ceilings_and_entry_claims()
 
 public machine test_bounds_stable_mergesort_72_and_disjointness_heapsort_48()
     satisfies CallableContractsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_contracts: [|cc|::CatalogContractSpec; 0] = [];
     let empty_mach: [|cc|::MachineEnvelopeSpec; 0] = [];
     let empty_sync: [u64; 0] = [];
@@ -316,8 +312,7 @@ public machine test_bounds_stable_mergesort_72_and_disjointness_heapsort_48()
         i: u64
     )
         requires dst.length == 72u64 && i <= 72u64
-        terminates by 72u64 - i
-    {
+        terminates by 72u64 - i {
         transition i < 72u64 {
             false -> {},
             true -> {
@@ -349,8 +344,7 @@ public machine test_bounds_stable_mergesort_72_and_disjointness_heapsort_48()
         i: u64
     )
         requires dst.length == 36u64 && i <= 36u64
-        terminates by 36u64 - i
-    {
+        terminates by 36u64 - i {
         transition i < 36u64 {
             false -> {},
             true -> {
@@ -383,8 +377,7 @@ public machine test_bounds_stable_mergesort_72_and_disjointness_heapsort_48()
         i: u64
     )
         requires count <= dst.length && i <= count && count <= 24u64
-        terminates by count - i
-    {
+        terminates by count - i {
         transition i < count {
             false -> {},
             true -> {
@@ -411,8 +404,7 @@ public machine test_bounds_stable_mergesort_72_and_disjointness_heapsort_48()
         i: u64
     )
         requires body.length == 48u64 && sel.length == 48u64 && decl.length == 24u64 && i <= 48u64
-        terminates by 48u64 - i
-    {
+        terminates by 48u64 - i {
         transition i < 48u64 {
             false -> {},
             true -> {

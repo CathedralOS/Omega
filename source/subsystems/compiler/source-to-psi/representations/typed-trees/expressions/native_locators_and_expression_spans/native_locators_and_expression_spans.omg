@@ -23,8 +23,7 @@ public machine update_span_in_place_or_alloc(
     requires previous.len <= arena_len - previous.start
     requires previous.len <= arena.length - previous.start
     requires incoming_len <= incoming.length
-    requires previous.len == incoming_len || incoming_len <= arena.length - arena_len
-{
+    requires previous.len == incoming_len || incoming_len <= arena.length - arena_len {
     |spans|::update_span_in_place_or_alloc(arena, arena_len, previous, incoming, incoming_len)
 }
 
@@ -42,8 +41,7 @@ public machine snapshot_span_fast(
     ensures result.arena_len <= arena.length
     ensures result.span.len == source.len
     ensures source.len == 0u64 || result.span.start == arena_len
-    ensures source.len != 0u64 || result.span.start == 0u64
-{
+    ensures source.len != 0u64 || result.span.start == 0u64 {
     |spans|::snapshot_span_fast(arena, arena_len, source)
 }
 
@@ -54,8 +52,7 @@ public machine find_capture_position_loop(
     target: u64
 ) -> u64
     requires position <= count
-    requires count <= captures.length
-{
+    requires count <= captures.length {
     |spans|::find_capture_position_loop(captures, position, count, target)
 }
 
@@ -68,8 +65,7 @@ public machine validate_named_width_parameters(
     expected_name1: u64,
     expected_name2: u64
 ) -> |loc|::WidthSymbolsResult
-    requires param_len <= params.length
-{
+    requires param_len <= params.length {
     |loc|::validate_named_width_parameters(params, param_len, expected_name0, expected_name1, expected_name2)
 }
 
@@ -81,8 +77,7 @@ public machine validate_dll_import_shape(
     w1: u64,
     w2: u64
 ) -> bool
-    requires variant_len <= variants.length
-{
+    requires variant_len <= variants.length {
     |loc|::validate_dll_import_shape(variants, variant_len, fields, w0, w1, w2)
 }
 
@@ -94,8 +89,7 @@ public machine validate_foreign_export_shape(
     w1: u64,
     w2: u64
 ) -> bool
-    requires variant_len <= variants.length
-{
+    requires variant_len <= variants.length {
     |loc|::validate_foreign_export_shape(variants, variant_len, fields, w0, w1, w2)
 }
 
@@ -106,7 +100,6 @@ public machine validate_function_field_binding_shape(
     is_checked_shape: bool,
     has_generic_instance: bool
 ) -> bool
-    requires field_len <= fields.length
-{
+    requires field_len <= fields.length {
     |loc|::validate_function_field_binding_shape(fields, field_len, is_public, is_checked_shape, has_generic_instance)
 }

@@ -126,8 +126,7 @@ public data ScopeDeriveIntoResult [copy] {
 machine scope_into_err(
     status: u8
 ) -> ScopeDeriveIntoResult
-    ensures result.machine_count == 0u64 && result.boundary_count == 0u64 && result.callback_count == 0u64
-{
+    ensures result.machine_count == 0u64 && result.boundary_count == 0u64 && result.callback_count == 0u64 {
     ScopeDeriveIntoResult {
         machine_count: 0u64,
         boundary_count: 0u64,
@@ -142,8 +141,7 @@ machine sort_u64(
     arr: @mutable [u64],
     n: u64
 )
-    requires n <= arr.length
-{
+    requires n <= arr.length {
     match n <= 1u64 {
         true -> {},
         false -> {
@@ -158,8 +156,7 @@ machine sort_u64(
         heap_size: u64
     )
         requires heap_size <= values.length && root_index < heap_size
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         transition root_index < remaining_after_root {
             false -> {},
@@ -195,8 +192,7 @@ machine sort_u64(
         value_count: u64
     )
         requires value_count <= values.length && remaining_roots <= value_count
-        terminates by remaining_roots
-    {
+        terminates by remaining_roots {
         match remaining_roots == 0u64 {
             true -> {},
             false -> {
@@ -212,8 +208,7 @@ machine sort_u64(
         heap_size: u64
     )
         requires heap_size <= values.length
-        terminates by heap_size
-    {
+        terminates by heap_size {
         match heap_size <= 1u64 {
             true -> {},
             false -> {
@@ -246,8 +241,7 @@ machine find_machine_idx(
     i: u64
 ) -> u64
     requires i <= machines.length
-    terminates by machines.length - i
-{
+    terminates by machines.length - i {
     match i < machines.length {
         false -> machines.length,
         _ ->
@@ -264,8 +258,7 @@ machine find_boundary_idx(
     i: u64
 ) -> u64
     requires i <= boundaries.length
-    terminates by boundaries.length - i
-{
+    terminates by boundaries.length - i {
     match i < boundaries.length {
         false -> boundaries.length,
         _ ->
@@ -283,8 +276,7 @@ machine has_installed_helper(
     i: u64
 ) -> bool
     requires i <= helpers.length
-    terminates by helpers.length - i
-{
+    terminates by helpers.length - i {
     match i < helpers.length {
         false -> false,
         _ ->
@@ -304,8 +296,7 @@ machine push_helpers_for_op(
     i: u64
 ) -> u64
     requires pending.length <= 1073741823u64 && pending_len <= pending.length && i <= helpers.length
-    terminates by helpers.length - i
-{
+    terminates by helpers.length - i {
     match i < helpers.length {
         false -> pending_len,
         _ ->
@@ -333,8 +324,7 @@ machine push_callbacks_for_op(
     i: u64
 ) -> u64
     requires pending.length <= 1073741823u64 && pending_len <= pending.length && callbacks.length <= reached_cbs.length && i <= callbacks.length
-    terminates by callbacks.length - i
-{
+    terminates by callbacks.length - i {
     match i < callbacks.length {
         false -> pending_len,
         _ ->
@@ -360,8 +350,7 @@ machine adapters_have_req(
     i: u64
 ) -> bool
     requires i <= adapters.length
-    terminates by adapters.length - i
-{
+    terminates by adapters.length - i {
     match i < adapters.length {
         false -> false,
         _ ->
@@ -378,8 +367,7 @@ machine adapters_match_candidate(
     i: u64
 ) -> bool
     requires i <= adapters.length
-    terminates by adapters.length - i
-{
+    terminates by adapters.length - i {
     match i < adapters.length {
         false -> false,
         _ -> {
@@ -413,8 +401,7 @@ machine scan_boundary_candidates(
     matched_machine: u64
 ) -> CandidateMatchResult
     requires i <= candidates.length && match_count <= i
-    terminates by candidates.length - i
-{
+    terminates by candidates.length - i {
     match i < candidates.length {
         false -> CandidateMatchResult {
                 any_req_selected: any_req,
@@ -489,8 +476,7 @@ machine retain_boundary(
         && pending.length <= 1073741823u64
         && pending_len <= pending.length
         && sel_count <= selected_candidate_positions.length
-        && worker_count <= boundaries.length
-{
+        && worker_count <= boundaries.length {
     let bidx: u64 = find_boundary_idx(boundaries, boundary_id, 0u64);
     match bidx < boundaries.length {
         false -> RetainBoundaryResult {
@@ -636,8 +622,7 @@ machine reset_bools_prefix(
     i: u64
 )
     requires count <= arr.length && i <= count
-    terminates by count - i
-{
+    terminates by count - i {
     match i < count {
         false -> {},
         _ -> {
@@ -654,8 +639,7 @@ machine push_slice_pending(
     i: u64
 ) -> u64
     requires pending.length <= 1073741823u64 && pending_len <= pending.length && i <= src.length
-    terminates by src.length - i
-{
+    terminates by src.length - i {
     match i < src.length {
         false -> pending_len,
         _ ->
@@ -698,8 +682,7 @@ machine process_ops_loop(
         && sel_count <= selected_candidate_positions.length
         && worker_count <= boundaries.length
         && i <= ops_slice.length
-    terminates by ops_slice.length - i
-{
+    terminates by ops_slice.length - i {
     match i < ops_slice.length {
         false -> RetainBoundaryResult {
                 status: SCOPE_OK,
@@ -986,8 +969,7 @@ machine collect_reached_boundaries(
     i: u64
 ) -> u64
     requires boundaries.length <= reached.length && out_boundaries.length <= 1073741823u64 && out_len <= out_boundaries.length && i <= boundaries.length
-    terminates by boundaries.length - i
-{
+    terminates by boundaries.length - i {
     match i < boundaries.length {
         false -> out_len,
         _ ->
@@ -1013,8 +995,7 @@ machine collect_reached_callbacks(
     i: u64
 ) -> u64
     requires callbacks.length <= reached.length && out_callbacks.length <= 1073741823u64 && out_len <= out_callbacks.length && i <= callbacks.length
-    terminates by callbacks.length - i
-{
+    terminates by callbacks.length - i {
     match i < callbacks.length {
         false -> out_len,
         _ ->
@@ -1074,8 +1055,7 @@ machine dfs_reach_loop(
         && sel_count <= selected_candidate_positions.length
         && worker_count <= boundaries.length
     ensures result.machine_count <= out_machines.length && result.boundary_count <= out_boundaries.length && result.callback_count <= out_callbacks.length
-    terminates by 1073741824u64 * (out_machines.length - out_m_len) + pending_len
-{
+    terminates by 1073741824u64 * (out_machines.length - out_m_len) + pending_len {
     match pending_len == 0u64 {
         true -> {
             let b_len: u64 = collect_reached_boundaries(boundaries, @reached_boundaries[..], out_boundaries, 0u64, 0u64);
@@ -1336,8 +1316,7 @@ public machine derive_target_reach_into(
     out_callbacks: @mutable [|ner|::ReachedCallback],
     selected_candidate_positions: @mutable [u64]
 ) -> ScopeDeriveIntoResult
-    ensures result.machine_count <= out_machines.length && result.boundary_count <= out_boundaries.length && result.callback_count <= out_callbacks.length
-{
+    ensures result.machine_count <= out_machines.length && result.boundary_count <= out_boundaries.length && result.callback_count <= out_callbacks.length {
     match machines.length > visited_machines.length || boundaries.length > reached_boundaries.length || callbacks.length > reached_callbacks.length
             || pending.length == 0u64 || pending.length > 1073741823u64 || out_machines.length > 1073741823u64 || out_boundaries.length > 1073741823u64
             || out_callbacks.length > 1073741823u64 || extra_roots.length >= pending.length {

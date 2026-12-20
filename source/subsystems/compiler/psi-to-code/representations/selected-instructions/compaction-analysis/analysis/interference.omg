@@ -27,8 +27,7 @@ public data InterferenceCursors [copy] {
 
 public machine intf_cursors_init(
 ) -> InterferenceCursors
-    ensures result.run_count == 0u64 && result.edge_count == 0u64
-{
+    ensures result.run_count == 0u64 && result.edge_count == 0u64 {
     InterferenceCursors { run_count: 0u64, edge_count: 0u64 }
 }
 
@@ -77,8 +76,7 @@ public machine intf_push_into(
     pair: VirtualInterference
 ) -> bool
     requires lower_ids.length == run_ends.length && cursors.run_count <= lower_ids.length && cursors.edge_count <= higher_ids.length
-    ensures cursors.run_count <= lower_ids.length && cursors.edge_count <= higher_ids.length
-{
+    ensures cursors.run_count <= lower_ids.length && cursors.edge_count <= higher_ids.length {
     let edge_count: u64 = cursors.edge_count;
     let run_count: u64 = cursors.run_count;
     match edge_count < higher_ids.length {
@@ -122,8 +120,7 @@ public machine intf_extend_lower_run_into(
     highers: @[u32]
 ) -> bool
     requires lower_ids.length == run_ends.length && cursors.run_count <= lower_ids.length && cursors.edge_count <= higher_ids.length
-    ensures cursors.run_count <= lower_ids.length && cursors.edge_count <= higher_ids.length
-{
+    ensures cursors.run_count <= lower_ids.length && cursors.edge_count <= higher_ids.length {
     match highers.length == 0u64 {
         true -> true,
         _ -> {
@@ -169,8 +166,7 @@ public machine intf_extend_lower_run_into(
         element_index: u64
     )
         requires element_index <= source.length && destination_offset <= destination.length && source.length <= destination.length - destination_offset
-        terminates by source.length - element_index
-    {
+        terminates by source.length - element_index {
         transition element_index < source.length {
             true -> {
                 destination[destination_offset + element_index] = source[element_index];
@@ -187,8 +183,7 @@ machine partition_run_slice(
     edge_index: u64
 ) -> u64
     requires run_count <= run_ends.length
-    ensures result <= run_count
-{
+    ensures result <= run_count {
     binary_search_run_end(run_ends, 0u64, run_count, run_count, edge_index)
 
     machine binary_search_run_end(
@@ -200,8 +195,7 @@ machine partition_run_slice(
     ) -> u64
         requires low_index <= run_count && span <= run_count - low_index && run_count <= run_ends.length
         ensures result <= run_count
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             true -> {
                 let span_minus_one: u64 = span - 1u64;
@@ -230,8 +224,7 @@ public machine intf_get_from(
     edge_count: u64,
     edge_index: u64
 ) -> OptionalInterference
-    requires run_count <= lower_ids.length && run_count <= run_ends.length && edge_count <= higher_ids.length
-{
+    requires run_count <= lower_ids.length && run_count <= run_ends.length && edge_count <= higher_ids.length {
     match edge_index < edge_count {
         true -> {
             let run_index: u64 = partition_run_slice(run_ends, run_count, edge_index);
@@ -262,8 +255,7 @@ public machine intf_binary_search_sorted_from(
     edge_count: u64,
     target: VirtualInterference
 ) -> BinarySearchResult
-    requires run_count <= lower_ids.length && run_count <= run_ends.length && edge_count <= higher_ids.length
-{
+    requires run_count <= lower_ids.length && run_count <= run_ends.length && edge_count <= higher_ids.length {
     let run_index: u64 = lower_bound_u32(lower_ids, run_count, target.lower);
     let run_start: u64 = match run_index > 0u64 {
         true -> run_ends[run_index - 1u64],
@@ -286,8 +278,7 @@ public machine intf_binary_search_sorted_from(
         target: u32
     ) -> u64
         requires count <= values.length
-        ensures result <= count
-    {
+        ensures result <= count {
         binary_search_lower_bound(values, 0u64, count, count, target)
 
         machine binary_search_lower_bound(
@@ -299,8 +290,7 @@ public machine intf_binary_search_sorted_from(
         ) -> u64
             requires low_index <= count && span <= count - low_index && count <= values.length
             ensures result <= count
-            terminates by span
-        {
+            terminates by span {
             transition span > 0u64 {
                 true -> {
                     let span_minus_one: u64 = span - 1u64;
@@ -327,8 +317,7 @@ public machine intf_binary_search_sorted_from(
         range_end: u64,
         target: u32
     ) -> BinarySearchResult
-        requires range_start <= range_end && range_end <= values.length
-    {
+        requires range_start <= range_end && range_end <= values.length {
         binary_search_higher(values, range_start, range_end - range_start, range_end, target)
 
         machine binary_search_higher(
@@ -339,8 +328,7 @@ public machine intf_binary_search_sorted_from(
             target: u32
         ) -> BinarySearchResult
             requires low_index <= range_end && span <= range_end - low_index && range_end <= values.length
-            terminates by span
-        {
+            terminates by span {
             transition span > 0u64 {
                 true -> {
                     let span_minus_one: u64 = span - 1u64;
@@ -374,8 +362,7 @@ public machine intf_is_strictly_sorted_from(
     run_count: u64,
     edge_count: u64
 ) -> bool
-    requires run_count <= lower_ids.length && run_count <= run_ends.length && edge_count <= higher_ids.length
-{
+    requires run_count <= lower_ids.length && run_count <= run_ends.length && edge_count <= higher_ids.length {
     check_runs(lower_ids, run_ends, higher_ids, run_count, edge_count, 0u64, 0u64)
 
     machine check_runs(
@@ -392,8 +379,7 @@ public machine intf_is_strictly_sorted_from(
             && run_count <= run_ends.length
             && previous_end <= edge_count
             && edge_count <= higher_ids.length
-        terminates by run_count - run_index
-    {
+        terminates by run_count - run_index {
         transition run_index < run_count {
             true -> {
                 let run_end: u64 = run_ends[run_index];
@@ -419,8 +405,7 @@ public machine intf_is_strictly_sorted_from(
         run_end: u64
     ) -> bool
         requires edge_index < run_end && run_end <= higher_ids.length
-        terminates by run_end - edge_index
-    {
+        terminates by run_end - edge_index {
         transition edge_index < run_end - 1u64 {
             true ->
                 match higher_ids[edge_index] < higher_ids[edge_index + 1u64] {
@@ -440,8 +425,7 @@ public machine intf_sort_and_dedup_into(
     scratch: @mutable [VirtualInterference]
 )
     requires lower_ids.length == run_ends.length && cursors.run_count <= lower_ids.length && cursors.edge_count <= higher_ids.length
-    ensures cursors.run_count <= lower_ids.length && cursors.edge_count <= higher_ids.length
-{
+    ensures cursors.run_count <= lower_ids.length && cursors.edge_count <= higher_ids.length {
     let edge_count: u64 = cursors.edge_count;
     let run_count: u64 = cursors.run_count;
     match edge_count > 1u64 && edge_count <= scratch.length && !intf_is_strictly_sorted_from(
@@ -483,8 +467,7 @@ public machine intf_sort_and_dedup_into(
             && run_start <= edge_count
             && edge_count <= higher_ids.length
             && edge_count <= pair_buffer.length
-        terminates by run_count - run_index
-    {
+        terminates by run_count - run_index {
         transition run_index < run_count {
             true -> {
                 let run_end: u64 = run_ends[run_index];
@@ -509,8 +492,7 @@ public machine intf_sort_and_dedup_into(
         run_end: u64
     )
         requires edge_index <= run_end && run_end <= higher_ids.length && run_end <= pair_buffer.length
-        terminates by run_end - edge_index
-    {
+        terminates by run_end - edge_index {
         transition edge_index < run_end {
             true -> {
                 pair_buffer[edge_index] = VirtualInterference { lower: lower, higher: higher_ids[edge_index] };
@@ -526,8 +508,7 @@ public machine intf_sort_and_dedup_into(
         heap_count: u64
     )
         requires heap_count <= pair_buffer.length && root_index < heap_count
-        terminates by heap_count - root_index
-    {
+        terminates by heap_count - root_index {
         let tail_count: u64 = heap_count - root_index;
         transition tail_count > root_index + 1u64 {
             false -> {},
@@ -566,8 +547,7 @@ public machine intf_sort_and_dedup_into(
         pair_count: u64
     )
         requires pair_count <= pair_buffer.length && remaining_roots <= pair_count
-        terminates by remaining_roots
-    {
+        terminates by remaining_roots {
         match remaining_roots == 0u64 {
             true -> {},
             false -> {
@@ -583,8 +563,7 @@ public machine intf_sort_and_dedup_into(
         heap_count: u64
     )
         requires heap_count <= pair_buffer.length
-        terminates by heap_count
-    {
+        terminates by heap_count {
         match heap_count <= 1u64 {
             true -> {},
             false -> {
@@ -602,8 +581,7 @@ public machine intf_sort_and_dedup_into(
         pair_buffer: @mutable [VirtualInterference],
         pair_count: u64
     )
-        requires pair_count <= pair_buffer.length
-    {
+        requires pair_count <= pair_buffer.length {
         match pair_count <= 1u64 {
             true -> {},
             false -> {
@@ -621,8 +599,7 @@ public machine intf_sort_and_dedup_into(
     ) -> u64
         requires read_index <= pair_count && write_count <= read_index && write_count >= 1u64 && pair_count <= pair_buffer.length
         ensures result <= pair_count
-        terminates by pair_count - read_index
-    {
+        terminates by pair_count - read_index {
         transition read_index < pair_count {
             true -> {
                 let current_pair: VirtualInterference = pair_buffer[read_index];
@@ -658,8 +635,7 @@ public machine intf_sort_and_dedup_into(
             && pair_index <= pair_count
             && pair_count <= pair_buffer.length
         ensures cursors.run_count <= lower_ids.length && cursors.edge_count <= higher_ids.length
-        terminates by pair_count - pair_index
-    {
+        terminates by pair_count - pair_index {
         transition pair_index < pair_count {
             true -> {
                 _ = intf_push_into(lower_ids, run_ends, higher_ids, cursors, pair_buffer[pair_index]);

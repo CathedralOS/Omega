@@ -140,8 +140,7 @@ machine site_entries_valid_and_sorted(
     idx: u64
 ) -> bool
     requires entry_count <= entries.length && idx <= entry_count
-    terminates by entry_count - idx
-{
+    terminates by entry_count - idx {
     transition idx < entry_count {
         false -> true,
         true -> {
@@ -170,8 +169,7 @@ public machine find_sorted_site_row(
     target_kind: u8,
     target_id: u64
 ) -> u64
-    requires entry_count <= entries.length
-{
+    requires entry_count <= entries.length {
     transition target_kind <= SITE_KIND_CLEANUP && site_entries_valid_and_sorted(entries, entry_count, 0u64) {
         false -> NO_SITE_INDEX,
         true -> {
@@ -193,8 +191,7 @@ public machine find_sorted_site_row(
     ) -> u64
         requires limit <= entries.length && start <= limit && span <= limit - start
         ensures result <= limit
-        terminates by span
-    {
+        terminates by span {
         transition span == 0u64 {
             true -> start,
             false -> {
@@ -225,8 +222,7 @@ public machine lookup_static_callback_site(
     owner_kind: u8,
     owner_id: u64
 ) -> u64
-    requires entry_count <= entries.length
-{
+    requires entry_count <= entries.length {
     let primary_row: u64 = find_sorted_site_row(entries, entry_count, owner_kind, owner_id);
     match owner_kind == SITE_KIND_INVOKE_NO_NORMAL {
         false -> primary_row,

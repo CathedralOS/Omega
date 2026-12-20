@@ -40,8 +40,7 @@ machine formation(
     end: u64,
     found: u64
 ) -> u64
-    terminates by end
-{
+    terminates by end {
     transition {
         end == 0 -> found,
         end > typed.selections.length -> 0,
@@ -103,8 +102,7 @@ machine select(
     required: bool
 ) -> u32
     requires root <= product.parsed.roots.count
-    terminates by product.parsed.roots.count - root
-{
+    terminates by product.parsed.roots.count - root {
     let count: u64 = product.parsed.roots.count;
     let imports: u64 = roots.import_count;
     let members: u64 = roots.used as u64;
@@ -171,8 +169,7 @@ machine insert(
     row: |policy|::AuthoredFormationRow
 )
     requires count < rows.length
-    terminates by count
-{
+    terminates by count {
     transition {
         count == 0 || !|policy|::occurrence_key_less(row.occurrence, rows[count - 1].occurrence) -> {
             rows[count] = row;
@@ -198,8 +195,7 @@ machine declared(
     end: u64,
     total: u64
 ) -> u64
-    terminates by end
-{
+    terminates by end {
     transition {
         end == 0 -> total,
         end > typed.selections.length -> 0,
@@ -331,8 +327,7 @@ machine collect(
     index: u64
 ) -> u8
     requires index <= events.length
-    terminates by events.length - index
-{
+    terminates by events.length - index {
     transition {
         index == events.length -> |policy|::DECL_OK,
         index >= rows.length || index >= session.groups.rows.length -> |policy|::DECL_CAPACITY_EXCEEDED,

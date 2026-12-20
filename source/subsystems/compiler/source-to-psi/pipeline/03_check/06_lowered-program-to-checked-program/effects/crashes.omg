@@ -160,8 +160,7 @@ machine scan_cause_routes_loop(
     requires route_count <= routes.length
     requires index <= route_count
     requires found_count <= index
-    terminates by route_count - index
-{
+    terminates by route_count - index {
     match index < route_count {
         false -> RouteLookupOut {
                 may_crash: found_count > 0u64,
@@ -194,7 +193,6 @@ public machine find_cause_route_summary(
     route_count: u64,
     cause: u64
 ) -> RouteLookupOut
-    requires route_count <= routes.length
-{
+    requires route_count <= routes.length {
     scan_cause_routes_loop(routes, route_count, cause, 0u64, 0u64)
 }

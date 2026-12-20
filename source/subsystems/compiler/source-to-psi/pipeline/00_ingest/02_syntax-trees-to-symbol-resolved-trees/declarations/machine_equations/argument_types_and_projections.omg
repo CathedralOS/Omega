@@ -37,8 +37,7 @@ machine push_children_to_worklist(
     worklist: @mutable [u32],
     top: u64
 ) -> u64
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> top,
         false ->
@@ -59,8 +58,7 @@ machine is_type_closed_step(
     top: u64,
     budget: u64
 ) -> bool
-    terminates by budget
-{
+    terminates by budget {
     match top == 0u64 {
         true -> true,
         false ->
@@ -169,8 +167,7 @@ machine peel_nominal_owner_step(
     current: u32,
     remaining: u64
 ) -> NominalOwnerOutcome
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> NominalOwnerOutcome { found: false, owner_symbol: 0u32 },
         false -> {

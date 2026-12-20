@@ -67,8 +67,7 @@ machine copy_u32_slice(
     position: u64
 )
     requires position <= source.length, source.length <= destination.length
-    terminates by source.length - position
-{
+    terminates by source.length - position {
     transition position < source.length {
         false -> {},
         true -> {
@@ -84,8 +83,7 @@ machine write_runtime_arguments(
     position: u64
 )
     requires plans.length < arguments.length, position <= plans.length
-    terminates by plans.length - position
-{
+    terminates by plans.length - position {
     transition position < plans.length {
         false -> {},
         true -> {
@@ -101,8 +99,7 @@ machine write_ordinary_arguments(
     position: u64
 )
     requires ordinary_arguments.length <= arguments.length, position <= ordinary_arguments.length
-    terminates by ordinary_arguments.length - position
-{
+    terminates by ordinary_arguments.length - position {
     transition position < ordinary_arguments.length {
         false -> {},
         true -> {
@@ -143,8 +140,7 @@ public machine plan_call_rewrite(
     requires row_contracts.length <= 4294967295u64
     requires row_contracts.length == 0u64 || first_field_symbol > 0u32
     requires row_contracts.length <= 4294967296u64 - (first_field_symbol as u64)
-    ensures result.new_argument_count <= dispatch_arguments.length
-{
+    ensures result.new_argument_count <= dispatch_arguments.length {
     let classified: |ff|::DispatchClassification = |ff|::classify_call_arguments(
         type_references,
         parameters,
@@ -215,8 +211,7 @@ machine contains_lifetime(
     position: u64
 ) -> bool
     requires position <= lifetimes.length
-    terminates by lifetimes.length - position
-{
+    terminates by lifetimes.length - position {
     transition position < lifetimes.length {
         false -> false,
         true ->
@@ -236,8 +231,7 @@ machine declared_lifetimes_fit(
     remaining: u64
 ) -> bool
     requires position <= declared.length
-    terminates by declared.length - position
-{
+    terminates by declared.length - position {
     transition position < declared.length {
         false -> true,
         true -> {
@@ -265,8 +259,7 @@ machine append_declared_lifetimes(
 ) -> LifetimeMergeResult
     requires position <= declared.length, written <= output.length
     ensures result.count <= output.length
-    terminates by declared.length - position
-{
+    terminates by declared.length - position {
     transition position < declared.length {
         false -> LifetimeMergeResult { complete: true, count: written },
         true -> {
@@ -288,8 +281,7 @@ machine merge_dispatch_lifetimes(
     declared: @[u32],
     output: @mutable [u32]
 ) -> LifetimeMergeResult
-    ensures result.count <= output.length
-{
+    ensures result.count <= output.length {
     let plan: DispatchLifetimeMergePlan = plan_dispatch_lifetime_merge(free.length, declared.length);
     match {
         plan.reuses_declared_directly ->
@@ -329,8 +321,7 @@ machine fill_dispatch_parameters(
     requires source_symbols.length <= parameters.length
     requires source_symbols.length <= remaps.length
     requires position <= source_symbols.length
-    terminates by source_symbols.length - position
-{
+    terminates by source_symbols.length - position {
     transition position < source_symbols.length {
         false -> {},
         true -> {
@@ -360,8 +351,7 @@ machine fill_dispatch_arms(
     requires row_contracts.length <= 4294967296u64 - (first_field_symbol as u64)
     requires row_contracts.length <= arms.length
     requires position <= row_contracts.length
-    terminates by row_contracts.length - position
-{
+    terminates by row_contracts.length - position {
     transition position < row_contracts.length {
         false -> {},
         true -> {
@@ -410,8 +400,7 @@ public machine plan_dispatch_machine_layout(
     requires new_ordinary_symbols.length == ordinary_parameter_symbols.length
     requires row_contracts.length <= 4294967295u64
     requires row_contracts.length == 0u64 || first_field_symbol > 0u32
-    requires row_contracts.length <= 4294967296u64 - (first_field_symbol as u64)
-{
+    requires row_contracts.length <= 4294967296u64 - (first_field_symbol as u64) {
     // Rust stores the callee, indices and ordinary parameters in one HandleSpan.
     let ordinary_start: u64 = 1u64 + family_parameter_symbols.length;
     let parameter_count: u64 = ordinary_start + ordinary_parameter_symbols.length;
@@ -517,8 +506,7 @@ machine clear_identity_slots(
     position: u64
 )
     requires position <= slots.length
-    terminates by slots.length - position
-{
+    terminates by slots.length - position {
     transition position < slots.length {
         false -> {},
         true -> {
@@ -540,8 +528,7 @@ machine probe_identity_slot(
 ) -> u64
     requires slot < slots.length
     ensures result <= slots.length
-    terminates by remaining
-{
+    terminates by remaining {
     let handle: u64 = slots[slot] as u64;
     let first_position: u64 = match handle > 0u64 {
         true -> handle - 1u64,
@@ -572,8 +559,7 @@ machine lookup_identity_slot(
     slots: @[u32],
     identity: |ff|::IdentityKey
 ) -> u64
-    ensures result <= slots.length
-{
+    ensures result <= slots.length {
     let start: u64 = identity.start as u64;
     transition start > 0u64 && slots.length > 0u64 {
         false -> slots.length,
@@ -601,8 +587,7 @@ machine identity_entry_handle(
     slots: @mutable [u32]
 ) -> u64
     requires previous.length < 4294967295u64
-    ensures previous.length < 4294967295u64 && result <= previous.length + 1u64
-{
+    ensures previous.length < 4294967295u64 && result <= previous.length + 1u64 {
     let next_handle: u64 = previous.length + 1u64;
     match {
         identity.start == 0u32 && identity.count == 0u32 -> next_handle,
@@ -638,8 +623,7 @@ machine assign_identity_records(
     requires identities.length <= record_indices.length
     requires position <= identities.length
     requires unique_count <= position
-    terminates by identities.length - position
-{
+    terminates by identities.length - position {
     transition position < identities.length {
         false -> IdentityPoolSummary {
                 unique_records: unique_count,
@@ -676,8 +660,7 @@ public machine dedup_identity_record_pool(
     record_indices: @mutable [u32]
 ) -> IdentityPoolSummary
     requires identities.length <= 4294967295u64
-    requires identities.length <= record_indices.length
-{
+    requires identities.length <= record_indices.length {
     match {
         identities.length == 0u64 -> IdentityPoolSummary { .. },
         _ -> {

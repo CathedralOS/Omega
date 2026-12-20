@@ -84,8 +84,7 @@ machine push_selected(
     inst: |bnd|::RvSelectedInst
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     transition count < out.length {
         true -> {
             out[count] = inst;
@@ -110,8 +109,7 @@ machine optimize_blocks_rev_loop(
 ) -> RvProgramOptimizeResult
     requires remaining <=
     blocks.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true -> RvProgramOptimizeResult { total_instructions: acc_count, elided_jumps: elided },
         _ -> {
@@ -158,8 +156,7 @@ public machine rv_optimize_fallthrough_jumps(
     code: @[|bnd|::RvSelectedInst]
 ) -> RvProgramOptimizeResult
     requires block_count <=
-    blocks.length
-{
+    blocks.length {
     optimize_blocks_rev_loop(machine_id, block_count, blocks, code, false, 0u64, prologue_len, 0u64)
 }
 
@@ -244,8 +241,7 @@ public machine rv_select_normalize_into(
     is_signed: bool
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     let zero_reg: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
     let temp_reg: |bnd|::RvRegSpec = fixed_int_reg(RV_SELECT_TEMP);
     transition bits > 0u8 && bits < 64u8 {
@@ -316,8 +312,7 @@ public machine rv_select_float_copy_into(
     src: |bnd|::RvRegSpec
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     let zero_reg: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
     push_selected(
         out,
@@ -346,8 +341,7 @@ public machine rv_select_float_constant_into(
     bits: i64
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     let zero_reg: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
     let temp_reg: |bnd|::RvRegSpec = fixed_int_reg(RV_SELECT_TEMP);
     let move_op: u8 = match precision == |enc|::FP_SINGLE {
@@ -399,8 +393,7 @@ public machine rv_select_float_compare_into(
     right: |bnd|::RvRegSpec
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     let zero_reg: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
     let temp_reg: |bnd|::RvRegSpec = fixed_int_reg(RV_SELECT_TEMP);
     match cmp_op {

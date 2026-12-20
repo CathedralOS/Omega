@@ -194,8 +194,7 @@ public machine write_bytes(
         byte_index: u64
     )
         requires byte_index <= src.length && dst.length == src.length
-        terminates by src.length - byte_index
-    {
+        terminates by src.length - byte_index {
         transition src.length - byte_index >= 8u64 {
             true -> {
                 copy_eight(@mutable dst[byte_index..byte_index + 8u64], @src[byte_index..byte_index + 8u64]);
@@ -217,8 +216,7 @@ public machine write_bytes(
         destination: @mutable [u8],
         source: @[u8]
     )
-        requires destination.length == 8u64, source.length == 8u64
-    {
+        requires destination.length == 8u64, source.length == 8u64 {
         destination[0] = source[0];
         destination[1] = source[1];
         destination[2] = source[2];

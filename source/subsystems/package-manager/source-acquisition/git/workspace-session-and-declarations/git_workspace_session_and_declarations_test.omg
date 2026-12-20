@@ -9,8 +9,7 @@ machine assert_eq_u64(
     actual: u64,
     expected: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (actual == expected) {
         true -> {},
         false -> {
@@ -23,8 +22,7 @@ machine assert_eq_bool(
     actual: bool,
     expected: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (actual == expected) {
         true -> {},
         false -> {
@@ -35,8 +33,7 @@ machine assert_eq_bool(
 
 public machine test_declaration_limits_and_root_member_budgets()
     satisfies GitWorkspaceSessionAndDeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source_limits: |mod|::LocalSourceLimits = |mod|::LocalSourceLimits { max_entries: 16u64, max_bytes: 1000u64, max_depth: 8u64 };
     let bad_total: |mod|::GitWorkspaceDeclarationLimits = |mod|::GitWorkspaceDeclarationLimits {
         maximum_members: 4u64,
@@ -140,8 +137,7 @@ public machine test_declaration_limits_and_root_member_budgets()
 
 public machine test_catalog_roster_and_custody_selection()
     satisfies GitWorkspaceSessionAndDeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let roster: [u64; 8] = [101u64, 202u64, 303u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     assert_eq_u64(|mod|::verify_selected_member_in_roster(@roster, 3u64, 202u64), |mod|::STATUS_OK);
     assert_eq_u64(|mod|::verify_selected_member_in_roster(@roster, 3u64, 999u64), |mod|::ERR_MEMBER_ABSENT);
@@ -150,8 +146,7 @@ public machine test_catalog_roster_and_custody_selection()
 
 public machine test_inventory_policy_filtering_and_symlink_tracking()
     satisfies GitWorkspaceSessionAndDeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty: |mod|::InventoryEntry = |mod|::InventoryEntry {
         kind: |mod|::ENTRY_KIND_TREE,
         root_seg: |mod|::SEG_ORDINARY,
@@ -306,8 +301,7 @@ public machine test_inventory_policy_filtering_and_symlink_tracking()
 
 public machine test_fail_closed_counts_tags_and_large_inventory_bytes()
     satisfies GitWorkspaceSessionAndDeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source_limits: |mod|::LocalSourceLimits = |mod|::LocalSourceLimits { max_entries: 16u64, max_bytes: 1000u64, max_depth: 8u64 };
     let wide_decl_limits: |mod|::GitWorkspaceDeclarationLimits = |mod|::GitWorkspaceDeclarationLimits {
         maximum_members: 16u64,
@@ -434,8 +428,7 @@ machine fill_sorted_members_48_loop(
     idx: u64
 )
     requires members.length == 48u64 && idx <= 48u64
-    terminates by 48u64 - idx
-{
+    terminates by 48u64 - idx {
     transition (idx >= 48u64) {
         true -> {},
         false -> {
@@ -454,8 +447,7 @@ machine fill_unsorted_unique_members_48_loop(
     idx: u64
 )
     requires members.length == 48u64 && idx <= 48u64
-    terminates by 48u64 - idx
-{
+    terminates by 48u64 - idx {
     transition (idx >= 48u64) {
         true -> {},
         false -> {
@@ -475,8 +467,7 @@ machine fill_sorted_roster_64_loop(
     idx: u64
 )
     requires roster.length == 64u64 && idx <= 64u64
-    terminates by 64u64 - idx
-{
+    terminates by 64u64 - idx {
     transition (idx >= 64u64) {
         true -> {},
         false -> {
@@ -491,8 +482,7 @@ machine fill_inventory_64_loop(
     idx: u64
 )
     requires entries.length == 64u64 && idx <= 64u64
-    terminates by 64u64 - idx
-{
+    terminates by 64u64 - idx {
     transition (idx >= 64u64) {
         true -> {},
         false -> {
@@ -570,8 +560,7 @@ machine fill_inventory_64_loop(
 
 public machine test_unbounded_slice_declarations_roster_and_inventory_48()
     satisfies GitWorkspaceSessionAndDeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source_limits: |mod|::LocalSourceLimits = |mod|::LocalSourceLimits { max_entries: 128u64, max_bytes: 100000u64, max_depth: 16u64 };
     let decl_limits: |mod|::GitWorkspaceDeclarationLimits = |mod|::GitWorkspaceDeclarationLimits {
         maximum_members: 64u64,

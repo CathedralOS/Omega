@@ -215,8 +215,7 @@ machine matches_prefix_loop(
     requires input.length <= MAX_SAFE_BUFFER_BYTES
     requires offset <= input.length && prefix.length <= input.length - offset
     requires prefix_index <= prefix.length
-    terminates by prefix.length - prefix_index
-{
+    terminates by prefix.length - prefix_index {
     transition prefix_index >= prefix.length {
         true -> true,
         false ->
@@ -252,8 +251,7 @@ machine verify_hex_digest_loop(
     requires input.length <= MAX_SAFE_BUFFER_BYTES
     requires offset <= input.length && 64u64 <= input.length - offset
     requires hex_index <= 64u64
-    terminates by 64u64 - hex_index
-{
+    terminates by 64u64 - hex_index {
     transition hex_index >= 64u64 {
         true -> true,
         false ->
@@ -270,8 +268,7 @@ machine find_newline_loop(
 ) -> u64
     requires cursor_offset <= input.length
     ensures result >= cursor_offset && result <= input.length
-    terminates by input.length - cursor_offset
-{
+    terminates by input.length - cursor_offset {
     transition cursor_offset >= input.length {
         true -> input.length,
         false ->
@@ -290,8 +287,7 @@ machine parse_decimal_digits_loop(
     accumulated: u64
 ) -> DecimalParseResult
     requires end_offset <= input.length && digit_offset <= end_offset
-    terminates by end_offset - digit_offset
-{
+    terminates by end_offset - digit_offset {
     transition digit_offset >= end_offset {
         true -> DecimalParseResult { status: JOURNAL_OK, value: accumulated },
         false -> {
@@ -316,8 +312,7 @@ machine read_payload_span(
     maximum_file_bytes: u64
 ) -> PayloadParseResult
     requires input.length <= MAX_SAFE_BUFFER_BYTES
-    ensures result.next_offset <= input.length
-{
+    ensures result.next_offset <= input.length {
     match offset > input.length {
         true -> PayloadParseResult {
                 status: JOURNAL_ERR_MISSING_TERMINATOR,
@@ -554,8 +549,7 @@ machine copy_bytes_loop(
     requires destination.length <= MAX_SAFE_BUFFER_BYTES
     requires destination_offset <= destination.length && source.length <= destination.length - destination_offset
     requires source_index <= source.length
-    terminates by source.length - source_index
-{
+    terminates by source.length - source_index {
     transition source_index >= source.length {
         true -> {},
         false -> {
@@ -586,8 +580,7 @@ machine fill_decimal_digits_loop(
 ) -> u64
     requires write_cursor <= 20u64
     ensures result <= 20u64
-    terminates by write_cursor
-{
+    terminates by write_cursor {
     transition write_cursor == 0u64 {
         true -> write_cursor,
         false -> {
@@ -606,8 +599,7 @@ machine fill_decimal_digits_loop(
 machine decimal_digit_count(
     value: u64
 ) -> u64
-    ensures result <= 20u64
-{
+    ensures result <= 20u64 {
     mutable scratch: [u8; 20];
     let start_index: u64 = fill_decimal_digits_loop(value, @mutable scratch, 20u64);
     20u64 - start_index

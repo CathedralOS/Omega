@@ -38,8 +38,7 @@ machine bytes_eq(
     a: @[u8],
     b: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition a.length == b.length {
         true -> step(a, b, 0u64),
         _ -> false
@@ -52,8 +51,7 @@ machine bytes_eq(
     ) -> bool
         requires a.length == b.length && i <= a.length
         reaches none
-        terminates by a.length - i
-    {
+        terminates by a.length - i {
         transition i < a.length {
             true -> {
                 transition a[i] == b[i] {
@@ -70,8 +68,7 @@ machine starts_with_bytes(
     line: @[u8],
     prefix: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition line.length >= prefix.length {
         true -> bytes_eq(line[0u64..prefix.length], prefix),
         _ -> false
@@ -82,8 +79,7 @@ machine ends_with_bytes(
     line: @[u8],
     suffix: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition line.length >= suffix.length {
         true -> {
             let start: u64 = line.length - suffix.length;
@@ -99,8 +95,7 @@ machine has_cr(
 ) -> bool
     requires i <= text.length
     reaches none
-    terminates by text.length - i
-{
+    terminates by text.length - i {
     transition i < text.length {
         true -> {
             transition text[i] == 13u8 {
@@ -119,8 +114,7 @@ machine find_newline(
     requires i <= text.length
     ensures result >= i, result <= text.length
     reaches none
-    terminates by text.length - i
-{
+    terminates by text.length - i {
     transition i < text.length {
         true -> {
             transition text[i] == 10u8 {
@@ -137,8 +131,7 @@ machine find_newline(
 machine parse_disposition_token(
     tok: @[u8]
 ) -> u8
-    reaches none
-{
+    reaches none {
     transition bytes_eq(tok, "accept") {
         true -> 0u8,
         _ -> {
@@ -173,8 +166,7 @@ machine scan_document_lines_slice(
 ) -> u8
     requires t_pos <= template.length && a_pos <= actual.length && subj_idx <= template_subjects.length
     reaches none
-    terminates by template.length - t_pos
-{
+    terminates by template.length - t_pos {
     transition t_pos < template.length {
         false -> {
             transition a_pos < actual.length {
@@ -311,8 +303,7 @@ public machine recover_package_policy_review_into(
     sorted_subjects: @mutable [|dec|::PackagePolicyChangeSubjectSpec],
     out_decisions: @mutable [|dec|::PackagePolicyDecision]
 ) -> DocumentRecoverySliceResult
-    reaches none
-{
+    reaches none {
     let z: |dec|::PackagePolicyDecisionSubject = |dec|::zero_subject();
     let empty_res: |dec|::PackagePolicySliceResolution = |dec|::PackagePolicySliceResolution {
         comparison: changes_fingerprint,
@@ -427,8 +418,7 @@ public machine recover_package_policy_review(
     actual_text: @[u8],
     maximum_bytes: u64
 ) -> DocumentRecoveryResult
-    reaches none
-{
+    reaches none {
     mutable scanned: [|dec|::PackagePolicyDecision; 32];
     mutable sorted_subjs: [|dec|::PackagePolicyChangeSubjectSpec; 32];
     mutable out_decs: [|dec|::PackagePolicyDecision; 32];
@@ -485,8 +475,7 @@ public data StreamingRecoveryVerifier [copy] {
 machine streaming_header_of(
     verifier: @StreamingRecoveryVerifier
 ) -> StreamingRecoveryVerifierHeader
-    reaches none
-{
+    reaches none {
     StreamingRecoveryVerifierHeader {
         actual_cursor: verifier.actual_cursor,
         generated_bytes: verifier.generated_bytes,
@@ -503,8 +492,7 @@ machine streaming_header_write(
     verifier: @mutable StreamingRecoveryVerifier,
     header: StreamingRecoveryVerifierHeader
 )
-    reaches none
-{
+    reaches none {
     verifier.actual_cursor = header.actual_cursor;
     verifier.generated_bytes = header.generated_bytes;
     verifier.maximum_bytes = header.maximum_bytes;
@@ -519,8 +507,7 @@ public machine begin_streaming_recovery_header(
     actual_text: @[u8],
     maximum_bytes: u64
 ) -> StreamingRecoveryVerifierHeader
-    reaches none
-{
+    reaches none {
     let zero_subj: |dec|::PackagePolicyDecisionSubject = |dec|::zero_subject();
     let initial_status: u8 = match actual_text.length > maximum_bytes {
         true -> DOC_ERR_BYTE_LIMIT,
@@ -546,8 +533,7 @@ public machine begin_streaming_recovery(
     actual_text: @[u8],
     maximum_bytes: u64
 ) -> StreamingRecoveryVerifier
-    reaches none
-{
+    reaches none {
     mutable empty_decisions: [|dec|::PackagePolicyDecision; 32];
     let h: StreamingRecoveryVerifierHeader = begin_streaming_recovery_header(actual_text, maximum_bytes);
     StreamingRecoveryVerifier {
@@ -568,8 +554,7 @@ public machine verify_streaming_line_header(
     actual_text: @[u8],
     expected_line: @[u8]
 )
-    reaches none
-{
+    reaches none {
     transition verifier.status != DOC_OK {
         true -> {},
         false -> {
@@ -631,8 +616,7 @@ public machine verify_streaming_line(
     actual_text: @[u8],
     expected_line: @[u8]
 )
-    reaches none
-{
+    reaches none {
     mutable h: StreamingRecoveryVerifierHeader = streaming_header_of(verifier);
     verify_streaming_line_header(@mutable h, actual_text, expected_line);
     streaming_header_write(verifier, h);
@@ -645,8 +629,7 @@ public machine verify_streaming_choice_into(
     choice_prefix: @[u8],
     subject: |dec|::PackagePolicyDecisionSubject
 )
-    reaches none
-{
+    reaches none {
     transition verifier.status != DOC_OK {
         true -> {},
         false -> {
@@ -741,8 +724,7 @@ public machine verify_streaming_choice(
     choice_prefix: @[u8],
     subject: |dec|::PackagePolicyDecisionSubject
 )
-    reaches none
-{
+    reaches none {
     mutable h: StreamingRecoveryVerifierHeader = streaming_header_of(verifier);
     verify_streaming_choice_into(@mutable h, @mutable verifier.decisions[..], actual_text, choice_prefix, subject);
     streaming_header_write(verifier, h);
@@ -757,8 +739,7 @@ public machine finish_streaming_recovery_into(
     sorted_subjects: @mutable [|dec|::PackagePolicyChangeSubjectSpec],
     out_decisions: @mutable [|dec|::PackagePolicyDecision]
 ) -> DocumentRecoverySliceResult
-    reaches none
-{
+    reaches none {
     let zero_subj: |dec|::PackagePolicyDecisionSubject = |dec|::zero_subject();
     let empty_resolution: |dec|::PackagePolicySliceResolution = |dec|::PackagePolicySliceResolution {
         comparison: changes_fingerprint,
@@ -843,8 +824,7 @@ public machine finish_streaming_recovery(
     changes_fingerprint: [u8; 32],
     subjects_in: @[|dec|::PackagePolicyChangeSubjectSpec]
 ) -> DocumentRecoveryResult
-    reaches none
-{
+    reaches none {
     mutable sorted_subjs: [|dec|::PackagePolicyChangeSubjectSpec; 32];
     mutable out_decs: [|dec|::PackagePolicyDecision; 32];
     let h: StreamingRecoveryVerifierHeader = streaming_header_of(verifier);

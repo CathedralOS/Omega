@@ -23,8 +23,7 @@ public trait Mark3EndToEndTests {
 public data Mark3EndToEndTestFn = machine(bufs: @mutable Mark3EndToEndTestBufs) crashes? Trap;
 
 public machine with_mark3_e2e_bufs<const Test: Mark3EndToEndTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: Mark3EndToEndTestBufs;
     Test(@mutable bufs);
 }
@@ -33,8 +32,7 @@ machine require_true(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         _ -> {
@@ -47,8 +45,7 @@ public machine test_mark3_end_to_end_pipeline_and_section6_admission(
     bufs: @mutable Mark3EndToEndTestBufs
 )
     satisfies Mark3EndToEndTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let path: @[u8] = "pkg/math_ops.omg";
     let src: @[u8] = "machine inc(a: u64) -> u64 { let b: u64 = a +| 1u64; b } machine add2(a: u64) -> u64 { let x: u64 = inc(a); let y: u64 = inc(x); y } machine entry(a: u64) -> u64 { add2(a) }";
 
@@ -94,8 +91,7 @@ machine require_refused(
     scratch: @mutable |e2e|::Mark3EndToEndScratch,
     source: @[u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let published: |summary|::Publication = |summary|::publish(
         @scratch.lowered,
         @scratch.checked,

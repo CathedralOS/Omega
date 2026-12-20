@@ -12,8 +12,7 @@ public trait CastTests {
 machine check(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match ok {
         true -> {},
         false -> {
@@ -24,8 +23,7 @@ machine check(
 
 public machine test_cast_reuses_type_and_retains_target_spelling()
     satisfies CastTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("const ByteCount = 1 as u32;", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.type_references.count == 1 && file.roots.tables.expressions.count == 2);
@@ -52,8 +50,7 @@ public machine test_cast_reuses_type_and_retains_target_spelling()
 
 public machine test_cast_after_borrow_before_infix()
     satisfies CastTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine compare_bytes() { @buffer as @mutable Byte in Encoding<u8> == expected }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.nodes[1] in |values|::ExpressionNode::Borrow);
@@ -72,8 +69,7 @@ public machine test_cast_after_borrow_before_infix()
 
 public machine test_cast_preserves_each_entry_and_sign()
     satisfies CastTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("const Distances: Samples = samples as [=Kilometers -Positive +Distance];", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.count == 4);
@@ -116,8 +112,7 @@ public machine test_cast_preserves_each_entry_and_sign()
 
 public machine test_cast_resumes_expression_inside_type_inside_expression()
     satisfies CastTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine send_frame() { send(header, data_bytes as [u8; (count as usize) * 2], trailer) }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.handle_count == 3);
@@ -131,8 +126,7 @@ public machine test_cast_resumes_expression_inside_type_inside_expression()
 
 public machine test_cast_labels_cover_the_complete_consumed_spelling()
     satisfies CastTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let carrier: @[u8] = "machine convert(samples: u8) { samples as [ /* type */ u8; 4] /* carrier */ +Bytes /* units */ +Aligned }";
     check(|syntax|::parse_text(carrier, @mutable file) in |syntax|::ParseResult::Complete);
@@ -159,8 +153,7 @@ public machine test_cast_labels_cover_the_complete_consumed_spelling()
 
 public machine test_value_casts_require_explicit_domain_entries()
     satisfies CastTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     match |syntax|::parse_text("machine convert(value: u64) { let tagged: u64 in Wrapping = value as u64 in Wrapping; }", @mutable file) {
         |syntax|::ParseResult::Parse { error } -> check(error.start == 73 && error.end == 75),
@@ -181,8 +174,7 @@ public machine test_value_casts_require_explicit_domain_entries()
 
 public machine test_cast_refusal_rewinds_both_pages()
     satisfies CastTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("const ByteCount = 1 as u32 in Bytes;", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("const ByteCount = 1 as @u32 +Bytes;", @mutable file) in |syntax|::ParseResult::Parse);

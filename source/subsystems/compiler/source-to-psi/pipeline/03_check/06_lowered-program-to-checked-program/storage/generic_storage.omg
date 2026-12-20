@@ -44,8 +44,7 @@ machine types_strictly_ordered_loop(
 ) -> bool
     requires count <= types.length
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     match count == 0u64 {
         true -> true,
         false ->
@@ -67,8 +66,7 @@ machine any_type_parameter_loop(
 ) -> bool
     requires count <= types.length
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     match index < count {
         false -> false,
         true ->
@@ -88,8 +86,7 @@ machine collect_carriers_loop(
     requires count <= sources.length
     requires count <= scratch.length
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     match index < count {
         false -> {},
         true -> {
@@ -106,8 +103,7 @@ machine sift_down_u64(
 )
     requires heap_length <= buf.length
     requires root_index < heap_length
-    terminates by heap_length - root_index
-{
+    terminates by heap_length - root_index {
     let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
     match root_index < remaining_after_root {
         false -> {},
@@ -148,8 +144,7 @@ machine build_u64_heap(
 )
     requires heap_length <= buf.length
     requires next_root <= heap_length
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -165,8 +160,7 @@ machine extract_u64_heap(
     heap_length: u64
 )
     requires heap_length <= buf.length
-    terminates by heap_length
-{
+    terminates by heap_length {
     match heap_length <= 1u64 {
         true -> {},
         false -> {
@@ -184,8 +178,7 @@ machine sort_u64_heapsort(
     buf: @mutable [u64],
     value_count: u64
 )
-    requires value_count <= buf.length
-{
+    requires value_count <= buf.length {
     match value_count <= 1u64 {
         true -> {},
         false -> {
@@ -202,8 +195,7 @@ machine has_dup_u64_loop(
 ) -> bool
     requires count <= sorted.length
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     match count == 0u64 {
         true -> false,
         false ->
@@ -226,8 +218,7 @@ machine binary_search_u64_loop(
 ) -> bool
     requires lo <= hi
     requires hi <= sorted.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     match lo >= hi {
         true -> false,
         false -> {
@@ -258,8 +249,7 @@ machine find_type_bsearch_loop(
 ) -> u64
     requires lo <= hi
     requires hi <= types.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     match lo >= hi {
         true -> types.length,
         false -> {
@@ -288,8 +278,7 @@ machine find_type_meta(
     type_count: u64,
     target_id: u64
 ) -> u64
-    requires type_count <= types.length
-{
+    requires type_count <= types.length {
     let dense_hit: bool = match target_id > 0u64 && target_id <= type_count {
         true -> types[target_id - 1u64].id == target_id,
         false -> false
@@ -319,8 +308,7 @@ machine check_generic_sources_loop(
     requires binder_count <= generic_binders.length
     requires type_count <= types.length
     requires index <= source_count
-    terminates by source_count - index
-{
+    terminates by source_count - index {
     match index < source_count {
         false -> GENERIC_STORAGE_OK,
         true -> {
@@ -362,8 +350,7 @@ machine check_all_type_params_covered_loop(
     requires type_count <= types.length
     requires declared_count <= sorted_declared.length
     requires index <= type_count
-    terminates by type_count - index
-{
+    terminates by type_count - index {
     match index < type_count {
         false -> true,
         true -> {
@@ -395,8 +382,7 @@ public machine validate_generic_storage(
     requires type_count <= types.length
     requires source_count <= sources.length
     requires source_count <= scratch_declared.length
-    requires binder_count <= generic_binders.length
-{
+    requires binder_count <= generic_binders.length {
     match types_strictly_ordered_loop(types, type_count, 0u64) {
         false -> GENERIC_STORAGE_UNORDERED_TYPES,
         true ->

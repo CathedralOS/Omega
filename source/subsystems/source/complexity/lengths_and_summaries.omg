@@ -80,8 +80,7 @@ machine binary_search_slot(
     requires lo <= hi
     requires hi <= entries.length
     ensures result <= hi
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     transition lo == hi {
         true -> lo,
         false -> {
@@ -110,8 +109,7 @@ public machine lengths_get(
     count: u64,
     slot_id: u64
 ) -> LengthLookup
-    requires count <= entries.length
-{
+    requires count <= entries.length {
     let pos: u64 = binary_search_slot(entries, 0u64, count, slot_id);
     transition pos < count && entries[pos].slot_id == slot_id {
         true -> LengthLookup { found: true, length: entries[pos].length },
@@ -126,8 +124,7 @@ public machine lengths_argument(
     path_empty: bool,
     access: u8
 ) -> LengthLookup
-    requires count <= entries.length
-{
+    requires count <= entries.length {
     transition path_empty && access == ACCESS_SHARED_BORROW {
         true -> lengths_get(entries, count, slot_id),
         false -> LengthLookup { found: false, length: 0u64 }
@@ -141,8 +138,7 @@ machine shift_left_from(
 )
     requires pos <= last
     requires last < entries.length
-    terminates by last - pos
-{
+    terminates by last - pos {
     transition pos == last {
         true -> {},
         false -> {
@@ -159,8 +155,7 @@ machine shift_right_to(
 )
     requires stop <= dst
     requires dst < entries.length
-    terminates by dst - stop
-{
+    terminates by dst - stop {
     transition dst == stop {
         true -> {},
         false -> {
@@ -180,8 +175,7 @@ public machine lengths_set(
     fuel: |wa|::FuelState
 ) -> LengthsMutOutcome
     requires count <= entries.length
-    ensures result.count <= entries.length
-{
+    ensures result.count <= entries.length {
     let pos: u64 = binary_search_slot(entries, 0u64, count, slot_id);
     let found: bool = pos < count && entries[pos].slot_id == slot_id;
     transition found {
@@ -245,8 +239,7 @@ public machine lengths_check_header(
     header_count: u64
 ) -> u8
     requires current_count <= current.length
-    requires header_count <= header.length
-{
+    requires header_count <= header.length {
     check_header_step(current, current_count, header, 0u64, header_count)
 }
 
@@ -260,8 +253,7 @@ machine check_header_step(
     requires current_count <= current.length
     requires header_count <= header.length
     requires idx <= header_count
-    terminates by header_count - idx
-{
+    terminates by header_count - idx {
     transition idx == header_count {
         true -> |wa|::STATUS_OK,
         false -> {
@@ -279,8 +271,7 @@ public machine summary_context_slot(
     context: SummaryContext,
     table_len: u64
 ) -> u64
-    requires table_len > 0u64
-{
+    requires table_len > 0u64 {
     let mod_len: u64 = match table_len < SUMMARY_SLOT_MODULUS {
         true -> table_len,
         _ -> SUMMARY_SLOT_MODULUS
@@ -322,8 +313,7 @@ machine args_equal_step(
     requires count <= a.length
     requires count <= b.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> true,
         false -> {
@@ -344,8 +334,7 @@ machine summary_lengths_equal_step(
     requires count <= a.length
     requires count <= b.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> true,
         false -> {
@@ -366,8 +355,7 @@ machine args_fit_storage_budget(
 ) -> bool
     requires count <= args.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> true,
         false -> {
@@ -395,8 +383,7 @@ machine copy_summary_args(
     requires count <= 8u64
     requires count <= src.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> {},
         false -> {
@@ -415,8 +402,7 @@ machine copy_summary_lengths(
     requires count <= 8u64
     requires count <= src.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> {},
         false -> {
@@ -438,8 +424,7 @@ public machine summary_remember(
     traversed: bool
 ) -> bool
     requires arg_count <= args.length
-    requires len_count <= lengths.length
-{
+    requires len_count <= lengths.length {
     transition table.length == 0u64 || arg_count > SUMMARY_MAX_PARAMS || len_count > SUMMARY_MAX_PARAMS {
         true -> false,
         false -> {
@@ -483,8 +468,7 @@ public machine summary_get(
     len_count: u64
 ) -> SummaryLookup
     requires arg_count <= args.length
-    requires len_count <= lengths.length
-{
+    requires len_count <= lengths.length {
     transition table.length == 0u64 || arg_count > SUMMARY_MAX_PARAMS || len_count > SUMMARY_MAX_PARAMS {
         true -> SummaryLookup {
                 hit: false,

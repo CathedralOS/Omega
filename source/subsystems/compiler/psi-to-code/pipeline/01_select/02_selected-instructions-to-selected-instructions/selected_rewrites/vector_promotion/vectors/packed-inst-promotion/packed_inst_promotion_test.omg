@@ -10,16 +10,14 @@ public trait PackedInstPromotionTests {
 public data PackedInstPromotionTestFn = machine() crashes? Trap;
 
 public machine run_packed_inst_promotion_test<const Test: PackedInstPromotionTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -29,8 +27,7 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -77,8 +74,7 @@ machine make_bitops_inst(
 
 public machine test_aarch64_bitops_pack_bsl_and_bic_folds()
     satisfies PackedInstPromotionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable insts: [|bitops|::BitopsPackInst; 6] = [
         // 0: v4 = xor(v1, v2)   [diff = a ^ b]
         make_bitops_inst(|bitops|::BITOPS_KIND_XOR_U32X4, 1u32, 2u32, 4u32, false),
@@ -219,8 +215,7 @@ public machine test_aarch64_bitops_pack_bsl_and_bic_folds()
 
 public machine test_aarch64_bitops_pack_guards()
     satisfies PackedInstPromotionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable insts: [|bitops|::BitopsPackInst; 6] = [
         // Multi-use XOR v4 prevents BSL fold.
         make_bitops_inst(|bitops|::BITOPS_KIND_XOR_U32X4, 1u32, 2u32, 4u32, false),
@@ -405,8 +400,7 @@ public machine test_aarch64_bitops_pack_guards()
 
 public machine test_packed_key_and_op_eligibility()
     satisfies PackedInstPromotionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable keys: |promo|::PackedKeyAvailability = full_packed_keys();
     let local_zero: |promo|::PtrOriginSummary = |promo|::PtrOriginSummary { kind: |promo|::PTR_ORIGIN_LOCAL, byte_offset: 0u32 };
     let ext_nonzero: |promo|::PtrOriginSummary = |promo|::PtrOriginSummary { kind: |promo|::PTR_ORIGIN_EXTERNAL, byte_offset: 16u32 };
@@ -437,8 +431,7 @@ public machine test_packed_key_and_op_eligibility()
 
 public machine test_packed_fusion_and_promotion_plans()
     satisfies PackedInstPromotionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let keys: |promo|::PackedKeyAvailability = full_packed_keys();
     let local_zero: |promo|::PtrOriginSummary = |promo|::PtrOriginSummary { kind: |promo|::PTR_ORIGIN_LOCAL, byte_offset: 0u32 };
     let blank_pair: |promo|::BitPairOrigin = |promo|::blank_bit_pair_origin();
@@ -576,8 +569,7 @@ public machine test_packed_fusion_and_promotion_plans()
 
 public machine test_wired_all_packed_inst_promotion_entrypoints()
     satisfies PackedInstPromotionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|entry|::packed_inst_promotion_is_bitops_xor_kind(|bitops|::BITOPS_KIND_XOR_U32X4));
     require_true(!|entry|::packed_inst_promotion_is_bitops_xor_kind(0u8));
 

@@ -20,6 +20,7 @@ machine windows_reparse_target(
         true -> kind(data, extent, output),
         false -> (-31)
     }
+
     machine kind(
         data: @|reparse_io|::WindowsNativeReparseData,
         extent: u64,
@@ -31,6 +32,7 @@ machine windows_reparse_target(
             _ -> (-50)
         }
     }
+
     machine mount(
         data: @|reparse_io|::WindowsNativeReparseData,
         extent: u64,
@@ -41,6 +43,7 @@ machine windows_reparse_target(
             false -> (-31)
         }
     }
+
     machine symbolic(
         data: @|reparse_io|::WindowsNativeReparseData,
         extent: u64,
@@ -51,6 +54,7 @@ machine windows_reparse_target(
             false -> (-31)
         }
     }
+
     machine flags(
         data: @|reparse_io|::WindowsNativeReparseData,
         extent: u64,
@@ -62,6 +66,7 @@ machine windows_reparse_target(
             false -> (-50)
         }
     }
+
     machine span(
         data: @|reparse_io|::WindowsNativeReparseData,
         extent: u64,
@@ -70,8 +75,7 @@ machine windows_reparse_target(
         relative: bool,
         output: @mutable [u16; 8192]
     ) -> i64
-        requires base <= 2
-    {
+        requires base <= 2 {
         let offset: u64 = |numeric|::widen_u16_to_u64(data.substitute_offset);
         let length: u64 = |numeric|::widen_u16_to_u64(data.substitute_length);
         transition extent >= header && header <= 12 && offset % 2 == 0 && length > 0 && length % 2 == 0 && offset + length <= extent - header {
@@ -79,6 +83,7 @@ machine windows_reparse_target(
             false -> (-31)
         }
     }
+
     machine units(
         data: @|reparse_io|::WindowsNativeReparseData,
         base: u64,
@@ -87,8 +92,7 @@ machine windows_reparse_target(
         relative: bool,
         output: @mutable [u16; 8192]
     ) -> i64
-        requires base <= 2 && offset <= 65535 && length <= 65535
-    {
+        requires base <= 2 && offset <= 65535 && length <= 65535 {
         let start: u64 = base + offset / 2;
         let count: u64 = length / 2;
         transition start <= 8184 && count > 0 && count < 8192 && count <= 8184 - start {
@@ -105,11 +109,11 @@ machine windows_reparse_copy_target(
     count: u64,
     relative: bool
 ) -> i64
-    requires start <= 8184 && count > 0 && count < 8192 && count <= 8184 - start
-{
+    requires start <= 8184 && count > 0 && count < 8192 && count <= 8184 - start {
     transition {
         _ -> copy(data, output, start, count, relative, 0, count)
     }
+
     machine copy(
         data: @|reparse_io|::WindowsNativeReparseData,
         output: @mutable [u16; 8192],
@@ -120,13 +124,13 @@ machine windows_reparse_copy_target(
         rem: u64
     ) -> i64
         requires start <= 8184 && count > 0 && count < 8192 && count <= 8184 - start && position <= count && rem == count - position
-        terminates by rem
-    {
+        terminates by rem {
         transition position < count && rem > 0 {
             true -> character(data, output, start, count, relative, position, rem),
             false -> complete(output, count, relative)
         }
     }
+
     machine character(
         data: @|reparse_io|::WindowsNativeReparseData,
         output: @mutable [u16; 8192],
@@ -137,14 +141,14 @@ machine windows_reparse_copy_target(
         rem: u64
     ) -> i64
         requires start <= 8184 && count > 0 && count < 8192 && count <= 8184 - start && position < count && rem > 0 && rem == count - position
-        terminates by rem
-    {
+        terminates by rem {
         let character: u16 = data.rest[start + position];
         transition character != 0 {
             true -> store(data, output, start, count, relative, position, rem, character),
             false -> (-31)
         }
     }
+
     machine store(
         data: @|reparse_io|::WindowsNativeReparseData,
         output: @mutable [u16; 8192],
@@ -156,43 +160,42 @@ machine windows_reparse_copy_target(
         character: u16
     ) -> i64
         requires start <= 8184 && count > 0 && count < 8192 && count <= 8184 - start && position < count && rem > 0 && rem == count - position
-        terminates by rem
-    {
+        terminates by rem {
         output[position] = character;
         transition {
             _ -> copy(data, output, start, count, relative, position + 1, rem - 1)
         }
     }
+
     machine complete(
         output: @mutable [u16; 8192],
         count: u64,
         relative: bool
     ) -> i64
-        requires count > 0 && count < 8192
-    {
+        requires count > 0 && count < 8192 {
         output[count] = 0;
         transition relative {
             true -> (|numeric|::narrow_u64_to_i64_exact(count)),
             false -> absolute(output, count)
         }
     }
+
     machine absolute(
         output: @mutable [u16; 8192],
         count: u64
     ) -> i64
-        requires count > 0 && count < 8192
-    {
+        requires count > 0 && count < 8192 {
         transition count > 4 && output[0] == 92 && output[1] == 63 && output[2] == 63 && output[3] == 92 {
             true -> translate(output, count),
             false -> (-50)
         }
     }
+
     machine translate(
         output: @mutable [u16; 8192],
         count: u64
     ) -> i64
-        requires count > 0 && count < 8192
-    {
+        requires count > 0 && count < 8192 {
         output[1] = 92;
         |numeric|::narrow_u64_to_i64_exact(count)
     }

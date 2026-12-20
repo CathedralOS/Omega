@@ -10,8 +10,7 @@ public trait PrivateStorageLocationsAndLockChecksTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -22,8 +21,7 @@ machine assert_true(
 
 public machine test_storage_location_predicates_and_suffixes()
     satisfies PrivateStorageLocationsAndLockChecksTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let priv1: |sl|::HomeSpec = |sl|::HomeSpec {
         alloc_kind: |sl|::ALLOC_PRIVATE,
         alloc_id: 1u64,
@@ -163,8 +161,7 @@ public machine test_storage_location_predicates_and_suffixes()
 
 public machine test_witness_resolution_and_subsumption()
     satisfies PrivateStorageLocationsAndLockChecksTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Guard bits: g0 = bit 0 (1), g1 = bit 1 (2).
     // Include (g0 & g1) and (g0 & !g1) => resolves to single witness (g0)!
     let g0_g1: |bcw|::GuardConj = |bcw|::GuardConj { pos_mask: 3u64, neg_mask: 0u64 };
@@ -187,8 +184,7 @@ public machine test_witness_resolution_and_subsumption()
 
 public machine test_active_conditions_common_select_and_join()
     satisfies PrivateStorageLocationsAndLockChecksTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // s_left = { g0 & g1, g0 & !g2 } -> common = { g0 }.
     let c_a: |bcw|::GuardConj = |bcw|::GuardConj { pos_mask: 3u64, neg_mask: 0u64 };
     let c_b: |bcw|::GuardConj = |bcw|::GuardConj { pos_mask: 1u64, neg_mask: 4u64 };
@@ -224,8 +220,7 @@ public machine test_active_conditions_common_select_and_join()
 
 public machine test_wired_all_private_storage_locations_and_lock_checks_entrypoints()
     satisfies PrivateStorageLocationsAndLockChecksTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let u: |bcw|::ActiveCondSet = |entrypoints|::private_storage_unrestricted_conds();
     assert_true(u.len == 0u64);
 
@@ -248,8 +243,7 @@ machine insert_distinct_conjunctions(
     requires current_len <= pos_masks.length && pos_masks.length == neg_masks.length
     requires bit_cursor <= bit_count && bit_count <= 40u64
     ensures result.len <= pos_masks.length
-    terminates by bit_count - bit_cursor
-{
+    terminates by bit_count - bit_cursor {
     transition (bit_cursor == bit_count) {
         true -> |bcw|::ActiveCondSliceResult { len: current_len, overflow: false },
         false -> {
@@ -269,8 +263,7 @@ machine insert_distinct_conjunctions(
 
 public machine test_active_conditions_unbounded_scratch_past_16_cap()
     satisfies PrivateStorageLocationsAndLockChecksTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable left_pos: [u64; 32];
     mutable left_neg: [u64; 32];
     mutable right_pos: [u64; 32];

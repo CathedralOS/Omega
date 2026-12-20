@@ -75,8 +75,7 @@ machine emit_reg_arg_pass(
 ) -> u64
     requires arg_classes.length == arg_reg_counts.length && out_order.length >= arg_classes.length && idx <= arg_classes.length && written <= out_order.length
     ensures result <= out_order.length
-    terminates by arg_classes.length - idx
-{
+    terminates by arg_classes.length - idx {
     transition idx < arg_classes.length {
         true -> {
             let has_regs: bool = arg_reg_counts[idx] != 0u32;
@@ -107,8 +106,7 @@ public machine compute_register_argument_order(
     out_order: @mutable [u64]
 ) -> u64
     requires arg_classes.length == arg_reg_counts.length && out_order.length >= arg_classes.length
-    ensures result <= out_order.length
-{
+    ensures result <= out_order.length {
     let after_int: u64 = emit_reg_arg_pass(arg_classes, arg_reg_counts, false, 0u64, out_order, 0u64);
     emit_reg_arg_pass(arg_classes, arg_reg_counts, true, 0u64, out_order, after_int)
 }
@@ -145,8 +143,7 @@ machine clear_bool_buf(
     idx: u64
 ) -> u64
     requires count <= buf.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             buf[idx] = false;
@@ -163,8 +160,7 @@ machine seed_origins_loop(
     idx: u64
 ) -> u64
     requires node_count <= reached.length && idx <= origins.length
-    terminates by origins.length - idx
-{
+    terminates by origins.length - idx {
     transition idx < origins.length {
         true -> {
             let node: u64 = origins[idx];
@@ -188,8 +184,7 @@ machine propagate_edges_pass(
     changed: bool
 ) -> bool
     requires node_count <= reached.length && idx <= edges.length
-    terminates by edges.length - idx
-{
+    terminates by edges.length - idx {
     transition idx < edges.length {
         true -> {
             let e: OriginDepEdge = edges[idx];
@@ -217,8 +212,7 @@ machine fixpoint_origin_loop(
     budget: u64
 ) -> u64
     requires node_count <= reached.length
-    terminates by budget
-{
+    terminates by budget {
     transition budget > 0u64 {
         true -> {
             let changed: bool = propagate_edges_pass(edges, node_count, reached, 0u64, false);
@@ -237,8 +231,7 @@ machine all_reached_loop(
     idx: u64
 ) -> bool
     requires node_count <= reached.length && idx <= node_count
-    terminates by node_count - idx
-{
+    terminates by node_count - idx {
     transition idx < node_count {
         true -> {
             match reached[idx] {
@@ -299,8 +292,7 @@ machine push_non_width_children_loop(
 ) -> u64
     requires node_count <= seen.length && node_count <= queue.length && q_tail <= queue.length && idx <= edges.length
     ensures result >= q_tail && result <= queue.length
-    terminates by edges.length - idx
-{
+    terminates by edges.length - idx {
     transition idx < edges.length {
         true -> {
             let e: OriginDepEdge = edges[idx];
@@ -345,8 +337,7 @@ machine collect_origins_bfs_loop(
         && q_tail <= stack.length
         && w_count <= out_widths.length
         && s_count <= out_sources.length
-    terminates by stack.length - q_head
-{
+    terminates by stack.length - q_head {
     transition q_head < q_tail {
         true -> {
             let node: u64 = stack[q_head];
@@ -430,8 +421,7 @@ public machine collect_scalar_storage_origins_with_scratch(
     out_widths: @mutable [u32],
     out_sources: @mutable [u64]
 ) -> ScalarOriginsResult
-    requires has_width.length == node_count && widths.length == node_count && is_unknown.length == node_count && is_storage_origin.length == node_count
-{
+    requires has_width.length == node_count && widths.length == node_count && is_unknown.length == node_count && is_storage_origin.length == node_count {
     match node_count == 0u64 {
         true -> ScalarOriginsResult { unknown: false, width_count: 0u64, source_count: 0u64 },
         _ ->
@@ -473,8 +463,7 @@ public machine collect_scalar_storage_origins(
     is_storage_origin: @[bool],
     ws: @mutable OriginWorkspace
 ) -> ScalarOriginsResult
-    requires has_width.length == node_count && widths.length == node_count && is_unknown.length == node_count && is_storage_origin.length == node_count
-{
+    requires has_width.length == node_count && widths.length == node_count && is_unknown.length == node_count && is_storage_origin.length == node_count {
     match node_count == 0u64 || node_count > MAX_ORIGIN_NODES {
         true -> ScalarOriginsResult { unknown: false, width_count: 0u64, source_count: 0u64 },
         _ ->

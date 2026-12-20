@@ -8,8 +8,7 @@ public trait GitExecutableAndBudgetTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -20,8 +19,7 @@ machine assert_true(
 
 public machine test_git_command_deadline_and_error_projection()
     satisfies GitExecutableAndBudgetTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Remaining > GIT_COMMAND_TIMEOUT_MS (120s): capped to 120s, does NOT project to resolution timeout
     let plenty: |geb|::GitCommandDeadline = |geb|::git_command_deadline_new(300000u64, 600000u64);
     assert_true(plenty.timeout_ms == |geb|::GIT_COMMAND_TIMEOUT_MS);
@@ -44,8 +42,7 @@ public machine test_git_command_deadline_and_error_projection()
 
 public machine test_git_executor_begin_launch_single_clock_and_output_ceiling()
     satisfies GitExecutableAndBudgetTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable budget: |geb|::GitExecutorBudget = |geb|::GitExecutorBudget {
         timeout_ms: 100000u64,
         launches: 0u64,
@@ -79,8 +76,7 @@ public machine test_git_executor_begin_launch_single_clock_and_output_ceiling()
 
 public machine test_primary_git_launchability_and_windows_git_exe()
     satisfies GitExecutableAndBudgetTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // "GiT.ExE" (7 bytes) accepted on Windows; "git.cmd" rejected
     mutable name: [u8; 16] = [
         71u8,
@@ -153,8 +149,7 @@ machine fill_long_unix_basename_24_loop(
     idx: u64
 )
     requires buf.length == 24u64 && idx <= 24u64
-    terminates by 24u64 - idx
-{
+    terminates by 24u64 - idx {
     transition (idx >= 24u64) {
         true -> {},
         false -> {
@@ -166,8 +161,7 @@ machine fill_long_unix_basename_24_loop(
 
 public machine test_unbounded_slice_executable_selection_24()
     satisfies GitExecutableAndBudgetTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 24-byte Unix executable basename (>16-byte fixed array cap) succeeds via slice entrypoint.
     mutable unix_name: [u8; 24];
     fill_long_unix_basename_24_loop(@mutable unix_name[..], 0u64);

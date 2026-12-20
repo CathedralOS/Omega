@@ -84,8 +84,7 @@ machine da_clear_visited_slice(
 )
     requires n <= visited.length && i <= n
     reaches none
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             visited[i] = DA_VISIT_UNSEEN;
@@ -104,8 +103,7 @@ machine da_find_domain_slice(
     requires n <= defs.length && i <= n
     ensures result <= n
     reaches none
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             transition defs[i].symbol == symbol {
@@ -126,8 +124,7 @@ machine da_has_leaf_slice(
 ) -> bool
     requires n <= leaves.length && i <= n
     reaches none
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             let l: DomainLeaf = leaves[i];
@@ -150,8 +147,7 @@ machine da_push_members_rev_slice(
 ) -> bool
     requires start <= end && end <= members.length
     reaches none
-    terminates by end - start
-{
+    terminates by end - start {
     transition end > start {
         true -> {
             let elen: u64 = $edges_len;
@@ -193,8 +189,7 @@ machine da_dfs_loop_slice(
     requires rem_unvisited <= DA_MAX_RANK_DIM
     requires edges_len <= edges.length
     reaches none
-    terminates by 1073741824u64 * rem_unvisited + edges_len
-{
+    terminates by 1073741824u64 * rem_unvisited + edges_len {
     transition edges_len == 0u64 {
         true -> DA_OK,
         _ -> {
@@ -360,8 +355,7 @@ public machine da_resolve_leaves_slices(
     root_symbol: u32
 ) -> DomainResolveOutcome
     ensures result.leaves_len <= leaves.length
-    reaches none
-{
+    reaches none {
     transition defs_len <= defs.length && defs_len <= visited.length && members_len <= members.length && defs_len <= DA_MAX_RANK_DIM && edges.length < DA_MAX_RANK_DIM {
         true -> {
             let root_pos: u64 = da_find_domain_slice(defs, root_symbol, 0u64, defs_len);
@@ -430,8 +424,7 @@ public machine da_resolve_leaves(
     scratch: @mutable DomainAliasScratch,
     root_symbol: u32
 ) -> u8
-    reaches none
-{
+    reaches none {
     scratch.leaves_len = 0u64;
     scratch.edges_len = 0u64;
     let out: DomainResolveOutcome = da_resolve_leaves_slices(

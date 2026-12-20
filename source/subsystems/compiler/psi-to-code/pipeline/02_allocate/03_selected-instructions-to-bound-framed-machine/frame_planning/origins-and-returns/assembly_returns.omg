@@ -107,8 +107,7 @@ public machine find_protocol_by_machine(
     count: u64,
     machine_id: u64
 ) -> u64
-    requires count <= rows.length
-{
+    requires count <= rows.length {
     match machine_id > 0u64 && machine_id - 1u64 < count {
         true -> {
             let direct_index: u64 = machine_id - 1u64;
@@ -130,8 +129,7 @@ machine find_protocol_linear(
 ) -> u64
     requires count <= rows.length
     requires row_index <= count
-    terminates by count - row_index
-{
+    terminates by count - row_index {
     match row_index < count {
         true -> {
             let row: FunctionProtocolMeta = rows[row_index];
@@ -149,8 +147,7 @@ public machine find_layout_by_machine(
     count: u64,
     machine_id: u64
 ) -> u64
-    requires count <= rows.length
-{
+    requires count <= rows.length {
     match machine_id > 0u64 && machine_id - 1u64 < count {
         true -> {
             let direct_index: u64 = machine_id - 1u64;
@@ -172,8 +169,7 @@ machine find_layout_linear(
 ) -> u64
     requires count <= rows.length
     requires row_index <= count
-    terminates by count - row_index
-{
+    terminates by count - row_index {
     match row_index < count {
         true -> {
             let row: FunctionLayoutMeta = rows[row_index];
@@ -196,8 +192,7 @@ machine slice_contains_u64(
     requires offset <= count
     requires start <= data.length
     requires count <= data.length - start
-    terminates by count - offset
-{
+    terminates by count - offset {
     match offset < count {
         true ->
             match data [start + offset] == needle {
@@ -273,8 +268,7 @@ machine all_versions_same_view(
 ) -> bool
     requires count <= versions.length
     requires version_index <= count
-    terminates by count - version_index
-{
+    terminates by count - version_index {
     match version_index < count {
         true -> {
             let ver: AssemblyRegVersion = versions[version_index];
@@ -306,8 +300,7 @@ machine advance_version_chunk(
     requires count <= versions.length
     requires cursor <= count
     ensures result <= count
-    terminates by count - cursor
-{
+    terminates by count - cursor {
     match cursor < count {
         true -> {
             let cur: AssemblyRegVersion = versions[cursor];
@@ -331,8 +324,7 @@ machine find_ordered_selected_def(
     requires count <= selected_defs.length
     requires cursor <= count
     ensures result <= count
-    terminates by count - cursor
-{
+    terminates by count - cursor {
     match cursor < count {
         true -> {
             let def: SelectedAsmDef = selected_defs[cursor];
@@ -367,8 +359,7 @@ machine validate_writes_loop(
     requires selected_cursor <= selected_count
     requires version_count <= versions.length
     requires expected_cursor <= version_count
-    terminates by write_count - write_index
-{
+    terminates by write_count - write_index {
     match write_index < write_count {
         false ->
             match expected_cursor < version_count || !holds_result {
@@ -448,8 +439,7 @@ public machine validate_assembly_return(
     requires protocol_count <= protocols.length
     requires phys_count <= phys_insts.length
     requires selected_count <= selected_defs.length
-    requires version_count <= versions.length
-{
+    requires version_count <= versions.length {
     match spec.has_assembly_return && spec.has_hardware_entry {
         true -> ASM_ERR_COMBINED_CONTRACTS,
         false ->
@@ -527,8 +517,7 @@ machine scan_hardware_entry_insts(
 ) -> u64
     requires count <= phys_insts.length
     requires inst_index <= count
-    terminates by count - inst_index
-{
+    terminates by count - inst_index {
     match inst_index < count {
         false ->
             match saw_stop {
@@ -564,8 +553,7 @@ public machine validate_hardware_entry(
 ) -> u64
     requires layout_count <= layouts.length
     requires protocol_count <= protocols.length
-    requires phys_count <= phys_insts.length
-{
+    requires phys_count <= phys_insts.length {
     match target_arch == ARCH_X86_64 {
         false -> ASM_ERR_HW_ARCH_NOT_X86,
         true -> {

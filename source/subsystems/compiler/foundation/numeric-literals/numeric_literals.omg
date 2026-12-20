@@ -92,8 +92,7 @@ machine bytes_eq(
         byte_index: u64
     ) -> bool
         requires byte_index <= a.length && a.length == b.length
-        terminates by a.length - byte_index
-    {
+        terminates by a.length - byte_index {
         transition byte_index < a.length {
             true ->
                 match a[byte_index] == b[byte_index] {
@@ -418,8 +417,7 @@ machine checked_mul_add_radix(
     radix: u8,
     du: u64
 ) -> OptU64
-    requires (radix == 2u8 || radix == 8u8 || radix == 10u8 || radix == 16u8) && du < (radix as u64)
-{
+    requires (radix == 2u8 || radix == 8u8 || radix == 10u8 || radix == 16u8) && du < (radix as u64) {
     match radix {
         10u8 ->
             match mag <= 1844674407370955160u64 || (mag == 1844674407370955161u64 && du <= 5u64) {
@@ -480,8 +478,7 @@ public machine integer128(
         high: u64
     ) -> Integer128
         requires index <= digits.length && (radix == 2 || radix == 8 || radix == 10 || radix == 16)
-        terminates by digits.length - index
-    {
+        terminates by digits.length - index {
         transition {
             index == digits.length -> finish(value, low, high),
             digits[index] == 95 -> scan(value, digits, radix, index + 1, low, high),
@@ -562,8 +559,7 @@ public machine int_lit_digits(
         requires digit_index <= digits.length
         requires first_nonzero_index <= digits.length
         requires radix == 2u8 || radix == 8u8 || radix == 10u8 || radix == 16u8
-        terminates by digits.length - digit_index
-    {
+        terminates by digits.length - digit_index {
         transition digit_index < digits.length {
             true -> {
                 let b: u8 = digits[digit_index];
@@ -630,8 +626,7 @@ public machine int_lit_from_parts(
         start_index: u64,
         out: @mutable [u8]
     ) -> IntegerParseResult
-        requires start_index <= digits.length
-    {
+        requires start_index <= digits.length {
         let r0: |cb|::WriteResult = match literal.negative {
             true -> |cb|::write_byte(out, 0u64, 45u8),
             _ -> |cb|::WriteResult { ok: true, next_pos: 0u64 }
@@ -656,8 +651,7 @@ public machine int_lit_from_parts(
         pos: u64
     ) -> |cb|::WriteResult
         requires digit_index <= digits.length
-        terminates by digits.length - digit_index
-    {
+        terminates by digits.length - digit_index {
         transition digit_index < digits.length {
             true -> {
                 let b: u8 = digits[digit_index];
@@ -729,8 +723,7 @@ public machine int_lit_canonical_spelling(
     ) -> u64
         requires (base == 2u64 || base == 8u64 || base == 10u64 || base == 16u64) && buf.length >= 1u64 && digit_count <= buf.length
         ensures result <= buf.length
-        terminates by buf.length - digit_count
-    {
+        terminates by buf.length - digit_count {
         transition v > 0u64 && digit_count < buf.length {
             true -> {
                 match base {
@@ -774,8 +767,7 @@ public machine int_lit_canonical_spelling(
         rem: u64
     ) -> |cb|::WriteResult
         requires rem <= buf.length
-        terminates by rem
-    {
+        terminates by rem {
         transition rem > 0u64 {
             true -> {
                 let r: |cb|::WriteResult = |cb|::write_byte(out, pos, buf[rem - 1u64]);
@@ -839,8 +831,7 @@ public machine float_strip_suffix(
     ) -> u64
         requires end <= s.length
         ensures result <= s.length
-        terminates by end
-    {
+        terminates by end {
         transition end > 0u64 {
             true -> {
                 let c: u8 = s[end - 1u64];
@@ -899,8 +890,7 @@ public machine float_accepts_decimal_str(
         saw_digit: bool
     ) -> bool
         requires byte_index <= s.length
-        terminates by s.length - byte_index
-    {
+        terminates by s.length - byte_index {
         transition byte_index < s.length {
             true -> {
                 let b: u8 = s[byte_index];
@@ -927,8 +917,7 @@ public machine float_accepts_decimal_str(
         saw_digit: bool
     ) -> bool
         requires byte_index <= s.length
-        terminates by s.length - byte_index
-    {
+        terminates by s.length - byte_index {
         transition byte_index < s.length {
             true -> {
                 let b: u8 = s[byte_index];
@@ -949,8 +938,7 @@ public machine float_accepts_decimal_str(
         s: @[u8],
         byte_index: u64
     ) -> bool
-        requires byte_index <= s.length
-    {
+        requires byte_index <= s.length {
         match byte_index < s.length {
             true -> {
                 let b: u8 = s[byte_index];
@@ -970,8 +958,7 @@ public machine float_accepts_decimal_str(
         saw_digit: bool
     ) -> bool
         requires byte_index <= s.length
-        terminates by s.length - byte_index
-    {
+        terminates by s.length - byte_index {
         transition byte_index < s.length {
             true -> {
                 let b: u8 = s[byte_index];
@@ -1011,8 +998,7 @@ public machine float_lit_parse_normalize(
         pos: u64
     ) -> |cb|::WriteResult
         requires byte_index <= src.length
-        terminates by src.length - byte_index
-    {
+        terminates by src.length - byte_index {
         transition byte_index < src.length {
             true -> {
                 let b: u8 = src[byte_index];

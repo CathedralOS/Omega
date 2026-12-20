@@ -80,8 +80,7 @@ machine capture_block_ops_step(
     requires operation_index <= span_end
     requires span_end <= ops.length
     requires out_count <= out.length
-    terminates by span_end - operation_index
-{
+    terminates by span_end - operation_index {
     transition operation_index == span_end {
         true -> out_count,
         false -> {
@@ -119,8 +118,7 @@ machine capture_cleanups_step(
     requires cleanup_index <= span_end
     requires span_end <= cleanups.length
     requires out_count <= out.length
-    terminates by span_end - cleanup_index
-{
+    terminates by span_end - cleanup_index {
     transition cleanup_index == span_end {
         true -> out_count,
         false -> {
@@ -151,8 +149,7 @@ machine emit_terminator_reach(
     out: @mutable [UnoptimizedBehaviorOp],
     out_len: u64
 ) -> u64
-    requires out_len <= out.length
-{
+    requires out_len <= out.length {
     transition blk.term_reach_kind == REACH_MACHINE {
         true -> {
             transition out_len < out.length {
@@ -195,8 +192,7 @@ machine emit_terminator_crash(
     out: @mutable [UnoptimizedBehaviorOp],
     out_len: u64
 ) -> u64
-    requires out_len <= out.length
-{
+    requires out_len <= out.length {
     transition blk.term_is_crash {
         false -> out_len,
         true -> {
@@ -222,8 +218,7 @@ machine capture_block_ops_checked(
     out: @mutable [UnoptimizedBehaviorOp],
     out_len: u64
 ) -> u64
-    requires out_len <= out.length
-{
+    requires out_len <= out.length {
     transition blk.ops_start <= ops.length {
         false -> out_len,
         true -> {
@@ -241,8 +236,7 @@ machine capture_block_cleanups_checked(
     out: @mutable [UnoptimizedBehaviorOp],
     out_len: u64
 ) -> u64
-    requires out_len <= out.length
-{
+    requires out_len <= out.length {
     transition blk.cleanups_start <= cleanups.length {
         false -> out_len,
         true -> {
@@ -267,8 +261,7 @@ machine capture_blocks_step(
     requires blocks_count <=
     blocks.length
     requires out_count <= out.length
-    terminates by blocks_count - block_index
-{
+    terminates by blocks_count - block_index {
     transition block_index == blocks_count {
         true -> out_count,
         false -> {
@@ -309,8 +302,7 @@ public machine capture_unoptimized_behavior(
     out: @mutable [UnoptimizedBehaviorOp]
 ) -> u64
     requires blocks_len <=
-    blocks.length
-{
+    blocks.length {
     capture_blocks_step(blocks, 0u64, blocks_len, ops, cleanups, out, 0u64)
 }
 

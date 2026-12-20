@@ -23,8 +23,7 @@ public trait ProjectOrchestrationAndLockTargetTests {
 public data TestFn = machine(bufs: @mutable Bufs) crashes? Trap;
 
 public machine with_bufs<const Test: TestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: Bufs;
     Test(@mutable bufs);
 }
@@ -32,8 +31,7 @@ public machine with_bufs<const Test: TestFn>()
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         _ -> {
@@ -46,8 +44,7 @@ public machine test_project_orchestration_checks(
     bufs: @mutable Bufs
 )
     satisfies ProjectOrchestrationAndLockTargetTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.builds[0] = |po|::SettledBuildTag { root_id: 1, source_inputs_id: 100 };
     bufs.builds[1] = |po|::SettledBuildTag { root_id: 2, source_inputs_id: 200 };
     bufs.builds[2] = |po|::SettledBuildTag { root_id: 2, source_inputs_id: 200 };
@@ -99,8 +96,7 @@ public machine test_lock_target_and_package_lock_validation(
     bufs: @mutable Bufs
 )
     satisfies ProjectOrchestrationAndLockTargetTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.catalogs[0] = |po|::CatalogDependencyTag { is_member: true, has_preparation: false };
     bufs.catalogs[1] = |po|::CatalogDependencyTag { is_member: true, has_preparation: false };
 

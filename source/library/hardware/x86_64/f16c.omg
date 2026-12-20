@@ -7,8 +7,7 @@ use x86_64/x86_64.omg as reg;
 public machine mm_cvtph_ps(
     source: @[u16; 4]
 ) -> |reg|::M128
-    requires |x86_64|::cpu_supports(|x86_64|::Feature::F16c)
-{
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::F16c) {
     mutable output: [f32; 4];
     vcvtph2ps(@write output, source);
     |reg|::M128 { lanes: output }
@@ -18,8 +17,7 @@ asm machine vcvtph2ps(
     destination: @write [f32; 4],
     source: @[u16; 4]
 )
-    requires |x86_64|::cpu_supports(|x86_64|::Feature::F16c)
-{
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::F16c) {
     vcvtph2ps $destination, source;
     ret;
 }
@@ -27,8 +25,7 @@ asm machine vcvtph2ps(
 public machine mm_cvtps_ph(
     source: @|reg|::M128
 ) -> [u16; 4]
-    requires |x86_64|::cpu_supports(|x86_64|::Feature::F16c)
-{
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::F16c) {
     mutable output: [u16; 4];
     vcvtps2ph(@write output, source);
     output
@@ -38,8 +35,7 @@ asm machine vcvtps2ph(
     destination: @write [u16; 4],
     source: @|reg|::M128
 )
-    requires |x86_64|::cpu_supports(|x86_64|::Feature::F16c)
-{
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::F16c) {
     vcvtps2ph $destination, source.lanes;
     ret;
 }
@@ -47,8 +43,7 @@ asm machine vcvtps2ph(
 public machine mm256_cvtph_ps(
     source: @[u16; 8]
 ) -> |reg|::M256
-    requires |x86_64|::cpu_supports(|x86_64|::Feature::F16c)
-{
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::F16c) {
     mutable output: [f32; 8];
     vcvtph2ps_f16x8(@write output, source);
     |reg|::M256 { lanes: output }
@@ -58,8 +53,7 @@ asm machine vcvtph2ps_f16x8(
     destination: @write [f32; 8],
     source: @[u16; 8]
 )
-    requires |x86_64|::cpu_supports(|x86_64|::Feature::F16c)
-{
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::F16c) {
     vcvtph2ps_f16x8 $destination, source;
     ret;
 }
@@ -67,8 +61,7 @@ asm machine vcvtph2ps_f16x8(
 public machine mm256_cvtps_ph(
     source: @|reg|::M256
 ) -> [u16; 8]
-    requires |x86_64|::cpu_supports(|x86_64|::Feature::F16c)
-{
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::F16c) {
     mutable output: [u16; 8];
     vcvtps2ph_f32x8(@write output, source);
     output
@@ -78,8 +71,7 @@ asm machine vcvtps2ph_f32x8(
     destination: @write [u16; 8],
     source: @|reg|::M256
 )
-    requires |x86_64|::cpu_supports(|x86_64|::Feature::F16c)
-{
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::F16c) {
     vcvtps2ph_f32x8 $destination, source.lanes;
     ret;
 }

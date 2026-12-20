@@ -27,8 +27,7 @@ public trait Stage01TypesAndCastEntriesTests {
 machine assert_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition condition {
         true -> {},
         false -> {
@@ -39,8 +38,7 @@ machine assert_true(
 
 public machine test_enter_type_and_static_argument_dispatch()
     satisfies Stage01TypesAndCastEntriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let machine_code: u8 = |tokens|::compact_encode_keyword(|keywords|::KW_MACHINE);
     assert_true(|types|::classify_enter_type_head(punctuation_code("@"), "") == |types|::ENTER_TYPE_BORROW);
     assert_true(|types|::classify_enter_type_head(|delimiters|::LEFT_PAREN, "") == |types|::ENTER_TYPE_UNIT);
@@ -74,8 +72,7 @@ public machine test_enter_type_and_static_argument_dispatch()
         code: u8,
         expected: u32
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         let kinds: [u8; 1] = [code];
         assert_true(|types|::classify_static_argument_head(@kinds[..]) == expected);
     }
@@ -83,8 +80,7 @@ public machine test_enter_type_and_static_argument_dispatch()
 
 public machine test_domain_chains_share_the_last_page_slots()
     satisfies Stage01TypesAndCastEntriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable table: |references|::TypeReferenceTable;
     let capacity: u64 = table.constraints.length;
     let first: u64 = capacity - 7;
@@ -125,8 +121,7 @@ public machine test_domain_chains_share_the_last_page_slots()
 
 public machine test_argument_publication_reserves_the_whole_list()
     satisfies Stage01TypesAndCastEntriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable table: |references|::TypeReferenceTable;
     let first: |spans|::PageHandle = |spans|::PageHandle { arena_index: 1u32, generation: 7u32 };
     let last: |spans|::PageHandle = |spans|::PageHandle { arena_index: 2u32, generation: 7u32 };
@@ -146,8 +141,7 @@ public machine test_argument_publication_reserves_the_whole_list()
 
 public machine test_generic_completion()
     satisfies Stage01TypesAndCastEntriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|types|::classify_generic_type_completion("Join", 0u64, 1u64) == |types|::GENERIC_COMPLETION_RETIRED_JOIN);
     assert_true(|types|::classify_generic_type_completion("Slice", 0u64, 1u64) == |types|::GENERIC_COMPLETION_SLICE);
     assert_true(|types|::classify_generic_type_completion("Slice", 1u64, 1u64) == |types|::GENERIC_COMPLETION_GENERIC);
@@ -157,8 +151,7 @@ public machine test_generic_completion()
 machine punctuation_code(
     spelling: @[u8]
 ) -> u8
-    crashes? Trap
-{
+    crashes? Trap {
     let token: |punctuation|::PunctuationMatch = |punctuation|::punctuation_matching_prefix(spelling);
     assert_true(token.found && token.len == spelling.length);
     |tokens|::compact_encode_punctuation(token.kind)
@@ -168,8 +161,7 @@ machine check_entry(
     sign: u8,
     expected: u8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let kinds: [u8; 6] = [
         |tokens|::KIND_WHITESPACE,
         punctuation_code("["),
@@ -200,8 +192,7 @@ machine check_entry(
 
 public machine test_cast_suffix_heads_use_compact_signs_and_language_core_kinds()
     satisfies Stage01TypesAndCastEntriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     check_entry(punctuation_code("+"), |semantics|::CAST_ENTRY_ADD);
     check_entry(punctuation_code("-"), |semantics|::CAST_ENTRY_REMOVE);
     check_entry(punctuation_code("="), |semantics|::CAST_ENTRY_KEEP);
@@ -237,8 +228,7 @@ public machine test_cast_suffix_heads_use_compact_signs_and_language_core_kinds(
 
 public machine test_cast_suffix_and_entry_validation()
     satisfies Stage01TypesAndCastEntriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|casts|::validate_cast_entry(|semantics|::CAST_ENTRY_REMOVE, true, true) == |casts|::CAST_ENTRY_CHECK_AFTER_CARRIER_ONLY_ADD);
     assert_true(|casts|::validate_cast_entry(|semantics|::CAST_ENTRY_ADD, true, false) == |casts|::CAST_ENTRY_CHECK_MISSING_DOMAIN_PATH);
     assert_true(|casts|::validate_cast_entry(|semantics|::CAST_ENTRY_ADD, true, true) == |casts|::CAST_ENTRY_CHECK_OK);
@@ -249,8 +239,7 @@ public machine test_cast_suffix_and_entry_validation()
 
 public machine test_static_argument_path_fast_paths_and_arena_rules()
     satisfies Stage01TypesAndCastEntriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|types|::classify_static_argument_path_head_followup("u64", punctuation_code(","), "") == |types|::STATIC_PATH_ROUTE_DIRECT_NAMED);
     assert_true(|types|::classify_static_argument_path_head_followup("u64", punctuation_code(">"), "") == |types|::STATIC_PATH_ROUTE_DIRECT_NAMED);
     assert_true(|types|::classify_static_argument_path_head_followup("dyn", punctuation_code(">"), "") == |types|::STATIC_PATH_ROUTE_RETIRED_DYN);
@@ -271,8 +260,7 @@ public machine test_static_argument_path_fast_paths_and_arena_rules()
 
 public machine test_static_call_keeps_boolean_values_distinct_from_names()
     satisfies Stage01TypesAndCastEntriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "choose::<true,false,Flag>()";
     mutable stream: |tokens|::CompactTokenStream;
     |tokens|::stream_init(@mutable stream, source.length as u32);
@@ -316,8 +304,7 @@ public machine test_static_call_keeps_boolean_values_distinct_from_names()
 
 public machine test_scoped_type_keeps_boolean_values_on_their_respective_owners()
     satisfies Stage01TypesAndCastEntriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "Owner<true>::Item<false>,";
     mutable stream: |tokens|::CompactTokenStream;
     |tokens|::stream_init(@mutable stream, source.length as u32);
@@ -361,8 +348,7 @@ public machine test_scoped_type_keeps_boolean_values_on_their_respective_owners(
         owner: |spans|::PageHandle,
         expected: bool
     ) -> |spans|::PageHandle
-        crashes? Trap
-    {
+        crashes? Trap {
         let index: u64 = owner.arena_index as u64;
         mutable member: |spans|::PageHandle = |spans|::PageHandle { .. };
         match owner.generation == 7 && index > 0 && index <= tables.expressions.static_arguments.length {
@@ -391,8 +377,7 @@ machine check_boolean(
     argument: |values|::StaticMachineArgument,
     expected: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match argument {
         |values|::StaticMachineArgument::TypeReference { type_reference } -> {
             let type_index: u64 = type_reference.arena_index as u64;
@@ -415,8 +400,7 @@ machine check_value(
     expression: |spans|::PageHandle,
     expected: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let expression_index: u64 = expression.arena_index as u64;
     match expression.generation == 7 && expression_index > 0 && expression_index <= tables.expressions.nodes.length {
         true -> {
@@ -433,8 +417,7 @@ machine check_value(
 // file already has appends from a successfully parsed expression.
 public machine test_failed_cast_preserves_the_previous_expression()
     satisfies Stage01TypesAndCastEntriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "x as T +";
     mutable stream: |tokens|::CompactTokenStream;
     |tokens|::stream_init(@mutable stream, 8u32);
@@ -467,8 +450,7 @@ public machine test_failed_cast_preserves_the_previous_expression()
 
 public machine test_wired_all_types_and_cast_entries_entrypoints()
     satisfies Stage01TypesAndCastEntriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let sp: |spans|::PageHandleSpan = |entry|::stage01_types_arguments_span(0u64, 0u64, 1u32);
     assert_true(sp.count == 0u32);
 

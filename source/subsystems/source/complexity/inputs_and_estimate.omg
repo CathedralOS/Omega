@@ -169,8 +169,7 @@ machine scan_maximum_clauses(
 ) -> MaximumOutcome
     requires count <= clauses.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> MaximumOutcome {
                 status: |wa|::STATUS_OK,
@@ -207,8 +206,7 @@ public machine maximum_from_clauses(
     target_id: u64,
     fuel: |wa|::FuelState
 ) -> MaximumOutcome
-    requires clause_count <= clauses.length
-{
+    requires clause_count <= clauses.length {
     let paid: |wa|::FuelOutcome = |wa|::fuel_pay(fuel, clause_count);
     transition paid.status != |wa|::STATUS_OK {
         true -> MaximumOutcome {
@@ -283,8 +281,7 @@ public machine facts_observe_op(
     lengths_count: u64,
     active: TraversalSpec
 ) -> NumberFact
-    requires lengths_count <= lengths.length
-{
+    requires lengths_count <= lengths.length {
     transition !op.has_unsigned_result {
         true -> fact_absent(),
         false -> {
@@ -393,8 +390,7 @@ machine is_unsigned_param(
 ) -> bool
     requires count <= params.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> false,
         false -> {
@@ -415,8 +411,7 @@ machine find_guard_op(
     requires count <= ops.length
     requires idx <= count
     ensures result <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> count,
         false -> {
@@ -439,8 +434,7 @@ public machine recognize_traversal(
     serial: u64
 ) -> TraversalSpec
     requires param_count <= params.length
-    requires op_count <= ops.length
-{
+    requires op_count <= ops.length {
     let guard_idx: u64 = find_guard_op(ops, 0u64, op_count, cond_id);
     transition guard_idx >= op_count {
         true -> traversal_none(),
@@ -511,8 +505,7 @@ machine check_transfer_step(
 ) -> u8
     requires param_count <= params.length
     requires idx <= param_count
-    terminates by param_count - idx
-{
+    terminates by param_count - idx {
     transition idx == param_count {
         true -> |wa|::STATUS_OK,
         false -> {
@@ -542,8 +535,7 @@ public machine check_traversal_transfer(
     param_count: u64,
     facts: @[NumberFact]
 ) -> u8
-    requires param_count <= params.length
-{
+    requires param_count <= params.length {
     check_transfer_step(traversal, params, 0u64, param_count, facts)
 }
 
@@ -560,8 +552,7 @@ machine find_block_const(
 ) -> ConstLookup
     requires count <= ops.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> ConstLookup { found: false, value: 0u64 },
         false -> {
@@ -582,8 +573,7 @@ machine slice_contains_u64(
 ) -> bool
     requires count <= items.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> false,
         false -> {
@@ -605,8 +595,7 @@ machine find_mapped_param(
     requires count <= jump_args.length
     requires count <= dest_params.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> ConstLookup { found: false, value: 0u64 },
         false -> {
@@ -626,8 +615,7 @@ machine find_lt_limit_for_counter(
 ) -> ConstLookup
     requires count <= guard_ops.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> ConstLookup { found: false, value: 0u64 },
         false -> {
@@ -662,8 +650,7 @@ machine scan_jump_adds(
     requires param_count <= jump_args.length
     requires param_count <= dest_params.length
     requires guard_op_count <= guard_ops.length
-    terminates by jump_op_count - idx
-{
+    terminates by jump_op_count - idx {
     transition idx == jump_op_count {
         true -> NestedEstimateOutcome {
                 status: |wa|::STATUS_OK,
@@ -769,7 +756,6 @@ public machine estimate_nested_triangular(
     requires jump_op_count <= jump_ops.length
     requires param_count <= jump_args.length
     requires param_count <= dest_params.length
-    requires guard_op_count <= guard_ops.length
-{
+    requires guard_op_count <= guard_ops.length {
     scan_jump_adds(jump_ops, 0u64, jump_op_count, jump_args, dest_params, param_count, guard_ops, guard_op_count, fuel)
 }

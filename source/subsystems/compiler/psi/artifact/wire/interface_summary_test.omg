@@ -33,8 +33,7 @@ machine require_true(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         _ -> {
@@ -46,8 +45,7 @@ machine require_true(
 machine make_fingerprint(
     seed: u8
 ) -> [u8; 32]
-    requires seed <= 200u8
-{
+    requires seed <= 200u8 {
     mutable out: [u8; 32] = |loading|::bytes32_zero();
     fill_loop(@mutable out, seed, 0u64);
     out
@@ -58,8 +56,7 @@ machine make_fingerprint(
         byte_index: u64
     )
         requires seed <= 200u8 && byte_index <= 32u64
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             true -> {
                 out[byte_index] = seed + (byte_index as u8);
@@ -73,8 +70,7 @@ machine make_fingerprint(
 machine sample_semantic(
     seed: u8
 ) -> |loading|::TerminalPsiIdentity
-    requires seed <= 200u8
-{
+    requires seed <= 200u8 {
     |loading|::TerminalPsiIdentity {
         vocabulary_marker: |loading|::CURRENT_VOCABULARY_MARKER,
         program_fingerprint: make_fingerprint(seed)
@@ -142,8 +138,7 @@ machine sample_types(
 
 public machine test_section6_roundtrip_and_binary_lookup()
     satisfies InterfaceSummaryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable storage: InterfaceSummaryTestBufs;
     let bufs: @mutable InterfaceSummaryTestBufs = @mutable storage;
     let machines: [|sec6|::MachineSummary; 2] = sample_machines();
@@ -220,8 +215,7 @@ public machine test_section6_roundtrip_and_binary_lookup()
 
 public machine test_modular_container_loads_in_o_summary_size()
     satisfies InterfaceSummaryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable storage: InterfaceSummaryTestBufs;
     let bufs: @mutable InterfaceSummaryTestBufs = @mutable storage;
     let machines: [|sec6|::MachineSummary; 2] = sample_machines();
@@ -283,8 +277,7 @@ public machine test_modular_container_loads_in_o_summary_size()
 
 public machine test_section6_integrity_and_fail_closed_refusals()
     satisfies InterfaceSummaryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable storage: InterfaceSummaryTestBufs;
     let bufs: @mutable InterfaceSummaryTestBufs = @mutable storage;
     let machines: [|sec6|::MachineSummary; 2] = sample_machines();
@@ -398,8 +391,7 @@ public machine test_section6_integrity_and_fail_closed_refusals()
 
 public machine test_stage_trust_admission_gates()
     satisfies InterfaceSummaryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable storage: InterfaceSummaryTestBufs;
     let bufs: @mutable InterfaceSummaryTestBufs = @mutable storage;
     let machines: [|sec6|::MachineSummary; 2] = sample_machines();
@@ -500,8 +492,7 @@ public machine test_stage_trust_admission_gates()
 
 public machine test_aligned_machine_summaries_roundtrip_and_refusals()
     satisfies InterfaceSummaryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable storage: InterfaceSummaryTestBufs;
     let bufs: @mutable InterfaceSummaryTestBufs = @mutable storage;
     let semantic: |loading|::TerminalPsiIdentity = sample_semantic(91u8);

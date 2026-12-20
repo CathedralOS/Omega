@@ -73,8 +73,7 @@ machine host_lower_bound(
     requires count <= hosts.length
     requires lo <= count
     requires span <= count - lo
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> lo,
         false -> {
@@ -190,8 +189,7 @@ machine shift_u64_right(
     from: u64,
     idx: u64
 )
-    terminates by idx
-{
+    terminates by idx {
     transition idx > from && idx < buf.length {
         false -> {},
         true -> {
@@ -299,8 +297,7 @@ machine alloc_upper_bound(
     requires count <= allocs.length
     requires lo <= count
     requires span <= count - lo
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> lo,
         false -> {
@@ -331,8 +328,7 @@ machine alloc_lower_bound(
     requires count <= allocs.length
     requires lo <= count
     requires span <= count - lo
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> lo,
         false -> {
@@ -417,8 +413,7 @@ machine shift_alloc_right(
     from: u64,
     idx: u64
 )
-    terminates by idx
-{
+    terminates by idx {
     transition idx > from && idx < buf.length {
         false -> {},
         true -> {
@@ -582,8 +577,7 @@ machine find_alloc_insert_pos(
     alloc_count: u64,
     address: u64
 ) -> u64
-    requires alloc_count <= allocs.length
-{
+    requires alloc_count <= allocs.length {
     match alloc_count == 0u64 {
         true -> 0u64,
         false -> {
@@ -609,8 +603,7 @@ machine find_alloc_exact(
     alloc_count: u64,
     address: u64
 ) -> u64
-    requires alloc_count <= allocs.length
-{
+    requires alloc_count <= allocs.length {
     match alloc_count == 0u64 {
         true -> alloc_count,
         false -> {

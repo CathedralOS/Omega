@@ -24,8 +24,7 @@ public trait PsiApplicationIdentityTests {
 public data AppIdTestFn = machine(bufs: @mutable AppIdTestBufs) crashes? Trap;
 
 public machine with_app_id_bufs<const Test: AppIdTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: AppIdTestBufs;
     Test(@mutable bufs);
 }
@@ -33,17 +32,17 @@ public machine with_app_id_bufs<const Test: AppIdTestFn>()
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -60,8 +59,7 @@ machine digest_eq(
         byte_index: u64
     ) -> bool
         requires byte_index <= 32u64
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             true ->
                 match left[byte_index] == right[byte_index] {
@@ -77,8 +75,7 @@ public machine test_source_v4_and_callback_validation(
     bufs: @mutable AppIdTestBufs
 )
     satisfies PsiApplicationIdentityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let preimage: [u8; 12] = "PickSlotData";
     let c1: |ci|::SourceIdentityCommitments = |ci|::source_identity_commitments(@mutable bufs.dde, @preimage[..]);
     require_true(|cb|::private_callback_slot_validate(@mutable bufs.dde, 4u64, 4u64, 4u64, 4u64, 4u64, c1.report_fingerprint, c1.commitment, @preimage[..]));
@@ -133,8 +130,7 @@ public machine test_requirement_application_commitments(
     bufs: @mutable AppIdTestBufs
 )
     satisfies PsiApplicationIdentityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let callable: [u8; 8] = "template";
     let pool: [u8; 10] = "u8Handler1";
     let args_type: [|ci|::MachineOperandArgView; 2] = [
@@ -163,8 +159,7 @@ public machine test_closed_scalar_callable_coordinates(
     buffers: @mutable AppIdTestBufs
 )
     satisfies PsiApplicationIdentityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let integer: |closed|::Scalar = |closed|::Scalar::Integer { signed: true, width: 32 };
     let parameters: [|closed|::Scalar; 1] = [integer];
     check_coordinates(
@@ -213,8 +208,7 @@ machine check_coordinates(
     selection_size: u64,
     selection_hash: @[u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     mutable owner: [u8; 32];
     mutable name: [u8; 192];
     mutable entry: [u8; 192];
@@ -243,11 +237,10 @@ machine check_coordinates(
     check_digest(|sha256|::sha256_digest(@mutable sha, selected), selection_hash);
 
     machine prefix<'a>(
-        data_bytes: @'a[u8],
+        data_bytes: @'a [u8],
         writer: |encoding|::Writer
-    ) -> @'a[u8]
-        crashes? Trap
-    {
+    ) -> @'a [u8]
+        crashes? Trap {
         transition writer.ok && writer.length <= data_bytes.length {
             true -> @data_bytes[..writer.length],
             false -> {
@@ -260,8 +253,7 @@ machine check_coordinates(
         actual: [u8; 32],
         expected: @[u8]
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         mutable hash: [u8; 32];
         require_true(expected.length == 32 && |bytes|::write_bytes(@mutable hash[..], 0, expected).ok);
         require_true(digest_eq(actual, hash));
@@ -272,8 +264,7 @@ public machine test_named_declaration(
     buffers: @mutable AppIdTestBufs
 )
     satisfies PsiApplicationIdentityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let owner: [u8; 32] = [
         0x31,
         0xc3,
@@ -352,8 +343,7 @@ public machine test_wired_application_identity_subpackages(
     bufs: @mutable AppIdTestBufs
 )
     satisfies PsiApplicationIdentityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. const_and_framing (`psi_application_identity_const_and_framing`)
     require_true(|aep|::framing_is_canonical_decimal("42"));
     require_true(!|aep|::framing_is_canonical_decimal("00"));
@@ -375,8 +365,7 @@ public machine test_wired_all_applications_direct_modules(
     bufs: @mutable AppIdTestBufs
 )
     satisfies PsiApplicationIdentityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. callback_declarations.omg (fail-closed zero commitment)
     mutable zero_commit: [u8; 32];
     require_true(!|aep|::apps_private_callback_slot_validate(@mutable bufs.dde, 1u64, 1u64, 1u64, 1u64, 1u64, 1u64, zero_commit, "app"));

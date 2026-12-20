@@ -14,25 +14,30 @@ boundary trait ToolHelpIo {
     machine get_current_process_id(
     ) -> u32
         reaches |listing|::ProcessListHost;
+
     machine create_toolhelp32_snapshot(
         flags: u32,
         process_id: u32
     ) -> u64
         requires flags == SNAP_PROCESS && process_id == 0
         reaches |listing|::ProcessListHost;
+
     machine process32_first_w(
         handle: u64,
         record: @mutable [u64; 71]
     ) -> i32
         reaches |listing|::ProcessListHost;
+
     machine process32_next_w(
         handle: u64,
         record: @mutable [u64; 71]
     ) -> i32
         reaches |listing|::ProcessListHost;
+
     machine get_last_error(
     ) -> u32
         reaches |listing|::ProcessListHost;
+
     machine close_handle(
         handle: u64
     ) -> i32
@@ -41,8 +46,7 @@ boundary trait ToolHelpIo {
 
 public machine get_current_process_id(
 ) -> u32
-    reaches |listing|::ProcessListHost
-{
+    reaches |listing|::ProcessListHost {
     ToolHelpIo::get_current_process_id()
 }
 
@@ -52,8 +56,7 @@ public machine read_processes(
     entries: @mutable [|listing|::ProcessEntry],
     names: @mutable [u8]
 ) -> |listing|::ProcessListResult
-    reaches |listing|::ProcessListHost
-{
+    reaches |listing|::ProcessListHost {
     let handle: u64 = ToolHelpIo::create_toolhelp32_snapshot(SNAP_PROCESS, 0);
     transition handle == 18446744073709551615u64 {
         true -> |listing|::ProcessListResult::Error { code: ToolHelpIo::get_last_error() },
@@ -82,8 +85,7 @@ machine collect(
     used: u64
 ) -> |listing|::ProcessListResult
     reaches |listing|::ProcessListHost
-    terminates by (count, entries.length) -> |nat|::Nat::BoundedDistance
-{
+    terminates by (count, entries.length) -> |nat|::Nat::BoundedDistance {
     transition {
         status == 0 -> {
             let error: u32 = ToolHelpIo::get_last_error();
@@ -137,8 +139,7 @@ machine encode_name(
         units: @mutable [u16; 260],
         index: u64
     ) -> u64
-        terminates by (index, 260u64) -> |nat|::Nat::BoundedDistance
-    {
+        terminates by (index, 260u64) -> |nat|::Nat::BoundedDistance {
         transition index < 260 {
             true -> {
                 let position: u64 = index + 22;

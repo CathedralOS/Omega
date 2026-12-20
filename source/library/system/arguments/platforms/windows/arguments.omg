@@ -20,8 +20,7 @@ machine skip_space(
     pos: u64,
     fuel: u64
 ) -> u64
-    terminates by fuel
-{
+    terminates by fuel {
     transition pos < line.length && fuel > 0 {
         true -> {
             transition separator(line[pos]) {
@@ -42,8 +41,7 @@ machine word(
     program: bool,
     fuel: u64
 ) -> Word
-    terminates by fuel
-{
+    terminates by fuel {
     transition pos < line.length && pos < 32768 && slashes <= 32768 && end <= pos && fuel > 0 {
         true -> {
             let unit: u16 = line[pos];
@@ -126,8 +124,7 @@ machine select_word(
     program: bool,
     output: @mutable [u8]
 ) -> |arguments|::ArgumentRead
-    terminates by remaining
-{
+    terminates by remaining {
     let limit: u64 = line.length;
     let part: Word = word(line, start, start, false, 0, program, limit);
     transition {

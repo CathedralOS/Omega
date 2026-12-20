@@ -97,8 +97,7 @@ machine paths_overlap_step(
     requires rlen <= segments.length - rstart
     requires offset <= llen
     requires offset <= rlen
-    terminates by llen - offset
-{
+    terminates by llen - offset {
     match offset < llen && offset < rlen {
         false -> true,
         true -> {
@@ -147,8 +146,7 @@ machine definitely_contains_step(
     requires istart <= segments.length
     requires olen <= segments.length - istart
     requires offset <= olen
-    terminates by olen - offset
-{
+    terminates by olen - offset {
     match offset < olen {
         false -> true,
         true -> {
@@ -217,8 +215,7 @@ machine cleanup_untouched_step(
 ) -> bool
     requires write_count <= writes.length
     requires idx <= write_count
-    terminates by write_count - idx
-{
+    terminates by write_count - idx {
     match idx < write_count {
         false -> true,
         true -> {
@@ -240,8 +237,7 @@ public machine cleanup_untouched(
     ordinal: u64,
     segments: @[PathSeg]
 ) -> bool
-    requires write_count <= writes.length
-{
+    requires write_count <= writes.length {
     cleanup_untouched_step(writes, write_count, 0u64, watched, edge, ordinal, segments)
 }
 
@@ -257,8 +253,7 @@ machine cleanup_at_point_step(
 ) -> u64
     requires write_count <= writes.length
     requires idx <= write_count
-    terminates by write_count - idx
-{
+    terminates by write_count - idx {
     match idx < write_count {
         false ->
             match changed {
@@ -311,8 +306,7 @@ public machine cleanup_at_point(
     point: CleanupPoint,
     segments: @[PathSeg]
 ) -> u64
-    requires write_count <= writes.length
-{
+    requires write_count <= writes.length {
     let is_cleanup_point: bool = point.kind == POINT_BEFORE_CLEANUP || point.kind == POINT_AFTER_CLEANUP || point.kind == POINT_EDGE;
     match write_count > 0u64 && is_cleanup_point && point.block_id == block_id {
         false -> REACHED_NONE,
@@ -334,8 +328,7 @@ machine edge_targets_block_idx(
     requires edge_count <= edges.length
     requires idx <= edge_count
     ensures result <= edge_count
-    terminates by edge_count - idx
-{
+    terminates by edge_count - idx {
     match idx < edge_count {
         false -> edge_count,
         true -> {
@@ -355,8 +348,7 @@ machine zero_bool_slice(
 ) -> u64
     requires count <= buf.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         true -> {
             buf[idx] = false;
@@ -377,8 +369,7 @@ machine mark_matching_target_edges(
     requires edge_count <= edges.length
     requires edge_count <= restored.length
     requires idx <= edge_count
-    terminates by edge_count - idx
-{
+    terminates by edge_count - idx {
     match idx < edge_count {
         false -> idx,
         true -> {
@@ -406,8 +397,7 @@ machine all_target_edges_restored(
     requires edge_count <= edges.length
     requires edge_count <= restored.length
     requires idx <= edge_count
-    terminates by edge_count - idx
-{
+    terminates by edge_count - idx {
     match idx < edge_count {
         false -> saw_any,
         true -> {
@@ -441,8 +431,7 @@ machine cleanup_arrival_step(
     requires idx <= write_count
     requires edge_count <= edges.length
     requires edge_count <= restored.length
-    terminates by write_count - idx
-{
+    terminates by write_count - idx {
     match idx < write_count {
         false ->
             match asked == ASKED_WINDOW {
@@ -533,8 +522,7 @@ public machine cleanup_arrival(
 ) -> u64
     requires write_count <= writes.length
     requires edge_count <= edges.length
-    requires edge_count <= restored_scratch.length
-{
+    requires edge_count <= restored_scratch.length {
     match write_count == 0u64 || edge_count == 0u64 {
         true -> REACHED_NONE,
         false -> {
@@ -579,8 +567,7 @@ public machine validate_owned_cleanup_invocation(
     cleanup_machine_id: u64
 ) -> CleanupCatalogCheck
     requires type_count <= types.length
-    requires machine_count <= machines.length
-{
+    requires machine_count <= machines.length {
     match structural_type_id > 0u64 && structural_type_id - 1u64 < type_count {
         false -> CleanupCatalogCheck {
                 error_code: CAT_ERR_MISSING_TYPE,
@@ -654,8 +641,7 @@ machine lower_bound_edge_step(
     requires low_index <= upper_bound
     requires remaining_span <= upper_bound - low_index
     ensures result >= low_index && result <= upper_bound
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     match remaining_span == 0u64 {
         true -> low_index,
         false -> {
@@ -692,8 +678,7 @@ machine upper_bound_edge_step(
     requires low_index <= upper_bound
     requires remaining_span <= upper_bound - low_index
     ensures result >= low_index && result <= upper_bound
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     match remaining_span == 0u64 {
         true -> low_index,
         false -> {
@@ -731,8 +716,7 @@ machine ordinal_bound_step(
     requires low_index <= upper_bound
     requires remaining_span <= upper_bound - low_index
     ensures result >= low_index && result <= upper_bound
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     match remaining_span == 0u64 {
         true -> low_index,
         false -> {
@@ -768,8 +752,7 @@ public machine cleanup_write_span_for_edge(
     write_count: u64,
     edge: u64
 ) -> CleanupWriteSpan
-    requires write_count <= writes.length
-{
+    requires write_count <= writes.length {
     let start_pos: u64 = lower_bound_edge_step(writes, edge, 0u64, write_count, write_count);
     let end_pos: u64 = upper_bound_edge_step(writes, edge, start_pos, write_count, write_count - start_pos);
     CleanupWriteSpan { start_index: start_pos, end_index: end_pos }
@@ -783,8 +766,7 @@ public machine cleanup_write_span_on_edge_up_to(
     action_ordinal: u64,
     inclusive: bool
 ) -> CleanupWriteSpan
-    requires write_count <= writes.length
-{
+    requires write_count <= writes.length {
     let edge_span: CleanupWriteSpan = cleanup_write_span_for_edge(writes, write_count, edge);
     match edge_span.start_index <= edge_span.end_index && edge_span.end_index <= writes.length {
         false -> CleanupWriteSpan { start_index: 0u64, end_index: 0u64 },
@@ -818,8 +800,7 @@ machine eval_edge_writes_span(
 ) -> EdgeArrivalEval
     requires end_index <= writes.length
     requires cursor <= end_index
-    terminates by end_index - cursor
-{
+    terminates by end_index - cursor {
     match cursor < end_index {
         false -> EdgeArrivalEval { unestablished: false, ended: ended_so_far },
         true -> {
@@ -854,8 +835,7 @@ public machine cleanup_arrival_indexed(
     segments: @[PathSeg]
 ) -> u64
     requires write_count <= writes.length
-    requires edge_count <= edges.length
-{
+    requires edge_count <= edges.length {
     eval_target_edges(writes, write_count, asked, watched, edges, edge_count, 0u64, target_block, segments, false, false, true)
 
     machine eval_target_edges(
@@ -875,8 +855,7 @@ public machine cleanup_arrival_indexed(
         requires write_count <= writes.length
         requires edge_count <= edges.length
         requires edge_index <= edge_count
-        terminates by edge_count - edge_index
-    {
+        terminates by edge_count - edge_index {
         match edge_index < edge_count {
             false ->
                 match !saw_target_edge {
@@ -988,8 +967,7 @@ public machine build_recast_use_csr(
     requires pair_count <= pairs.length
     requires recast_count < offsets_out.length
     requires write_scratch.length >= recast_count
-    ensures result.total_points <= points_out.length
-{
+    ensures result.total_points <= points_out.length {
     transition pair_count > points_out.length || pair_count > 4294967295u64 || recast_count > 4294967295u64 {
         true -> RecastUseCsrOutcome { ok: false, total_points: 0u64 },
         false -> {
@@ -1014,8 +992,7 @@ public machine build_recast_use_csr(
         n: u64
     )
         requires n <= buf.length && i <= n
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true -> {
                 buf[i] = 0u32;
@@ -1034,8 +1011,7 @@ public machine build_recast_use_csr(
     ) -> bool
         requires pair_count <= pairs.length && pair_count <= 4294967295u64
         requires recast_count <= 4294967295u64 && recast_count < offsets.length && i <= pair_count
-        terminates by pair_count - i
-    {
+        terminates by pair_count - i {
         transition i < pair_count {
             false -> true,
             true -> {
@@ -1071,8 +1047,7 @@ public machine build_recast_use_csr(
     )
         requires recast_count < offsets.length && write.length >= recast_count
         requires slot <= recast_count
-        terminates by recast_count - slot
-    {
+        terminates by recast_count - slot {
         transition slot < recast_count {
             true -> {
                 write [slot] = offsets[slot];
@@ -1089,8 +1064,7 @@ public machine build_recast_use_csr(
         write: @mutable [u32],
         points: @mutable [RecastLocation]
     )
-        requires write.length >= recast_count
-    {
+        requires write.length >= recast_count {
         let slot: u64 = pair.recast_index as u64;
         transition slot < recast_count {
             true -> {
@@ -1116,8 +1090,7 @@ public machine build_recast_use_csr(
         i: u64
     )
         requires pair_count <= pairs.length && write.length >= recast_count && i <= pair_count
-        terminates by pair_count - i
-    {
+        terminates by pair_count - i {
         transition i < pair_count {
             true -> {
                 scatter_one(recast_count, pairs[i], write, points);
@@ -1132,8 +1105,7 @@ public machine build_recast_use_csr(
         i: u64
     ) -> bool
         requires i >= 1u64 && i <= slice.length
-        terminates by slice.length - i
-    {
+        terminates by slice.length - i {
         transition i < slice.length {
             false -> true,
             true ->
@@ -1150,8 +1122,7 @@ public machine build_recast_use_csr(
         end: u64
     )
         requires end <= slice.length && root < end
-        terminates by end - root
-    {
+        terminates by end - root {
         let remaining_after_root: u64 = (end - root) - 1u64;
         transition root < remaining_after_root {
             false -> {},
@@ -1190,8 +1161,7 @@ public machine build_recast_use_csr(
         rem: u64
     )
         requires rem <= slice.length
-        terminates by rem
-    {
+        terminates by rem {
         transition rem > 0u64 {
             false -> {},
             true -> {
@@ -1207,8 +1177,7 @@ public machine build_recast_use_csr(
         end: u64
     )
         requires end <= slice.length
-        terminates by end
-    {
+        terminates by end {
         transition end > 1u64 {
             false -> {},
             true -> {
@@ -1247,8 +1216,7 @@ public machine build_recast_use_csr(
     ) -> u64
         requires bucket_start <= write_pos && write_pos <= read_pos && read_pos <= orig_end && orig_end <= points.length
         ensures result <= orig_end
-        terminates by orig_end - read_pos
-    {
+        terminates by orig_end - read_pos {
         transition read_pos < orig_end {
             false -> write_pos,
             true -> {
@@ -1273,8 +1241,7 @@ public machine build_recast_use_csr(
         orig_end: u64
     ) -> u64
         requires bucket_start <= write_pos && write_pos <= read_pos && read_pos <= orig_end && orig_end <= points.length
-        ensures result <= orig_end
-    {
+        ensures result <= orig_end {
         sort_bucket_loc(@mutable points[read_pos..orig_end]);
         dedup_sorted_bucket(points, bucket_start, write_pos, read_pos, orig_end)
     }
@@ -1293,8 +1260,7 @@ public machine build_recast_use_csr(
         requires slot <= recast_count
         requires write_pos <= prev_end && prev_end <= point_limit
         ensures result <= point_limit
-        terminates by recast_count - slot
-    {
+        terminates by recast_count - slot {
         transition slot < recast_count {
             false -> write_pos,
             true -> {

@@ -52,8 +52,7 @@ public machine check_csr_acyclic_into(
     ) -> bool
         requires cursor <= end
         requires end <= edge_targets.length
-        terminates by end - cursor
-    {
+        terminates by end - cursor {
         match cursor < end {
             false -> true,
             true ->
@@ -72,8 +71,7 @@ public machine check_csr_acyclic_into(
     ) -> bool
         requires node_count < edge_offsets.length
         requires node <= node_count
-        terminates by node_count - node
-    {
+        terminates by node_count - node {
         match node < node_count {
             false -> true,
             true -> {
@@ -106,8 +104,7 @@ public machine check_csr_acyclic_into(
         requires node_count <= worklist.length
         requires work_len <= node_count
         ensures result <= node_count
-        terminates by end - cursor
-    {
+        terminates by end - cursor {
         match cursor < end {
             false -> work_len,
             true -> {
@@ -151,8 +148,7 @@ public machine check_csr_acyclic_into(
         requires node_count <= worklist.length
         requires head <= tail
         requires tail <= node_count
-        terminates by node_count - head
-    {
+        terminates by node_count - head {
         match head < tail && head < node_count {
             false -> head,
             true -> {
@@ -190,8 +186,7 @@ public machine check_csr_acyclic(
     requires node_count <= |vi|::MAX_POSITIONS
     requires indegree.length == |vi|::MAX_POSITIONS
     requires edge_offsets.length == CSR_MAX_OFFSETS
-    requires edge_targets.length <= |vi|::MAX_EDGES
-{
+    requires edge_targets.length <= |vi|::MAX_EDGES {
     mutable worklist: [u64; 16];
     check_csr_acyclic_into(node_count, expected_visited, entry, indegree, edge_offsets, edge_targets, @mutable worklist[..])
 }
@@ -247,8 +242,7 @@ public machine require_acyclic_relevant_csr_into(
         idx: u64
     )
         requires len <= buf.length && idx <= len
-        terminates by len - idx
-    {
+        terminates by len - idx {
         match idx < len {
             false -> {},
             true -> {
@@ -267,8 +261,7 @@ public machine require_acyclic_relevant_csr_into(
         requires node_count <= relevant_nodes.length
         requires idx <= node_count
         requires acc <= idx
-        terminates by node_count - idx
-    {
+        terminates by node_count - idx {
         match idx < node_count {
             false -> acc,
             true -> {
@@ -295,8 +288,7 @@ public machine require_acyclic_relevant_csr_into(
         requires node_count <= indegree.length
         requires node_count <= outdegree.length
         requires ei <= edges.length
-        terminates by edges.length - ei
-    {
+        terminates by edges.length - ei {
         match ei < edges.length {
             false -> true,
             true ->
@@ -342,8 +334,7 @@ public machine require_acyclic_relevant_csr_into(
         requires node_count <= cursors.length
         requires idx <= node_count
         requires running <= max_edges
-        terminates by node_count - idx
-    {
+        terminates by node_count - idx {
         match idx < node_count {
             false -> {
                 edge_offsets[idx] = running;
@@ -379,8 +370,7 @@ public machine require_acyclic_relevant_csr_into(
         requires node_count <= cursors.length
         requires edges.length <= edge_targets.length
         requires ei <= edges.length
-        terminates by edges.length - ei
-    {
+        terminates by edges.length - ei {
         match ei < edges.length {
             false -> {},
             true -> {
@@ -416,8 +406,7 @@ machine expand_csr_mask(
     idx: u64
 )
     requires len <= out.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx < len {
         false -> {},
         true -> {

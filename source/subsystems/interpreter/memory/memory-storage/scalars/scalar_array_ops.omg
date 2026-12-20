@@ -216,8 +216,7 @@ machine clmul64_step(
     hi: u64
 ) -> Clmul128
     requires bit <= 64u64
-    terminates by 64u64 - bit
-{
+    terminates by 64u64 - bit {
     match bit == 64u64 {
         true -> Clmul128 { lo: lo, hi: hi },
         false -> {
@@ -353,8 +352,7 @@ machine eval_binary_i16x8_step(
     idx: u64
 )
     requires left.length == 8u64 && right.length == 8u64 && out.length == 8u64 && idx <= 8u64
-    terminates by 8u64 - idx
-{
+    terminates by 8u64 - idx {
     match idx == 8u64 {
         true -> {},
         false -> {
@@ -384,8 +382,7 @@ machine shuffle_pick_lane(
     right: @[i16],
     sel: u64
 ) -> i16
-    requires left.length == 8u64 && right.length == 8u64 && sel < 16u64
-{
+    requires left.length == 8u64 && right.length == 8u64 && sel < 16u64 {
     match sel < 8u64 {
         true -> left[sel],
         false -> right[sel - 8u64]
@@ -401,8 +398,7 @@ machine shuffle_i16x8_step(
 ) -> u32
     requires left.length == 8u64 && right.length == 8u64 &&
     selectors.length == 8u64 && out.length == 8u64 && idx <= 8u64
-    terminates by 8u64 - idx
-{
+    terminates by 8u64 - idx {
     match idx == 8u64 {
         true -> SAO_OK,
         false -> {
@@ -434,8 +430,7 @@ machine eval_unary_i16_lane(
     count: u8,
     lane: i16
 ) -> i16
-    requires count <= 15u8
-{
+    requires count <= 15u8 {
     let cu16: u16 = count as u16;
     let lu16: u16 = i16_to_u16_bits(lane);
     transition {
@@ -461,8 +456,7 @@ machine eval_unary_i16x8_step(
     idx: u64
 )
     requires count <= 15u8 && input.length == 8u64 && out.length == 8u64 && idx <= 8u64
-    terminates by 8u64 - idx
-{
+    terminates by 8u64 - idx {
     match idx == 8u64 {
         true -> {},
         false -> {
@@ -544,8 +538,7 @@ machine tbl2_lookup_byte(
     t1: @[u8],
     sel: u64
 ) -> u8
-    requires t0.length == 16u64 && t1.length == 16u64
-{
+    requires t0.length == 16u64 && t1.length == 16u64 {
     transition {
         sel < 16u64 -> t0[sel],
         sel < 32u64 -> t1[sel - 16u64],
@@ -561,8 +554,7 @@ machine tbl2_u8x16_step(
     idx: u64
 )
     requires t0.length == 16u64 && t1.length == 16u64 && indices.length == 16u64 && out.length == 16u64 && idx <= 16u64
-    terminates by 16u64 - idx
-{
+    terminates by 16u64 - idx {
     match idx == 16u64 {
         true -> {},
         false -> {
@@ -591,8 +583,7 @@ machine udot_add_step(
     lane: u64
 )
     requires a.length == 16u64 && b.length == 16u64 && acc.length == 4u64 && out.length == 4u64 && lane <= 4u64
-    terminates by 4u64 - lane
-{
+    terminates by 4u64 - lane {
     match lane == 4u64 {
         true -> {},
         false -> {
@@ -626,8 +617,7 @@ machine usdot_add_step(
     lane: u64
 )
     requires a.length == 16u64 && b.length == 16u64 && acc.length == 4u64 && out.length == 4u64 && lane <= 4u64
-    terminates by 4u64 - lane
-{
+    terminates by 4u64 - lane {
     match lane == 4u64 {
         true -> {},
         false -> {
@@ -660,8 +650,7 @@ machine uqrshrn_step(
     idx: u64
 )
     requires count <= 8u8 && src.length == 8u64 && out.length == 8u64 && idx <= 8u64
-    terminates by 8u64 - idx
-{
+    terminates by 8u64 - idx {
     match idx == 8u64 {
         true -> {},
         false -> {

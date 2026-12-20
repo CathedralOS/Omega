@@ -18,8 +18,7 @@ machine require_true(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         _ -> {
@@ -30,8 +29,7 @@ machine require_true(
 
 public machine test_classicality_and_admission_routes()
     satisfies PsiProofAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Foundation classifications across constructive, decidable, and trusted admission.
     require_true(|bd|::accepted_rule_foundation(|bd|::RULE_ASSUMPTION) == |bd|::FOUNDATION_CONSTRUCTIVE);
     require_true(|bd|::accepted_rule_foundation(|bd|::RULE_STRUCTURAL_CASE_EXHAUSTION) == |bd|::FOUNDATION_CONSTRUCTIVE);
@@ -66,8 +64,7 @@ public machine test_classicality_and_admission_routes()
 
 public machine test_compact_literals_can_bound_wide_carriers()
     satisfies PsiProofAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let unsigned: |bd|::IntegerCarrierSpec = |bd|::IntegerCarrierSpec {
         carrier: |bd|::CARRIER_FIXED,
         sign: |bd|::SIGN_UNSIGNED,
@@ -87,8 +84,7 @@ public machine test_compact_literals_can_bound_wide_carriers()
 
 public machine test_wide_carrier_bounds_require_exact_canonical_endpoints()
     satisfies PsiProofAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let signed: |bd|::IntegerCarrierSpec = |bd|::IntegerCarrierSpec {
         carrier: |bd|::CARRIER_FIXED,
         sign: |bd|::SIGN_SIGNED,
@@ -126,8 +122,7 @@ public machine test_wide_carrier_bounds_require_exact_canonical_endpoints()
 
 public machine test_largest_fixed_carrier_checks_every_word()
     satisfies PsiProofAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let signed: |bd|::IntegerCarrierSpec = |bd|::IntegerCarrierSpec {
         carrier: |bd|::CARRIER_FIXED,
         sign: |bd|::SIGN_SIGNED,
@@ -161,8 +156,7 @@ public machine test_largest_fixed_carrier_checks_every_word()
         value: u64
     )
         requires index <= words.length
-        terminates by words.length - index
-    {
+        terminates by words.length - index {
         match index < words.length {
             true -> {
                 words[index] = value;
@@ -175,8 +169,7 @@ public machine test_largest_fixed_carrier_checks_every_word()
 
 public machine test_carrier_bounds_and_utf8_excerpt()
     satisfies PsiProofAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Fixed signed i8: [-128, 127].
     let i8_spec: |bd|::IntegerCarrierSpec = |bd|::IntegerCarrierSpec {
         carrier: |bd|::CARRIER_FIXED,
@@ -243,8 +236,7 @@ public machine test_carrier_bounds_and_utf8_excerpt()
         i: u64
     )
         requires i <= buf.length
-        terminates by buf.length - i
-    {
+        terminates by buf.length - i {
         transition i < buf.length {
             true -> {
                 buf[i] = 97u8;
@@ -257,8 +249,7 @@ public machine test_carrier_bounds_and_utf8_excerpt()
 
 public machine test_open_terms_polynomial_and_modulo()
     satisfies PsiProofAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // (x + 2) * (y - 3) vs (x*y - 3*x + 2*y - 6) -> constant difference == 0!
     mutable x_plus_2: |ot|::NormalForm = |ot|::nf_atom(1u32, false, 0i64);
     |ot|::nf_merge(@mutable x_plus_2, |ot|::nf_constant(2i64, false, 0i64), false, false, 0i64);
@@ -319,8 +310,7 @@ public machine test_open_terms_polynomial_and_modulo()
 
 public machine test_subtract_antitone_rules()
     satisfies PsiProofAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let smaller: |ot|::UnsignedDiffPremise = |ot|::UnsignedDiffPremise {
         result_id: 10u32,
         minuend_id: 1u32,
@@ -375,8 +365,7 @@ public machine test_subtract_antitone_rules()
 
 public machine test_equality_and_order_proof_rules()
     satisfies PsiProofAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let eq_ab: |eo|::BinaryRelation = |eo|::BinaryRelation {
         kind: |eo|::PROP_EQUAL,
         carrier_id: 1u32,
@@ -545,8 +534,7 @@ public machine test_equality_and_order_proof_rules()
 
 public machine test_propositional_and_scoped_traversal()
     satisfies PsiProofAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Props:
     //   0: Atom(1) [left]
     //   1: Atom(2) [right]
@@ -791,8 +779,7 @@ public machine test_propositional_and_scoped_traversal()
 
 public machine test_ieee_order_shift_and_cast_chains()
     satisfies PsiProofAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. IEEE positive order chains: a <= b, b == c, c < d => a < d.
     let ieee_goal_lt: |isc|::IeeeOrderEdge = |isc|::IeeeOrderEdge {
         kind: |isc|::IEEE_CMP_LT,
@@ -972,8 +959,7 @@ public machine test_ieee_order_shift_and_cast_chains()
 
 public machine test_kernel_bitwise_additive_and_quotient_rules()
     satisfies PsiProofAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Pointwise bitwise relation decider:
     // (x & 0x0f) <= 15 and < 16 on u8, not < 15.
     let mask_tape: [|kdr|::BitwiseOp; 5] = [
@@ -1131,8 +1117,7 @@ public machine test_kernel_bitwise_additive_and_quotient_rules()
 
 public machine test_wrapping_forbidden_root_and_truth_bounds()
     satisfies PsiProofAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Wrapping ring equality & implication mod 2^8:
     // ~x + 1 == 0 - x (two's complement negation identity), and (x + 1 == y) => (y - x == 1).
     let nodes: [|wft|::WrapRingNode; 9] = [
@@ -1197,8 +1182,7 @@ public machine test_wrapping_forbidden_root_and_truth_bounds()
 
 public machine test_float_meaning_conversion_and_value_denotation()
     satisfies PsiProofAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Exact integer-to-float representability:
     // i16 always fits f32 (15 <= 24); u32 literal 16777216 (2^24) fits f32, 16777217 does not.
     require_true(|fmd|::check_integer_to_float_exact(16u16, true, false, 0u64, |fmd|::FMT_F32));
@@ -1360,8 +1344,7 @@ public machine test_float_meaning_conversion_and_value_denotation()
 
 public machine test_affine_prefix_relative_translation_and_mapping()
     satisfies PsiProofAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Bitwise-within-prefix image on [0x34, 0x37] (binary 0011_0100..0011_0111):
     // Prefix is 0x34, low mask is 0x03.
     // AND with 0x25 -> lo = 0x34 & 0x25 = 0x24 (36), hi = 0x24 | (0x25 & 0x03) = 0x25 (37).
@@ -1443,8 +1426,7 @@ machine fill_ambient_assumptions(
         && ambient.length >= 33u64
         && steps.length >= 33u64
         && proof_children.length >= 33u64
-    terminates by 33u64 - idx
-{
+    terminates by 33u64 - idx {
     match idx < 33u64 {
         false -> {},
         true -> {
@@ -1472,8 +1454,7 @@ machine fill_ambient_assumptions(
 
 public machine test_prop_eq_oob_and_roster_overflow_fail_closed()
     satisfies PsiProofAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Out-of-bounds equal prop IDs must return false from prop_eq.
     let small_props: [|pt|::PropRecord; 1] = [|pt|::PropRecord { kind: |pt|::PROP_KIND_TRUTH, atom_id: 0u32, left_or_start: 0u32, right_or_len: 0u32 }];
     let empty_children: [u32; 1] = [0u32];
@@ -1517,8 +1498,7 @@ public machine test_prop_eq_oob_and_roster_overflow_fail_closed()
 
 public machine test_root_modules_fail_closed_on_unknown_tags()
     satisfies PsiProofAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. admission_and_classicality: unknown rule IDs, unknown route tags, unknown sign tags.
     require_true(|bd|::accepted_rule_foundation(99u8) == |bd|::FOUNDATION_CLASSICAL);
     let auth: |bd|::AuthorizedAdmission = |bd|::AuthorizedAdmission { site: 1u64, kind: 0u8, authority_identity: 1u64 };
@@ -1609,8 +1589,7 @@ public machine test_root_modules_fail_closed_on_unknown_tags()
 
 public machine test_quotient_reconstruction_orientation_and_divisor()
     satisfies PsiProofAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Nodes:
     // 0: x (atom 1)
     // 1: 7 (lit 7)
@@ -1781,8 +1760,7 @@ public machine test_quotient_reconstruction_orientation_and_divisor()
 
 public machine test_wired_all_bounded_entrypoints()
     satisfies PsiProofAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|bep|::pa_accepted_rule_foundation(|bd|::RULE_ASSUMPTION) == |bd|::FOUNDATION_CONSTRUCTIVE);
     require_true(|bep|::pa_accepted_rule_foundation(|bd|::RULE_SEMANTIC_AXIOM) == |bd|::FOUNDATION_TRUSTED_ADMISSION);
 
@@ -1836,8 +1814,7 @@ public machine test_wired_all_bounded_entrypoints()
 
 public machine test_unbounded_into_deciders_beyond_64_nodes()
     satisfies PsiProofAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Wrapping ring DAG beyond 64 nodes (72 nodes): x0 + 1 + 1 ... (68 times) == x0 + 68.
     mutable wnodes: [|wft|::WrapRingNode; 72];
     init_wrap_chain(@mutable wnodes[..], 0u64);
@@ -2053,8 +2030,7 @@ public machine test_unbounded_into_deciders_beyond_64_nodes()
         i: u64
     )
         requires i <= buf.length && buf.length <= 72u64
-        terminates by buf.length - i
-    {
+        terminates by buf.length - i {
         transition i < buf.length {
             true -> {
                 let prev: u16 = match i >= 2u64 {
@@ -2082,8 +2058,7 @@ public machine test_unbounded_into_deciders_beyond_64_nodes()
         i: u64
     )
         requires i <= buf.length
-        terminates by buf.length - i
-    {
+        terminates by buf.length - i {
         transition i < buf.length {
             true -> {
                 buf[i] = |fmd|::FloatMeaningNode {
@@ -2106,8 +2081,7 @@ public machine test_unbounded_into_deciders_beyond_64_nodes()
         i: u64
     )
         requires i <= buf.length && buf.length <= 68u64
-        terminates by buf.length - i
-    {
+        terminates by buf.length - i {
         transition i < buf.length {
             true -> {
                 buf[i] = |fmd|::FloatMeaningEq { left: i as u16, right: (i + 2u64) as u16 };
@@ -2122,8 +2096,7 @@ public machine test_unbounded_into_deciders_beyond_64_nodes()
         i: u64
     )
         requires i <= buf.length && buf.length <= 72u64
-        terminates by buf.length - i
-    {
+        terminates by buf.length - i {
         transition i < buf.length {
             true -> {
                 buf[i] = |fmd|::SubTermNode {
@@ -2144,8 +2117,7 @@ public machine test_unbounded_into_deciders_beyond_64_nodes()
         i: u64
     )
         requires i <= buf.length && buf.length <= 70u64
-        terminates by buf.length - i
-    {
+        terminates by buf.length - i {
         transition i < buf.length {
             true -> {
                 buf[i] = |fmd|::ValueDefEq { val_id: (i + 1u64) as u16, rhs_node: i as u16 };
@@ -2160,8 +2132,7 @@ public machine test_unbounded_into_deciders_beyond_64_nodes()
         i: u64
     )
         requires i <= buf.length && buf.length <= 72u64
-        terminates by buf.length - i
-    {
+        terminates by buf.length - i {
         transition i < buf.length {
             true -> {
                 let prev: u8 = match i > 0u64 {
@@ -2180,8 +2151,7 @@ public machine test_unbounded_into_deciders_beyond_64_nodes()
         i: u64
     )
         requires i <= buf.length
-        terminates by buf.length - i
-    {
+        terminates by buf.length - i {
         transition i < buf.length {
             true -> {
                 buf[i] = |kdr|::AdditiveOp {
@@ -2200,8 +2170,7 @@ public machine test_unbounded_into_deciders_beyond_64_nodes()
 
 public machine test_unbounded_propositional_and_traversal_slices()
     satisfies PsiProofAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Deep 72-level right-nested implication chain (> legacy 64-entry pair stack):
     //    prop_eq_slice with 96-entry stacks accepts distinct-ID structurally equal
     //    chains, while legacy 64-entry prop_eq and undersized/empty stacks fail closed.
@@ -2502,8 +2471,7 @@ public machine test_unbounded_propositional_and_traversal_slices()
     )
         requires base <= props.length && count <= props.length - base && i <= count
         requires base + count <= 150u64
-        terminates by count - i
-    {
+        terminates by count - i {
         transition i < count {
             true -> {
                 let rhs: u32 = match i == 0u64 {
@@ -2536,8 +2504,7 @@ public machine test_unbounded_propositional_and_traversal_slices()
             && ambient.length >= 40u64
             && steps.length >= 40u64
             && proof_children.length >= 40u64
-        terminates by 40u64 - idx
-    {
+        terminates by 40u64 - idx {
         transition idx < 40u64 {
             true -> {
                 props[idx] = |pt|::PropRecord {
@@ -2569,8 +2536,7 @@ public machine test_unbounded_propositional_and_traversal_slices()
         k: u64
     )
         requires k <= 37u64 && props.length >= 79u64 && steps.length >= 80u64
-        terminates by 37u64 - k
-    {
+        terminates by 37u64 - k {
         transition k < 37u64 {
             true -> {
                 let prop_idx: u64 = 41u64 + k;
@@ -2605,8 +2571,7 @@ public machine test_unbounded_propositional_and_traversal_slices()
         i: u64
     )
         requires i <= buf.length
-        terminates by buf.length - i
-    {
+        terminates by buf.length - i {
         transition i < buf.length {
             true -> {
                 buf[i] = true;
@@ -2622,8 +2587,7 @@ public machine test_unbounded_propositional_and_traversal_slices()
         i: u64
     )
         requires i <= buf.length
-        terminates by buf.length - i
-    {
+        terminates by buf.length - i {
         transition i < buf.length {
             true -> {
                 buf[i] = val;
@@ -2636,8 +2600,7 @@ public machine test_unbounded_propositional_and_traversal_slices()
 
 public machine test_open_terms_unbounded_slices()
     satisfies PsiProofAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Monomial multiplication & comparison with 8 distinct variables (> MAX_MONOMIAL_VARS = 4).
     //    a = v1^1 * v3^2 * v5^1 * v7^1 * v9^1 (5 vars)
     //    b = v2^1 * v3^3 * v6^1 * v8^1 * v9^2 (5 vars)
@@ -2922,8 +2885,7 @@ public machine test_open_terms_unbounded_slices()
     )
         requires terms.length >= 24u64 && coeffs.length >= 24u64 && vars.length >= 23u64 && exps.length >= 23u64
         requires base_var <= 1000u32 && i <= 23u64
-        terminates by 23u64 - i
-    {
+        terminates by 23u64 - i {
         transition i < 23u64 {
             false -> {},
             true -> {
@@ -2939,8 +2901,7 @@ public machine test_open_terms_unbounded_slices()
 
 public machine test_shift_cast_slices_and_full_i64_truth_bounds()
     satisfies PsiProofAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Unbounded 70-step shift chain (> legacy 64 cap) via facade + fail-closed twins.
     mutable ssteps: [|isc|::ShiftChainStep; 70] = zero_value::<[|isc|::ShiftChainStep; 70]>();
     fill_shift_steps(@mutable ssteps[..], 0u64);
@@ -3093,8 +3054,7 @@ public machine test_shift_cast_slices_and_full_i64_truth_bounds()
         i: u64
     )
         requires steps.length == 70u64 && i <= 70u64
-        terminates by 70u64 - i
-    {
+        terminates by 70u64 - i {
         transition i < 70u64 {
             false -> {},
             true -> {
@@ -3123,8 +3083,7 @@ public machine test_shift_cast_slices_and_full_i64_truth_bounds()
         i: u64
     )
         requires steps.length == 70u64 && i <= 70u64
-        terminates by 70u64 - i
-    {
+        terminates by 70u64 - i {
         transition i < 70u64 {
             false -> {},
             true -> {

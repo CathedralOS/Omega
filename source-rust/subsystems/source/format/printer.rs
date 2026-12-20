@@ -244,7 +244,15 @@ impl<'a> Printer<'a> {
 
         let mut item_start_token_index = block_start_token_index;
         let mut is_first_item = true;
+        let mut previous_item_was_machine_declaration = false;
         while item_start_token_index < block_token_limit_index {
+            let machine_keyword_token_index = self
+                .find_machine_declaration_keyword(item_start_token_index, block_token_limit_index);
+            if !is_first_item
+                && (previous_item_was_machine_declaration || machine_keyword_token_index.is_some())
+            {
+                self.ensure_blank_line();
+            }
             self.emit_leading_comments_and_blank_lines(
                 item_start_token_index,
                 indent,
@@ -255,15 +263,15 @@ impl<'a> Printer<'a> {
             if self.is_use_item(item_start_token_index, block_token_limit_index) {
                 item_start_token_index =
                     self.format_use_item(item_start_token_index, block_token_limit_index, indent);
-            } else if let Some(machine_keyword_token_index) = self
-                .find_machine_declaration_keyword(item_start_token_index, block_token_limit_index)
-            {
+                previous_item_was_machine_declaration = false;
+            } else if let Some(machine_keyword_token_index) = machine_keyword_token_index {
                 item_start_token_index = self.format_machine_declaration(
                     item_start_token_index,
                     machine_keyword_token_index,
                     block_token_limit_index,
                     indent,
                 );
+                previous_item_was_machine_declaration = true;
             } else if self
                 .starts_transition_or_match(item_start_token_index, block_token_limit_index)
             {
@@ -272,12 +280,14 @@ impl<'a> Printer<'a> {
                     block_token_limit_index,
                     indent,
                 );
+                previous_item_was_machine_declaration = false;
             } else if self.is_assembly_statement(item_start_token_index, block_token_limit_index) {
                 item_start_token_index = self.format_assembly_statement(
                     item_start_token_index,
                     block_token_limit_index,
                     indent,
                 );
+                previous_item_was_machine_declaration = false;
             } else if self
                 .is_declaration_with_block(item_start_token_index, block_token_limit_index)
             {
@@ -286,9 +296,11 @@ impl<'a> Printer<'a> {
                     block_token_limit_index,
                     indent,
                 );
+                previous_item_was_machine_declaration = false;
             } else {
                 item_start_token_index =
                     self.format_statement(item_start_token_index, block_token_limit_index, indent);
+                previous_item_was_machine_declaration = false;
             }
         }
     }
@@ -564,6 +576,7 @@ impl<'a> Printer<'a> {
         self.collect_machine_clause_ranges(first_clause_token_index, header_limit_token_index);
         let scratch_clause_limit_index = self.scratch_clause_token_ranges.len();
         let has_clauses = scratch_clause_limit_index > first_scratch_clause_index;
+        let mut last_clause_had_trailing_comment = false;
         if has_clauses {
             if let Some(header_token_index) = last_header_token_index {
                 self.emit_trailing_comment(header_token_index);
@@ -584,7 +597,12 @@ impl<'a> Printer<'a> {
                     indent + self.rules.clause_indent_width,
                 );
                 if clause_limit_token_index > clause_start_token_index {
-                    self.emit_trailing_comment(clause_limit_token_index - 1);
+                    let clause_last_token_index = clause_limit_token_index - 1;
+                    last_clause_had_trailing_comment =
+                        self.tokens[clause_last_token_index].has_trailing_comment();
+                    self.emit_trailing_comment(clause_last_token_index);
+                } else {
+                    last_clause_had_trailing_comment = false;
                 }
             }
         }
@@ -599,7 +617,7 @@ impl<'a> Printer<'a> {
                 if self.tokens[semicolon_index].kind
                     == TokenKind::Punctuation(PunctuationKind::Semicolon) =>
             {
-                let mut comments_require_delimiter_line_break = false;
+                let mut comments_require_delimiter_line_break = last_clause_had_trailing_comment;
                 if let Some(header_token_index) = last_header_token_index
                     && self.tokens[header_token_index].has_trailing_comment()
                 {
@@ -625,7 +643,7 @@ impl<'a> Printer<'a> {
                 let close_brace_index = self
                     .find_matching_closing_delimiter(open_brace_index, end_token_index)
                     .unwrap_or(end_token_index - 1);
-                let mut comments_require_delimiter_line_break = false;
+                let mut comments_require_delimiter_line_break = last_clause_had_trailing_comment;
                 if let Some(header_token_index) = last_header_token_index
                     && self.tokens[header_token_index].has_trailing_comment()
                 {
@@ -641,11 +659,7 @@ impl<'a> Printer<'a> {
                     self.emit_token_text(open_brace_index);
                 } else {
                     match self.rules.machine_brace_style {
-                        BraceStyle::HybridByClauses if has_clauses => {
-                            self.start_line(indent);
-                            self.emit_token_text(open_brace_index);
-                        }
-                        BraceStyle::HybridByClauses | BraceStyle::SameLine => {
+                        BraceStyle::SameLine => {
                             self.output.push(' ');
                             self.emit_token_text(open_brace_index);
                         }
@@ -998,7 +1012,7 @@ impl<'a> Printer<'a> {
             self.emit_token_text(open_brace_index);
         } else {
             match self.rules.control_flow_brace_style {
-                BraceStyle::SameLine | BraceStyle::HybridByClauses => {
+                BraceStyle::SameLine => {
                     self.output.push(' ');
                     self.emit_token_text(open_brace_index);
                 }
@@ -1432,6 +1446,7 @@ impl<'a> Printer<'a> {
             self.emit_trailing_comment(header_prefix_limit_token_index - 1);
             header_has_trailing_comment = true;
         }
+        let mut last_clause_had_trailing_comment = false;
         for scratch_clause_range_index in first_scratch_clause_index..scratch_clause_limit_index {
             let (clause_start_token_index, clause_limit_token_index) =
                 self.scratch_clause_token_ranges[scratch_clause_range_index];
@@ -1447,7 +1462,12 @@ impl<'a> Printer<'a> {
                 indent + self.rules.clause_indent_width,
             );
             if clause_limit_token_index > clause_start_token_index {
-                self.emit_trailing_comment(clause_limit_token_index - 1);
+                let clause_last_token_index = clause_limit_token_index - 1;
+                last_clause_had_trailing_comment =
+                    self.tokens[clause_last_token_index].has_trailing_comment();
+                self.emit_trailing_comment(clause_last_token_index);
+            } else {
+                last_clause_had_trailing_comment = false;
             }
         }
         self.scratch_clause_token_ranges
@@ -1470,7 +1490,8 @@ impl<'a> Printer<'a> {
             return closing_brace_token_index + 1;
         }
 
-        let mut break_before_opening_brace = header_has_trailing_comment && !has_clauses;
+        let mut break_before_opening_brace =
+            (header_has_trailing_comment && !has_clauses) || last_clause_had_trailing_comment;
         if self.tokens[opening_brace_token_index].has_leading_comments() {
             self.emit_leading_comments_and_blank_lines(opening_brace_token_index, indent, false);
             break_before_opening_brace = true;
@@ -1480,11 +1501,7 @@ impl<'a> Printer<'a> {
             self.emit_token_text(opening_brace_token_index);
         } else {
             match self.rules.declaration_brace_style {
-                BraceStyle::HybridByClauses if has_clauses => {
-                    self.start_line(indent);
-                    self.emit_token_text(opening_brace_token_index);
-                }
-                BraceStyle::HybridByClauses | BraceStyle::SameLine => {
+                BraceStyle::SameLine => {
                     self.output.push(' ');
                     self.emit_token_text(opening_brace_token_index);
                 }
@@ -2235,8 +2252,13 @@ impl<'a> Printer<'a> {
         if current_token.kind == TokenKind::Punctuation(PunctuationKind::LeftBracket) {
             let attaches_without_space = match previous_token.kind {
                 TokenKind::Identifier => {
-                    // `data Foo [copy]` has a space before `[copy]`; `arr[i]` does not.
-                    !(self.is_attribute_bracket(current_token_index)
+                    // `data Foo [copy]`, `@'backing [Element]`, and keyword-like
+                    // prefixes (`mutable [T]`) keep a space before `[`; `arr[i]` does not.
+                    let previous_is_lifetime = previous_token_index > 0
+                        && self.tokens[previous_token_index - 1].kind
+                            == TokenKind::Punctuation(PunctuationKind::Apostrophe);
+                    !(previous_is_lifetime
+                        || self.is_attribute_bracket(current_token_index)
                         || is_keyword_like_space_before_bracket(previous_token.text))
                 }
                 TokenKind::Punctuation(
@@ -3294,13 +3316,9 @@ fn can_start_generic_list(tokens: &[CodeToken<'_>], opening_angle_index: usize) 
         if identifier_starts_with_uppercase {
             return true;
         }
-        // Lowercase generic machine/function name in declaration: `machine foo<T>(...)`.
-        if opening_angle_index >= 2
-            && matches!(
-                tokens[opening_angle_index - 2].kind,
-                TokenKind::Keyword(KeywordKind::Machine | KeywordKind::Data)
-            )
-        {
+        // Lowercase generic declaration name: `machine foo<T>`, `machine [] read<T>`,
+        // `machine [..] range<T>`, `machine + add<T>`, `machine Foo::bar<T>`, `data bar<T>`.
+        if is_preceded_by_declaration_keyword(tokens, opening_angle_index - 1) {
             return true;
         }
     }
@@ -3309,6 +3327,79 @@ fn can_start_generic_list(tokens: &[CodeToken<'_>], opening_angle_index: usize) 
         previous_token.kind,
         TokenKind::Keyword(KeywordKind::Machine | KeywordKind::Data)
     ) || (previous_token.kind == TokenKind::Identifier && previous_token.text == "domain")
+}
+
+fn is_preceded_by_declaration_keyword(tokens: &[CodeToken<'_>], name_token_index: usize) -> bool {
+    let earliest_scan_index = name_token_index.saturating_sub(12);
+    let mut scan_index = name_token_index;
+    while scan_index > earliest_scan_index {
+        scan_index -= 1;
+        let candidate = &tokens[scan_index];
+        match candidate.kind {
+            TokenKind::Keyword(KeywordKind::Machine | KeywordKind::Data | KeywordKind::State) => {
+                return true;
+            }
+            TokenKind::Identifier
+                if matches!(
+                    candidate.text,
+                    "trait" | "domain" | "proposition" | "measure"
+                ) =>
+            {
+                return true;
+            }
+            TokenKind::Punctuation(
+                PunctuationKind::Semicolon
+                | PunctuationKind::LeftBrace
+                | PunctuationKind::RightBrace
+                | PunctuationKind::LeftParen
+                | PunctuationKind::RightParen
+                | PunctuationKind::Comma
+                | PunctuationKind::Arrow
+                | PunctuationKind::Equal
+                | PunctuationKind::Colon,
+            ) => return false,
+            TokenKind::Keyword(
+                KeywordKind::Let
+                | KeywordKind::Return
+                | KeywordKind::Transition
+                | KeywordKind::Match
+                | KeywordKind::If
+                | KeywordKind::Else
+                | KeywordKind::While
+                | KeywordKind::Loop
+                | KeywordKind::When
+                | KeywordKind::As
+                | KeywordKind::Use,
+            ) => return false,
+            TokenKind::Identifier
+                if matches!(
+                    candidate.text,
+                    "requires"
+                        | "ensures"
+                        | "reaches"
+                        | "invokes"
+                        | "terminates"
+                        | "crashes"
+                        | "blocks"
+                        | "suspends"
+                        | "where"
+                        | "in"
+                        | "satisfies"
+                        | "access"
+                ) =>
+            {
+                return false;
+            }
+            TokenKind::Identifier
+            | TokenKind::NumericLiteral(_)
+            | TokenKind::StringLiteral
+            | TokenKind::Keyword(_)
+            | TokenKind::Punctuation(_)
+            | TokenKind::Whitespace
+            | TokenKind::Comment(_) => {}
+        }
+    }
+    false
 }
 
 fn find_generic_closing_angle_bracket(

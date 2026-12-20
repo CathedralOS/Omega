@@ -10,8 +10,7 @@ public data PhysicalHashingAndProjectionTestFn = machine() crashes? Trap reaches
 
 public machine run_physical_hashing_and_projection_test<const Test: PhysicalHashingAndProjectionTestFn>()
     crashes? Trap
-    reaches none
-{
+    reaches none {
     Test();
 }
 
@@ -19,20 +18,19 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    reaches none
-{
+    reaches none {
     transition cond {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass()
-        reaches none
-    {
+        reaches none {
     }
+
     machine fail()
         crashes? Trap
-        reaches none
-    {
+        reaches none {
         crash Trap;
     }
 }
@@ -40,8 +38,7 @@ machine require_true(
 public machine test_optimized_projection_and_d29_scoping()
     satisfies PhysicalHashingAndProjectionTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     let refs: [|php|::D29RefRow; 2] = [
         |php|::D29RefRow { terminal: 99u64, operation: 10u64 },
         |php|::D29RefRow { terminal: 99u64, operation: 20u64 }
@@ -82,7 +79,9 @@ public machine test_optimized_projection_and_d29_scoping()
     // Duplicate (machine, operation) in same machine rejected.
     mutable dup_local: [|php|::SourceOccurrenceRow; 3] = ok_occs;
     dup_local[2u64].
+
     machine = 1u64;
+
     require_true(|php|::validate_optimized_projection(99u64, 99u64, @refs[..], @dup_local[..]).status == |php|::ERR_DUPLICATE_FINAL_OP);
 
     // 18-element slice coverage beyond MAX_ITEMS = 16 via caller-provided scratch,
@@ -325,8 +324,7 @@ public machine test_optimized_projection_and_d29_scoping()
 public machine test_originals_roster_and_hashing_tags()
     satisfies PhysicalHashingAndProjectionTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     require_true(|php|::validate_private_original(7u64, 7u64, true) == |php|::ERR_OK);
     require_true(|php|::validate_private_original(7u64, 8u64, true) == |php|::ERR_ORIGINAL_NAMESPACE);
 

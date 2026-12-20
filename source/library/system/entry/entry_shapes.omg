@@ -32,12 +32,14 @@ machine hosted_entry_integer_shape(
         |abi|::ValueClass::Integer -> integer(shape, bytes),
         _ -> no()
     }
+
     machine integer(
         shape: @|abi|::ValueShape,
         bytes: u64
     ) -> bool {
         shape.byte_size == bytes && shape.alignment == bytes
     }
+
     machine no(
     ) -> bool {
         false
@@ -52,6 +54,7 @@ machine hosted_entry_extent_shape(
         |abi|::ValueClass::Record { first_field, field_count } -> record(shape, first_field, field_count, signature),
         _ -> no()
     }
+
     machine record(
         shape: |abi|::ValueShape,
         first_field: u64,
@@ -63,6 +66,7 @@ machine hosted_entry_extent_shape(
             _ -> no()
         }
     }
+
     machine record_bounded(
         signature: @|abi|::BoundarySignature,
         first_field: u64
@@ -72,18 +76,19 @@ machine hosted_entry_extent_shape(
             _ -> no()
         }
     }
+
     machine field_range(
         signature: @|abi|::BoundarySignature,
         first_field: u64
     ) -> bool
-        requires first_field <= 254
-    {
+        requires first_field <= 254 {
         let second_field: u64 = first_field + 1;
         transition second_field < signature.field_count {
             true -> fields(signature, @signature.fields[first_field], @signature.fields[second_field]),
             _ -> no()
         }
     }
+
     machine fields(
         signature: @|abi|::BoundarySignature,
         base: @|abi|::ValueField,
@@ -95,12 +100,14 @@ machine hosted_entry_extent_shape(
             _ -> no()
         }
     }
+
     machine words(
         base: @|abi|::ValueShape,
         length: @|abi|::ValueShape
     ) -> bool {
         hosted_entry_integer_shape(base, 8) && hosted_entry_integer_shape(length, 8)
     }
+
     machine no(
     ) -> bool {
         false
@@ -172,8 +179,7 @@ public machine hosted_entry_aarch64_platform_clobbers(
         remaining: u64
     )
         requires remaining <= 42
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0 {
             true -> {
                 let ordinal: u64 = remaining - 1;

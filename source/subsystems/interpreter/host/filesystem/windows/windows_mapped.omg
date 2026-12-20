@@ -116,8 +116,7 @@ public machine translate_windows_guest_handle(
     active_length: u64,
     guest_handle: i64
 ) -> WindowsHandleTranslateResult
-    requires active_length <= slots.length
-{
+    requires active_length <= slots.length {
     match guest_handle == 0i64 {
         true -> WindowsHandleTranslateResult { status: HANDLE_TRANSLATE_OK, native_handle: 0i64 },
         false ->
@@ -158,8 +157,7 @@ machine acquire_windows_handle_scan(
     requires scan_index <= table_state.active_length
     ensures result.table_state.active_length <= slots.length
     ensures result.table_state.first_free_slot <= result.table_state.active_length
-    terminates by table_state.active_length - scan_index
-{
+    terminates by table_state.active_length - scan_index {
     match scan_index < table_state.active_length {
         true ->
             match slots[scan_index].state == HANDLE_SLOT_EMPTY {
@@ -214,8 +212,7 @@ public machine acquire_windows_guest_handle(
     requires table_state.active_length <= slots.length
     requires table_state.first_free_slot <= table_state.active_length
     ensures result.table_state.active_length <= slots.length
-    ensures result.table_state.first_free_slot <= result.table_state.active_length
-{
+    ensures result.table_state.first_free_slot <= result.table_state.active_length {
     match native_handle == 0i64 || native_handle == -1i64 {
         true -> WindowsHandleAcquireResult {
                 succeeded: true,
@@ -235,8 +232,7 @@ public machine close_windows_handle_succeeded(
     requires table_state.active_length <= slots.length
     requires table_state.first_free_slot <= table_state.active_length
     ensures result.active_length <= slots.length
-    ensures result.first_free_slot <= result.active_length
-{
+    ensures result.first_free_slot <= result.active_length {
     match guest_handle >= FIRST_GUEST_WINDOWS_HANDLE {
         false -> table_state,
         true -> {
@@ -267,8 +263,7 @@ public machine mark_windows_handle_uncertain(
     requires table_state.active_length <= slots.length
     requires table_state.first_free_slot <= table_state.active_length
     ensures result.table_state.active_length <= slots.length
-    ensures result.table_state.first_free_slot <= result.table_state.active_length
-{
+    ensures result.table_state.first_free_slot <= result.table_state.active_length {
     match guest_handle >= FIRST_GUEST_WINDOWS_HANDLE {
         false -> WindowsMarkUncertainResult { succeeded: false, table_state: table_state },
         true -> {
@@ -304,8 +299,7 @@ public machine mark_windows_handle_uncertain(
         limit_index: u64
     )
         requires limit_index <= gap_slots.length && cursor_index <= limit_index
-        terminates by limit_index - cursor_index
-    {
+        terminates by limit_index - cursor_index {
         transition cursor_index < limit_index {
             false -> {},
             true -> {
@@ -346,8 +340,7 @@ public machine validate_wide_path_bytes(
         pair_offset: u64
     ) -> bool
         requires pair_offset <= bytes.length
-        terminates by bytes.length - pair_offset
-    {
+        terminates by bytes.length - pair_offset {
         transition pair_offset < bytes.length {
             false -> false,
             true -> {
@@ -432,8 +425,7 @@ machine read_le_u16(
     bytes: @[u8],
     offset: u64
 ) -> u16
-    requires bytes.length >= 2u64 && offset <= bytes.length - 2u64
-{
+    requires bytes.length >= 2u64 && offset <= bytes.length - 2u64 {
     (bytes[offset] as u16) | ((bytes[offset + 1u64] as u16) << 8u16)
 }
 
@@ -441,8 +433,7 @@ machine read_le_u32(
     bytes: @[u8],
     offset: u64
 ) -> u32
-    requires bytes.length >= 4u64 && offset <= bytes.length - 4u64
-{
+    requires bytes.length >= 4u64 && offset <= bytes.length - 4u64 {
     let low_0: u32 = bytes[offset] as u32;
     let low_1: u32 = (bytes[offset + 1u64] as u32) << 8u32;
     let high_0: u32 = (bytes[offset + 2u64] as u32) << 16u32;
@@ -454,8 +445,7 @@ machine read_le_u64(
     bytes: @[u8],
     offset: u64
 ) -> u64
-    requires bytes.length >= 8u64 && offset <= bytes.length - 8u64
-{
+    requires bytes.length >= 8u64 && offset <= bytes.length - 8u64 {
     let low_word: u64 = read_le_u32(bytes, offset) as u64;
     let high_word: u64 = read_le_u32(bytes, offset + 4u64) as u64;
     low_word | (high_word << 32u64)
@@ -466,8 +456,7 @@ machine write_le_u64(
     offset: u64,
     value: u64
 )
-    requires bytes.length >= 8u64 && offset <= bytes.length - 8u64
-{
+    requires bytes.length >= 8u64 && offset <= bytes.length - 8u64 {
     bytes[offset] = (value & 255u64) as u8;
     bytes[offset + 1u64] = ((value >> 8u64) & 255u64) as u8;
     bytes[offset + 2u64] = ((value >> 16u64) & 255u64) as u8;
@@ -507,8 +496,7 @@ public machine translate_open_relative_attributes_buffer(
     slots: @[WindowsHandleSlot],
     active_length: u64
 ) -> bool
-    requires active_length <= slots.length
-{
+    requires active_length <= slots.length {
     match unicode_bytes.length != 16u64 || character_buffer_byte_length != 8192u64 || attributes_bytes.length != 48u64 {
         true -> false,
         false -> {
@@ -551,8 +539,7 @@ public machine translate_windows_call_arguments(
     active_length: u64,
     arguments: @[|win_contracts|::WindowsScalarArg]
 ) -> WindowsCallArgumentResult
-    requires active_length <= slots.length
-{
+    requires active_length <= slots.length {
     match namespace_status != |fs_core|::NAMESPACE_STATUS_OK {
         true ->
             WindowsCallArgumentResult {
@@ -636,8 +623,7 @@ public machine translate_windows_call_result(
     requires table_state.active_length <= slots.length
     requires table_state.first_free_slot <= table_state.active_length
     ensures result.table_state.active_length <= slots.length
-    ensures result.table_state.first_free_slot <= result.table_state.active_length
-{
+    ensures result.table_state.first_free_slot <= result.table_state.active_length {
     match effect == |win_contracts|::WIN_EFFECT_ACQUIRE || effect == |win_contracts|::WIN_EFFECT_REOPEN {
         true -> {
             let acquired: WindowsHandleAcquireResult = acquire_windows_guest_handle(slots, table_state, native_result_value);
@@ -713,8 +699,7 @@ public machine translate_windows_output_scalar(
     requires table_state.active_length <= slots.length
     requires table_state.first_free_slot <= table_state.active_length
     ensures result.table_state.active_length <= slots.length
-    ensures result.table_state.first_free_slot <= result.table_state.active_length
-{
+    ensures result.table_state.first_free_slot <= result.table_state.active_length {
     let nt_open_succeeded: bool = effect == |win_contracts|::WIN_EFFECT_OPEN_RELATIVE && argument_index == 0u64 && completion_status == 0i64;
     let win32_acquire_succeeded: bool = ((effect == |win_contracts|::WIN_EFFECT_DUPLICATE && argument_index == 0u64) || (effect == |win_contracts|::WIN_EFFECT_PIPE
         && argument_index < 2u64)) && completion_status != 0i64;
@@ -891,8 +876,7 @@ public machine validate_lock_file_overlapped_zeroed(
         byte_index: u64
     ) -> bool
         requires bytes.length >= 32u64 && byte_index <= 32u64
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             false -> true,
             true ->
@@ -926,8 +910,7 @@ machine advance_sorted_utf16_cursor(
     requires entry_count <= sorted_entries.length
     requires cursor_index <= entry_count
     ensures result <= entry_count
-    terminates by entry_count - cursor_index
-{
+    terminates by entry_count - cursor_index {
     match cursor_index < entry_count {
         false -> cursor_index,
         true ->
@@ -950,8 +933,7 @@ machine extract_sorted_utf16_loop(
     requires cursor_index <= entry_count
     requires unit_count <= output_units.length
     requires expected_element_index <= unit_count
-    terminates by unit_count - expected_element_index
-{
+    terminates by unit_count - expected_element_index {
     match expected_element_index < unit_count {
         false -> true,
         true -> {
@@ -987,7 +969,6 @@ public machine extract_sorted_utf16_path_units(
     output_units: @mutable [u16]
 ) -> bool
     requires entry_count <= sorted_entries.length
-    requires unit_count <= output_units.length
-{
+    requires unit_count <= output_units.length {
     extract_sorted_utf16_loop(sorted_entries, entry_count, 0u64, 0u64, unit_count, output_units)
 }

@@ -79,8 +79,7 @@ public machine supplies(
     actual: u8,
     requested: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     match actual == ACCESS_OWNED {
         true -> true,
         false ->
@@ -96,8 +95,7 @@ public machine narrow_reference_authority(
     initial_authority: u8,
     step_accesses: @[u8]
 ) -> OptAccess
-    reaches none
-{
+    reaches none {
     match initial_authority == ACCESS_WRITE_ONLY_BORROW {
         true -> OptAccess { found: false, access: 0u8 },
         false -> walk(initial_authority, step_accesses, 0u64)
@@ -110,8 +108,7 @@ public machine narrow_reference_authority(
     ) -> OptAccess
         requires idx <= steps.length
         terminates by steps.length - idx
-        reaches none
-    {
+        reaches none {
         match idx >= steps.length {
             true -> OptAccess { found: true, access: cur_auth },
             false -> {
@@ -138,8 +135,7 @@ public machine projected_ceiling_access(
     authority: u8,
     tail_path_empty: bool
 ) -> OptAccess
-    reaches none
-{
+    reaches none {
     match projection_kind {
         0u8 ->
             OptAccess {
@@ -187,8 +183,7 @@ public machine projected_source_access_ok(
     tail_path_empty: bool,
     requested: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     match !supplies(source_access, requested) {
         true -> false,
         false -> {
@@ -221,8 +216,7 @@ public machine place_is_transferred(
     term_uses: @[TerminatorUseRow],
     place: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     scan(term_uses, place, 0u64)
 
     machine scan(
@@ -232,8 +226,7 @@ public machine place_is_transferred(
     ) -> bool
         requires idx <= rows.length
         terminates by rows.length - idx
-        reaches none
-    {
+        reaches none {
         match idx >= rows.length {
             true -> false,
             false -> {
@@ -253,8 +246,7 @@ public machine place_requires_descriptor(
     inst_uses: @[InstructionUseRow],
     place: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     scan_terms(term_uses, place, 0u64) || scan_insts(inst_uses, place, 0u64)
 
     machine scan_terms(
@@ -264,8 +256,7 @@ public machine place_requires_descriptor(
     ) -> bool
         requires idx <= rows.length
         terminates by rows.length - idx
-        reaches none
-    {
+        reaches none {
         match idx >= rows.length {
             true -> false,
             false -> {
@@ -287,8 +278,7 @@ public machine place_requires_descriptor(
     ) -> bool
         requires idx <= rows.length
         terminates by rows.length - idx
-        reaches none
-    {
+        reaches none {
         match idx >= rows.length {
             true -> false,
             false -> {
@@ -384,8 +374,7 @@ machine find_type_info(
     requires idx <= types.length
     ensures result <= types.length
     terminates by types.length - idx
-    reaches none
-{
+    reaches none {
     match idx >= types.length {
         true -> types.length,
         false ->
@@ -402,8 +391,7 @@ public machine declared_view_type(
     producers: @[ViewProducerRow],
     place: u64
 ) -> OptTypeId
-    reaches none
-{
+    reaches none {
     let p_idx: u64 = find_param(params, place, 0u64);
     match p_idx < params.length {
         true -> {
@@ -424,8 +412,7 @@ public machine declared_view_type(
         requires idx <= ps.length
         ensures result <= ps.length
         terminates by ps.length - idx
-        reaches none
-    {
+        reaches none {
         match idx >= ps.length {
             true -> ps.length,
             false ->
@@ -443,8 +430,7 @@ public machine declared_view_type(
     ) -> OptTypeId
         requires idx <= rs.length
         terminates by rs.length - idx
-        reaches none
-    {
+        reaches none {
         match idx >= rs.length {
             true -> OptTypeId { found: false, type_id: 0u64 },
             false -> {
@@ -465,8 +451,7 @@ public machine view_type(
     producers: @[ViewProducerRow],
     place: u64
 ) -> OptTypeId
-    reaches none
-{
+    reaches none {
     let decl: OptTypeId = declared_view_type(params, producers, place);
     match !decl.found {
         true -> decl,
@@ -487,8 +472,7 @@ public machine element_view_type(
     producers: @[ViewProducerRow],
     place: u64
 ) -> OptTypeId
-    reaches none
-{
+    reaches none {
     let decl: OptTypeId = declared_view_type(params, producers, place);
     match !decl.found {
         true -> decl,
@@ -511,8 +495,7 @@ public machine readable_byte_type(
     fallback_owner_layout_found: bool,
     fallback_owner_layout_type: u64
 ) -> OptTypeId
-    reaches none
-{
+    reaches none {
     let vt: OptTypeId = view_type(types, params, producers, place);
     match vt.found {
         true -> vt,
@@ -529,8 +512,7 @@ public machine check_completed_descriptor(
     types: @[StructuralTypeInfo],
     row: ViewProducerRow
 ) -> OptCompletedDesc
-    reaches none
-{
+    reaches none {
     let ti: u64 = find_type_info(types, row.structural_type, 0u64);
     let ok: bool = !row.is_linear && row.projected_quals_ok && row.qual_establishments_empty && row.claims_empty && ti < types.length && types[ti].is_descriptor
         && row.has_descriptor_value_access;
@@ -556,8 +538,7 @@ public machine find_descriptor_home(
     producers: @[ViewProducerRow],
     place: u64
 ) -> OptCompletedDesc
-    reaches none
-{
+    reaches none {
     scan(types, producers, place, 0u64)
 
     machine scan(
@@ -568,8 +549,7 @@ public machine find_descriptor_home(
     ) -> OptCompletedDesc
         requires idx <= ps.length
         terminates by ps.length - idx
-        reaches none
-    {
+        reaches none {
         match idx >= ps.length {
             true -> OptCompletedDesc {
                     found: false,
@@ -596,8 +576,7 @@ public machine find_descriptor_result(
     producers: @[ViewProducerRow],
     place: u64
 ) -> OptCompletedDesc
-    reaches none
-{
+    reaches none {
     scan(types, producers, place, 0u64)
 
     machine scan(
@@ -608,8 +587,7 @@ public machine find_descriptor_result(
     ) -> OptCompletedDesc
         requires idx <= ps.length
         terminates by ps.length - idx
-        reaches none
-    {
+        reaches none {
         match idx >= ps.length {
             true -> OptCompletedDesc {
                     found: false,
@@ -636,8 +614,7 @@ public machine resolve_view_access(
     producers: @[ViewProducerRow],
     start_place: u64
 ) -> OptAccess
-    reaches none
-{
+    reaches none {
     step(types, places, params, producers, start_place, ACCESS_SHARED_BORROW, false, 0u8, false, 0u64, places.length)
 
     machine find_unique_place(
@@ -650,8 +627,7 @@ public machine resolve_view_access(
         requires idx <= pls.length && (matches == 0u64 || first_idx < pls.length)
         ensures result <= pls.length
         terminates by pls.length - idx
-        reaches none
-    {
+        reaches none {
         match idx >= pls.length {
             true ->
                 match matches == 1u64 {
@@ -680,8 +656,7 @@ public machine resolve_view_access(
         requires idx <= ps.length && (matches == 0u64 || first_idx < ps.length)
         ensures result <= ps.length
         terminates by ps.length - idx
-        reaches none
-    {
+        reaches none {
         match idx >= ps.length {
             true ->
                 match matches == 1u64 {
@@ -708,8 +683,7 @@ public machine resolve_view_access(
     ) -> u64
         requires cnt <= idx && idx <= ps.length
         terminates by ps.length - idx
-        reaches none
-    {
+        reaches none {
         match idx >= ps.length {
             true -> cnt,
             false ->
@@ -728,8 +702,7 @@ public machine resolve_view_access(
     ) -> bool
         requires idx <= prods.length
         terminates by prods.length - idx
-        reaches none
-    {
+        reaches none {
         match idx >= prods.length {
             true -> false,
             false -> {
@@ -752,8 +725,7 @@ public machine resolve_view_access(
         requires idx <= prods.length && (matches == 0u64 || first_idx < prods.length)
         ensures result <= prods.length
         terminates by prods.length - idx
-        reaches none
-    {
+        reaches none {
         match idx >= prods.length {
             true ->
                 match matches == 1u64 {
@@ -786,8 +758,7 @@ public machine resolve_view_access(
         budget: u64
     ) -> OptAccess
         terminates by budget
-        reaches none
-    {
+        reaches none {
         match budget == 0u64 {
             true -> OptAccess { found: false, access: 0u8 },
             false -> {
@@ -1004,8 +975,7 @@ public machine accepts_at(
     types: @[StructuralTypeInfo],
     spec: AcceptsViewArgSpec
 ) -> bool
-    reaches none
-{
+    reaches none {
     match !spec.use_cut_found || !spec.has_structural_signature {
         true -> false,
         false ->
@@ -1058,8 +1028,7 @@ public machine accepts_view_loan(
     types: @[StructuralTypeInfo],
     spec: AcceptsViewArgSpec
 ) -> bool
-    reaches none
-{
+    reaches none {
     let acc_ok: bool = spec.has_view_access && (spec.target_access == spec.actual_view_access || (spec.actual_view_access == ACCESS_MUTABLE_BORROW
         && (spec.target_access == ACCESS_SHARED_BORROW || spec.target_access == ACCESS_WRITE_ONLY_BORROW)));
     let p: ViewProducerRow = spec.producer;

@@ -77,8 +77,7 @@ public machine new_calling_abi_storage_demand_slice(
         signature_index: u64
     ) -> u64
         requires signature_index <= signatures.length
-        terminates by signatures.length - signature_index
-    {
+        terminates by signatures.length - signature_index {
         transition signature_index < signatures.length {
             true ->
                 match signatures[signature_index].id == declaration_id {
@@ -97,8 +96,7 @@ public machine new_calling_abi_storage_demand_slice(
         extent_index: u64
     )
         requires start <= pool.length && extent_count <= pool.length - start && extent_count <= dst.length && extent_index <= extent_count
-        terminates by extent_count - extent_index
-    {
+        terminates by extent_count - extent_index {
         transition extent_index < extent_count {
             true -> {
                 dst[extent_index] = pool[start + extent_index];

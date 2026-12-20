@@ -101,8 +101,7 @@ public machine byte_qualification_predicates_in(
         mask: u8
     ) -> ByteQualificationResult
         requires position <= qualifications.length
-        terminates by qualifications.length - position
-    {
+        terminates by qualifications.length - position {
         transition {
             carrier_id == 0 -> ByteQualificationResult { .. },
             position == qualifications.length -> ByteQualificationResult { ok: true, predicates_mask: mask },
@@ -133,8 +132,7 @@ public machine byte_qualification_predicates_in(
         position: u64
     ) -> u64
         requires position <= domains.length
-        terminates by domains.length - position
-    {
+        terminates by domains.length - position {
         transition {
             position == domains.length -> 0u64,
             domains[position].domain_id == identity -> position + 1,
@@ -169,8 +167,7 @@ public machine shared_clause_byte_predicates(
         mask: u8
     ) -> u8
         requires position <= clauses.length
-        terminates by clauses.length - position
-    {
+        terminates by clauses.length - position {
         transition position >= clauses.length {
             true -> mask,
             false -> {

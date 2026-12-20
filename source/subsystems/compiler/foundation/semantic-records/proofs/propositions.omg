@@ -270,8 +270,7 @@ public machine scalar_node_validate_slice(
         nodes: @[ScalarNode],
         idx: u64
     ) -> u8
-        requires idx < nodes.length
-    {
+        requires idx < nodes.length {
         let k: u8 = nodes[idx].kind;
         let l: u64 = nodes[idx].left as u64;
         let r: u64 = nodes[idx].right as u64;
@@ -342,8 +341,7 @@ public machine scalar_node_validate_slice(
         r: u64,
         idx: u64
     ) -> u8
-        requires idx < nodes.length
-    {
+        requires idx < nodes.length {
         match l < idx && r < idx {
             false -> PROP_ERR_OUT_OF_BOUNDS,
             true -> {
@@ -363,8 +361,7 @@ public machine scalar_node_validate_slice(
         r: u64,
         idx: u64
     ) -> u8
-        requires idx < nodes.length
-    {
+        requires idx < nodes.length {
         match l < idx && r < idx {
             false -> PROP_ERR_OUT_OF_BOUNDS,
             true -> {
@@ -395,8 +392,7 @@ public machine scalar_node_validate_slice(
         r: u64,
         idx: u64
     ) -> u8
-        requires idx < nodes.length
-    {
+        requires idx < nodes.length {
         match |it|::int_type_is_unbounded(it_ty) || |it|::int_type_is_address(it_ty) {
             true -> PROP_ERR_WORD_REQUIRES_WIDTH,
             false -> check_same_int(nodes, it_ty, l, r, idx)
@@ -409,8 +405,7 @@ public machine scalar_node_validate_slice(
         l: u64,
         idx: u64
     ) -> u8
-        requires idx < nodes.length
-    {
+        requires idx < nodes.length {
         match |it|::int_type_is_unbounded(it_ty) {
             true -> PROP_ERR_WORD_REQUIRES_WIDTH,
             false ->
@@ -432,8 +427,7 @@ public machine scalar_node_validate_slice(
         l: u64,
         idx: u64
     ) -> u8
-        requires idx < nodes.length
-    {
+        requires idx < nodes.length {
         match l < idx {
             false -> PROP_ERR_OUT_OF_BOUNDS,
             true ->
@@ -451,8 +445,7 @@ public machine scalar_node_validate_slice(
         l: u64,
         idx: u64
     ) -> u8
-        requires idx < nodes.length
-    {
+        requires idx < nodes.length {
         match l < idx {
             false -> PROP_ERR_OUT_OF_BOUNDS,
             true ->
@@ -468,8 +461,7 @@ public machine scalar_node_validate_slice(
         idx: u64,
         l: u64
     ) -> u8
-        requires idx < nodes.length
-    {
+        requires idx < nodes.length {
         match !nodes[idx].has_index {
             true -> PROP_OK,
             false ->
@@ -492,8 +484,7 @@ public machine scalar_node_validate_at(
     arena: @ScalarArena,
     idx: u64
 ) -> u8
-    requires idx < MAX_SCALAR_NODES
-{
+    requires idx < MAX_SCALAR_NODES {
     scalar_node_validate_slice(@arena.nodes[..], idx)
 }
 
@@ -513,8 +504,7 @@ public machine scalar_arena_validate_slice(
         limit: u64
     ) -> u8
         requires node_index <= limit && limit <= nodes.length
-        terminates by limit - node_index
-    {
+        terminates by limit - node_index {
         transition node_index < limit {
             false -> PROP_OK,
             true -> {
@@ -576,8 +566,7 @@ public machine scalar_arena_eval_all_into(
         limit: u64
     )
         requires node_index <= limit && limit <= nodes.length && limit <= out_ints.length && limit <= out_bools.length
-        terminates by limit - node_index
-    {
+        terminates by limit - node_index {
         transition node_index < limit {
             false -> {},
             true -> {
@@ -595,8 +584,7 @@ public machine scalar_arena_eval_all_into(
         out_ints: @[OptTypedInt],
         i: u64
     ) -> OptTypedInt
-        requires i < nodes.length && i <= out_ints.length
-    {
+        requires i < nodes.length && i <= out_ints.length {
         let k: u8 = nodes[i].kind;
         let l: u64 = nodes[i].left as u64;
         let r: u64 = nodes[i].right as u64;
@@ -623,8 +611,7 @@ public machine scalar_arena_eval_all_into(
         k: u8,
         l: u64
     ) -> OptTypedInt
-        requires i < nodes.length && i <= out_ints.length
-    {
+        requires i < nodes.length && i <= out_ints.length {
         match l < i {
             false -> none_int(),
             true -> {
@@ -659,8 +646,7 @@ public machine scalar_arena_eval_all_into(
         l: u64,
         r: u64
     ) -> OptTypedInt
-        requires i < nodes.length && i <= out_ints.length
-    {
+        requires i < nodes.length && i <= out_ints.length {
         match l < i && r < i {
             false -> none_int(),
             true -> {
@@ -690,8 +676,7 @@ public machine scalar_arena_eval_all_into(
         out_bools: @[OptBool],
         i: u64
     ) -> OptBool
-        requires i < nodes.length && i <= out_ints.length && i <= out_bools.length
-    {
+        requires i < nodes.length && i <= out_ints.length && i <= out_bools.length {
         let k: u8 = nodes[i].kind;
         let l: u64 = nodes[i].left as u64;
         let r: u64 = nodes[i].right as u64;
@@ -722,8 +707,7 @@ public machine scalar_arena_eval_all_into(
         l: u64,
         r: u64
     ) -> OptBool
-        requires i < nodes.length && i <= out_ints.length
-    {
+        requires i < nodes.length && i <= out_ints.length {
         match l < i && r < i {
             false -> none_bool(),
             true -> {
@@ -876,8 +860,7 @@ public machine prop_node_validate_slice(
         idx: u64
     ) -> u8
         requires pos <= end && end <= children.length
-        terminates by end - pos
-    {
+        terminates by end - pos {
         transition pos < end {
             false -> PROP_OK,
             true ->
@@ -919,8 +902,7 @@ public machine prop_node_validate_at(
     scalars: @ScalarArena,
     idx: u64
 ) -> u8
-    requires idx < MAX_PROP_NODES
-{
+    requires idx < MAX_PROP_NODES {
     let child_limit: u64 = match props.child_len <= MAX_PROP_CHILDREN {
         true -> props.child_len,
         false -> MAX_PROP_CHILDREN
@@ -954,8 +936,7 @@ public machine prop_context_insert_value_into(
         value_index: u64
     ) -> u8
         requires cur_len <= values.length && value_index <= cur_len
-        terminates by cur_len - value_index
-    {
+        terminates by cur_len - value_index {
         match value_index < cur_len {
             true ->
                 match values[value_index].id == id {
@@ -1012,8 +993,7 @@ public machine prop_context_insert_place_into(
         place_index: u64
     ) -> u8
         requires cur_len <= places.length && place_index <= cur_len
-        terminates by cur_len - place_index
-    {
+        terminates by cur_len - place_index {
         match place_index < cur_len {
             true ->
                 match places[place_index].id == id {
@@ -1077,8 +1057,7 @@ public machine prop_context_check_scalar_slice(
         value_index: u64
     ) -> u8
         requires value_index <= values.length
-        terminates by values.length - value_index
-    {
+        terminates by values.length - value_index {
         match value_index < values.length {
             false -> PROP_ERR_UNKNOWN_VALUE,
             true ->
@@ -1099,8 +1078,7 @@ public machine prop_context_check_scalar_slice(
         place_index: u64
     ) -> bool
         requires place_index <= places.length
-        terminates by places.length - place_index
-    {
+        terminates by places.length - place_index {
         match place_index < places.length {
             false -> false,
             true ->
@@ -1177,8 +1155,7 @@ machine min_u64(
     a: u64,
     b: u64
 ) -> u64
-    ensures result <= a && result <= b
-{
+    ensures result <= a && result <= b {
     match a < b {
         true -> a,
         false -> b
@@ -1243,8 +1220,7 @@ public machine prop_same_structural_into(
             && stack_cap <= right_stack.length
             && sp <= stack_cap
         ensures result <= stack_cap
-        terminates by count - offset
-    {
+        terminates by count - offset {
         match offset < count && sp < stack_cap {
             false -> sp,
             true -> {
@@ -1265,8 +1241,7 @@ public machine prop_same_structural_into(
         rem_steps: u64
     ) -> bool
         requires stack_cap <= left_stack.length && stack_cap <= right_stack.length && sp <= stack_cap
-        terminates by rem_steps
-    {
+        terminates by rem_steps {
         match sp == 0u64 {
             true -> true,
             false ->
@@ -1423,8 +1398,7 @@ public machine prop_same_structural_into(
         rem_steps: u64
     ) -> bool
         requires a < prop_nodes.length && b < prop_nodes.length && stack_cap <= left_stack.length && stack_cap <= right_stack.length && next_sp <= stack_cap
-        terminates by rem_steps
-    {
+        terminates by rem_steps {
         match rem_steps == 0u64 {
             true -> false,
             false -> {
@@ -1477,8 +1451,7 @@ public machine prop_same_commutative_into(
     ) -> u64
         requires pos <= count
         ensures result <= count
-        terminates by count - pos
-    {
+        terminates by count - pos {
         match pos < count {
             false -> count,
             true ->
@@ -1505,8 +1478,7 @@ public machine prop_same_commutative_into(
         rem_steps: u64
     ) -> bool
         requires frame_len <= frames.length
-        terminates by rem_steps
-    {
+        terminates by rem_steps {
         match rem_steps == 0u64 {
             true -> false,
             false ->
@@ -1563,8 +1535,7 @@ public machine prop_same_commutative_into(
         rem_steps: u64
     ) -> bool
         requires a < prop_nodes.length && b < prop_nodes.length && frame_len <= frames.length
-        terminates by rem_steps
-    {
+        terminates by rem_steps {
         match rem_steps == 0u64 {
             true -> false,
             false -> {
@@ -1641,8 +1612,7 @@ public machine prop_same_commutative_into(
         rem_steps: u64
     ) -> bool
         requires frame_len <= frames.length
-        terminates by rem_steps
-    {
+        terminates by rem_steps {
         match frame_len == 0u64 {
             true -> matched,
             false ->

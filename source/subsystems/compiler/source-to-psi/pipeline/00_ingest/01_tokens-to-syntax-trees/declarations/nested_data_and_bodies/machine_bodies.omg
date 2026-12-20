@@ -48,8 +48,7 @@ public machine starts_machine_declaration(
     index: u64
 ) -> bool
     requires index <= kinds.length
-    terminates by kinds.length - index
-{
+    terminates by kinds.length - index {
     transition index < kinds.length {
         false -> false,
         true -> {
@@ -110,8 +109,7 @@ machine starts_retired_entry_member(
         depth: u64
     ) -> u64
         requires depth <= index, index <= kinds.length
-        terminates by kinds.length - index
-    {
+        terminates by kinds.length - index {
         transition index < kinds.length {
             false -> kinds.length,
             true -> {
@@ -132,8 +130,7 @@ public machine classify_machine_body_member_start(
     start: u64,
     end: u64
 ) -> u8
-    requires stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS
-{
+    requires stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS {
     let kinds: @[u8] = @stream.kinds[0u64..end];
     let first: u64 = |tokens|::next_semantic(kinds, start);
     let kind: u8 = |tokens|::code_at(kinds, first);

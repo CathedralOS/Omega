@@ -37,8 +37,7 @@ machine has_dup_inner_slice(
     j: u64
 ) -> bool
     requires count <= ids.length && i < count && j <= count
-    terminates by count - j
-{
+    terminates by count - j {
     transition j >= count {
         true -> false,
         false ->
@@ -55,8 +54,7 @@ machine has_dup_outer_slice(
     i: u64
 ) -> bool
     requires count <= ids.length && i <= count
-    terminates by count - i
-{
+    terminates by count - i {
     transition i >= count {
         true -> false,
         false ->
@@ -73,8 +71,7 @@ machine is_strictly_ascending_slice(
     idx: u64
 ) -> bool
     requires count <= ids.length && idx >= 1u64 && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx >= count {
         true -> true,
         false ->
@@ -92,8 +89,7 @@ machine copy_u64_prefix_loop(
     idx: u64
 )
     requires count <= src.length && count <= dst.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx >= count {
         true -> {},
         false -> {
@@ -109,8 +105,7 @@ machine sift_down_u64(
     root: u64
 )
     requires end <= arr.length && root < end
-    terminates by end - root
-{
+    terminates by end - root {
     let tail_count: u64 = end - root;
     transition tail_count > root + 1u64 {
         true -> {
@@ -146,8 +141,7 @@ machine heapify_u64(
     rem: u64
 )
     requires n <= arr.length && rem <= n
-    terminates by rem
-{
+    terminates by rem {
     transition rem == 0u64 {
         true -> {},
         false -> {
@@ -163,8 +157,7 @@ machine drain_heap_u64(
     end: u64
 )
     requires end <= arr.length
-    terminates by end
-{
+    terminates by end {
     transition end <= 1u64 {
         true -> {},
         false -> {
@@ -292,8 +285,7 @@ machine clear_u64_prefix_loop(
     idx: u64
 )
     requires limit <= words.length && idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx >= limit {
         true -> {},
         false -> {
@@ -311,8 +303,7 @@ machine validate_exhaust_slice_loop(
     idx: u64
 ) -> u64
     requires tested_count <= tested_positions.length && idx <= tested_count
-    terminates by tested_count - idx
-{
+    terminates by tested_count - idx {
     transition idx >= tested_count {
         true ->
             match tested_count != declared_cases {

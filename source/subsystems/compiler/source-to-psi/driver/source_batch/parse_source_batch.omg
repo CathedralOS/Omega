@@ -27,8 +27,7 @@ public machine parse_selected(
     first_page: u32,
     pages: @mutable [ParsedSource]
 ) -> BatchResult
-    crashes? Trap
-{
+    crashes? Trap {
     let explicit: bool = selection.kind == |sources|::SEL_EXPLICIT && selection.flag_len == files.length && files.length <= |sources|::SRC_MAX_FILES;
     transition {
         !explicit && selection.kind != |sources|::SEL_ALL -> BatchResult::InvalidSource,
@@ -49,8 +48,7 @@ public machine parse_selected(
     ) -> BatchResult
         crashes? Trap
         requires index <= files.length
-        terminates by files.length - index
-    {
+        terminates by files.length - index {
         transition {
             index == files.length -> prior,
             index > 4294967295u64 || files[index].source_id.index != index -> BatchResult::InvalidSource,

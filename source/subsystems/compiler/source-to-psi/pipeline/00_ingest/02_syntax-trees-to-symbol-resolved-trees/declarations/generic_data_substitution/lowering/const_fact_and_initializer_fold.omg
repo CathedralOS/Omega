@@ -327,8 +327,7 @@ machine lower_bound_key(
     requires low_index <= keys.length
     requires remaining_span <= keys.length - low_index
     ensures result <= keys.length
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     match remaining_span == 0u64 {
         true -> low_index,
         false -> {
@@ -353,8 +352,7 @@ public machine find_forest_constant(
     sorted_keys: @[u64],
     key: u64
 ) -> FoundOrdinal
-    ensures !result.found || result.ordinal < sorted_keys.length
-{
+    ensures !result.found || result.ordinal < sorted_keys.length {
     let first: u64 = lower_bound_key(sorted_keys, key, 0u64, sorted_keys.length);
     match first < sorted_keys.length {
         false -> FoundOrdinal { found: false, ordinal: 0u64 },
@@ -393,8 +391,7 @@ machine eval_const_loop(
     requires const_values.length == const_carriers.length
     requires sp <= step_is_apply.length
     requires op_len <= op_is_anon.length
-    terminates by budget
-{
+    terminates by budget {
     match budget == 0u64 {
         true -> EvalConstResult {
                 status: EvalConstStatus::ErrInvalid,
@@ -719,8 +716,7 @@ public machine evaluate_closed_const_expr(
 ) -> EvalConstResult
     requires step_is_apply.length == step_node.length
     requires op_is_anon.length == op_val.length
-    requires const_values.length == const_carriers.length
-{
+    requires const_values.length == const_carriers.length {
     match step_is_apply.length == 0u64 || root >= nodes.length {
         true -> EvalConstResult {
                 status: EvalConstStatus::ErrInvalid,
@@ -776,8 +772,7 @@ machine scan_const_deps_loop(
 ) -> DepScanResult
     requires decls.length == folds.length
     requires sp <= work.length
-    terminates by budget
-{
+    terminates by budget {
     match sp == 0u64 {
         true -> DepScanResult { kind: 0u8, dep_ordinal: 0u64 },
         false ->
@@ -843,8 +838,7 @@ machine scan_const_dependencies(
     folds: @[FoldState],
     work: @mutable [u64]
 ) -> DepScanResult
-    requires decls.length == folds.length
-{
+    requires decls.length == folds.length {
     match work.length == 0u64 || root >= nodes.length {
         true -> DepScanResult { kind: 2u8, dep_ordinal: 0u64 },
         false -> {
@@ -865,8 +859,7 @@ machine init_forest_carriers(
     requires decls.length == resolved_values.length
     requires decls.length == resolved_carriers.length
     requires idx <= decls.length
-    terminates by decls.length - idx
-{
+    terminates by decls.length - idx {
     match idx < decls.length {
         false -> idx,
         true -> {
@@ -883,8 +876,7 @@ machine any_forest_demanded(
     idx: u64
 ) -> bool
     requires idx <= decls.length
-    terminates by decls.length - idx
-{
+    terminates by decls.length - idx {
     match idx < decls.length {
         false -> false,
         true ->
@@ -916,8 +908,7 @@ machine settle_forest_dfs(
     requires step_is_apply.length == step_node.length
     requires op_is_anon.length == op_val.length
     requires sp <= dfs_stack.length
-    terminates by budget
-{
+    terminates by budget {
     match budget == 0u64 {
         true -> FoldForestSummary {
                 outcome: FoldOutcome::ErrInvalid,
@@ -1173,8 +1164,7 @@ machine count_forest_results(
 ) -> FoldForestSummary
     requires idx <= folds.length
     requires closed <= idx && carried <= idx
-    terminates by folds.length - idx
-{
+    terminates by folds.length - idx {
     match idx < folds.length {
         false -> FoldForestSummary {
                 outcome: FoldOutcome::SettledOk,
@@ -1211,8 +1201,7 @@ machine visit_forest_roots(
     requires step_is_apply.length == step_node.length
     requires op_is_anon.length == op_val.length
     requires root <= decls.length
-    terminates by decls.length - root
-{
+    terminates by decls.length - root {
     match root < decls.length {
         false -> count_forest_results(folds, 0u64, 0u64, 0u64),
         true ->
@@ -1300,8 +1289,7 @@ public machine fold_const_forest(
     requires decls.length == resolved_values.length
     requires decls.length == resolved_carriers.length
     requires step_is_apply.length == step_node.length
-    requires op_is_anon.length == op_val.length
-{
+    requires op_is_anon.length == op_val.length {
     _ = init_forest_carriers(decls, folds, resolved_values, resolved_carriers, 0u64);
     match any_forest_demanded(decls, 0u64) {
         false -> FoldForestSummary {
@@ -1349,8 +1337,7 @@ machine eval_fact_loop(
     requires val_tag.length == val_bool.length
     requires sp <= step_is_apply.length
     requires vp <= val_tag.length
-    terminates by budget
-{
+    terminates by budget {
     match budget == 0u64 {
         true -> FactEvalValue { tag: FactEvalTag::Undecided, int_val: 0i64, bool_val: false },
         false ->
@@ -1678,8 +1665,7 @@ public machine evaluate_const_fact_tree(
     requires param_present.length == param_values.length
     requires step_is_apply.length == step_node.length
     requires val_tag.length == val_int.length
-    requires val_tag.length == val_bool.length
-{
+    requires val_tag.length == val_bool.length {
     match step_is_apply.length == 0u64 || root >= nodes.length {
         true -> FactEvalValue { tag: FactEvalTag::Undecided, int_val: 0i64, bool_val: false },
         false -> {
@@ -1712,8 +1698,7 @@ machine visiting_contains(
 ) -> bool
     requires len <= visiting.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx < len {
         false -> false,
         true ->
@@ -1740,8 +1725,7 @@ machine push_domain_aliases(
     requires end <= alias_targets.length
     requires sp <= domain_stack.length
     ensures result.sp <= domain_stack.length
-    terminates by end - start
-{
+    terminates by end - start {
     match start < end {
         false -> PushAliasesOutcome { ok: true, sp: sp },
         true ->
@@ -1782,8 +1766,7 @@ machine eval_domains_loop(
     requires val_tag.length == val_bool.length
     requires sp <= domain_stack.length
     requires visit_len <= visiting_ids.length
-    terminates by budget
-{
+    terminates by budget {
     match budget == 0u64 {
         true -> DomainFactProof::Undecided,
         false ->
@@ -1953,8 +1936,7 @@ public machine evaluate_selected_domain(
     requires param_present.length == param_values.length
     requires step_is_apply.length == step_node.length
     requires val_tag.length == val_int.length
-    requires val_tag.length == val_bool.length
-{
+    requires val_tag.length == val_bool.length {
     match domain_stack.length == 0u64 || root_domain >= domains.length {
         true -> DomainFactProof::Undecided,
         false -> {

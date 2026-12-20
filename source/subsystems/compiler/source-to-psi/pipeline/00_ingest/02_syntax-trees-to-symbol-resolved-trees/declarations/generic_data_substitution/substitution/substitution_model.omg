@@ -120,8 +120,7 @@ machine eval_variant_fact_step(
     idx: u64
 )
     requires nodes.length <= verdicts.length && idx <= nodes.length
-    terminates by nodes.length - idx
-{
+    terminates by nodes.length - idx {
     match idx >= nodes.length {
         true -> {},
         false -> {
@@ -174,8 +173,7 @@ public machine eval_variant_fact_verdict(
     type_id: u32,
     variant_id: u32
 ) -> VariantFactVerdict
-    requires nodes.length <= verdicts.length
-{
+    requires nodes.length <= verdicts.length {
     eval_variant_fact_step(nodes, verdicts, type_id, variant_id, 0u64);
     read_verdict(verdicts, root)
 }
@@ -240,8 +238,7 @@ machine has_const_arg_step(
     found: bool
 ) -> bool
     requires idx <= args.length
-    terminates by args.length - idx
-{
+    terminates by args.length - idx {
     match idx >= args.length {
         true -> found,
         false -> {
@@ -290,8 +287,7 @@ machine any_nonzero_u32_step(
     idx: u64
 ) -> bool
     requires idx <= values.length
-    terminates by values.length - idx
-{
+    terminates by values.length - idx {
     match idx >= values.length {
         true -> false,
         false ->
@@ -327,8 +323,7 @@ machine any_handle_differs_step(
     idx: u64
 ) -> bool
     requires original.length == substituted.length && idx <= original.length
-    terminates by original.length - idx
-{
+    terminates by original.length - idx {
     match idx >= original.length {
         true -> false,
         false ->
@@ -349,8 +344,7 @@ public machine composite_substitution_needs_insert(
     substituted_handles: @[u32],
     extra_changed: bool
 ) -> bool
-    requires original_handles.length == substituted_handles.length
-{
+    requires original_handles.length == substituted_handles.length {
     match extra_changed {
         true -> true,
         false -> any_handle_differs_step(original_handles, substituted_handles, 0u64)
@@ -425,8 +419,7 @@ machine env_next_slot(
     cap: u64
 ) -> u64
     requires cap > 0u64 && slot_index < cap
-    ensures result < cap
-{
+    ensures result < cap {
     match slot_index + 1u64 < cap {
         true -> slot_index + 1u64,
         false -> 0u64
@@ -438,8 +431,7 @@ machine env_cyclic_distance_cap(
     target_slot: u64,
     cap: u64
 ) -> u64
-    requires cap > 0u64 && origin_slot < cap && target_slot < cap
-{
+    requires cap > 0u64 && origin_slot < cap && target_slot < cap {
     match target_slot >= origin_slot {
         true -> target_slot - origin_slot,
         false -> cap - (origin_slot - target_slot)
@@ -451,8 +443,7 @@ machine env_clear_slots_slice(
     slot_index: u64
 )
     requires slot_index <= slots.length
-    terminates by slots.length - slot_index
-{
+    terminates by slots.length - slot_index {
     transition slot_index == slots.length {
         true -> {},
         false -> {
@@ -469,8 +460,7 @@ machine env_place_slot_slice(
     row_position: u64
 ) -> bool
     requires slots.length > 0u64 && slot_index < slots.length && probe_step <= slots.length
-    terminates by slots.length - probe_step
-{
+    terminates by slots.length - probe_step {
     transition probe_step == slots.length {
         true -> false,
         false ->
@@ -491,8 +481,7 @@ machine env_rebuild_slots_slice_step(
     row_count: u64
 ) -> bool
     requires row_count <= rows.length && row_position <= row_count && slots.length > 0u64
-    terminates by row_count - row_position
-{
+    terminates by row_count - row_position {
     transition row_position == row_count {
         true -> true,
         false -> {
@@ -510,8 +499,7 @@ machine env_rebuild_slots_slice(
     slots: @mutable [u64],
     row_count: u64
 ) -> bool
-    requires row_count <= rows.length
-{
+    requires row_count <= rows.length {
     match slots.length == 0u64 || slots.length < row_count {
         true -> false,
         false -> {
@@ -530,8 +518,7 @@ machine env_find_linear_slice(
 ) -> GenericEnvMatch
     requires row_count <= rows.length && row_position <= row_count
     ensures result.row_position <= row_count
-    terminates by row_count - row_position
-{
+    terminates by row_count - row_position {
     transition row_position == row_count {
         true -> GenericEnvMatch { found: false, row_position: row_count, slot_position: 0u64 },
         false ->
@@ -555,8 +542,7 @@ machine env_find_open_slice(
     requires slot_index < slots.length && probe_step <= slots.length
     ensures result.row_position <= row_count
     ensures result.slot_position < slots.length
-    terminates by slots.length - probe_step
-{
+    terminates by slots.length - probe_step {
     transition probe_step == slots.length {
         true -> GenericEnvMatch { found: false, row_position: row_count, slot_position: 0u64 },
         false -> {
@@ -586,8 +572,7 @@ machine env_find_match_slices(
 ) -> GenericEnvMatch
     requires state.len <= rows.length
     ensures result.row_position <= state.len
-    ensures !state.using_open_slots || slots.length == 0u64 || result.slot_position < slots.length
-{
+    ensures !state.using_open_slots || slots.length == 0u64 || result.slot_position < slots.length {
     match state.using_open_slots {
         true ->
             match slots.length > 0u64 {
@@ -629,8 +614,7 @@ public machine generic_env_insert_slices(
     key_id: u64,
     value: u64
 ) -> GenericEnvSliceInsertResult
-    ensures result.state.len <= rows.length || !result.ok
-{
+    ensures result.state.len <= rows.length || !result.ok {
     match state.len <= rows.length {
         false -> GenericEnvSliceInsertResult { ok: false, state: state },
         true ->
@@ -711,8 +695,7 @@ machine env_backward_shift_delete_slice(
 )
     requires row_count <= rows.length && slots.length > 0u64
     requires hole_slot < slots.length && scan_slot < slots.length
-    terminates by steps_left
-{
+    terminates by steps_left {
     transition steps_left == 0u64 {
         true -> {},
         false -> {
@@ -750,8 +733,7 @@ machine env_relocate_slot_slice(
     new_row_index: u64
 )
     requires slots.length > 0u64 && slot_index < slots.length && probe_step <= slots.length
-    terminates by slots.length - probe_step
-{
+    terminates by slots.length - probe_step {
     transition probe_step == slots.length {
         true -> {},
         false -> {

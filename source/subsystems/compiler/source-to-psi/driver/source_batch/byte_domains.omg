@@ -117,8 +117,7 @@ machine imported_observer(
     index: u64
 ) -> u8
     requires index <= roots.import_count
-    terminates by roots.import_count - index
-{
+    terminates by roots.import_count - index {
     transition {
         index == roots.import_count || index >= roots.imports.length || head.length <= 4 -> 0,
         _ -> {

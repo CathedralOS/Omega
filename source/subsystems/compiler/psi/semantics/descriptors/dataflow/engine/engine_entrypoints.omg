@@ -24,8 +24,7 @@ public machine engine_origin_set_extend_slice(
     origins: @[u64]
 ) -> |oset|::OriginSetResult
     requires count <= storage.length
-    ensures result.length <= storage.length
-{
+    ensures result.length <= storage.length {
     |oset|::origin_set_extend_slice(storage, count, origins)
 }
 
@@ -33,8 +32,7 @@ public machine engine_origin_set_from_slice(
     storage: @mutable [u64],
     origins: @[u64]
 ) -> |oset|::OriginSetResult
-    ensures result.length <= storage.length
-{
+    ensures result.length <= storage.length {
     |oset|::origin_set_from_slice(storage, origins)
 }
 
@@ -42,7 +40,6 @@ public machine engine_sorted_keys_lower_bound(
     keys: @[u64],
     target: u64
 ) -> u64
-    ensures result <= keys.length
-{
+    ensures result <= keys.length {
     |sk|::lower_bound(keys, target)
 }

@@ -121,8 +121,7 @@ public machine validate_match_value_arms(
         pat_checks: u32
     ) -> MatchCheckResult
         requires idx <= arms.length
-        terminates by arms.length - idx
-    {
+        terminates by arms.length - idx {
         transition idx < arms.length {
             true -> {
                 let arm: MatchValueArmRow = arms[idx];
@@ -300,8 +299,7 @@ public machine validate_proposition_application(
         actual_value_arity: u64
     ) -> u8
         requires binders.length == static_args.length && idx <= binders.length
-        terminates by binders.length - idx
-    {
+        terminates by binders.length - idx {
         transition idx < binders.length {
             true -> {
                 let b: PropBinderDecl = binders[idx];

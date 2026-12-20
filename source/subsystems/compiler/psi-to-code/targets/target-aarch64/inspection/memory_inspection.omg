@@ -73,8 +73,7 @@ machine word_at_offset(
     bytes: @[u8],
     byte_offset: u64
 ) -> u32
-    requires bytes.length >= 4u64 && byte_offset <= bytes.length - 4u64
-{
+    requires bytes.length >= 4u64 && byte_offset <= bytes.length - 4u64 {
     |codec|::u32_from_le_bytes(bytes[byte_offset], bytes[byte_offset + 1u64], bytes[byte_offset + 2u64], bytes[byte_offset + 3u64])
 }
 
@@ -82,8 +81,7 @@ machine bucket_width_bytes(
     bucket: u64
 ) -> i64
     requires bucket < 6u64
-    ensures result >= 1i64 && result <= 32i64
-{
+    ensures result >= 1i64 && result <= 32i64 {
     match bucket {
         0u64 -> 1i64,
         1u64 -> 2i64,
@@ -170,8 +168,7 @@ machine is_repeat_candidate(
 machine classify_transfer(
     instruction_word: u32
 ) -> TransferClass
-    ensures result.bucket < 6u64
-{
+    ensures result.bucket < 6u64 {
     let is_vector: bool = (instruction_word & (1u32 << 26u32)) != 0u32;
     let is_zero_first: bool = !is_vector && (instruction_word & 31u32) == 31u32;
     let size_field: u64 = ((instruction_word >> 30u32) & 3u32) as u64;
@@ -280,8 +277,7 @@ machine append_store_range(
     entry: StoreByteRange
 ) -> RangeInsertResult
     requires count <= ranges.length
-    ensures result.count <= ranges.length
-{
+    ensures result.count <= ranges.length {
     transition count >= ranges.length {
         true -> RangeInsertResult { ok: false, count: count },
         _ -> {
@@ -297,8 +293,7 @@ machine sort_store_byte_ranges(
     ranges: @mutable [StoreByteRange],
     count: u64
 )
-    requires count <= ranges.length
-{
+    requires count <= ranges.length {
     transition count > 1u64 {
         true -> {
             transition ranges_are_sorted(@ranges[..], count, 1u64) {
@@ -318,8 +313,7 @@ machine sort_store_byte_ranges(
         index: u64
     ) -> bool
         requires count <= entries.length && index <= count
-        terminates by count - index
-    {
+        terminates by count - index {
         transition index < count {
             true -> {
                 transition index > 0u64 {
@@ -342,8 +336,7 @@ machine sort_store_byte_ranges(
         heap_len: u64
     )
         requires heap_len <= entries.length && root < heap_len
-        terminates by heap_len - root
-    {
+        terminates by heap_len - root {
         let tail_count: u64 = heap_len - root;
         transition tail_count > root + 1u64 {
             true -> {
@@ -379,8 +372,7 @@ machine sort_store_byte_ranges(
         remaining: u64
     )
         requires count <= entries.length && remaining <= count
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             true -> {
                 let idx: u64 = remaining - 1u64;
@@ -396,8 +388,7 @@ machine sort_store_byte_ranges(
         end: u64
     )
         requires end <= entries.length
-        terminates by end
-    {
+        terminates by end {
         transition end > 1u64 {
             true -> {
                 let last: u64 = end - 1u64;
@@ -419,8 +410,7 @@ machine record_store_range(
     range_count: u64
 ) -> RangeInsertResult
     requires range_count <= range_scratch.length && width_bytes >= 1i64 && width_bytes <= 32i64
-    ensures result.count <= range_scratch.length
-{
+    ensures result.count <= range_scratch.length {
     transition {
         (instruction_word & 0x3b000000u32) == 0x39000000u32 -> {
             let byte_offset: i64 = (((instruction_word >> 10u32) & 4095u32) as i64) * width_bytes;
@@ -448,8 +438,7 @@ machine sum_distinct_sorted_ranges(
     accumulated: u64
 ) -> u64
     requires range_count <= ranges.length && range_index <= range_count
-    terminates by range_count - range_index
-{
+    terminates by range_count - range_index {
     transition range_index < range_count {
         true -> {
             let entry: StoreByteRange = ranges[range_index];
@@ -503,8 +492,7 @@ public machine inspect_aarch64_memory_transfers(
         one_base: bool
     ) -> MemoryTransfers
         requires byte_offset <= bytes.length && range_count <= range_scratch.length
-        terminates by bytes.length - byte_offset
-    {
+        terminates by bytes.length - byte_offset {
         transition bytes.length - byte_offset >= 4u64 {
             true -> {
                 let word_index: u64 = byte_offset / 4u64;

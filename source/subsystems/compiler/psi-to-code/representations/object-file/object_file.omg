@@ -137,7 +137,6 @@ public machine validate_relocation_free_object_plan(
     name_pool: @[u8],
     used_scratch: @mutable [bool]
 ) -> u8
-    requires imports.length <= used_scratch.length
-{
+    requires imports.length <= used_scratch.length {
     |rfo|::validate_relocation_free_object(hdr, text_section_name, symbols, imports, foreign_calls, fixed_activations, image_addrs, name_pool, used_scratch)
 }

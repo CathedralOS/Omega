@@ -87,8 +87,7 @@ machine shifted(
     dir: u8,
     count: u64
 ) -> KnownBits
-    requires count < 64u64
-{
+    requires count < 64u64 {
     transition dir {
         0u8 -> KnownBits {
                 known_zeros: (((bits.known_zeros ^ ALL_BITS) <<% count) ^ ALL_BITS),
@@ -181,8 +180,7 @@ machine arithmetic_shift(
     value: u64,
     count: u64
 ) -> u64
-    requires count < 64u64
-{
+    requires count < 64u64 {
     let shifted: u64 = value >> count;
     transition value >= 9223372036854775808u64 {
         true -> (shifted | ((ALL_BITS >> count) ^ ALL_BITS)),
@@ -261,8 +259,7 @@ machine scan_nodes(
     remaining: u64,
     result: KnownBits
 ) -> KnownBits
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 || id >= nodes.length || id >= next.length {
         true -> result,
         _ -> {
@@ -304,8 +301,7 @@ machine clear(
     i: u64
 )
     requires i <= facts.length
-    terminates by facts.length - i
-{
+    terminates by facts.length - i {
     transition i < facts.length {
         true -> {
             facts[i] = unknown();
@@ -326,8 +322,7 @@ machine analyze_class(
     i: u64
 )
     requires i <= topo.length
-    terminates by topo.length - i
-{
+    terminates by topo.length - i {
     transition i < topo.length {
         true -> {
             let c: u64 = topo[i];

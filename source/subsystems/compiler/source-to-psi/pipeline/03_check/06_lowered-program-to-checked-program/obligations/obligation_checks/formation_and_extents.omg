@@ -157,8 +157,7 @@ machine push_premises_step(
     premises_buf: @mutable [u64]
 ) -> FormationScopeState
     requires idx <= premise_ids.length
-    terminates by premise_ids.length - idx
-{
+    terminates by premise_ids.length - idx {
     match idx < premise_ids.length && scope.premises_len < premises_buf.length {
         false -> scope,
         true -> {
@@ -212,8 +211,7 @@ machine pop_proved_log_step(
     mask: u64,
     proved_log: @[ProvedLogEntry]
 ) -> FormationScopeState
-    terminates by log_len
-{
+    terminates by log_len {
     match log_len > 0u64 && log_len - 1u64 < proved_log.length {
         false -> FormationScopeState {
                 premises_len: new_premise_len,
@@ -258,8 +256,7 @@ machine count_scalar_tail_step(
     acc: u64
 ) -> u64
     requires idx <= order_is_scalar.length && acc <= idx
-    terminates by order_is_scalar.length - idx
-{
+    terminates by order_is_scalar.length - idx {
     match idx < order_is_scalar.length {
         false -> acc,
         true -> {
@@ -299,8 +296,7 @@ machine find_type_node_step(
     idx: u64
 ) -> u64
     requires idx <= nodes.length
-    terminates by nodes.length - idx
-{
+    terminates by nodes.length - idx {
     match idx < nodes.length {
         false -> nodes.length,
         true ->
@@ -317,8 +313,7 @@ machine is_abstract_opaque_step(
     idx: u64
 ) -> bool
     requires idx <= referents.length
-    terminates by referents.length - idx
-{
+    terminates by referents.length - idx {
     match idx < referents.length {
         false -> false,
         true ->
@@ -339,8 +334,7 @@ machine classify_dfs_step(
     pending_len: u64,
     remaining_steps: u64
 ) -> bool
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     match pending_len == 0u64 {
         true -> false,
         false ->
@@ -590,8 +584,7 @@ machine clear_oblig_slots_step(
 ) -> u64
     requires slot_count <= slots.length
     requires slot_index <= slot_count
-    terminates by slot_count - slot_index
-{
+    terminates by slot_count - slot_index {
     transition slot_index == slot_count {
         true -> slot_count,
         false -> {
@@ -612,8 +605,7 @@ machine place_oblig_slot_step(
     requires slot_count <= slots.length
     requires slot_index < slot_count
     requires probe_step <= slot_count
-    terminates by slot_count - probe_step
-{
+    terminates by slot_count - probe_step {
     transition probe_step == slot_count {
         true -> false,
         false ->
@@ -644,8 +636,7 @@ machine rebuild_proved_goal_slots_step(
     requires slot_count <= slots.length
     requires entry_limit <= entries.length
     requires entry_index <= entry_limit
-    terminates by entry_limit - entry_index
-{
+    terminates by entry_limit - entry_index {
     transition entry_index == entry_limit {
         true -> entry_limit,
         false -> {
@@ -665,8 +656,7 @@ machine find_proved_goal_inline_step(
 ) -> ProvedGoalMatch
     requires entry_limit <= entries.length
     requires entry_index <= entry_limit
-    terminates by entry_limit - entry_index
-{
+    terminates by entry_limit - entry_index {
     transition entry_index == entry_limit {
         true -> ProvedGoalMatch { found: false, entry_index: 0u64, slot_position: 0u64 },
         false -> {
@@ -694,8 +684,7 @@ machine find_proved_goal_open_step(
     requires slot_index < slot_count
     requires probe_step <= slot_count
     requires entry_limit <= entries.length
-    terminates by slot_count - probe_step
-{
+    terminates by slot_count - probe_step {
     transition probe_step == slot_count {
         true -> ProvedGoalMatch { found: false, entry_index: 0u64, slot_position: 0u64 },
         false -> {
@@ -821,8 +810,7 @@ machine cyclic_distance_mod(
 ) -> u64
     requires slot_count > 0u64
     requires target_slot < slot_count
-    requires origin_slot < slot_count
-{
+    requires origin_slot < slot_count {
     match target_slot >= origin_slot {
         true -> target_slot - origin_slot,
         false -> slot_count - (origin_slot - target_slot)
@@ -844,8 +832,7 @@ machine backward_shift_delete_step(
     requires scan_slot < slot_count
     requires probe_step <= slot_count
     requires entry_limit <= entries.length
-    terminates by slot_count - probe_step
-{
+    terminates by slot_count - probe_step {
     transition probe_step == slot_count {
         true -> {
             slots[empty_slot] = OBLIG_SET_EMPTY_SLOT;
@@ -898,8 +885,7 @@ machine relocate_slot_entry_step(
     requires slot_count <= slots.length
     requires slot_index < slot_count
     requires probe_step <= slot_count
-    terminates by slot_count - probe_step
-{
+    terminates by slot_count - probe_step {
     transition probe_step == slot_count {
         true -> false,
         false -> {

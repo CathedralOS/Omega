@@ -45,8 +45,7 @@ public machine traffic_add(
     left: TrafficCount,
     right: TrafficCount
 ) -> TrafficCount
-    requires left.stores <= 1048576u64 && right.stores <= 1048576u64 && left.reloads <= 1048576u64 && right.reloads <= 1048576u64
-{
+    requires left.stores <= 1048576u64 && right.stores <= 1048576u64 && left.reloads <= 1048576u64 && right.reloads <= 1048576u64 {
     TrafficCount {
         stores: left.stores + right.stores,
         reloads: left.reloads + right.reloads
@@ -60,8 +59,7 @@ public machine traffic_better(
     cur_stores: u64,
     cur_reloads: u64
 ) -> bool
-    requires cand_stores <= 1048576u64 && cand_reloads <= 1048576u64 && cur_stores <= 1048576u64 && cur_reloads <= 1048576u64
-{
+    requires cand_stores <= 1048576u64 && cand_reloads <= 1048576u64 && cur_stores <= 1048576u64 && cur_reloads <= 1048576u64 {
     let cand_total: u64 = cand_stores + cand_reloads;
     let cur_total: u64 = cur_stores + cur_reloads;
     match cand_total != cur_total {
@@ -84,8 +82,7 @@ public machine minimum_spill_traffic_with_scratch(
     dp_a: @mutable [StateEntry],
     dp_b: @mutable [StateEntry]
 ) -> MinimumTrafficResult
-    requires request_count <= requests.length
-{
+    requires request_count <= requests.length {
     let unsupported: MinimumTrafficResult = MinimumTrafficResult { supported: false, optimum: zero_traffic() };
     match request_count == 0u64 {
         true -> MinimumTrafficResult { supported: true, optimum: zero_traffic() },
@@ -119,8 +116,7 @@ public machine minimum_spill_traffic_with_scratch(
     ) -> u64
         requires slot_count <= slots.length && idx <= slot_count
         ensures result <= slot_count
-        terminates by slot_count - idx
-    {
+        terminates by slot_count - idx {
         transition idx < slot_count {
             false -> slot_count,
             true ->
@@ -140,8 +136,7 @@ public machine minimum_spill_traffic_with_scratch(
     ) -> u64
         requires request_count <= requests.length && request_count <= slots.length && idx <= request_count && slot_count <= idx
         ensures result <= request_count
-        terminates by request_count - idx
-    {
+        terminates by request_count - idx {
         transition idx < request_count {
             false -> slot_count,
             true -> {
@@ -164,8 +159,7 @@ public machine minimum_spill_traffic_with_scratch(
         idx: u64
     )
         requires state_count <= table.length && idx <= state_count
-        terminates by state_count - idx
-    {
+        terminates by state_count - idx {
         transition idx < state_count {
             false -> {},
             true -> {
@@ -181,8 +175,7 @@ public machine minimum_spill_traffic_with_scratch(
         cand_stores: u64,
         cand_reloads: u64
     )
-        requires state_idx < table.length && cand_stores <= 1048576u64 && cand_reloads <= 1048576u64
-    {
+        requires state_idx < table.length && cand_stores <= 1048576u64 && cand_reloads <= 1048576u64 {
         let cur: StateEntry = table[state_idx];
         let clamped_cur_s: u64 = match cur.stores <= 1048576u64 {
             true -> cur.stores,
@@ -213,8 +206,7 @@ public machine minimum_spill_traffic_with_scratch(
             && clean_state < 18446744073709551615u64
             && clean_state + 1u64 < state_count
             && state <= state_count
-        terminates by state_count - state
-    {
+        terminates by state_count - state {
         transition state < state_count {
             false -> {},
             true -> {
@@ -283,8 +275,7 @@ public machine minimum_spill_traffic_with_scratch(
             && state_count <= dp_a.length
             && state_count <= dp_b.length
             && req_idx <= request_count
-        terminates by request_count - req_idx
-    {
+        terminates by request_count - req_idx {
         transition req_idx < request_count {
             false -> a_is_current,
             true -> {
@@ -325,8 +316,7 @@ public machine minimum_spill_traffic_with_scratch(
         best_reloads: u64
     ) -> MinimumTrafficResult
         requires state_count <= table.length && state <= state_count && best_stores <= 1048576u64 && best_reloads <= 1048576u64
-        terminates by state_count - state
-    {
+        terminates by state_count - state {
         transition state < state_count {
             false -> MinimumTrafficResult {
                     supported: has_best,
@@ -360,8 +350,7 @@ public machine minimum_spill_traffic(
     requests: @[SpillRequest],
     request_count: u64
 ) -> MinimumTrafficResult
-    requires request_count <= requests.length
-{
+    requires request_count <= requests.length {
     match request_count > MAX_SCHEDULE_REQUESTS {
         true -> MinimumTrafficResult { supported: false, optimum: zero_traffic() },
         false -> {

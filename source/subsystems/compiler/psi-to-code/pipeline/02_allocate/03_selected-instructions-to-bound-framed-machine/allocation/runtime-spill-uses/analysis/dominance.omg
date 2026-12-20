@@ -59,8 +59,7 @@ machine init_dom_slices_loop(
         && block_count <= next_sibling.length
         && block_count < pred_offsets.length
         && block_index <= block_count
-    terminates by block_count - block_index
-{
+    terminates by block_count - block_index {
     transition block_index < block_count {
         true -> {
             enter[block_index] = DOM_NO_BLOCK;
@@ -84,8 +83,7 @@ machine validate_and_count_block_succs(
     blk: DomBlockSuccs,
     pred_offsets: @mutable [u32]
 ) -> bool
-    requires block_count < pred_offsets.length && max_pred_edges <= 2147483647u64
-{
+    requires block_count < pred_offsets.length && max_pred_edges <= 2147483647u64 {
     let edge_cap: u32 = max_pred_edges as u32;
     match blk.succ_count > 2u8 {
         true -> false,
@@ -145,8 +143,7 @@ machine dfs_postorder_loop(
         && block_count <= walk_cursor.length
         && block_count < pred_offsets.length
         && max_pred_edges <= 2147483647u64
-    terminates by steps_left
-{
+    terminates by steps_left {
     transition steps_left > 0u64 && $walk_len > 0u64 && $walk_len <= block_count {
         true -> {
             let top_pos: u64 = $walk_len - 1u64;
@@ -255,8 +252,7 @@ machine assign_rpo_ranks_loop(
         && block_count <= rank.length
         && post_len <= block_count
         && order <= post_len
-    terminates by post_len - order
-{
+    terminates by post_len - order {
     transition order < post_len {
         true -> {
             let rev_pos: u64 = post_len - 1u64 - order;
@@ -280,8 +276,7 @@ machine prefix_sum_preds_loop(
     block_index: u64
 )
     requires block_count < pred_offsets.length && max_pred_edges <= 2147483647u64 && block_index <= block_count
-    terminates by block_count - block_index
-{
+    terminates by block_count - block_index {
     transition block_index < block_count {
         true -> {
             let prev: u64 = pred_offsets[block_index] as u64;
@@ -311,8 +306,7 @@ machine scatter_pred_edge(
     pred_offsets: @mutable [u32],
     pred_edges: @mutable [u32]
 )
-    requires block_count < pred_offsets.length
-{
+    requires block_count < pred_offsets.length {
     let dst: u64 = dst_u32 as u64;
     match dst < block_count {
         true -> {
@@ -340,8 +334,7 @@ machine scatter_preds_loop(
 )
     requires block_count <=
     blocks.length && block_count <= postorder.length && block_count < pred_offsets.length && post_len <= block_count && post_index <= post_len
-    terminates by post_len - post_index
-{
+    terminates by post_len - post_index {
     transition post_index < post_len {
         true -> {
             let src_u32: u32 = postorder[post_index];
@@ -375,8 +368,7 @@ machine shift_pred_offsets_down_loop(
     remaining: u64
 )
     requires remaining < pred_offsets.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         true -> {
             pred_offsets[remaining] = pred_offsets[remaining - 1u64];
@@ -397,8 +389,7 @@ machine dom_intersect_loop(
     steps_left: u64
 ) -> u32
     requires block_count <= rank.length && block_count <= immediate.length
-    terminates by steps_left
-{
+    terminates by steps_left {
     transition steps_left > 0u64 && left != right {
         true -> {
             let l64: u64 = left as u64;
@@ -434,8 +425,7 @@ machine merge_block_preds_loop(
         && block_count <= immediate.length
         && end_pos <= pred_edges.length
         && pos <= end_pos
-    terminates by end_pos - pos
-{
+    terminates by end_pos - pos {
     transition pos < end_pos {
         true -> {
             let pred_u32: u32 = pred_edges[pos];
@@ -473,8 +463,7 @@ machine idom_rpo_pass_loop(
         && block_count <= immediate.length
         && post_len <= block_count
         && order <= post_len
-    terminates by post_len - order
-{
+    terminates by post_len - order {
     transition order < post_len {
         true -> {
             let rev_pos: u64 = post_len - 1u64 - order;
@@ -522,8 +511,7 @@ machine idom_fixpoint_loop(
         && block_count < pred_offsets.length
         && block_count <= immediate.length
         && post_len <= block_count
-    terminates by passes_left
-{
+    terminates by passes_left {
     transition passes_left > 0u64 {
         true -> {
             mutable changed: bool = false;
@@ -553,8 +541,7 @@ machine build_dom_children_loop(
         && block_count <= next_sibling.length
         && post_len <= block_count
         && post_index <= post_len
-    terminates by post_len - post_index
-{
+    terminates by post_len - post_index {
     transition post_index < post_len {
         true -> {
             let block_u32: u32 = postorder[post_index];
@@ -597,8 +584,7 @@ machine euler_number_dom_tree_loop(
         && block_count <= walk_cursor.length
         && block_count <= first_child.length
         && block_count <= next_sibling.length
-    terminates by steps_left
-{
+    terminates by steps_left {
     transition steps_left > 0u64 && $walk_len > 0u64 && $walk_len <= block_count {
         true -> {
             let top_pos: u64 = $walk_len - 1u64;
@@ -896,8 +882,7 @@ machine check_dominated_uses_slices_loop(
     use_index: u64
 ) -> u8
     requires use_index <= use_blocks.length
-    terminates by use_blocks.length - use_index
-{
+    terminates by use_blocks.length - use_index {
     transition use_index < use_blocks.length {
         true -> {
             let blk: u64 = use_blocks[use_index];

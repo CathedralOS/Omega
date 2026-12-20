@@ -157,8 +157,7 @@ public machine collect_block_boundary_invocations(
     terminator: TerminatorSummary,
     output: @mutable [BoundaryInvocationRecord]
 ) -> InvocationCollection
-    ensures result.count <= output.length
-{
+    ensures result.count <= output.length {
     transition block != 0 && valid_terminator(terminator) {
         false -> InvocationCollection { .. },
         true -> collect(block, operations, terminator, output, 0, 0)
@@ -174,8 +173,7 @@ public machine collect_block_boundary_invocations(
     ) -> InvocationCollection
         requires index <= operations.length, count <= output.length
         ensures result.count <= output.length
-        terminates by operations.length - index
-    {
+        terminates by operations.length - index {
         transition {
             index < operations.length -> {
                 let operation: |dc|::CallOperationSummary = operations[index];
@@ -229,8 +227,7 @@ public machine collect_block_module_invocations(
     actions: @[CleanupActionSummary],
     output: @mutable [ModuleInvocationRecord]
 ) -> InvocationCollection
-    ensures result.count <= output.length
-{
+    ensures result.count <= output.length {
     let calls: InvocationCollection = collect_operations(operations, output, 0, 0);
     transition {
         !calls.ok || !valid_terminator(terminator) -> InvocationCollection { .. },
@@ -268,8 +265,7 @@ public machine collect_block_module_invocations(
     ) -> InvocationCollection
         requires index <= operations.length, count <= output.length
         ensures result.count <= output.length
-        terminates by operations.length - index
-    {
+        terminates by operations.length - index {
         transition index < operations.length {
             false -> InvocationCollection { ok: true, count: count },
             true -> {
@@ -308,8 +304,7 @@ public machine collect_block_module_invocations(
     ) -> InvocationCollection
         requires index <= rosters.length, first <= actions.length, count <= output.length
         ensures result.count <= output.length
-        terminates by rosters.length - index
-    {
+        terminates by rosters.length - index {
         transition {
             index < rosters.length -> {
                 let roster: CleanupRoster = rosters[index];
@@ -339,8 +334,7 @@ public machine collect_block_module_invocations(
     ) -> InvocationCollection
         requires ordinal <= actions.length, count <= output.length
         ensures result.count <= output.length
-        terminates by actions.length - ordinal
-    {
+        terminates by actions.length - ordinal {
         transition {
             ordinal == actions.length -> InvocationCollection { ok: true, count: count },
             actions[ordinal].kind == CLEANUP_RETIRE_HOME -> collect_actions(edge, actions, output, ordinal + 1, count),

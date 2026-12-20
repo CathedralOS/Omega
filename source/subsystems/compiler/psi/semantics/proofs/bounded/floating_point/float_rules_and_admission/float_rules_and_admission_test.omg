@@ -12,8 +12,7 @@ machine require_true(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         _ -> {
@@ -24,8 +23,7 @@ machine require_true(
 
 public machine test_ieee_order_chain_rules()
     satisfies FloatRulesAndAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Goal: 1 < 4 (Binary64) from [1 <= 2, 3 == 2, 3 < 4]
     let goal_lt: |ioc|::IeeeOrderEdge = |ioc|::IeeeOrderEdge {
         kind: |ioc|::IeeeOrderKind::LessThan,
@@ -133,8 +131,7 @@ public machine test_ieee_order_chain_rules()
 
 public machine test_admission_route_and_meaning_union_find()
     satisfies FloatRulesAndAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let auth: |mua|::AdmissionSite = |mua|::AdmissionSite { site_id: 7u64, kind_id: 2u32, authority_id: 99u64 };
     let wrong: |mua|::AdmissionSite = |mua|::AdmissionSite { site_id: 8u64, kind_id: 2u32, authority_id: 99u64 };
 
@@ -207,8 +204,7 @@ machine intern_filler_leaves(
 )
     crashes? Trap
     requires idx <= limit && limit <= 1000u64
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     match idx == limit {
         true -> {},
         false -> {
@@ -233,8 +229,7 @@ machine verify_filler_leaves(
 )
     crashes? Trap
     requires idx <= limit && limit <= 1000u64
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     match idx == limit {
         true -> {},
         false -> {
@@ -253,8 +248,7 @@ machine verify_filler_leaves(
 
 public machine test_egraph_hashcons_congruence_and_backward_shift()
     satisfies FloatRulesAndAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable eg: |egh|::EGraphHashcons = |egh|::egraph_hashcons_new();
 
     // Intern leaves a, b, c, d.
@@ -372,8 +366,7 @@ public machine test_egraph_hashcons_congruence_and_backward_shift()
 
 public machine test_wired_all_float_rules_and_admission_entrypoints()
     satisfies FloatRulesAndAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable k: |egh|::EGraphKey;
     require_true(|entry|::float_rules_egraph_key_eq(k, k));
 
@@ -403,8 +396,7 @@ public machine test_wired_all_float_rules_and_admission_entrypoints()
 
 public machine test_unbounded_egraph_hashcons_past_64_nodes()
     satisfies FloatRulesAndAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 90 nodes (> EGRAPH_MAX_NODES=64!) over prime non-power-of-two 191 buckets (> EGRAPH_BUCKET_CAP=128!).
     mutable parents: [u64; 90];
     mutable active_keys: [|egh|::EGraphKey; 90];
@@ -553,8 +545,7 @@ public machine test_unbounded_egraph_hashcons_past_64_nodes()
     )
         requires idx <= limit && limit <= 200u64
         terminates by limit - idx
-        crashes? Trap
-    {
+        crashes? Trap {
         match idx == limit {
             true -> {},
             false -> {
@@ -581,8 +572,7 @@ public machine test_unbounded_egraph_hashcons_past_64_nodes()
     )
         requires idx <= limit && limit <= 200u64
         terminates by limit - idx
-        crashes? Trap
-    {
+        crashes? Trap {
         match idx == limit {
             true -> {},
             false -> {

@@ -54,8 +54,7 @@ machine push_selected(
     inst: |bnd|::RvSelectedInst
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     transition count < out.length {
         true -> {
             out[count] = inst;
@@ -164,8 +163,7 @@ machine copy_tail_bytes_into(
     total: i64
 ) -> u64
     requires count <= out.length && offset >= 0i64 && offset <= 64i64 && total >= 0i64 && total <= 64i64
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
     let third: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_THIRD);
     let c1: u64 = match offset + 4i64 <= total {
@@ -209,8 +207,7 @@ machine copy_words_inline_loop(
 ) -> u64
     requires count <= out.length && offset >= 0i64 && offset <= 64i64 && total >= 0i64 && total <= 64i64 && offset <= total
     ensures result <= out.length
-    terminates by total - offset
-{
+    terminates by total - offset {
     transition offset + 8i64 <= total {
         true -> {
             let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
@@ -234,8 +231,7 @@ public machine rv_select_copy_bytes_into(
     label_base: u64
 ) -> u64
     requires count <= out.length && label_base <= 18446744073709551610u64
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     transition byte_size == 0u32 {
         true -> count,
         _ -> {
@@ -277,8 +273,7 @@ machine zero_tail_bytes_into(
     total: i64
 ) -> u64
     requires count <= out.length && offset >= 0i64 && offset <= 64i64 && total >= 0i64 && total <= 64i64
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
     let c1: u64 = match offset + 4i64 <= total {
         true -> push_selected(out, count, make_selected(|bnd|::OP_STORE, zero, dst, zero, offset, 0u64, |enc|::ACCESS_WORD, 0u8)),
@@ -311,8 +306,7 @@ machine zero_words_inline_loop(
 ) -> u64
     requires count <= out.length && offset >= 0i64 && offset <= 64i64 && total >= 0i64 && total <= 64i64 && offset <= total
     ensures result <= out.length
-    terminates by total - offset
-{
+    terminates by total - offset {
     transition offset + 8i64 <= total {
         true -> {
             let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
@@ -332,8 +326,7 @@ public machine rv_select_zero_bytes_into(
     label_base: u64
 ) -> u64
     requires count <= out.length && label_base <= 18446744073709551610u64
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     transition byte_size == 0u32 {
         true -> count,
         _ -> {
@@ -375,8 +368,7 @@ public machine rv_select_case_membership_into(
     done_label_id: u64
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     let tag_access: u8 = rv_tag_access_for_bytes(tag_byte_size);
     transition tag_access == ACCESS_INVALID {
         true -> count,
@@ -421,8 +413,7 @@ machine emit_byte_sequence_scan_into(
     label_base: u64
 ) -> u64
     requires count <= out.length && label_base <= 18446744073709551610u64
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
     let temp: |bnd|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
     let second: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_SECOND);
@@ -467,8 +458,7 @@ public machine rv_select_byte_sequence_predicate_into(
     label_base: u64
 ) -> u64
     requires count <= out.length && label_base <= 18446744073709551610u64
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
     let temp: |bnd|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
     match predicate {
@@ -490,8 +480,7 @@ machine ctz_power_of_two_loop(
     shift: u8
 ) -> u8
     requires shift <= 31u8
-    terminates by 31u8 - shift
-{
+    terminates by 31u8 - shift {
     transition shift >= 31u8 || (val & 1u32) != 0u32 {
         true -> shift,
         _ -> ctz_power_of_two_loop(val >> 1u32, shift + 1u8)
@@ -517,8 +506,7 @@ public machine rv_select_add_scaled_index_into(
     stride: u32
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     transition stride == 0u32 {
         true -> count,
         _ -> {
@@ -554,8 +542,7 @@ public machine rv_select_div_unsigned_stride_into(
     stride: u32
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     transition stride <= 1u32 {
         true -> count,
         _ -> {
@@ -582,8 +569,7 @@ public machine rv_select_address_of_place_into(
     dest: |bnd|::RvRegSpec
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
     let op: u8 = match is_indirect_pointer {
         true -> |bnd|::OP_LOAD_LOCAL,
@@ -599,8 +585,7 @@ machine flush_pending_offset(
     pending_offset: i64
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     transition pending_offset != 0i64 {
         true -> {
             let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
@@ -623,8 +608,7 @@ machine emit_single_path_step(
     step: RvPathStep
 ) -> PathStepState
     requires count <= out.length
-    ensures result.count <= out.length
-{
+    ensures result.count <= out.length {
     let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
     transition step.kind == PATH_STATIC_OFFSET {
         true -> {
@@ -678,8 +662,7 @@ machine path_steps_loop(
 ) -> u64
     requires count <= out.length && step_count <= steps.length && idx <= step_count
     ensures result <= out.length
-    terminates by step_count - idx
-{
+    terminates by step_count - idx {
     transition idx >= step_count {
         true -> flush_pending_offset(out, count, dest, pending_offset),
         _ -> {
@@ -699,8 +682,7 @@ public machine rv_select_path_steps_into(
     step_count: u64
 ) -> u64
     requires count <= out.length && step_count <= steps.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     path_steps_loop(out, count, dest, steps, step_count, 0u64, 0i64)
 }
 
@@ -716,8 +698,7 @@ public machine rv_select_load_scalar_from_addr_into(
     is_signed: bool
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
     let temp: |bnd|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
     transition scalar_kind == SCALAR_BOOL {
@@ -768,8 +749,7 @@ public machine rv_select_store_scalar_to_addr_into(
     bits: u16
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
     transition scalar_kind == SCALAR_BOOL {
         true -> push_selected(out, count, make_selected(|bnd|::OP_STORE, zero, base, source, offset, 0u64, |enc|::ACCESS_BYTE, 0u8)),
@@ -805,8 +785,7 @@ public machine rv_select_element_view_subslice_into(
     stride: u32
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
     let temp: |bnd|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
     let second: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_SECOND);
@@ -829,8 +808,7 @@ public machine rv_select_byte_sequence_equal_into(
     label_base: u64
 ) -> u64
     requires count <= out.length && label_base <= 18446744073709551610u64
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
     let temp: |bnd|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
     let second: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_SECOND);

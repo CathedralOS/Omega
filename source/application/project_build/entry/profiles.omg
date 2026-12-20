@@ -95,8 +95,7 @@ machine already_listed(
     value: @[u8]
 ) -> bool
     requires remaining <= names.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0 {
         true -> false,
         false -> {
@@ -151,8 +150,7 @@ public machine select(
         index: u64
     ) -> bool
         requires index <= names.length
-        terminates by names.length - index
-    {
+        terminates by names.length - index {
         transition index < names.length {
             false -> false,
             true -> {

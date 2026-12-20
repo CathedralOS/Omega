@@ -208,8 +208,7 @@ public machine read_bounded_count(
     offset: u64,
     min_elem_bytes: u64
 ) -> ReadU32
-    requires min_elem_bytes > 0u64
-{
+    requires min_elem_bytes > 0u64 {
     let r: ReadU32 = read_u32_le(buf, offset);
     match r.code == OK {
         false -> r,
@@ -281,8 +280,7 @@ public machine is_strictly_increasing_u32_loop(
     idx: u64
 ) -> bool
     requires idx <= items.length
-    terminates by items.length - idx
-{
+    terminates by items.length - idx {
     match items.length < 2u64 {
         true -> true,
         false ->

@@ -11,8 +11,7 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     match condition {
         true -> {},
         false -> {
@@ -23,8 +22,7 @@ machine require_true(
 
 public machine test_applied_receiver_isolation_and_explicit_roots()
     satisfies Stage07PublicationProviderSupplyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Mirrors Rust test `a_provider_for_one_receiver_does_not_supply_another_receiver_or_the_template`.
     let slot_symbol: |validation|::SymbolIdentity = |validation|::SymbolIdentity { arena_index: 1u32, generation: 1u32 };
     let template_symbol: |validation|::SymbolIdentity = |validation|::SymbolIdentity { arena_index: 2u32, generation: 1u32 };
@@ -145,8 +143,7 @@ public machine test_applied_receiver_isolation_and_explicit_roots()
 
 public machine test_unplanned_demands_and_boundary_classification()
     satisfies Stage07PublicationProviderSupplyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Mirrors Rust test `only_scheduled_activations_need_a_runtime_provider`.
     let clean_summary: |validation|::ModuleDemandSummary = |validation|::ModuleDemandSummary {
         provider_instance_requirement_count: 0u32,
@@ -224,8 +221,7 @@ public machine test_unplanned_demands_and_boundary_classification()
 
 public machine test_single_pass_choose_supply_and_fixed_point_reachability()
     satisfies Stage07PublicationProviderSupplyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Verify single-pass precedence: Build > NativeBinding > TargetDefault.
     let supplies_build_wins: [|resolution|::ProviderSupplyCandidate; 3] = [
         |resolution|::ProviderSupplyCandidate {
@@ -585,8 +581,7 @@ public machine test_single_pass_choose_supply_and_fixed_point_reachability()
 
 public machine test_reached_native_bindings_and_package_review_inventory()
     satisfies Stage07PublicationProviderSupplyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let slot_symbol: |validation|::SymbolIdentity = |validation|::SymbolIdentity { arena_index: 5u32, generation: 1u32 };
     let req_first: |validation|::SymbolIdentity = |validation|::SymbolIdentity { arena_index: 6u32, generation: 1u32 };
     let req_generic: |validation|::SymbolIdentity = |validation|::SymbolIdentity { arena_index: 7u32, generation: 1u32 };
@@ -699,8 +694,7 @@ public machine test_reached_native_bindings_and_package_review_inventory()
 
 public machine test_choose_supply_and_prepare_fail_closed_on_invalid_tags_and_overflow()
     satisfies Stage07PublicationProviderSupplyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Negative twin: unknown authority (99) must NOT outrank AUTHORITY_BUILD; unknown selection_kind (99) must also fail closed.
     let bad_authority: [|resolution|::ProviderSupplyCandidate; 2] = [
         |resolution|::ProviderSupplyCandidate {
@@ -832,8 +826,7 @@ public machine test_choose_supply_and_prepare_fail_closed_on_invalid_tags_and_ov
 
 public machine test_publication_provider_supply_entrypoints_wiring()
     satisfies Stage07PublicationProviderSupplyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable supplies: [|resolution|::ProviderSupplyCandidate; 1];
     let ch: |resolution|::ChooseSupplyResult = |entry|::choose_supply(@supplies[..], 0u64);
     require_true(ch.status == |resolution|::CHOOSE_UNSUPPLIED);

@@ -16,8 +16,7 @@ public trait LoweredExpressionIndexTests {
 public data LoweredExpressionTestFunction = machine(workspace: @mutable LoweredExpressionWorkspace) crashes? Trap;
 
 public machine with_lowered_expression_workspace<const Test: LoweredExpressionTestFunction>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: LoweredExpressionWorkspace;
     Test(@mutable workspace);
 }
@@ -25,8 +24,7 @@ public machine with_lowered_expression_workspace<const Test: LoweredExpressionTe
 machine require_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         _ -> {
@@ -44,8 +42,7 @@ machine insert_batch_loop(
     requires offset <= count && count <= 20u32 && state.entry_count <= 32u64
     ensures result.entry_count <= 32u64
     crashes? Trap
-    terminates by count - offset
-{
+    terminates by count - offset {
     match offset < count {
         true -> {
             let source_handle: |expr_index|::ExpressionHandle = |expr_index|::ExpressionHandle { arena_index: 10u32 + offset, generation: 1u32 };
@@ -70,8 +67,7 @@ public machine test_inline_spillover_keep_first_and_last_wins(
     workspace: @mutable LoweredExpressionWorkspace
 )
     satisfies LoweredExpressionIndexTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let initial_state: |expr_index|::LoweredIndexState = |expr_index|::empty_lowered_index_state();
     let src_zero: |expr_index|::ExpressionHandle = |expr_index|::ExpressionHandle { arena_index: 1u32, generation: 1u32 };
     let src_one: |expr_index|::ExpressionHandle = |expr_index|::ExpressionHandle { arena_index: 2u32, generation: 1u32 };

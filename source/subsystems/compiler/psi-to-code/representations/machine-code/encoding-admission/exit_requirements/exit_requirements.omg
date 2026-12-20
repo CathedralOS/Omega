@@ -166,8 +166,7 @@ machine find_vreg_loop(
     idx: u64
 ) -> u64
     requires idx <= vregs.length
-    terminates by vregs.length - idx
-{
+    terminates by vregs.length - idx {
     match idx >= vregs.length {
         true -> vregs.length,
         false ->
@@ -244,8 +243,7 @@ machine check_aggregate_fragments_loop(
     idx: u64
 ) -> bool
     requires idx <= count && count <= selected_ops.length && count <= machine_ops.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> true,
         false -> {

@@ -18,8 +18,7 @@ public machine cb_span_key_less(
     right_start: u64,
     right_end: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     |activation_entry|::span_key_less(
         |deferred_imports|::DeclarationSpanKey {
             source_id: left_source,
@@ -37,8 +36,7 @@ public machine cb_span_key_less(
 public machine check_pending_imports_have_declarations(
     declaration_counts: @[u64]
 ) -> u8
-    reaches none
-{
+    reaches none {
     |activation_entry|::check_pending_imports_have_declarations(declaration_counts)
 }
 
@@ -47,8 +45,7 @@ public machine require_deferred_build_imports(
     required_declarations: @[|deferred_imports|::DeclarationSpanKey],
     report: @mutable |deferred_imports|::MissingImportReport
 ) -> u8
-    reaches none
-{
+    reaches none {
     |activation_entry|::require_deferred_build_imports(sorted_links, required_declarations, report)
 }
 
@@ -57,8 +54,7 @@ public machine check_snapshot_compatibility(
     current_build_helper_identity_id: u64,
     candidate: |source_activation|::RetainedSnapshotCandidate
 ) -> u8
-    reaches none
-{
+    reaches none {
     |activation_entry|::check_snapshot_compatibility(current_purpose, current_build_helper_identity_id, candidate)
 }
 
@@ -67,8 +63,7 @@ public machine select_best_retained_snapshot(
     current_build_helper_identity_id: u64,
     candidates: @[|source_activation|::RetainedSnapshotCandidate]
 ) -> |source_activation|::SourceActivationSelection
-    reaches none
-{
+    reaches none {
     |activation_entry|::select_best_retained_snapshot(current_purpose, current_build_helper_identity_id, candidates)
 }
 
@@ -82,8 +77,7 @@ public machine collect_build_subject_files(
     check_entry_file: bool,
     output: @mutable |build_mod|::BuildIdList
 ) -> u8
-    reaches none
-{
+    reaches none {
     |build_mod|::collect_build_subject_files(files, bytes, selection, entry_source_id, check_entry_file, output)
 }
 
@@ -96,8 +90,7 @@ public machine collect_build_subject_files_into(
     out_ids: @mutable [u64]
 ) -> |build_mod|::BuildIdCollectionOutcome
     reaches none
-    ensures result.count <= out_ids.length
-{
+    ensures result.count <= out_ids.length {
     |build_mod|::collect_build_subject_files_into(files, bytes, selection, entry_source_id, check_entry_file, out_ids)
 }
 
@@ -106,8 +99,7 @@ public machine collect_build_provider_conformances(
     defaults: @[|build_mod|::BuildProviderChoice],
     output: @mutable |build_mod|::BuildIdList
 ) -> bool
-    reaches none
-{
+    reaches none {
     |build_mod|::collect_build_provider_conformances(overrides, defaults, output)
 }
 
@@ -117,8 +109,7 @@ public machine collect_build_provider_conformances_into(
     out_ids: @mutable [u64]
 ) -> |build_mod|::BuildIdCollectionOutcome
     reaches none
-    ensures result.count <= out_ids.length
-{
+    ensures result.count <= out_ids.length {
     |build_mod|::collect_build_provider_conformances_into(overrides, defaults, out_ids)
 }
 
@@ -127,8 +118,7 @@ public machine canonicalize_frontier_build_sources(
     output: @mutable |build_mod|::BuildIdList
 )
     reaches none
-    requires raw_sources.length <= |build_mod|::MAX_BUILD_ITEMS
-{
+    requires raw_sources.length <= |build_mod|::MAX_BUILD_ITEMS {
     |build_mod|::canonicalize_frontier_build_sources(raw_sources, output);
 }
 
@@ -138,8 +128,7 @@ public machine canonicalize_frontier_build_sources_with_scratch(
     out_ids: @mutable [u64]
 ) -> |build_mod|::BuildIdCollectionOutcome
     reaches none
-    ensures result.count <= out_ids.length
-{
+    ensures result.count <= out_ids.length {
     |build_mod|::canonicalize_frontier_build_sources_with_scratch(raw_sources, sorted_scratch, out_ids)
 }
 
@@ -148,8 +137,7 @@ public machine cb_canonicalize_frontier_build_sources(
     output: @mutable |build_mod|::BuildIdList
 )
     reaches none
-    requires raw_sources.length <= |build_mod|::MAX_BUILD_ITEMS
-{
+    requires raw_sources.length <= |build_mod|::MAX_BUILD_ITEMS {
     |build_mod|::canonicalize_frontier_build_sources(raw_sources, output);
 }
 
@@ -160,8 +148,7 @@ public machine collect_build_invocation_roots(
     default_providers: @[u64],
     output: @mutable |build_mod|::BuildIdList
 ) -> u8
-    reaches none
-{
+    reaches none {
     |build_mod|::collect_build_invocation_roots(entry_has_source_span, entry_symbol_id, override_providers, default_providers, output)
 }
 
@@ -173,8 +160,7 @@ public machine collect_build_invocation_roots_into(
     out_ids: @mutable [u64]
 ) -> |build_mod|::BuildIdCollectionOutcome
     reaches none
-    ensures result.count <= out_ids.length
-{
+    ensures result.count <= out_ids.length {
     |build_mod|::collect_build_invocation_roots_into(entry_has_source_span, entry_symbol_id, override_providers, default_providers, out_ids)
 }
 
@@ -183,8 +169,7 @@ public machine validate_build_provider_production_inputs(
     calling_targets: @[u64],
     requested_deployment_target: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     |build_mod|::validate_build_provider_production_inputs(has_subject_package, calling_targets, requested_deployment_target)
 }
 
@@ -198,8 +183,7 @@ public machine validate_side_table_build_receiver(
     has_entry_state: bool,
     entry_parameters: @[|build_mod|::BuildReceiverParameterFact]
 ) -> |build_mod|::BuildReceiverValidationResult
-    reaches none
-{
+    reaches none {
     |build_mod|::validate_side_table_build_receiver(
         files,
         path_bytes,
@@ -217,7 +201,6 @@ public machine collect_evaluated_constant_reads(
     items: @[|build_mod|::RootConstItemFact],
     output: @mutable [|build_mod|::EvaluatedBuildConstantRead]
 ) -> |build_mod|::EvaluatedConstantsCollectionResult
-    reaches none
-{
+    reaches none {
     |build_mod|::collect_evaluated_constant_reads(files, items, output)
 }

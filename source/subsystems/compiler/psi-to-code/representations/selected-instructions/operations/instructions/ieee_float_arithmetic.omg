@@ -44,8 +44,7 @@ public machine ieee_float_form_ordinal(
 ) -> u8
     requires form.operation_ordinal < IEEE_FLOAT_OPERATION_COUNT
     requires form.format <= IEEE_FLOAT_FORMAT_BINARY64
-    ensures result < IEEE_FLOAT_FORM_COUNT
-{
+    ensures result < IEEE_FLOAT_FORM_COUNT {
     (form.operation_ordinal * 2u8) + form.format
 }
 
@@ -63,8 +62,7 @@ public machine ieee_float_form_from_payload(
     payload: u8
 ) -> DecodedIeeeFloatForm
     ensures result.form.operation_ordinal < IEEE_FLOAT_OPERATION_COUNT
-    ensures result.form.format <= IEEE_FLOAT_FORMAT_BINARY64
-{
+    ensures result.form.format <= IEEE_FLOAT_FORMAT_BINARY64 {
     match payload < IEEE_FLOAT_FORM_COUNT {
         true -> DecodedIeeeFloatForm {
                 valid: true,

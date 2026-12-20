@@ -54,8 +54,7 @@ machine clear_summaries_loop(
     idx: u64
 )
     requires idx <= summaries.length
-    terminates by summaries.length - idx
-{
+    terminates by summaries.length - idx {
     transition idx < summaries.length {
         false -> {},
         true -> {
@@ -79,8 +78,7 @@ machine accumulate_summaries_loop(
     summaries: @mutable [RegUseSummary]
 ) -> u8
     requires op_index <= operands.length
-    terminates by operands.length - op_index
-{
+    terminates by operands.length - op_index {
     transition op_index >= operands.length {
         true -> 0u8,
         _ -> {
@@ -135,8 +133,7 @@ machine disqualify_edge_regs_loop(
     summaries: @mutable [RegUseSummary]
 ) -> u8
     requires edge_index <= edge_regs.length
-    terminates by edge_regs.length - edge_index
-{
+    terminates by edge_regs.length - edge_index {
     transition edge_index >= edge_regs.length {
         true -> 0u8,
         _ -> {
@@ -202,8 +199,7 @@ machine is_strictly_sorted_u32_loop(
     idx: u64
 ) -> bool
     requires idx >= 1u64 && idx <= values.length
-    terminates by values.length - idx
-{
+    terminates by values.length - idx {
     transition idx < values.length {
         false -> true,
         true ->
@@ -233,8 +229,7 @@ machine partition_point_u32_loop(
 ) -> u64
     requires lo <= hi
     requires hi <= sorted.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     transition lo >= hi {
         true -> lo,
         _ -> {
@@ -368,8 +363,7 @@ machine redensify_spill_vregs_loop(
     idx: u64
 ) -> bool
     requires idx <= spill_vregs.length
-    terminates by spill_vregs.length - idx
-{
+    terminates by spill_vregs.length - idx {
     transition idx >= spill_vregs.length {
         true -> true,
         _ -> {

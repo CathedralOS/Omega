@@ -76,8 +76,7 @@ public machine plan_placed_scalar_execution_slice(
     incoming_scalar_type: u64,
     incoming_satisfies_field: bool
 ) -> PlacedScalarExecutionPlan
-    requires ram_field_count <= ram_fields.length
-{
+    requires ram_field_count <= ram_fields.length {
     transition (!boundary_preflight_ok || accessor_kind > |placed|::ACCESSOR_SWAP) {
         true -> scalar_plan_error(|placed|::PLACED_ERR_MALFORMED),
         false -> {
@@ -270,8 +269,7 @@ public machine plan_placed_scalar_execution(
     incoming_scalar_type: u64,
     incoming_satisfies_field: bool
 ) -> PlacedScalarExecutionPlan
-    requires ram_field_count <= |placed|::PLACED_MAX_RAM_FIELDS
-{
+    requires ram_field_count <= |placed|::PLACED_MAX_RAM_FIELDS {
     plan_placed_scalar_execution_slice(
         boundary_preflight_ok,
         declaration_result_is_unit,

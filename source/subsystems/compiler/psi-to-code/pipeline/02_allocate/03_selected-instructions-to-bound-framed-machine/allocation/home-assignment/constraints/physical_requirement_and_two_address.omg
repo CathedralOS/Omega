@@ -137,8 +137,7 @@ machine mark_pairs_loop(
     words: @mutable [u64]
 )
     requires idx <= pairs.length
-    terminates by pairs.length - idx
-{
+    terminates by pairs.length - idx {
     transition idx < pairs.length {
         true -> {
             let p: RegisterPairRef = pairs[idx];
@@ -217,8 +216,7 @@ machine zero_u32_loop(
     idx: u64
 )
     requires idx <= len && len <= arr.length
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         true -> {
             arr[idx] = 0u32;
@@ -233,8 +231,7 @@ machine maybe_bump_hint_count(
     domain_count: u64,
     d: u32
 )
-    requires offsets.length > domain_count
-{
+    requires offsets.length > domain_count {
     let d64: u64 = d as u64;
     transition d != DOMAIN_NONE && d64 < domain_count {
         true -> {
@@ -257,8 +254,7 @@ machine count_raw_edges_loop(
     offsets: @mutable [u32]
 )
     requires idx <= raw_edges.length && offsets.length > domain_count
-    terminates by raw_edges.length - idx
-{
+    terminates by raw_edges.length - idx {
     transition idx < raw_edges.length {
         true -> {
             let e: TwoAddressRawEdge = raw_edges[idx];
@@ -275,8 +271,7 @@ machine maybe_add_offset(
     slot: u64,
     prev: u32
 )
-    requires slot < offsets.length
-{
+    requires slot < offsets.length {
     let cur: u32 = offsets[slot];
     transition cur <= 4294967295u32 - prev {
         true -> {
@@ -292,8 +287,7 @@ machine prefix_sum_offsets_loop(
     idx: u64
 )
     requires idx <= domain_count && offsets.length > domain_count
-    terminates by domain_count - idx
-{
+    terminates by domain_count - idx {
     transition idx < domain_count {
         true -> {
             let prev: u32 = offsets[idx];
@@ -313,8 +307,7 @@ machine maybe_scatter_hint(
     partner_domain: u32,
     weight: i16
 )
-    requires offsets.length > domain_count
-{
+    requires offsets.length > domain_count {
     let d64: u64 = d as u64;
     transition d != DOMAIN_NONE && d64 < domain_count {
         true -> {
@@ -344,8 +337,7 @@ machine scatter_raw_edges_loop(
     entries: @mutable [TwoAddressHint]
 )
     requires idx <= raw_edges.length && offsets.length > domain_count
-    terminates by raw_edges.length - idx
-{
+    terminates by raw_edges.length - idx {
     transition idx < raw_edges.length {
         true -> {
             let e: TwoAddressRawEdge = raw_edges[idx];
@@ -362,8 +354,7 @@ machine shift_offsets_right_loop(
     pos: u64
 )
     requires pos < offsets.length
-    terminates by pos
-{
+    terminates by pos {
     transition pos > 0u64 {
         true -> {
             offsets[pos] = offsets[pos - 1u64];
@@ -383,8 +374,7 @@ public machine build_two_address_csr(
     offsets: @mutable [u32],
     entries: @mutable [TwoAddressHint]
 ) -> u64
-    requires offsets.length > domain_count
-{
+    requires offsets.length > domain_count {
     zero_u32_loop(offsets, domain_count + 1u64, 0u64);
     match raw_edges.length == 0u64 || domain_count == 0u64 {
         true -> 0u64,
@@ -465,8 +455,7 @@ machine domain_avoid_mask_loop(
     acc: u64
 ) -> u64
     requires idx <= hints.length
-    terminates by hints.length - idx
-{
+    terminates by hints.length - idx {
     transition idx < hints.length {
         true -> {
             let h: TwoAddressHint = hints[idx];
@@ -532,8 +521,7 @@ machine prepare_hints_loop(
 ) -> PreparedHintsSummary
     requires idx <= hints.length && out_len <= out_buf.length
     ensures result.count <= out_buf.length
-    terminates by hints.length - idx
-{
+    terminates by hints.length - idx {
     transition idx < hints.length {
         true -> {
             let h: TwoAddressHint = hints[idx];
@@ -632,8 +620,7 @@ machine score_bit_loop(
     compat: u32
 ) -> BitScore
     requires idx <= prepared.length
-    terminates by prepared.length - idx
-{
+    terminates by prepared.length - idx {
     transition idx < prepared.length {
         true -> {
             let ph: PreparedHint = prepared[idx];
@@ -666,8 +653,7 @@ machine score_affected_bits_loop(
     best_mask: u64
 ) -> u64
     requires bit_idx <= 64u64
-    terminates by 64u64 - bit_idx
-{
+    terminates by 64u64 - bit_idx {
     transition bit_idx < 64u64 {
         true -> {
             let bit: u64 = BIT64[bit_idx];

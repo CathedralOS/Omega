@@ -34,8 +34,7 @@ public machine span_has_domain_constraint(
         remaining: u64
     ) -> bool
         requires remaining <= entries.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             false -> false,
             true -> {
@@ -59,8 +58,7 @@ public machine span_has_parameterized_domain(
         remaining: u64
     ) -> bool
         requires remaining <= entries.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             false -> false,
             true -> {
@@ -87,8 +85,7 @@ machine contains_policy(
         remaining: u64
     ) -> bool
         requires remaining <= policies.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             false -> false,
             true -> {
@@ -114,8 +111,7 @@ machine contains_domain_sym(
         remaining: u64
     ) -> bool
         requires remaining <= domains.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             false -> false,
             true -> {
@@ -171,8 +167,7 @@ public machine select_written_domain_candidate(
         acc: u64
     ) -> u64
         requires remaining <= visible.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             false -> acc,
             true -> {
@@ -192,8 +187,7 @@ public machine select_written_domain_candidate(
         remaining: u64
     ) -> CandidateSelection
         requires remaining <= visible.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             false -> CandidateSelection { status: 3u8, selected_symbol: 0u32, match_count: 0u64 },
             true -> {
@@ -222,8 +216,7 @@ public machine select_written_domain_candidate(
         last_arity: u32
     ) -> CandidateSelection
         requires remaining <= visible.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             false ->
                 match kept == 0u64 {
@@ -332,8 +325,7 @@ public machine domain_candidate_is_closed(
     carrier_owner_resolved: bool,
     candidate: ClosedCarrierCandidate
 ) -> bool
-    reaches none
-{
+    reaches none {
     carrier_owner_resolved && candidate.arity_matches && candidate.index_args_closed && (candidate.target_owner_resolved || candidate.target_owner_undeclared)
 }
 
@@ -344,8 +336,7 @@ machine all_candidates_closed(
 ) -> bool
     requires idx <= visible.length
     terminates by visible.length - idx
-    reaches none
-{
+    reaches none {
     match idx >= visible.length {
         true -> true,
         false ->
@@ -365,8 +356,7 @@ public machine diagnose_written_domain_mismatch(
     carrier_owner_resolved: bool,
     visible: @[ClosedCarrierCandidate]
 ) -> WrittenDomainMismatchDiagnosis
-    reaches none
-{
+    reaches none {
     match !has_source_span || visible.length == 0u64 || !all_candidates_closed(carrier_owner_resolved, visible, 0u64) {
         true -> WrittenDomainMismatchDiagnosis {
                 kind: MISMATCH_DEFER,
@@ -396,16 +386,14 @@ public machine is_undeclared_plain_type_name(
     is_plain_unresolved: bool,
     names_any_visible_decl: bool
 ) -> bool
-    reaches none
-{
+    reaches none {
     is_plain_unresolved && !names_any_visible_decl
 }
 
 machine is_declaration_owner_kind(
     kind: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     kind == SYM_KIND_STATE || kind == SYM_KIND_MACHINE || kind == SYM_KIND_DATA || kind == SYM_KIND_DOMAIN
 }
 
@@ -415,8 +403,7 @@ public machine enclosing_declaration_symbol(
     symbols: @[SymbolRow],
     start_index: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     walk(symbols, start_index as u64, symbols.length)
 
     machine walk(
@@ -425,8 +412,7 @@ public machine enclosing_declaration_symbol(
         fuel: u64
     ) -> u32
         terminates by fuel
-        reaches none
-    {
+        reaches none {
         match fuel == 0u64 || cur >= syms.length {
             true -> 0u32,
             false -> {
@@ -452,8 +438,7 @@ public machine collect_deferred_undeclared_type_refusals(
     entries: @[UndeclaredTypeRefEntry],
     out: @mutable [DeferredUndeclaredRefusal]
 ) -> CollectUndeclaredResult
-    reaches none
-{
+    reaches none {
     walk(symbols, entries, 0u64, out, 0u64)
 
     machine walk(
@@ -465,8 +450,7 @@ public machine collect_deferred_undeclared_type_refusals(
     ) -> CollectUndeclaredResult
         requires idx <= items.length && written <= buf.length
         terminates by items.length - idx
-        reaches none
-    {
+        reaches none {
         match idx >= items.length {
             true -> CollectUndeclaredResult { ok: true, count: written },
             false -> {

@@ -45,8 +45,7 @@ public data PaTestBufs {
 public data PaTestFn = machine(bufs: @mutable PaTestBufs) crashes? Trap;
 
 public machine with_pa_bufs<const Test: PaTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: PaTestBufs;
     Test(@mutable bufs);
 }
@@ -61,8 +60,7 @@ public trait ProviderAdmissionTests {
 machine require_ok(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         _ -> {
@@ -75,8 +73,7 @@ public machine test_file_handle_and_bits_clear_two_pointer_join(
     bufs: @mutable PaTestBufs
 )
     satisfies ProviderAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Left:  site 1 -> Open, site 3 -> Closed, site 5 -> Open
     // Right: site 1 -> Open, site 2 -> Closed, site 3 -> Open
     // Joined:
@@ -128,8 +125,7 @@ public machine test_review_context_table_validation(
     bufs: @mutable PaTestBufs
 )
     satisfies ProviderAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_ok(bufs.handles_out[0u64].acq_site <= 18446744073709551615u64);
     let bounds_ok: [|ah|::BoundaryDeclRow; 2] = [
         |ah|::BoundaryDeclRow { boundary_id: 1u32, identity_index: 10u32 },
@@ -156,8 +152,7 @@ public machine test_static_interrupt_admission_validation(
     bufs: @mutable PaTestBufs
 )
     satisfies ProviderAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_ok(bufs.bits_out[0u64].mask <= 18446744073709551615u64);
     let regs: [|ah|::InterruptRegRow; 2] = [
         |ah|::InterruptRegRow {
@@ -200,8 +195,7 @@ public machine test_task_wcsu_stack_composition(
     bufs: @mutable PaTestBufs
 )
     satisfies ProviderAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Root (id=1, susp, local=24, align=8) -> SuspChild (id=2, susp, local=32, align=16) & Leaf (id=3, non-susp, local=48, align=16).
     // Fixed total: align_up(24, 16) + max(32, 48) = 32 + 48 = 80, align = 16.
     // Split: retained = align_up(24, 16) + 32 = 64 (align 16), exec = 48 (align 16).
@@ -342,8 +336,7 @@ public machine test_assumed_installation_and_callback_placements(
     bufs: @mutable PaTestBufs
 )
     satisfies ProviderAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let regs: [|tse|::RegSite; 2] = [
         |tse|::RegSite { machine_id: 1u64, op_id: 1u64, installer_boundary: 10u64 },
         |tse|::RegSite { machine_id: 2u64, op_id: 1u64, installer_boundary: 20u64 }
@@ -379,8 +372,7 @@ public machine test_provider_candidate_selection(
     bufs: @mutable PaTestBufs
 )
     satisfies ProviderAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let cands: [|ib|::CandidateRow; 3] = [
         |ib|::CandidateRow {
             boundary: 1u64,
@@ -483,8 +475,7 @@ public machine test_source_evaluated_import_rejoin(
     bufs: @mutable PaTestBufs
 )
     satisfies ProviderAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let plans: [|ib|::ExactPlanRow; 2] = [
         |ib|::ExactPlanRow { req_id: 10u64, plan_fingerprint: 111u64 },
         |ib|::ExactPlanRow { req_id: 20u64, plan_fingerprint: 222u64 }
@@ -519,8 +510,7 @@ public machine test_static_interrupt_mechanisms_and_builtin_synchronization(
     bufs: @mutable PaTestBufs
 )
     satisfies ProviderAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_ok(bufs.visit_state.length == 8u64);
 
     // Mirrors `static_interrupts_require_the_settled_boundary_and_operation`.
@@ -677,8 +667,7 @@ public machine test_wired_same_stack_cohorts_and_authority_subpackages(
     bufs: @mutable PaTestBufs
 )
     satisfies ProviderAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Wired `provider_stack_contribution` (`same-stack`): admit valid contribution,
     //    attach hosted foreign frames, and reject commitment mismatch & non-power-of-two align.
     let plan_comm: [u8; 32] = pa_fill32(11u8);
@@ -802,8 +791,7 @@ public machine test_wired_authority_subpackages_admission_and_refusals(
     bufs: @mutable PaTestBufs
 )
     satisfies ProviderAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let _touch_handles: u64 = bufs.handles_out.length;
 
     // Build a valid `ReviewContext` with boundary 10 -> syscall mechanism 900.
@@ -897,8 +885,7 @@ public machine test_wired_bindings_and_installation_subpackages(
     bufs: @mutable PaTestBufs
 )
     satisfies ProviderAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let _touch_handles: u64 = bufs.handles_out.length;
     let base_req: |ib|::BindingInstallationAdmissionRequest = |ib|::BindingInstallationAdmissionRequest {
         policy_mech_kind: |b_pol|::MECH_NORMALIZED_FOREIGN,
@@ -1030,8 +1017,7 @@ public machine test_wired_entries_and_activations_subpackages(
     bufs: @mutable PaTestBufs
 )
     satisfies ProviderAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let _touch_handles: u64 = bufs.handles_out.length;
 
     let base_req: |tse|::EntryAdmissionRequest = |tse|::EntryAdmissionRequest {
@@ -1103,8 +1089,7 @@ public machine test_wired_all_provider_admission_entrypoints(
     _bufs: @mutable PaTestBufs
 )
     satisfies ProviderAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_ok(|entry|::provider_admission_join_handle_state(|ah|::HANDLE_UNKNOWN, |ah|::HANDLE_UNKNOWN) == |ah|::HANDLE_UNKNOWN);
 
     let no_plans: [|ib|::ExactPlanRow; 0] = [];
@@ -1121,8 +1106,7 @@ machine init_1100_candidates_and_550_selected(
     group_idx: u64
 )
     requires cands.length == 1100u64 && sel.length == 550u64 && group_idx <= 550u64
-    terminates by 550u64 - group_idx
-{
+    terminates by 550u64 - group_idx {
     transition group_idx < 550u64 {
         false -> {},
         true -> {
@@ -1161,8 +1145,7 @@ machine init_80_frame_chain(
     idx: u64
 )
     requires frames.length == 80u64 && targets.length == 80u64 && idx <= 80u64
-    terminates by 80u64 - idx
-{
+    terminates by 80u64 - idx {
     transition idx < 80u64 {
         false -> {},
         true -> {
@@ -1191,8 +1174,7 @@ public machine test_lifted_provider_candidates_and_task_stack_caps(
     _bufs: @mutable PaTestBufs
 )
     satisfies ProviderAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 1,100 candidates across 550 boundary groups (> old 1,024 cap) via sorted binary-search fast path.
     mutable cands: [|ib|::CandidateRow; 1100];
     mutable sel: [|ib|::SelectedAdapterRow; 550];

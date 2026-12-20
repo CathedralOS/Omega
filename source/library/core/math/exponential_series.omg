@@ -9,11 +9,13 @@ machine four_times(
 ) -> |nat|::Nat {
     |nat|::add(|nat|::add(value, value), |nat|::add(value, value))
 }
+
 machine triple(
     value: |nat|::Nat
 ) -> |nat|::Nat {
     |nat|::add(|nat|::add(value, value), value)
 }
+
 machine cube(
     value: |nat|::Nat
 ) -> |nat|::Nat {
@@ -57,8 +59,7 @@ machine cube_difference(
     gap: |nat|::Nat
 )
     requires |proof|::Identity::<|nat|::Nat>(divisor, |nat|::add(factor, gap))
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(|nat|::mul(divisor, divisor), divisor), |nat|::add(|nat|::mul(|nat|::mul(factor, factor), factor), |nat|::mul(gap, |nat|::add(|nat|::add(|nat|::mul(divisor, divisor), |nat|::mul(factor, divisor)), |nat|::mul(factor, factor)))))
-{
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(|nat|::mul(divisor, divisor), divisor), |nat|::add(|nat|::mul(|nat|::mul(factor, factor), factor), |nat|::mul(gap, |nat|::add(|nat|::add(|nat|::mul(divisor, divisor), |nat|::mul(factor, divisor)), |nat|::mul(factor, factor))))) {
 }
 
 machine distribute_room(
@@ -67,8 +68,7 @@ machine distribute_room(
     difference: |nat|::Nat
 )
     requires |proof|::Identity::<|nat|::Nat>(full, |nat|::add(width, difference))
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(|nat|::add(|nat|::add(|nat|::add(full, full), |nat|::add(full, full)), |nat|::add(|nat|::add(full, full), |nat|::add(full, full))), |nat|::add(|nat|::add(full, full), |nat|::add(full, full))), |nat|::add(|nat|::add(width, width), |nat|::add(|nat|::add(|nat|::add(|nat|::add(|nat|::add(full, full), |nat|::add(full, full)), |nat|::add(|nat|::add(full, full), |nat|::add(full, full))), |nat|::add(full, full)), |nat|::add(difference, difference))))
-{
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(|nat|::add(|nat|::add(|nat|::add(full, full), |nat|::add(full, full)), |nat|::add(|nat|::add(full, full), |nat|::add(full, full))), |nat|::add(|nat|::add(full, full), |nat|::add(full, full))), |nat|::add(|nat|::add(width, width), |nat|::add(|nat|::add(|nat|::add(|nat|::add(|nat|::add(full, full), |nat|::add(full, full)), |nat|::add(|nat|::add(full, full), |nat|::add(full, full))), |nat|::add(full, full)), |nat|::add(difference, difference)))) {
 }
 
 machine room_identity(
@@ -77,8 +77,7 @@ machine room_identity(
     gap: |nat|::Nat
 )
     requires |proof|::Identity::<|nat|::Nat>(divisor, |nat|::add(factor, gap))
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(|nat|::add(|nat|::add(|nat|::add(|nat|::mul(|nat|::mul(divisor, divisor), divisor), |nat|::mul(|nat|::mul(divisor, divisor), divisor)), |nat|::add(|nat|::mul(|nat|::mul(divisor, divisor), divisor), |nat|::mul(|nat|::mul(divisor, divisor), divisor))), |nat|::add(|nat|::add(|nat|::mul(|nat|::mul(divisor, divisor), divisor), |nat|::mul(|nat|::mul(divisor, divisor), divisor)), |nat|::add(|nat|::mul(|nat|::mul(divisor, divisor), divisor), |nat|::mul(|nat|::mul(divisor, divisor), divisor)))), |nat|::add(|nat|::add(|nat|::mul(|nat|::mul(divisor, divisor), divisor), |nat|::mul(|nat|::mul(divisor, divisor), divisor)), |nat|::add(|nat|::mul(|nat|::mul(divisor, divisor), divisor), |nat|::mul(|nat|::mul(divisor, divisor), divisor)))), |nat|::add(|nat|::add(|nat|::mul(|nat|::mul(factor, factor), factor), |nat|::mul(|nat|::mul(factor, factor), factor)), |nat|::add(|nat|::add(|nat|::add(|nat|::add(|nat|::add(|nat|::mul(|nat|::mul(divisor, divisor), divisor), |nat|::mul(|nat|::mul(divisor, divisor), divisor)), |nat|::add(|nat|::mul(|nat|::mul(divisor, divisor), divisor), |nat|::mul(|nat|::mul(divisor, divisor), divisor))), |nat|::add(|nat|::add(|nat|::mul(|nat|::mul(divisor, divisor), divisor), |nat|::mul(|nat|::mul(divisor, divisor), divisor)), |nat|::add(|nat|::mul(|nat|::mul(divisor, divisor), divisor), |nat|::mul(|nat|::mul(divisor, divisor), divisor)))), |nat|::add(|nat|::mul(|nat|::mul(divisor, divisor), divisor), |nat|::mul(|nat|::mul(divisor, divisor), divisor))), |nat|::add(|nat|::mul(gap, |nat|::add(|nat|::add(|nat|::mul(divisor, divisor), |nat|::mul(factor, divisor)), |nat|::mul(factor, factor))), |nat|::mul(gap, |nat|::add(|nat|::add(|nat|::mul(divisor, divisor), |nat|::mul(factor, divisor)), |nat|::mul(factor, factor)))))))
-{
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(|nat|::add(|nat|::add(|nat|::add(|nat|::mul(|nat|::mul(divisor, divisor), divisor), |nat|::mul(|nat|::mul(divisor, divisor), divisor)), |nat|::add(|nat|::mul(|nat|::mul(divisor, divisor), divisor), |nat|::mul(|nat|::mul(divisor, divisor), divisor))), |nat|::add(|nat|::add(|nat|::mul(|nat|::mul(divisor, divisor), divisor), |nat|::mul(|nat|::mul(divisor, divisor), divisor)), |nat|::add(|nat|::mul(|nat|::mul(divisor, divisor), divisor), |nat|::mul(|nat|::mul(divisor, divisor), divisor)))), |nat|::add(|nat|::add(|nat|::mul(|nat|::mul(divisor, divisor), divisor), |nat|::mul(|nat|::mul(divisor, divisor), divisor)), |nat|::add(|nat|::mul(|nat|::mul(divisor, divisor), divisor), |nat|::mul(|nat|::mul(divisor, divisor), divisor)))), |nat|::add(|nat|::add(|nat|::mul(|nat|::mul(factor, factor), factor), |nat|::mul(|nat|::mul(factor, factor), factor)), |nat|::add(|nat|::add(|nat|::add(|nat|::add(|nat|::add(|nat|::mul(|nat|::mul(divisor, divisor), divisor), |nat|::mul(|nat|::mul(divisor, divisor), divisor)), |nat|::add(|nat|::mul(|nat|::mul(divisor, divisor), divisor), |nat|::mul(|nat|::mul(divisor, divisor), divisor))), |nat|::add(|nat|::add(|nat|::mul(|nat|::mul(divisor, divisor), divisor), |nat|::mul(|nat|::mul(divisor, divisor), divisor)), |nat|::add(|nat|::mul(|nat|::mul(divisor, divisor), divisor), |nat|::mul(|nat|::mul(divisor, divisor), divisor)))), |nat|::add(|nat|::mul(|nat|::mul(divisor, divisor), divisor), |nat|::mul(|nat|::mul(divisor, divisor), divisor))), |nat|::add(|nat|::mul(gap, |nat|::add(|nat|::add(|nat|::mul(divisor, divisor), |nat|::mul(factor, divisor)), |nat|::mul(factor, factor))), |nat|::mul(gap, |nat|::add(|nat|::add(|nat|::mul(divisor, divisor), |nat|::mul(factor, divisor)), |nat|::mul(factor, factor))))))) {
     cube_difference(factor, divisor, gap);
     distribute_room(
         cube(divisor),
@@ -92,8 +91,7 @@ public machine valid(
     gap: |nat|::Nat
 )
     requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, |nat|::add(factor, gap)), |nat|::Nat::Zero)
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, expansion(factor, gap).scale), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, expansion(factor, gap).offset), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(expansion(factor, gap).scale, |nat|::add(expansion(factor, gap).weight, expansion(factor, gap).room))
-{
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, expansion(factor, gap).scale), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, expansion(factor, gap).offset), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(expansion(factor, gap).scale, |nat|::add(expansion(factor, gap).weight, expansion(factor, gap).room)) {
     let divisor: |nat|::Nat = |nat|::add(factor, gap);
     room_identity(factor, divisor, gap);
     |limit|::positive_sum(divisor, |nat|::add(|nat|::add(gap, gap), gap));
@@ -123,8 +121,7 @@ machine scale_prefix(
     product: |nat|::Nat
 )
     requires |proof|::Identity::<|nat|::Nat>(constant, |nat|::add(|nat|::add(lower, lower), lower))
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(constant, product), |nat|::mul(lower, |nat|::add(|nat|::add(product, product), product)))
-{
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(constant, product), |nat|::mul(lower, |nat|::add(|nat|::add(product, product), product))) {
 }
 
 machine scale_width(
@@ -134,8 +131,7 @@ machine scale_width(
     rest: |nat|::Nat
 )
     requires |proof|::Identity::<|nat|::Nat>(weight, |nat|::add(width, width))
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(weight, |nat|::add(product, rest)), |nat|::mul(|nat|::add(width, width), |nat|::add(product, rest)))
-{
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::mul(weight, |nat|::add(product, rest)), |nat|::mul(|nat|::add(width, width), |nat|::add(product, rest))) {
 }
 
 machine numerators(
@@ -149,8 +145,7 @@ machine numerators(
     residual: |nat|::Nat
 )
     requires |proof|::Identity::<|nat|::Nat>(constant, |nat|::add(|nat|::add(lower, lower), lower)), |proof|::Identity::<|nat|::Nat>(weight, |nat|::add(width, width)), |proof|::Identity::<|nat|::Nat>(upper, |nat|::add(lower, width)), |proof|::Identity::<|nat|::Nat>(product, |nat|::add(|nat|::add(rest, rest), residual))
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(|nat|::mul(constant, product), |nat|::mul(weight, |nat|::add(product, rest))), |nat|::add(|nat|::mul(lower, |nat|::add(|nat|::add(product, product), product)), |nat|::mul(weight, |nat|::add(product, rest)))), |proof|::Identity::<|nat|::Nat>(|nat|::mul(upper, |nat|::add(|nat|::add(product, product), product)), |nat|::add(|nat|::add(|nat|::mul(constant, product), |nat|::mul(weight, |nat|::add(product, rest))), |nat|::mul(width, residual)))
-{
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::add(|nat|::mul(constant, product), |nat|::mul(weight, |nat|::add(product, rest))), |nat|::add(|nat|::mul(lower, |nat|::add(|nat|::add(product, product), product)), |nat|::mul(weight, |nat|::add(product, rest)))), |proof|::Identity::<|nat|::Nat>(|nat|::mul(upper, |nat|::add(|nat|::add(product, product), product)), |nat|::add(|nat|::add(|nat|::mul(constant, product), |nat|::mul(weight, |nat|::add(product, rest))), |nat|::mul(width, residual))) {
     scale_prefix(constant, lower, product);
     scale_width(weight, width, product, rest);
     |taylor|::combine(lower, upper, width, product, rest, residual);
@@ -165,8 +160,7 @@ public machine enclosed(
     depth: |nat|::Nat
 )
     requires |proof|::Identity::<|nat|::Nat>(series.scale, triple(denominator)), |proof|::Identity::<|nat|::Nat>(series.constant, |nat|::add(|nat|::add(lower, lower), lower)), |proof|::Identity::<|nat|::Nat>(series.weight, |nat|::add(cube(series.factor), cube(series.factor))), |taylor|::Width(series.factor, lower, upper)
-    ensures |proof|::Identity::<|nat|::Nat>(|limit|::partial(series, depth).den, |nat|::mul(denominator, triple(|taylor|::bottom(depth, series.factor, series.divisor, series.offset)))), |proof|::Identity::<|nat|::Nat>(|limit|::partial(series, depth).num.pos, |nat|::add(|nat|::mul(lower, triple(|taylor|::bottom(depth, series.factor, series.divisor, series.offset))), increment(series, depth))), |proof|::Identity::<|nat|::Nat>(|nat|::mul(upper, triple(|taylor|::bottom(depth, series.factor, series.divisor, series.offset))), |nat|::add(|limit|::partial(series, depth).num.pos, |nat|::mul(cube(series.factor), |taylor|::slack(depth, series.factor, series.divisor, series.offset))))
-{
+    ensures |proof|::Identity::<|nat|::Nat>(|limit|::partial(series, depth).den, |nat|::mul(denominator, triple(|taylor|::bottom(depth, series.factor, series.divisor, series.offset)))), |proof|::Identity::<|nat|::Nat>(|limit|::partial(series, depth).num.pos, |nat|::add(|nat|::mul(lower, triple(|taylor|::bottom(depth, series.factor, series.divisor, series.offset))), increment(series, depth))), |proof|::Identity::<|nat|::Nat>(|nat|::mul(upper, triple(|taylor|::bottom(depth, series.factor, series.divisor, series.offset))), |nat|::add(|limit|::partial(series, depth).num.pos, |nat|::mul(cube(series.factor), |taylor|::slack(depth, series.factor, series.divisor, series.offset)))) {
     let factor: |nat|::Nat = series.factor;
     let divisor: |nat|::Nat = series.divisor;
     let offset: |nat|::Nat = series.offset;
@@ -190,8 +184,7 @@ machine lower_equation(
     denominator: |nat|::Nat
 )
     requires |taylor|::Scale(divisor, denominator), |taylor|::Quadratic(divisor, factor, denominator, lower)
-    ensures |proof|::Identity::<|nat|::Nat>(quadratic(factor, divisor), lower)
-{
+    ensures |proof|::Identity::<|nat|::Nat>(quadratic(factor, divisor), lower) {
 }
 
 machine equal_triples(
@@ -199,8 +192,7 @@ machine equal_triples(
     right: |nat|::Nat
 )
     requires |proof|::Identity::<|nat|::Nat>(left, right)
-    ensures |proof|::Identity::<|nat|::Nat>(triple(left), triple(right))
-{
+    ensures |proof|::Identity::<|nat|::Nat>(triple(left), triple(right)) {
 }
 
 public machine endpoints(
@@ -212,8 +204,7 @@ public machine endpoints(
     denominator: |nat|::Nat
 )
     requires |taylor|::Split(divisor, factor, gap), |taylor|::Scale(divisor, denominator), |taylor|::Quadratic(divisor, factor, denominator, lower), |taylor|::Width(factor, lower, upper)
-    ensures |proof|::Identity::<|nat|::Nat>(expansion(factor, gap).scale, triple(denominator)), |proof|::Identity::<|nat|::Nat>(expansion(factor, gap).constant, |nat|::add(|nat|::add(lower, lower), lower)), |proof|::Identity::<|nat|::Nat>(expansion(factor, gap).weight, |nat|::add(cube(factor), cube(factor))), |taylor|::Width(expansion(factor, gap).factor, lower, upper)
-{
+    ensures |proof|::Identity::<|nat|::Nat>(expansion(factor, gap).scale, triple(denominator)), |proof|::Identity::<|nat|::Nat>(expansion(factor, gap).constant, |nat|::add(|nat|::add(lower, lower), lower)), |proof|::Identity::<|nat|::Nat>(expansion(factor, gap).weight, |nat|::add(cube(factor), cube(factor))), |taylor|::Width(expansion(factor, gap).factor, lower, upper) {
     |taylor|::first_ratio(divisor, factor, gap);
     lower_equation(factor, divisor, lower, denominator);
     equal_triples(quadratic(factor, |nat|::add(factor, gap)), lower);
@@ -228,8 +219,7 @@ public machine accuracy(
     more: |nat|::Nat
 )
     requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, |nat|::add(factor, gap)), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, precision), |nat|::Nat::Zero)
-    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, |limit|::partial(expansion(factor, gap), precision).den), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, |limit|::partial(expansion(factor, gap), |nat|::add(precision, more)).den), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|rational_bounds|::excess(|limit|::partial(expansion(factor, gap), precision), |limit|::partial(expansion(factor, gap), |nat|::add(precision, more)), |nat|::Nat::Succ { prev: |nat|::Nat::Zero }, precision), |nat|::Nat::Zero)
-{
+    ensures |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, |limit|::partial(expansion(factor, gap), precision).den), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, |limit|::partial(expansion(factor, gap), |nat|::add(precision, more)).den), |nat|::Nat::Zero), |proof|::Identity::<|nat|::Nat>(|rational_bounds|::excess(|limit|::partial(expansion(factor, gap), precision), |limit|::partial(expansion(factor, gap), |nat|::add(precision, more)), |nat|::Nat::Succ { prev: |nat|::Nat::Zero }, precision), |nat|::Nat::Zero) {
     valid(factor, gap);
     let series: |limit|::Series = expansion(factor, gap);
     |limit|::positive(series, precision);

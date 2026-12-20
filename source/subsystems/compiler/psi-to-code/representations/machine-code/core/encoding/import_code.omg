@@ -55,8 +55,7 @@ public machine digest32_eq(
         i: u64
     ) -> bool
         requires i <= 32u64
-        terminates by 32u64 - i
-    {
+        terminates by 32u64 - i {
         transition i < 32u64 {
             true ->
                 match a[i] == b[i] {
@@ -91,8 +90,7 @@ public machine import_program_find_unique_body(
         found_idx: u64
     ) -> |lay|::OptIndex
         requires i <= imports.length
-        terminates by imports.length - i
-    {
+        terminates by imports.length - i {
         transition i < imports.length {
             true ->
                 match digest32_eq(@imports[i].identity_digest, identity_digest) {
@@ -120,8 +118,7 @@ machine find_first_identity(
         i: u64
     ) -> |lay|::OptIndex
         requires i <= imports.length
-        terminates by imports.length - i
-    {
+        terminates by imports.length - i {
         transition i < imports.length {
             true ->
                 match digest32_eq(@imports[i].identity_digest, identity_digest) {
@@ -146,8 +143,7 @@ public machine import_program_join(
     res_b: [u8; 32],
     imports_b: @[EncodedImportRow]
 ) -> ImportJoinResult
-    requires len_a <= imports_a.length
-{
+    requires len_a <= imports_a.length {
     match target_a != target_b {
         true -> ImportJoinResult {
                 status: JOIN_ERR_TARGET_MISMATCH,
@@ -212,8 +208,7 @@ public machine import_program_join(
     ) -> |lay|::OptIndex
         requires i <= incoming.length
         requires new_count <= i
-        terminates by incoming.length - i
-    {
+        terminates by incoming.length - i {
         transition i < incoming.length {
             true -> {
                 let hit: |lay|::OptIndex = find_first_identity(existing, @incoming[i].identity_digest);
@@ -248,8 +243,7 @@ public machine import_program_join(
     ) -> u64
         requires cur_len <= dst.length
         requires i <= incoming.length
-        terminates by incoming.length - i
-    {
+        terminates by incoming.length - i {
         transition i < incoming.length {
             true -> {
                 let hit: |lay|::OptIndex = find_first_identity(@dst[0u64..cur_len], @incoming[i].identity_digest);

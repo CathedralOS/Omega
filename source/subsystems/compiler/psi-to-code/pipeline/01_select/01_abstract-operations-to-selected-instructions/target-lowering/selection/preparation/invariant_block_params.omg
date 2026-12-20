@@ -79,8 +79,7 @@ public data EliminationSummary [copy] {
 machine bit_for_block(
     block_index: u64
 ) -> u64
-    requires block_index < 64u64
-{
+    requires block_index < 64u64 {
     1u64 << block_index
 }
 
@@ -88,8 +87,7 @@ machine mask_has_block(
     mask: u64,
     block_index: u64
 ) -> bool
-    requires block_index < 64u64
-{
+    requires block_index < 64u64 {
     (mask & (1u64 << block_index)) != 0u64
 }
 
@@ -120,8 +118,7 @@ machine reach_step_edges_loop(
     cursor: u64
 ) -> u64
     requires edge_count <= edges.length && block_count <= 64u64 && cursor <= edge_count
-    terminates by edge_count - cursor
-{
+    terminates by edge_count - cursor {
     transition cursor < edge_count {
         false -> reachable_mask,
         _ -> {
@@ -146,8 +143,7 @@ machine reach_passes_loop(
     remaining_passes: u64
 ) -> u64
     requires edge_count <= edges.length && block_count <= 64u64
-    terminates by remaining_passes
-{
+    terminates by remaining_passes {
     transition remaining_passes > 0u64 {
         false -> reachable_mask,
         _ -> {
@@ -167,8 +163,7 @@ machine edges_within_block_bounds_loop(
     cursor: u64
 ) -> bool
     requires edge_count <= edges.length && cursor <= edge_count
-    terminates by edge_count - cursor
-{
+    terminates by edge_count - cursor {
     transition cursor < edge_count {
         false -> true,
         _ -> {
@@ -190,8 +185,7 @@ machine initialize_dominator_masks_loop(
 )
     requires block_count <= 64u64 && entry_block < block_count
     requires block_count <= dominator_masks.length && cursor <= block_count
-    terminates by block_count - cursor
-{
+    terminates by block_count - cursor {
     transition cursor < block_count {
         false -> {},
         _ -> {
@@ -221,8 +215,7 @@ machine intersect_reachable_predecessors_loop(
 ) -> u64
     requires edge_count <= edges.length && block_count <= 64u64 && block_count <= dominator_masks.length
     requires target_block < block_count && cursor <= edge_count
-    terminates by edge_count - cursor
-{
+    terminates by edge_count - cursor {
     transition cursor < edge_count {
         false ->
             match saw_predecessor {
@@ -283,8 +276,7 @@ machine relax_dominators_once_loop(
 ) -> bool
     requires edge_count <= edges.length && block_count <= 64u64 && block_count <= dominator_masks.length
     requires cursor <= block_count
-    terminates by block_count - cursor
-{
+    terminates by block_count - cursor {
     transition cursor < block_count {
         false -> changed,
         _ -> {
@@ -330,8 +322,7 @@ machine relax_dominators_passes_loop(
     remaining_passes: u64
 )
     requires edge_count <= edges.length && block_count <= 64u64 && block_count <= dominator_masks.length
-    terminates by remaining_passes
-{
+    terminates by remaining_passes {
     transition remaining_passes > 0u64 {
         false -> {},
         _ -> {
@@ -353,8 +344,7 @@ public machine compute_cfg_dominance(
     edge_count: u64,
     dominator_masks: @mutable [u64]
 ) -> u64
-    requires edge_count <= edges.length
-{
+    requires edge_count <= edges.length {
     match block_count == 0u64 || block_count > 64u64 || entry_block >= block_count || block_count > dominator_masks.length {
         true -> 0u64,
         _ ->
@@ -378,8 +368,7 @@ public machine dominates(
     dominator_block: u64,
     target_block: u64
 ) -> bool
-    requires block_count <= 64u64 && block_count <= dominator_masks.length
-{
+    requires block_count <= 64u64 && block_count <= dominator_masks.length {
     match dominator_block < block_count && target_block < block_count {
         false -> false,
         _ ->
@@ -397,8 +386,7 @@ public machine strictly_dominates(
     dominator_block: u64,
     target_block: u64
 ) -> bool
-    requires block_count <= 64u64 && block_count <= dominator_masks.length
-{
+    requires block_count <= 64u64 && block_count <= dominator_masks.length {
     dominator_block != target_block && dominates(reachable_mask, dominator_masks, block_count, dominator_block, target_block)
 }
 
@@ -412,8 +400,7 @@ machine find_same_block_copy_loop(
 ) -> u64
     requires copy_count <= copies.length && cursor <= copy_count
     ensures result <= copy_count
-    terminates by copy_count - cursor
-{
+    terminates by copy_count - cursor {
     transition cursor < copy_count {
         false -> copy_count,
         _ -> {
@@ -437,8 +424,7 @@ machine unwrap_same_block_view_copy_loop(
     remaining_hops: u64
 ) -> u32
     requires copy_count <= copies.length
-    terminates by remaining_hops
-{
+    terminates by remaining_hops {
     transition remaining_hops > 0u64 {
         false -> place_identifier,
         _ -> {
@@ -469,8 +455,7 @@ public machine unwrap_same_block_view_copy(
     copies: @[SameBlockCopyRow],
     copy_count: u64
 ) -> u32
-    requires copy_count <= copies.length
-{
+    requires copy_count <= copies.length {
     unwrap_same_block_view_copy_loop(place_identifier, predecessor_block, expected_type_hash, copies, copy_count, copy_count)
 }
 
@@ -483,8 +468,7 @@ machine block_has_reachable_case_predecessor_loop(
     cursor: u64
 ) -> bool
     requires edge_count <= edges.length && block_count <= 64u64 && cursor <= edge_count
-    terminates by edge_count - cursor
-{
+    terminates by edge_count - cursor {
     transition cursor < edge_count {
         false -> false,
         _ -> {
@@ -508,8 +492,7 @@ machine parameter_is_eligible(
     edge_count: u64,
     is_scalar_mode: bool
 ) -> bool
-    requires edge_count <= edges.length && block_count <= 64u64
-{
+    requires edge_count <= edges.length && block_count <= 64u64 {
     match parameter.block_index < block_count {
         false -> false,
         _ -> {
@@ -545,8 +528,7 @@ machine inspect_edge_bindings_for_parameter_loop(
     found_argument: u32
 ) -> EdgeBindingCheck
     requires binding_count <= edge_bindings.length && cursor <= binding_count
-    terminates by binding_count - cursor
-{
+    terminates by binding_count - cursor {
     transition cursor < binding_count {
         false -> EdgeBindingCheck {
                 valid: found_count == 1u64,
@@ -606,8 +588,7 @@ machine validate_all_incoming_edges_for_parameter_loop(
 ) -> bool
     requires block_count <= 64u64 && edge_count <= edges.length
     requires binding_count <= edge_bindings.length && cursor <= edge_count
-    terminates by edge_count - cursor
-{
+    terminates by edge_count - cursor {
     transition cursor < edge_count {
         false -> saw_incoming_edge,
         _ -> {
@@ -672,8 +653,7 @@ machine find_candidate_index_loop(
     requires parameter_count <= parameters.length && parameter_count <= eligible_flags.length
     requires cursor <= parameter_count
     ensures result <= parameter_count
-    terminates by parameter_count - cursor
-{
+    terminates by parameter_count - cursor {
     transition cursor < parameter_count {
         false -> parameter_count,
         _ ->
@@ -704,8 +684,7 @@ machine initialize_pass1_states_loop(
     requires parameter_count <= parameters.length && parameter_count <= eligible_flags.length
     requires parameter_count <= incoming_valid_flags.length && parameter_count <= pass1_states.length
     requires cursor <= parameter_count
-    terminates by parameter_count - cursor
-{
+    terminates by parameter_count - cursor {
     transition cursor < parameter_count {
         false -> {},
         _ -> {
@@ -774,8 +753,7 @@ machine evaluate_pass1_for_parameter_loop(
     requires copy_count <= copies.length && parameter_count <= parameters.length
     requires parameter_count <= eligible_flags.length && parameter_count <= pass1_states.length
     requires cursor <= edge_count
-    terminates by edge_count - cursor
-{
+    terminates by edge_count - cursor {
     transition cursor < edge_count && accumulated.state != LATTICE_BOTTOM {
         false -> accumulated,
         _ -> {
@@ -879,8 +857,7 @@ machine pass1_step_all_parameters_loop(
     requires copy_count <= copies.length && parameter_count <= parameters.length
     requires parameter_count <= eligible_flags.length && parameter_count <= pass1_states.length
     requires cursor <= parameter_count
-    terminates by parameter_count - cursor
-{
+    terminates by parameter_count - cursor {
     transition cursor < parameter_count {
         false -> {},
         _ -> {
@@ -963,8 +940,7 @@ machine pass1_fixpoint_loop(
     requires block_count <= 64u64 && edge_count <= edges.length && binding_count <= edge_bindings.length
     requires copy_count <= copies.length && parameter_count <= parameters.length
     requires parameter_count <= eligible_flags.length && parameter_count <= pass1_states.length
-    terminates by remaining_rounds
-{
+    terminates by remaining_rounds {
     transition remaining_rounds > 0u64 {
         false -> {},
         _ -> {
@@ -1014,8 +990,7 @@ machine initialize_pass2_states_loop(
     requires parameter_count <= incoming_valid_flags.length
     requires parameter_count <= pass1_states.length && parameter_count <= pass2_states.length
     requires cursor <= parameter_count
-    terminates by parameter_count - cursor
-{
+    terminates by parameter_count - cursor {
     transition cursor < parameter_count {
         false -> {},
         _ -> {
@@ -1055,8 +1030,7 @@ machine evaluate_pass2_for_parameter_loop(
     requires parameter_count <= eligible_flags.length
     requires parameter_count <= pass1_states.length && parameter_count <= pass2_states.length
     requires cursor <= edge_count
-    terminates by edge_count - cursor
-{
+    terminates by edge_count - cursor {
     transition cursor < edge_count && accumulated.state != LATTICE_BOTTOM {
         false -> accumulated,
         _ -> {
@@ -1180,8 +1154,7 @@ machine pass2_step_all_parameters_loop(
     requires parameter_count <= eligible_flags.length
     requires parameter_count <= pass1_states.length && parameter_count <= pass2_states.length
     requires cursor <= parameter_count
-    terminates by parameter_count - cursor
-{
+    terminates by parameter_count - cursor {
     transition cursor < parameter_count {
         false -> {},
         _ -> {
@@ -1274,8 +1247,7 @@ machine pass2_fixpoint_loop(
     requires copy_count <= copies.length && parameter_count <= parameters.length
     requires parameter_count <= eligible_flags.length
     requires parameter_count <= pass1_states.length && parameter_count <= pass2_states.length
-    terminates by remaining_rounds
-{
+    terminates by remaining_rounds {
     transition remaining_rounds > 0u64 {
         false -> {},
         _ -> {
@@ -1327,8 +1299,7 @@ machine find_definition_site_loop(
 ) -> u64
     requires definition_count <= definition_sites.length && cursor <= definition_count
     ensures result <= definition_count
-    terminates by definition_count - cursor
-{
+    terminates by definition_count - cursor {
     transition cursor < definition_count {
         false -> definition_count,
         _ ->
@@ -1360,8 +1331,7 @@ machine select_resolved_roots_loop(
     requires parameter_count <= pass2_states.length && parameter_count <= resolved_flags.length
     requires parameter_count <= resolved_roots.length && parameter_count <= resolved_root_blocks.length
     requires cursor <= parameter_count
-    terminates by parameter_count - cursor
-{
+    terminates by parameter_count - cursor {
     transition cursor < parameter_count {
         false -> {},
         _ -> {
@@ -1431,8 +1401,7 @@ machine copy_bool_slice_loop(
 )
     requires flag_count <= source_flags.length && flag_count <= destination_flags.length
     requires cursor <= flag_count
-    terminates by flag_count - cursor
-{
+    terminates by flag_count - cursor {
     transition cursor < flag_count {
         false -> {},
         _ -> {
@@ -1451,8 +1420,7 @@ machine identifier_is_resolved_loop(
 ) -> bool
     requires parameter_count <= parameters.length && parameter_count <= resolved_flags.length
     requires cursor <= parameter_count
-    terminates by parameter_count - cursor
-{
+    terminates by parameter_count - cursor {
     transition cursor < parameter_count {
         false -> false,
         _ ->
@@ -1474,8 +1442,7 @@ machine drop_chained_resolutions_once_loop(
     requires parameter_count <= parameters.length && parameter_count <= snapshot_resolved_flags.length
     requires parameter_count <= resolved_flags.length && parameter_count <= resolved_roots.length
     requires cursor <= parameter_count
-    terminates by parameter_count - cursor
-{
+    terminates by parameter_count - cursor {
     transition cursor < parameter_count {
         false -> {},
         _ -> {
@@ -1505,8 +1472,7 @@ machine chain_guard_fixpoint_loop(
 )
     requires parameter_count <= parameters.length && parameter_count <= snapshot_resolved_flags.length
     requires parameter_count <= resolved_flags.length && parameter_count <= resolved_roots.length
-    terminates by remaining_rounds
-{
+    terminates by remaining_rounds {
     transition remaining_rounds > 0u64 {
         false -> {},
         _ -> {
@@ -1527,8 +1493,7 @@ machine find_resolved_index_by_identifier_loop(
     requires parameter_count <= parameters.length && parameter_count <= resolved_flags.length
     requires cursor <= parameter_count
     ensures result <= parameter_count
-    terminates by parameter_count - cursor
-{
+    terminates by parameter_count - cursor {
     transition cursor < parameter_count {
         false -> parameter_count,
         _ ->
@@ -1559,8 +1524,7 @@ machine audit_all_uses_loop(
     requires use_count <= uses.length && cursor <= use_count
     requires parameter_count <= parameters.length && parameter_count <= resolved_flags.length
     requires parameter_count <= resolved_roots.length && parameter_count <= resolved_root_blocks.length
-    terminates by use_count - cursor
-{
+    terminates by use_count - cursor {
     transition cursor < use_count {
         false -> {},
         _ -> {
@@ -1612,8 +1576,7 @@ machine count_prior_surviving_in_block_loop(
 ) -> u32
     requires limit_index <= parameters.length && limit_index <= resolved_flags.length
     requires cursor <= limit_index && limit_index <= 1024u64 && count_so_far <= 1024u32
-    terminates by limit_index - cursor
-{
+    terminates by limit_index - cursor {
     transition cursor < limit_index {
         false -> count_so_far,
         _ -> {
@@ -1640,8 +1603,7 @@ machine renumber_surviving_positions_loop(
     requires parameter_count <= parameters.length && parameter_count <= resolved_flags.length
     requires parameter_count <= output_positions.length && cursor <= parameter_count
     requires eliminated_count <= cursor && surviving_count <= cursor
-    terminates by parameter_count - cursor
-{
+    terminates by parameter_count - cursor {
     transition cursor < parameter_count {
         false -> EliminationSummary {
                 eliminated_count: eliminated_count,
@@ -1685,8 +1647,7 @@ machine has_non_entry_parameter_loop(
     cursor: u64
 ) -> bool
     requires parameter_count <= parameters.length && cursor <= parameter_count
-    terminates by parameter_count - cursor
-{
+    terminates by parameter_count - cursor {
     transition cursor < parameter_count {
         false -> false,
         _ ->
@@ -1703,8 +1664,7 @@ machine clear_resolved_flags_loop(
     cursor: u64
 )
     requires parameter_count <= resolved_flags.length && cursor <= parameter_count
-    terminates by parameter_count - cursor
-{
+    terminates by parameter_count - cursor {
     transition cursor < parameter_count {
         false -> {},
         _ -> {
@@ -1750,8 +1710,7 @@ public machine solve_invariant_block_parameters(
     requires parameter_count <= eligible_flags.length && parameter_count <= incoming_valid_flags.length
     requires parameter_count <= pass1_states.length && parameter_count <= pass2_states.length
     requires parameter_count <= resolved_flags.length && parameter_count <= resolved_roots.length
-    requires parameter_count <= resolved_root_blocks.length && parameter_count <= output_positions.length
-{
+    requires parameter_count <= resolved_root_blocks.length && parameter_count <= output_positions.length {
     match parameter_count == 0u64 {
         true -> EliminationSummary { eliminated_count: 0u64, surviving_count: 0u64 },
         _ ->
@@ -1885,17 +1844,9 @@ public machine build_dominator_euler_from_idom_into(
     zero_bool_slice(reachable, 0u64);
     zero_u64_slice(tin, 0u64);
     zero_u64_slice(tout, 0u64);
-    let scratch_ok: bool = block_count <= 4611686018427387903u64
-        && entry_block < block_count
-        && block_count <= idom.length
-        && block_count <= reachable.length
-        && block_count <= tin.length
-        && block_count <= tout.length
-        && block_count < child_offsets.length
-        && block_count <= child_cursors.length
-        && block_count <= child_targets.length
-        && block_count <= stack_nodes.length
-        && block_count <= stack_cursors.length;
+    let scratch_ok: bool = block_count <= 4611686018427387903u64 && entry_block < block_count && block_count <= idom.length && block_count <= reachable.length
+        && block_count <= tin.length && block_count <= tout.length && block_count < child_offsets.length && block_count <= child_cursors.length
+        && block_count <= child_targets.length && block_count <= stack_nodes.length && block_count <= stack_cursors.length;
     match scratch_ok {
         false -> false,
         true -> {
@@ -1909,18 +1860,7 @@ public machine build_dominator_euler_from_idom_into(
             stack_nodes[0u64] = entry_block;
             stack_cursors[0u64] = child_offsets[entry_block];
             let step_budget: u64 = block_count * 4u64;
-            euler_dfs(
-                block_count,
-                @child_offsets[..],
-                @child_targets[..],
-                stack_nodes,
-                stack_cursors,
-                1u64,
-                2u64,
-                tin,
-                tout,
-                step_budget
-            );
+            euler_dfs(block_count, @child_offsets[..], @child_targets[..], stack_nodes, stack_cursors, 1u64, 2u64, tin, tout, step_budget);
             true
         }
     }
@@ -1930,8 +1870,7 @@ public machine build_dominator_euler_from_idom_into(
         slot_index: u64
     )
         requires slot_index <= buf.length
-        terminates by buf.length - slot_index
-    {
+        terminates by buf.length - slot_index {
         transition slot_index < buf.length {
             false -> {},
             true -> {
@@ -1946,8 +1885,7 @@ public machine build_dominator_euler_from_idom_into(
         slot_index: u64
     )
         requires slot_index <= buf.length
-        terminates by buf.length - slot_index
-    {
+        terminates by buf.length - slot_index {
         transition slot_index < buf.length {
             false -> {},
             true -> {
@@ -1964,8 +1902,7 @@ public machine build_dominator_euler_from_idom_into(
         block_index: u64
     )
         requires block_count <= idom.length && block_count <= reachable.length && block_index <= block_count
-        terminates by block_count - block_index
-    {
+        terminates by block_count - block_index {
         transition block_index < block_count {
             false -> {},
             true -> {
@@ -1981,8 +1918,7 @@ public machine build_dominator_euler_from_idom_into(
         slot_index: u64
     )
         requires limit_count <= offsets.length && slot_index <= limit_count
-        terminates by limit_count - slot_index
-    {
+        terminates by limit_count - slot_index {
         transition slot_index < limit_count {
             false -> {},
             true -> {
@@ -2000,8 +1936,7 @@ public machine build_dominator_euler_from_idom_into(
         block_index: u64
     )
         requires block_count <= idom.length && block_count < child_offsets.length && block_index <= block_count
-        terminates by block_count - block_index
-    {
+        terminates by block_count - block_index {
         transition block_index < block_count {
             false -> {},
             true -> {
@@ -2030,8 +1965,7 @@ public machine build_dominator_euler_from_idom_into(
         block_index: u64
     )
         requires block_count < offsets.length && block_count <= cursors.length && block_index <= block_count
-        terminates by block_count - block_index
-    {
+        terminates by block_count - block_index {
         transition block_index < block_count {
             false -> {},
             true -> {
@@ -2060,8 +1994,7 @@ public machine build_dominator_euler_from_idom_into(
         block_index: u64
     )
         requires block_count <= idom.length && block_count <= cursors.length && block_count <= targets.length && block_index <= block_count
-        terminates by block_count - block_index
-    {
+        terminates by block_count - block_index {
         transition block_index < block_count {
             false -> {},
             true -> {
@@ -2103,8 +2036,7 @@ public machine build_dominator_euler_from_idom_into(
             && block_count <= tin.length
             && block_count <= tout.length
             && stack_depth <= block_count
-        terminates by budget
-    {
+        terminates by budget {
         transition stack_depth == 0u64 || budget == 0u64 {
             true -> {},
             false -> {
@@ -2120,8 +2052,8 @@ public machine build_dominator_euler_from_idom_into(
                             true -> {
                                 let child_index: u64 = child_targets[cursor_index];
                                 stack_cursors[top_index] = cursor_index + 1u64;
-                                match child_index < block_count && child_index < tin.length && child_index < child_offsets.length
-                                        && tin[child_index] == 0u64 && timer < 18446744073709551615u64 {
+                                match child_index < block_count && child_index < tin.length && child_index < child_offsets.length && tin[child_index] == 0u64
+                                        && timer < 18446744073709551615u64 {
                                     true -> {
                                         tin[child_index] = timer;
                                         stack_nodes[stack_depth] = child_index;
@@ -2223,8 +2155,8 @@ public machine euler_slices_dominates(
     dominator: u64,
     node: u64
 ) -> bool {
-    match dominator < block_count && node < block_count && dominator < reachable.length && node < reachable.length
-            && dominator < tin.length && node < tin.length && dominator < tout.length && node < tout.length {
+    match dominator < block_count && node < block_count && dominator < reachable.length && node < reachable.length && dominator < tin.length && node < tin.length
+            && dominator < tout.length && node < tout.length {
         false -> false,
         true -> reachable[dominator] && reachable[node] && tin[dominator] <= tin[node] && tout[node] <= tout[dominator]
     }

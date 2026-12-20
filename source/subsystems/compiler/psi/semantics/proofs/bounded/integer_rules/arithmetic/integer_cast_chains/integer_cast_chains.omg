@@ -86,24 +86,21 @@ public machine carrier_eq(
     a: CastCarrier,
     b: CastCarrier
 ) -> bool
-    reaches none
-{
+    reaches none {
     a.kind == b.kind && a.is_signed == b.is_signed && a.bits == b.bits && a.param_id == b.param_id
 }
 
 public machine is_fixed_native(
     c: CastCarrier
 ) -> bool
-    reaches none
-{
+    reaches none {
     c.kind == 0u8 && (c.bits == 8u32 || c.bits == 16u32 || c.bits == 32u32 || c.bits == 63u32)
 }
 
 public machine cast_chain_interval(
     c: CastCarrier
 ) -> IntervalBound
-    reaches none
-{
+    reaches none {
     match c.kind {
         0u8 ->
             match c.bits {
@@ -214,8 +211,7 @@ public machine can_widen_to(
     src: CastCarrier,
     dst: CastCarrier
 ) -> bool
-    reaches none
-{
+    reaches none {
     let si: IntervalBound = cast_chain_interval(src);
     let di: IntervalBound = cast_chain_interval(dst);
     match si.valid && di.valid {
@@ -231,8 +227,7 @@ public machine can_widen_to(
 machine is_exact_cast_carrier(
     c: CastCarrier
 ) -> bool
-    reaches none
-{
+    reaches none {
     c.kind == CARRIER_PARAM_WIDTH || cast_chain_interval(c).valid
 }
 
@@ -240,8 +235,7 @@ public machine can_exact_cast_to(
     src: CastCarrier,
     dst: CastCarrier
 ) -> bool
-    reaches none
-{
+    reaches none {
     match carrier_eq(src, dst) {
         true -> false,
         _ -> is_exact_cast_carrier(src) && is_exact_cast_carrier(dst)
@@ -252,8 +246,7 @@ public machine parameter_width_target(
     src: CastCarrier,
     dst: CastCarrier
 ) -> bool
-    reaches none
-{
+    reaches none {
     is_fixed_native(src) && dst.kind == 2u8 && can_exact_cast_to(src, dst)
 }
 
@@ -261,8 +254,7 @@ public machine partial_cast(
     src: CastCarrier,
     dst: CastCarrier
 ) -> bool
-    reaches none
-{
+    reaches none {
     match parameter_width_target(src, dst) {
         true -> true,
         _ -> {
@@ -277,8 +269,7 @@ public machine strict_widen(
     src: CastCarrier,
     dst: CastCarrier
 ) -> bool
-    reaches none
-{
+    reaches none {
     let si: IntervalBound = cast_chain_interval(src);
     let di: IntervalBound = cast_chain_interval(dst);
     si.valid && di.valid && !carrier_eq(src, dst) && can_widen_to(src, dst)
@@ -292,8 +283,7 @@ machine seen_contains_loop(
 ) -> bool
     requires idx <= seen.length
     reaches none
-    terminates by seen.length - idx
-{
+    terminates by seen.length - idx {
     match idx >= len || idx >= seen.length {
         true -> false,
         _ ->
@@ -307,8 +297,7 @@ machine seen_contains_loop(
 machine fail_cast_chain(
     err_code: u8
 ) -> CheckedCastChain
-    reaches none
-{
+    reaches none {
     let zc: CastCarrier = CastCarrier { kind: 0u8, is_signed: false, bits: 0u32, param_id: 0u32 };
     CheckedCastChain {
         ok: false,
@@ -342,8 +331,7 @@ machine check_cast_steps_loop(
 ) -> CheckedCastChain
     requires idx <= steps.length
     reaches none
-    terminates by steps.length - idx
-{
+    terminates by steps.length - idx {
     match idx >= steps.length {
         true ->
             match cur_val_id == target_id {
@@ -481,8 +469,7 @@ public machine check_integer_cast_chain_witness_slice(
     steps: @[CastStepAxiom],
     seen: @mutable [u32]
 ) -> CheckedCastChain
-    reaches none
-{
+    reaches none {
     let ri: IntervalBound = cast_chain_interval(root_carrier);
     match ri.valid {
         false -> fail_cast_chain(ERR_UNSUPPORTED_CARRIER),
@@ -522,8 +509,7 @@ public machine check_integer_cast_chain_witness(
     target_id: u32,
     steps: @[CastStepAxiom]
 ) -> CheckedCastChain
-    reaches none
-{
+    reaches none {
     mutable seen: [u32; 16];
     check_integer_cast_chain_witness_slice(root_id, root_carrier, target_id, steps, @mutable seen[..])
 }
@@ -532,8 +518,7 @@ machine endpoint_eq(
     a: RelEndpoint,
     b: RelEndpoint
 ) -> bool
-    reaches none
-{
+    reaches none {
     a.is_value == b.is_value && a.val_id == b.val_id && a.lit_val == b.lit_val && carrier_eq(a.carrier, b.carrier)
 }
 
@@ -541,8 +526,7 @@ machine lit_fits_carrier(
     c: CastCarrier,
     v: i64
 ) -> bool
-    reaches none
-{
+    reaches none {
     let iv: IntervalBound = cast_chain_interval(c);
     iv.valid && (!iv.has_min || v >= iv.min_val) && (!iv.has_max || v <= iv.max_val)
 }
@@ -552,8 +536,7 @@ machine endpoint_valid_for_rel(
     rel_carrier: CastCarrier,
     ep: RelEndpoint
 ) -> bool
-    reaches none
-{
+    reaches none {
     match rel_is_math {
         true -> true,
         _ ->
@@ -570,8 +553,7 @@ public machine check_integer_cast_bound_conversion(
     root_bound: SimpleRel,
     conclusion: SimpleRel
 ) -> bool
-    reaches none
-{
+    reaches none {
     match chain.ok {
         false -> false,
         _ -> {
@@ -648,8 +630,7 @@ machine endpoint_matches_lifted(
     fixed_ep: RelEndpoint,
     math_ep: RelEndpoint
 ) -> bool
-    reaches none
-{
+    reaches none {
     match fixed_ep.is_value && math_ep.is_value {
         true -> fixed_ep.val_id == math_ep.val_id && carrier_eq(fixed_ep.carrier, math_ep.carrier),
         _ -> !fixed_ep.is_value && !math_ep.is_value && fixed_ep.lit_val == math_ep.lit_val
@@ -660,8 +641,7 @@ public machine propositions_match_under_math_normalization(
     retained: SimpleRel,
     requested: SimpleRel
 ) -> bool
-    reaches none
-{
+    reaches none {
     match retained.kind != requested.kind {
         true -> false,
         _ ->

@@ -10,8 +10,7 @@ public trait BoundedForbiddenRootChainsTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         false -> {
@@ -22,8 +21,7 @@ machine assert_true(
 
 public machine test_solve_divisor_and_evidence_count()
     satisfies BoundedForbiddenRootChainsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let lits_mask: [bool; 8] = [true, false, true, false, false, false, false, false];
     assert_true(|frc|::expected_branch_evidence_len(lits_mask, 3u64) == 5u64);
 
@@ -56,8 +54,7 @@ public machine test_solve_divisor_and_evidence_count()
 
 public machine test_eval_dividend_and_disjunct_3()
     satisfies BoundedForbiddenRootChainsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Forward dividend: (root * 3) - 5 at root = 4 => 7.
     let ops: [u64; 8] = [
         |frc|::BIN_MUL,
@@ -85,8 +82,7 @@ public machine test_eval_dividend_and_disjunct_3()
 
 public machine test_branch_classification_verdicts()
     satisfies BoundedForbiddenRootChainsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let z_outside: |frc|::SolveResult = |frc|::SolveResult { kind: |frc|::SOLVE_ROOT, root_val: -2i64 };
     let z_inside: |frc|::SolveResult = |frc|::SolveResult { kind: |frc|::SOLVE_ROOT, root_val: 1i64 };
     let m1_refuted: |frc|::SolveResult = |frc|::SolveResult { kind: |frc|::SOLVE_REFUTED, root_val: 0i64 };
@@ -110,8 +106,7 @@ public machine test_branch_classification_verdicts()
 
 public machine test_inline_forbidden_roots_and_interval_verdict()
     satisfies BoundedForbiddenRootChainsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Both roots 0 and -1 inside [-1, 0] with dividend(-1) == -128 -> sorted [-1, 0], INTERVAL_ALL_FORBIDDEN.
     let all_bad: |ifr|::InlineForbiddenRoots = |ifr|::collect_forbidden_roots(-1i64, 0i64, true, 0i64, true, -1i64, -128i64, -128i64);
     assert_true(all_bad.count == 2u8 && all_bad.roots[0u64] == -1i64 && all_bad.roots[1u64] == 0i64);
@@ -132,8 +127,7 @@ public machine test_inline_forbidden_roots_and_interval_verdict()
 
 public machine test_wired_all_forbidden_root_chains_entrypoints()
     satisfies BoundedForbiddenRootChainsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let enc0: |frc|::Disjunct3Encoding = |entrypoints|::forbidden_root_chains_encode_disjunct_3(0u64);
     assert_true(!enc0.has_inner_tag);
 
@@ -147,8 +141,7 @@ public machine test_wired_all_forbidden_root_chains_entrypoints()
 
 public machine test_unbounded_chains_and_full_i64_range()
     satisfies BoundedForbiddenRootChainsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Evidence length past 8-step cap AND past old mod-32 wrap (20 literal steps => 40, not 8!).
     mutable lits20: [bool; 20];
     fill_true_20(@mutable lits20[..], 0u64);
@@ -268,8 +261,7 @@ public machine test_unbounded_chains_and_full_i64_range()
         idx: u64
     )
         requires buf.length == 20u64 && idx <= 20u64
-        terminates by 20u64 - idx
-    {
+        terminates by 20u64 - idx {
         transition idx == 20u64 {
             true -> {},
             false -> {

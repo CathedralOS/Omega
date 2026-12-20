@@ -7,8 +7,7 @@ public machine branch_targets(
     term: |ir|::AbstractTerminatorEntry,
     slot: u64
 ) -> |ir|::AbstractTerminatorEntry
-    requires slot < |selected|::MAX_SELECTED_BLOCKS
-{
+    requires slot < |selected|::MAX_SELECTED_BLOCKS {
     mutable result: |ir|::AbstractTerminatorEntry = term;
     let base: u64 = |ir|::MAX_ABSTRACT_BLOCKS + 2 * slot;
     match term.terminator_kind == |ir|::ADMIT_TERM_BRANCH {
@@ -132,8 +131,7 @@ machine parallel_copy(
         scratch: @mutable Snapshots
     ) -> bool
         requires i <= rows.length
-        terminates by rows.length - i
-    {
+        terminates by rows.length - i {
         transition i < rows.length {
             false -> true,
             true -> {
@@ -159,8 +157,7 @@ machine parallel_copy(
         out: @mutable |selected|::SelectedInstructionProgram
     ) -> bool
         requires i <= rows.length
-        terminates by rows.length - i
-    {
+        terminates by rows.length - i {
         transition i < rows.length {
             false -> true,
             true -> {

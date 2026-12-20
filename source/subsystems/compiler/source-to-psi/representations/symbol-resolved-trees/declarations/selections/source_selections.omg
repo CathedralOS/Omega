@@ -74,8 +74,7 @@ public machine suffix_rebase_retain_base(
     r: SuffixRebase,
     occurrence: u64
 ) -> OptionalOccurrence
-    reaches none
-{
+    reaches none {
     match occurrence < r.source_frontier {
         true -> OptionalOccurrence { found: true, occurrence_id: occurrence },
         _ -> OptionalOccurrence { found: false, occurrence_id: 0u64 }
@@ -86,8 +85,7 @@ public machine suffix_rebase_extension(
     r: SuffixRebase,
     occurrence: u64
 ) -> OptionalOccurrence
-    reaches none
-{
+    reaches none {
     match occurrence >= r.source_frontier && occurrence < r.source_end {
         true -> {
             let offset: u64 = occurrence - r.source_frontier;
@@ -111,8 +109,7 @@ public machine suffix_rebase_appended(
     r: SuffixRebase,
     occurrence: u64
 ) -> OptionalOccurrence
-    reaches none
-{
+    reaches none {
     let base: OptionalOccurrence = suffix_rebase_retain_base(r, occurrence);
     match base.found {
         true -> base,
@@ -134,8 +131,7 @@ public machine ledger_record_resolved_in_partition(
 ) -> OccurrenceResult
     requires cur_len <= rows.length
     ensures result.new_len <= rows.length
-    reaches none
-{
+    reaches none {
     match selected_symbol.raw == |sym|::HANDLE_INVALID {
         true -> OccurrenceResult {
                 status: REC_ERR_INVALID_SYMBOL,
@@ -181,8 +177,7 @@ public machine ledger_record_resolved(
 ) -> OccurrenceResult
     requires cur_len <= rows.length
     ensures result.new_len <= rows.length
-    reaches none
-{
+    reaches none {
     ledger_record_resolved_in_partition(rows, cur_len, source_span, exposure, kind, false, 0u64, selected_symbol)
 }
 
@@ -198,8 +193,7 @@ public machine ledger_record_late_bound_in_partition(
 ) -> OccurrenceResult
     requires cur_len <= rows.length
     ensures result.new_len <= rows.length
-    reaches none
-{
+    reaches none {
     match cur_len < rows.length && cur_len < 4294967295u64 {
         true -> {
             rows[cur_len] = AuthoredDeclarationSelection {
@@ -237,8 +231,7 @@ public machine ledger_record_late_bound(
 ) -> OccurrenceResult
     requires cur_len <= rows.length
     ensures result.new_len <= rows.length
-    reaches none
-{
+    reaches none {
     ledger_record_late_bound_in_partition(rows, cur_len, source_span, exposure, kind, false, 0u64, late_binding)
 }
 
@@ -249,8 +242,7 @@ public machine ledger_source_coordinate_occurrence(
     exposure: u8,
     kind: u8
 ) -> OccurrenceResult
-    requires len <= rows.length
-{
+    requires len <= rows.length {
     scan(rows, len, source_span, exposure, kind, 0u64, false, 0u64, false, false)
 
     machine scan(
@@ -266,8 +258,7 @@ public machine ledger_source_coordinate_occurrence(
         partitioned: bool
     ) -> OccurrenceResult
         requires idx <= len && len <= rows.length
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx < len {
             true -> {
                 let row: AuthoredDeclarationSelection = rows[idx];
@@ -309,8 +300,7 @@ public machine ledger_resolved_occurrence(
     kind: u8,
     selected_symbol: |sym|::SymbolHandle
 ) -> OptionalOccurrence
-    requires len <= rows.length
-{
+    requires len <= rows.length {
     scan(rows, len, source_span, exposure, kind, selected_symbol, 0u64)
 
     machine scan(
@@ -323,8 +313,7 @@ public machine ledger_resolved_occurrence(
         idx: u64
     ) -> OptionalOccurrence
         requires idx <= len && len <= rows.length
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx < len {
             true -> {
                 let row: AuthoredDeclarationSelection = rows[idx];
@@ -346,8 +335,7 @@ public machine ledger_retain_top_level_static_argument_position(
     position: u64
 ) -> u8
     requires len <= rows.length
-    reaches none
-{
+    reaches none {
     match occurrence < len && rows[occurrence].occurrence_id == occurrence {
         false -> FIN_ERR_UNKNOWN_OCCURRENCE,
         true -> {
@@ -374,8 +362,7 @@ public machine ledger_finalize_late_bound(
     selected_symbol: |sym|::SymbolHandle
 ) -> u8
     requires len <= rows.length
-    reaches none
-{
+    reaches none {
     match selected_symbol.raw == |sym|::HANDLE_INVALID {
         true -> FIN_ERR_INVALID_SYMBOL,
         _ ->
@@ -407,8 +394,7 @@ public machine ledger_finalize_intrinsic(
     intrinsic: |ds|::AuthoredDeclarationSelectionIntrinsic
 ) -> u8
     requires len <= rows.length
-    reaches none
-{
+    reaches none {
     match occurrence < len && rows[occurrence].occurrence_id == occurrence {
         false -> FIN_ERR_UNKNOWN_OCCURRENCE,
         true -> {
@@ -439,8 +425,7 @@ public machine ledger_replace_prefix_and_rebase_suffix(
     out_rows: @mutable [AuthoredDeclarationSelection]
 ) -> SuffixRebaseResult
     requires source_len <= source_rows.length
-    requires dest_base_len <= dest_base_rows.length
-{
+    requires dest_base_len <= dest_base_rows.length {
     let empty_r: SuffixRebase = SuffixRebase {
         source_frontier: 0u64,
         source_end: 0u64,
@@ -493,8 +478,7 @@ public machine ledger_replace_prefix_and_rebase_suffix(
         idx: u64
     ) -> u8
         requires idx <= frontier && frontier <= src.length && frontier <= dst.length
-        terminates by frontier - idx
-    {
+        terminates by frontier - idx {
         transition idx < frontier {
             true -> {
                 let s: AuthoredDeclarationSelection = src[idx];
@@ -525,8 +509,7 @@ public machine ledger_replace_prefix_and_rebase_suffix(
         idx: u64
     )
         requires idx <= dst_len && dst_len <= dst.length && dst_len <= out.length
-        terminates by dst_len - idx
-    {
+        terminates by dst_len - idx {
         transition idx < dst_len {
             true -> {
                 out[idx] = dst[idx];
@@ -544,8 +527,7 @@ public machine ledger_replace_prefix_and_rebase_suffix(
     )
         requires idx <= ext_src.length && ext_src.length == ext_dst.length
         requires dest_frontier <= 4294967295u64 && ext_src.length <= 4294967295u64
-        terminates by ext_src.length - idx
-    {
+        terminates by ext_src.length - idx {
         transition idx < ext_src.length {
             true -> {
                 let s: AuthoredDeclarationSelection = ext_src[idx];

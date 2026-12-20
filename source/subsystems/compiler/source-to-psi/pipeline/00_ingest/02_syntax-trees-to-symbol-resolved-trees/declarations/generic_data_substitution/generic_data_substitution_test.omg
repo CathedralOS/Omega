@@ -15,8 +15,7 @@ machine assert_true(
     cond: bool
 )
     crashes? Trap
-    ensures cond
-{
+    ensures cond {
     match cond {
         true -> {},
         false -> {
@@ -27,8 +26,7 @@ machine assert_true(
 
 public machine test_variant_fact_verdict_and_short_circuit()
     satisfies GenericDataSubstitutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 0: self in Type1::Case1
     // 1: unknown integer predicate (Undecided)
     // 2: (0) && (1)
@@ -111,8 +109,7 @@ public machine test_variant_fact_verdict_and_short_circuit()
 
 public machine test_boolean_skeleton_folding()
     satisfies GenericDataSubstitutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(
         match |gds|::fold_boolean_and(|gds|::BoolOperandState::Symbolic, |gds|::BoolOperandState::KnownFalse) {
             |gds|::BooleanFoldAction::ReplaceFalse -> true,
@@ -153,8 +150,7 @@ public machine test_boolean_skeleton_folding()
 
 public machine test_lazy_const_bindings_and_guards()
     satisfies GenericDataSubstitutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let type_only: [|gds|::GenericArgKind; 2] = [|gds|::GenericArgKind::Named, |gds|::GenericArgKind::Composite];
     let with_const: [|gds|::GenericArgKind; 2] = [
         |gds|::GenericArgKind::Named,
@@ -170,8 +166,7 @@ public machine test_lazy_const_bindings_and_guards()
 
 public machine test_template_admission_and_domain_telescope()
     satisfies GenericDataSubstitutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ok_params: [|gdsa|::DataParamKind; 2] = [
         |gdsa|::DataParamKind::TypeParam,
         |gdsa|::DataParamKind::ValueParam
@@ -197,8 +192,7 @@ public machine test_template_admission_and_domain_telescope()
 
 public machine test_positional_lifetime_canonicalization()
     satisfies GenericDataSubstitutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let nested: [u64; 2] = [10u64, 20u64];
     let outer_args_same: [u64; 2] = [10u64, 20u64];
     let outer_params_diff: [u64; 2] = [1u64, 2u64];
@@ -226,8 +220,7 @@ public machine test_positional_lifetime_canonicalization()
 
 public machine test_closed_instance_rewrite_planning()
     satisfies GenericDataSubstitutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let existing: [|gdsa|::SynthesizedInstanceRow; 1] = [|gdsa|::SynthesizedInstanceRow { template_id: 5u32, arg_identity_hash: 777u64, display_name_hash: 900u64 }];
     let type_only: [|gdsa|::DataParamKind; 1] = [|gdsa|::DataParamKind::TypeParam];
     let with_const: [|gdsa|::DataParamKind; 2] = [
@@ -275,8 +268,7 @@ public machine test_closed_instance_rewrite_planning()
 
 public machine test_forest_constant_unique_binary_search()
     satisfies GenericDataSubstitutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let keys: [u64; 5] = [10u64, 20u64, 20u64, 35u64, 50u64];
     let hit_first: |gdc|::FoundOrdinal = |gdc|::find_forest_constant(@keys[..], 10u64);
     assert_true(hit_first.found && hit_first.ordinal == 0u64);
@@ -293,8 +285,7 @@ public machine test_forest_constant_unique_binary_search()
 
 public machine test_closed_const_expr_eval_and_anonymous_gating()
     satisfies GenericDataSubstitutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 0: anonymous 10
     // 1: anonymous 5
     // 2: (0) + (1) = 15 (stays anonymous!)
@@ -424,8 +415,7 @@ public machine test_closed_const_expr_eval_and_anonymous_gating()
 
 public machine test_fold_const_forest_dependency_cycle_and_private()
     satisfies GenericDataSubstitutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Forest 1: C0 = C1 + 2, C1 = 10 (literal), C2 = C3 (call custody -> carried)
     // Nodes:
     // 0: ConstRef(1)
@@ -635,8 +625,7 @@ public machine test_fold_const_forest_dependency_cycle_and_private()
 
 public machine test_const_fact_and_domain_alias_evaluation()
     satisfies GenericDataSubstitutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Fact nodes:
     // 0: SelfRef
     // 1: IntLit(0)
@@ -936,8 +925,7 @@ public machine test_const_fact_and_domain_alias_evaluation()
 
 public machine test_constructor_names_retain_exact_paths_and_normalize_spaced_paths()
     satisfies GenericDataSubstitutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable arena: |identifiers|::IdentifierTextArena;
     |identifiers|::ident_text_arena_init(@mutable arena);
     let authored: @[u8] = "Queue::Ready Queue :: Ready";
@@ -982,8 +970,7 @@ public machine test_constructor_names_retain_exact_paths_and_normalize_spaced_pa
         index: u64
     ) -> bool
         requires index <= expected.length
-        terminates by expected.length - index
-    {
+        terminates by expected.length - index {
         transition {
             actual.length != expected.length -> false,
             index == expected.length -> true,
@@ -995,8 +982,7 @@ public machine test_constructor_names_retain_exact_paths_and_normalize_spaced_pa
 
 public machine test_constructor_relabel_action_classification()
     satisfies GenericDataSubstitutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|constructors|::classify_constructor_relabel_action(|constructors|::EXPR_USE_OTHER, false, false, false, true, false, false, 2u32) == |constructors|::RELABEL_SKIP);
     assert_true(|constructors|::classify_constructor_relabel_action(|constructors|::EXPR_USE_BLOCK, false, false, false, false, false, false, 0u32) == |constructors|::RELABEL_DESCEND_BLOCK_TAIL);
     assert_true(|constructors|::classify_constructor_relabel_action(|constructors|::EXPR_USE_MATCH, false, false, false, false, false, false, 0u32) == |constructors|::RELABEL_DESCEND_MATCH_ARMS);
@@ -1014,8 +1000,7 @@ public machine test_constructor_relabel_action_classification()
 
 public machine test_membership_subject_type_peeling_and_cycle_guard()
     satisfies GenericDataSubstitutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let nodes: [|constructors|::TypeWrapNode; 4] = [
         |constructors|::TypeWrapNode { kind: |constructors|::TYPE_WRAP_REFERENCE, inner: 1u32 },
         |constructors|::TypeWrapNode { kind: |constructors|::TYPE_WRAP_CONSTRAINED, inner: 2u32 },
@@ -1032,8 +1017,7 @@ public machine test_membership_subject_type_peeling_and_cycle_guard()
 
 public machine test_pattern_destructure_fast_path_and_expected_source()
     satisfies GenericDataSubstitutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let scalar_arms: [u8; 3] = [
         |constructors|::MATCH_PATTERN_OTHER,
         |constructors|::MATCH_PATTERN_OTHER,
@@ -1058,8 +1042,7 @@ public machine test_pattern_destructure_fast_path_and_expected_source()
 
 public machine test_synthesis_lazy_const_and_fact_tables()
     satisfies GenericDataSubstitutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Const params without requires_facts: only const_expressions built; eval maps skipped.
     let no_facts: |gdsa|::InstanceMaterializationTables = |gdsa|::plan_instance_const_and_fact_tables(true, 0u64, 0u64);
     assert_true(no_facts.build_const_expressions);
@@ -1081,8 +1064,7 @@ public machine test_synthesis_lazy_const_and_fact_tables()
 
 public machine test_synthesis_round_storage_demand_planning()
     satisfies GenericDataSubstitutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(
         match |gdsa|::classify_round_storage_demand(0u64, false) {
             |gdsa|::RoundStorageDemand::BreakEmptyRound -> true,
@@ -1105,8 +1087,7 @@ public machine test_synthesis_round_storage_demand_planning()
 
 public machine test_constrained_type_rewrite_precheck()
     satisfies GenericDataSubstitutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let no_args: [u32; 2] = [0u32, 0u32];
     assert_true(
         match |gds|::plan_constrained_type_rewrite(false, @no_args[..]) {
@@ -1132,8 +1113,7 @@ public machine test_constrained_type_rewrite_precheck()
 
 public machine test_composite_substitution_identity_preservation()
     satisfies GenericDataSubstitutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let orig: [u32; 3] = [10u32, 20u32, 30u32];
     let same: [u32; 3] = [10u32, 20u32, 30u32];
     let diff: [u32; 3] = [10u32, 99u32, 30u32];
@@ -1145,8 +1125,7 @@ public machine test_composite_substitution_identity_preservation()
 
 public machine test_post_synthesis_relabel_empty_skip()
     satisfies GenericDataSubstitutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_plan: |gdsa|::PostSynthesisRelabelPlan = |gdsa|::plan_post_synthesis_relabeling(0u64);
     assert_true(!empty_plan.run_closed_data_relabel_passes);
     assert_true(empty_plan.run_template_const_normalization);
@@ -1158,8 +1137,7 @@ public machine test_post_synthesis_relabel_empty_skip()
 
 public machine test_copied_type_names_watermark_gate()
     satisfies GenericDataSubstitutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(!|gdsa|::should_scan_copied_type_names(10u64, 10u64, 2u64));
     assert_true(!|gdsa|::should_scan_copied_type_names(15u64, 10u64, 0u64));
     assert_true(|gdsa|::should_scan_copied_type_names(15u64, 10u64, 2u64));
@@ -1173,8 +1151,7 @@ machine insert_env_range_step(
     requires limit <= 40u64
     requires item_index <= limit
     terminates by limit - item_index
-    crashes? Trap
-{
+    crashes? Trap {
     transition item_index == limit {
         true -> {},
         false -> {
@@ -1192,8 +1169,7 @@ machine remove_even_env_keys_step(
     requires limit <= 40u64
     requires item_index <= limit
     terminates by limit - item_index
-    crashes? Trap
-{
+    crashes? Trap {
     transition item_index == limit {
         true -> {},
         false -> {
@@ -1220,8 +1196,7 @@ machine verify_odd_env_keys_step(
     requires limit <= 40u64
     requires item_index <= limit
     terminates by limit - item_index
-    crashes? Trap
-{
+    crashes? Trap {
     transition item_index == limit {
         true -> {},
         false -> {
@@ -1243,8 +1218,7 @@ machine verify_odd_env_keys_step(
 
 public machine test_generic_env_map_open_table_and_removal()
     satisfies GenericDataSubstitutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable env: |gds|::GenericEnvMap;
     |gds|::generic_env_init(@mutable env);
     insert_env_range_step(@mutable env, 0u64, 32u64);
@@ -1261,8 +1235,7 @@ public machine test_generic_env_map_open_table_and_removal()
 
 public machine test_const_eval_rejects_signed_overflow_and_alias_truncation()
     satisfies GenericDataSubstitutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let i64_max: i64 = 9223372036854775807i64;
     let i64_min: i64 = -9223372036854775807i64 - 1i64;
     // 0: i64_max, 1: 1, 2: i64_min, 3: 2, 4: -1
@@ -1596,8 +1569,7 @@ public machine test_const_eval_rejects_signed_overflow_and_alias_truncation()
 
 public machine test_wired_all_generic_data_substitution_entrypoints()
     satisfies GenericDataSubstitutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. const_fact_and_initializer_fold.omg
     assert_true(|gdse|::gds_is_integer_carrier(|gdc|::ConstCarrier::FixedI64));
     assert_true(!|gdse|::gds_is_integer_carrier(|gdc|::ConstCarrier::Boolean));
@@ -1628,8 +1600,7 @@ machine dirty_env_slots_loop(
     idx: u64
 )
     requires idx <= slots.length
-    terminates by slots.length - idx
-{
+    terminates by slots.length - idx {
     transition idx < slots.length {
         true -> {
             slots[idx] = 6666u64 + ((idx % 13u64) * 11u64);
@@ -1647,8 +1618,7 @@ machine insert_env_slices_reverse(
 ) -> |gds|::GenericEnvSliceState
     requires remaining <= 160u64
     terminates by remaining
-    crashes? Trap
-{
+    crashes? Trap {
     transition remaining == 0u64 {
         true -> state,
         false -> {
@@ -1668,8 +1638,7 @@ machine remove_even_env_slices_loop(
 ) -> |gds|::GenericEnvSliceState
     requires idx <= 160u64
     terminates by 160u64 - idx
-    crashes? Trap
-{
+    crashes? Trap {
     transition idx == 160u64 {
         true -> state,
         false -> {
@@ -1694,8 +1663,7 @@ machine verify_odd_only_env_slices_loop(
 )
     requires idx <= 160u64
     terminates by 160u64 - idx
-    crashes? Trap
-{
+    crashes? Trap {
     transition idx == 160u64 {
         true -> {},
         false -> {
@@ -1717,8 +1685,7 @@ machine reinsert_even_env_slices_loop(
 ) -> |gds|::GenericEnvSliceState
     requires idx <= 160u64
     terminates by 160u64 - idx
-    crashes? Trap
-{
+    crashes? Trap {
     transition idx == 160u64 {
         true -> state,
         false -> {
@@ -1749,8 +1716,7 @@ machine verify_all_160_reinserted_env_loop(
 )
     requires idx <= 160u64
     terminates by 160u64 - idx
-    crashes? Trap
-{
+    crashes? Trap {
     transition idx == 160u64 {
         true -> {},
         false -> {
@@ -1767,8 +1733,7 @@ machine verify_all_160_reinserted_env_loop(
 
 public machine test_generic_env_unbounded_160_slices_and_100pct_delete()
     satisfies GenericDataSubstitutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let init_state: |gds|::GenericEnvSliceState = |gds|::GenericEnvSliceState { len: 0u64, using_open_slots: false };
 
     // 1. 160 entries (> legacy ENV_MAX_ROWS = 64) on dirty prime (197) table:

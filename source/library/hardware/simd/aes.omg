@@ -248,8 +248,7 @@ machine multiply_bits(
     product: u8,
     remaining: u64
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         true -> next_bit(left, right, product, remaining),
         false -> (product)
@@ -261,8 +260,7 @@ machine multiply_bits(
         product: u8,
         remaining: u64
     ) -> u8
-        requires remaining > 0u64
-    {
+        requires remaining > 0u64 {
         let low_bit: u8 = right & 1u8;
         let pair: u8 = low_bit | (low_bit << 1u8);
         let nibble: u8 = pair | wrapping_shift_left(pair, 2u8);
@@ -282,8 +280,7 @@ machine wrapping_shift_left(
     value: u8,
     count: u8
 ) -> u8
-    requires count < 8u8
-{
+    requires count < 8u8 {
     let shifted: u8 in |numeric_policy|::Wrapping = (value as + |numeric_policy|::Wrapping) << count;
     shifted as - |numeric_policy|::Wrapping
 }

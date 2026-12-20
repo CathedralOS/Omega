@@ -117,8 +117,7 @@ machine transfer_path_min(
     first_value: u64,
     second_value: u64
 ) -> u64
-    ensures result <= first_value && result <= second_value
-{
+    ensures result <= first_value && result <= second_value {
     transition (first_value <= second_value) {
         true -> first_value,
         false -> second_value
@@ -132,8 +131,7 @@ machine paths_equal_prefix_loop(
     prefix_limit: u64
 ) -> bool
     requires prefix_limit <= TRANSFER_MAX_PATH && segment_index <= prefix_limit
-    terminates by prefix_limit - segment_index
-{
+    terminates by prefix_limit - segment_index {
     transition (segment_index == prefix_limit) {
         true -> true,
         false -> {
@@ -326,8 +324,7 @@ machine any_completion_matches_place_path_slice_loop(
     target_path: TransferPath
 ) -> bool
     requires completion_count <= completions.length && completion_cursor <= completion_count
-    terminates by completion_count - completion_cursor
-{
+    terminates by completion_count - completion_cursor {
     transition (completion_cursor == completion_count) {
         true -> false,
         false -> {
@@ -347,8 +344,7 @@ machine copy_live_claims_slice_loop(
     remaining_claims_out: @mutable [TransferClaimRecord]
 )
     requires claim_count <= live_claims.length && claim_count <= remaining_claims_out.length && claim_cursor <= claim_count
-    terminates by claim_count - claim_cursor
-{
+    terminates by claim_count - claim_cursor {
     transition (claim_cursor < claim_count) {
         false -> {},
         true -> {
@@ -371,8 +367,7 @@ machine retain_non_retired_claims_slice_loop(
         && claim_cursor <= claim_count
         && completion_count <= completions.length
         && output_count <= remaining_claims_out.length
-    terminates by claim_count - claim_cursor
-{
+    terminates by claim_count - claim_cursor {
     transition (claim_cursor < claim_count) {
         false -> RetainClaimsOutcome { ok: true, retained_count: output_count },
         true -> {
@@ -483,8 +478,7 @@ public machine plan_placed_transfer_custody(
     claim_count: u64
 ) -> PlacedTransferCustodyPlan
     requires completion_count <= TRANSFER_MAX_COMPLETIONS
-    requires claim_count <= TRANSFER_MAX_CLAIMS
-{
+    requires claim_count <= TRANSFER_MAX_CLAIMS {
     let empty_claim: TransferClaimRecord = empty_transfer_claim();
     mutable remaining_claims: [TransferClaimRecord; 8] = [
         empty_claim,

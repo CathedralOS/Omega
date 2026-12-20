@@ -18,8 +18,7 @@ machine assert_check(
     cond: bool
 )
     ensures cond
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         _ -> {
@@ -30,8 +29,7 @@ machine assert_check(
 
 public machine test_remap_memo_stamp_wrap_generation_and_overflow()
     satisfies RemapMemoInternTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable storage: RemapInternTestBufs;
     let bufs: @mutable RemapInternTestBufs = @mutable storage;
     |remap|::rm_init(@mutable bufs.memo);
@@ -77,8 +75,7 @@ public machine test_remap_memo_stamp_wrap_generation_and_overflow()
 
 public machine test_term_syntax_table_deduplicates_and_rejects_dummy()
     satisfies RemapMemoInternTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable storage: RemapInternTestBufs;
     let bufs: @mutable RemapInternTestBufs = @mutable storage;
     |syntax|::tst_init(@mutable bufs.intern);
@@ -148,8 +145,7 @@ machine put_remap_dense_range(
 )
     requires idx <= count && count <= 100000u32
     terminates by count - idx
-    crashes? Trap
-{
+    crashes? Trap {
     transition idx < count {
         true -> {
             let term: |it|::GenHandle = |it|::GenHandle { index: idx, generation: 1u32 };
@@ -170,8 +166,7 @@ machine put_remap_overflow_range(
 )
     requires idx <= count && count <= 100000u32
     terminates by count - idx
-    crashes? Trap
-{
+    crashes? Trap {
     transition idx < count {
         true -> {
             let term: |it|::GenHandle = |it|::GenHandle { index: 0u32, generation: 1u32 };
@@ -187,8 +182,7 @@ machine put_remap_overflow_range(
 // past `RM_DENSE_CAP = 64` and `RM_OVERFLOW_CAP = 32`.
 public machine test_remap_memo_slices_beyond_legacy_caps()
     satisfies RemapMemoInternTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable storage: RemapInternTestBufs;
     let bufs: @mutable RemapInternTestBufs = @mutable storage;
     mutable header: |remap|::RemapMemoHeader;
@@ -243,8 +237,7 @@ machine intern_vars_range(
 ) -> u32
     requires idx <= count && count <= 100000u32
     terminates by count - idx
-    crashes? Trap
-{
+    crashes? Trap {
     transition idx < count {
         true -> {
             let node: |tw|::TermNode = |tw|::TermNode {
@@ -267,8 +260,7 @@ machine intern_vars_range(
 // with prime-sized buckets (191) scaling past `TST_ENTRY_CAP = 64` and `TST_BUCKET_CAP = 128`.
 public machine test_term_syntax_table_prime_slices_beyond_legacy_caps()
     satisfies RemapMemoInternTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable storage: RemapInternTestBufs;
     let bufs: @mutable RemapInternTestBufs = @mutable storage;
     mutable header: |syntax|::TermSyntaxHeader;

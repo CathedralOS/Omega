@@ -119,8 +119,7 @@ public machine capture(
         index: u64
     ) -> Capture
         requires index <= count
-        terminates by count - index
-    {
+        terminates by count - index {
         let slot: u64 = first +| index;
         transition {
             index == count -> {
@@ -209,8 +208,7 @@ public machine bind(
         index: u64
     ) -> bool
         requires index <= services.length
-        terminates by services.length - index
-    {
+        terminates by services.length - index {
         transition {
             index == services.length -> true,
             services[index].bound -> false,

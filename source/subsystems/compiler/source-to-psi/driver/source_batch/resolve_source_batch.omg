@@ -132,8 +132,7 @@ machine resolve_members(
     offset: u32
 )
     requires offset <= provider.members.count
-    terminates by provider.members.count - offset
-{
+    terminates by provider.members.count - offset {
     transition offset < provider.members.count && |rside|::is_ok(resolved) {
         false -> {},
         true -> {
@@ -220,8 +219,7 @@ machine index_roots(
     resolved: @mutable |stage02_resolve|::ResolvedSyntaxSideTable
 )
     requires root_index <= limit && limit <= roots.items.length && limit <= root_syms.length
-    terminates by limit - root_index
-{
+    terminates by limit - root_index {
     match root_index == 0 {
         true -> |spelled_integers|::install(source, @roots.tables, resolved),
         false -> {}
@@ -371,8 +369,7 @@ machine resolve_alias_parameters(
     resolved: @mutable |rside|::ResolvedSyntaxSideTable
 )
     requires offset <= parameters.type_parameters.count
-    terminates by parameters.type_parameters.count - offset
-{
+    terminates by parameters.type_parameters.count - offset {
     let first: u64 = parameters.type_parameters.start.arena_index as u64;
     let position: u64 = first + (offset as u64);
     transition {
@@ -434,8 +431,7 @@ machine predicate_carrier(
     symbol: u32,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     let slot: u64 = (symbol as u64) -| 1;
     transition {
         remaining == 0 || remaining > resolved.domains.length || slot >= |rside|::MAX_SYMBOLS -> false,
@@ -463,8 +459,7 @@ machine resolve_roots(
     resolved: @mutable |stage02_resolve|::ResolvedSyntaxSideTable
 )
     requires root_index <= limit && limit <= roots.items.length && limit <= root_syms.length
-    terminates by limit - root_index
-{
+    terminates by limit - root_index {
     transition root_index < limit && |stage02_resolve|::is_ok(resolved) {
         true -> {
             let root_entry: |parser|::Root = roots.items[root_index];
@@ -596,8 +591,7 @@ machine resolve_roots(
         resolved: @mutable |rside|::ResolvedSyntaxSideTable
     )
         requires offset <= declaration.machines.count
-        terminates by declaration.machines.count - offset
-    {
+        terminates by declaration.machines.count - offset {
         transition offset < declaration.machines.count && |rside|::is_ok(resolved) {
             false -> {},
             true -> {
@@ -789,8 +783,7 @@ machine visit(
     index: u64
 ) -> ModuleResult
     requires index <= pages.length && pages.length <= bindings.length
-    terminates by pages.length - index
-{
+    terminates by pages.length - index {
     transition index < pages.length {
         false -> ModuleResult::Complete,
         true -> {
@@ -908,8 +901,7 @@ machine index_outcome(
     index: u64
 )
     requires index <= |atomic_ops|::OUTCOME_IDENTITY_COUNT
-    terminates by |atomic_ops|::OUTCOME_IDENTITY_COUNT - index
-{
+    terminates by |atomic_ops|::OUTCOME_IDENTITY_COUNT - index {
     transition {
         index >= |atomic_ops|::OUTCOME_IDENTITY_COUNT || index >= resolved.atomic_outcomes.length -> {},
         !|rside|::name_equals(@resolved.names, name, |atomic_ops|::outcome_identity_name(index as u8)) ->
@@ -1025,8 +1017,7 @@ machine record_header_references(
     resolved: @mutable |rside|::ResolvedSyntaxSideTable,
     remaining: u64
 )
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0 && remaining <= resolved.expr_syms.length {
         false -> {},
         true -> {
@@ -1193,8 +1184,7 @@ machine member_owner_symbol(
     index: u64
 ) -> u32
     requires index <= roots.count
-    terminates by roots.count - index
-{
+    terminates by roots.count - index {
     transition {
         index >= roots.count || index >= binding.root_syms.length || index >= roots.items.length -> 0,
         _ -> {
@@ -1329,8 +1319,7 @@ machine resolve_imports(
         fuel: u64
     ) -> ModuleResult
         requires pages.length <= bindings.length
-        terminates by fuel
-    {
+        terminates by fuel {
         transition {
             resolved.outstanding_bodies == 0 -> ModuleResult::Complete,
             fuel == 0 -> ModuleResult::Capacity,
@@ -1352,8 +1341,7 @@ machine resolve_imports(
         index: u64
     ) -> ModuleResult
         requires index <= pages.length && pages.length <= bindings.length
-        terminates by pages.length - index
-    {
+        terminates by pages.length - index {
         transition {
             index >= pages.length || resolved.outstanding_bodies == 0 -> ModuleResult::Complete,
             _ -> {
@@ -1391,8 +1379,7 @@ machine resolve_imports(
         index: u64
     )
         requires index <= roots.items.length
-        terminates by roots.items.length - index
-    {
+        terminates by roots.items.length - index {
         transition index < roots.count && index < roots.items.length && index < symbols.length && resolved.outstanding_bodies > 0 && |rside|::is_ok(resolved) {
             false -> {},
             true -> {
@@ -1434,8 +1421,7 @@ machine resolve_imports(
         index: u64
     )
         requires index <= pages.length && pages.length <= bindings.length
-        terminates by pages.length - index
-    {
+        terminates by pages.length - index {
         transition index < pages.length {
             false -> {},
             true -> {
@@ -1479,8 +1465,7 @@ machine resolve_imports(
         index: u64
     ) -> ModuleResult
         requires pages.length <= bindings.length && index <= selection.namespace_count && selection.namespace_count <= selection.namespaces.length
-        terminates by selection.namespace_count - index
-    {
+        terminates by selection.namespace_count - index {
         transition index < selection.namespace_count {
             false -> ModuleResult::Complete,
             true -> {
@@ -1531,8 +1516,7 @@ machine resolve_imports(
         i: u64
     ) -> bool
         requires i <= imports.length
-        terminates by imports.length - i
-    {
+        terminates by imports.length - i {
         transition {
             i == imports.length -> false,
             imports[i].declaration_source_id == id -> true,
@@ -1547,8 +1531,7 @@ machine resolve_imports(
     ) -> u64
         requires i <= pages.length
         ensures result <= pages.length
-        terminates by pages.length - i
-    {
+        terminates by pages.length - i {
         transition i < pages.length && pages[i].file.source_id.index != id {
             true -> locate(pages, id, i + 1),
             false -> i
@@ -1590,8 +1573,7 @@ machine resolve_imports(
         i: u64
     ) -> bool
         requires i <= resolved.file_aliases.length
-        terminates by resolved.file_aliases.length - i
-    {
+        terminates by resolved.file_aliases.length - i {
         transition {
             i >= resolved.file_alias_count || i >= resolved.file_aliases.length -> false,
             resolved.file_aliases[i].importer == id && resolved.file_aliases[i].name == name -> true,
@@ -1611,8 +1593,7 @@ machine resolve_imports(
         index: u64
     ) -> ModuleResult
         requires index <= pages.length && pages.length <= bindings.length
-        terminates by pages.length - index
-    {
+        terminates by pages.length - index {
         transition {
             index == pages.length -> retain_filename(bytes, entry_file, |rside|::ROOT_SYMBOL, true, resolved, seen, 0),
             bindings[index].module_scope == |rside|::SYMBOL_NONE -> retain_filenames(bytes, entry_file, pages, bindings, resolved, seen, index + 1),
@@ -1692,8 +1673,7 @@ machine resolve_imports(
         i: u64
     ) -> ModuleResult
         requires pages.length <= bindings.length && i <= imports.length && imports.length <= resolved.file_aliases.length
-        terminates by imports.length - i
-    {
+        terminates by imports.length - i {
         transition {
             !|rside|::is_ok(resolved) -> ModuleResult::Capacity,
             i == imports.length && product_entry && entry_file.path.len > 0 -> {
@@ -1788,8 +1768,7 @@ machine resolve_imports(
         index: u64
     ) -> ModuleResult
         requires index <= pages.length && pages.length <= bindings.length
-        terminates by pages.length - index
-    {
+        terminates by pages.length - index {
         let member_query: bool = headers_only && !indexing && entry_binding.member_owner != |rside|::SYMBOL_NONE;
         transition {
             index == 0 && !visit_page(entry, entry_id, roots, entry_binding, resolved, PageOrigin::User, indexing, headers_only, member_query) ->
@@ -1891,8 +1870,7 @@ public machine bind_all_parsed_imports_from_entry(
         written: u64
     ) -> ImportBindResult
         requires page_index <= additional.length && written <= imports.length
-        terminates by additional.length - page_index
-    {
+        terminates by additional.length - page_index {
         transition page_index == additional.length {
             true -> ImportBindResult::Complete { count: written },
             false -> {
@@ -1950,8 +1928,7 @@ machine bind_page_imports(
     ordinal: u64,
     written: u64
 ) -> ImportBindResult
-    requires written <= imports.length
-{
+    requires written <= imports.length {
     transition roots.import_count > roots.imports.length || ordinal > roots.import_count || roots.import_count - ordinal > imports.length - written {
         true -> ImportBindResult::Capacity,
         false -> bind_loop(source, importer, roots, bytes, additional, imports, ordinal, written)
@@ -1968,8 +1945,7 @@ machine bind_page_imports(
         written: u64
     ) -> ImportBindResult
         requires ordinal <= roots.import_count && roots.import_count <= roots.imports.length && written <= imports.length
-        terminates by roots.import_count - ordinal
-    {
+        terminates by roots.import_count - ordinal {
         transition ordinal == roots.import_count {
             true -> ImportBindResult::Complete { count: written },
             false -> {
@@ -2016,8 +1992,7 @@ machine bind_page_imports(
         cursor: u64
     ) -> u64
         requires cursor <= path.length
-        terminates by cursor
-    {
+        terminates by cursor {
         transition cursor == 0 {
             true -> 0,
             false -> {
@@ -2043,8 +2018,7 @@ machine bind_page_imports(
         scan: TargetScan
     ) -> TargetScan
         requires index <= pages.length
-        terminates by pages.length - index
-    {
+        terminates by pages.length - index {
         transition index == pages.length {
             true -> scan,
             false -> {
@@ -2189,8 +2163,7 @@ machine bind_page_imports(
         root_bytes: @[u8]
     ) -> bool
         requires cursor <= path.length && remaining <= comps.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0 {
             true -> true,
             false -> {
@@ -2232,8 +2205,7 @@ machine bind_page_imports(
         end: u64,
         expected: @[u8]
     ) -> bool
-        requires end <= path.length
-    {
+        requires end <= path.length {
         transition expected.length == 0 || end < expected.length {
             true -> false,
             false -> {
@@ -2263,8 +2235,7 @@ machine bind_page_imports(
         index: u64
     ) -> bool
         requires index <= left.length
-        terminates by left.length - index
-    {
+        terminates by left.length - index {
         transition {
             left.length != right.length -> false,
             index == left.length -> true,

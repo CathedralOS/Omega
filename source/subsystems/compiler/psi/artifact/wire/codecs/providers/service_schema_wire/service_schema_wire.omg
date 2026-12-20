@@ -944,8 +944,7 @@ public machine copy_bytes_loop(
     idx: u64
 ) -> WireCursor
     requires idx <= src.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     match idx == src.length {
         true -> WireCursor { code: OK, offset: dst_offset },
         false ->
@@ -1011,8 +1010,7 @@ public machine load_identity_values(
     index: u64
 ) -> u32
     requires index <= ids.length
-    terminates by ids.length - index
-{
+    terminates by ids.length - index {
     transition index == ids.length {
         true -> OK,
         false -> {
@@ -1033,8 +1031,7 @@ public machine write_identity_list(
     offset: u64,
     ids: @[u32]
 ) -> WireCursor
-    requires ids.length <= 4294967295
-{
+    requires ids.length <= 4294967295 {
     let count: WireCursor = write_u32_le(output, offset, ids.length as u32);
     match count.code == OK {
         true -> write_items(output, count.offset, ids, 0),
@@ -1048,8 +1045,7 @@ public machine write_identity_list(
         i: u64
     ) -> WireCursor
         requires i <= ids.length
-        terminates by ids.length - i
-    {
+        terminates by ids.length - i {
         match i < ids.length {
             false -> WireCursor { code: OK, offset: offset },
             true -> {
@@ -1109,8 +1105,7 @@ public machine package_has_identity(
         i: u64
     ) -> bool
         requires i <= 32
-        terminates by 32 - i
-    {
+        terminates by 32 - i {
         transition {
             i == 32 -> false,
             digest[i] != 0 -> true,
@@ -1165,8 +1160,7 @@ public machine spans_equal_loop(
     b_pos: u64,
     rem: u64
 ) -> bool
-    terminates by rem
-{
+    terminates by rem {
     match rem == 0u64 {
         true -> true,
         false ->
@@ -1195,8 +1189,7 @@ public machine span_seen_before_loop(
 ) -> bool
     requires filled <= seen.length
     requires idx <= filled
-    terminates by filled - idx
-{
+    terminates by filled - idx {
     match idx == filled {
         true -> false,
         false -> {
@@ -1221,8 +1214,7 @@ public machine decode_identity_entries_loop(
     remaining: u64
 ) -> DecodeIdentityTableSummary
     requires filled <= seen.length
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true ->
             match filled > 4294967295u64 {

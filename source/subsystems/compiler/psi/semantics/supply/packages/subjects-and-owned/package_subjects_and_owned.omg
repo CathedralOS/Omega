@@ -154,8 +154,7 @@ machine chain_contains(
     pos: u64
 ) -> bool
     requires pos <= chain.length
-    terminates by chain.length - pos
-{
+    terminates by chain.length - pos {
     transition (pos < len && pos < chain.length && cand_idx < obs.length) {
         false -> false,
         true -> {
@@ -188,8 +187,7 @@ machine build_ancestry_loop(
 ) -> AncestryBuildResult
     requires len <= chain.length
     ensures result.len <= chain.length
-    terminates by chain.length - len
-{
+    terminates by chain.length - len {
     transition (cur_idx < obs.length) {
         false -> AncestryBuildResult { len: len, truncated: false },
         true -> {
@@ -223,8 +221,7 @@ machine any_pair_inner(
     rj: u64
 ) -> bool
     requires rj <= right.length
-    terminates by right.length - rj
-{
+    terminates by right.length - rj {
     transition (rj < right_len && rj < right.length) {
         false -> false,
         true -> {
@@ -251,8 +248,7 @@ machine any_pair_outer(
     li: u64
 ) -> bool
     requires li <= left.length
-    terminates by left.length - li
-{
+    terminates by left.length - li {
     transition (li < left_len && li < left.length) {
         false -> false,
         true -> {
@@ -396,8 +392,7 @@ machine clear_seen_prefix(
 )
     requires len <= seen.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx >= len) {
         true -> {},
         false -> {
@@ -422,8 +417,7 @@ machine trace_origin_slice_loop(
     requires total_slots <= seen.length
     requires total_slots <= 18446744073709551614u64
     requires steps <= total_slots
-    terminates by total_slots - steps
-{
+    terminates by total_slots - steps {
     transition (place < place_count && cut < cut_count && steps < total_slots) {
         false -> {
             OwnedOriginResult {

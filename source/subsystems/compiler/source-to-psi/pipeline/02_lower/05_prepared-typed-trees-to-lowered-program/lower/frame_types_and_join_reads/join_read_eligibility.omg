@@ -90,8 +90,7 @@ machine classify_join_read_eligibility_impl(
         step_index: u64
     ) -> bool
         requires step_index <= projection_steps.length
-        terminates by projection_steps.length - step_index
-    {
+        terminates by projection_steps.length - step_index {
         transition step_index >= projection_steps.length {
             true -> true,
             false -> {
@@ -110,8 +109,7 @@ machine classify_join_read_eligibility_impl(
         write_index: u64
     ) -> bool
         requires write_index <= branch_written_places.length
-        terminates by branch_written_places.length - write_index
-    {
+        terminates by branch_written_places.length - write_index {
         transition write_index >= branch_written_places.length {
             true -> false,
             false ->
@@ -129,8 +127,7 @@ machine classify_join_read_eligibility_impl(
         remaining_span: u64
     ) -> bool
         requires low_index <= sorted_places.length && remaining_span <= sorted_places.length - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span == 0u64 {
             true -> false,
             false -> {
@@ -161,8 +158,7 @@ machine classify_join_read_eligibility_impl(
         use_bsearch: bool,
         remaining_steps: u64
     ) -> bool
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         let place_slot: u64 = current_place as u64;
         transition remaining_steps == 0u64 || current_place == PLACE_PARENT_ABSENT || place_slot >= place_rows.length {
             true -> false,

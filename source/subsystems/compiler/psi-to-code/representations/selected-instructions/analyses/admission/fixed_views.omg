@@ -60,8 +60,7 @@ machine binary_search_u16_slice_loop(
     needle: u16
 ) -> bool
     requires lo <= buf.length && span <= buf.length - lo
-    terminates by span
-{
+    terminates by span {
     transition (span > 0u64) {
         true -> {
             let span_m1: u64 = span - 1u64;
@@ -93,8 +92,7 @@ machine slice_is_non_decreasing_u16(
     hi: u64
 ) -> bool
     requires lo <= hi && hi <= buf.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     transition (hi < 2u64 || lo >= hi - 1u64) {
         true -> true,
         false -> {
@@ -115,8 +113,7 @@ machine scan_pinned_owner(
     has_entry: bool
 ) -> bool
     requires offset <= len
-    terminates by len - offset
-{
+    terminates by len - offset {
     transition (offset >= len) {
         true -> has_entry,
         false -> {
@@ -221,8 +218,7 @@ machine for_early_clobber_loop(
     acc: FixedViewResult
 ) -> FixedViewResult
     requires offset <= c_len
-    terminates by c_len - offset
-{
+    terminates by c_len - offset {
     transition (offset >= c_len) {
         true -> acc,
         false -> {
@@ -293,8 +289,7 @@ machine at_live_point_loop(
     acc: FixedViewResult
 ) -> FixedViewResult
     requires offset <= c_len
-    terminates by c_len - offset
-{
+    terminates by c_len - offset {
     transition (offset >= c_len) {
         true -> acc,
         false -> {
@@ -337,8 +332,7 @@ machine sift_down_u16(
     root_index: u64
 )
     requires heap_len <= buf.length && root_index < heap_len
-    terminates by heap_len - root_index
-{
+    terminates by heap_len - root_index {
     let tail_count: u64 = heap_len - root_index;
     transition (tail_count > root_index + 1u64) {
         true -> {
@@ -374,8 +368,7 @@ machine build_u16_heap(
     remaining: u64
 )
     requires count <= buf.length && remaining <= count
-    terminates by remaining
-{
+    terminates by remaining {
     transition (remaining > 0u64) {
         true -> {
             let node_index: u64 = remaining - 1u64;
@@ -391,8 +384,7 @@ machine extract_u16_heap(
     heap_len: u64
 )
     requires heap_len <= buf.length
-    terminates by heap_len
-{
+    terminates by heap_len {
     transition (heap_len > 1u64) {
         true -> {
             let last_index: u64 = heap_len - 1u64;
@@ -414,8 +406,7 @@ machine dedup_sorted_u16_loop(
 ) -> u64
     requires count <= buf.length && read_index <= count && write_index <= read_index && write_index > 0u64
     ensures result <= count
-    terminates by count - read_index
-{
+    terminates by count - read_index {
     transition (read_index < count) {
         true -> {
             let value: u16 = buf[read_index];
@@ -437,8 +428,7 @@ machine sort_dedup_u16(
     count: u64
 ) -> u64
     requires count <= buf.length
-    ensures result <= count
-{
+    ensures result <= count {
     transition (count <= 1u64) {
         true -> count,
         false -> {
@@ -460,8 +450,7 @@ machine append_view_compacting(
     val: u16
 ) -> CompactAppendResult
     requires len <= buf.length
-    ensures result.count <= buf.length
-{
+    ensures result.count <= buf.length {
     transition (len < buf.length) {
         true -> {
             buf[len] = val;
@@ -495,8 +484,7 @@ machine collect_distinct_views(
 ) -> CompactAppendResult
     requires offset <= c_len && count <= scratch.length
     ensures result.count <= scratch.length
-    terminates by c_len - offset
-{
+    terminates by c_len - offset {
     transition (offset >= c_len) {
         true -> CompactAppendResult { ok: true, count: sort_dedup_u16(scratch, count) },
         false -> {
@@ -529,8 +517,7 @@ machine emit_transitions_for_constraint(
     out_len: u64
 ) -> EntryTransitionsResult
     requires p_idx <= pinned_len
-    terminates by pinned_len - p_idx
-{
+    terminates by pinned_len - p_idx {
     transition (p_idx >= pinned_len) {
         true -> EntryTransitionsResult { ok: true, count: out_len },
         false -> {
@@ -574,8 +561,7 @@ machine emit_transitions_loop(
     out_len: u64
 ) -> EntryTransitionsResult
     requires offset <= c_len
-    terminates by c_len - offset
-{
+    terminates by c_len - offset {
     transition (offset >= c_len) {
         true -> EntryTransitionsResult { ok: true, count: out_len },
         false -> {
@@ -607,8 +593,7 @@ machine has_two_distinct_views(
     first_view: u16
 ) -> bool
     requires offset <= c_len
-    terminates by c_len - offset
-{
+    terminates by c_len - offset {
     transition (offset >= c_len) {
         true -> false,
         false -> {
@@ -632,8 +617,7 @@ machine all_constraints_valid_site_kind(
     offset: u64
 ) -> bool
     requires c_start <= constraints.length && c_len <= constraints.length - c_start && offset <= c_len
-    terminates by c_len - offset
-{
+    terminates by c_len - offset {
     transition (offset >= c_len) {
         true -> true,
         false -> {

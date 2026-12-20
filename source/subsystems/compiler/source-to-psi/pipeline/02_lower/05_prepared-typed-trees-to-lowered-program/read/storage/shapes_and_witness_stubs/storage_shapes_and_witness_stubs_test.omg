@@ -11,8 +11,7 @@ public trait Stage05StorageShapesAndWitnessStubsTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -23,8 +22,7 @@ machine assert_true(
 
 public machine test_record_roster_coverage_shape_and_lifetimes()
     satisfies Stage05StorageShapesAndWitnessStubsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable fields: [u64; 8];
     mutable roster: [u64; 8];
     // Empty record + empty roster -> fast path ok.
@@ -92,8 +90,7 @@ public machine test_record_roster_coverage_shape_and_lifetimes()
 
 public machine test_finite_reach_lazy_cycle_and_invocations()
     satisfies Stage05StorageShapesAndWitnessStubsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Row 1: concrete service 7 (no active set allocated!); Row 2 -> Row 3 -> Row 2 (cyclic!).
     mutable rows: [|svc|::ServiceReachRowSpec; 8];
     rows[0u64] = |svc|::ServiceReachRowSpec {
@@ -143,8 +140,7 @@ public machine test_finite_reach_lazy_cycle_and_invocations()
 
 public machine test_witness_stub_borrowed_leaf_and_mutable_gates()
     satisfies Stage05StorageShapesAndWitnessStubsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Rec 1: Plain, Rec 2: SharedByteView, Rec 3: MutableByteView, Rec 4: Record(1, 2), Rec 5: Record(1, 3)
     mutable recs: [|stub|::RecordShapeRow; 8];
     recs[0u64] = |stub|::RecordShapeRow { kind: 0u64, child_a: 0u64, child_b: 0u64 };
@@ -192,8 +188,7 @@ public machine test_witness_stub_borrowed_leaf_and_mutable_gates()
 
 public machine test_witness_stub_envelope_upgrade_and_policy_elision()
     satisfies Stage05StorageShapesAndWitnessStubsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable recs: [|stub|::RecordShapeRow; 8];
     recs[0u64] = |stub|::RecordShapeRow { kind: 0u64, child_a: 0u64, child_b: 0u64 };
 
@@ -232,8 +227,7 @@ public machine test_witness_stub_envelope_upgrade_and_policy_elision()
 
 public machine test_wired_shapes_and_witness_stubs_entrypoints()
     satisfies Stage05StorageShapesAndWitnessStubsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let reach_rows: [|svc|::ServiceReachRowSpec; 1] = [|svc|::ServiceReachRowSpec { has_abstract_bound: false, abstract_bound_row: 0u64, concrete_service_id: 7u64 }];
     let reach_ok: |svc|::FiniteReachResult = |entrypoints|::finite_reach(@reach_rows[..], 1u64, 1u64);
     let reach_bad: |svc|::FiniteReachResult = |entrypoints|::finite_reach(@reach_rows[..], 1u64, 9u64);

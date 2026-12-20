@@ -74,8 +74,7 @@ machine combine_batch_outcomes_loop(
     requires idx <=
     outcomes.length
     terminates by
-    outcomes.length - idx
-{
+    outcomes.length - idx {
     match idx < outcomes.length {
         false -> acc,
         true -> {
@@ -548,8 +547,7 @@ public machine add_target(
         index: u64
     ) -> bool
         requires index <= names.ranges.length
-        terminates by names.ranges.length - index
-    {
+        terminates by names.ranges.length - index {
         transition {
             index >= names.count || index >= names.ranges.length -> false,
             _ -> {

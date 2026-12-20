@@ -457,8 +457,7 @@ machine st_find_ptr_fwd(
 ) -> StPtrLookup
     requires count <= ptrs.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> StPtrLookup { found: false, index: 0u64, vreg: 0u32 },
         false -> {
@@ -479,8 +478,7 @@ machine st_remove_ptr_shift_loop(
     requires count <= ptrs.length
     requires count >= 1u64
     requires idx < count
-    terminates by count - 1u64 - idx
-{
+    terminates by count - 1u64 - idx {
     transition idx + 1u64 >= count {
         true -> {},
         false -> {
@@ -499,8 +497,7 @@ machine st_find_frag_offset(
 ) -> StCacheLookup
     requires count <= frags.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> StCacheLookup { found: false, vreg: 0u32 },
         false -> {
@@ -528,8 +525,7 @@ machine lower_bound_view_loop(
     requires lo <= limit
     requires span <= limit - lo
     ensures result <= limit
-    terminates by span
-{
+    terminates by span {
     transition span == 0u64 {
         true -> lo,
         false -> {
@@ -559,8 +555,7 @@ machine upper_bound_view_loop(
     requires lo <= limit
     requires span <= limit - lo
     ensures result <= limit
-    terminates by span
-{
+    terminates by span {
     transition span == 0u64 {
         true -> lo,
         false -> {
@@ -586,8 +581,7 @@ machine shift_views_right_loop(
 )
     requires cur < views.length
     requires pos <= cur
-    terminates by cur - pos
-{
+    terminates by cur - pos {
     transition cur == pos {
         true -> {},
         false -> {
@@ -671,8 +665,7 @@ machine emit_block_entry_loop(
     idx: u64
 ) -> u8
     requires idx <= params.length
-    terminates by params.length - idx
-{
+    terminates by params.length - idx {
     transition idx == params.length {
         true -> |als|::ST_OK,
         false -> {
@@ -813,8 +806,7 @@ machine emit_hw_entry_loop(
     saw_ack: bool
 ) -> u8
     requires idx <= params.length
-    terminates by params.length - idx
-{
+    terminates by params.length - idx {
     transition idx == params.length {
         true ->
             match hw_kind {
@@ -904,8 +896,7 @@ machine verify_inline_stack_locs_loop(
 ) -> bool
     requires end <= locs.length
     requires idx <= end
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx == end {
         true -> true,
         false -> {
@@ -930,8 +921,7 @@ machine emit_inline_reg_locs_loop(
 ) -> u8
     requires end <= locs.length
     requires idx <= end
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx == end {
         true -> |als|::ST_OK,
         false -> {
@@ -1003,8 +993,7 @@ machine emit_retain_inline_locs_loop(
     requires frag_count <= frags.length
     requires end <= locs.length
     requires idx <= end
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx == end {
         true -> |als|::ST_OK,
         false -> {
@@ -1457,8 +1446,7 @@ machine emit_normal_entry_loop(
     idx: u64
 ) -> u8
     requires idx <= params.length
-    terminates by params.length - idx
-{
+    terminates by params.length - idx {
     transition idx == params.length {
         true -> |als|::ST_OK,
         false -> {
@@ -1521,8 +1509,7 @@ machine lookup_offset_cache_loop(
 ) -> StCacheLookup
     requires count <= cache.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> StCacheLookup { found: false, vreg: 0u32 },
         false -> {
@@ -1573,8 +1560,7 @@ machine find_unique_home_loop(
 ) -> UniqueHomeLookup
     requires slot_count <= slots.length
     requires idx <= slot_count
-    terminates by slot_count - idx
-{
+    terminates by slot_count - idx {
     transition idx == slot_count {
         true -> UniqueHomeLookup { count: found_count, slot: found_slot, byte_size: found_bytes },
         false -> {
@@ -1695,8 +1681,7 @@ machine emit_unique_home_pointer(
     place: u64,
     has_single_origin: bool
 ) -> |als|::VregEmitResult
-    requires slot_count <= slots.length
-{
+    requires slot_count <= slots.length {
     let home: UniqueHomeLookup = find_unique_home_loop(slots, slot_count, place, 0u64, 0u8, st_zero_slot(), 0u32);
     let k_fa: u32 = st.keys.frame_address;
     transition home.count != 1u8 || !has_single_origin || k_fa == 0u32 {
@@ -1834,8 +1819,7 @@ machine pow2_shift_loop(
     shift: u8
 ) -> u8
     requires shift <= 63u8
-    terminates by 63u8 - shift
-{
+    terminates by 63u8 - shift {
     transition val == 1u64 {
         true -> shift,
         false -> {
@@ -1856,8 +1840,7 @@ machine lookup_scaled_idx_loop(
 ) -> StCacheLookup
     requires count <= cache.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> StCacheLookup { found: false, vreg: 0u32 },
         false -> {
@@ -1880,8 +1863,7 @@ machine lookup_scaled_addr_loop(
 ) -> StCacheLookup
     requires count <= cache.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> StCacheLookup { found: false, vreg: 0u32 },
         false -> {

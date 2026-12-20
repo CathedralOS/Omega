@@ -10,8 +10,7 @@ public data ProvisionsAndFragmentsTestFn = machine() crashes? Trap reaches none;
 
 public machine run_provisions_and_fragments_test<const Test: ProvisionsAndFragmentsTestFn>()
     crashes? Trap
-    reaches none
-{
+    reaches none {
     Test();
 }
 
@@ -19,20 +18,19 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    reaches none
-{
+    reaches none {
     transition cond {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass()
-        reaches none
-    {
+        reaches none {
     }
+
     machine fail()
         crashes? Trap
-        reaches none
-    {
+        reaches none {
         crash Trap;
     }
 }
@@ -40,8 +38,7 @@ machine require_true(
 public machine test_fragment_publication_and_settlement_framing()
     satisfies ProvisionsAndFragmentsTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     // Component product body + receipt verification.
     require_true(|paf|::validate_component_product_body(10u64, 10u64, 2u64, 2u64, 1u32, 1u32) == |paf|::ERR_OK);
     require_true(|paf|::validate_component_product_body(10u64, 11u64, 2u64, 2u64, 1u32, 1u32) == |paf|::ERR_BODY_MISMATCH);
@@ -212,8 +209,7 @@ public machine test_fragment_publication_and_settlement_framing()
 public machine test_runtime_provisions_and_component_imports()
     satisfies ProvisionsAndFragmentsTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     let prod0: |paf|::ComponentProductRow = |paf|::ComponentProductRow {
         locator: 500u64,
         receiver_psi: 10u64,

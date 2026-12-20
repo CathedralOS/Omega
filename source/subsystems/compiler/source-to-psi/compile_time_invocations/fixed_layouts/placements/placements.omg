@@ -135,8 +135,7 @@ machine collect_emitted_callbacks_loop(
 ) -> CollectEmittedResult
     requires idx <= emitted.length && out_len <= out.length
     ensures result.count <= out.length
-    terminates by emitted.length - idx
-{
+    terminates by emitted.length - idx {
     match idx < emitted.length {
         false -> CollectEmittedResult {
                 count: out_len,
@@ -171,8 +170,7 @@ machine sift_down_emitted(
     heap_size: u64
 )
     requires heap_size <= rows.length && root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -213,8 +211,7 @@ machine build_emitted_heap(
     row_count: u64
 )
     requires row_count <= rows.length && remaining_roots <= row_count
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -230,8 +227,7 @@ machine drain_emitted_heap(
     heap_size: u64
 )
     requires heap_size <= rows.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -249,8 +245,7 @@ machine sort_emitted_heapsort(
     rows: @mutable [EmittedCallRow],
     row_count: u64
 )
-    requires row_count <= rows.length
-{
+    requires row_count <= rows.length {
     match row_count <= 1u64 {
         true -> {},
         false -> {
@@ -268,8 +263,7 @@ machine bsearch_emitted_loop(
     span: u64
 ) -> u64
     requires lo <= arr.length && span <= arr.length - lo
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> arr.length,
         false -> {
@@ -300,8 +294,7 @@ machine sift_down_sites(
     heap_size: u64
 )
     requires heap_size <= rows.length && root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -342,8 +335,7 @@ machine build_sites_heap(
     row_count: u64
 )
     requires row_count <= rows.length && remaining_roots <= row_count
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -359,8 +351,7 @@ machine drain_sites_heap(
     heap_size: u64
 )
     requires heap_size <= rows.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -378,8 +369,7 @@ machine sort_sites_heapsort(
     rows: @mutable [MatchedSiteRow],
     row_count: u64
 )
-    requires row_count <= rows.length
-{
+    requires row_count <= rows.length {
     match row_count <= 1u64 {
         true -> {},
         false -> {
@@ -395,8 +385,7 @@ machine has_dup_site_loop(
     idx: u64
 ) -> bool
     requires len <= arr.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match len == 0u64 {
         true -> false,
         false ->
@@ -435,8 +424,7 @@ machine match_source_calls_loop(
     requires emitted_len <= emitted.length
     requires idx <= source_calls.length && out_len <= out_sites.length
     ensures result.count <= out_sites.length
-    terminates by source_calls.length - idx
-{
+    terminates by source_calls.length - idx {
     match idx < source_calls.length {
         false -> MatchSourceLoopResult {
                 error: CALLBACK_OK,
@@ -512,8 +500,7 @@ public machine match_executed_sites_with_scratch(
     filtered_scratch: @mutable [EmittedCallRow],
     out_sites: @mutable [MatchedSiteRow]
 ) -> MatchSitesOutcome
-    ensures result.site_count <= out_sites.length
-{
+    ensures result.site_count <= out_sites.length {
     let ce: CollectEmittedResult = collect_emitted_callbacks_loop(emitted, 0u64, filtered_scratch, 0u64, true, false, 0u64, 0u64);
     match ce.overflow {
         true -> MatchSitesOutcome { error: CALLBACK_ERR_CAPACITY, site_count: 0u64 },
@@ -569,8 +556,7 @@ public machine match_executed_sites(
     source_calls: @[SourceCallRow],
     out_sites: @mutable [MatchedSiteRow]
 ) -> MatchSitesOutcome
-    ensures result.site_count <= out_sites.length
-{
+    ensures result.site_count <= out_sites.length {
     match emitted.length > 64u64 {
         true -> MatchSitesOutcome { error: CALLBACK_ERR_CAPACITY, site_count: 0u64 },
         false -> {
@@ -676,8 +662,7 @@ machine sift_down_receipts(
     heap_size: u64
 )
     requires heap_size <= rows.length && root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -713,8 +698,7 @@ machine build_receipts_heap(
     row_count: u64
 )
     requires row_count <= rows.length && remaining_roots <= row_count
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -730,8 +714,7 @@ machine drain_receipts_heap(
     heap_size: u64
 )
     requires heap_size <= rows.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -749,8 +732,7 @@ machine sort_receipts_heapsort(
     rows: @mutable [ReceiptRow],
     row_count: u64
 )
-    requires row_count <= rows.length
-{
+    requires row_count <= rows.length {
     match row_count <= 1u64 {
         true -> {},
         false -> {
@@ -766,8 +748,7 @@ machine sift_down_plans(
     heap_size: u64
 )
     requires heap_size <= rows.length && root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -803,8 +784,7 @@ machine build_plans_heap(
     row_count: u64
 )
     requires row_count <= rows.length && remaining_roots <= row_count
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -820,8 +800,7 @@ machine drain_plans_heap(
     heap_size: u64
 )
     requires heap_size <= rows.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -839,8 +818,7 @@ machine sort_plans_heapsort(
     rows: @mutable [FieldLayoutPlan],
     row_count: u64
 )
-    requires row_count <= rows.length
-{
+    requires row_count <= rows.length {
     match row_count <= 1u64 {
         true -> {},
         false -> {
@@ -856,8 +834,7 @@ machine copy_receipts_loop(
     idx: u64
 )
     requires src.length <= dst.length && idx <= src.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     match idx < src.length {
         false -> {},
         true -> {
@@ -881,8 +858,7 @@ machine close_chunk_loop(
     requires len <= sorted.length && idx <= len
     requires glen <= out_groups.length && plen <= out_plans.length
     ensures result.group_count <= out_groups.length && result.plan_count <= out_plans.length
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx < len {
         false -> CloseReceiptsOutcome { error: CALLBACK_OK, group_count: glen, plan_count: plen },
         true -> {
@@ -970,8 +946,7 @@ machine collect_one_slot_chunk_loop(
 ) -> CloseChunkStep
     requires len <= sorted.length && idx <= len && plen <= out_plans.length
     ensures result.next_idx <= len && result.next_plen <= out_plans.length
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx < len {
         false -> CloseChunkStep { error: CALLBACK_OK, next_idx: idx, next_plen: plen },
         true -> {
@@ -1025,8 +1000,7 @@ public machine group_and_close_receipts_with_scratch(
     out_groups: @mutable [ClosedSlotGroup],
     out_plans: @mutable [FieldLayoutPlan]
 ) -> CloseReceiptsOutcome
-    ensures result.group_count <= out_groups.length && result.plan_count <= out_plans.length
-{
+    ensures result.group_count <= out_groups.length && result.plan_count <= out_plans.length {
     match receipts.length == 0u64 {
         true -> CloseReceiptsOutcome { error: CALLBACK_OK, group_count: 0u64, plan_count: 0u64 },
         false ->
@@ -1053,8 +1027,7 @@ public machine group_and_close_receipts(
     out_groups: @mutable [ClosedSlotGroup],
     out_plans: @mutable [FieldLayoutPlan]
 ) -> CloseReceiptsOutcome
-    ensures result.group_count <= out_groups.length && result.plan_count <= out_plans.length
-{
+    ensures result.group_count <= out_groups.length && result.plan_count <= out_plans.length {
     match receipts.length > 64u64 {
         true -> CloseReceiptsOutcome {
                 error: CALLBACK_ERR_CAPACITY,
@@ -1101,8 +1074,7 @@ machine sift_down_spans(
     heap_size: u64
 )
     requires heap_size <= rows.length && root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -1138,8 +1110,7 @@ machine build_spans_heap(
     row_count: u64
 )
     requires row_count <= rows.length && remaining_roots <= row_count
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -1155,8 +1126,7 @@ machine drain_spans_heap(
     heap_size: u64
 )
     requires heap_size <= rows.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -1174,8 +1144,7 @@ machine sort_spans_heapsort(
     rows: @mutable [BitSpanRow],
     row_count: u64
 )
-    requires row_count <= rows.length
-{
+    requires row_count <= rows.length {
     match row_count <= 1u64 {
         true -> {},
         false -> {
@@ -1191,8 +1160,7 @@ machine check_disjoint_sorted_spans_loop(
     idx: u64
 ) -> u8
     requires len <= arr.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match len == 0u64 {
         true -> CALLBACK_OK,
         false ->
@@ -1213,8 +1181,7 @@ machine is_spans_sorted_loop(
     idx: u64
 ) -> bool
     requires len <= arr.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match len == 0u64 {
         true -> true,
         false ->
@@ -1234,8 +1201,7 @@ public machine validate_bit_span_disjointness(
     spans: @mutable [BitSpanRow],
     len: u64
 ) -> u8
-    requires len <= spans.length
-{
+    requires len <= spans.length {
     match len <= 1u64 {
         true -> CALLBACK_OK,
         false -> {

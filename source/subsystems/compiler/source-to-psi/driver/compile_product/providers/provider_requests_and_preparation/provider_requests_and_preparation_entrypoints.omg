@@ -9,8 +9,7 @@ use stage_and_preparation.omg as prep_mod;
 public machine has_product_application(
     request: |reqs_mod|::DeclaredRequestSummary
 ) -> bool
-    reaches none
-{
+    reaches none {
     |reqs_mod|::has_product_application(request)
 }
 
@@ -19,8 +18,7 @@ public machine resolve_formation_authors(
     sorted_occurrences: @[|reqs_mod|::SelectionOccurrenceRow],
     output: @mutable |reqs_mod|::FormationAuthorTable
 ) -> u8
-    reaches none
-{
+    reaches none {
     |reqs_mod|::resolve_formation_authors(declared, sorted_occurrences, output)
 }
 
@@ -29,8 +27,7 @@ public machine resolve_formation_authors_into(
     sorted_occurrences: @[|reqs_mod|::SelectionOccurrenceRow],
     rows: @mutable [|reqs_mod|::FormationAuthorRow]
 ) -> |reqs_mod|::FormationAuthorsOutcome
-    reaches none
-{
+    reaches none {
     |reqs_mod|::resolve_formation_authors_into(declared, sorted_occurrences, rows)
 }
 
@@ -41,8 +38,7 @@ public machine validate_stage_roots(
     selected_source_ids: @[u64],
     primary_source_id: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     |prep_mod|::validate_stage_roots(roots, selected_source_ids, primary_source_id)
 }
 
@@ -53,8 +49,7 @@ public machine collect_settled_selections(
     entry_application_ids: @[u64],
     output: @mutable |prep_mod|::SettledSelectionBatch
 )
-    reaches none
-{
+    reaches none {
     |prep_mod|::collect_settled_selections(scope_providers, override_providers, default_providers, entry_application_ids, output)
 }
 
@@ -66,8 +61,7 @@ public machine collect_settled_selections_into(
     out_selected: @mutable [|prep_mod|::SelectedDeclarationRow],
     out_demanded_providers: @mutable [u64]
 ) -> |prep_mod|::SettledSelectionOutcome
-    reaches none
-{
+    reaches none {
     |prep_mod|::collect_settled_selections_into(
         scope_providers,
         override_providers,

@@ -212,8 +212,7 @@ public machine build_declaration_index(
     out: @mutable [DeclIndexEntry]
 ) -> u64
     requires decls.length <= out.length && decls.length < 4294967294u64
-    ensures result <= decls.length
-{
+    ensures result <= decls.length {
     let n: u64 = decls.length;
     transition n == 0u64 {
         true -> 0u64,
@@ -236,8 +235,7 @@ public machine build_declaration_index(
         is_sorted: bool
     ) -> bool
         requires idx <= src.length && src.length <= dst.length && src.length < 4294967294u64
-        terminates by src.length - idx
-    {
+        terminates by src.length - idx {
         transition idx < src.length {
             true -> {
                 let row: MachineDeclRow = src[idx];
@@ -265,8 +263,7 @@ public machine build_declaration_index(
         heap_count: u64
     )
         requires heap_count <= entries.length && root_index < heap_count
-        terminates by heap_count - root_index
-    {
+        terminates by heap_count - root_index {
         let tail_count: u64 = heap_count - root_index;
         transition tail_count > root_index + 1u64 {
             false -> {},
@@ -312,8 +309,7 @@ public machine build_declaration_index(
         entry_count: u64
     )
         requires entry_count <= entries.length && remaining_roots <= entry_count
-        terminates by remaining_roots
-    {
+        terminates by remaining_roots {
         match remaining_roots == 0u64 {
             true -> {},
             false -> {
@@ -329,8 +325,7 @@ public machine build_declaration_index(
         heap_count: u64
     )
         requires heap_count <= entries.length
-        terminates by heap_count
-    {
+        terminates by heap_count {
         match heap_count <= 1u64 {
             true -> {},
             false -> {
@@ -348,8 +343,7 @@ public machine build_declaration_index(
         entries: @mutable [DeclIndexEntry],
         entry_count: u64
     )
-        requires entry_count <= entries.length
-    {
+        requires entry_count <= entries.length {
         match entry_count <= 1u64 {
             true -> {},
             false -> {
@@ -367,8 +361,7 @@ public machine build_declaration_index(
     ) -> u64
         requires len > 0u64 && len <= arr.length && read <= len && write < read
         ensures result <= len
-        terminates by len - read
-    {
+        terminates by len - read {
         transition read < len {
             true -> {
                 let cur: DeclIndexEntry = arr[read];
@@ -402,8 +395,7 @@ public machine lookup_exact_declaration(
     semantic_kind: u32,
     constraint_key: u32
 ) -> u32
-    requires count <= index.length
-{
+    requires count <= index.length {
     bsearch(index, 0u64, count, semantic_kind, constraint_key)
 
     machine bsearch(
@@ -414,8 +406,7 @@ public machine lookup_exact_declaration(
         ckey: u32
     ) -> u32
         requires lo <= hi && hi <= arr.length
-        terminates by hi - lo
-    {
+        terminates by hi - lo {
         transition lo < hi {
             true -> {
                 let mid: u64 = lo + (hi - lo) / 2u64;
@@ -447,8 +438,7 @@ public machine sort_and_check_call_contracts(
     calls: @mutable [CallContractRow],
     count: u64
 ) -> MachineEffectOutcome
-    requires count <= calls.length
-{
+    requires count <= calls.length {
     transition count <= 1u64 {
         true -> MachineEffectOutcome {
                 status: ME_OK,
@@ -473,8 +463,7 @@ public machine sort_and_check_call_contracts(
         idx: u64
     ) -> bool
         requires len <= arr.length && idx >= 1u64 && idx <= len
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx < len {
             true -> {
                 transition arr[idx].instruction_id < arr[idx - 1u64].instruction_id {
@@ -492,8 +481,7 @@ public machine sort_and_check_call_contracts(
         heap_count: u64
     )
         requires heap_count <= rows.length && root_index < heap_count
-        terminates by heap_count - root_index
-    {
+        terminates by heap_count - root_index {
         let tail_count: u64 = heap_count - root_index;
         transition tail_count > root_index + 1u64 {
             false -> {},
@@ -529,8 +517,7 @@ public machine sort_and_check_call_contracts(
         row_count: u64
     )
         requires row_count <= rows.length && remaining_roots <= row_count
-        terminates by remaining_roots
-    {
+        terminates by remaining_roots {
         match remaining_roots == 0u64 {
             true -> {},
             false -> {
@@ -546,8 +533,7 @@ public machine sort_and_check_call_contracts(
         heap_count: u64
     )
         requires heap_count <= rows.length
-        terminates by heap_count
-    {
+        terminates by heap_count {
         match heap_count <= 1u64 {
             true -> {},
             false -> {
@@ -565,8 +551,7 @@ public machine sort_and_check_call_contracts(
         rows: @mutable [CallContractRow],
         row_count: u64
     )
-        requires row_count <= rows.length
-    {
+        requires row_count <= rows.length {
         match row_count <= 1u64 {
             true -> {},
             false -> {
@@ -582,8 +567,7 @@ public machine sort_and_check_call_contracts(
         idx: u64
     ) -> MachineEffectOutcome
         requires len <= arr.length && idx >= 1u64 && idx <= len
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx < len {
             true -> {
                 transition arr[idx].instruction_id == arr[idx - 1u64].instruction_id {
@@ -611,8 +595,7 @@ public machine find_call_contract(
     insn_id: u32
 ) -> u64
     requires count <= calls.length
-    ensures result <= count
-{
+    ensures result <= count {
     bsearch(calls, 0u64, count, insn_id, count)
 
     machine bsearch(
@@ -624,8 +607,7 @@ public machine find_call_contract(
     ) -> u64
         requires lo <= hi && hi <= not_found && not_found <= arr.length
         ensures result <= not_found
-        terminates by hi - lo
-    {
+        terminates by hi - lo {
         transition lo < hi {
             true -> {
                 let mid: u64 = lo + (hi - lo) / 2u64;
@@ -658,8 +640,7 @@ public machine index_foreign_call_ids(
     out_ids: @mutable [u32]
 ) -> u64
     requires fcalls.length <= out_ids.length
-    ensures result == fcalls.length
-{
+    ensures result == fcalls.length {
     let n: u64 = fcalls.length;
     let sorted: bool = copy_ids(fcalls, out_ids, 0u64, true);
     match sorted || n <= 1u64 {
@@ -677,8 +658,7 @@ public machine index_foreign_call_ids(
         is_sorted: bool
     ) -> bool
         requires idx <= src.length && src.length <= dst.length
-        terminates by src.length - idx
-    {
+        terminates by src.length - idx {
         transition idx < src.length {
             true -> {
                 let id: u32 = src[idx].instruction_id;
@@ -699,8 +679,7 @@ public machine index_foreign_call_ids(
         heap_count: u64
     )
         requires heap_count <= values.length && root_index < heap_count
-        terminates by heap_count - root_index
-    {
+        terminates by heap_count - root_index {
         let tail_count: u64 = heap_count - root_index;
         transition tail_count > root_index + 1u64 {
             false -> {},
@@ -736,8 +715,7 @@ public machine index_foreign_call_ids(
         value_count: u64
     )
         requires value_count <= values.length && remaining_roots <= value_count
-        terminates by remaining_roots
-    {
+        terminates by remaining_roots {
         match remaining_roots == 0u64 {
             true -> {},
             false -> {
@@ -753,8 +731,7 @@ public machine index_foreign_call_ids(
         heap_count: u64
     )
         requires heap_count <= values.length
-        terminates by heap_count
-    {
+        terminates by heap_count {
         match heap_count <= 1u64 {
             true -> {},
             false -> {
@@ -772,8 +749,7 @@ public machine index_foreign_call_ids(
         values: @mutable [u32],
         value_count: u64
     )
-        requires value_count <= values.length
-    {
+        requires value_count <= values.length {
         match value_count <= 1u64 {
             true -> {},
             false -> {
@@ -793,8 +769,7 @@ public machine lookup_unique_foreign_call(
     boundary_id: u64,
     ordinal: u32
 ) -> bool
-    requires sorted_count <= sorted_ids.length
-{
+    requires sorted_count <= sorted_ids.length {
     let ord: u64 = ordinal as u64;
     transition ord < fcalls.length {
         true -> {
@@ -815,8 +790,7 @@ public machine lookup_unique_foreign_call(
         len: u64
     ) -> bool
         requires lo <= hi && hi <= len && len <= arr.length
-        terminates by hi - lo
-    {
+        terminates by hi - lo {
         transition lo < hi {
             true -> {
                 let mid: u64 = lo + (hi - lo) / 2u64;
@@ -890,8 +864,7 @@ public machine check_operands(
         idx: u64
     ) -> bool
         requires idx <= count && os <= ops.length && count <= ops.length - os && rs <= reqs.length && count <= reqs.length - rs
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             true -> {
                 let op: SelectedOperandRow = ops[os + idx];
@@ -958,8 +931,7 @@ public machine check_suspension_owner_operand(
     ) -> u64
         requires idx <= count && rs <= reqs.length && count <= reqs.length - rs
         ensures result <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             true -> {
                 transition reqs[rs + idx].access == ME_ACCESS_USE {
@@ -978,8 +950,7 @@ machine find_constraint_spec(
     idx: u64
 ) -> u64
     requires idx <= specs.length
-    ensures result <= specs.length
-{
+    ensures result <= specs.length {
     scan(specs, key, idx, false, specs.length)
 
     machine scan(
@@ -991,8 +962,7 @@ machine find_constraint_spec(
     ) -> u64
         requires i <= rows.length && found_idx <= rows.length
         ensures result <= rows.length
-        terminates by rows.length - i
-    {
+        terminates by rows.length - i {
         transition i < rows.length {
             true -> {
                 transition rows[i].key == target_key {
@@ -1016,8 +986,7 @@ machine decl_index_strictly_sorted(
     idx: u64
 ) -> bool
     requires count <= index.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition count <= 1u64 || idx >= count - 1u64 {
         true -> true,
         _ -> {
@@ -1048,8 +1017,7 @@ public machine compute_function_machine_effects(
     owner: OwnerRegSpec,
     out_effects: @mutable [InsnEffectOut]
 ) -> MachineEffectOutcome
-    requires decl_index_count <= decl_index.length && call_count <= calls.length && fcalls.length <= scratch_fcall_ids.length
-{
+    requires decl_index_count <= decl_index.length && call_count <= calls.length && fcalls.length <= scratch_fcall_ids.length {
     transition insns.length > out_effects.length {
         true -> MachineEffectOutcome {
                 status: ME_ERR_CAPACITY,
@@ -1117,8 +1085,7 @@ public machine compute_function_machine_effects(
             && decl_index_count <= decl_index.length
             && call_count <= calls.length
             && fcount <= fcall_ids.length
-        terminates by insns.length - idx
-    {
+        terminates by insns.length - idx {
         transition idx < insns.length {
             true -> {
                 let insn: SelectedInsnSpec = insns[idx];
@@ -1262,8 +1229,7 @@ public machine compute_function_machine_effects(
         fcount: u64,
         owner: OwnerRegSpec
     ) -> bool
-        requires call_count <= calls.length && fcount <= fcall_ids.length
-    {
+        requires call_count <= calls.length && fcount <= fcall_ids.length {
         transition {
             (insn.has_call_target && insn.is_foreign_call) || (insn.is_tail_call && !insn.has_call_target) -> false,
             insn.has_call_target -> {

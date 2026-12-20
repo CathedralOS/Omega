@@ -17,8 +17,7 @@ public machine test_provider_selection_uses_the_issued_page_and_resolved_trait(
     product: @mutable |symbols|::ResolvedSyntaxSideTable
 )
     satisfies ProviderDeclarationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let build: @[u8] = "select::<|app|::Provider, |app|::Actual>";
     mutable names: |symbols|::NamePool;
     mutable request: |types|::ProductOperands;
@@ -79,8 +78,7 @@ public machine test_only_matching_fused_providers_contribute_a_unique_choice(
     product: @mutable |symbols|::ResolvedSyntaxSideTable
 )
     satisfies ProviderDeclarationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let target: u8 = |catalog|::TARGET_LINUX_X86_64;
     mutable choices: |declarations|::Choices;
     mutable row: |providers|::Selection = |providers|::Selection {

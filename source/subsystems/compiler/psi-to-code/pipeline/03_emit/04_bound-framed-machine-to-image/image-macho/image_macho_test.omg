@@ -62,8 +62,7 @@ public data MachoTestBufs {
 public data MachoTestFn = machine(bufs: @mutable MachoTestBufs) crashes? Trap;
 
 public machine with_macho_bufs<const Test: MachoTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: MachoTestBufs;
     Test(@mutable bufs);
 }
@@ -72,8 +71,7 @@ machine assert_true(
     cond: bool
 )
     ensures cond
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         _ -> {
@@ -86,8 +84,7 @@ machine bytes_eq(
     a: @[u8],
     b: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     match a.length == b.length {
         true -> cmp(a, b, 0u64),
         false -> false
@@ -100,8 +97,7 @@ machine bytes_eq(
     ) -> bool
         requires a.length == b.length && i <= a.length
         reaches none
-        terminates by a.length - i
-    {
+        terminates by a.length - i {
         transition {
             i >= a.length -> true,
             a[i] != b[i] -> false,
@@ -116,8 +112,7 @@ machine write_le_u32(
     v: u32
 )
     requires dst.length >= 4u64 && off <= dst.length - 4u64
-    reaches none
-{
+    reaches none {
     let b: [u8; 4] = |cb|::u32_to_le_bytes(v);
     dst[off] = b[0];
     dst[off + 1u64] = b[1];
@@ -131,8 +126,7 @@ machine copy_slice(
     off: u64
 )
     requires src.length <= dst.length && off <= dst.length - src.length
-    reaches none
-{
+    reaches none {
     loop (src, dst, off, 0u64)
 
     machine loop(
@@ -143,8 +137,7 @@ machine copy_slice(
     )
         requires i <= src.length && dst_pos <= dst.length
         reaches none
-        terminates by src.length - i
-    {
+        terminates by src.length - i {
         transition i < src.length && dst_pos < dst.length {
             true -> {
                 dst[dst_pos] = src[i];
@@ -165,8 +158,7 @@ public trait ImageMachoTests {
 public machine test_macho_isa_and_container_plan(
     bufs: @mutable MachoTestBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let _unused: u64 = bufs.code.length;
     assert_true(|misa|::macho_isa_from_format(|tp|::FMT_MACHO, |tp|::ARCH_AARCH64) == |misa|::MACHO_ISA_AARCH64);
     assert_true(|misa|::macho_isa_from_format(|tp|::FMT_MACHO, |tp|::ARCH_X86_64) == |misa|::MACHO_ISA_X86_64);
@@ -288,8 +280,7 @@ public machine test_macho_isa_and_container_plan(
 public machine test_code_signature_sha256_and_identifier_roundtrip(
     bufs: @mutable MachoTestBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // Verify precomputed EMPTY_REQUIREMENTS_SHA256 matches live core SHA-256!
     let live_req_hash: [u8; 32] = |cs|::sha256_small_bytes(@mutable bufs.sha_state, @|cs|::REQUIREMENTS_BLOB[..]);
     assert_true(bytes_eq(@live_req_hash[..], @|cs|::EMPTY_REQUIREMENTS_SHA256[..]));
@@ -365,8 +356,7 @@ public machine test_code_signature_sha256_and_identifier_roundtrip(
 public machine test_macho_rebase_encoding_and_pointer_validation(
     bufs: @mutable MachoTestBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // Mirrors Rust `data_absolute_relocations_become_exact_dyld_pointer_sites`:
     // offsets [0x90, 0x08] -> exact golden bytes [0x11, 0x22, 0x08, 0x51, 0x22, 0x90, 0x01, 0x51, 0x00]!
     bufs.relocs[0] = |mreb|::RelocationInput {
@@ -477,16 +467,14 @@ machine read_le_u32_test(
     off: u64
 ) -> u32
     requires bytes.length >= 4u64 && off <= bytes.length - 4u64
-    reaches none
-{
+    reaches none {
     |cb|::u32_from_le_bytes(bytes[off], bytes[off + 1u64], bytes[off + 2u64], bytes[off + 3u64])
 }
 
 public machine test_macho_load_commands(
     bufs: @mutable MachoTestBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|mlc|::alignment_power(1u64) == 0u32 && |mlc|::alignment_power(8u64) == 3u32 && |mlc|::alignment_power(4096u64) == 12u32);
 
     // Mirrors Rust `dylib_command_is_self_describing_and_8_byte_aligned`.
@@ -531,8 +519,7 @@ public machine test_macho_load_commands(
 public machine test_macho_export_trie_encode_and_validate(
     bufs: @mutable MachoTestBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|mexp|::uleb128_encoded_len(0u64) == 1u64 && |mexp|::uleb128_encoded_len(127u64) == 1u64 && |mexp|::uleb128_encoded_len(128u64) == 2u64
         && |mexp|::uleb128_encoded_len(16384u64) == 3u64);
 
@@ -582,8 +569,7 @@ public machine test_macho_export_trie_encode_and_validate(
 public machine test_macho_import_bind_and_thunk_pairing(
     bufs: @mutable MachoTestBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // Plan deduplicated dylib roster starting with libSystem at ordinal 1.
     copy_slice("/usr/lib/libSystem.B.dylib", @mutable bufs.export_pool[..], 0u64);
     copy_slice("/usr/lib/libobjc.A.dylib", @mutable bufs.export_pool[..], 32u64);
@@ -682,8 +668,7 @@ public machine test_macho_import_bind_and_thunk_pairing(
 public machine test_macho_loader_fixups_validation(
     bufs: @mutable MachoTestBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // Build a complete Mach-O load-command envelope + LINKEDIT rebase & bind streams:
     // 7 load commands: __PAGEZERO (0), __TEXT (1), __DATA (2), __LINKEDIT (3),
     // LC_LOAD_DYLIB (libSystem, 56B), LC_DYLD_INFO_ONLY (48B), LC_CODE_SIGNATURE (16B).
@@ -779,8 +764,7 @@ public machine test_macho_loader_fixups_validation(
 public machine test_macho_end_to_end_executable_emission_and_loader_mapping(
     bufs: @mutable MachoTestBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let libsys: @[u8] = "/usr/lib/libSystem.B.dylib";
     copy_slice(libsys, @mutable bufs.export_pool[..], 0u64);
     copy_slice("_write", @mutable bufs.export_pool[..], 32u64);
@@ -1035,8 +1019,7 @@ public machine test_macho_end_to_end_executable_emission_and_loader_mapping(
 public machine test_macho_shared_component_dylib_emission_and_export_validation(
     bufs: @mutable MachoTestBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let libsys: @[u8] = "/usr/lib/libSystem.B.dylib";
     copy_slice(libsys, @mutable bufs.export_pool[..], 0u64);
     copy_slice("_alpha", @mutable bufs.export_pool[..], 32u64);
@@ -1353,8 +1336,7 @@ public machine test_macho_shared_component_dylib_emission_and_export_validation(
 public machine test_arm64_16k_code_signature_and_emission(
     bufs: @mutable MachoTestBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     zero_slice(@mutable bufs.arm64_code[..], 0u64);
 
     // 1. Exact FIPS 180-4 SHA-256 of 16,384 zero bytes and 16,385 bytes (16,384 zeros + 0xab).
@@ -1590,8 +1572,7 @@ public machine test_arm64_16k_code_signature_and_emission(
         i: u64
     )
         requires i <= dst.length
-        terminates by dst.length - i
-    {
+        terminates by dst.length - i {
         transition i < dst.length {
             true -> {
                 dst[i] = 0u8;
@@ -1605,8 +1586,7 @@ public machine test_arm64_16k_code_signature_and_emission(
 public machine test_macho_export_trie_large_capacity_and_cap_refusal(
     bufs: @mutable MachoTestBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // Build 24 distinct 14-byte symbol names "_sym_XX_export" (222 trie nodes > old 128 cap,
     // encoded trie > 700 bytes > old 512 cap).
     mutable pool: [u8; 384];
@@ -1645,8 +1625,7 @@ public machine test_macho_export_trie_large_capacity_and_cap_refusal(
         idx: u64
     )
         requires pool.length == 384u64 && entries.length == 24u64 && idx <= 24u64
-        terminates by 24u64 - idx
-    {
+        terminates by 24u64 - idx {
         transition idx < 24u64 {
             true -> {
                 let base: u64 = idx * 16u64;
@@ -1670,8 +1649,7 @@ public machine test_macho_export_trie_large_capacity_and_cap_refusal(
 public machine test_macho_shared_component_and_loader_mapping_fail_closed(
     bufs: @mutable MachoTestBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. compute_shared_component_identity returns SC_ERR_INVALID for empty exports and NUL-containing names.
     let empty_id: |msc|::ComponentIdentityResult = |msc|::compute_shared_component_identity(
         @mutable bufs.dde_state,
@@ -1806,8 +1784,7 @@ public machine test_macho_shared_component_and_loader_mapping_fail_closed(
 public machine test_emit_macho_and_imports_fail_closed(
     bufs: @mutable MachoTestBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. build_macho_symtab rejects embedded NUL bytes, OOB spans, and address overflow as INVALID_INPUT.
     let pool_with_nul: [u8; 6] = [0x5fu8, 0x61u8, 0u8, 0x62u8, 0x5fu8, 0x63u8];
     let bad_nul_sym: [|memit|::SymtabSymbolInput; 1] = [|memit|::SymtabSymbolInput { name: |mimp|::TextSpan { start: 0u64, len: 4u64 }, section: 1u8, offset: 0u64 }];
@@ -2110,8 +2087,7 @@ public machine test_emit_macho_and_imports_fail_closed(
 public machine test_x64_code_signature_page_hashes(
     bufs: @mutable MachoTestBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // A sparse page, a full zero page and a one-byte zero tail must each
     // occupy one CodeDirectory slot, hashed over exactly the signed bytes.
     bufs.arm64_code[4032] = 0x80;
@@ -2139,8 +2115,7 @@ public machine test_x64_code_signature_page_hashes(
 public machine test_zero_page_sha256_fast_path_and_non_zero_fallback(
     bufs: @mutable MachoTestBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Precomputed 4 KiB and 16 KiB zero-page SHA-256 constants match live core SHA-256 byte-for-byte.
     let live_4k: [u8; 32] = |cs|::sha256_bytes(@mutable bufs.sha_state, @bufs.code[0..4096]);
     assert_true(bytes_eq(@live_4k[..], @|cs|::ZERO_4K_PAGE_SHA256[..]));
@@ -2215,8 +2190,7 @@ public machine test_zero_page_sha256_fast_path_and_non_zero_fallback(
 public machine test_wired_all_image_macho_entrypoints(
     bufs: @mutable MachoTestBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. code_signature + exports + load_commands + plan + rebases
     assert_true(|m_ep|::macho_align_up(17u64, 16u64) == 32u64);
     assert_true(|m_ep|::macho_uleb128_encoded_len(0u64) == 1u64);
@@ -2386,8 +2360,7 @@ public machine test_macho_large_rebase_and_export_heapsorts(
     bufs: @mutable MachoTestBufs
 )
     satisfies ImageMachoTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 48 reverse-ordered Mach-O Absolute64 relocations -> heapsorted ascending.
     mutable relocs48: [|mreb|::RelocationInput; 48];
     mutable sites48: [|mreb|::MachoRebaseSite; 48];
@@ -2416,8 +2389,7 @@ public machine test_macho_large_rebase_and_export_heapsorts(
         idx: u64
     )
         requires dst.length == 48u64 && idx <= 48u64
-        terminates by 48u64 - idx
-    {
+        terminates by 48u64 - idx {
         match idx < 48u64 {
             true -> {
                 let rev: u64 = 47u64 - idx;
@@ -2443,8 +2415,7 @@ public machine test_macho_large_rebase_and_export_heapsorts(
     )
         requires src.length == 48u64 && idx <= 48u64
         terminates by 48u64 - idx
-        crashes? Trap
-    {
+        crashes? Trap {
         match idx < 48u64 {
             true -> {
                 assert_true(src[idx].offset == idx * 8u64);
@@ -2460,8 +2431,7 @@ public machine test_macho_large_rebase_and_export_heapsorts(
         idx: u64
     )
         requires pool.length == 64u64 && dst.length == 48u64 && idx <= 48u64
-        terminates by 48u64 - idx
-    {
+        terminates by 48u64 - idx {
         match idx < 48u64 {
             true -> {
                 let rev: u64 = 47u64 - idx;
@@ -2483,8 +2453,7 @@ public machine test_image_macho_cases(
     bufs: @mutable MachoTestBufs
 )
     satisfies ImageMachoTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     test_macho_isa_and_container_plan(bufs);
     with_macho_bufs::<test_code_signature_sha256_and_identifier_roundtrip>();
     with_macho_bufs::<test_macho_rebase_encoding_and_pointer_validation>();
@@ -2523,8 +2492,7 @@ public machine test_macho_export_trie_unbounded_slices(
     bufs: @mutable MachoTestBufs
 )
     satisfies ImageMachoTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable st: ExportTrieSliceTestBufs;
     fill_220_exports(@mutable st.pool[..], @mutable st.entries[..], 0u64);
 
@@ -2623,8 +2591,7 @@ public machine test_macho_export_trie_unbounded_slices(
         idx: u64
     )
         requires pool.length == 1320u64 && dst.length == 220u64 && idx <= 220u64
-        terminates by 220u64 - idx
-    {
+        terminates by 220u64 - idx {
         match idx < 220u64 {
             true -> {
                 // Reverse order to exercise edge & extent heapsorts.
@@ -2652,8 +2619,7 @@ public machine test_macho_lifted_4096_path_install_and_ident_caps(
     bufs: @mutable MachoTestBufs
 )
     satisfies ImageMachoTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Dylib command size and writers accept paths > 4096 bytes (and > 4200 cmd_size).
     assert_true(|m_ep|::macho_dylib_cmd_size(4072u64) == 4104u64);
     assert_true(|m_ep|::macho_dylib_cmd_size(4200u64) == 4232u64);
@@ -2795,8 +2761,7 @@ public machine test_macho_lifted_4096_path_install_and_ident_caps(
         idx: u64
     )
         requires dst.length == 4200u64 && idx <= 4200u64
-        terminates by 4200u64 - idx
-    {
+        terminates by 4200u64 - idx {
         transition idx < 4200u64 {
             false -> {},
             true -> {

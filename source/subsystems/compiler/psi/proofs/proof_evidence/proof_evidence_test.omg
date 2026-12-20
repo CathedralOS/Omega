@@ -10,8 +10,7 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    reaches none
-{
+    reaches none {
     transition cond {
         true -> {},
         _ -> {
@@ -22,8 +21,7 @@ machine require_true(
 
 public machine marker_and_admission_test()
     satisfies PsiProofEvidenceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let env: |evidence|::ProofEvidenceEnvelope = |evidence|::ProofEvidenceEnvelope {
         identity: 42u64,
         proof_system_marker: |evidence|::PROOF_SYSTEM_MARKER_CURRENT,
@@ -44,8 +42,7 @@ machine build_unary_chain(
     requires base_offset <= nodes.length
     requires depth <= nodes.length - base_offset
     requires step <= depth
-    terminates by depth - step
-{
+    terminates by depth - step {
     transition step == depth {
         true -> true,
         false -> {
@@ -71,8 +68,7 @@ machine build_diamond_dag(
     requires base_offset <= nodes.length
     requires depth <= nodes.length - base_offset
     requires step <= depth
-    terminates by depth - step
-{
+    terminates by depth - step {
     transition step == depth {
         true -> true,
         false -> {
@@ -92,8 +88,7 @@ machine build_diamond_dag(
 // Mirrors `node_ops.rs` deep chain & diamond DAG equality tests.
 public machine deep_chain_and_diamond_dag_equality_test()
     satisfies PsiProofEvidenceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable nodes: [|evidence|::ProofNode; 128];
     mutable children: [u64; 4];
 
@@ -132,8 +127,7 @@ public machine deep_chain_and_diamond_dag_equality_test()
 
 public machine multi_child_rules_equality_test()
     satisfies PsiProofEvidenceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable nodes: [|evidence|::ProofNode; 8];
     mutable children: [u64; 6];
 
@@ -196,8 +190,7 @@ public machine multi_child_rules_equality_test()
 
 public machine test_wired_proof_evidence_entrypoints()
     satisfies PsiProofEvidenceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|evidence|::proof_system_marker_valid(|evidence|::PROOF_SYSTEM_MARKER_CURRENT));
     require_true(!|evidence|::proof_system_marker_valid(0u16));
 
@@ -212,8 +205,7 @@ public machine test_wired_proof_evidence_entrypoints()
 
 public machine test_proof_nodes_equal_unbounded_slices()
     satisfies PsiProofEvidenceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Wide 160-child node (> 128 legacy PairStack cap):
     //    nodes[0..159] = left children, nodes[160..319] = identical right children,
     //    nodes[320] = left transport root (160 children), nodes[321] = right transport root (160 children).
@@ -332,8 +324,7 @@ public machine test_proof_nodes_equal_unbounded_slices()
         i: u64
     )
         requires nodes.length == 322u64 && children.length == 320u64 && i <= 160u64
-        terminates by 160u64 - i
-    {
+        terminates by 160u64 - i {
         transition i < 160u64 {
             true -> {
                 nodes[i] = |evidence|::make_leaf_node(100u64 + i, |evidence|::RULE_ASSUMPTION, i);
@@ -351,8 +342,7 @@ public machine test_proof_nodes_equal_unbounded_slices()
         i: u64
     )
         requires nodes.length == 1054u64 && i <= 1054u64
-        terminates by 1054u64 - i
-    {
+        terminates by 1054u64 - i {
         transition i < 1054u64 {
             true -> {
                 nodes[i] = |evidence|::make_leaf_node(1u64, |evidence|::RULE_PRIMITIVE, 0u64);

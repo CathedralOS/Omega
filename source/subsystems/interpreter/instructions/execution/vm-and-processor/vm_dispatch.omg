@@ -203,8 +203,7 @@ machine min_u64(
     b: u64
 ) -> u64
     ensures result <= a
-    ensures result <= b
-{
+    ensures result <= b {
     transition (a < b) {
         true -> a,
         false -> b
@@ -221,8 +220,7 @@ machine fill_dense_missing_loop(
     slot_index: u64
 )
     requires slot_index <= dense.length
-    terminates by dense.length - slot_index
-{
+    terminates by dense.length - slot_index {
     match slot_index < dense.length {
         false -> {},
         true -> {
@@ -247,8 +245,7 @@ machine lower_bound_overflow_slice(
     requires low <= high
     requires high <= overflow.length
     ensures result <= high
-    terminates by high - low
-{
+    terminates by high - low {
     match low < high {
         false -> low,
         true -> {
@@ -278,8 +275,7 @@ machine shift_overflow_slice_right(
     stop: u64
 )
     requires cursor < overflow.length
-    terminates by cursor
-{
+    terminates by cursor {
     match cursor > stop {
         false -> {},
         true -> {
@@ -461,8 +457,7 @@ machine scan_structural_blocks_slice(
     requires block_count <= out_retires.length
     requires block_count <= struct_indices.length
     requires struct_count <= block_index
-    terminates by block_count - block_index
-{
+    terminates by block_count - block_index {
     match block_index < block_count {
         false -> StructuralScanSliceOutcome { struct_count: struct_count, all_have_ops: all_have_ops },
         true -> {
@@ -491,8 +486,7 @@ machine any_nondominating_structural_matrix_slice(
 ) -> bool
     requires scan_position <= struct_count
     requires struct_count <= struct_indices.length
-    terminates by struct_count - scan_position
-{
+    terminates by struct_count - scan_position {
     match scan_position < struct_count {
         false -> false,
         true -> {
@@ -539,8 +533,7 @@ machine resolve_retirement_matrix_loop(
     requires block_index <= block_count
     requires block_count <= out_retires.length
     requires struct_count <= struct_indices.length
-    terminates by block_count - block_index
-{
+    terminates by block_count - block_index {
     match block_index < block_count {
         false -> {},
         true -> {
@@ -591,8 +584,7 @@ machine any_nondominating_structural_mask_slice(
 ) -> bool
     requires scan_position <= struct_count
     requires struct_count <= struct_indices.length
-    terminates by struct_count - scan_position
-{
+    terminates by struct_count - scan_position {
     match scan_position < struct_count {
         false -> false,
         true -> {
@@ -623,8 +615,7 @@ machine resolve_retirement_mask_loop(
     requires block_index <= block_count
     requires block_count <= out_retires.length
     requires struct_count <= struct_indices.length
-    terminates by block_count - block_index
-{
+    terminates by block_count - block_index {
     match block_index < block_count {
         false -> {},
         true -> {
@@ -911,8 +902,7 @@ machine slot_occurs_in_slice_range(
 ) -> bool
     requires scan_position <= count
     requires count <= slots.length
-    terminates by count - scan_position
-{
+    terminates by count - scan_position {
     match scan_position < count {
         false -> false,
         true ->
@@ -932,8 +922,7 @@ machine check_self_rebind_slice_loop(
     requires param_position <= count
     requires count <= arg_slots.length
     requires count <= param_slots.length
-    terminates by count - param_position
-{
+    terminates by count - param_position {
     match param_position < count {
         false -> false,
         true -> {
@@ -974,8 +963,7 @@ machine all_edge_params_in_bounds_slice(
 ) -> bool
     requires param_position <= count
     requires count <= param_slots.length
-    terminates by count - param_position
-{
+    terminates by count - param_position {
     match param_position < count {
         false -> true,
         true ->
@@ -996,8 +984,7 @@ machine all_edge_args_present_slice(
     requires arg_position <= count
     requires count <= arg_slots.length
     requires slot_capacity <= present.length
-    terminates by count - arg_position
-{
+    terminates by count - arg_position {
     match arg_position < count {
         false -> true,
         true -> {
@@ -1028,8 +1015,7 @@ machine write_edge_params_direct_slice(
     requires count <= param_slots.length
     requires slot_capacity <= present.length
     requires slot_capacity <= values.length
-    terminates by count - arg_position
-{
+    terminates by count - arg_position {
     match arg_position < count {
         false -> {},
         true -> {
@@ -1061,8 +1047,7 @@ machine stage_edge_args_slice(
     requires count <= staged_values.length
     requires slot_capacity <= present.length
     requires slot_capacity <= values.length
-    terminates by count - arg_position
-{
+    terminates by count - arg_position {
     match arg_position < count {
         false -> true,
         true -> {
@@ -1096,8 +1081,7 @@ machine write_staged_edge_params_slice(
     requires count <= staged_values.length
     requires slot_capacity <= present.length
     requires slot_capacity <= values.length
-    terminates by count - arg_position
-{
+    terminates by count - arg_position {
     match arg_position < count {
         false -> {},
         true -> {
@@ -1279,8 +1263,7 @@ machine find_fast_array_descriptor_slice(
 ) -> u64
     requires entry_position <= active_count
     requires active_count <= descriptors.length
-    terminates by active_count - entry_position
-{
+    terminates by active_count - entry_position {
     match entry_position < active_count {
         false -> MISSING_INDEX,
         true ->
@@ -1300,8 +1283,7 @@ machine clear_present_range_slice(
     requires start <= present_pool.length
     requires length <= present_pool.length - start
     requires offset <= length
-    terminates by length - offset
-{
+    terminates by length - offset {
     match offset < length {
         false -> {},
         true -> {
@@ -1480,8 +1462,7 @@ machine find_fast_array_element(
     requires entry_position <= MAX_FAST_ARRAYS
     requires active_count <= MAX_FAST_ARRAYS
     requires element_index < MAX_FAST_ARRAY_LEN
-    terminates by MAX_FAST_ARRAYS - entry_position
-{
+    terminates by MAX_FAST_ARRAYS - entry_position {
     transition (entry_position >= active_count || entry_position >= MAX_FAST_ARRAYS) {
         true -> FastArrayLookup { found: false, value: 0u64 },
         false -> {
@@ -1505,8 +1486,7 @@ machine find_fast_array_slot(
 ) -> u64
     requires entry_position <= MAX_FAST_ARRAYS
     requires active_count <= MAX_FAST_ARRAYS
-    terminates by MAX_FAST_ARRAYS - entry_position
-{
+    terminates by MAX_FAST_ARRAYS - entry_position {
     transition (entry_position >= active_count || entry_position >= MAX_FAST_ARRAYS) {
         true -> MISSING_INDEX,
         false -> {
@@ -1772,8 +1752,7 @@ machine control_args_match(
         requires ids_start <= value_ids.length && count <= value_ids.length - ids_start
         requires slots_start <= arg_slots.length && count <= arg_slots.length - slots_start
         requires offset <= count
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset < count {
             true ->
                 match dense_value_matches_slot(value_ids[ids_start + offset], arg_slots[slots_start + offset], dense_slot_limit) {
@@ -1814,8 +1793,7 @@ machine control_struct_args_match(
         requires params_start <= struct_params.length && count <= struct_params.length - params_start
         requires pairs_start <= fast_pairs.length && count <= fast_pairs.length - pairs_start
         requires offset <= count
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset < count {
             true -> {
                 let arg: VmControlStructArg = struct_args[args_start + offset];
@@ -2068,8 +2046,7 @@ machine source_blocks_contain_entry(
     block_index: u64
 ) -> bool
     requires block_index <= source_blocks.length
-    terminates by source_blocks.length - block_index
-{
+    terminates by source_blocks.length - block_index {
     transition block_index < source_blocks.length {
         true ->
             match source_blocks[block_index].block_id == entry_block_id {
@@ -2098,8 +2075,7 @@ machine validate_block_ops_loop(
     requires src_start <= source_ops.length && count <= source_ops.length - src_start
     requires fast_start <= fast_ops.length && count <= fast_ops.length - fast_start
     requires offset <= count
-    terminates by count - offset
-{
+    terminates by count - offset {
     transition offset < count {
         true ->
             match validate_vm_control_operation(
@@ -2152,8 +2128,7 @@ machine validate_machine_blocks_loop(
 ) -> bool
     requires source_blocks.length == fast_blocks.length
     requires block_index <= source_blocks.length
-    terminates by source_blocks.length - block_index
-{
+    terminates by source_blocks.length - block_index {
     transition block_index < source_blocks.length {
         true -> {
             let src_b: VmControlSourceBlock = source_blocks[block_index];

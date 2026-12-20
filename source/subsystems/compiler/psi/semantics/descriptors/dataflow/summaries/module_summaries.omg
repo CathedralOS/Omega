@@ -45,8 +45,7 @@ machine binary_search_machine_slice(
 ) -> MachineRankLookup
     requires lo <= ids.length
     requires span <= ids.length - lo
-    terminates by span
-{
+    terminates by span {
     transition (span == 0u64) {
         true -> MachineRankLookup { found: false, rank: 0u64 },
         false -> {
@@ -77,8 +76,7 @@ machine roster_strictly_ascending_slice_loop(
     idx: u64
 ) -> bool
     requires idx <= ids.length
-    terminates by ids.length - idx
-{
+    terminates by ids.length - idx {
     transition (idx >= ids.length) {
         true -> true,
         false -> {
@@ -129,8 +127,7 @@ public machine lookup_machine_rank(
     roster: MachineRoster,
     target: u64
 ) -> u64
-    requires roster.len <= 8u64
-{
+    requires roster.len <= 8u64 {
     let hit: MachineRankLookup = lookup_machine_rank_slice(@roster.ids[0u64..roster.len], target);
     match hit.found {
         true -> hit.rank,
@@ -141,8 +138,7 @@ public machine lookup_machine_rank(
 machine bit_at(
     rank: u64
 ) -> u64
-    requires rank < 8u64
-{
+    requires rank < 8u64 {
     transition (rank == 0u64) {
         true -> 1u64,
         false -> {
@@ -192,8 +188,7 @@ machine add_reverse_caller_edges(
     caller_masks: @mutable [u64]
 )
     requires graph_len <= 8u64 && graph_len <= caller_masks.length && callee_rank <= graph_len
-    terminates by graph_len - callee_rank
-{
+    terminates by graph_len - callee_rank {
     transition callee_rank < graph_len {
         false -> {},
         true -> {
@@ -215,8 +210,7 @@ machine build_published_caller_masks(
     caller_masks: @mutable [u64]
 )
     requires graph.len <= 8u64 && graph.len <= caller_masks.length && caller_rank <= graph.len
-    terminates by graph.len - caller_rank
-{
+    terminates by graph.len - caller_rank {
     transition caller_rank < graph.len {
         false -> {},
         true -> {
@@ -241,8 +235,7 @@ machine seed_mutated_worklist(
 ) -> u64
     requires graph_len <= 8u64 && rank <= graph_len && seed_count <= worklist.length
     ensures result <= worklist.length
-    terminates by graph_len - rank
-{
+    terminates by graph_len - rank {
     transition rank < graph_len {
         false -> seed_count,
         true -> {
@@ -268,8 +261,7 @@ machine enqueue_callers(
 ) -> CallerBfsStep
     requires graph_len <= 8u64 && caller_rank <= graph_len && tail_index <= worklist.length
     ensures result.tail_index <= worklist.length
-    terminates by graph_len - caller_rank
-{
+    terminates by graph_len - caller_rank {
     transition caller_rank < graph_len {
         false -> CallerBfsStep { tail_index: tail_index, inv_mask: inv_mask },
         true -> {
@@ -299,8 +291,7 @@ machine bfs_invalidate_callers(
     remaining_steps: u64
 ) -> u64
     requires graph_len <= 8u64 && graph_len <= caller_masks.length && head_index <= worklist.length && tail_index <= worklist.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition remaining_steps > 0u64 && head_index < tail_index && head_index < worklist.length {
         false -> inv_mask,
         true -> {
@@ -317,8 +308,7 @@ machine bfs_invalidate_callers(
 machine valid_rank_mask(
     graph_len: u64
 ) -> u64
-    requires graph_len <= 8u64
-{
+    requires graph_len <= 8u64 {
     match graph_len == 8u64 {
         true -> 255u64,
         false -> (1u64 << graph_len) - 1u64
@@ -331,8 +321,7 @@ machine callee_masks_in_range_loop(
     rank: u64
 ) -> bool
     requires graph.len <= 8u64 && rank <= graph.len
-    terminates by graph.len - rank
-{
+    terminates by graph.len - rank {
     transition rank < graph.len {
         false -> true,
         true -> {
@@ -352,8 +341,7 @@ public machine surviving_summaries_after_mutation(
     graph: SummaryGraph,
     mutated_mask: u64
 ) -> u64
-    requires graph.len <= 8u64
-{
+    requires graph.len <= 8u64 {
     let valid_mask: u64 = valid_rank_mask(graph.len);
     let masks_valid: bool = (graph.published_mask & valid_mask) == graph.published_mask && (mutated_mask & valid_mask) == mutated_mask && callee_masks_in_range_loop(
         graph,
@@ -384,8 +372,7 @@ machine csr_zero_u64_loop(
     idx: u64
 )
     requires limit <= buf.length && idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx == limit {
         true -> {},
         false -> {
@@ -406,8 +393,7 @@ machine csr_count_caller_edges_loop(
     requires n <= rev_counts.length
     requires edge_end <= callee_edges.length
     requires edge_idx <= edge_end
-    terminates by edge_end - edge_idx
-{
+    terminates by edge_end - edge_idx {
     transition edge_idx == edge_end {
         true -> true,
         false -> {
@@ -451,8 +437,7 @@ machine csr_validate_and_count_loop(
     requires callee_offsets.length == n + 1u64
     requires n <= rev_counts.length
     requires caller <= n
-    terminates by n - caller
-{
+    terminates by n - caller {
     transition caller == n {
         true -> true,
         false -> {
@@ -487,8 +472,7 @@ machine csr_prefix_sum_loop(
     requires n <= rev_cursor.length
     requires rank <= n
     requires acc <= edge_cap
-    terminates by n - rank
-{
+    terminates by n - rank {
     transition rank == n {
         true -> true,
         false -> {
@@ -518,8 +502,7 @@ machine csr_scatter_caller_edges_loop(
     requires n <= rev_cursor.length
     requires edge_end <= callee_edges.length
     requires edge_idx <= edge_end
-    terminates by edge_end - edge_idx
-{
+    terminates by edge_end - edge_idx {
     transition edge_idx == edge_end {
         true -> true,
         false -> {
@@ -558,8 +541,7 @@ machine csr_scatter_all_loop(
     requires callee_offsets.length == n + 1u64
     requires n <= rev_cursor.length
     requires caller <= n
-    terminates by n - caller
-{
+    terminates by n - caller {
     transition caller == n {
         true -> true,
         false ->
@@ -596,8 +578,7 @@ machine csr_seed_mutated_loop(
     requires rank <= n
     requires tail <= rank
     ensures result <= n
-    terminates by n - rank
-{
+    terminates by n - rank {
     transition rank < n {
         false -> tail,
         true -> {
@@ -635,8 +616,7 @@ machine csr_enqueue_rev_callers_loop(
     requires edge_end <= rev_callers.length
     requires edge_idx <= edge_end
     ensures result.tail <= n
-    terminates by edge_end - edge_idx
-{
+    terminates by edge_end - edge_idx {
     transition edge_idx == edge_end {
         true -> CsrBfsEnqueueResult { ok: true, tail: tail },
         false -> {
@@ -676,8 +656,7 @@ machine csr_bfs_invalidate_loop(
     requires n <= worklist.length
     requires head <= tail
     requires tail <= n
-    terminates by n - head
-{
+    terminates by n - head {
     transition head == tail {
         true -> true,
         false -> {
@@ -720,8 +699,7 @@ machine csr_collect_surviving_loop(
     requires n <= surviving_out.length
     requires rank <= n
     requires count <= rank
-    terminates by n - rank
-{
+    terminates by n - rank {
     transition rank == n {
         true -> count,
         false -> {
@@ -847,8 +825,7 @@ machine written_order_valid_and_sorted_loop(
     idx: u64
 ) -> bool
     requires len <= order.length && len <= written.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx >= len {
         true -> true,
         false -> {
@@ -888,8 +865,7 @@ machine written_index_lower_bound(
     path_tag: u64
 ) -> u64
     requires lo <= order.length && span <= order.length - lo
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> lo,
         false -> {
@@ -920,8 +896,7 @@ machine written_order_shift_right(
     cur: u64
 )
     requires pos <= cur && cur < order.length
-    terminates by cur - pos
-{
+    terminates by cur - pos {
     match cur == pos {
         true -> {},
         false -> {

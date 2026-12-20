@@ -64,8 +64,7 @@ machine is_aligned_to_power_of_two(
 machine clamp_indirect_alignment(
     alignment: u64
 ) -> u64
-    ensures result >= 8u64 && result <= 16u64
-{
+    ensures result >= 8u64 && result <= 16u64 {
     match alignment < 8u64 {
         true -> 8u64,
         false ->
@@ -105,8 +104,7 @@ public machine direct_fragments(
         offset: u64
     ) -> bool
         requires loc_index <= locs.length
-        terminates by locs.length - loc_index
-    {
+        terminates by locs.length - loc_index {
         transition (loc_index < locs.length) {
             false -> {
                 offset == expected_size
@@ -188,8 +186,7 @@ public machine inline_argument_fragments(
         offset: u64
     ) -> bool
         requires loc_index <= locs.length
-        terminates by locs.length - loc_index
-    {
+        terminates by locs.length - loc_index {
         transition (loc_index < locs.length) {
             false -> {
                 offset == expected_size
@@ -240,8 +237,7 @@ machine check_valid_and_in_order(
     fast_end: u64
 ) -> FastValidationResult
     requires loc_index <= locs.length
-    terminates by locs.length - loc_index
-{
+    terminates by locs.length - loc_index {
     transition loc_index < locs.length {
         false -> FastValidationResult { all_valid: true, in_order: in_order, end_offset: fast_end },
         true -> {
@@ -311,8 +307,7 @@ public machine owned_argument_placement(
     ) -> u64
         requires loc_index <= locs.length
         ensures result <= locs.length
-        terminates by locs.length - loc_index
-    {
+        terminates by locs.length - loc_index {
         transition loc_index < locs.length {
             false -> locs.length,
             true -> {
@@ -331,8 +326,7 @@ public machine owned_argument_placement(
         current_end: u64
     ) -> bool
         requires matched_count <= locs.length
-        terminates by locs.length - matched_count
-    {
+        terminates by locs.length - matched_count {
         transition matched_count == locs.length {
             true -> current_end == expected_size,
             false -> {
@@ -359,8 +353,7 @@ public machine owned_argument_placement_with_scratch(
     locations: @[PlacementLocation],
     sorted_scratch: @mutable [PlacementLocation]
 ) -> bool
-    requires sorted_scratch.length >= locations.length
-{
+    requires sorted_scratch.length >= locations.length {
     let ind: IndirectArgumentMatch = indirect_argument(shape, locations);
     transition ind.matched || is_empty_aggregate_placement(shape, locations.length) {
         true -> true,
@@ -395,8 +388,7 @@ public machine owned_argument_placement_with_scratch(
         count: u64
     )
         requires index <= count && count <= src.length && count <= dst.length
-        terminates by count - index
-    {
+        terminates by count - index {
         transition index < count {
             false -> {},
             true -> {
@@ -419,8 +411,7 @@ public machine owned_argument_placement_with_scratch(
         root_index: u64
     )
         requires heap_size <= rows.length && root_index < heap_size
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         match root_index < remaining_after_root {
             false -> {},
@@ -456,8 +447,7 @@ public machine owned_argument_placement_with_scratch(
         remaining_roots: u64
     )
         requires count <= rows.length && remaining_roots <= count
-        terminates by remaining_roots
-    {
+        terminates by remaining_roots {
         transition remaining_roots > 0u64 {
             false -> {},
             true -> {
@@ -473,8 +463,7 @@ public machine owned_argument_placement_with_scratch(
         heap_size: u64
     )
         requires heap_size <= rows.length
-        terminates by heap_size
-    {
+        terminates by heap_size {
         transition heap_size > 1u64 {
             false -> {},
             true -> {
@@ -492,8 +481,7 @@ public machine owned_argument_placement_with_scratch(
         rows: @mutable [PlacementLocation],
         count: u64
     )
-        requires count <= rows.length
-    {
+        requires count <= rows.length {
         transition count > 1u64 {
             false -> {},
             true -> {
@@ -511,8 +499,7 @@ public machine owned_argument_placement_with_scratch(
         current_end: u64
     ) -> bool
         requires loc_index <= count && count <= rows.length
-        terminates by count - loc_index
-    {
+        terminates by count - loc_index {
         transition loc_index < count {
             false -> current_end == expected_size,
             true -> {
@@ -573,8 +560,7 @@ public machine argument_transport_requires_home(
         loc_index: u64
     ) -> bool
         requires loc_index <= locs.length
-        terminates by locs.length - loc_index
-    {
+        terminates by locs.length - loc_index {
         transition (loc_index < locs.length) {
             false -> true,
             true -> {
@@ -594,8 +580,7 @@ public machine argument_transport_requires_home(
         src_index: u64
     ) -> bool
         requires src_index <= src_locs.length
-        terminates by src_locs.length - src_index
-    {
+        terminates by src_locs.length - src_index {
         transition (base_offset <= 4294967295u64 && offset <= 4294967295u64 - base_offset) {
             false -> false,
             true -> {
@@ -621,8 +606,7 @@ public machine argument_transport_requires_home(
         offset: u64
     ) -> bool
         requires offset <= total_bytes
-        terminates by total_bytes - offset
-    {
+        terminates by total_bytes - offset {
         transition (offset < total_bytes) {
             false -> true,
             true -> {
@@ -647,8 +631,7 @@ public machine argument_transport_requires_home(
         dst_index: u64
     ) -> bool
         requires dst_index <= dst_locs.length
-        terminates by dst_locs.length - dst_index
-    {
+        terminates by dst_locs.length - dst_index {
         transition (dst_index < dst_locs.length) {
             false -> true,
             true -> {

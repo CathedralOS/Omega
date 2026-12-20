@@ -10,8 +10,7 @@ public trait Stage05MachineSignaturesTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -22,8 +21,7 @@ machine assert_true(
 
 public machine test_static_requirement_admission_and_owner_first_retain()
     satisfies Stage05MachineSignaturesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let no_binders: [u64; 0] = [];
     let invalid_binders: [u64; 2] = [0u64, 0u64];
     let valid_binders: [u64; 2] = [0u64, 77u64];
@@ -57,8 +55,7 @@ public machine test_static_requirement_admission_and_owner_first_retain()
 
 public machine test_enclosing_const_binder_gating_and_remap()
     satisfies Stage05MachineSignaturesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_const: [|csig|::ConstScopeEntry; 0] = [];
     let bound: [u64; 1] = [50u64];
     mutable rigid: [|csig|::RigidBinder; 4] = [
@@ -135,8 +132,7 @@ public machine test_enclosing_const_binder_gating_and_remap()
 
 public machine test_machine_scope_plan_and_fastpaths()
     satisfies Stage05MachineSignaturesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Closed machine with no source alternatives skips all rigid/premise/const/alt work.
     let closed: |msig|::MachineScopePlan = |msig|::plan_machine_scope(|msig|::READING_CLOSED, false, false, false, 0u64);
     assert_true(!closed.retain_rigid && !closed.record_rigid_source_scope && !closed.premise_reading && !closed.prepare_const_scope && !closed.extend_source_scope_for_alts);
@@ -156,8 +152,7 @@ public machine test_machine_scope_plan_and_fastpaths()
 
 public machine test_applied_and_alternative_scope_building()
     satisfies Stage05MachineSignaturesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let params: [|msig|::MachineParam; 3] = [
         |msig|::MachineParam {
             symbol: 101u64,
@@ -209,8 +204,7 @@ public machine test_applied_and_alternative_scope_building()
 
 public machine test_machine_signatures_entrypoints_wiring()
     satisfies Stage05MachineSignaturesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable views: [|csig|::RetainedView; 4];
     let r1: |csig|::RetainResult = |entry|::retain_signature_view_insert(@mutable views[..], 0u64, 10u64, 100u64);
     let r2: |csig|::RetainResult = |entry|::retain_signature_view_insert(@mutable views[..], r1.new_len, 10u64, 100u64);
@@ -233,8 +227,7 @@ machine init_200_params_and_alt_args(
     requires alt_args.length == 200u64
     requires app_args.length == 200u64
     requires idx <= 200u64
-    terminates by 200u64 - idx
-{
+    terminates by 200u64 - idx {
     match idx >= 200u64 {
         true -> {},
         false -> {
@@ -262,8 +255,7 @@ machine init_100_outer_scope(
 )
     requires outer.length == 100u64
     requires idx <= 100u64
-    terminates by 100u64 - idx
-{
+    terminates by 100u64 - idx {
     match idx >= 100u64 {
         true -> {},
         false -> {
@@ -287,8 +279,7 @@ machine poison_seen_slots(
     idx: u64
 )
     requires idx <= slots.length
-    terminates by slots.length - idx
-{
+    terminates by slots.length - idx {
     match idx >= slots.length {
         true -> {},
         false -> {
@@ -300,8 +291,7 @@ machine poison_seen_slots(
 
 public machine test_unbounded_alternative_scope_and_indexed_applied_scope()
     satisfies Stage05MachineSignaturesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 200 params (> 128 legacy cap) in build_alternative_scope via entrypoint.
     mutable params: [|msig|::MachineParam; 200];
     mutable alt_args: [|msig|::AltArg; 200];

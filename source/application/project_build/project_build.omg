@@ -162,8 +162,7 @@ machine report_fs_error(
     path: @[u8],
     kind: |fs|::ErrorKind
 )
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     |err|::ErrorConsole::write(path);
     match kind {
         |fs|::ErrorKind::NotFound -> {
@@ -194,8 +193,7 @@ machine source_error(
     separator: @[u8],
     reason: @[u8]
 )
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     mutable message: [u8; 10240];
     let length: u64 = |diagnostics|::join_message(@mutable message[..], prefix, path, position, separator, reason);
     let verbose: bool = match command {
@@ -218,8 +216,7 @@ machine report_source_error(
     start_pos: u64,
     reason: @[u8]
 )
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     mutable position: [u8; 42];
     let length: u64 = |src|::format_source_position(source_bytes, start_pos, @mutable position[..]);
     source_error(command, "", path, @position[..length], ": ", reason);
@@ -247,8 +244,7 @@ machine read_entries(
         entries: @mutable |planner|::EntryDeclarations
     )
         requires root_count <= parsed_file.roots.items.length && root_index <= root_count
-        terminates by root_count - root_index
-    {
+        terminates by root_count - root_index {
         transition root_index < root_count {
             false -> {},
             true -> {
@@ -281,8 +277,7 @@ public machine parse_source(
     roots: @mutable |planner|::EntryDeclarations
 ) -> bool
     reaches |process|::StandardError
-    crashes? Trap
-{
+    crashes? Trap {
     transition |src|::validate_source_encoding(source_bytes) {
         |src|::SourceEncoding::Invalid { .. } -> {
             source_error(command, "cannot read selected source ", display_path, "", ": ", "stream did not contain valid UTF-8");
@@ -345,8 +340,7 @@ public machine parse_initial_source(
     roots: @mutable |planner|::EntryDeclarations
 ) -> bool
     reaches |process|::StandardError
-    crashes? Trap
-{
+    crashes? Trap {
     transition {
         inventory.profile.length > inventory.profile.bytes.length -> false,
         !parse_source(command, display_path, source_bytes, parsed, roots) -> false,
@@ -379,8 +373,7 @@ public machine load(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     |bundled|::reset(@mutable project.children);
     |bound|::begin(@mutable project.bound);
     project.source_check = SourceCheck::Pending;
@@ -481,8 +474,7 @@ public machine retain_build(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     transition blocks? |build_sources|::retain(source, parsed, logical_path, prefix, inventory, inputs, slabs, |build_sources|::Origin::Build) {
         |batch|::BatchResult::Complete { .. } -> true,
         |batch|::BatchResult::Refused { source_id, error } -> {
@@ -530,8 +522,7 @@ public machine check_product<'stage, 'library>(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     mutable empty_children: |child_selections|::Retained;
     let loaded: SourceCheck = blocks? lower_product(origin, source, logical_path, prefix, inventory, @empty_children, inputs, slabs, workspace);
     transition loaded in SourceCheck::PageCapacity {
@@ -564,8 +555,7 @@ machine retry_check_product<'stage, 'library>(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     transition capacity == 0u64 {
         true -> SourceCheck::InvalidImports,
         false -> {
@@ -629,8 +619,7 @@ machine retain_product_with_providers<'stage, 'library>(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     mutable extras: |build_sources|::ExtraMembers;
     let first: |batch|::BatchResult = blocks? |build_sources|::retain_with_extra(
         source,
@@ -684,8 +673,7 @@ machine retain_product_with_providers<'stage, 'library>(
         blocks?
         terminates?
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         transition {
             remaining == 0u64 -> last_complete,
             !|child_selections|::collect_missing_providers(retained_children, inputs, extras) -> last_complete,
@@ -739,8 +727,7 @@ machine lower_product<'stage, 'library>(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     workspace.verdict.admitted = false;
     transition logical_path.length == 0 {
         true -> SourceCheck::InvalidImports,
@@ -828,8 +815,7 @@ machine check_lowered_product(
     slabs: @|page_slabs|::PageSlabs,
     workspace: @mutable |frontend|::Stage06Workspace
 ) -> SourceCheck
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     transition {
         !(loaded in SourceCheck::Pending) -> loaded,
         !|ir|::is_ok(@workspace.lowered) ->
@@ -854,8 +840,7 @@ machine unused_imports(
 )
     requires index <= roots.imports.length
     reaches |process|::StandardError
-    terminates by roots.imports.length - index
-{
+    terminates by roots.imports.length - index {
     transition index < roots.import_count && index < roots.imports.length {
         false -> {},
         true -> {
@@ -889,8 +874,7 @@ machine warn_pages(
     index: u64
 )
     requires index <= inputs.files.length
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     let additional: @[|batch|::ParsedSource] = |run|::Run::as_slice::<|batch|::ParsedSource in |page_slabs|::ParsedSlabMemory, |batch|::ParsedSource>(@slabs.additional);
     warn_pages_loop(inputs, additional, index)
 }
@@ -902,8 +886,7 @@ machine warn_pages_loop(
 )
     requires index <= inputs.files.length
     reaches |process|::StandardError
-    terminates by inputs.files.length - index
-{
+    terminates by inputs.files.length - index {
     transition index > 0 && index < inputs.retained && index < inputs.prepared.file_count && index < inputs.files.length && index <= additional.length {
         false -> {},
         true -> {
@@ -1043,8 +1026,7 @@ machine report_check_failure(
     workspace: @|frontend|::Stage06Workspace,
     fallback: @[u8]
 ) -> bool
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     transition check {
         SourceCheck::Finished { outcome, position } ->
             match outcome {
@@ -1120,8 +1102,7 @@ machine report_check_failure(
         refusal: |verdict|::CheckRefusal,
         fallback: @[u8]
     ) -> bool
-        reaches |process|::StandardError
-    {
+        reaches |process|::StandardError {
         let caller: @[u8] = |diagnostics|::machine_name(workspace, refusal.machine_index);
         let callee: @[u8] = |diagnostics|::machine_name(workspace, refusal.related_id);
         transition {
@@ -1142,8 +1123,7 @@ machine report_check_failure(
 machine failure(
     reason: @[u8]
 ) -> bool
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     |err|::ErrorConsole::write_line(reason);
     false
 }
@@ -1209,8 +1189,7 @@ public machine evaluate_build(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     |installed|::clear(@mutable runtime.dependencies);
     child.library_count = 0;
     child.issuer = 0;
@@ -1282,8 +1261,7 @@ machine follow(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     mutable unsupported: bool = false;
     let length: u64 = match outcome {
         BuildInputResult::Activation { result,.. } ->
@@ -1438,8 +1416,7 @@ public machine evaluate_child(
     runtime: @mutable |activation|::InterpreterWorkspace
 ) -> BuildInputResult
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     |installed|::clear(@mutable runtime.dependencies);
     let path: @[u8] = match entry {
         |member|::EntryPath::Build { .. } -> "build.omg",
@@ -1474,8 +1451,7 @@ machine evaluate_retained<'library, 'plan, 'candidates>(
     runtime: @mutable |activation|::InterpreterWorkspace
 ) -> BuildInputResult
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     transition retained {
         |batch|::BatchResult::Complete { .. } ->
             evaluate_captured(path, target, supply, arguments, inputs, slabs, frontend_workspace, publication, artifact, runtime),
@@ -1498,8 +1474,7 @@ machine evaluate_captured<'library, 'plan, 'candidates>(
     runtime: @mutable |activation|::InterpreterWorkspace
 ) -> BuildInputResult
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     let size: u64 = inputs.source_length;
     transition size <= inputs.pool.length {
         false -> BuildInputResult::Capacity,
@@ -1529,8 +1504,7 @@ machine evaluate_stage<'library, 'plan, 'candidates>(
     runtime: @mutable |activation|::InterpreterWorkspace
 ) -> BuildInputResult
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     transition |build_sources|::prepare(plan, logical_path, inputs, slabs) {
         |batch|::BatchResult::InvalidSource -> BuildInputResult::InvalidSelection,
         |batch|::BatchResult::PageCapacity -> BuildInputResult::Capacity,
@@ -1617,8 +1591,7 @@ machine prepare_selected(
     artifact: @mutable [u8]
 ) -> BuildCompilation
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     transition entry.status != |execution|::ADMIT_OK {
         true -> BuildCompilation::Refused { reason: BuildInputResult::Selection { entry: entry } },
         false -> {
@@ -1643,8 +1616,7 @@ machine lower_batch(
     frontend_workspace: @mutable |frontend|::Stage06Workspace
 ) -> BatchStep
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     let additional: @[|batch|::ParsedSource] = |run|::Run::as_slice::<|batch|::ParsedSource in |page_slabs|::ParsedSlabMemory, |batch|::ParsedSource>(@slabs.additional);
     lower_batch_with_additional(inputs, additional, @slabs.additional_bindings, @slabs.typed_pages, @mutable slabs.prepared_pages, frontend_workspace)
 }
@@ -1658,8 +1630,7 @@ machine lower_batch_with_additional(
     frontend_workspace: @mutable |frontend|::Stage06Workspace
 ) -> BatchStep
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     let additional_bindings: @[|resolver|::ResolvedPage] = |run|::Run::as_slice::<|resolver|::ResolvedPage in |page_slabs|::ResolvedSlabMemory, |resolver|::ResolvedPage>(bindings_run);
     lower_batch_with_bindings(inputs, additional, additional_bindings, typed_run, prepared_run, frontend_workspace)
 }
@@ -1673,8 +1644,7 @@ machine lower_batch_with_bindings(
     frontend_workspace: @mutable |frontend|::Stage06Workspace
 ) -> BatchStep
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     let typed_pages: @[|typing|::TypedPage] = |run|::Run::as_slice::<|typing|::TypedPage in |page_slabs|::TypedSlabMemory, |typing|::TypedPage>(typed_run);
     lower_batch_runs(inputs, additional, additional_bindings, typed_pages, prepared_run, frontend_workspace)
 }
@@ -1688,8 +1658,7 @@ machine lower_batch_runs(
     frontend_workspace: @mutable |frontend|::Stage06Workspace
 ) -> BatchStep
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     let count: u64 = |build_sources|::additional_count(inputs);
     let length: u64 = inputs.source_length;
     let used: u64 = inputs.prepared.byte_count;
@@ -1744,8 +1713,7 @@ machine check_selected(
     artifact: @mutable [u8]
 ) -> BuildCompilation
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     transition symbol > 0 && symbol <= (workspace.resolved.symbol_count as u64) {
         false -> BuildCompilation::Refused { reason: BuildInputResult::MissingBody },
         true -> {
@@ -1882,8 +1850,7 @@ public machine report_build_input_error(
     inputs: @|build_sources|::Workspace,
     product_text: @[u8]
 )
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     let selected: |custody|::TextSpan = inputs.successor_name;
     let path: @[u8] = match {
         selected.len == 0 || selected.start > inputs.successors.pool.length || selected.len > inputs.successors.pool.length - selected.start -> root_path,
@@ -1946,8 +1913,7 @@ machine report_successor(
     future: @|build_sources|::Successors,
     reason: @[u8]
 )
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     let host: u8 = |hosted|::HostTarget::profile();
     let windows: bool = host == |targets|::PROFILE_WINDOWS_X64 || host == |targets|::PROFILE_WINDOWS_ARM64;
     let parts: |paths|::StagedEntry = |paths|::staged_entry(root_path, windows);
@@ -1981,8 +1947,7 @@ machine report_activation(
     product_text: @[u8],
     reason: @[u8]
 )
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     let destination: |returned|::Destination = match result {
         |initial|::Invocation::Completed { destination as selected,.. } -> selected,
         _ -> |returned|::Destination::Unselected
@@ -2164,8 +2129,7 @@ machine report_build_notes(
     compare: bool,
     prefix: @[u8]
 )
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     let empty: bool = match outcome {
         TestGroupOutcome::Empty -> true,
         TestGroupOutcome::Completed { totals,.. } -> totals.executed == 0,
@@ -2187,8 +2151,7 @@ machine report_build_notes(
 machine report_empty_comparison(
     target: u8
 )
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     |err|::ErrorConsole::write("0 registered test comparisons (target `");
     |err|::ErrorConsole::write(|targets|::profile_target_name(target));
     |err|::ErrorConsole::write_line("`)");
@@ -2236,8 +2199,7 @@ machine fail_child(
     path: @[u8],
     reason: @[u8]
 ) -> bool
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     source_error(command, "", path, "", ": ", reason);
     false
 }
@@ -2246,8 +2208,7 @@ machine fail_child(
 machine refuse_non_package(
     command: SourceCommand
 ) -> bool
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     source_error(command, "", "", "", "", "Build provider dependency must declare a package");
     false
 }
@@ -2266,7 +2227,7 @@ machine child_reason(
 
 data ChildStep<'stage> [copy] {
     case Joined(count: u64);
-    case Refused(reason: @'stage[u8]);
+    case Refused(reason: @'stage [u8]);
 }
 
 // Keep the candidate, normalized names and pinned snapshot alive
@@ -2335,8 +2296,7 @@ machine plan_children<'stage>(
     child: @mutable ChildWorkspace
 ) -> ChildStep<'stage>
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     let stage: |custody|::TextSpan = inputs.files[0].path;
     let size: u64 = inputs.source_length;
     let used: u64 = inputs.prepared.byte_count;
@@ -2445,8 +2405,7 @@ machine bind_libraries<'library, 'plan, 'candidates>(
     inputs: @mutable |build_sources|::Workspace,
     slabs: @mutable |page_slabs|::PageSlabs
 ) -> Libraries
-    crashes? Trap
-{
+    crashes? Trap {
     transition supply {
         Supply::None -> Libraries::Selected,
         Supply::Bundles { library, plan, candidates } -> {
@@ -2485,8 +2444,7 @@ machine check_aliases(
     index: u64
 ) -> Libraries
     requires index <= requests.package_count
-    terminates by requests.package_count - index
-{
+    terminates by requests.package_count - index {
     transition {
         index >= requests.package_count -> Libraries::Selected,
         _ ->
@@ -2529,8 +2487,7 @@ machine evaluate_selected(
     query_slabs: @mutable |page_slabs|::PageSlabs
 ) -> BuildInputResult
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     // Only the outer batch can supply installed entry evidence. Nested
     // evaluations use the same scratch pages without writing these slots.
     match child.scopes.depth == 0 {
@@ -2741,8 +2698,7 @@ machine retain_leaf(
     child_slabs: @|page_slabs|::PageSlabs,
     query_slabs: @mutable |page_slabs|::PageSlabs
 ) -> |leaf|::Result
-    crashes? Trap
-{
+    crashes? Trap {
     let depth: u64 = child.scopes.depth;
     let extent: u64 = child.inputs.prepared.byte_count;
     let live: u64 = child.inputs.prepared.file_count;
@@ -2892,8 +2848,7 @@ machine report_child(
     outcome: BuildInputResult,
     child: @ChildWorkspace
 )
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     transition child.query.resolution {
         |resolver|::ModuleResult::Refused { source_id, refusal } -> {
             let reason: @[u8] = match {
@@ -2929,8 +2884,7 @@ machine report_query_file(
     start: u64,
     reason: @[u8]
 )
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     let used: u64 = inputs.prepared.byte_count;
     transition {
         id >= inputs.prepared.file_count || id >= inputs.files.length || used > inputs.pool.length -> source_error(command, "", name, "", ": ", reason),
@@ -2994,8 +2948,7 @@ machine visit_children(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let depth: u64 = child.scopes.depth;
     let slot: u64 = child.candidates.pending;
     let count: u64 = match depth == 0 {
@@ -3069,8 +3022,7 @@ machine select_child(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let depth: u64 = child.scopes.depth;
     let issuer: @|requests|::Host = match depth == 0 {
         true -> host,
@@ -3133,8 +3085,7 @@ machine evaluate_and_accept_child(
     reaches |process|::StandardError + |vm|::OsPageMemory
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let outcome: BuildInputResult = evaluate_selected(selected, slot, target, library, child, child_slabs, query_slabs);
     transition outcome in BuildInputResult::Capacity && selected in |acquisition|::Result::Bundled {
         false -> accept_child(command, path, target, host, outcome, child, child_slabs),
@@ -3171,8 +3122,7 @@ machine retry_bundled_child_with_capacity(
     reaches |process|::StandardError + |vm|::OsPageMemory
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     transition capacity == 0u64 {
         true -> accept_child(command, path, target, host, BuildInputResult::Capacity, child, fallback_slabs),
         false -> {
@@ -3219,8 +3169,7 @@ machine accept_child(
     child: @mutable ChildWorkspace,
     child_slabs: @|page_slabs|::PageSlabs
 ) -> bool
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     let depth: u64 = child.scopes.depth;
     let slot: u64 = child.candidates.pending;
     let issuer: @|requests|::Host = match depth == 0 {
@@ -3324,8 +3273,7 @@ machine finish_child(
     length: u64,
     child: @mutable ChildWorkspace
 ) -> bool
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     let depth: u64 = child.scopes.depth;
     let issuer: @|requests|::Host = match depth == 0 {
         true -> host,
@@ -3397,8 +3345,7 @@ machine enclosing_depth(
         windows: bool
     ) -> u64
         requires index > 0 && index <= path.length && depth < index
-        terminates by path.length - index
-    {
+        terminates by path.length - index {
         transition {
             index == path.length -> depth,
             is_sep(path[index - 1], windows) && !is_sep(path[index], windows) -> count_components(path, index + 1, depth + 1, windows),
@@ -3426,8 +3373,7 @@ machine acquire_children(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     |children|::reset(@mutable child.candidates);
     |child_selections|::reset(@mutable child.selections);
     let stage: |custody|::TextSpan = inputs.files[0].path;
@@ -3501,8 +3447,7 @@ machine continue_build(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let complete: bool = blocks? acquire_children(command, path, outcome, inputs, runtime, children, target, root, child, child_slabs, query_slabs);
     transition complete {
         false -> Continuation::Reported,
@@ -3545,8 +3490,7 @@ machine check_named_product(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let command: SourceCommand = SourceCommand::Build { verbose: verbose };
     let span: |custody|::TextSpan = project.product.source.files[0].source;
     let name: |planner|::ManifestTextSpan = project.product.manifest.product_name;
@@ -3624,8 +3568,7 @@ machine report_binding_position(
     first: u64,
     end: u64
 )
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     let length: u64 = inputs.source_length;
     transition {
         first >= end || end > length || length > inputs.pool.length -> {},
@@ -3646,8 +3589,7 @@ machine report_binding_failure(
     prefix: @[u8],
     product: @|bound|::Workspace
 ) -> bool
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     let index: u64 = product.unknown;
     transition {
         index >= product.selected.count -> report_entry_shape(command, prefix, product, |local|::slot_path(@product.selected, product.wrong_arguments)),
@@ -3674,8 +3616,7 @@ machine report_member_check(
     product: @|bound|::Workspace,
     outcome: |frontend|::ParseThroughCheckResult
 ) -> bool
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     let captured: |custody|::SourceFile = |bound|::captured_file(product, product.primary);
     let file: |custody|::TextSpan = captured.source;
     let name: |custody|::TextSpan = captured.path;
@@ -3720,8 +3661,7 @@ machine report_entry_shape(
     product: @|bound|::Workspace,
     slot_name: @[u8]
 ) -> bool
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     let problem: |local|::ArityMismatch = product.mismatch;
     let first: u64 = problem.name.start;
     let end: u64 = problem.name.end;
@@ -3866,8 +3806,7 @@ public machine prepare_application(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     product.machine_id = 0;
     let admission: |local|::Admission = match outcome {
         BuildInputResult::Activation { result,.. } ->
@@ -4096,8 +4035,7 @@ machine admit_reach(
     product: @|bound|::Workspace,
     scratch: @mutable |canonical|::CanonicalPublishInput
 ) -> bool
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     let result: |reach|::Result = |reach|::check(
         packages,
         registered,
@@ -4184,8 +4122,7 @@ machine bind_services(
     index: u64,
     count: u64
 ) -> u64
-    requires index <= count
-{
+    requires index <= count {
     let additional_bindings: @[|resolver|::ResolvedPage] = |run|::Run::as_slice::<|resolver|::ResolvedPage in |page_slabs|::ResolvedSlabMemory, |resolver|::ResolvedPage>(@page_slabs.additional_bindings);
     bind_services_loop(pages, additional_bindings, resolved, index, count)
 }
@@ -4198,8 +4135,7 @@ machine bind_services_loop(
     count: u64
 ) -> u64
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     transition {
         index == count -> count,
         index >= pages.packages.ceilings.services.length -> index,
@@ -4235,8 +4171,7 @@ machine frozen_entries(
     index: u64
 ) -> bool
     requires index <= files.length
-    terminates by files.length - index
-{
+    terminates by files.length - index {
     transition {
         index == files.length -> true,
         !|build_sources|::frozen_product(inputs, files[index], pool) -> false,
@@ -4261,8 +4196,7 @@ machine prepare_bound_member<'stage, 'library>(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     transition blocks? |bound|::capture_entry(frozen, inputs, roots, inventory, prefix, product) {
         |bound|::Member::Failed { reason } -> reason,
         |bound|::Member::Captured -> {
@@ -4326,8 +4260,7 @@ machine lower_bound_member<'stage, 'library>(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     transition used > product.pool.length || body.start >= used || body.len > used - body.start || path.len == 0 || path.start > body.start || path.len != body.start - path.start
             || product.file_count > product.files.files.length {
         true -> SourceCheck::InvalidImports,
@@ -4357,8 +4290,7 @@ machine finish_bound_member(
     used: u64,
     product: @mutable |bound|::Workspace
 ) -> |bound|::Preparation
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     transition used > product.pool.length || body.start >= used || body.len > used - body.start || path.len == 0 || path.start > body.start || path.len != body.start - path.start {
         true -> |bound|::Preparation::InvalidSource,
         false -> {
@@ -4426,8 +4358,7 @@ machine prepare_bound_member_with_slabs<'stage, 'library>(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let loaded: SourceCheck = blocks? lower_bound_member(inventory, prefix, retained_children, pages, page_slabs, origin, path, body, used, product);
     transition loaded in SourceCheck::PageCapacity {
         true ->
@@ -4475,8 +4406,7 @@ machine retry_bound_member_with_capacity<'stage, 'library>(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     transition capacity == 0u64 {
         true -> |bound|::Preparation::InvalidSources,
         false -> {
@@ -4563,8 +4493,7 @@ machine finish_application<'stage, 'library>(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     transition planned {
         |local|::PlanResult::InvalidDependencies { reason } -> fail_child(command, display_path, child_reason(reason)),
         |local|::PlanResult::NeedsPackages -> fail_child(command, display_path, "Application package closure is not readable"),
@@ -4730,8 +4659,7 @@ machine prepare_registered_test_product(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let import_count: u64 = build_workspace.parsed.roots.import_count;
     let member_count: u64 = build_workspace.parsed.roots.used as u64;
     transition {
@@ -4844,8 +4772,7 @@ machine prepare_test_run(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     transition outcome {
         BuildInputResult::Activation { result,.. } -> {
             transition result {
@@ -4909,8 +4836,7 @@ public machine run_registered_test_groups(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     mutable selected: [bool; 512];
     transition blocks? prepare_test_run(
             @mutable selected[..],
@@ -4998,8 +4924,7 @@ machine execute_page_groups_from_slabs(
     execution: @mutable |activation|::InterpreterWorkspace
 ) -> |test_entries|::GroupRunResult
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     transition typed_pages.length == 0 {
         true -> |test_entries|::GroupRunResult::DiscoveryFailed,
         false ->
@@ -5053,8 +4978,7 @@ machine compare_registered_test_groups(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     mutable selected: [bool; 512];
     transition blocks? prepare_test_run(
             @mutable selected[..],
@@ -5142,8 +5066,7 @@ machine compare_page_groups_from_slabs(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     transition typed_pages.length == 0 {
         true -> |test_compare|::CompareGroupResult::DiscoveryFailed,
         false ->
@@ -5189,8 +5112,7 @@ public machine plan_target(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     project.bound.machine_id = 0;
     mutable plan_request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
     plan_request.check_only = request.mode in |compile|::ProjectBuildModeKind::Check;
@@ -5502,8 +5424,7 @@ machine emit_source(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     transition portable {
         true -> {
             mutable unused: [u8; 1];
@@ -5523,8 +5444,7 @@ machine emit_application(
     portable: bool,
     image: @mutable [u8]
 ) -> |executable|::Outcome
-    crashes? Trap
-{
+    crashes? Trap {
     transition project.bound.machine_id != 0 {
         true ->
             |executable|::emit_bound_application(
@@ -5552,8 +5472,7 @@ public machine compile_saved(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     project.portable.manifest = manifest;
     transition {
         !|facade|::admit_saved_psi_target(directory.target, true) -> failure("omega: target entry mismatch"),
@@ -5572,8 +5491,7 @@ machine emit_attempt(
     image: @mutable [u8]
 ) -> |executable|::Outcome
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     transition {
         !from_saved -> emit_application(project, slot, false, image),
         artifact.length > 0 -> |executable|::emit_saved_with_slots(artifact, project.portable.manifest, directory.target, ids, @mutable project.emission, image),
@@ -5608,8 +5526,7 @@ machine emit_native(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     transition |input|::allocate(size) {
         |input|::Allocation::Failed -> failure("omega: could not allocate native output storage"),
         |input|::Allocation::Ready { buffer as owned } -> {
@@ -5657,8 +5574,7 @@ machine publish_product(
     reaches |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     match batch && from_saved && !(product in |executable|::Outcome::Ready) {
         true -> {
             |err|::ErrorConsole::write("target ");
@@ -5713,8 +5629,7 @@ public machine save_portable(
 ) -> bool
     reaches |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
-    terminates?
-{
+    terminates? {
     let length: u64 = project.portable.length;
     transition {
         rows.length == 0 || length == 0 || length > project.portable.bytes.length -> failure("omega: invalid portable artifact length"),
@@ -5737,8 +5652,7 @@ machine report_manifests(
     remaining: u64
 )
     reaches |process|::StandardOutput
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0 {
         true -> {
             |out|::Console::write("Psi manifest ");
@@ -5754,8 +5668,7 @@ machine quota_error(
     length: u64,
     limit: u64
 ) -> bool
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     mutable message: [u8; 160];
     let a: u64 = |src|::append_bytes(@mutable message[..], 0, "  error: Psi artifact requires ");
     let b: u64 = |src|::append_u64_decimal(@mutable message[..], a, length);
@@ -5772,8 +5685,7 @@ machine write_manifest(
 )
     reaches |process|::StandardOutput
     requires index <= digest.length
-    terminates by digest.length - index
-{
+    terminates by digest.length - index {
     transition index < digest.length {
         false -> {},
         true -> {

@@ -88,8 +88,7 @@ machine rehome_loop(
 ) -> RehomeResult
     requires idx <= MAX_PATH_SEGS
     requires count <= MAX_PATH_SEGS
-    terminates by MAX_PATH_SEGS - idx
-{
+    terminates by MAX_PATH_SEGS - idx {
     transition (idx >= count || idx >= MAX_PATH_SEGS) {
         true -> {
             // A dangling Case segment without a following Field is malformed.
@@ -127,8 +126,7 @@ machine step_segment(
 ) -> RehomeResult
     requires idx < MAX_PATH_SEGS
     requires count <= MAX_PATH_SEGS
-    terminates by MAX_PATH_SEGS - idx
-{
+    terminates by MAX_PATH_SEGS - idx {
     transition (s.kind == SEG_CASE) {
         true -> {
             transition (in_case) {
@@ -183,8 +181,7 @@ machine rehome_slice_loop(
     requires step_count <= steps.length
     requires step_count <= out_mapped_ids.length
     requires step_index <= step_count
-    terminates by step_count - step_index
-{
+    terminates by step_count - step_index {
     transition (step_index >= step_count) {
         true -> {
             transition (in_case) {

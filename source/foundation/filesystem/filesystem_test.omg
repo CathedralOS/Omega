@@ -33,8 +33,7 @@ public trait FilesystemHostTests {
 machine require_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         _ -> {
@@ -46,8 +45,7 @@ machine require_true(
 // Mirrors `a_read_only_subtree_preserves_nested_mounts_and_attenuates_every_entry`.
 public machine test_remount_attenuation_and_shadowing()
     satisfies FilesystemTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable incoming: |dm|::DirectoryMappings = |dm|::mappings_empty();
     require_true(|dm|::mappings_is_empty(@incoming));
     require_true(|dm|::mappings_insert(@mutable incoming, "/", 1u64, |dm|::ACCESS_READ_WRITE, false) == |dm|::MAP_OK);
@@ -150,8 +148,7 @@ public machine test_remount_attenuation_and_shadowing()
 
 public machine test_record_file_and_publication_custody()
     satisfies FilesystemTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|rf|::is_single_file_name("lockfile.rec"));
     require_true(!|rf|::is_single_file_name(""));
     require_true(!|rf|::is_single_file_name("."));
@@ -236,8 +233,7 @@ public machine test_record_file_and_publication_custody()
 
 public machine test_temporary_directory_name_formatting()
     satisfies FilesystemTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable name_buffer: [u8; 64];
     let formatted: |rf|::FormatNameResult = |td|::format_temporary_directory_name("private", 420u64, 9u64, @mutable name_buffer[..]);
     require_true(formatted.status == |td|::TEMP_DIR_OK && formatted.len == 19u64);
@@ -255,8 +251,7 @@ public machine test_temporary_directory_name_formatting()
 
 public machine test_bound_directory_and_lock_file_policies()
     satisfies FilesystemTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Single-component path borrows root directly with 0 parent hops and 0 dup() syscalls.
     let single: |bd|::ParentSplitResult = |bd|::plan_bound_parent("build.omg", true);
     require_true(single.status == |bd|::BOUND_OK && single.uses_borrowed_root && single.parent_hops == 0u64 && single.dup_syscalls == 0u64 && single.leaf_start == 0u64
@@ -311,8 +306,7 @@ public machine test_bound_directory_and_lock_file_policies()
 
 public machine test_capability_path_open_canonicalize_and_acl_custody()
     satisfies FilesystemTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Capability relative path planning with zero dup() syscalls.
     let dot_plan: |cap|::CapabilityPathPlan = |cap|::plan_capability_relative_path("./.");
     require_true(dot_plan.status == |cap|::PATH_VALID_DOT && dot_plan.uses_borrowed_root && dot_plan.dup_syscalls == 0u64);
@@ -401,8 +395,7 @@ public machine test_capability_path_open_canonicalize_and_acl_custody()
 
 public machine test_windows_capability_open_filetime_and_reparse_decoding()
     satisfies FilesystemTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. UTF-16 component validation rejects empty, NUL, '/', and '\\'.
     let good_name: [u16; 4] = [97u16, 46u16, 114u16, 115u16];
     let slash_name: [u16; 3] = [97u16, 47u16, 98u16];
@@ -476,8 +469,7 @@ public machine test_windows_capability_open_filetime_and_reparse_decoding()
 
 public machine test_record_file_lock_and_output_publication()
     satisfies FilesystemTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Exclusive RecordFileLock pre/post-lock verification and WouldBlock contention.
     let good_lock: |rf|::RecordLockAttempt = |rf|::RecordLockAttempt {
         path_exists: true,
@@ -549,8 +541,7 @@ machine slices_match(
     byte_index: u64
 ) -> bool
     requires byte_index <= left.length
-    terminates by left.length - byte_index
-{
+    terminates by left.length - byte_index {
     transition left.length == right.length && byte_index < left.length {
         true ->
             match left[byte_index] == right[byte_index] {
@@ -566,8 +557,7 @@ public machine test_host_capability_open_read_write_stat_and_dir_enum()
     blocks?
     terminates?
     reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
-    crashes? Trap
-{
+    crashes? Trap {
     // Anchor capability root in private sandbox directory.
     let root: |host_cap|::CapabilityRoot = blocks? |host_cap|::capability_root_create_and_open("cap_root");
     require_true(root.valid && root.path_length == 8u64);
@@ -654,8 +644,7 @@ public machine test_host_capability_atomic_publication()
     blocks?
     terminates?
     reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
-    crashes? Trap
-{
+    crashes? Trap {
     let root: |host_cap|::CapabilityRoot = blocks? |host_cap|::capability_root_create_and_open("pub_root");
     require_true(root.valid);
 
@@ -693,8 +682,7 @@ machine create_test_symlink(
     link_path: @[u8]
 ) -> bool
     blocks?
-    reaches |fsauth|::FilesystemNamespaceMutation
-{
+    reaches |fsauth|::FilesystemNamespaceMutation {
     match |byte_obs|::no_nul(target_path) && |byte_obs|::no_nul(link_path) {
         false -> false,
         true -> blocks? invoke_symlink(target_path, link_path)
@@ -707,8 +695,7 @@ machine create_test_symlink(
         requires |byte_obs|::no_nul(checked_target)
         requires |byte_obs|::no_nul(checked_link)
         blocks?
-        reaches |fsauth|::FilesystemNamespaceMutation
-    {
+        reaches |fsauth|::FilesystemNamespaceMutation {
         match blocks? |sys_fs|::Filesystem::symlink(checked_target as + |sys_paths|::Path, checked_link as + |sys_paths|::Path) {
             |sys_fs|::UnitResult::Ok -> true,
             |sys_fs|::UnitResult::Error { kind as _ } -> false
@@ -721,8 +708,7 @@ public machine test_host_capability_rejects_intermediate_and_leaf_symlink_escape
     blocks?
     terminates?
     reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
-    crashes? Trap
-{
+    crashes? Trap {
     let outside: |host_cap|::CapabilityRoot = blocks? |host_cap|::capability_root_create_and_open("outside_dir");
     require_true(outside.valid);
     let outside_payload: [u8; 7] = "secret\n";
@@ -793,8 +779,7 @@ public machine test_host_capability_rejects_intermediate_and_leaf_symlink_escape
 
 public machine test_filesystem_entrypoints()
     satisfies FilesystemTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // bound_directory
     let split_ok: |bd|::ParentSplitResult = |fsep|::plan_bound_parent("dir/file.txt", true);
     require_true(split_ok.status == |bd|::BOUND_OK && split_ok.parent_hops == 1u64);
@@ -872,8 +857,7 @@ public machine test_filesystem_entrypoints()
 
 public machine test_directory_mappings_unbounded_slices()
     satisfies FilesystemTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Insert 41 mounts (> MAX_MOUNTS = 16) with 810 pool bytes (> PATH_POOL_CAP = 512):
     //    "/workspace" (10 bytes, backing_id=1, RW) + 40 descendants "/workspace/pkg/modDD" (20 bytes each, RW).
     mutable h: |dm|::DirectoryMappingsHeader = |dm|::mappings_empty_header();
@@ -994,8 +978,7 @@ public machine test_directory_mappings_unbounded_slices()
     )
         requires i <= 40u64
         terminates by 40u64 - i
-        crashes? Trap
-    {
+        crashes? Trap {
         transition i < 40u64 {
             true -> {
                 let k: u64 = 39u64 - i;
@@ -1015,8 +998,7 @@ public machine test_directory_mappings_unbounded_slices()
     )
         requires i <= 16u64
         terminates by 16u64 - i
-        crashes? Trap
-    {
+        crashes? Trap {
         transition i < 16u64 {
             true -> {
                 mutable p: [u8; 4] = "/m00";

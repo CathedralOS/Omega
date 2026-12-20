@@ -13,8 +13,7 @@ public trait Stage05DeclareTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -25,8 +24,7 @@ machine require_true(
 
 public machine test_lowered_symbols_and_outside_references()
     satisfies Stage05DeclareTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let helper: |dref|::SymbolHandleSpec = |dref|::SymbolHandleSpec { valid: true, arena_index: 7u32, generation: 1u32 };
     let caller: |dref|::SymbolHandleSpec = |dref|::SymbolHandleSpec { valid: true, arena_index: 8u32, generation: 1u32 };
     let foreign_caller: |dref|::SymbolHandleSpec = |dref|::SymbolHandleSpec { valid: true, arena_index: 8u32, generation: 2u32 };
@@ -81,8 +79,7 @@ public machine test_lowered_symbols_and_outside_references()
 
 public machine test_targets_referenced_outside_scanner()
     satisfies Stage05DeclareTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let t1: |dref|::SymbolHandleSpec = |dref|::SymbolHandleSpec { valid: true, arena_index: 10u32, generation: 1u32 };
     let t2: |dref|::SymbolHandleSpec = |dref|::SymbolHandleSpec { valid: true, arena_index: 20u32, generation: 1u32 };
     let t3: |dref|::SymbolHandleSpec = |dref|::SymbolHandleSpec { valid: true, arena_index: 30u32, generation: 1u32 };
@@ -147,8 +144,7 @@ public machine test_targets_referenced_outside_scanner()
 
 public machine test_unique_symbol_lookup_and_empty_fast_path()
     satisfies Stage05DeclareTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable decls: [|intr|::SymbolDeclEntry; 4];
     decls[0u64] = |intr|::SymbolDeclEntry {
         arena_index: 15u32,
@@ -232,8 +228,7 @@ public machine test_unique_symbol_lookup_and_empty_fast_path()
 
 public machine test_installed_interrupts_publication()
     satisfies Stage05DeclareTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable decls: [|intr|::SymbolDeclEntry; 1];
     decls[0u64] = |intr|::SymbolDeclEntry {
         arena_index: 50u32,
@@ -413,8 +408,7 @@ public machine test_installed_interrupts_publication()
 
 public machine test_specializations_reverse_caller_worklist_two_phase()
     satisfies Stage05DeclareTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 3 staged owners:
     //   0: forwards to 1 (maps callee binder 0 -> caller binder 1; unmapped binder resolves service 8 / ops 2)
     //   1: forwards to 2 (maps callee binder 0 -> caller binder 0)
@@ -527,8 +521,7 @@ machine insert_reverse_commitments_step(
 ) -> u64
     requires remaining <= 40u64
     requires slots.length > 0u64
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true -> 0u64,
         false -> {
@@ -550,8 +543,7 @@ machine insert_reverse_commitments_step(
 
 public machine test_template_commitments_inline_and_open_spill()
     satisfies Stage05DeclareTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_entry: |spec|::TemplateCommitmentEntry = |spec|::TemplateCommitmentEntry {
         template_key: |spec|::TemplateCommitmentKey { arena_index: 0u32, generation: 0u32 },
         status: |spec|::TEMPLATE_COMMITMENT_STATUS_NONE,
@@ -771,8 +763,7 @@ public machine test_template_commitments_inline_and_open_spill()
 
 public machine test_specializations_worklist_fails_closed_on_bad_csr_and_oob_caller()
     satisfies Stage05DeclareTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let good_specs: [|spec|::StagedOwnerSpec; 2] = [
         |spec|::StagedOwnerSpec {
             fixed_reach_mask: 0u64,
@@ -855,8 +846,7 @@ public machine test_specializations_worklist_fails_closed_on_bad_csr_and_oob_cal
 
 public machine test_wired_declare_subpackages()
     satisfies Stage05DeclareTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. inhabitation_places_and_observations (`stage05_inhabitation_places_and_observations`)
     require_true(|decl_ep|::declare_argument_source(true, 0u64, 42u64) == 42u64);
     require_true(|decl_ep|::declare_argument_source(true, 7u64, 42u64) == 7u64);
@@ -894,8 +884,7 @@ public machine test_wired_declare_subpackages()
 
 public machine test_wired_declare_sibling_modules()
     satisfies Stage05DeclareTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // installed_interrupts.omg
     require_true(|decl_ep|::declare_should_resolve_interrupt_sources(true, 2u64));
     require_true(!|decl_ep|::declare_should_resolve_interrupt_sources(false, 2u64));
@@ -915,8 +904,7 @@ public machine test_wired_declare_sibling_modules()
 
 public machine test_targets_referenced_outside_into_unbounded()
     satisfies Stage05DeclareTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 80 distinct targets (> 64 legacy cap!), all referenced by one outside unit.
     mutable targets: [|dref|::SymbolHandleSpec; 80];
     fill_targets_80(@mutable targets[..], 0u64);
@@ -972,8 +960,7 @@ public machine test_targets_referenced_outside_into_unbounded()
         idx: u64
     )
         requires out.length == 80u64 && idx <= 80u64
-        terminates by 80u64 - idx
-    {
+        terminates by 80u64 - idx {
         transition idx < 80u64 {
             false -> {},
             true -> {
@@ -990,8 +977,7 @@ public machine test_targets_referenced_outside_into_unbounded()
 
 public machine test_specializations_300_owners_and_commitment_fail_closed()
     satisfies Stage05DeclareTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 300-owner call chain (> legacy 256 cap): owner i calls owner i + 1; owner 299 seeds reach=5, ops=3.
     mutable specs: [|spec|::StagedOwnerSpec; 300];
     mutable forwarded: [|spec|::ForwardedCallSpec; 299];
@@ -1112,8 +1098,7 @@ public machine test_specializations_300_owners_and_commitment_fail_closed()
         requires rev_cal_out.length == 299u64
         requires rows_out.length == 300u64
         requires idx <= 300u64
-        terminates by 300u64 - idx
-    {
+        terminates by 300u64 - idx {
         transition idx == 300u64 {
             true -> {},
             false -> {
@@ -1162,8 +1147,7 @@ public machine test_specializations_300_owners_and_commitment_fail_closed()
         requires sl.length > 0u64
         requires idx <= 16u64
         crashes? Trap
-        terminates by 16u64 - idx
-    {
+        terminates by 16u64 - idx {
         transition idx == 16u64 {
             true -> {},
             false -> {

@@ -208,8 +208,7 @@ machine all_locations_reg_or_stack(
 ) -> bool
     requires end <= locs.length
     requires idx <= end
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx < end {
         false -> true,
         true -> {
@@ -230,8 +229,7 @@ public machine inline_owned_binding(
     loc_len: u64
 ) -> bool
     requires loc_start <= locs.length
-    requires loc_len <= locs.length - loc_start
-{
+    requires loc_len <= locs.length - loc_start {
     match access == ICP_ACCESS_OWNED {
         false -> false,
         true -> {
@@ -273,8 +271,7 @@ machine location_slices_equal(
     requires start_b <= locs_b.length
     requires len <= locs_b.length - start_b
     requires offset <= len
-    terminates by len - offset
-{
+    terminates by len - offset {
     match offset < len {
         false -> true,
         true ->
@@ -294,8 +291,7 @@ public machine incoming_location(
     decl_kind: u8
 ) -> IncomingLocationOutcome
     requires loc_start <= locs.length
-    requires loc_len <= locs.length - loc_start
-{
+    requires loc_len <= locs.length - loc_start {
     match access == ICP_ACCESS_OWNED {
         true ->
             match loc_len == 1u64 && loc_start < locs.length {
@@ -421,8 +417,7 @@ machine find_first_decl(
 ) -> IndexLookup
     requires idx <= decls.length
     ensures result.found_count == 0u64 || result.index < decls.length
-    terminates by decls.length - idx
-{
+    terminates by decls.length - idx {
     match idx < decls.length {
         false -> IndexLookup { found_count: 0u64, index: 0u64 },
         true ->
@@ -439,8 +434,7 @@ public machine parameter_location(
     locs: @[AbiLocationEntry]
 ) -> IncomingLocationOutcome
     requires param.loc_start <= locs.length
-    requires param.loc_len <= locs.length - param.loc_start
-{
+    requires param.loc_len <= locs.length - param.loc_start {
     let hit: IndexLookup = find_first_decl(decls, 0u64, param.structural_type);
     match hit.found_count == 1u64 {
         false -> err_incoming_loc(ICP_ERR_MISMATCH),
@@ -458,8 +452,7 @@ machine find_unique_param_for_slot(
     requires idx <= params.length
     requires found_count == 0u64 || found_idx < params.length
     ensures result.found_count != 1u64 || result.index < params.length
-    terminates by params.length - idx
-{
+    terminates by params.length - idx {
     match idx < params.length {
         false -> IndexLookup { found_count: found_count, index: found_idx },
         true ->
@@ -504,8 +497,7 @@ machine any_arg_borrowed_scalar_ref(
     idx: u64
 ) -> bool
     requires idx <= args.length
-    terminates by args.length - idx
-{
+    terminates by args.length - idx {
     match idx < args.length {
         false -> false,
         true -> {
@@ -523,8 +515,7 @@ machine any_arg_is_structural(
     idx: u64
 ) -> bool
     requires idx <= args.length
-    terminates by args.length - idx
-{
+    terminates by args.length - idx {
     match idx < args.length {
         false -> false,
         true ->
@@ -543,8 +534,7 @@ machine matches_inline_owned_param(
     idx: u64
 ) -> bool
     requires idx <= params.length
-    terminates by params.length - idx
-{
+    terminates by params.length - idx {
     match idx < params.length {
         false -> false,
         true -> {
@@ -579,8 +569,7 @@ machine find_block_param(
 ) -> IndexLookup
     requires idx <= block_params.length
     ensures result.found_count == 0u64 || result.index < block_params.length
-    terminates by block_params.length - idx
-{
+    terminates by block_params.length - idx {
     match idx < block_params.length {
         false -> IndexLookup { found_count: 0u64, index: 0u64 },
         true -> {
@@ -599,8 +588,7 @@ machine has_borrowed_or_element_view_decl(
     type_id: u64
 ) -> bool
     requires idx <= decls.length
-    terminates by decls.length - idx
-{
+    terminates by decls.length - idx {
     match idx < decls.length {
         false -> false,
         true -> {
@@ -676,8 +664,7 @@ machine any_arg_blocks_publication(
     decls: @[StructuralTypeDeclRow]
 ) -> bool
     requires idx <= args.length
-    terminates by args.length - idx
-{
+    terminates by args.length - idx {
     match idx < args.length {
         false -> false,
         true ->
@@ -726,8 +713,7 @@ machine append_u32_if(
     value: u32
 ) -> AppendU32Result
     requires len <= buf.length
-    ensures result.new_len <= buf.length
-{
+    ensures result.new_len <= buf.length {
     match cond {
         false -> AppendU32Result { ok: true, new_len: len },
         true ->
@@ -754,8 +740,7 @@ machine collect_owned_span_step(
     requires idx <= accesses.length
     requires extent_len <= out_extent.length
     requires transfers_len <= out_transfers.length
-    terminates by accesses.length - idx
-{
+    terminates by accesses.length - idx {
     match idx < accesses.length {
         false -> OwnedSpanOutcome {
                 status: ICP_OK,
@@ -832,8 +817,7 @@ machine collect_parameter_homes_step(
 ) -> ParameterHomesOutcome
     requires idx <= params.length
     requires home_count <= out_homes.length
-    terminates by params.length - idx
-{
+    terminates by params.length - idx {
     match idx < params.length {
         false -> ParameterHomesOutcome { status: ICP_OK, home_count: home_count },
         true -> {

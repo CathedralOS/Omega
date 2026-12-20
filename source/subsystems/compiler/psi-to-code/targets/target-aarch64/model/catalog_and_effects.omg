@@ -273,8 +273,7 @@ public machine digests_equal(
         byte_index: u64
     ) -> bool
         requires byte_index <= 32u64
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             true -> {
                 transition a[byte_index] == b[byte_index] {
@@ -367,8 +366,7 @@ machine fixed_op(
 machine op_shape_len(
     shape: u8
 ) -> u64
-    ensures result <= 4u64
-{
+    ensures result <= 4u64 {
     match shape {
         0u8 -> 0u64,
         1u8 -> 1u64,
@@ -394,8 +392,7 @@ machine op_shape_item(
     shape: u8,
     idx: u64
 ) -> |cc|::RegisterOperandConstraint
-    requires idx < 4u64
-{
+    requires idx < 4u64 {
     let pos: u16 = idx as u16;
     match shape {
         1u8 -> alloc_op(0u16, |cc|::OP_ACCESS_DEF, |pm|::CLASS_GPR64, false),
@@ -460,8 +457,7 @@ machine op_shape_item(
 machine imp_use_len(
     imp: u8
 ) -> u64
-    ensures result <= 2u64
-{
+    ensures result <= 2u64 {
     match imp {
         2u8 -> 1u64,
         3u8 -> 1u64,
@@ -517,8 +513,7 @@ machine imp_use_unit(
 machine imp_def_len(
     imp: u8
 ) -> u64
-    ensures result <= 1u64
-{
+    ensures result <= 1u64 {
     match imp {
         1u8 -> 1u64,
         3u8 -> 1u64,
@@ -549,8 +544,7 @@ machine imp_def_unit(
 machine clob_len(
     clob: u8
 ) -> u64
-    ensures result <= 8u64
-{
+    ensures result <= 8u64 {
     match clob {
         1u8 -> 1u64,
         2u8 -> 2u64,
@@ -713,8 +707,7 @@ public machine append_core_constraint_row(
         count: u64
     )
         requires operand_index <= count && count <= 4u64 && base <= 1000000000u64 && base + count <= op_pool.length
-        terminates by count - operand_index
-    {
+        terminates by count - operand_index {
         transition operand_index < count {
             true -> {
                 op_pool[base + operand_index] = op_shape_item(shape, operand_index);
@@ -732,8 +725,7 @@ public machine append_core_constraint_row(
         count: u64
     )
         requires use_index <= count && count <= 2u64 && base <= 1000000000u64 && base + count <= unit_pool.length
-        terminates by count - use_index
-    {
+        terminates by count - use_index {
         transition use_index < count {
             true -> {
                 unit_pool[base + use_index] = imp_use_unit(imp, use_index);
@@ -749,8 +741,7 @@ public machine append_core_constraint_row(
         imp: u8,
         count: u64
     )
-        requires count <= 1u64 && base <= 1000000002u64 && base + count <= unit_pool.length
-    {
+        requires count <= 1u64 && base <= 1000000002u64 && base + count <= unit_pool.length {
         transition count == 1u64 {
             true -> {
                 unit_pool[base] = imp_def_unit(imp);
@@ -767,8 +758,7 @@ public machine append_core_constraint_row(
         count: u64
     )
         requires clobber_index <= count && count <= 8u64 && base <= 1000000003u64 && base + count <= unit_pool.length
-        terminates by count - clobber_index
-    {
+        terminates by count - clobber_index {
         transition clobber_index < count {
             true -> {
                 unit_pool[base + clobber_index] = clob_unit(clob, clobber_index);
@@ -1089,8 +1079,7 @@ public machine classify_normalized_foreign_call(
         cb_bytes: u16
     ) -> NormalizedForeignCallEffect
         requires callback_index <= callbacks.length
-        terminates by callbacks.length - callback_index
-    {
+        terminates by callbacks.length - callback_index {
         transition callback_index < callbacks.length {
             true -> {
                 let cb: Aarch64CallbackSpec = callbacks[callback_index];
@@ -1237,8 +1226,7 @@ public machine aarch64_target_has_dotprod(
 public machine aarch64_packed_load_width(
     sem: u16
 ) -> u16
-    ensures result <= 7u16
-{
+    ensures result <= 7u16 {
     match sem {
         31u16 -> 3u16,
         32u16 -> 5u16,

@@ -58,8 +58,7 @@ public machine popcount_u64(
         acc: u64
     ) -> u64
         requires acc <= 64u64
-        terminates by 64u64 - acc
-    {
+        terminates by 64u64 - acc {
         transition rem != 0u64 && acc < 64u64 {
             true -> count_rec(rem & (rem - 1u64), acc + 1u64),
             _ -> acc
@@ -90,8 +89,7 @@ machine bsearch_word(
 ) -> WordAndRank
     requires lo <= hi && hi <= n && n <= words.length
     ensures result.word_index <= n
-    terminates by remaining
-{
+    terminates by remaining {
     transition lo < hi && remaining > 0u64 {
         true -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
@@ -115,8 +113,7 @@ machine shift_right_words(
     end: u64
 )
     requires pos <= end && end < words.length
-    terminates by end - pos
-{
+    terminates by end - pos {
     transition end > pos {
         true -> {
             words[end] = words[end - 1u64];
@@ -324,8 +321,7 @@ machine zero_u64_range(
     hi: u64
 )
     requires lo <= hi && hi <= buf.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     transition lo < hi {
         true -> {
             buf[lo] = 0u64;
@@ -413,8 +409,7 @@ public machine bitset_builder_finish_slice(
         out_words: @mutable [SparseWord]
     ) -> bool
         requires i <= dlen && dlen <= dense.length && dlen <= 4294967296u64
-        terminates by dlen - i
-    {
+        terminates by dlen - i {
         transition i < dlen {
             true -> {
                 let bits: u64 = dense[i];
@@ -445,8 +440,7 @@ public machine bitset_builder_finish_slice(
         out_words: @mutable [SparseWord]
     ) -> bool
         requires i <= olen && olen <= overflow.length
-        terminates by olen - i
-    {
+        terminates by olen - i {
         transition i < olen {
             true -> {
                 let cur: u64 = out_header.len;

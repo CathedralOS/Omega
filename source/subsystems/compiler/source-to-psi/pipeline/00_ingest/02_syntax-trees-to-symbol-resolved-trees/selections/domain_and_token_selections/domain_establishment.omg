@@ -57,8 +57,7 @@ machine lower_bound_conformance_hash(
 ) -> u64
     requires low_index <= candidates.length && remaining_span <= candidates.length - low_index
     ensures result <= candidates.length
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> low_index,
         false -> {
@@ -85,8 +84,7 @@ machine scan_matching_conformances(
     accumulated: CandidateMatchSummary
 ) -> CandidateMatchSummary
     requires candidate_index <= candidates.length
-    terminates by candidates.length - candidate_index
-{
+    terminates by candidates.length - candidate_index {
     transition candidate_index >= candidates.length {
         true -> accumulated,
         false -> {
@@ -147,8 +145,7 @@ public machine normalize_domain_establishment_routes(
         update_count: u64
     ) -> u32
         requires update_index <= updates.length
-        terminates by updates.length - update_index
-    {
+        terminates by updates.length - update_index {
         transition update_index >= update_count || update_index >= updates.length {
             true -> clamp_u64_to_u32(update_count),
             false -> {
@@ -181,8 +178,7 @@ public machine normalize_domain_establishment_routes(
         staged_count: u64
     ) -> DomainPolicySelectionResult
         requires domain_index <= target_domains.length
-        terminates by target_domains.length - domain_index
-    {
+        terminates by target_domains.length - domain_index {
         transition domain_index >= domain_total || domain_index >= target_domains.length {
             true -> {
                 let applied: u32 = match staged_count == 0u64 {

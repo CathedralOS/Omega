@@ -99,8 +99,7 @@ public machine symbol_key_equals(
     left: ChoiceSymbolKey,
     right: ChoiceSymbolKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     left.arena_index == right.arena_index && left.generation == right.generation
 }
 
@@ -108,8 +107,7 @@ machine symbol_key_less_than(
     left: ChoiceSymbolKey,
     right: ChoiceSymbolKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     left.arena_index < right.arena_index || (left.arena_index == right.arena_index && left.generation < right.generation)
 }
 
@@ -117,8 +115,7 @@ public machine slot_key_equals(
     left: SlotKey,
     right: SlotKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     symbol_key_equals(left.symbol, right.symbol) && left.has_application == right.has_application && (!left.has_application || left.application_id == right.application_id)
 }
 
@@ -126,8 +123,7 @@ public machine slot_key_less_than(
     left: SlotKey,
     right: SlotKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     match !symbol_key_equals(left.symbol, right.symbol) {
         true -> symbol_key_less_than(left.symbol, right.symbol),
         false ->
@@ -142,8 +138,7 @@ public machine provider_key_equals(
     left: ProviderKey,
     right: ProviderKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     symbol_key_equals(left.symbol, right.symbol) && left.has_application == right.has_application && (!left.has_application || left.application_id == right.application_id)
 }
 
@@ -151,8 +146,7 @@ public machine provider_key_equals(
 public machine validate_operand_application(
     check: OperandApplicationCheck
 ) -> u8
-    reaches none
-{
+    reaches none {
     match check.is_applied {
         false ->
             match check.has_valid_application_handle || check.has_application_identity {
@@ -181,8 +175,7 @@ public machine validate_operand_application(
 public machine validate_export_choice(
     export_check: ExportChoiceCheck
 ) -> u8
-    reaches none
-{
+    reaches none {
     match !export_check.subject_is_boundary_trait {
         true -> CHOICE_EXPORT_NOT_BOUNDARY_TRAIT,
         false ->
@@ -206,8 +199,7 @@ public machine available_contains_slot(
     available: @[SlotKey],
     target_slot: SlotKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     walk(available, 0u64, available.length, target_slot)
 
     machine walk(
@@ -218,8 +210,7 @@ public machine available_contains_slot(
     ) -> bool
         reaches none
         requires low_index <= high_index && high_index <= available.length
-        terminates by high_index - low_index
-    {
+        terminates by high_index - low_index {
         match low_index >= high_index {
             true -> false,
             false -> {
@@ -252,8 +243,7 @@ machine available_has_symbol(
     available: @[SlotKey],
     symbol: ChoiceSymbolKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     walk(available, 0u64, available.length, symbol)
 
     machine walk(
@@ -264,8 +254,7 @@ machine available_has_symbol(
     ) -> bool
         reaches none
         requires low_index <= high_index && high_index <= available.length
-        terminates by high_index - low_index
-    {
+        terminates by high_index - low_index {
         match low_index >= high_index {
             true -> false,
             false -> {
@@ -300,8 +289,7 @@ public machine declaration_matches_slot(
     available: @[SlotKey],
     target_slot: SlotKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     match !symbol_key_equals(declaration_slot.symbol, target_slot.symbol) {
         true -> false,
         false ->
@@ -320,8 +308,7 @@ public machine shares_source_receiver_slices(
     left_receivers: @[u64],
     right_receivers: @[u64]
 ) -> bool
-    reaches none
-{
+    reaches none {
     scan_left(left_receivers, right_receivers, left_receivers.length)
 
     machine right_contains(
@@ -331,8 +318,7 @@ public machine shares_source_receiver_slices(
     ) -> bool
         reaches none
         requires remaining <= right_receivers.length
-        terminates by remaining
-    {
+        terminates by remaining {
         match remaining == 0u64 {
             true -> false,
             false -> {
@@ -352,8 +338,7 @@ public machine shares_source_receiver_slices(
     ) -> bool
         reaches none
         requires remaining <= left_receivers.length
-        terminates by remaining
-    {
+        terminates by remaining {
         match remaining == 0u64 {
             true -> false,
             false -> {
@@ -372,8 +357,7 @@ public machine shares_source_receiver(
     right: SourceCandidateRow
 ) -> bool
     reaches none
-    requires left.receiver_count <= MAX_RECEIVERS && right.receiver_count <= MAX_RECEIVERS
-{
+    requires left.receiver_count <= MAX_RECEIVERS && right.receiver_count <= MAX_RECEIVERS {
     shares_source_receiver_slices(left.boundary_receivers[0u64..left.receiver_count], right.boundary_receivers[0u64..right.receiver_count])
 }
 
@@ -389,8 +373,7 @@ public machine select_unique_candidate_for_target_csr(
     provider_key: ProviderKey,
     target_id: u64
 ) -> CandidateSelectionResult
-    reaches none
-{
+    reaches none {
     match !available_contains_slot(available, slot) {
         true -> CandidateSelectionResult { status: CHOICE_UNKNOWN_SLOT, candidate_index: 0u64 },
         false -> {
@@ -441,8 +424,7 @@ public machine select_unique_candidate_for_target_csr(
     ) -> CandidateSelectionResult
         reaches none
         requires candidate_index <= candidates.length
-        terminates by candidates.length - candidate_index
-    {
+        terminates by candidates.length - candidate_index {
         match candidate_index == candidates.length {
             true ->
                 match has_found {
@@ -475,8 +457,7 @@ public machine select_unique_candidate_for_target_csr(
     ) -> u8
         reaches none
         requires selected_pos <= selected_indices.length
-        terminates by selected_indices.length - selected_pos
-    {
+        terminates by selected_indices.length - selected_pos {
         match selected_pos == selected_indices.length {
             true -> CHOICE_OK,
             false -> {
@@ -522,8 +503,7 @@ public machine select_unique_candidate_for_target(
     provider_key: ProviderKey,
     target_id: u64
 ) -> CandidateSelectionResult
-    reaches none
-{
+    reaches none {
     match !available_contains_slot(available, slot) {
         true -> CandidateSelectionResult { status: CHOICE_UNKNOWN_SLOT, candidate_index: 0u64 },
         false -> {
@@ -560,8 +540,7 @@ public machine select_unique_candidate_for_target(
     ) -> CandidateSelectionResult
         reaches none
         requires candidate_index <= candidates.length
-        terminates by candidates.length - candidate_index
-    {
+        terminates by candidates.length - candidate_index {
         match candidate_index == candidates.length {
             true ->
                 match has_found {
@@ -593,8 +572,7 @@ public machine select_unique_candidate_for_target(
         reaches none
         requires selected_pos <= selected_indices.length
         requires chosen.receiver_count <= MAX_RECEIVERS
-        terminates by selected_indices.length - selected_pos
-    {
+        terminates by selected_indices.length - selected_pos {
         match selected_pos == selected_indices.length {
             true -> false,
             false -> {
@@ -642,8 +620,7 @@ public data SeenTargetSet [copy] {
 
 public machine seen_target_set_empty(
 ) -> SeenTargetSet
-    reaches none
-{
+    reaches none {
     zero_value::<SeenTargetSet>()
 }
 
@@ -653,8 +630,7 @@ machine seen_target_hash_slot_for_count(
 ) -> u64
     requires slot_count > 0u64
     ensures result < slot_count
-    reaches none
-{
+    reaches none {
     let low_half: u64 = target_id & 4294967295u64;
     let high_half: u64 = (target_id >> 32u64) & 4294967295u64;
     let mixed: u64 = (low_half * 2654435761u64) ^ (high_half * 2246822519u64);
@@ -672,8 +648,7 @@ machine seen_target_next_slot(
 ) -> u64
     requires slot_position < slot_count
     ensures result < slot_count
-    reaches none
-{
+    reaches none {
     match slot_position + 1u64 < slot_count {
         true -> slot_position + 1u64,
         false -> 0u64
@@ -687,8 +662,7 @@ machine seen_target_linear_contains_slice(
 ) -> bool
     requires entry_index <= entries.length
     reaches none
-    terminates by entries.length - entry_index
-{
+    terminates by entries.length - entry_index {
     match entry_index == entries.length {
         true -> false,
         false ->
@@ -710,8 +684,7 @@ machine seen_target_probe_contains_slice(
     requires slot_position < slots.length
     requires probe_step <= slots.length
     reaches none
-    terminates by slots.length - probe_step
-{
+    terminates by slots.length - probe_step {
     match probe_step == slots.length {
         true -> false,
         false -> {
@@ -737,8 +710,7 @@ machine seen_target_clear_slots_slice(
 )
     requires slot_index <= slots.length
     reaches none
-    terminates by slots.length - slot_index
-{
+    terminates by slots.length - slot_index {
     transition slot_index == slots.length {
         true -> {},
         false -> {
@@ -759,8 +731,7 @@ machine seen_target_place_slot_slice(
     requires slot_position < slots.length
     requires probe_step <= slots.length
     reaches none
-    terminates by slots.length - probe_step
-{
+    terminates by slots.length - probe_step {
     match probe_step == slots.length {
         true -> false,
         false -> {
@@ -788,8 +759,7 @@ machine seen_target_rebuild_slots_slice(
     requires entry_index <= entries.length
     requires entries.length <= 4294967295u64
     reaches none
-    terminates by entries.length - entry_index
-{
+    terminates by entries.length - entry_index {
     match entry_index == entries.length {
         true -> true,
         false -> {
@@ -814,8 +784,7 @@ public machine seen_target_set_insert_with_scratch(
 ) -> SeenTargetInsertOutcome
     requires entry_count <= entries.length
     ensures result.entry_count <= entries.length
-    reaches none
-{
+    reaches none {
     let table_is_power_of_two: bool = slots.length > 0u64 && (slots.length & (slots.length - 1u64)) == 0u64;
     match use_slots && !table_is_power_of_two {
         true -> SeenTargetInsertOutcome {
@@ -925,8 +894,7 @@ machine seen_target_hash_slot(
     target_id: u64
 ) -> u64
     ensures result < SEEN_TARGET_SLOT_COUNT
-    reaches none
-{
+    reaches none {
     seen_target_hash_slot_for_count(target_id, SEEN_TARGET_SLOT_COUNT)
 }
 
@@ -939,8 +907,7 @@ machine seen_target_probe_contains(
     requires slot_position < SEEN_TARGET_SLOT_COUNT
     requires probe_step <= SEEN_TARGET_SLOT_COUNT
     reaches none
-    terminates by SEEN_TARGET_SLOT_COUNT - probe_step
-{
+    terminates by SEEN_TARGET_SLOT_COUNT - probe_step {
     match probe_step < SEEN_TARGET_SLOT_COUNT {
         false -> false,
         true -> {
@@ -969,8 +936,7 @@ machine seen_target_place_slot(
     requires slot_position < SEEN_TARGET_SLOT_COUNT
     requires probe_step <= SEEN_TARGET_SLOT_COUNT
     reaches none
-    terminates by SEEN_TARGET_SLOT_COUNT - probe_step
-{
+    terminates by SEEN_TARGET_SLOT_COUNT - probe_step {
     transition probe_step < SEEN_TARGET_SLOT_COUNT {
         false -> {},
         true -> {
@@ -991,8 +957,7 @@ machine seen_target_rebuild_slots(
 )
     requires entry_index <= SEEN_TARGET_MAX_ENTRIES
     reaches none
-    terminates by SEEN_TARGET_MAX_ENTRIES - entry_index
-{
+    terminates by SEEN_TARGET_MAX_ENTRIES - entry_index {
     transition entry_index < set.entry_count && entry_index < SEEN_TARGET_MAX_ENTRIES {
         false -> {},
         true -> {
@@ -1007,8 +972,7 @@ public machine seen_target_set_insert(
     set: @mutable SeenTargetSet,
     target_id: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     let present: bool = match set.use_slots {
         false -> {
             let active_count: u64 = match set.entry_count <= SEEN_TARGET_MAX_ENTRIES {

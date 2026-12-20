@@ -20,8 +20,7 @@ machine assert_ok(
     condition: bool
 )
     ensures condition
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         _ -> {
@@ -32,8 +31,7 @@ machine assert_ok(
 
 public machine test_supplied_field_indexing_coverage_and_member_identities()
     satisfies MaterializationRecordsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable storage: MaterializationTestBufs;
     let workspace: @mutable MaterializationTestBufs = @mutable storage;
     // Supplied fields: numbered #2 (name=10), positional (name=20), numbered #1 (name=30).
@@ -78,8 +76,7 @@ public machine test_supplied_field_indexing_coverage_and_member_identities()
 
 public machine test_scalar_values_repeated_aggregates_and_fragments()
     satisfies MaterializationRecordsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable storage: MaterializationTestBufs;
     let workspace: @mutable MaterializationTestBufs = @mutable storage;
     // Scalar width and value fitting.
@@ -134,8 +131,7 @@ public machine test_scalar_values_repeated_aggregates_and_fragments()
 
 public machine test_planned_field_entries_grouping_and_range_lookup()
     satisfies MaterializationRecordsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable storage: MaterializationTestBufs;
     let workspace: @mutable MaterializationTestBufs = @mutable storage;
     // Unsorted layout entries with repeated fragments for numbered #2 and two positional fields.
@@ -209,8 +205,7 @@ machine fill_unbounded_supplied(
 )
     requires idx <= 44u64 && supplied.length >= 44u64
     reaches none
-    terminates by 44u64 - idx
-{
+    terminates by 44u64 - idx {
     match idx < 44u64 {
         true -> {
             // Interleave positional (even idx) and numbered (odd idx) in reverse order.
@@ -236,8 +231,7 @@ machine dirty_covered(
 )
     requires idx <= covered.length
     reaches none
-    terminates by covered.length - idx
-{
+    terminates by covered.length - idx {
     match idx < covered.length {
         true -> {
             covered[idx] = true;
@@ -254,8 +248,7 @@ machine copy_layout_from_supplied(
 )
     requires idx <= 44u64 && supplied.length >= 44u64 && layout.length >= 52u64
     reaches none
-    terminates by 44u64 - idx
-{
+    terminates by 44u64 - idx {
     match idx < 44u64 {
         true -> {
             layout[idx] = supplied[idx];
@@ -272,8 +265,7 @@ machine append_fragment_duplicates(
 )
     requires idx <= 8u64 && supplied.length >= 44u64 && layout.length >= 52u64
     reaches none
-    terminates by 8u64 - idx
-{
+    terminates by 8u64 - idx {
     match idx < 8u64 {
         true -> {
             // Repeat the first 8 supplied entries as second fragments at indices 44..52.
@@ -286,8 +278,7 @@ machine append_fragment_duplicates(
 
 public machine test_materialization_records_unbounded_slices()
     satisfies MaterializationRecordsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable storage: MaterializationTestBufs;
     let workspace: @mutable MaterializationTestBufs = @mutable storage;
     mutable bufs: MaterializationSliceTestBufs;

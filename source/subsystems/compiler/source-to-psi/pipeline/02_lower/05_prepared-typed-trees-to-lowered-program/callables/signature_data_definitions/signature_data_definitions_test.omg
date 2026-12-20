@@ -12,8 +12,7 @@ machine assert_true(
     cond: bool
 )
     crashes? Trap
-    ensures cond
-{
+    ensures cond {
     match cond {
         true -> {},
         false -> {
@@ -24,8 +23,7 @@ machine assert_true(
 
 public machine test_record_blocks_and_data_fields()
     satisfies Stage05SignatureDataDefsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable graph: [|dt|::RecordGraphNode; 8];
     // 0: Nat (self-recursive only)
     graph[0u64].self_containing = true;
@@ -82,8 +80,7 @@ public machine test_record_blocks_and_data_fields()
 
 public machine test_generic_application_validation()
     satisfies Stage05SignatureDataDefsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable fields: [|dt|::GenericAppField; 8];
     fields[0u64] = |dt|::GenericAppField {
         template_kind: |dt|::tmpl_param(),
@@ -128,8 +125,7 @@ public machine test_generic_application_validation()
 
 public machine test_named_data_constructors_and_matches()
     satisfies Stage05SignatureDataDefsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let rec_in: |nd|::NamedDataInput = |nd|::NamedDataInput {
         supply_checked_shape: true,
         has_predicate_subject: false,
@@ -216,8 +212,7 @@ public machine test_named_data_constructors_and_matches()
 
 public machine test_product_records_formals_and_machine_states()
     satisfies Stage05SignatureDataDefsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable pfields: [|vt|::ProductFieldInput; 8];
     // Field 0: Universe(1) -> level 2; Field 1: Witness referencing Field 0 -> level 1.
     pfields[0u64] = |vt|::ProductFieldInput {
@@ -286,8 +281,7 @@ public machine test_product_records_formals_and_machine_states()
 
 public machine test_wired_signature_data_definitions_entrypoints()
     satisfies Stage05SignatureDataDefsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let records: [u64; 1] = [10u64];
     let payload_in: |dt|::DataFieldInput = |dt|::DataFieldInput {
         is_record: false,
@@ -361,8 +355,7 @@ public machine test_wired_signature_data_definitions_entrypoints()
 
 public machine test_signature_data_definitions_slice_entrypoints_and_fail_closed()
     satisfies Stage05SignatureDataDefsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Named match >8 cases (12 cases) with dirty scratch, plus legacy >8 fail-closed twin.
     mutable arms_12: [|nd|::MatchArmDesc; 12];
     fill_match_arms(@mutable arms_12[..], 0u64, 12u64);
@@ -481,8 +474,7 @@ public machine test_signature_data_definitions_slice_entrypoints_and_fail_closed
         count: u64
     )
         requires idx <= count && count <= arms.length
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx == count {
             true -> {},
             false -> {
@@ -505,8 +497,7 @@ public machine test_signature_data_definitions_slice_entrypoints_and_fail_closed
         count: u64
     )
         requires idx <= count && count <= fields.length && count <= 64u64
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx == count {
             true -> {},
             false -> {
@@ -527,8 +518,7 @@ public machine test_signature_data_definitions_slice_entrypoints_and_fail_closed
         idx: u64
     )
         requires g.length >= 13u64 && idx <= 13u64
-        terminates by 13u64 - idx
-    {
+        terminates by 13u64 - idx {
         transition idx == 13u64 {
             true -> {},
             false -> {
@@ -567,8 +557,7 @@ public machine test_signature_data_definitions_slice_entrypoints_and_fail_closed
     )
         requires block.length >= 12u64 && idx <= 12u64
         terminates by 12u64 - idx
-        crashes? Trap
-    {
+        crashes? Trap {
         transition idx == 12u64 {
             true -> {},
             false -> {

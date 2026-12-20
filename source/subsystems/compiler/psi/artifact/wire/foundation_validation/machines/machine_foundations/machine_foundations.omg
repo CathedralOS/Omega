@@ -150,8 +150,7 @@ public machine validate_privilege_exit(
         idx: u64
     ) -> bool
         requires idx <= flags.length
-        terminates by flags.length - idx
-    {
+        terminates by flags.length - idx {
         match idx >= flags.length {
             true -> true,
             false ->
@@ -186,8 +185,7 @@ public machine validate_block_parameters(
         idx: u64
     ) -> bool
         requires idx <= slots.length
-        terminates by slots.length - idx
-    {
+        terminates by slots.length - idx {
         match idx >= slots.length {
             true -> false,
             false -> {
@@ -207,8 +205,7 @@ public machine validate_block_parameters(
         idx: u64
     ) -> u32
         requires idx <= block_params.length
-        terminates by block_params.length - idx
-    {
+        terminates by block_params.length - idx {
         match idx >= block_params.length {
             true -> ERR_OK,
             false -> {
@@ -240,8 +237,7 @@ public machine validate_parameter_slots(
         idx: u64
     ) -> u32
         requires idx <= slots.length
-        terminates by slots.length - idx
-    {
+        terminates by slots.length - idx {
         match idx >= slots.length {
             true -> ERR_PARAM_NO_DECLARED_SLOT,
             false -> {
@@ -264,8 +260,7 @@ public machine validate_parameter_slots(
         idx: u64
     ) -> u32
         requires idx <= sig_params.length
-        terminates by sig_params.length - idx
-    {
+        terminates by sig_params.length - idx {
         match idx >= sig_params.length {
             true -> ERR_OK,
             false -> {
@@ -294,8 +289,7 @@ public machine validate_block_parameter_slots(
         idx: u64
     ) -> bool
         requires idx <= block_params.length
-        terminates by block_params.length - idx
-    {
+        terminates by block_params.length - idx {
         match idx >= block_params.length {
             true -> false,
             false -> {
@@ -314,8 +308,7 @@ public machine validate_block_parameter_slots(
         idx: u64
     ) -> u32
         requires idx <= slots.length
-        terminates by slots.length - idx
-    {
+        terminates by slots.length - idx {
         match idx >= slots.length {
             true -> ERR_OK,
             false -> {
@@ -347,8 +340,7 @@ public machine validate_block_entry_claims(
         idx: u64
     ) -> u32
         requires idx <= block_params.length
-        terminates by block_params.length - idx
-    {
+        terminates by block_params.length - idx {
         match idx >= block_params.length {
             true -> ERR_BLOCK_CLAIM_UNBOUND,
             false -> {
@@ -379,8 +371,7 @@ public machine validate_block_entry_claims(
         requires b_len <= steps.length - b_start
         requires idx <= a_len
         requires idx <= b_len
-        terminates by a_len - idx
-    {
+        terminates by a_len - idx {
         match idx >= a_len || idx >= b_len {
             true -> true,
             false -> {
@@ -403,8 +394,7 @@ public machine validate_block_entry_claims(
     ) -> bool
         requires limit <= claims.length
         requires prev_idx <= limit
-        terminates by limit - prev_idx
-    {
+        terminates by limit - prev_idx {
         match prev_idx >= limit {
             true -> true,
             false -> {
@@ -441,8 +431,7 @@ public machine validate_block_entry_claims(
         idx: u64
     ) -> u32
         requires idx <= claims.length
-        terminates by claims.length - idx
-    {
+        terminates by claims.length - idx {
         match idx >= claims.length {
             true -> ERR_OK,
             false -> {
@@ -500,8 +489,7 @@ public machine validate_owned_completion_steps(
         requires start <= steps.length
         requires count <= steps.length - start
         requires idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         match idx >= count {
             true ->
                 match has_fixed {
@@ -531,8 +519,7 @@ public machine validate_owned_completion_steps(
         requires start <= steps.length
         requires count <= steps.length - start
         requires idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         match idx >= count {
             true -> ERR_OK,
             false -> {
@@ -563,8 +550,7 @@ public machine validate_operation_result_slots(
     ) -> u64
         requires lo <= hi
         ensures result <= ops.length
-        terminates by hi - lo
-    {
+        terminates by hi - lo {
         match lo >= hi {
             true ->
                 match lo > ops.length {
@@ -589,8 +575,7 @@ public machine validate_operation_result_slots(
         ops: @[OpProducerSpec],
         needle: u64
     ) -> u64
-        ensures result <= ops.length
-    {
+        ensures result <= ops.length {
         match ops.length == 0u64 {
             true -> 0u64,
             false -> {
@@ -624,8 +609,7 @@ public machine validate_operation_result_slots(
         idx: u64
     ) -> u32
         requires idx <= slots.length
-        terminates by slots.length - idx
-    {
+        terminates by slots.length - idx {
         match idx >= slots.length {
             true -> ERR_OK,
             false -> {
@@ -685,8 +669,7 @@ public machine validate_partial_affine_discard_actions(
         idx: u64
     ) -> u32
         requires idx <= params.length
-        terminates by params.length - idx
-    {
+        terminates by params.length - idx {
         // Returns: 0 = not found, 1 = found & supported owned affine/linear, 2 = found & unsupported
         match idx >= params.length {
             true -> 0u32,
@@ -710,8 +693,7 @@ public machine validate_partial_affine_discard_actions(
         idx: u64
     ) -> bool
         requires idx <= actions.length
-        terminates by actions.length - idx
-    {
+        terminates by actions.length - idx {
         match idx >= actions.length {
             true -> false,
             false -> {
@@ -731,8 +713,7 @@ public machine validate_partial_affine_discard_actions(
         idx: u64
     ) -> u32
         requires idx <= actions.length
-        terminates by actions.length - idx
-    {
+        terminates by actions.length - idx {
         match idx >= actions.length {
             true -> ERR_OK,
             false -> {

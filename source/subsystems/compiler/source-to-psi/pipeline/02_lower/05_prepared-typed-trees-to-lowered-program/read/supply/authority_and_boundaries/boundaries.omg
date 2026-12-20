@@ -733,8 +733,7 @@ machine zero_disposal_marks(
 )
     requires count <= visiting.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -754,8 +753,7 @@ machine mark_disposal_children(
 ) -> bool
     requires records.length <= visiting.length
     requires edge_index <= edge_end && edge_end <= child_edges.length
-    terminates by edge_end - edge_index
-{
+    terminates by edge_end - edge_index {
     transition edge_index < edge_end {
         false -> changed,
         true -> {
@@ -786,8 +784,7 @@ machine disposal_reach_pass(
 ) -> u8
     requires records.length <= visiting.length
     requires idx <= records.length
-    terminates by records.length - idx
-{
+    terminates by records.length - idx {
     transition idx < records.length {
         false ->
             match changed {
@@ -822,8 +819,7 @@ machine disposal_reach_loop(
     remaining_passes: u64
 ) -> bool
     requires records.length <= visiting.length
-    terminates by remaining_passes
-{
+    terminates by remaining_passes {
     transition remaining_passes == 0u64 {
         true -> false,
         false -> {
@@ -846,8 +842,7 @@ public machine record_requires_explicit_disposal(
     target_record_index: u64,
     visiting: @mutable [bool]
 ) -> bool
-    requires records.length <= visiting.length
-{
+    requires records.length <= visiting.length {
     match target_record_index < records.length {
         false -> false,
         true -> {

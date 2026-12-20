@@ -29,8 +29,7 @@ public trait PolicyReportSummaryTests {
 public data TestFn = machine(bufs: @mutable Bufs) crashes? Trap;
 
 public machine with_bufs<const Test: TestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: Bufs;
     Test(@mutable bufs);
 }
@@ -38,8 +37,7 @@ public machine with_bufs<const Test: TestFn>()
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         _ -> {
@@ -52,8 +50,7 @@ public machine test_domain_findings_and_restricted_lookup(
     bufs: @mutable Bufs
 )
     satisfies PolicyReportSummaryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Fill 3 sorted 32-byte digests: [1,0..], [5,0..], [9,0..]
     bufs.digests[0].bytes[0] = 1;
     bufs.digests[1].bytes[0] = 5;
@@ -101,8 +98,7 @@ public machine test_critical_authority_and_native_checks(
     bufs: @mutable Bufs
 )
     satisfies PolicyReportSummaryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.exposures[0] = |prs|::CallableServiceExposure { callable_id: 20, service_id: 200 };
     bufs.exposures[1] = |prs|::CallableServiceExposure { callable_id: 10, service_id: 200 };
     bufs.exposures[2] = |prs|::CallableServiceExposure { callable_id: 20, service_id: 200 };
@@ -177,8 +173,7 @@ public machine test_unsafe_edges_and_target_selection(
     bufs: @mutable Bufs
 )
     satisfies PolicyReportSummaryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|prs|::unsafe_authority_is_empty(0, 0, 0));
     require_true(!|prs|::unsafe_authority_is_empty(0, 1, 0));
 
@@ -254,8 +249,7 @@ machine init_256_targets_loop(
     idx: u64
 )
     requires requested.length == 256u64 && accepted.length == 256u64 && idx <= 256u64
-    terminates by 256u64 - idx
-{
+    terminates by 256u64 - idx {
     transition idx < 256u64 {
         false -> {},
         true -> {
@@ -270,8 +264,7 @@ public machine test_heapsort_256_targets_and_sorted_closure_lookup(
     bufs: @mutable Bufs
 )
     satisfies PolicyReportSummaryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable req256: [u64; 256];
     mutable acc256: [u64; 256];
     mutable out256: [u64; 256];

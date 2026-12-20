@@ -34,8 +34,7 @@ public machine rt_completed_roots_reset_slices(
     order_count: @mutable u64,
     by_slot: @mutable [|rt|::SymbolHandleRecord]
 )
-    reaches none
-{
+    reaches none {
     |rt|::completed_roots_reset_slices(order_count, by_slot);
 }
 
@@ -45,8 +44,7 @@ public machine rt_completed_roots_insert_slices(
     by_slot: @mutable [|rt|::SymbolHandleRecord],
     symbol: |rt|::SymbolHandleRecord
 ) -> bool
-    reaches none
-{
+    reaches none {
     |rt|::completed_roots_insert_slices(order, order_count, by_slot, symbol)
 }
 
@@ -54,8 +52,7 @@ public machine rt_classify_base_partition_with_scratch(
     files: @[|rt|::SourcePartitionEntry],
     root_packages: @mutable [u64]
 ) -> |rt|::BasePartitionOutcome
-    reaches none
-{
+    reaches none {
     |rt|::classify_base_partition_with_scratch(files, root_packages)
 }
 
@@ -65,7 +62,6 @@ public machine rt_expand_file_cohesive_batch_with_scratch(
     order: @mutable [|rt|::SymbolHandleRecord],
     by_slot: @mutable [|rt|::SymbolHandleRecord]
 ) -> u64
-    reaches none
-{
+    reaches none {
     |rt|::expand_file_cohesive_batch_with_scratch(initial_batch, all_pending, order, by_slot)
 }

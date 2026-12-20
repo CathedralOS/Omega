@@ -12,8 +12,7 @@ public data FunctionProjTestBufs {
 public data FunctionProjTestFn = machine(bufs: @mutable FunctionProjTestBufs) crashes? Trap;
 
 public machine with_function_proj_bufs<const Test: FunctionProjTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: FunctionProjTestBufs;
     Test(@mutable bufs);
 }
@@ -29,8 +28,7 @@ machine require_ok(
     cond: bool
 )
     crashes? Trap
-    ensures cond
-{
+    ensures cond {
     match cond {
         true -> {},
         _ -> {
@@ -43,8 +41,7 @@ public machine test_wasm_projection_folding_and_shift_strides(
     bufs: @mutable FunctionProjTestBufs
 )
     satisfies WasmFunctionProjTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Path: Field(+16) -> Referent(+8) -> Field(+12) -> RuntimeIndex(indirect view, stride=8) -> FixedIndex(3, stride=4).
     // Expected folded ops:
     //  0: i64.load offset=24 (16 + 8 folded!)
@@ -119,8 +116,7 @@ public machine test_wasm_coro_return_packing_and_cleanup_actions(
     bufs: @mutable FunctionProjTestBufs
 )
     satisfies WasmFunctionProjTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Merged 64-bit coroutine done+returned mark emits 4 ops (LocalGet, I64Const(0xFFFFFFFF), I64Store(+0), I32Const(0)).
     let r_mark: |am|::EmitStreamResult = |entry|::wasm_emit_coro_mark_returned(@mutable bufs.ops[..], 0u64, 0u32);
     require_ok(r_mark.ok && r_mark.count == 4u64 && bufs.ops[1u64].imm_u64 == |fp|::CORO_DONE_AND_RETURNED_PACKED_U64 && bufs.ops[2u64].kind == |am|::OP_I64_STORE

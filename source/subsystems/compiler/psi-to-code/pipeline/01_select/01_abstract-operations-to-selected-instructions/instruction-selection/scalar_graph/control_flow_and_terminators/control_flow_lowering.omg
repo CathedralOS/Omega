@@ -553,8 +553,7 @@ machine resolve_cf_scalar_loop(
 ) -> CfResolvedScalar
     requires limit <= defs.length
     requires idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     match idx < limit {
         false ->
             CfResolvedScalar {
@@ -605,8 +604,7 @@ machine find_ptr_loop(
 ) -> CfVregRes
     requires limit <= ptrs.length
     requires idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     match idx < limit {
         false -> CfVregRes { status: CF_ERR_CUSTODY, vreg: 0u32 },
         true -> {
@@ -627,8 +625,7 @@ machine has_invocation_slot_loop(
 ) -> bool
     requires limit <= slots.length
     requires idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     match idx < limit {
         false -> false,
         true -> {
@@ -1599,8 +1596,7 @@ machine emit_case_chain_loop(
     requires tested_len < cases.length
     requires ordinal <= tested_len
     requires extra_base <= 4294967295u64
-    terminates by tested_len - ordinal
-{
+    terminates by tested_len - ordinal {
     match ordinal < tested_len {
         false -> CfTermRes { status: CF_OK, terminator: first_term },
         true -> {

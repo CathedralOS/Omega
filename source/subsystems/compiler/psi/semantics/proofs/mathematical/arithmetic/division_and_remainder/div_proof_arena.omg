@@ -665,8 +665,7 @@ machine peel_pi_binders_step(
     binder_count: u8,
     remaining_steps: u64
 ) -> PiStripResult
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition remaining_steps == 0u64 {
         true -> PiStripResult {
                 valid: false,
@@ -776,8 +775,7 @@ machine verify_term_closed_loop(
     remaining_steps: u64
 ) -> u8
     requires work_handles.length >= 4u64 && work_depths.length >= work_handles.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition stack_length == 0u64 {
         true -> DIV_STATUS_OK,
         false ->
@@ -1099,8 +1097,7 @@ machine mark_reachable_from_term_loop(
     remaining_steps: u64
 ) -> bool
     requires term_stack.length >= 4u64
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition stack_length == 0u64 {
         true -> true,
         false ->
@@ -1489,8 +1486,7 @@ machine zero_bool_prefix(
     idx: u64
 )
     requires limit <= buf.length && idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx < limit {
         true -> {
             buf[idx] = false;
@@ -1514,8 +1510,7 @@ machine walk_assumption_queue_step(
     remaining_steps: u64
 ) -> u64
     requires assumption_total <= 1000000u64 && term_stack.length >= 4u64
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition read_cursor >= $decl_queue_len {
         true -> assumption_total,
         false ->

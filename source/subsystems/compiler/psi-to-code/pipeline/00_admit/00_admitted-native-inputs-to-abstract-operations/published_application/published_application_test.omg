@@ -8,16 +8,14 @@ public trait PublishedApplicationTests {
 public data PublishedApplicationTestFn = machine() crashes? Trap;
 
 public machine run_published_application_test<const Test: PublishedApplicationTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_ok(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -28,8 +26,7 @@ machine require_ok(
 
 public machine test_shared_library_export_resolution_and_anchor()
     satisfies PublishedApplicationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let data_rows: [|pa|::ExportedDataCandidate; 2] = [
         |pa|::ExportedDataCandidate {
             target_hash: 1u64,
@@ -133,8 +130,7 @@ public machine test_shared_library_export_resolution_and_anchor()
 
 public machine test_published_entry_callbacks_component_and_auth()
     satisfies PublishedApplicationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Published native entry validation.
     let ok_entry: |pa|::PublishedEntryCheck = |pa|::PublishedEntryCheck {
         has_publication_metadata: true,
@@ -189,8 +185,7 @@ public machine test_published_entry_callbacks_component_and_auth()
 
 public machine test_collect_shared_library_exports_and_relocations()
     satisfies PublishedApplicationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let data_rows: [|pa|::ExportedDataCandidate; 2] = [
         |pa|::ExportedDataCandidate {
             target_hash: 1u64,
@@ -353,8 +348,7 @@ public machine test_collect_shared_library_exports_and_relocations()
 
 public machine test_active_callbacks_calling_merge_and_provenance_schemas()
     satisfies PublishedApplicationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Active callback and interrupt root collection.
     let reached: [|pa|::OperationSiteKey; 3] = [
         |pa|::OperationSiteKey { machine_id: 1u64, operation_id: 10u64 },
@@ -582,8 +576,7 @@ machine fill_large_export_fixtures(
     requires count <= machines.length
     requires count <= decls.length
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     transition index == count {
         true -> {},
         false -> {
@@ -618,8 +611,7 @@ machine verify_sorted_roots(
     requires count <= roots.length
     requires index <= count
     terminates by count - index
-    crashes? Trap
-{
+    crashes? Trap {
     transition index == count {
         true -> {},
         false -> {
@@ -637,8 +629,7 @@ machine fill_reverse_calling_entries(
     requires count <= 128u64
     requires count <= initial.length
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     transition index == count {
         true -> {},
         false -> {
@@ -664,8 +655,7 @@ machine fill_reverse_provenance_fixtures(
     requires count <= leaves.length
     requires count <= declarations.length
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     transition index == count {
         true -> {},
         false -> {
@@ -695,8 +685,7 @@ machine verify_resolved_schemas(
     requires count <= resolved.length
     requires index <= count
     terminates by count - index
-    crashes? Trap
-{
+    crashes? Trap {
     transition index == count {
         true -> {},
         false -> {
@@ -708,8 +697,7 @@ machine verify_resolved_schemas(
 
 public machine test_large_reverse_roots_calling_merge_and_provenance_heapsort()
     satisfies PublishedApplicationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 64 reverse-ordered relocation proof roots with duplicates -> 32 sorted unique roots.
     let data_rows: [|pa|::ExportedDataCandidate; 1] = [|pa|::ExportedDataCandidate { target_hash: 1u64, declaration_path_hash: 100u64, leaf_name_hash: 10u64, data_id: 500u64 }];
     let reloc_ranges: [|pa|::DataExportRelocationRange; 1] = [|pa|::DataExportRelocationRange { data_id: 500u64, relocation_start: 0u64, relocation_count: 64u64 }];

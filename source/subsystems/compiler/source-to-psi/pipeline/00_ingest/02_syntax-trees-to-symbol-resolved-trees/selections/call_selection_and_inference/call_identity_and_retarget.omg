@@ -225,8 +225,7 @@ machine find_retarget_replacement(
     local_receiver: bool
 ) -> u32
     requires rule_index <= rules.length
-    terminates by rules.length - rule_index
-{
+    terminates by rules.length - rule_index {
     transition rule_index < rules.length {
         false -> CALL_SELECTION_ABSENT,
         true -> {
@@ -250,8 +249,7 @@ machine sparse_visited_clear(
     touched_count: u64
 )
     requires touched_index <= touched_words.length
-    terminates by touched_words.length - touched_index
-{
+    terminates by touched_words.length - touched_index {
     transition touched_index < touched_count && touched_index < touched_words.length {
         false -> {},
         true -> {
@@ -388,8 +386,7 @@ public machine retarget_machine_calls(
         stack_depth: u64
     ) -> ArgPushResult
         requires argument_index <= argument_end && argument_end <= argument_table.length
-        terminates by argument_end - argument_index
-    {
+        terminates by argument_end - argument_index {
         transition argument_index < argument_end {
             false -> ArgPushResult { stack_depth: stack_depth, overflow: false },
             true ->
@@ -418,8 +415,7 @@ public machine retarget_machine_calls(
         retargeted_count: u64,
         remaining_steps: u64
     ) -> WalkCounters
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition stack_depth == 0u64 {
             true -> WalkCounters {
                     touched_count: touched_count,
@@ -678,8 +674,7 @@ public machine retarget_machine_calls(
         retargeted_count: u64
     ) -> WalkCounters
         requires declaration_index <= declarations.length
-        terminates by declarations.length - declaration_index
-    {
+        terminates by declarations.length - declaration_index {
         transition declaration_index < declarations.length {
             false -> WalkCounters {
                     touched_count: touched_count,
@@ -755,8 +750,7 @@ public machine retarget_machine_calls(
         clear_per_statement: bool
     ) -> WalkCounters
         requires statement_index <= statement_end && statement_end <= statement_table.length
-        terminates by statement_end - statement_index
-    {
+        terminates by statement_end - statement_index {
         transition statement_index < statement_end {
             false -> WalkCounters {
                     touched_count: touched_count,

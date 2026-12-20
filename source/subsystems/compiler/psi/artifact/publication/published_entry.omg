@@ -118,8 +118,7 @@ public machine digest_is_nonzero(
         byte_index: u64
     ) -> bool
         requires byte_index <= 32u64
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             true ->
                 match digest_bytes[byte_index] != 0u8 {
@@ -168,8 +167,7 @@ public machine pub_push_bytes(
         byte_index: u64
     )
         requires byte_index <= bytes.length && base <= PUB_MAX_BYTES && bytes.length <= PUB_MAX_BYTES - base
-        terminates by bytes.length - byte_index
-    {
+        terminates by bytes.length - byte_index {
         transition byte_index < bytes.length {
             true -> {
                 entry.pool[base + byte_index] = bytes[byte_index];
@@ -302,8 +300,7 @@ machine compare_pool_spans(
             && left_length <= pool.length - left_start
             && right_start <= pool.length
             && right_length <= pool.length - right_start
-        terminates by left_length - byte_index
-    {
+        terminates by left_length - byte_index {
         transition byte_index < left_length && byte_index < right_length {
             true -> {
                 let left_byte: u8 = pool[left_start + byte_index];
@@ -388,8 +385,7 @@ public machine pub_canonicalize(
         rows: @mutable [DeclarationOwnerRow],
         row_count: u64
     )
-        requires row_count <= rows.length
-    {
+        requires row_count <= rows.length {
         transition row_count > 1u64 {
             true -> {
                 let last_parent: u64 = (row_count - 2u64) / 2u64;
@@ -405,8 +401,7 @@ public machine pub_canonicalize(
             parent_index: u64
         )
             requires heap_size <= heap.length && parent_index < heap_size
-            terminates by parent_index
-        {
+            terminates by parent_index {
             sift_owner_down(heap, heap_size, parent_index);
             transition parent_index == 0u64 {
                 true -> {},
@@ -419,8 +414,7 @@ public machine pub_canonicalize(
             remaining_size: u64
         )
             requires remaining_size <= heap.length
-            terminates by remaining_size
-        {
+            terminates by remaining_size {
             transition remaining_size <= 1u64 {
                 true -> {},
                 _ -> {
@@ -440,8 +434,7 @@ public machine pub_canonicalize(
             root_index: u64
         )
             requires heap_size <= heap.length && root_index < heap_size
-            terminates by heap_size - root_index
-        {
+            terminates by heap_size - root_index {
             let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
             transition root_index < remaining_after_root {
                 false -> {},
@@ -476,8 +469,7 @@ public machine pub_canonicalize(
         locations: @mutable [CallingLocationRow],
         row_count: u64
     )
-        requires row_count <= locations.length && row_count <= PUB_MAX_LOCATIONS
-    {
+        requires row_count <= locations.length && row_count <= PUB_MAX_LOCATIONS {
         transition row_count > 1u64 {
             false -> {},
             true -> {
@@ -495,8 +487,7 @@ public machine pub_canonicalize(
             left_index: u64,
             right_index: u64
         ) -> bool
-            requires left_index < rows.length && right_index < rows.length
-        {
+            requires left_index < rows.length && right_index < rows.length {
             let left_decl: u32 = rows[left_index].declaration;
             let right_decl: u32 = rows[right_index].declaration;
             left_decl < right_decl || (left_decl == right_decl && left_index < right_index)
@@ -508,8 +499,7 @@ public machine pub_canonicalize(
             index: u64
         )
             requires count <= order.length && index <= count
-            terminates by count - index
-        {
+            terminates by count - index {
             transition index < count {
                 false -> {},
                 true -> {
@@ -526,8 +516,7 @@ public machine pub_canonicalize(
             parent_index: u64
         )
             requires heap_size <= rows.length && heap_size <= order.length && parent_index < heap_size
-            terminates by parent_index
-        {
+            terminates by parent_index {
             sift_location_order_down(rows, order, heap_size, parent_index);
             transition parent_index == 0u64 {
                 true -> {},
@@ -541,8 +530,7 @@ public machine pub_canonicalize(
             remaining_size: u64
         )
             requires remaining_size <= rows.length && remaining_size <= order.length
-            terminates by remaining_size
-        {
+            terminates by remaining_size {
             transition remaining_size <= 1u64 {
                 true -> {},
                 _ -> {
@@ -563,8 +551,7 @@ public machine pub_canonicalize(
             root_index: u64
         )
             requires heap_size <= rows.length && heap_size <= order.length && root_index < heap_size
-            terminates by heap_size - root_index
-        {
+            terminates by heap_size - root_index {
             let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
             transition root_index < remaining_after_root {
                 false -> {},
@@ -612,8 +599,7 @@ public machine pub_canonicalize(
         ) -> u64
             requires count <= rows.length && count <= order.length && start_slot < count && current_slot < count
             ensures result <= unplaced_count
-            terminates by unplaced_count
-        {
+            terminates by unplaced_count {
             transition unplaced_count == 0u64 {
                 true -> 0u64,
                 false -> {
@@ -641,8 +627,7 @@ public machine pub_canonicalize(
             unplaced_count: u64
         )
             requires count <= rows.length && count <= order.length && scan_index <= count
-            terminates by count - scan_index
-        {
+            terminates by count - scan_index {
             transition scan_index < count {
                 false -> {},
                 true -> {
@@ -678,8 +663,7 @@ public machine pub_canonicalize(
         write_index: u64
     ) -> u64
         requires read_index <= row_count && write_index <= read_index && write_index >= 1u64 && row_count <= PUB_MAX_LOCATIONS
-        terminates by row_count - read_index
-    {
+        terminates by row_count - read_index {
         transition read_index < row_count {
             true -> {
                 let current_row: CallingLocationRow = entry.calling_locations[read_index];
@@ -701,8 +685,7 @@ public machine pub_canonicalize(
         export_index: u64
     )
         requires export_index <= export_count && export_count <= PUB_MAX_EXPORTS
-        terminates by export_count - export_index
-    {
+        terminates by export_count - export_index {
         transition export_index < export_count {
             true -> {
                 let relocation_start: u64 = entry.exported_data[export_index].reloc_start as u64;
@@ -721,8 +704,7 @@ public machine pub_canonicalize(
         relocs: @mutable [ExportedDataRelocation],
         relocation_count: u64
     )
-        requires relocation_count <= relocs.length
-    {
+        requires relocation_count <= relocs.length {
         transition relocation_count > 1u64 {
             true -> {
                 let last_parent: u64 = (relocation_count - 2u64) / 2u64;
@@ -738,8 +720,7 @@ public machine pub_canonicalize(
             parent_index: u64
         )
             requires heap_size <= heap.length && parent_index < heap_size
-            terminates by parent_index
-        {
+            terminates by parent_index {
             sift_relocation_down(heap, heap_size, parent_index);
             transition parent_index == 0u64 {
                 true -> {},
@@ -752,8 +733,7 @@ public machine pub_canonicalize(
             remaining_size: u64
         )
             requires remaining_size <= heap.length
-            terminates by remaining_size
-        {
+            terminates by remaining_size {
             transition remaining_size <= 1u64 {
                 true -> {},
                 _ -> {
@@ -773,8 +753,7 @@ public machine pub_canonicalize(
             root_index: u64
         )
             requires heap_size <= heap.length && root_index < heap_size
-            terminates by heap_size - root_index
-        {
+            terminates by heap_size - root_index {
             let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
             transition root_index < remaining_after_root {
                 false -> {},
@@ -811,8 +790,7 @@ public machine pub_canonicalize(
         pool_len: u64,
         export_count: u64
     )
-        requires export_count <= exports.length
-    {
+        requires export_count <= exports.length {
         transition export_count > 1u64 {
             true -> {
                 let last_parent: u64 = (export_count - 2u64) / 2u64;
@@ -840,8 +818,7 @@ public machine pub_canonicalize(
             parent_index: u64
         )
             requires heap_size <= heap.length && parent_index < heap_size
-            terminates by parent_index
-        {
+            terminates by parent_index {
             sift_export_down(heap, pool_bytes, pool_limit, heap_size, parent_index);
             transition parent_index == 0u64 {
                 true -> {},
@@ -856,8 +833,7 @@ public machine pub_canonicalize(
             remaining_size: u64
         )
             requires remaining_size <= heap.length
-            terminates by remaining_size
-        {
+            terminates by remaining_size {
             transition remaining_size <= 1u64 {
                 true -> {},
                 _ -> {
@@ -879,8 +855,7 @@ public machine pub_canonicalize(
             root_index: u64
         )
             requires heap_size <= heap.length && root_index < heap_size
-            terminates by heap_size - root_index
-        {
+            terminates by heap_size - root_index {
             let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
             transition root_index < remaining_after_root {
                 false -> {},
@@ -922,8 +897,7 @@ machine find_owner_row(
     count: u64,
     declaration: u32
 ) -> CustodyLookup
-    requires count <= rows.length
-{
+    requires count <= rows.length {
     let missing: CustodyLookup = CustodyLookup {
         found: false,
         is_ok: false,
@@ -1024,8 +998,7 @@ machine find_owner_row(
     ) -> u64
         requires low_index <= rows.length && remaining_span <= rows.length - low_index
         ensures result <= rows.length
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
@@ -1167,8 +1140,7 @@ public machine pub_calling_relationship_location(
     ) -> u64
         requires low_index <= PUB_MAX_LOCATIONS && remaining_span <= PUB_MAX_LOCATIONS - low_index
         ensures result <= PUB_MAX_LOCATIONS
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
@@ -1229,8 +1201,7 @@ public machine pub_validate_declarations(
         row_index: u64
     ) -> bool
         requires row_index <= expected.length && expected.length <= rows.length
-        terminates by expected.length - row_index
-    {
+        terminates by expected.length - row_index {
         transition row_index < expected.length {
             true ->
                 match rows[row_index].declaration == expected[row_index] {
@@ -1248,8 +1219,7 @@ public machine pub_validate_declarations(
         remaining_span: u64
     ) -> bool
         requires low_index <= sorted.length && remaining_span <= sorted.length - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
@@ -1288,8 +1258,7 @@ public machine pub_validate_declarations(
     ) -> u64
         requires calling_index <= expected_calling.length
         ensures result <= expected_calling.length
-        terminates by expected_calling.length - calling_index
-    {
+        terminates by expected_calling.length - calling_index {
         transition calling_index < expected_calling.length {
             true ->
                 match expected_calling[calling_index] < target {
@@ -1308,8 +1277,7 @@ public machine pub_validate_declarations(
         calling_cursor: u64
     ) -> bool
         requires location_index <= location_count && location_count <= PUB_MAX_LOCATIONS && calling_cursor <= expected_calling.length
-        terminates by location_count - location_index
-    {
+        terminates by location_count - location_index {
         transition location_index < location_count {
             true -> {
                 let declaration: u32 = entry.calling_locations[location_index].declaration;
@@ -1344,8 +1312,7 @@ public machine pub_validate_declarations(
         byte_index: u64
     ) -> bool
         requires byte_index <= 8u64 && base <= pool.length && 8u64 <= pool.length - base
-        terminates by 8u64 - byte_index
-    {
+        terminates by 8u64 - byte_index {
         transition byte_index < 8u64 && byte_index < pool.length - base {
             true ->
                 match pool[base + byte_index] == 0u8 {
@@ -1371,8 +1338,7 @@ public machine pub_validate_declarations(
             && relocation_length <= PUB_MAX_RELOCS - rstart
             && byte_start <= PUB_MAX_BYTES
             && byte_len <= PUB_MAX_BYTES - byte_start
-        terminates by relocation_length - relocation_index
-    {
+        terminates by relocation_length - relocation_index {
         transition relocation_index < relocation_length {
             true -> {
                 let relocation: ExportedDataRelocation = entry.relocs[rstart + relocation_index];
@@ -1411,8 +1377,7 @@ public machine pub_validate_declarations(
         export_index: u64
     ) -> bool
         requires export_index <= export_count && export_count <= PUB_MAX_EXPORTS && pool_len <= PUB_MAX_BYTES && reloc_count <= PUB_MAX_RELOCS
-        terminates by export_count - export_index
-    {
+        terminates by export_count - export_index {
         transition export_index < export_count {
             true -> {
                 let object_row: ExportedDataObject = entry.exported_data[export_index];
@@ -1597,8 +1562,7 @@ machine write_declarations(
         row_index: u64
     ) -> |record_limits|::RecordStatus
         requires row_index <= count && count <= rows.length
-        terminates by count - row_index
-    {
+        terminates by count - row_index {
         transition row_index < count {
             true -> {
                 let row: DeclarationOwnerRow = rows[row_index];
@@ -1689,8 +1653,7 @@ machine write_declarations(
         location_index: u64
     ) -> |record_limits|::RecordStatus
         requires location_index <= location_count && location_count <= PUB_MAX_LOCATIONS
-        terminates by location_count - location_index
-    {
+        terminates by location_count - location_index {
         transition location_index < location_count {
             true -> {
                 let row: CallingLocationRow = entry.calling_locations[location_index];
@@ -1748,8 +1711,7 @@ machine write_declarations(
         export_index: u64
     ) -> |record_limits|::RecordStatus
         requires export_index <= export_count && export_count <= PUB_MAX_EXPORTS
-        terminates by export_count - export_index
-    {
+        terminates by export_count - export_index {
         transition export_index < export_count {
             true -> {
                 let object_row: ExportedDataObject = entry.exported_data[export_index];
@@ -1820,8 +1782,7 @@ machine write_declarations(
         relocation_index: u64
     ) -> |record_limits|::RecordStatus
         requires relocation_index <= relocation_count && relocation_start <= PUB_MAX_RELOCS && relocation_count <= PUB_MAX_RELOCS - relocation_start
-        terminates by relocation_count - relocation_index
-    {
+        terminates by relocation_count - relocation_index {
         transition relocation_index < relocation_count {
             true -> {
                 let relocation: ExportedDataRelocation = entry.relocs[relocation_start + relocation_index];
@@ -1992,8 +1953,7 @@ machine read_declarations(
         byte_index: u64
     )
         requires byte_index <= 32u64 && source_bytes.length == 32u64
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             true -> {
                 output.package_digest[byte_index] = source_bytes[byte_index];
@@ -2092,8 +2052,7 @@ machine read_declarations(
         row_index: u64
     ) -> |record_limits|::RecordStatus
         requires row_index <= row_count && row_count <= PUB_MAX_OWNERS
-        terminates by row_count - row_index
-    {
+        terminates by row_count - row_index {
         transition row_index < row_count {
             true -> {
                 mutable row: DeclarationOwnerRow;
@@ -2173,8 +2132,7 @@ machine read_declarations(
         row_index: u64
     ) -> |record_limits|::RecordStatus
         requires row_index <= row_count && row_count <= PUB_MAX_OWNERS
-        terminates by row_count - row_index
-    {
+        terminates by row_count - row_index {
         transition row_index < row_count {
             true -> {
                 mutable row: DeclarationOwnerRow;
@@ -2216,8 +2174,7 @@ machine read_declarations(
         location_index: u64
     ) -> |record_limits|::RecordStatus
         requires location_index <= location_count && location_count <= PUB_MAX_LOCATIONS
-        terminates by location_count - location_index
-    {
+        terminates by location_count - location_index {
         transition location_index < location_count {
             true -> {
                 let declaration_id: |record_reader|::ReadU32Res = |record_reader|::rr_read_u32(reader, bytes);
@@ -2298,8 +2255,7 @@ machine read_declarations(
         export_index: u64
     ) -> |record_limits|::RecordStatus
         requires export_index <= export_count && export_count <= PUB_MAX_EXPORTS
-        terminates by export_count - export_index
-    {
+        terminates by export_count - export_index {
         transition export_index < export_count {
             true -> {
                 let target_token: |record_reader|::TakeResult = |record_reader|::rr_read_str(reader, bytes);
@@ -2450,8 +2406,7 @@ machine read_declarations(
         slot_index: u64
     ) -> |record_limits|::RecordStatus
         requires slot_index <= relocation_end && relocation_end <= PUB_MAX_RELOCS
-        terminates by relocation_end - slot_index
-    {
+        terminates by relocation_end - slot_index {
         transition slot_index < relocation_end {
             true -> {
                 let offset_value: |record_reader|::ReadU64Res = |record_reader|::rr_read_u64(reader, bytes);

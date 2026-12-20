@@ -9,8 +9,7 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     match condition {
         true -> {},
         _ -> {
@@ -22,8 +21,7 @@ machine require_true(
 machine packet_backing(
     present: bool
 ) -> |prepared_worker|::ActivationBackingCoordinate
-    reaches none
-{
+    reaches none {
     let slots: [|prepared_worker|::BodyResultSlot; 1] = [|prepared_worker|::BodyResultSlot { path_id: 8u64, origin_start: 0u64, origin_count: 1u64 }];
     let origins: [|prepared_worker|::BodyOriginEntry; 1] = [|prepared_worker|::BodyOriginEntry::ProducedContents { has_activation_backing: present }];
     |prepared_worker|::find_activation_backing_coordinate(@slots[..], @origins[..])
@@ -31,8 +29,7 @@ machine packet_backing(
 
 public machine test_activation_backing_lookup_and_origin_admissibility()
     satisfies DescriptorDataflowPreparedWorkerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|prepared_worker|::origin_allowed_in_prepared_worker(|prepared_worker|::BodyOriginEntry::IncomingSlot { position: 0u32 }));
     require_true(!|prepared_worker|::origin_allowed_in_prepared_worker(|prepared_worker|::BodyOriginEntry::IncomingSlot { position: 1u32 }));
     require_true(|prepared_worker|::origin_allowed_in_prepared_worker(|prepared_worker|::BodyOriginEntry::Literal));
@@ -60,8 +57,7 @@ public machine test_activation_backing_lookup_and_origin_admissibility()
 
 public machine test_prepared_worker_summary_validation_cases()
     satisfies DescriptorDataflowPreparedWorkerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let backing: |prepared_worker|::ActivationBackingCoordinate = packet_backing(true);
     let worker_paths: [u64; 2] = [10u64, 20u64];
     let valid_slots: [|prepared_worker|::BodyResultSlot; 2] = [
@@ -154,8 +150,7 @@ public machine test_prepared_worker_summary_validation_cases()
 
 public machine test_rejected_attempt_cannot_fill_a_later_worker_result()
     satisfies DescriptorDataflowPreparedWorkerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let backing: |prepared_worker|::ActivationBackingCoordinate = packet_backing(true);
     let paths: [u64; 2] = [10u64, 20u64];
     let slots: [|prepared_worker|::BodyResultSlot; 2] = [
@@ -217,8 +212,7 @@ public machine test_rejected_attempt_cannot_fill_a_later_worker_result()
 
 public machine test_sorted_worker_result_paths_and_binary_search()
     satisfies DescriptorDataflowPreparedWorkerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let raw: [u64; 5] = [30u64, 10u64, 30u64, 20u64, 10u64];
     mutable sorted: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     let roster: |prepared_worker|::WorkerResultPaths = |prepared_worker|::build_sorted_worker_result_paths(@raw[..], @mutable sorted[..]);
@@ -239,8 +233,7 @@ public machine test_sorted_worker_result_paths_and_binary_search()
 
 public machine test_worker_result_capacity()
     satisfies DescriptorDataflowPreparedWorkerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let raw: [u64; 4] = [20u64, 30u64, 20u64, 10u64];
     mutable sorted: [u64; 3] = [0u64, 0u64, 0u64];
     let empty: |prepared_worker|::WorkerResultPaths = |prepared_worker|::build_sorted_worker_result_paths(@raw[0u64..0u64], @mutable sorted[0u64..0u64]);
@@ -256,8 +249,7 @@ public machine test_worker_result_capacity()
 
 public machine test_default_origin_does_not_cover_a_worker_result()
     satisfies DescriptorDataflowPreparedWorkerTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let paths: [u64; 1] = [12u64];
     let slots: [|prepared_worker|::BodyResultSlot; 1] = [|prepared_worker|::BodyResultSlot { path_id: 12u64, origin_start: 0u64, origin_count: 1u64 }];
     mutable origins: [|prepared_worker|::BodyOriginEntry; 1];

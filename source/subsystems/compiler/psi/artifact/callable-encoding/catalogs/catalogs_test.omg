@@ -8,8 +8,7 @@ public trait CallableCatalogTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -20,8 +19,7 @@ machine assert_true(
 
 public machine test_declaration_envelope_catalog_roundtrip_and_trailing_refusal()
     satisfies CallableCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Exact payload size mirrors catalogs::tests::declaration_envelopes_keep_parameter_invocations_and_exact_contract_ids:
     // 5 counts (20) + contract_id (4) + service_reach (4+4) + invocations (4+1+4) + suspends (1) + blocks (1) + termination (1) = 44 bytes.
     mutable buf: [u8; 44];
@@ -68,8 +66,7 @@ public machine test_declaration_envelope_catalog_roundtrip_and_trailing_refusal(
 
 public machine test_origin_and_tight_element_bounds()
     satisfies CallableCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buf: [u8; 32];
 
     let orig: |cat|::DescriptorOriginRow = |cat|::DescriptorOriginRow {
@@ -111,8 +108,7 @@ public machine test_origin_and_tight_element_bounds()
 
 public machine test_catalogs_zero_mutation_and_bounded_count_fail_closed()
     satisfies CallableCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // min_elem_bytes == 0 must fail closed even for count == 1.
     mutable cbuf: [u8; 8];
     cbuf[0] = 1u8;

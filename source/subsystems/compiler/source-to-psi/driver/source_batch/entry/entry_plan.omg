@@ -162,7 +162,9 @@ machine bind(
                         false -> missing,
                         true -> {
                             root_syms[row.root_index] = row.
+
                             machine;
+
                             forwarding_body(source, roots, row, root_syms, next, scope, vocabulary_id, table, typed)
                         }
                     }
@@ -180,8 +182,7 @@ machine index_imports(
     index: u64
 ) -> bool
     requires index <= roots.count
-    terminates by roots.count - index
-{
+    terminates by roots.count - index {
     transition {
         index == roots.count -> |symbols|::is_ok(table),
         index >= roots.items.length || !|symbols|::is_ok(table) -> false,
@@ -263,8 +264,7 @@ machine type_fields(
         index: u64
     ) -> bool
         requires index <= roots.count
-        terminates by roots.count - index
-    {
+        terminates by roots.count - index {
         transition {
             !|symbols|::is_ok(table) || !|typed|::is_ok(typed) -> false,
             index == roots.count -> true,
@@ -335,8 +335,7 @@ machine index_helpers(
     index: u64
 ) -> bool
     requires index <= roots.count
-    terminates by roots.count - index
-{
+    terminates by roots.count - index {
     transition {
         index == roots.count -> |symbols|::is_ok(table),
         index >= roots.items.length || index >= root_syms.length || !|symbols|::is_ok(table) -> false,
@@ -596,8 +595,7 @@ public machine bind_shapes(
     workspace: @mutable |candidates|::Workspace,
     page: @mutable Shapes
 ) -> bool
-    crashes? Trap
-{
+    crashes? Trap {
     let start: u64 = shapes.source.offset;
     let len: u64 = shapes.source.length;
     let pos: u64 = entry.source.offset;
@@ -765,8 +763,7 @@ machine module_alias(
     found: |ids|::Identifier
 ) -> |ids|::Identifier
     requires index <= roots.import_count
-    terminates by roots.import_count - index
-{
+    terminates by roots.import_count - index {
     transition {
         index == roots.import_count -> found,
         index >= roots.imports.length -> |ids|::Identifier { .. },
@@ -800,8 +797,7 @@ machine visit_helpers(
     index: u64
 ) -> bool
     requires index <= roots.count
-    terminates by roots.count - index
-{
+    terminates by roots.count - index {
     transition {
         !|symbols|::is_ok(table) || !|typed|::is_ok(typed) -> false,
         index == roots.count -> true,
@@ -1014,8 +1010,7 @@ machine predicates(
     index: u64
 ) -> bool
     requires index <= roots.count
-    terminates by roots.count - index
-{
+    terminates by roots.count - index {
     transition {
         !|typed|::is_ok(typed) -> false,
         index == roots.count -> true,

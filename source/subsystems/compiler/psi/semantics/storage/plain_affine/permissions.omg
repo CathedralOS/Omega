@@ -95,8 +95,7 @@ public machine validate_type_permissions_unbounded(
         parent: TypePermDesc,
         child_id: u64
     ) -> u32
-        requires num_types <= types.length
-    {
+        requires num_types <= types.length {
         match child_id >= 1u64 && child_id - 1u64 < num_types {
             false -> PERM_ERR_OUT_OF_CATALOG,
             _ ->
@@ -118,8 +117,7 @@ public machine validate_type_permissions_unbounded(
         requires parent.child_start <= children.length
         requires parent.child_len <= children.length - parent.child_start
         requires i <= parent.child_len
-        terminates by parent.child_len - i
-    {
+        terminates by parent.child_len - i {
         transition i < parent.child_len {
             true -> {
                 let res: u32 = check_child_id(types, num_types, parent, children[parent.child_start + i]);
@@ -139,8 +137,7 @@ public machine validate_type_permissions_unbounded(
         slot: u64
     ) -> u32
         requires num_types <= types.length && slot <= num_types
-        terminates by num_types - slot
-    {
+        terminates by num_types - slot {
         transition slot < num_types {
             true -> {
                 let d: TypePermDesc = types[slot];
@@ -180,8 +177,7 @@ public machine validate_type_permissions(
     num_types: u64,
     children: @[u64]
 ) -> u32
-    requires num_types <= MAX_TYPES && num_types <= types.length && children.length <= 256u64
-{
+    requires num_types <= MAX_TYPES && num_types <= types.length && children.length <= 256u64 {
     validate_type_permissions_unbounded(types, num_types, children)
 }
 
@@ -220,8 +216,7 @@ public machine prepare_disposition_with_scratch(
         idx: u64
     )
         requires num_types <= rows.length && idx <= num_types
-        terminates by num_types - idx
-    {
+        terminates by num_types - idx {
         transition idx < num_types {
             false -> {},
             true -> {
@@ -247,8 +242,7 @@ public machine prepare_disposition_with_scratch(
         requires d.child_start <= children.length
         requires d.child_len <= children.length - d.child_start
         requires i <= d.child_len
-        terminates by d.child_len - i
-    {
+        terminates by d.child_len - i {
         transition i < d.child_len {
             true -> {
                 let cid: u64 = children[d.child_start + i];
@@ -301,8 +295,7 @@ public machine prepare_disposition_with_scratch(
         rows: @[u32],
         raw: u64
     ) -> u32
-        requires num_types <= types.length && num_types <= rows.length && raw < num_types
-    {
+        requires num_types <= types.length && num_types <= rows.length && raw < num_types {
         let d: TypePermDesc = types[raw];
         match d.is_copyable && d.has_nominal_cleanup {
             true -> DISP_FALSE,
@@ -359,8 +352,7 @@ public machine prepare_disposition_with_scratch(
         changed: bool
     ) -> bool
         requires num_types <= types.length && num_types <= rows.length && raw <= num_types
-        terminates by num_types - raw
-    {
+        terminates by num_types - raw {
         transition raw < num_types {
             true -> {
                 let cur: u32 = rows[raw];
@@ -391,8 +383,7 @@ public machine prepare_disposition_with_scratch(
         remaining: u64
     )
         requires num_types <= types.length && num_types <= rows.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> {},
             false -> {
@@ -414,8 +405,7 @@ public machine prepare_disposition(
     children: @[u64],
     ty_id: u64
 ) -> u32
-    requires num_types <= MAX_TYPES && num_types <= types.length && children.length <= 256u64
-{
+    requires num_types <= MAX_TYPES && num_types <= types.length && children.length <= 256u64 {
     mutable rows: [u32; 64];
     prepare_disposition_with_scratch(types, num_types, children, ty_id, @mutable rows[..])
 }

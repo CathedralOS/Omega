@@ -48,8 +48,7 @@ machine find_record_step(
 ) -> u64
     requires record_index <= len
     requires len <= records.length
-    terminates by len - record_index
-{
+    terminates by len - record_index {
     transition record_index == len {
         true -> NOT_FOUND,
         false -> {
@@ -66,8 +65,7 @@ public machine find_native_record(
     len: u64,
     record_id: u64
 ) -> u64
-    requires len <= records.length
-{
+    requires len <= records.length {
     find_record_step(records, 0u64, len, record_id)
 }
 
@@ -89,8 +87,7 @@ machine select_realization_step(
     requires realization_index <= end_index
     requires end_index <= realizations.length
     requires matched_count <= 2u64
-    terminates by end_index - realization_index
-{
+    terminates by end_index - realization_index {
     transition matched_count == 2u64 {
         true -> ForTargetResult {
                 status: FOR_TARGET_ERR_MULTIPLE_REALIZATIONS,

@@ -40,8 +40,7 @@ public machine has_byte_region_for_identity(
     target_identity: u64
 ) -> bool
     requires anchor_count <= anchors.length
-    reaches none
-{
+    reaches none {
     scan_anchors(anchors, anchor_count, target_identity, 0u64)
 
     machine scan_anchors(
@@ -51,8 +50,7 @@ public machine has_byte_region_for_identity(
         anchor_index: u64
     ) -> bool
         requires anchor_count <= anchors.length && anchor_index <= anchor_count
-        terminates by anchor_count - anchor_index
-    {
+        terminates by anchor_count - anchor_index {
         transition anchor_index < anchor_count {
             false -> false,
             true -> {
@@ -74,8 +72,7 @@ machine projection_matches(
     logical_scalar_kind: u64,
     stored_scalar_kind: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     previous.endpoint_id == endpoint_id && previous.shifted_byte_offset == shifted_byte_offset && previous.byte_length == byte_length && previous.logical_scalar_kind == logical_scalar_kind
         && previous.stored_scalar_kind == stored_scalar_kind
 }
@@ -91,8 +88,7 @@ public machine project_byte_region_scalar_access(
     projected_path_len: u64
 ) -> ProjectedByteRegion
     requires anchor_count <= anchors.length
-    reaches none
-{
+    reaches none {
     let empty_result: ProjectedByteRegion = ProjectedByteRegion {
         status: PROJ_NONE,
         endpoint_id: 0u64,
@@ -124,8 +120,7 @@ public machine project_byte_region_scalar_access(
         selected: ProjectedByteRegion
     ) -> ProjectedByteRegion
         requires anchor_count <= anchors.length && anchor_index <= anchor_count
-        terminates by anchor_count - anchor_index
-    {
+        terminates by anchor_count - anchor_index {
         transition anchor_index < anchor_count {
             false -> selected,
             true -> {

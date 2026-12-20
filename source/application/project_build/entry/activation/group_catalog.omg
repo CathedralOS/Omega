@@ -69,8 +69,7 @@ machine count_tags(
     i: u64
 ) -> bool
     requires i <= rows.length
-    terminates by rows.length - i
-{
+    terminates by rows.length - i {
     transition {
         i == rows.length -> true,
         rows[i].registration >= sizes.length -> false,
@@ -91,8 +90,7 @@ machine index_groups(
     first: u64
 ) -> bool
     requires i <= groups.length
-    terminates by groups.length - i
-{
+    terminates by groups.length - i {
     transition {
         i == groups.length -> first == registrations.tags.count,
         i >= sizes.length || i >= registrations.rows.length || base > 196607 -> false,
@@ -141,8 +139,7 @@ public machine requirement(
         i: u64
     ) -> |selection|::Text
         requires i <= end && end <= path.length
-        terminates by end - i
-    {
+        terminates by end - i {
         transition {
             i == end && previous < current && current < i -> |selection|::Text { start: previous, end: i },
             i == end -> |selection|::Text { .. },
@@ -163,8 +160,7 @@ machine index_tags(
     i: u64
 ) -> bool
     requires i <= rows.length
-    terminates by rows.length - i
-{
+    terminates by rows.length - i {
     transition {
         i == rows.length -> true,
         base > 262142 || bytes > 65536 -> false,

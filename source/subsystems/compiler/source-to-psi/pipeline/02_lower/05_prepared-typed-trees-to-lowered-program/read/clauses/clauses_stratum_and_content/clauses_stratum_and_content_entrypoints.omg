@@ -7,8 +7,7 @@ public machine normalize_content_equation(
     right_expr: u64,
     parts_out: @mutable [u64]
 ) -> |cc|::ResidualUnwrapResult
-    ensures result.part_count <= parts_out.length
-{
+    ensures result.part_count <= parts_out.length {
     |cc|::normalize_content_equation(nodes, left_expr, right_expr, parts_out)
 }
 
@@ -19,8 +18,7 @@ public machine resolve_content_path(
     carrier: u64,
     out_segs: @mutable [|cc|::PathSegmentOut]
 ) -> |cc|::ContentPathResult
-    ensures result.segment_count <= out_segs.length
-{
+    ensures result.segment_count <= out_segs.length {
     |cc|::resolve_content_path(carriers, children, steps, carrier, out_segs)
 }
 
@@ -59,15 +57,7 @@ public machine is_mathematical_data_with_scratch(
     cycle_visited: @mutable [bool],
     cycle_stack: @mutable [u64]
 ) -> bool {
-    |ps|::is_mathematical_data_with_scratch(
-        decls,
-        edges,
-        decl_idx,
-        outer_visited,
-        outer_stack,
-        cycle_visited,
-        cycle_stack
-    )
+    |ps|::is_mathematical_data_with_scratch(decls, edges, decl_idx, outer_visited, outer_stack, cycle_visited, cycle_stack)
 }
 
 public machine is_proof_machine(
@@ -76,4 +66,3 @@ public machine is_proof_machine(
 ) -> bool {
     |ps|::is_proof_machine(machines, idx)
 }
-

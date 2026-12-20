@@ -60,8 +60,7 @@ machine partition_point_changes(
     end: u64
 ) -> u64
     requires start <= end && end <= rows.length
-    terminates by end - start
-{
+    terminates by end - start {
     match start == end {
         true -> start,
         false -> {
@@ -139,8 +138,7 @@ public machine present_arrival_memberships(
     value_mask: u64,
     param_mask: u64
 ) -> ArrivalMembershipResult
-    requires catalog.len <= 8u64
-{
+    requires catalog.len <= 8u64 {
     present_arrival_memberships_slice(
         @catalog.rows[..catalog.len],
         machine_id,

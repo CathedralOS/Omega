@@ -105,8 +105,7 @@ public machine cd_span_cmp_slice(
 public machine cd_digest32_is_zero(
     d: @[u8]
 ) -> bool
-    requires d.length == 32u64
-{
+    requires d.length == 32u64 {
     |ver|::digest32_is_zero(d)
 }
 
@@ -115,8 +114,7 @@ public machine cd_require_bound_assumption_slices(
     assumption_count: u64,
     digest: @[u8]
 ) -> u8
-    requires digest.length == 32u64
-{
+    requires digest.length == 32u64 {
     |ver|::require_bound_assumption_slices(assumptions, assumption_count, digest)
 }
 
@@ -180,8 +178,7 @@ public machine cd_verify_provider_roster_invariants_slices(
     provider_count: u64,
     provider_closure_digest: @[u8]
 ) -> u8
-    requires provider_closure_digest.length == 32u64
-{
+    requires provider_closure_digest.length == 32u64 {
     |ver|::verify_provider_roster_invariants_slices(providers, provider_count, provider_closure_digest)
 }
 
@@ -228,8 +225,7 @@ public machine cd_verify_retained_provider_plan_closure_unbounded(
     checked_exports: @[|ver|::CheckedExportCandidate],
     plan_req_scratch: @mutable [u64]
 ) -> u8
-    requires provider_plan_digest.length == 32u64
-{
+    requires provider_plan_digest.length == 32u64 {
     |ver|::verify_retained_provider_plan_closure_unbounded(
         plan,
         plan_rows,
@@ -275,8 +271,7 @@ public machine cd_verify_retained_provider_plan_input_unbounded(
         && premise_total <= premises.length
         && calling_app_total <= calling_apps.length
         && row_count <= raw_rows.length
-        && provider_plan_digest.length == 32u64
-{
+        && provider_plan_digest.length == 32u64 {
     |ver|::verify_retained_provider_plan_input_unbounded(
         header,
         methods,

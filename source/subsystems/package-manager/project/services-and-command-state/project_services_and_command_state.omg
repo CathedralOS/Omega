@@ -119,8 +119,7 @@ machine find_request_bsearch(
     span: u64
 ) -> LookupResult
     requires count <= entries.length && lo <= count && span <= count - lo
-    terminates by span
-{
+    terminates by span {
     match span == 0 {
         true -> LookupResult { found: false, value: 0 },
         false -> {
@@ -151,8 +150,7 @@ public machine find_prepared_request(
     purpose: u8,
     ordinal: u64
 ) -> LookupResult
-    requires count <= entries.length
-{
+    requires count <= entries.length {
     match count == 0 {
         true -> LookupResult { found: false, value: 0 },
         false -> {
@@ -195,8 +193,7 @@ machine find_existing_req_bsearch(
 ) -> LookupResult
     requires count <= entries.length && low_index <= count && remaining_span <= count - low_index
     ensures !result.found || result.value < count
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     match remaining_span == 0 {
         true -> LookupResult { found: false, value: 0 },
         false -> {
@@ -228,8 +225,7 @@ machine find_existing_req_sorted(
     ordinal: u64
 ) -> LookupResult
     requires count <= entries.length
-    ensures !result.found || result.value < count
-{
+    ensures !result.found || result.value < count {
     match count == 0 {
         true -> LookupResult { found: false, value: 0 },
         false -> {
@@ -268,8 +264,7 @@ machine insert_req_sorted_shift(
     idx: u64
 ) -> u64
     requires idx < entries.length
-    terminates by idx
-{
+    terminates by idx {
     transition idx > 0 {
         true -> {
             let prev: RequestEntry = entries[idx - 1];
@@ -302,8 +297,7 @@ public machine upsert_prepared_request(
     entry: RequestEntry
 ) -> UpsertCountResult
     requires count <= entries.length
-    ensures result.count <= entries.length
-{
+    ensures result.count <= entries.length {
     // O(1) ascending append fast path matching `services.rs::SourceServices::dependency`
     transition count == 0 {
         true -> {
@@ -394,8 +388,7 @@ machine find_completed_bsearch(
 ) -> LookupResult
     requires count <= entries.length, low_index <= count, remaining_span <= count - low_index
     ensures !result.found || result.value < count
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span > 0 {
         true -> {
             let half_span: u64 = remaining_span / 2;
@@ -426,8 +419,7 @@ public machine find_completed_dependency(
     purpose: u8,
     target: u64
 ) -> LookupResult
-    requires count <= entries.length
-{
+    requires count <= entries.length {
     let slot: LookupResult = find_completed_bsearch(entries, count, package_id, purpose, target, 0, count);
     match slot.found {
         true -> LookupResult { found: true, value: entries[slot.value].completed_index },
@@ -441,8 +433,7 @@ machine insert_completed_sorted_shift(
     insert_index: u64
 ) -> u64
     requires insert_index < entries.length
-    terminates by insert_index
-{
+    terminates by insert_index {
     transition insert_index > 0 {
         true -> {
             let prev: CompletedDependencyEntry = entries[insert_index - 1];
@@ -470,8 +461,7 @@ public machine record_completed_dependency(
     entry: CompletedDependencyEntry
 ) -> UpsertCountResult
     requires count <= entries.length
-    ensures result.count <= entries.length
-{
+    ensures result.count <= entries.length {
     // O(1) ascending append fast path matching `services.rs::DependencyProducts::record_completed`
     transition count == 0 {
         true -> {
@@ -530,8 +520,7 @@ machine find_slot_loop(
 ) -> LookupResult
     requires slot_index <= slots.length
     ensures !result.found || result.value < slots.length
-    terminates by slots.length - slot_index
-{
+    terminates by slots.length - slot_index {
     transition slot_index < slots.length {
         true -> {
             let slot: StoredHandoffSlot = slots[slot_index];
@@ -549,8 +538,7 @@ public machine find_stored_handoff_slot(
     purpose: u8,
     target: u64
 ) -> LookupResult
-    ensures !result.found || result.value < slots.length
-{
+    ensures !result.found || result.value < slots.length {
     find_slot_loop(slots, purpose, target, 0)
 }
 
@@ -571,8 +559,7 @@ machine find_slot_digest_loop(
 ) -> LookupResult
     requires slot_index <= slots.length
     ensures !result.found || result.value < slots.length
-    terminates by slots.length - slot_index
-{
+    terminates by slots.length - slot_index {
     transition slot_index < slots.length {
         true -> {
             let slot: StoredHandoffSlot = slots[slot_index];
@@ -593,8 +580,7 @@ public machine match_stored_handoff_digest(
     digest: u64
 ) -> LookupResult
     requires start_slot_index <= slots.length
-    ensures !result.found || result.value < slots.length
-{
+    ensures !result.found || result.value < slots.length {
     find_slot_digest_loop(slots, purpose, target, digest, start_slot_index)
 }
 
@@ -719,8 +705,7 @@ machine contains_u64_prefix(
     idx: u64
 ) -> bool
     requires len <= items.length, idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         true -> {
             match items[idx] == target {
@@ -740,8 +725,7 @@ machine merge_keys_loop(
 ) -> u64
     requires frame_len <= frame.length, idx <= keys.length
     ensures result <= frame.length
-    terminates by keys.length - idx
-{
+    terminates by keys.length - idx {
     transition idx < keys.length {
         true -> {
             let k: u64 = keys[idx];
@@ -769,8 +753,7 @@ public machine merge_bundled_child_frame(
     self_key: u64
 ) -> u64
     requires frame_len <= frame.length
-    ensures result <= frame.length
-{
+    ensures result <= frame.length {
     let after_trans: u64 = merge_keys_loop(frame, frame_len, transitive_keys, 0);
     match contains_u64_prefix(frame, after_trans, self_key, 0) {
         true -> after_trans,
@@ -796,8 +779,7 @@ machine check_unique_aliases_loop(
     is_strictly_sorted: bool
 ) -> bool
     requires alias_index <= aliases.length
-    terminates by aliases.length - alias_index
-{
+    terminates by aliases.length - alias_index {
     transition alias_index < aliases.length {
         true -> {
             let current_alias: u64 = aliases[alias_index];
@@ -844,8 +826,7 @@ machine lower_bound_u64(
     requires lo <= sorted.length
     requires span <= sorted.length - lo
     ensures result <= sorted.length
-    terminates by span
-{
+    terminates by span {
     transition span == 0u64 {
         true -> lo,
         false -> {
@@ -878,8 +859,7 @@ machine shift_u64_right(
     slot: u64
 )
     requires slot <= dst, dst < buf.length
-    terminates by dst - slot
-{
+    terminates by dst - slot {
     transition dst > slot {
         true -> {
             let prev: u64 = dst - 1u64;
@@ -897,8 +877,7 @@ machine copy_u64_prefix(
     idx: u64
 )
     requires count <= dst.length, count <= src.length, idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             dst[idx] = src[idx];
@@ -919,8 +898,7 @@ machine insert_sorted_u64_unique(
     key: u64
 ) -> InsertUniqueResult
     requires len <= sorted.length
-    ensures result.new_len <= sorted.length
-{
+    ensures result.new_len <= sorted.length {
     let slot: u64 = match len == 0u64 {
         true -> 0u64,
         false -> {
@@ -979,8 +957,7 @@ machine check_unique_aliases_sorted_tail(
 ) -> bool
     requires idx <= aliases.length
     requires seen_len <= seen.length
-    terminates by aliases.length - idx
-{
+    terminates by aliases.length - idx {
     transition idx < aliases.length {
         true -> {
             let res: InsertUniqueResult = insert_sorted_u64_unique(seen, seen_len, aliases[idx]);
@@ -1001,8 +978,7 @@ machine check_unique_aliases_indexed_loop(
 ) -> bool
     requires aliases.length <= seen.length
     requires idx <= aliases.length
-    terminates by aliases.length - idx
-{
+    terminates by aliases.length - idx {
     transition idx < aliases.length {
         true -> {
             let current_alias: u64 = aliases[idx];
@@ -1034,8 +1010,7 @@ public machine check_unique_supplied_aliases_indexed(
     aliases: @[u64],
     seen_scratch: @mutable [u64]
 ) -> bool
-    requires aliases.length <= seen_scratch.length
-{
+    requires aliases.length <= seen_scratch.length {
     transition aliases.length <= 1u64 {
         true -> true,
         false -> check_unique_aliases_indexed_loop(aliases, 1u64, aliases[0], seen_scratch)
@@ -1053,8 +1028,7 @@ machine seed_sorted_seen_keys(
     requires idx <= frame_len
     requires seen_len <= seen.length
     ensures result <= seen.length
-    terminates by frame_len - idx
-{
+    terminates by frame_len - idx {
     transition idx < frame_len {
         true -> {
             let res: InsertUniqueResult = insert_sorted_u64_unique(seen, seen_len, frame[idx]);
@@ -1082,8 +1056,7 @@ machine merge_keys_indexed_loop(
     requires seen_len <= seen.length
     ensures result.frame_len <= frame.length
     ensures result.seen_len <= seen.length
-    terminates by keys.length - idx
-{
+    terminates by keys.length - idx {
     transition idx < keys.length {
         true -> {
             let key: u64 = keys[idx];
@@ -1115,8 +1088,7 @@ public machine merge_bundled_child_frame_indexed(
     seen_scratch: @mutable [u64]
 ) -> u64
     requires frame_len <= frame.length
-    ensures result <= frame.length
-{
+    ensures result <= frame.length {
     let seeded_len: u64 = seed_sorted_seen_keys(@frame[..], frame_len, 0u64, seen_scratch, 0u64);
     let merged: MergeFrameResult = merge_keys_indexed_loop(frame, frame_len, transitive_keys, 0u64, seen_scratch, seeded_len);
     let self_res: InsertUniqueResult = insert_sorted_u64_unique(seen_scratch, merged.seen_len, self_key);
@@ -1141,8 +1113,7 @@ machine clear_frame_buckets(
     bucket_index: u64
 )
     requires bucket_index <= buckets.length
-    terminates by buckets.length - bucket_index
-{
+    terminates by buckets.length - bucket_index {
     transition bucket_index < buckets.length {
         true -> {
             buckets[bucket_index] = FRAME_BUCKET_EMPTY;
@@ -1174,8 +1145,7 @@ machine probe_frame_bucket(
     requires bucket_slot < buckets.length
     requires remaining_probes <= buckets.length
     ensures result.status != BUCKET_OUTCOME_EMPTY_SLOT || result.bucket_slot < buckets.length
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     transition remaining_probes == 0u64 {
         true -> BucketInsertOutcome { status: BUCKET_OUTCOME_TABLE_FULL, bucket_slot: 0u64 },
         false -> {
@@ -1215,8 +1185,7 @@ machine seed_frame_buckets(
     requires frame_count <= frame.length
     requires existing_index <= frame_count
     requires buckets.length > 0u64
-    terminates by frame_count - existing_index
-{
+    terminates by frame_count - existing_index {
     transition existing_index < frame_count {
         true -> {
             let existing_key: u64 = frame[existing_index];
@@ -1242,8 +1211,7 @@ machine append_frame_key_hashed(
 ) -> u64
     requires frame_count <= frame.length
     requires buckets.length > 0u64
-    ensures result <= frame.length
-{
+    ensures result <= frame.length {
     let start_slot: u64 = candidate_key % buckets.length;
     let outcome: BucketInsertOutcome = probe_frame_bucket(@frame[..], frame_count, @buckets[..], candidate_key, start_slot, buckets.length);
     match outcome.status {
@@ -1285,8 +1253,7 @@ machine merge_transitive_keys_hashed(
     requires key_index <= transitive_keys.length
     requires buckets.length > 0u64
     ensures result <= frame.length
-    terminates by transitive_keys.length - key_index
-{
+    terminates by transitive_keys.length - key_index {
     transition key_index < transitive_keys.length {
         true -> {
             let next_count: u64 = append_frame_key_hashed(frame, frame_count, transitive_keys[key_index], buckets);
@@ -1307,8 +1274,7 @@ public machine merge_bundled_child_frame_hashed(
 ) -> u64
     requires frame_count <= frame.length
     requires buckets.length > 0u64
-    ensures result <= frame.length
-{
+    ensures result <= frame.length {
     clear_frame_buckets(buckets, 0u64);
     seed_frame_buckets(@frame[..], frame_count, 0u64, buckets);
     let after_transitive: u64 = merge_transitive_keys_hashed(frame, frame_count, transitive_keys, 0u64, buckets);
@@ -1330,8 +1296,7 @@ machine any_missing_product_target_loop(
     idx: u64
 ) -> bool
     requires idx <= profiles.length
-    terminates by profiles.length - idx
-{
+    terminates by profiles.length - idx {
     transition idx < profiles.length {
         true -> {
             match has_stored_handoff_slot(stored, PURPOSE_PRODUCT, profiles[idx]) {
@@ -1415,8 +1380,7 @@ machine copy_u64_slice(
     idx: u64
 ) -> u64
     requires src.length <= dst.length, idx <= src.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     transition idx < src.length {
         true -> {
             dst[idx] = src[idx];
@@ -1432,8 +1396,7 @@ machine is_u64_prefix_non_decreasing(
     idx: u64
 ) -> bool
     requires len <= items.length, idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition len > 0u64 && idx < len - 1u64 {
         true ->
             match items[idx] <= items[idx + 1u64] {
@@ -1450,8 +1413,7 @@ machine sift_down_u64(
     heap_size: u64
 )
     requires heap_size <= items.length && root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -1487,8 +1449,7 @@ machine build_heap_u64(
     remaining: u64
 )
     requires len <= items.length && remaining <= len
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         false -> {},
         true -> {
@@ -1504,8 +1465,7 @@ machine drain_heap_u64(
     heap_size: u64
 )
     requires heap_size <= items.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     transition heap_size > 1u64 {
         false -> {},
         true -> {
@@ -1523,8 +1483,7 @@ machine sort_u64_if_needed(
     items: @mutable [u64],
     len: u64
 ) -> u64
-    requires len <= items.length
-{
+    requires len <= items.length {
     transition len > 1u64 && !is_u64_prefix_non_decreasing(items, len, 0u64) {
         true -> {
             build_heap_u64(items, len, len / 2u64);
@@ -1542,8 +1501,7 @@ machine binary_search_u64_prefix(
     target: u64
 ) -> bool
     requires lo <= items.length && span <= items.length - lo
-    terminates by span
-{
+    terminates by span {
     transition span == 0u64 {
         true -> false,
         false -> {
@@ -1574,8 +1532,7 @@ machine has_adj_dup_u64(
     idx: u64
 ) -> bool
     requires len <= items.length, idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition len > 0 && idx < len - 1 {
         true -> {
             match items[idx] == items[idx + 1] {
@@ -1596,8 +1553,7 @@ machine append_missing_accepted(
 ) -> AugmentResult
     requires idx <= accepted.length, sorted_prefix_len <= out_len, out_len <= out.length
     ensures result.len <= out.length
-    terminates by accepted.length - idx
-{
+    terminates by accepted.length - idx {
     transition idx < accepted.length {
         true -> {
             let t: u64 = accepted[idx];
@@ -1693,8 +1649,7 @@ machine verify_completion_loop(
     idx: u64
 ) -> u8
     requires targets.length == review_identities.length, targets.length == review_targets.length, idx <= targets.length
-    terminates by targets.length - idx
-{
+    terminates by targets.length - idx {
     transition idx < targets.length {
         true -> {
             match review_identities[idx] != expected_identity {
@@ -1835,8 +1790,7 @@ machine discard_pending_loop(
     entries: @[CheckHandoffEntry]
 )
     requires state.len <= entries.length && state.published <= state.len
-    terminates by state.len - state.published
-{
+    terminates by state.len - state.published {
     transition state.len > state.published {
         false -> {},
         true -> {
@@ -1877,8 +1831,7 @@ machine shift_check_entries_left_loop(
     idx: u64
 )
     requires count >= 1u64 && count <= entries.length && idx <= count - 1u64
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count - 1u64 {
         false -> {},
         true -> {
@@ -1895,8 +1848,7 @@ machine evict_oldest_for_stage_loop(
     effective_max_entries: u64
 )
     requires state.len <= entries.length && effective_max_entries <= entries.length
-    terminates by state.len
-{
+    terminates by state.len {
     let exceeds_bytes: bool = state.bytes > state.max_bytes || incoming_len > state.max_bytes - state.bytes;
     let exceeds_count: bool = state.len >= effective_max_entries;
     transition state.len > 0u64 && (exceeds_bytes || exceeds_count) {
@@ -1962,8 +1914,7 @@ machine lookup_published_rev_loop(
     remaining: u64
 ) -> LookupResult
     requires remaining <= entries.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         false -> LookupResult { found: false, value: 0u64 },
         true -> {

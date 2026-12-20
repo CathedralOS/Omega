@@ -114,8 +114,7 @@ machine sift_down_u16(
     heap_count: u64
 )
     requires heap_count <= values.length && root_index < heap_count
-    terminates by heap_count - root_index
-{
+    terminates by heap_count - root_index {
     let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -151,8 +150,7 @@ machine build_u16_heap(
     value_count: u64
 )
     requires value_count <= values.length && remaining_roots <= value_count
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -168,8 +166,7 @@ machine drain_u16_heap(
     heap_count: u64
 )
     requires heap_count <= values.length
-    terminates by heap_count
-{
+    terminates by heap_count {
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -187,8 +184,7 @@ machine sort_u16_heapsort(
     values: @mutable [u16],
     value_count: u64
 )
-    requires value_count <= values.length
-{
+    requires value_count <= values.length {
     match value_count <= 1u64 {
         true -> {},
         false -> {
@@ -206,8 +202,7 @@ machine dedup_u16_loop(
 ) -> u64
     requires len <= buf.length && read_idx <= len && write_idx <= read_idx
     ensures result <= len
-    terminates by len - read_idx
-{
+    terminates by len - read_idx {
     transition (read_idx < len) {
         false -> write_idx,
         true -> {
@@ -236,8 +231,7 @@ machine build_filter_loop(
     high_len: u64
 ) -> CalleeSavedFilter
     requires len <= callee_saved.length && idx <= len && high_len <= high_out.length
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx < len) {
         false -> {
             match high_len > 1u64 {
@@ -272,8 +266,7 @@ public machine build_callee_saved_filter(
     len: u64,
     high_out: @mutable [u16]
 ) -> CalleeSavedFilter
-    requires len <= callee_saved.length
-{
+    requires len <= callee_saved.length {
     build_filter_loop(callee_saved, len, 0u64, 0u64, high_out, 0u64)
 }
 
@@ -284,8 +277,7 @@ machine binary_search_u16_span(
     span: u64
 ) -> bool
     requires lo <= buf.length && span <= buf.length - lo
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> false,
         false -> {
@@ -337,8 +329,7 @@ machine sift_down_homes(
     heap_count: u64
 )
     requires heap_count <= homes.length && root_index < heap_count
-    terminates by heap_count - root_index
-{
+    terminates by heap_count - root_index {
     let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -374,8 +365,7 @@ machine build_homes_heap(
     home_count: u64
 )
     requires home_count <= homes.length && remaining_roots <= home_count
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -391,8 +381,7 @@ machine drain_homes_heap(
     heap_count: u64
 )
     requires heap_count <= homes.length
-    terminates by heap_count
-{
+    terminates by heap_count {
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -410,8 +399,7 @@ machine sort_homes_heapsort(
     homes: @mutable [HomeRow],
     home_count: u64
 )
-    requires home_count <= homes.length
-{
+    requires home_count <= homes.length {
     match home_count <= 1u64 {
         true -> {},
         false -> {
@@ -429,8 +417,7 @@ machine copy_homes_loop(
     dst: @mutable [HomeRow]
 )
     requires start <= src.length && count <= src.length - start && count <= dst.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx < count) {
         false -> {},
         true -> {
@@ -446,8 +433,7 @@ machine has_dup_home_loop(
     idx: u64
 ) -> bool
     requires len <= homes.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (len > 1u64 && idx < len - 1u64) {
         false -> false,
         true -> {
@@ -466,8 +452,7 @@ machine find_home_span(
     span: u64
 ) -> u64
     requires lo <= homes.length && span <= homes.length - lo
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> homes.length,
         false -> {
@@ -498,8 +483,7 @@ machine lookup_home_index(
     home_count: u64,
     vreg: u32
 ) -> u64
-    requires home_count <= homes.length
-{
+    requires home_count <= homes.length {
     let direct: u64 = vreg as u64;
     match direct < home_count && homes[direct].virtual_register == vreg {
         true -> direct,
@@ -513,8 +497,7 @@ machine find_view_loop(
     idx: u64
 ) -> u64
     requires idx <= views.length
-    terminates by views.length - idx
-{
+    terminates by views.length - idx {
     transition (idx < views.length) {
         false -> views.length,
         true -> {
@@ -542,8 +525,7 @@ machine views_are_identity_loop(
     idx: u64
 ) -> bool
     requires idx <= views.length
-    terminates by views.length - idx
-{
+    terminates by views.length - idx {
     transition (idx < views.length) {
         false -> true,
         true ->
@@ -559,8 +541,7 @@ machine views_have_unique_ids_loop(
     idx: u64
 ) -> bool
     requires idx <= views.length
-    terminates by views.length - idx
-{
+    terminates by views.length - idx {
     transition (idx < views.length) {
         false -> true,
         true ->
@@ -578,8 +559,7 @@ machine unit_recorded_loop(
     idx: u64
 ) -> bool
     requires count <= units.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx < count) {
         false -> false,
         true -> {
@@ -616,8 +596,7 @@ machine scan_unit_slice_loop(
     fn_units_out: @mutable [u16]
 ) -> ScanCounts
     requires write_end <= writes.length && idx <= write_end && counts.witness_count <= witness_out.length && counts.fn_unit_count <= fn_units_out.length
-    terminates by write_end - idx
-{
+    terminates by write_end - idx {
     transition (idx < write_end) {
         false -> counts,
         true -> {
@@ -776,8 +755,7 @@ machine scan_operands_loop(
         && home_count <= sorted_homes.length
         && counts.witness_count <= witness_out.length
         && counts.fn_unit_count <= fn_units_out.length
-    terminates by op_end - op_idx
-{
+    terminates by op_end - op_idx {
     transition (op_idx < op_end) {
         false -> counts,
         true -> {
@@ -1012,8 +990,7 @@ machine scan_instructions_loop(
         && home_count <= sorted_homes.length
         && state.witness_count <= witness_out.length
         && state.fn_unit_count <= fn_units_out.length
-    terminates by inst_end - inst_idx
-{
+    terminates by inst_end - inst_idx {
     transition (inst_idx < inst_end) {
         false -> state,
         true -> {
@@ -1220,8 +1197,7 @@ machine walk_functions_loop(
     fn_units_scratch: @mutable [u16]
 ) -> PreservationResult
     requires fn_count <= functions.length && fn_idx <= fn_count && witness_total <= witness_out.length
-    terminates by fn_count - fn_idx
-{
+    terminates by fn_count - fn_idx {
     transition (fn_idx < fn_count) {
         false -> {
             let extent_ok: bool = fn_count <= 1000000000000u64 && block_total <= 1000000000000u64 && inst_total <= 1000000000000u64 && op_total <= 1000000000000u64
@@ -1526,8 +1502,7 @@ public machine derive_callee_saved_requirements(
     witness_out: @mutable [WitnessRow],
     fn_units_scratch: @mutable [u16]
 ) -> PreservationResult
-    requires selected_fn_count <= functions.length && callee_saved_count <= callee_saved_units.length
-{
+    requires selected_fn_count <= functions.length && callee_saved_count <= callee_saved_units.length {
     let zero_usage: WorkUsage = WorkUsage {
         rule_evaluations: 0u64,
         candidates: 0u64,
@@ -1662,8 +1637,7 @@ machine u16_span_sorted_loop(
     idx: u64
 ) -> bool
     requires end <= values.length && idx >= 1u64 && idx <= end
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx < end {
         false -> true,
         true ->
@@ -1679,8 +1653,7 @@ machine u16_span_sorted(
     start: u64,
     end: u64
 ) -> bool
-    requires start <= end && end <= values.length
-{
+    requires start <= end && end <= values.length {
     match end - start <= 1u64 {
         true -> true,
         false -> u16_span_sorted_loop(values, end, start + 1u64)
@@ -1701,8 +1674,7 @@ public machine sorted_units_overlap_csr(
         && left_end <= write_units.length
         && right_start <= right_end
         && right_end <= write_units.length
-        && write_units.length <= 1048576u64
-{
+        && write_units.length <= 1048576u64 {
     match !u16_span_sorted(write_units, left_start, left_end) || !u16_span_sorted(write_units, right_start, right_end) {
         true -> true,
         false -> {
@@ -1724,8 +1696,7 @@ public machine sorted_units_overlap_csr(
             && right_index <= right_end
             && right_end <= write_units.length
             && write_units.length <= 1048576u64
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition remaining_steps > 0u64 && left_index < left_end && right_index < right_end {
             false -> false,
             true -> {
@@ -1754,8 +1725,7 @@ public machine mark_used_preserved_views_csr(
     preserved_views: @[u64],
     used_out: @mutable [bool]
 )
-    requires write_units.length <= 1048576u64
-{
+    requires write_units.length <= 1048576u64 {
     match selected_view < write_unit_offsets.length && write_unit_offsets.length > 0u64 && selected_view < write_unit_offsets.length - 1u64 {
         false -> {},
         true -> {
@@ -1783,8 +1753,7 @@ public machine mark_used_preserved_views_csr(
             && selected_end <= write_units.length
             && write_units.length <= 1048576u64
             && preserved_cursor <= preserved_views.length
-        terminates by preserved_views.length - preserved_cursor
-    {
+        terminates by preserved_views.length - preserved_cursor {
         transition preserved_cursor < preserved_views.length {
             false -> {},
             true -> {

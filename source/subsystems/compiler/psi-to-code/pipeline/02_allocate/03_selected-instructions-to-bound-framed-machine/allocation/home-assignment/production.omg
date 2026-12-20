@@ -24,8 +24,7 @@ machine prepare_views(
     peer: u64
 )
     requires peer <= views.length && views.length <= 64u64
-    terminates by views.length - peer
-{
+    terminates by views.length - peer {
     transition peer < views.length {
         false -> {},
         true -> {
@@ -55,8 +54,7 @@ machine prepare_views(
         local: u64
     )
         requires peer < views.length && views.length <= 64u64 && local <= views.length
-        terminates by views.length - local
-    {
+        terminates by views.length - local {
         transition local < views.length {
             false -> {},
             true -> {
@@ -97,8 +95,7 @@ machine endpoint(
     copy: bool,
     scatter: bool
 ) -> bool
-    requires domain < DOMAIN_LIMIT && peer < DOMAIN_LIMIT
-{
+    requires domain < DOMAIN_LIMIT && peer < DOMAIN_LIMIT {
     let row: |recolor|::RecolorDomain = placement.domains[domain];
     transition copy {
         true -> {
@@ -151,8 +148,7 @@ machine index_edges(
     index: u64
 ) -> bool
     requires index <= edges.length && count <= DOMAIN_LIMIT
-    terminates by edges.length - index
-{
+    terminates by edges.length - index {
     transition index < edges.length {
         false -> true,
         true -> {
@@ -190,8 +186,7 @@ machine rows(
     prefix: bool
 )
     requires index <= masks.length && masks.length <= DOMAIN_LIMIT
-    terminates by masks.length - index
-{
+    terminates by masks.length - index {
     transition index < masks.length {
         false -> {},
         true -> {
@@ -223,8 +218,7 @@ machine available_views(
     available: u64
 ) -> u64
     requires cursor <= end && end <= 8192u64
-    terminates by end - cursor
-{
+    terminates by end - cursor {
     transition cursor < end {
         false -> available,
         true -> {
@@ -242,13 +236,13 @@ machine available_views(
         }
     }
 }
+
 machine first_view(
     mask: u64,
     view: u64
 ) -> u16
     requires view <= 64u64
-    terminates by 64u64 - view
-{
+    terminates by 64u64 - view {
     transition view < 64u64 {
         false -> |recolor|::RECOLOR_VIEW_NONE,
         true ->
@@ -266,8 +260,7 @@ machine preferred_view(
     cursor: u64,
     remaining: u64
 ) -> u16
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 && cursor < 2048u64 {
         false -> first_view(choices, 0u64),
         true -> {
@@ -292,8 +285,7 @@ machine assign(
     missing: u64
 ) -> u64
     requires domain <= homes.length && homes.length <= DOMAIN_LIMIT
-    terminates by homes.length - domain
-{
+    terminates by homes.length - domain {
     transition domain < homes.length {
         false -> missing,
         true -> {
@@ -344,8 +336,7 @@ machine verify(
     domain: u64
 ) -> bool
     requires domain <= count && count <= DOMAIN_LIMIT
-    terminates by count - domain
-{
+    terminates by count - domain {
     transition domain < count {
         false -> true,
         true -> {
@@ -367,8 +358,7 @@ machine publish(
     domain: u64
 )
     requires domain <= homes.length && homes.length <= DOMAIN_LIMIT
-    terminates by homes.length - domain
-{
+    terminates by homes.length - domain {
     transition domain < homes.length {
         false -> {},
         true -> {
@@ -384,8 +374,7 @@ machine valid_masks(
     index: u64
 ) -> bool
     requires index <= masks.length
-    terminates by masks.length - index
-{
+    terminates by masks.length - index {
     transition index < masks.length {
         false -> true,
         true ->

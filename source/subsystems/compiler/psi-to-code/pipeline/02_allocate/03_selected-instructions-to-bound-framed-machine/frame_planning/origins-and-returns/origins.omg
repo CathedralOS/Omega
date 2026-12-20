@@ -155,8 +155,7 @@ machine sift_down_roster(
     heap_count: u64
 )
     requires heap_count <= rows.length && root_index < heap_count
-    terminates by heap_count - root_index
-{
+    terminates by heap_count - root_index {
     let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -192,8 +191,7 @@ machine build_roster_heap(
     row_count: u64
 )
     requires row_count <= rows.length && remaining_roots <= row_count
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -209,8 +207,7 @@ machine drain_roster_heap(
     heap_count: u64
 )
     requires heap_count <= rows.length
-    terminates by heap_count
-{
+    terminates by heap_count {
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -228,8 +225,7 @@ machine sort_roster_heapsort(
     rows: @mutable [RosterRow],
     row_count: u64
 )
-    requires row_count <= rows.length
-{
+    requires row_count <= rows.length {
     match row_count <= 1u64 {
         true -> {},
         false -> {
@@ -244,8 +240,7 @@ machine zero_dense_index(
     entry_index: u64
 ) -> u64
     requires entry_index <= dense.length
-    terminates by dense.length - entry_index
-{
+    terminates by dense.length - entry_index {
     match entry_index < dense.length {
         true -> {
             dense[entry_index] = ABSENT_U64;
@@ -263,8 +258,7 @@ machine populate_dense_index(
 ) -> bool
     requires row_count <= rows.length
     requires row_index <= row_count
-    terminates by row_count - row_index
-{
+    terminates by row_count - row_index {
     match row_index < row_count {
         true -> {
             let row: RosterRow = rows[row_index];
@@ -308,8 +302,7 @@ machine fill_block_body_rows(
     requires inst_count <= instructions.length - inst_start
     requires write_pos <= rows.length
     ensures result.count <= rows.length
-    terminates by inst_count - offset
-{
+    terminates by inst_count - offset {
     match offset < inst_count {
         true -> {
             match write_pos < rows.length {
@@ -346,8 +339,7 @@ machine fill_roster_blocks(
     requires block_index <= block_count
     requires write_pos <= rows.length
     ensures result.count <= rows.length
-    terminates by block_count - block_index
-{
+    terminates by block_count - block_index {
     match block_index < block_count {
         true -> {
             let blk: SelectedBlockMeta = blocks[block_index];
@@ -399,8 +391,7 @@ public machine build_instruction_roster(
 ) -> RosterBuildResult
     requires block_count <=
     blocks.length
-    ensures result.row_count <= rows.length
-{
+    ensures result.row_count <= rows.length {
     let filled: RosterFillResult = fill_roster_blocks(blocks, block_count, 0u64, instructions, rows, 0u64);
     let _zeroed: u64 = zero_dense_index(dense, 0u64);
     match !filled.ok {
@@ -431,8 +422,7 @@ machine lower_bound_roster(
     requires max_bound <= rows.length
     ensures min_bound <= result
     ensures result <= max_bound
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     match lo == hi {
         true -> lo,
         false -> {
@@ -470,8 +460,7 @@ machine upper_bound_roster(
     requires max_bound <= rows.length
     ensures min_bound <= result
     ensures result <= max_bound
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     match lo == hi {
         true -> lo,
         false -> {
@@ -514,8 +503,7 @@ public machine roster_instruction_or_terminator(
     meta: RosterBuildResult,
     target_id: u64
 ) -> RosterLookup
-    requires meta.row_count <= rows.length
-{
+    requires meta.row_count <= rows.length {
     let fast_slot: u64 = match meta.dense_enabled && target_id < dense.length {
         true -> dense[target_id],
         false -> DUPLICATE_U64
@@ -549,8 +537,7 @@ public machine roster_unique(
     meta: RosterBuildResult,
     target_id: u64
 ) -> RosterLookup
-    requires meta.row_count <= rows.length
-{
+    requires meta.row_count <= rows.length {
     match meta.dense_enabled && target_id < dense.length {
         true -> {
             let slot: u64 = dense[target_id];
@@ -577,8 +564,7 @@ machine scan_first_body_row(
 ) -> RosterLookup
     requires row_index <= end
     requires end <= rows.length
-    terminates by end - row_index
-{
+    terminates by end - row_index {
     match row_index < end {
         true -> {
             let row: RosterRow = rows[row_index];
@@ -598,8 +584,7 @@ public machine roster_body_instruction(
     meta: RosterBuildResult,
     target_id: u64
 ) -> RosterLookup
-    requires meta.row_count <= rows.length
-{
+    requires meta.row_count <= rows.length {
     let fast_slot: u64 = match meta.dense_enabled && target_id < dense.length {
         true -> dense[target_id],
         false -> DUPLICATE_U64
@@ -634,8 +619,7 @@ machine scan_unique_body_row(
     requires row_index <= end
     requires end <= rows.length
     requires found_count == 0u64 || found_index < rows.length
-    terminates by end - row_index
-{
+    terminates by end - row_index {
     match row_index < end {
         true -> {
             let row: RosterRow = rows[row_index];
@@ -663,8 +647,7 @@ public machine roster_unique_body_instruction(
     meta: RosterBuildResult,
     target_id: u64
 ) -> RosterLookup
-    requires meta.row_count <= rows.length
-{
+    requires meta.row_count <= rows.length {
     let fast_slot: u64 = match meta.dense_enabled && target_id < dense.length {
         true -> dense[target_id],
         false -> DUPLICATE_U64
@@ -695,8 +678,7 @@ public machine roster_contains(
     meta: RosterBuildResult,
     target_id: u64
 ) -> bool
-    requires meta.row_count <= rows.length
-{
+    requires meta.row_count <= rows.length {
     let hit: RosterLookup = roster_instruction_or_terminator(rows, dense, meta, target_id);
     hit.found
 }
@@ -776,8 +758,7 @@ machine find_unique_block_step(
     requires block_index <= block_count
     requires found_count == 0u64 || found_index < block_count
     ensures result.status != ERR_OK || result.index < block_count
-    terminates by block_count - block_index
-{
+    terminates by block_count - block_index {
     match block_index < block_count {
         true -> {
             let blk: SelectedBlockMeta = blocks[block_index];
@@ -810,8 +791,7 @@ machine find_unique_struct_decl_step(
     requires decl_index <= decl_count
     requires found_count == 0u64 || found_index < decl_count
     ensures result.status != ERR_OK || result.index < decl_count
-    terminates by decl_count - decl_index
-{
+    terminates by decl_count - decl_index {
     match decl_index < decl_count {
         true -> {
             let decl: StructuralDeclSpec = decls[decl_index];
@@ -868,8 +848,7 @@ machine resolve_settlement_inst_index(
     loc_inst_index: u64,
     inst_len: u64
 ) -> u64
-    ensures result <= inst_len
-{
+    ensures result <= inst_len {
     match loc_inst_index == blk.inst_count {
         true ->
             match blk.terminator_inst_index < inst_len {
@@ -913,8 +892,7 @@ machine capture_boundary_settlements_step(
     requires settlement_count <= settlements.length
     requires settlement_index <= settlement_count
     requires settlement_count <= out.length
-    terminates by settlement_count - settlement_index
-{
+    terminates by settlement_count - settlement_index {
     match settlement_index < settlement_count {
         false -> BoundaryCaptureResult { error_code: ERR_OK, count: settlement_count },
         true -> {
@@ -1074,8 +1052,7 @@ public machine capture_boundary_settlements(
     blocks.length
     requires structural_decl_count <= structural_decls.length
     requires settlement_count <= settlements.length
-    requires settlement_count <= out.length
-{
+    requires settlement_count <= out.length {
     capture_boundary_settlements_step(
         blocks,
         block_count,
@@ -1158,8 +1135,7 @@ machine capture_call_origins_step(
     requires call_count <= calls.length
     requires call_index <= call_count
     requires call_count <= out.length
-    terminates by call_count - call_index
-{
+    terminates by call_count - call_index {
     match call_index < call_count {
         true -> {
             let rec: CallOriginRecordInput = calls[call_index];
@@ -1214,8 +1190,7 @@ public machine capture_call_origins(
     requires block_count <=
     blocks.length
     requires call_count <= calls.length
-    requires call_count <= out.length
-{
+    requires call_count <= out.length {
     match call_count == 0u64 {
         true -> 0u64,
         false -> {
@@ -1295,8 +1270,7 @@ machine sort_image_origins_shift(
     key: ImageAddressOriginRow
 ) -> u64
     requires insert_pos < rows.length
-    terminates by insert_pos
-{
+    terminates by insert_pos {
     match insert_pos == 0u64 {
         true -> {
             rows[0u64] = key;
@@ -1326,8 +1300,7 @@ machine sort_image_origins_step(
 ) -> u64
     requires count <= rows.length
     requires row_index <= count
-    terminates by count - row_index
-{
+    terminates by count - row_index {
     match row_index < count {
         true -> {
             let key: ImageAddressOriginRow = rows[row_index];
@@ -1345,8 +1318,7 @@ machine has_duplicate_image_owner(
 ) -> bool
     requires count <= rows.length
     requires row_index <= count
-    terminates by count - row_index
-{
+    terminates by count - row_index {
     match row_index < count {
         true -> {
             let next_index: u64 = row_index + 1u64;
@@ -1385,8 +1357,7 @@ machine capture_block_image_origins(
     requires vreg_count <= vregs.length
     requires write_pos <= out.length
     ensures result.count <= out.length
-    terminates by inst_count - offset
-{
+    terminates by inst_count - offset {
     match offset < inst_count {
         false -> ImageCaptureResult { error_code: ERR_OK, count: write_pos },
         true -> {
@@ -1488,8 +1459,7 @@ machine capture_image_origins_blocks(
     requires vreg_count <= vregs.length
     requires write_pos <= out.length
     ensures result.count <= out.length
-    terminates by block_count - block_index
-{
+    terminates by block_count - block_index {
     match block_index < block_count {
         false -> ImageCaptureResult { error_code: ERR_OK, count: write_pos },
         true -> {
@@ -1549,8 +1519,7 @@ public machine capture_image_origins(
     requires block_count <=
     blocks.length
     requires vreg_count <= vregs.length
-    ensures result.count <= out.length
-{
+    ensures result.count <= out.length {
     let res: ImageCaptureResult = capture_image_origins_blocks(machine_id, blocks, block_count, 0u64, instructions, prov_ops, vregs, vreg_count, out, 0u64);
     match res.error_code != ERR_OK {
         true -> res,

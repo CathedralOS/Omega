@@ -22,8 +22,7 @@ public machine domain_constraints_deduplicate_expanded_members_ordered(
     requires member_count <= members.length
     requires member_count <= keep.length
     requires member_count <= indexed_keys.length
-    ensures result <= member_count
-{
+    ensures result <= member_count {
     |da|::deduplicate_expanded_members_ordered(members, member_count, keep, indexed_keys)
 }
 

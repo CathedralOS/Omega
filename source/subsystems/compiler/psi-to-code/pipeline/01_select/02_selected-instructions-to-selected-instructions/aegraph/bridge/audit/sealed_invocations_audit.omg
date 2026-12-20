@@ -334,8 +334,7 @@ machine decode_hex_chunk_loop(
 ) -> u8
     requires hex_cursor <= hex_limit
     requires hex_limit <= chunk_hex.length
-    terminates by hex_limit - hex_cursor
-{
+    terminates by hex_limit - hex_cursor {
     match hex_cursor >= hex_limit {
         true -> SEALED_STATUS_OK,
         false -> {
@@ -451,8 +450,7 @@ machine verify_domain_prefix_loop(
 ) -> bool
     requires byte_index <= SEALED_DOMAIN_LEN
     requires SEALED_DOMAIN_LEN <= payload_bytes.length
-    terminates by SEALED_DOMAIN_LEN - byte_index
-{
+    terminates by SEALED_DOMAIN_LEN - byte_index {
     match byte_index >= SEALED_DOMAIN_LEN {
         true -> true,
         false ->
@@ -472,8 +470,7 @@ machine compute_payload_digest_loop(
 ) -> u64
     requires byte_index <= byte_limit
     requires byte_limit <= payload_bytes.length
-    terminates by byte_limit - byte_index
-{
+    terminates by byte_limit - byte_index {
     match byte_index >= byte_limit {
         true -> running_hash,
         false -> {
@@ -568,8 +565,7 @@ machine is_strictly_ascending_u64_loop(
 ) -> bool
     requires item_cursor <= item_end
     requires item_end <= values.length
-    terminates by item_end - item_cursor
-{
+    terminates by item_end - item_cursor {
     match item_cursor >= item_end {
         true -> true,
         false -> {
@@ -606,8 +602,7 @@ machine binary_search_u64_loop(
 ) -> bool
     requires lower_bound <= values.length
     requires remaining_span <= values.length - lower_bound
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     match remaining_span == 0u64 {
         true -> false,
         false -> {
@@ -653,8 +648,7 @@ machine all_roots_in_reached_loop(
 ) -> bool
     requires root_cursor <= root_end
     requires root_end <= roots.length
-    terminates by root_end - root_cursor
-{
+    terminates by root_end - root_cursor {
     match root_cursor >= root_end {
         true -> true,
         false ->
@@ -690,8 +684,7 @@ machine validate_invocations_loop(
 ) -> u8
     requires row_cursor <= row_end
     requires row_end <= invocations.length
-    terminates by row_end - row_cursor
-{
+    terminates by row_end - row_cursor {
     match row_cursor >= row_end {
         true -> SEALED_STATUS_OK,
         false -> {
@@ -776,8 +769,7 @@ machine copy_u64_into_pool_loop(
 ) -> u64
     requires src_cursor <= src_end
     requires src_end <= src.length
-    terminates by src_end - src_cursor
-{
+    terminates by src_end - src_cursor {
     match src_cursor >= src_end {
         true -> dst_cursor,
         false ->
@@ -806,8 +798,7 @@ machine copy_invocations_into_pool_loop(
 ) -> u8
     requires row_cursor <= row_count
     requires row_count <= src_rows.length
-    terminates by row_count - row_cursor
-{
+    terminates by row_count - row_cursor {
     match row_cursor >= row_count {
         true -> SEALED_STATUS_OK,
         false ->
@@ -979,8 +970,7 @@ machine verify_independent_entries_loop(
     independent_cursor: u64
 ) -> u8
     requires root_cursor <= main_roots.length
-    terminates by main_roots.length - root_cursor
-{
+    terminates by main_roots.length - root_cursor {
     match root_cursor >= main_roots.length {
         true ->
             match independent_cursor == independent_entries.length {
@@ -1059,8 +1049,7 @@ machine slices_equal_u64_loop(
     requires item_count <= actual_values.length
     requires expected_start <= expected_pool.length
     requires item_count <= expected_pool.length - expected_start
-    terminates by item_count - item_cursor
-{
+    terminates by item_count - item_cursor {
     match item_cursor >= item_count {
         true -> true,
         false ->
@@ -1107,8 +1096,7 @@ machine sum_scope_scalar_slots_loop(
 ) -> SumSlotsResult
     requires row_cursor <= row_end
     requires row_end <= invocations.length
-    terminates by row_end - row_cursor
-{
+    terminates by row_end - row_cursor {
     match row_cursor >= row_end {
         true -> SumSlotsResult { ok: true, total: running_slots },
         false -> {

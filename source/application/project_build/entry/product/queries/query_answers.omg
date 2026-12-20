@@ -36,9 +36,9 @@ public data Answer [copy] {
 }
 
 machine text<'a>(
-    pool: @'a[u8],
+    pool: @'a [u8],
     part: |custody|::TextSpan
-) -> @'a[u8] {
+) -> @'a [u8] {
     transition part.start <= pool.length && part.len <= pool.length - part.start {
         true -> @pool[part.start..part.start + part.len],
         false -> @pool[..0]
@@ -53,8 +53,7 @@ machine matches(
     path: @[u8],
     depth: u64
 ) -> bool
-    terminates by depth
-{
+    terminates by depth {
     let slot: u64 = (symbol as u64) -| 1;
     transition {
         depth == 0 || symbol == 0 || symbol > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> false,
@@ -79,8 +78,7 @@ machine candidate(
     end: u64,
     found: u32
 ) -> u32
-    terminates by end
-{
+    terminates by end {
     transition {
         end == 0 -> found,
         end > |symbols|::MAX_SYMBOLS -> 0,
@@ -96,8 +94,7 @@ machine row(
     end: u64,
     saved: Declaration
 ) -> Declaration
-    terminates by end
-{
+    terminates by end {
     transition {
         id == 0 || end > rows.length -> Declaration { .. },
         end == 0 -> saved,

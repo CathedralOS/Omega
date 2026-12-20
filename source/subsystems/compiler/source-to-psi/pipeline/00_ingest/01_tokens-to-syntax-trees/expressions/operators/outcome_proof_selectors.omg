@@ -35,8 +35,7 @@ machine read(
     index: u64
 ) -> |expressions|::ExpressionResult
     requires first <= index && index <= 4294967295
-    terminates by 4294967295 - index
-{
+    terminates by 4294967295 - index {
     transition {
         |input|::cursor_code(stream, cursor) == |input|::PUNCT_RIGHT_BRACE -> {
             frame.decomposition.proof_selectors = |values|::appended_span(first as u32, generation, index - first);
@@ -116,8 +115,7 @@ machine check_prior(
     name: |tokens|::TokenSpan,
     repeated_binding: bool
 ) -> Conflict
-    terminates by prior.length
-{
+    terminates by prior.length {
     transition {
         prior.length == 0 ->
             match repeated_binding {
@@ -173,8 +171,7 @@ machine bind_names(
     field_end: u64
 ) -> bool
     terminates by
-    selectors.length
-{
+    selectors.length {
     transition selectors.length == 0 {
         true -> true,
         false -> {

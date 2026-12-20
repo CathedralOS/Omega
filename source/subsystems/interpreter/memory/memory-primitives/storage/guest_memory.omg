@@ -325,8 +325,7 @@ machine span_partition_point_loop(
     requires count <= spans.length
     requires lo <= count
     requires span <= count - lo
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> lo,
         false -> {
@@ -354,8 +353,7 @@ machine check_guest_span_at(
     end: u64
 ) -> FindSpanResult
     requires count <= spans.length
-    requires span_idx < count
-{
+    requires span_idx < count {
     let span: GuestSpanRow = spans[span_idx];
     let base: u64 = span.base;
     let byte_len: u64 = span.byte_len;
@@ -378,8 +376,7 @@ public machine find_guest_span(
     address: u64,
     len: u64
 ) -> FindSpanResult
-    requires count <= spans.length
-{
+    requires count <= spans.length {
     transition (count == 0u64 || address > 4294967295u64 || len > 4294967295u64 || address > 4294967295u64 - len) {
         true -> FindSpanResult { found: false, span_idx: 0u64, offset: 0u64 },
         false -> {
@@ -416,8 +413,7 @@ public machine encode_u64_le_loop(
     out: @mutable [u8]
 )
     requires idx <= out.length
-    terminates by out.length - idx
-{
+    terminates by out.length - idx {
     transition (idx >= byte_count || idx >= out.length) {
         true -> {},
         false -> {
@@ -432,8 +428,7 @@ machine decode_u64_le_rev_loop(
     remaining: u64,
     acc: u64
 ) -> u64
-    terminates by remaining
-{
+    terminates by remaining {
     transition (remaining == 0u64 || remaining > bytes.length || acc > 72057594037927935u64) {
         true -> acc,
         false -> {
@@ -459,8 +454,7 @@ machine zero_fill_slice_loop(
 )
     requires write_index <= write_end
     requires write_end <= out.length
-    terminates by write_end - write_index
-{
+    terminates by write_end - write_index {
     transition (write_index >= write_end) {
         true -> {},
         false -> {
@@ -563,8 +557,7 @@ machine saturating_mul_u64_loop(
     acc: u64,
     remaining: u64
 ) -> u64
-    terminates by remaining
-{
+    terminates by remaining {
     transition (remaining == 0u64 || a == 0u64 || b == 0u64) {
         true -> acc,
         false -> {
@@ -594,8 +587,7 @@ machine checked_mul_u64_loop(
     acc: u64,
     remaining: u64
 ) -> CheckedU64Result
-    terminates by remaining
-{
+    terminates by remaining {
     transition (remaining == 0u64 || a == 0u64 || b == 0u64) {
         true -> CheckedU64Result { ok: true, value: acc },
         false -> {
@@ -688,8 +680,7 @@ machine compare_coord_slices_loop(
     idx: u64
 ) -> u8
     requires idx <= common_len
-    terminates by common_len - idx
-{
+    terminates by common_len - idx {
     transition (idx >= common_len) {
         true -> compare_u64_order(len_a, len_b),
         false -> {
@@ -745,8 +736,7 @@ machine zero_fill_u64_range_loop(
 )
     requires start <= end
     requires end <= buf.length
-    terminates by end - start
-{
+    terminates by end - start {
     transition (start >= end) {
         true -> {},
         false -> {
@@ -827,8 +817,7 @@ machine storage_binary_search_loop(
     requires count <= by_storage.length
     requires lo <= count
     requires span <= count - lo
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> StorageBinarySearchResult { found: false, index: lo },
         false -> {
@@ -921,8 +910,7 @@ machine storage_find_insert_pos(
     key: GuestStorageKey,
     key_coords: @[|sa|::Coordinate]
 ) -> StorageBinarySearchResult
-    requires count <= by_storage.length
-{
+    requires count <= by_storage.length {
     transition (count == 0u64) {
         true -> StorageBinarySearchResult { found: false, index: 0u64 },
         false -> {
@@ -978,8 +966,7 @@ machine shift_storage_entries_right_loop(
 )
     requires insert_at <= cursor
     requires cursor < by_storage.length
-    terminates by cursor - insert_at
-{
+    terminates by cursor - insert_at {
     transition (cursor <= insert_at) {
         true -> {},
         false -> {
@@ -1090,8 +1077,7 @@ machine find_type_decl_loop(
     idx: u64
 ) -> TypeLookupResult
     requires idx <= types.length
-    terminates by types.length - idx
-{
+    terminates by types.length - idx {
     transition (idx >= types.length) {
         true -> TypeLookupResult { found: false, index: 0u64 },
         false -> {
@@ -1146,8 +1132,7 @@ machine layout_eval_stack_loop(
     fuel: u64
 ) -> SizeAlign
     requires depth <= stack.length
-    terminates by fuel
-{
+    terminates by fuel {
     transition (fuel == 0u64) {
         true -> SizeAlign { size: 0u64, align: 1u64 },
         false -> {
@@ -1598,8 +1583,7 @@ machine authored_record_offsets_loop(
 ) -> u64
     requires idx <= fields_len
     requires written <= out_rows.length
-    terminates by fields_len - idx
-{
+    terminates by fields_len - idx {
     transition (idx >= fields_len || fields_start >= fields.length || fields_len > fields.length - fields_start) {
         true -> written,
         false -> {
@@ -1634,8 +1618,7 @@ machine auto_record_offsets_loop(
 ) -> u64
     requires idx <= fields_len
     requires written <= out_rows.length
-    terminates by fields_len - idx
-{
+    terminates by fields_len - idx {
     transition (idx >= fields_len || fields_start >= fields.length || fields_len > fields.length - fields_start) {
         true -> written,
         false -> {
@@ -1788,8 +1771,7 @@ machine zero_bytes_loop(
 )
     requires len <= out.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx >= len) {
         true -> {},
         false -> {
@@ -1805,8 +1787,7 @@ machine write_u64_le_offset_loop(
     offset: u64,
     remaining: u64
 )
-    terminates by remaining
-{
+    terminates by remaining {
     transition (remaining == 0u64 || offset >= out.length) {
         true -> {},
         false -> {
@@ -1822,8 +1803,7 @@ machine read_u64_le_end_rev_loop(
     remaining: u64,
     acc: u64
 ) -> u64
-    terminates by remaining
-{
+    terminates by remaining {
     transition (remaining == 0u64 || end_pos == 0u64 || end_pos > bytes.length || acc > 72057594037927935u64) {
         true -> acc,
         false -> {
@@ -2190,8 +2170,7 @@ machine scalar_array_path_slice_loop(
     requires step_count <= step_indices.length
     requires step_count <= step_lengths.length
     requires idx <= step_count
-    terminates by step_count - idx
-{
+    terminates by step_count - idx {
     transition (idx >= step_count) {
         true -> ScalarArraySliceResult { ok: true, base_index: start, elem_count: total },
         false -> {
@@ -2220,8 +2199,7 @@ public machine compute_scalar_array_path_slice(
     step_count: u64
 ) -> ScalarArraySliceResult
     requires step_count <= step_indices.length
-    requires step_count <= step_lengths.length
-{
+    requires step_count <= step_lengths.length {
     scalar_array_path_slice_loop(step_indices, step_lengths, step_count, 0u64, 0u64, array_len)
 }
 
@@ -2236,8 +2214,7 @@ machine copy_byte_slice_loop(
     requires idx <= len
     requires dst_start <= dst.length && len <= dst.length - dst_start
     requires src_start <= src.length && len <= src.length - src_start
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx >= len) {
         true -> {},
         false -> {
@@ -2305,8 +2282,7 @@ machine read_scalar_array_range_loop(
     out: @mutable [u8]
 ) -> bool
     requires elem_i <= last_elem
-    terminates by last_elem - elem_i
-{
+    terminates by last_elem - elem_i {
     transition (elem_i >= last_elem) {
         true -> true,
         false -> {
@@ -2410,8 +2386,7 @@ machine write_scalar_array_range_loop(
     bytes: @[u8]
 ) -> bool
     requires elem_i <= last_elem
-    terminates by last_elem - elem_i
-{
+    terminates by last_elem - elem_i {
     transition (elem_i >= last_elem) {
         true -> true,
         false -> {

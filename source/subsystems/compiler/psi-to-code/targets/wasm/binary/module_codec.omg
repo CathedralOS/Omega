@@ -106,8 +106,7 @@ public data WasmFunctionMeta [copy] {
 public machine uleb128_u32_len(
     value: u32
 ) -> u64
-    ensures result >= 1u64 && result <= 5u64
-{
+    ensures result >= 1u64 && result <= 5u64 {
     match value < 0x80u32 {
         true -> 1u64,
         _ ->
@@ -172,8 +171,7 @@ machine copy_span_bytes(
         src_cursor: u64,
         remaining: u64
     ) -> |leb|::EncodeResult
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: dst_cursor },
             _ ->
@@ -364,8 +362,7 @@ public machine encode_wasm_const_expr(
         op_index: u64,
         remaining: u64
     ) -> |leb|::EncodeResult
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: cursor },
             _ ->
@@ -645,8 +642,7 @@ machine encode_u64_le_bytes(
     byte_index: u64
 ) -> |leb|::EncodeResult
     requires byte_index <= 8u64
-    terminates by 8u64 - byte_index
-{
+    terminates by 8u64 - byte_index {
     transition byte_index < 8u64 {
         false -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: start_cursor },
         _ -> {
@@ -681,8 +677,7 @@ machine encode_prefixed_imm_bytes(
         imm_index: u8,
         remaining: u8
     ) -> |leb|::EncodeResult
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u8 {
             true -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: cursor },
             _ -> {
@@ -736,8 +731,7 @@ machine encode_branch_table(
         count: u32
     ) -> |leb|::EncodeResult
         requires index <= count && count > 0
-        terminates by count - index
-    {
+        terminates by count - index {
         transition {
             previous.status != |leb|::CODEC_OK -> previous,
             index == count -> |leb|::encode_u32(bytes, previous.next_cursor, count - 1),
@@ -971,8 +965,7 @@ public machine count_local_runs(
         previous_type: u8,
         run_count: u32
     ) -> u32
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> run_count,
             _ ->
@@ -1031,8 +1024,7 @@ public machine encode_function_body(
         active_type: u8,
         active_count: u32
     ) -> |leb|::EncodeResult
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true ->
                 match has_active {
@@ -1091,8 +1083,7 @@ public machine encode_function_body(
         op_index: u64,
         remaining: u64
     ) -> |leb|::EncodeResult
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: cursor },
             _ ->
@@ -1182,8 +1173,7 @@ public machine encode_type_section(
         type_index: u64,
         remaining: u64
     ) -> |leb|::EncodeResult
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: sec_cursor },
             _ ->
@@ -1287,8 +1277,7 @@ public machine encode_function_section(
         func_index: u64,
         remaining: u64
     ) -> |leb|::EncodeResult
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: sec_cursor },
             _ ->
@@ -1348,8 +1337,7 @@ public machine encode_memory_section(
         mem_index: u64,
         remaining: u64
     ) -> |leb|::EncodeResult
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: sec_cursor },
             _ ->
@@ -1405,8 +1393,7 @@ public machine encode_global_section(
         index: u64
     ) -> |leb|::EncodeResult
         requires index <= rows.length
-        terminates by rows.length - index
-    {
+        terminates by rows.length - index {
         transition index < rows.length && cursor.status == |leb|::CODEC_OK {
             false -> cursor,
             true -> {
@@ -1465,8 +1452,7 @@ public machine encode_export_section(
         export_index: u64,
         remaining: u64
     ) -> |leb|::EncodeResult
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: sec_cursor },
             _ ->
@@ -1558,8 +1544,7 @@ public machine encode_code_section(
         func_index: u64,
         remaining: u64
     ) -> |leb|::EncodeResult
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: sec_cursor },
             _ ->
@@ -1723,8 +1708,7 @@ public machine encode_name_custom_section(
         remaining: u64,
         total: u32
     ) -> u32
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> total,
             _ ->
@@ -1751,8 +1735,7 @@ public machine encode_name_custom_section(
         func_index: u64,
         remaining: u64
     ) -> |leb|::EncodeResult
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: sub_cursor },
             _ ->

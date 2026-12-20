@@ -109,8 +109,7 @@ public machine licensed_copy(
         match_idx: u64
     ) -> bool
         requires i <= adaptations.length && (!has_match || match_idx < adaptations.length)
-        terminates by adaptations.length - i
-    {
+        terminates by adaptations.length - i {
         transition i < adaptations.length {
             true -> {
                 let row: QuotientAdaptationRow = adaptations[i];
@@ -239,8 +238,7 @@ public machine licensed_copy(
         call_idx: u64
     ) -> bool
         requires i <= ops.length && (!has_call || call_idx < ops.length)
-        terminates by ops.length - i
-    {
+        terminates by ops.length - i {
         transition i < ops.length {
             true -> {
                 transition ops[i].psi_operation == qop.call_op {

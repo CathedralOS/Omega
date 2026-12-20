@@ -8,16 +8,14 @@ public trait HostedUnitStacksTests {
 }
 
 public machine run_hosted_unit_stacks_test<const Test: HostedUnitStacksTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -28,8 +26,7 @@ machine assert_true(
 
 public machine test_loader_entry_matching_all_targets()
     satisfies HostedUnitStacksTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Linux x86-64: start = 32, entry = 16 -> rel32 = 16 - (32 + 5) = -21 = 0xFFFFFFEB
     // tail: 11-byte LINUX_X64_EXIT_ZERO (xor edi, edi; mov eax, 231; syscall; ud2)
     let linux_x64_bytes: [u8; 16] = [
@@ -227,8 +224,7 @@ public machine test_loader_entry_matching_all_targets()
 
 public machine test_owned_stack_partitions_and_x64_validation()
     satisfies HostedUnitStacksTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Check call overhead and 16-byte stack sizing across targets
     let linux_stack: |unit_stacks|::CheckedU64 = |unit_stacks|::expected_owned_stack_bytes(|unit_stacks|::TARGET_LINUX_X64, 40u64);
     assert_true(linux_stack.ok && linux_stack.value == 48u64);

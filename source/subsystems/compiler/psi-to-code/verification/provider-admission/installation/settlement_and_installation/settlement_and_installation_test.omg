@@ -8,16 +8,14 @@ public trait SettlementAndInstallationTests {
 public data SettlementAndInstallationTestFn = machine() crashes? Trap;
 
 public machine run_settlement_and_installation_test<const Test: SettlementAndInstallationTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -28,8 +26,7 @@ machine assert_true(
 
 public machine test_source_and_native_binding_settlement_rules()
     satisfies SettlementAndInstallationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Unmeasured foreign entries receive 256 KiB reserve; authored bytes replace it.
     assert_true(|si|::foreign_same_stack_bytes(0u64) == |si|::SAME_STACK_BYTES);
     assert_true(|si|::foreign_same_stack_bytes(4096u64) == 4096u64);
@@ -58,8 +55,7 @@ public machine test_source_and_native_binding_settlement_rules()
 
 public machine test_provider_candidate_selection()
     satisfies SettlementAndInstallationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let cands: [|si|::CandidateRow; 3] = [
         |si|::CandidateRow {
             boundary: 1u64,

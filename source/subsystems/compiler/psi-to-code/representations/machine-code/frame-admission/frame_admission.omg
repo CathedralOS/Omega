@@ -117,8 +117,7 @@ machine catalog_disjoint_and_union_loop(
     seen_mask: u64
 ) -> CatalogScanResult
     requires idx <= group_limit && group_limit <= groups.length
-    terminates by group_limit - idx
-{
+    terminates by group_limit - idx {
     transition (idx < group_limit) {
         false -> CatalogScanResult { disjoint: true, union_mask: seen_mask },
         true -> {
@@ -139,8 +138,7 @@ machine scan_modified_units_loop(
     acc: u64
 ) -> ModifiedUnitsScanResult
     requires idx <= mod_limit && mod_limit <= modified_units.length
-    terminates by mod_limit - idx
-{
+    terminates by mod_limit - idx {
     transition (idx < mod_limit) {
         false -> ModifiedUnitsScanResult { has_unknown: false, unknown_unit: 0u16, modified_mask: acc },
         true -> {
@@ -165,8 +163,7 @@ machine emit_storage_slots_loop(
     max_align: u64
 ) -> StorageLayoutResult
     requires idx <= group_limit && group_limit <= groups.length
-    terminates by group_limit - idx
-{
+    terminates by group_limit - idx {
     transition (idx < group_limit) {
         false -> StorageLayoutResult {
                 status: FA_OK,
@@ -330,8 +327,7 @@ machine check_reverse_restores_loop(
     idx: u64
 ) -> bool
     requires idx <= cs_count && cs_count <= callee_saves.length && actual_offset <= actual.length && cs_count <= actual.length - actual_offset
-    terminates by cs_count - idx
-{
+    terminates by cs_count - idx {
     transition (idx < cs_count) {
         false -> true,
         true -> {
@@ -396,8 +392,7 @@ machine all_locals_are_spills_loop(
     idx: u64
 ) -> bool
     requires idx <= limit && limit <= local_slot_kinds.length
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition (idx < limit) {
         false -> true,
         true ->
@@ -485,8 +480,7 @@ public machine fa_solve_local_lifetime_csr(
     requires block_count + 1u64 <= pred_offsets.length && block_count + 1u64 <= block_offsets.length
     requires block_count <= block_state.length && block_count <= pending.length && block_count <= block_end.length
     requires initial_occupied_count <= occupied.length
-    ensures result.occupied_count <= occupied.length
-{
+    ensures result.occupied_count <= occupied.length {
     |ll|::solve_local_lifetime_csr(
         accesses,
         access_count,
@@ -518,8 +512,7 @@ public machine fa_color_uniform_intervals_csr(
     requires slot_count <= 1000000u64
     requires slot_count <= starts.length && slot_count <= ends.length && slot_count <= eligible.length
     requires slot_count <= candidates.length && slot_count <= heap_last_use.length
-    requires slot_count <= heap_home_slot.length && slot_count <= backing.length
-{
+    requires slot_count <= heap_home_slot.length && slot_count <= backing.length {
     |ll|::color_uniform_intervals_csr(starts, ends, eligible, slot_count, candidates, heap_last_use, heap_home_slot, backing)
 }
 
@@ -533,8 +526,7 @@ public machine fa_build_predecessor_csr(
     pred_blocks: @mutable [u64]
 ) -> |ll|::PredecessorCsrResult
     requires block_count < pred_offsets.length && block_count <= write_cursors.length
-    requires edge_count <= edge_sources.length && edge_count <= edge_targets.length
-{
+    requires edge_count <= edge_sources.length && edge_count <= edge_targets.length {
     |ll|::build_predecessor_csr(block_count, edge_sources, edge_targets, edge_count, pred_offsets, write_cursors, pred_blocks)
 }
 
@@ -545,8 +537,7 @@ public machine fa_ranges_disjoint_slices(
     right_count: u64
 ) -> bool
     requires left_count <= 1000000u64 && right_count <= 1000000u64
-    requires left_count <= left.length && right_count <= right.length
-{
+    requires left_count <= left.length && right_count <= right.length {
     |ll|::ranges_disjoint_slices(left, left_count, right, right_count)
 }
 
@@ -566,8 +557,7 @@ public machine fa_color_local_storage_overlays_csr(
     requires slot_count <= slots.length && slot_count <= pinned.length
     requires slot_count + 1u64 <= occ_offsets.length
     requires slot_count <= candidates.length && slot_count <= group_homes.length
-    requires slot_count <= group_tails.length && slot_count <= group_next_slot.length && slot_count <= backing.length
-{
+    requires slot_count <= group_tails.length && slot_count <= group_next_slot.length && slot_count <= backing.length {
     |ll|::color_local_storage_overlays_csr(slots, pinned, occ_offsets, occ_ranges, slot_count, candidates, group_homes, group_tails, group_next_slot, backing)
 }
 
@@ -589,8 +579,7 @@ public machine fa_analyze_confined_address_reads_csr(
     visited: @mutable [u8],
     pending: @mutable [u64]
 ) -> |llau|::CsrConfinedReadsResult
-    ensures result.read_count <= out_reads.length
-{
+    ensures result.read_count <= out_reads.length {
     |llau|::analyze_confined_address_reads_csr(blocks, insts, operands, edges, origin_block, origin_point, step_budget, out_reads, visited, pending)
 }
 

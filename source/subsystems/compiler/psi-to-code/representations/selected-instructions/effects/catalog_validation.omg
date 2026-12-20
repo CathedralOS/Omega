@@ -270,8 +270,7 @@ machine lookup_operand_slice(
         idx: u64
     ) -> LookupOperand
         requires idx <= operands.length
-        terminates by operands.length - idx
-    {
+        terminates by operands.length - idx {
         match idx < operands.length {
             false -> {
                 mutable none: LookupOperand;
@@ -305,8 +304,7 @@ machine u16_slice_eq(
     ) -> bool
         requires len <= CAT_MAX_UNITS
         requires idx <= len
-        terminates by len - idx
-    {
+        terminates by len - idx {
         match idx < len {
             false -> true,
             true ->
@@ -336,8 +334,7 @@ machine u16_slice_contains(
     ) -> bool
         requires len <= CAT_MAX_UNITS
         requires idx <= len
-        terminates by len - idx
-    {
+        terminates by len - idx {
         match idx < len {
             false -> false,
             true ->
@@ -365,8 +362,7 @@ machine u16_slice_strictly_sorted(
     ) -> bool
         requires len <= CAT_MAX_UNITS
         requires idx <= len
-        terminates by len - idx
-    {
+        terminates by len - idx {
         match idx + 1u64 < len {
             false -> true,
             true ->
@@ -398,8 +394,7 @@ machine u16_slice_is_iota(
         requires len <= CAT_MAX_UNITS
         requires start <= CAT_MAX_UNITS
         requires idx <= len
-        terminates by len - idx
-    {
+        terminates by len - idx {
         match idx < len {
             false -> true,
             true ->
@@ -441,8 +436,7 @@ machine positional_roster(
     ) -> bool
         requires total <= CAT_MAX_OPERANDS
         requires idx <= total
-        terminates by total - idx
-    {
+        terminates by total - idx {
         match idx < total {
             false -> true,
             true -> {
@@ -770,8 +764,7 @@ machine all_alts_are_table_call(
     ) -> bool
         requires declaration.alternative_count <= CAT_MAX_ALTS
         requires idx <= declaration.alternative_count
-        terminates by declaration.alternative_count - idx
-    {
+        terminates by declaration.alternative_count - idx {
         match idx < declaration.alternative_count {
             false -> true,
             true ->
@@ -797,8 +790,7 @@ machine all_alts_are_callback_writes(
     ) -> bool
         requires declaration.alternative_count <= CAT_MAX_ALTS
         requires idx <= declaration.alternative_count
-        terminates by declaration.alternative_count - idx
-    {
+        terminates by declaration.alternative_count - idx {
         match idx < declaration.alternative_count {
             false -> true,
             true ->
@@ -826,8 +818,7 @@ machine all_alts_match_fence(
     ) -> bool
         requires declaration.alternative_count <= CAT_MAX_ALTS
         requires idx <= declaration.alternative_count
-        terminates by declaration.alternative_count - idx
-    {
+        terminates by declaration.alternative_count - idx {
         match idx < declaration.alternative_count {
             false -> true,
             true ->
@@ -951,8 +942,7 @@ machine encoded_operands_match_constraint(
         requires constraint.operand_count <= CAT_MAX_OPERANDS
         requires idx <= constraint.operand_count
         requires out_len <= idx
-        terminates by constraint.operand_count - idx
-    {
+        terminates by constraint.operand_count - idx {
         match idx < constraint.operand_count {
             false -> out_len,
             true -> {
@@ -980,8 +970,7 @@ machine encoded_operands_match_constraint(
         requires constraint.operand_count <= CAT_MAX_OPERANDS
         requires idx <= constraint.operand_count
         requires out_len <= idx
-        terminates by constraint.operand_count - idx
-    {
+        terminates by constraint.operand_count - idx {
         match idx < constraint.operand_count {
             false -> out_len,
             true -> {
@@ -1007,8 +996,7 @@ machine encoded_operands_match_constraint(
     ) -> bool
         requires need_len <= CAT_MAX_UNITS
         requires idx <= need_len
-        terminates by need_len - idx
-    {
+        terminates by need_len - idx {
         match idx < need_len {
             false -> true,
             true ->
@@ -1279,8 +1267,7 @@ public machine validate_encoded_effects(
     ) -> bool
         requires constraint.operand_count <= CAT_MAX_OPERANDS
         requires idx <= constraint.operand_count
-        terminates by constraint.operand_count - idx
-    {
+        terminates by constraint.operand_count - idx {
         match idx < constraint.operand_count {
             false -> true,
             true ->
@@ -1366,8 +1353,7 @@ public machine validate_declaration(
     ) -> bool
         requires declaration.alternative_count <= CAT_MAX_ALTS
         requires idx <= declaration.alternative_count
-        terminates by declaration.alternative_count - idx
-    {
+        terminates by declaration.alternative_count - idx {
         match idx + 1u64 < declaration.alternative_count {
             false -> true,
             true ->
@@ -1386,8 +1372,7 @@ public machine validate_declaration(
     ) -> u8
         requires declaration.alternative_count <= CAT_MAX_ALTS
         requires idx <= declaration.alternative_count
-        terminates by declaration.alternative_count - idx
-    {
+        terminates by declaration.alternative_count - idx {
         match idx < declaration.alternative_count {
             false -> CAT_OK,
             true -> {
@@ -1464,8 +1449,7 @@ machine u32_slice_contains(
         idx: u64
     ) -> bool
         requires count <= keys.length && idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         match idx < count {
             false -> false,
             true ->
@@ -1529,8 +1513,7 @@ machine append_unique_slice(
         idx: u64
     )
         requires idx <= src.length
-        terminates by src.length - idx
-    {
+        terminates by src.length - idx {
         transition idx < src.length {
             true -> {
                 push_unique_key_slice(out_keys, cursor, src[idx]);
@@ -1555,8 +1538,7 @@ machine append_raw_slice(
         idx: u64
     )
         requires idx <= src.length
-        terminates by src.length - idx
-    {
+        terminates by src.length - idx {
         transition idx < src.length {
             true -> {
                 push_raw_key_slice(out_keys, cursor, src[idx]);
@@ -1656,8 +1638,7 @@ public machine push_dedup_alias_key_slice(
 machine clamped_len_8(
     count: u64
 ) -> u64
-    ensures result <= 8u64
-{
+    ensures result <= 8u64 {
     match count <= 8u64 {
         true -> count,
         false -> 0u64

@@ -17,8 +17,7 @@ public data StorageGeometryResult [copy] {
 machine from_canonical(
     result: |canonical|::OptionalGeometry
 ) -> StorageGeometryResult
-    reaches none
-{
+    reaches none {
     StorageGeometryResult {
         found: result.present,
         geometry: StorageGeometry {
@@ -31,15 +30,13 @@ machine from_canonical(
 public machine standalone_integer_geometry(
     bits: u16
 ) -> StorageGeometryResult
-    reaches none
-{
+    reaches none {
     from_canonical(|canonical|::standalone_integer_geometry(bits))
 }
 
 public machine field_integer_geometry(
     bits: u16
 ) -> StorageGeometryResult
-    reaches none
-{
+    reaches none {
     from_canonical(|canonical|::field_integer_geometry(bits))
 }

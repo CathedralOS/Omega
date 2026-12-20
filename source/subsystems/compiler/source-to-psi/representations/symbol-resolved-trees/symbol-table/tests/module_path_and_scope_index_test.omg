@@ -16,8 +16,7 @@ public trait ModulePathScopeTests {
 public data ModulePathScopeTestFunction = machine(workspace: @mutable ModulePathScopeWorkspace) crashes? Trap;
 
 public machine with_module_path_scope_workspace<const Test: ModulePathScopeTestFunction>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: ModulePathScopeWorkspace;
     Test(@mutable workspace);
 }
@@ -25,8 +24,7 @@ public machine with_module_path_scope_workspace<const Test: ModulePathScopeTestF
 machine require_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         _ -> {
@@ -39,8 +37,7 @@ public machine test_module_path_index_insert_overwrite_and_generation_lookup(
     workspace: @mutable ModulePathScopeWorkspace
 )
     satisfies ModulePathScopeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_count: u64 = |path_scope|::module_path_index_clear(@mutable workspace.buckets[..]);
 
     let first_symbol: |path_scope|::SymbolHandle = |path_scope|::SymbolHandle { arena_index: 5u32, generation: 1u32 };
@@ -102,8 +99,7 @@ public machine test_module_scope_ordering_and_qualified_domain_leaf(
     workspace: @mutable ModulePathScopeWorkspace
 )
     satisfies ModulePathScopeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let root_zero: |path_scope|::SymbolHandle = |path_scope|::SymbolHandle { arena_index: 1u32, generation: 1u32 };
     let root_two: |path_scope|::SymbolHandle = |path_scope|::SymbolHandle { arena_index: 2u32, generation: 1u32 };
     let mod_zero: |path_scope|::SymbolHandle = |path_scope|::SymbolHandle { arena_index: 3u32, generation: 1u32 };

@@ -10,16 +10,14 @@ public trait ControlFlowAndTerminatorsTests {
 public data ControlFlowAndTerminatorsTestFn = machine() crashes? Trap;
 
 public machine run_control_flow_and_terminators_test<const Test: ControlFlowAndTerminatorsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -30,8 +28,7 @@ machine assert_true(
 
 public machine test_float_and_integer_conditional_branches()
     satisfies ControlFlowAndTerminatorsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // AArch64 fcmp LessOrEqual -> U64LessOrEqual (b.ls), non-inverted -> taken=10, fallthrough=20.
     let arm_le: |cft|::FloatBranchPred = |cft|::lower_float_branch_predicate(|cft|::ARCH_AARCH64, |cft|::FLOAT_CMP_LE);
     assert_true(arm_le.ok && arm_le.predicate == |cft|::BPRED_U64_LESS_OR_EQUAL && !arm_le.flip_invert);
@@ -64,8 +61,7 @@ public machine test_float_and_integer_conditional_branches()
 
 public machine test_op_control_process_exit_and_no_normal()
     satisfies ControlFlowAndTerminatorsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let w: |cft|::OpControlRegion = |cft|::plan_when_nonzero_blocks(1u64, 5u64);
     assert_true(w.ok && w.body_block == 5u64 && w.continuation_block == 6u64 && w.next_block == 7u64);
 
@@ -93,8 +89,7 @@ public machine test_op_control_process_exit_and_no_normal()
 
 public machine test_branch_use_summary_and_suffix_fusion()
     satisfies ControlFlowAndTerminatorsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_summary: |bp|::ValueUseSummary = |bp|::empty_value_use_summary();
     mutable summaries: [|bp|::ValueUseSummary; 8] = [
         empty_summary,
@@ -290,8 +285,7 @@ public machine test_branch_use_summary_and_suffix_fusion()
 
 public machine test_value_definition_table_and_pinned_integer_operands()
     satisfies ControlFlowAndTerminatorsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_slot: |cft|::ValueDefinitionSlot = |cft|::ValueDefinitionSlot { occupied: false, virtual_register_id: 0u32 };
     mutable table: [|cft|::ValueDefinitionSlot; 4] = [empty_slot, empty_slot, empty_slot, empty_slot];
 
@@ -391,8 +385,7 @@ machine mk_cf_state(
 
 public machine test_no_normal_process_exit_op_control_and_structural_case_lowering()
     satisfies ControlFlowAndTerminatorsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable st: |cfl|::CfEmitState = mk_cf_state(|cft|::ARCH_X86_64);
     mutable insts: [|cfl|::CfInst; 64];
     mutable blocks: [|cfl|::CfClosedBlock; 16];
@@ -548,8 +541,7 @@ public machine test_no_normal_process_exit_op_control_and_structural_case_loweri
 
 public machine test_terminators_edge_bindings_and_storage_projection_lowering()
     satisfies ControlFlowAndTerminatorsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable st: |cfl|::CfEmitState = mk_cf_state(|cft|::ARCH_X86_64);
     mutable insts: [|cfl|::CfInst; 64];
     mutable fps: [|cfl|::CfFootprint; 8];
@@ -796,8 +788,7 @@ public machine test_terminators_edge_bindings_and_storage_projection_lowering()
 
 public machine test_wired_all_control_flow_and_terminators_entrypoints()
     satisfies ControlFlowAndTerminatorsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let use_sum: |bp|::ValueUseSummary = |bp|::empty_value_use_summary();
     assert_true(use_sum.instruction_state == |bp|::INST_USE_NONE && use_sum.terminator_state == |bp|::TERM_USE_NONE);
 

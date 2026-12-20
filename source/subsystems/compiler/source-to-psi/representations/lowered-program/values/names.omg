@@ -173,8 +173,7 @@ machine copy_to_slab(
 )
     requires src_i <= src.length
     requires dst_i <= dst.length
-    terminates by src.length - src_i
-{
+    terminates by src.length - src_i {
     transition src_i < src.length && dst_i < dst.length {
         true -> {
             dst[dst_i] = src[src_i];
@@ -190,8 +189,7 @@ public machine names_intern_text_slice(
     text_len: u64,
     value: @[u8]
 ) -> InternTextOutcome
-    ensures result.next_text_len <= text.length || !result.ok
-{
+    ensures result.next_text_len <= text.length || !result.ok {
     let empty: NameSpan = NameSpan { start: 0u32, len: 0u32 };
     let n: u64 = value.length;
     transition text_len > text.length {
@@ -222,8 +220,7 @@ public machine names_push_formal_slice(
     formal_count: u64,
     name: @[u8]
 ) -> PushTextEntryOutcome
-    ensures result.next_count <= formals.length || !result.ok
-{
+    ensures result.next_count <= formals.length || !result.ok {
     let empty: NameSpan = NameSpan { start: 0u32, len: 0u32 };
     transition formal_count < formals.length {
         false -> PushTextEntryOutcome {
@@ -260,8 +257,7 @@ public machine names_push_formal_source_slice(
     formal_source_count: u64,
     authored_pos: u32
 ) -> PushCountOutcome
-    ensures result.next_count <= formal_sources.length || !result.ok
-{
+    ensures result.next_count <= formal_sources.length || !result.ok {
     match formal_source_count < formal_sources.length {
         true -> {
             formal_sources[formal_source_count] = authored_pos;
@@ -309,8 +305,7 @@ public machine names_push_binding_slice(
     site: SourceSpanKey,
     binder: BinderRef
 ) -> PushCountOutcome
-    ensures result.next_count <= bindings.length || !result.ok
-{
+    ensures result.next_count <= bindings.length || !result.ok {
     match binding_count < bindings.length {
         true -> {
             bindings[binding_count] = BindingEntry { site: site, binder: binder };
@@ -337,8 +332,7 @@ public machine names_lookup_binder_slice(
         n: u64
     ) -> BinderRef
         requires i <= n && n <= entries.length
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true -> {
                 let e: BindingEntry = entries[i];
@@ -359,8 +353,7 @@ machine find_span_name(
     n: u64
 ) -> LookupNameResult
     requires i <= n && n <= entries.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             let e: SpanNameEntry = entries[i];
@@ -381,8 +374,7 @@ public machine names_push_span_name_slice(
     site: SourceSpanKey,
     name: @[u8]
 ) -> PushTextEntryOutcome
-    ensures result.next_count <= entries.length || !result.ok
-{
+    ensures result.next_count <= entries.length || !result.ok {
     let empty: NameSpan = NameSpan { start: 0u32, len: 0u32 };
     transition count < entries.length {
         false -> PushTextEntryOutcome {
@@ -434,8 +426,7 @@ public machine names_push_loan_slice(
     position: u32,
     lender: @[u8]
 ) -> PushTextEntryOutcome
-    ensures result.next_count <= loans.length || !result.ok
-{
+    ensures result.next_count <= loans.length || !result.ok {
     let empty: NameSpan = NameSpan { start: 0u32, len: 0u32 };
     transition loan_count < loans.length {
         false -> PushTextEntryOutcome {
@@ -486,8 +477,7 @@ public machine names_lookup_lender_slice(
         n: u64
     ) -> LookupNameResult
         requires i <= n && n <= entries.length
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true -> {
                 let e: LoanEntry = entries[i];
@@ -507,8 +497,7 @@ public machine names_push_exit_slice(
     site: SourceSpanKey,
     statement_index: u32
 ) -> PushCountOutcome
-    ensures result.next_count <= exits.length || !result.ok
-{
+    ensures result.next_count <= exits.length || !result.ok {
     match exit_count < exits.length {
         true -> {
             exits[exit_count] = ExitEntry { site: site, statement_index: statement_index };
@@ -547,8 +536,7 @@ public machine names_exit_statement_slice(
         n: u64
     ) -> LookupU32Result
         requires i <= n && n <= entries.length
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true -> {
                 let e: ExitEntry = entries[i];
@@ -570,8 +558,7 @@ public machine clause_push_text_slice(
     piece_count: u64,
     value: @[u8]
 ) -> PushTextEntryOutcome
-    ensures result.next_count <= pieces.length || !result.ok
-{
+    ensures result.next_count <= pieces.length || !result.ok {
     let empty: NameSpan = NameSpan { start: 0u32, len: 0u32 };
     transition piece_count > pieces.length || text_len > text.length {
         true -> PushTextEntryOutcome {
@@ -653,8 +640,7 @@ public machine clause_push_formal_slice(
     piece_count: u64,
     formal_index: u32
 ) -> PushCountOutcome
-    ensures result.next_count <= pieces.length || !result.ok
-{
+    ensures result.next_count <= pieces.length || !result.ok {
     match piece_count < pieces.length {
         true -> {
             pieces[piece_count] = ClausePiece {
@@ -679,8 +665,7 @@ public machine names_render_authored_slice(
     piece_count: u64,
     out_bytes: @mutable [u8]
 ) -> RenderClauseOutcome
-    ensures result.len <= out_bytes.length
-{
+    ensures result.len <= out_bytes.length {
     transition text_len > text.length || formal_count > formals.length || piece_count > pieces.length {
         true -> RenderClauseOutcome { ok: false, len: 0u64 },
         _ -> walk(text, text_len, formals, formal_count, pieces, 0u64, piece_count, out_bytes, RenderClauseOutcome { ok: true, len: 0u64 })
@@ -692,8 +677,7 @@ public machine names_render_authored_slice(
         b: u8
     ) -> RenderClauseOutcome
         requires state.len <= out_bytes.length
-        ensures result.len <= out_bytes.length
-    {
+        ensures result.len <= out_bytes.length {
         match state.len < out_bytes.length {
             true -> {
                 out_bytes[state.len] = b;
@@ -711,8 +695,7 @@ public machine names_render_authored_slice(
         state: RenderClauseOutcome
     ) -> RenderClauseOutcome
         requires text_len <= text.length && state.len <= out_bytes.length
-        ensures result.len <= out_bytes.length
-    {
+        ensures result.len <= out_bytes.length {
         let start: u64 = span.start as u64;
         let len: u64 = span.len as u64;
         transition start <= text_len && len <= text_len - start {
@@ -730,8 +713,7 @@ public machine names_render_authored_slice(
         ) -> RenderClauseOutcome
             requires i <= len && start <= text.length && len <= text.length - start && state.len <= out_bytes.length
             ensures result.len <= out_bytes.length
-            terminates by len - i
-        {
+            terminates by len - i {
             transition i < len {
                 true -> {
                     let next_state: RenderClauseOutcome = push_byte(out_bytes, state, text[start + i]);
@@ -755,8 +737,7 @@ public machine names_render_authored_slice(
     ) -> RenderClauseOutcome
         requires text_len <= text.length && formal_count <= formals.length && i <= n && n <= pieces.length && state.len <= out_bytes.length
         ensures result.len <= out_bytes.length
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true -> {
                 let p: ClausePiece = pieces[i];

@@ -95,8 +95,7 @@ public data CodecWordResult [copy] {
 machine fail_at(
     pos: u64
 ) -> |io|::AppendBytesResult
-    ensures result.next_len == pos
-{
+    ensures result.next_len == pos {
     |io|::AppendBytesResult { ok: false, next_len: pos }
 }
 
@@ -106,8 +105,7 @@ machine push_w(
     word: u32
 ) -> |io|::AppendBytesResult
     requires pos <= out.length
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     match out.length >= 4u64 && pos <= out.length - 4u64 {
         true -> {
             let b: [u8; 4] = |cb|::u32_to_le_bytes(word);
@@ -128,8 +126,7 @@ machine push_w2(
     w1: u32
 ) -> |io|::AppendBytesResult
     requires pos <= out.length
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let r0: |io|::AppendBytesResult = push_w(out, pos, w0);
     transition r0.ok && r0.next_len <= out.length {
         true -> push_w(out, r0.next_len, w1),
@@ -145,8 +142,7 @@ machine push_w3(
     w2: u32
 ) -> |io|::AppendBytesResult
     requires pos <= out.length
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let r0: |io|::AppendBytesResult = push_w2(out, pos, w0, w1);
     transition r0.ok && r0.next_len <= out.length {
         true -> push_w(out, r0.next_len, w2),
@@ -163,8 +159,7 @@ machine push_w4(
     w3: u32
 ) -> |io|::AppendBytesResult
     requires pos <= out.length
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let r0: |io|::AppendBytesResult = push_w2(out, pos, w0, w1);
     transition r0.ok && r0.next_len <= out.length {
         true -> push_w2(out, r0.next_len, w2, w3),
@@ -183,8 +178,7 @@ public machine word_sbfm(
     immr: u8,
     imms: u8
 ) -> u32
-    requires rd < 32u8 && rn < 32u8 && immr < 64u8 && imms < 64u8
-{
+    requires rd < 32u8 && rn < 32u8 && immr < 64u8 && imms < 64u8 {
     let base: u32 = match wide {
         true -> 2470445056u32, // 0x9340_0000
         _ -> 318767104u32 // 0x1300_0000
@@ -199,8 +193,7 @@ public machine word_fmadd(
     vm: u8,
     va: u8
 ) -> u32
-    requires vd < 32u8 && vn < 32u8 && vm < 32u8 && va < 32u8
-{
+    requires vd < 32u8 && vn < 32u8 && vm < 32u8 && va < 32u8 {
     let dbl_bit: u32 = match double {
         true -> 4194304u32,
         _ -> 0u32
@@ -215,8 +208,7 @@ public machine word_f_cmp(
     vn: u8,
     vm: u8
 ) -> u32
-    requires vd < 32u8 && vn < 32u8 && vm < 32u8
-{
+    requires vd < 32u8 && vn < 32u8 && vm < 32u8 {
     let base: u32 = match equal {
         true -> 1579213824u32, // 0x5e20_e400 fcmeq
         _ -> 2124473344u32 // 0x7ea0_e400 fcmgt
@@ -235,8 +227,7 @@ public machine word_i_to_f(
     vd: u8,
     rn: u8
 ) -> u32
-    requires vd < 32u8 && rn < 32u8
-{
+    requires vd < 32u8 && rn < 32u8 {
     let w_bit: u32 = match wide {
         true -> 2147483648u32,
         _ -> 0u32
@@ -259,8 +250,7 @@ public machine word_f_to_i(
     rd: u8,
     vn: u8
 ) -> u32
-    requires rd < 32u8 && vn < 32u8
-{
+    requires rd < 32u8 && vn < 32u8 {
     let w_bit: u32 = match wide {
         true -> 2147483648u32,
         _ -> 0u32
@@ -288,8 +278,7 @@ public machine encode_copy_bytes_a64(
     byte: u8,
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let regs_ok: bool = src <= 30u8 && dst <= 30u8 && count <= 30u8 && cur <= 30u8 && byte <= 30u8 && cur != src && cur != dst && cur != count
         && byte != src && byte != dst && byte != count && byte != cur;
     transition regs_ok {
@@ -356,8 +345,7 @@ public machine encode_zero_bytes_a64(
     cur: u8,
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     transition dst <= 30u8 && count <= 30u8 && cur <= 30u8 && cur != dst && cur != count {
         true -> {
             let stp_neg32: u32 = 2835349504u32 | (124u32 << 15u32) | (31u32 << 10u32) | ((cur as u32) << 5u32) | 31u32;
@@ -495,8 +483,7 @@ public machine encode_compare_byte_sequences_a64(
     res: u8,
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let ok_in: bool = lb <= 30u8 && lc <= 30u8 && rb <= 30u8 && rc <= 30u8 && cur <= 30u8 && lbyte <= 30u8 && rbyte <= 30u8 && res <= 30u8;
     let ok_early: bool = cur != lb && cur != lc && cur != rb && cur != rc && lbyte != lb && lbyte != lc && lbyte != rb && lbyte != rc && lbyte != cur
         && rbyte != lb && rbyte != lc && rbyte != rb && rbyte != rc && rbyte != cur && rbyte != lbyte && res != lb && res != lc && res != rb && res != rc
@@ -533,8 +520,7 @@ machine push_step(
     st: |sfe|::PlanStep
 ) -> |io|::AppendBytesResult
     requires pos <= steps.length
-    ensures result.next_len <= steps.length
-{
+    ensures result.next_len <= steps.length {
     match pos < steps.length {
         true -> {
             steps[pos] = st;
@@ -555,8 +541,7 @@ machine push_cmp_br(
     target: u8
 ) -> |io|::AppendBytesResult
     requires pos <= steps.length
-    ensures result.next_len <= steps.length
-{
+    ensures result.next_len <= steps.length {
     let r0: |io|::AppendBytesResult = push_step(steps, pos, pstep(has_lbl, lbl, |sfe|::STEP_CMP_IMM, byte_reg, 0u8, 0u8, imm));
     transition r0.ok && r0.next_len <= steps.length {
         true -> push_step(steps, r0.next_len, pstep(false, 0u8, |sfe|::STEP_B_COND, 0u8, 0u8, cond, target as u16)),
@@ -575,8 +560,7 @@ machine append_utf8_cont_check(
     hi: u16
 ) -> |io|::AppendBytesResult
     requires pos <= steps.length
-    ensures result.next_len <= steps.length
-{
+    ensures result.next_len <= steps.length {
     let r0: |io|::AppendBytesResult = push_step(steps, pos, pstep(false, 0u8, |sfe|::STEP_ADD_IMM, byte, cursor, 0u8, off));
     transition r0.ok && r0.next_len <= steps.length {
         true -> {
@@ -609,8 +593,7 @@ machine append_utf8_cont_tail(
 ) -> |io|::AppendBytesResult
     requires pos <= steps.length && width <= 3u8 && off >= 1u8 && off <= 4u8
     ensures result.next_len <= steps.length
-    terminates by 4u8 - off
-{
+    terminates by 4u8 - off {
     transition off <= width {
         true -> {
             let lo: u16 = match off == 1u8 {
@@ -644,8 +627,7 @@ machine append_utf8_group(
     high: u16
 ) -> |io|::AppendBytesResult
     requires pos <= steps.length && width <= 3u8
-    ensures result.next_len <= steps.length
-{
+    ensures result.next_len <= steps.length {
     let r0: |io|::AppendBytesResult = push_step(steps, pos, pstep(true, label, |sfe|::STEP_ADD_IMM, byte, cursor, 0u8, width as u16));
     transition r0.ok && r0.next_len <= steps.length {
         true -> {
@@ -693,8 +675,7 @@ machine build_utf8_scan_steps(
     byte: u8,
     result_reg: u8
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= steps.length
-{
+    ensures result.next_len <= steps.length {
     let s0: |io|::AppendBytesResult = push_step(steps, 0u64, pstep(false, 0u8, |sfe|::STEP_ZERO, cursor, 0u8, 0u8, 0u16));
     transition s0.ok && s0.next_len <= steps.length {
         true -> {
@@ -771,8 +752,7 @@ machine build_utf8_dispatch_and_groups(
     result_reg: u8
 ) -> |io|::AppendBytesResult
     requires pos <= steps.length
-    ensures result.next_len <= steps.length
-{
+    ensures result.next_len <= steps.length {
     let d0: |io|::AppendBytesResult = push_cmp_br(steps, pos, false, 0u8, byte, 128u16, |sfe|::COND_LO, SL_ADVANCE1);
     transition d0.ok && d0.next_len <= steps.length {
         true -> {
@@ -894,8 +874,7 @@ machine build_utf8_groups_and_tail(
     result_reg: u8
 ) -> |io|::AppendBytesResult
     requires pos <= steps.length
-    ensures result.next_len <= steps.length
-{
+    ensures result.next_len <= steps.length {
     let g0: |io|::AppendBytesResult = append_utf8_group(steps, pos, base, count, cursor, byte, SL_CONT1, 1u8, 128u16, 191u16);
     transition g0.ok && g0.next_len <= steps.length {
         true -> {
@@ -1017,8 +996,7 @@ public machine encode_scan_byte_sequence_a64(
     scratch_steps: @mutable [|sfe|::PlanStep],
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let ok_regs: bool = base <= 30u8 && count <= 30u8 && cursor <= 30u8 && byte <= 30u8 && result_reg <= 30u8 && cursor != base && cursor != count
         && byte != base && byte != count && byte != cursor && result_reg != base && result_reg != count && result_reg != cursor && result_reg != byte;
     transition ok_regs {
@@ -1156,8 +1134,7 @@ public machine encode_encoded_scalar_fast_prefix(
     slow_len: i64,
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     transition address <= 30u8 && codec <= 30u8 && val_or_res <= 30u8 && count <= 30u8 && slow_len >= 0i64 && slow_len <= 1000000i64 {
         true -> {
             let cmp_reg: u8 = match load {
@@ -1249,8 +1226,7 @@ machine append_materialize_top_down_tail(
 ) -> |io|::AppendBytesResult
     requires pos <= out.length && rd < 32u8 && rem <= 3u8
     ensures result.next_len <= out.length
-    terminates by rem
-{
+    terminates by rem {
     transition rem > 0u8 {
         true -> {
             let shift: u8 = rem - 1u8;
@@ -1281,8 +1257,7 @@ public machine append_materialize_top_down(
     rd: u8
 ) -> |io|::AppendBytesResult
     requires pos <= out.length && rd < 32u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let r0: |io|::AppendBytesResult = push_w(out, pos, |sfe|::word_movz(rd, ((bits >> 48u64) & 65535u64) as u16, 3u8));
     transition r0.ok && r0.next_len <= out.length {
         true -> append_materialize_top_down_tail(out, r0.next_len, bits, rd, 3u8),
@@ -1293,8 +1268,7 @@ public machine append_materialize_top_down(
 machine rounding_fpcr_mode(
     rounding: u8
 ) -> u16
-    ensures result <= 3u16
-{
+    ensures result <= 3u16 {
     transition {
         rounding == ROUND_TOWARD_ZERO -> 3u16,
         rounding == ROUND_TOWARD_POS_INF -> 1u16,
@@ -1311,8 +1285,7 @@ machine append_directed_wrap(
     op_word: u32
 ) -> |io|::AppendBytesResult
     requires pos <= out.length && res <= 30u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let mode: u16 = rounding_fpcr_mode(rounding);
     let r0: |io|::AppendBytesResult = push_w4(
         out,
@@ -1342,8 +1315,7 @@ machine word_f_cmge(
     vn: u8,
     vm: u8
 ) -> u32
-    requires vd < 32u8 && vn < 32u8 && vm < 32u8
-{
+    requires vd < 32u8 && vn < 32u8 && vm < 32u8 {
     let dbit: u32 = match double {
         true -> 1u32 << 22u32,
         _ -> 0u32
@@ -1356,8 +1328,7 @@ machine word_ror_self(
     rd: u8,
     shift: u8
 ) -> u32
-    requires rd < 32u8 && shift < 64u8
-{
+    requires rd < 32u8 && shift < 64u8 {
     let base: u32 = match wide {
         true -> 0x93c00000u32,
         _ -> 0x13800000u32
@@ -1373,8 +1344,7 @@ machine encode_ieee_predicate(
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
     requires src <= 30u8 && res <= 30u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let exp_first: u8 = match double {
         true -> 52u8,
         _ -> 23u8
@@ -1470,8 +1440,7 @@ machine encode_ieee_classify(
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
     requires src <= 30u8 && res <= 30u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let restore: u32 = |sfs|::word_fmov_to_g(true, res, REG_L);
     let exp_first: u8 = match double {
         true -> 52u8,
@@ -1593,8 +1562,7 @@ machine append_trunc_bound_check(
     res: u8
 ) -> |io|::AppendBytesResult
     requires pos <= out.length && left_v < 32u8 && right_v < 32u8 && res <= 30u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let r0: |io|::AppendBytesResult = append_materialize_top_down(out, pos, bound, res);
     transition r0.ok && r0.next_len <= out.length {
         true -> {
@@ -1618,8 +1586,7 @@ machine append_trunc_bound_check(
 machine int_carrier_bits(
     carrier: u8
 ) -> u8
-    ensures result == 8u8 || result == 16u8 || result == 32u8 || result == 64u8
-{
+    ensures result == 8u8 || result == 16u8 || result == 32u8 || result == 64u8 {
     transition {
         carrier == |sfs|::CARRIER_U8 || carrier == |sfs|::CARRIER_I8 -> 8u8,
         carrier == |sfs|::CARRIER_U16 || carrier == |sfs|::CARRIER_I16 -> 16u8,
@@ -1642,8 +1609,7 @@ machine encode_trapping_trunc(
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
     requires src <= 30u8 && res <= 30u8 && carrier <= |sfs|::CARRIER_I64
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let p0: |io|::AppendBytesResult = match double {
         true -> push_w(out, 0u64, |sfs|::word_fmov_to_v(true, REG_L, src)),
         _ -> push_w2(out, 0u64, |sfs|::word_fmov_to_v(false, REG_L, src), |sfs|::word_f_one(false, 5u32, REG_L, REG_L))
@@ -1718,8 +1684,7 @@ machine encode_narrow_trunc(
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
     requires src <= 30u8 && res <= 30u8 && carrier <= |sfs|::CARRIER_I64
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let p0: |io|::AppendBytesResult = match double {
         true -> push_w(out, 0u64, |sfs|::word_fmov_to_v(true, REG_L, src)),
         _ -> push_w2(out, 0u64, |sfs|::word_fmov_to_v(false, REG_L, src), |sfs|::word_f_one(false, 5u32, REG_L, REG_L))
@@ -1774,8 +1739,7 @@ machine encode_narrow_trunc(
 machine ieee_binary_op_code(
     op: u8
 ) -> u32
-    ensures result <= 3u32
-{
+    ensures result <= 3u32 {
     transition {
         op == IEEE_MUL || op == IEEE_DIRECTED_MUL -> 0u32,
         op == IEEE_DIV || op == IEEE_DIRECTED_DIV -> 1u32,
@@ -1793,8 +1757,7 @@ machine encode_ieee_compare(
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
     requires lhs <= 30u8 && rhs <= 30u8 && res <= 30u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     transition cmp_rel > |sfs|::FLOAT_REL_GE {
         true -> fail_at(0u64),
         _ -> {
@@ -1842,8 +1805,7 @@ public machine encode_ieee_float_arithmetic(
     res: u8,
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     transition r0 <= 30u8 && r1 <= 30u8 && r2 <= 30u8 && res <= 30u8 && rounding <= ROUND_TOWARD_NEG_INF && int_carrier <= |sfs|::CARRIER_I64 {
         true -> {
             transition {

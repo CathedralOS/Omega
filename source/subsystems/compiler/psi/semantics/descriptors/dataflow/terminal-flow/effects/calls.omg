@@ -56,8 +56,7 @@ machine scan_boundary_selection_loop(
 ) -> BoundarySelectionOutcome
     requires selection_index <= selections.length
     reaches none
-    terminates by selections.length - selection_index
-{
+    terminates by selections.length - selection_index {
     match selection_index < selections.length {
         true -> {
             let row: BoundarySelectionRow = selections[selection_index];
@@ -92,8 +91,7 @@ public machine resolve_boundary_call_selection(
     selections: @[BoundarySelectionRow],
     target_boundary_id: u32
 ) -> BoundarySelectionOutcome
-    reaches none
-{
+    reaches none {
     scan_boundary_selection_loop(selections, 0u64, target_boundary_id, false, 0u32)
 }
 
@@ -105,8 +103,7 @@ machine realizations_contains_machine(
 ) -> bool
     requires realization_count <= realizations.length && realization_index <= realization_count
     reaches none
-    terminates by realization_count - realization_index
-{
+    terminates by realization_count - realization_index {
     match realization_index < realization_count {
         true -> {
             match realizations[realization_index] == target_machine_id {
@@ -129,8 +126,7 @@ machine collect_realizations_loop(
     requires descriptor_index <= descriptors.length && realization_count <= realizations.length
     ensures result.realization_count <= realizations.length
     reaches none
-    terminates by descriptors.length - descriptor_index
-{
+    terminates by descriptors.length - descriptor_index {
     match descriptor_index < descriptors.length {
         true -> {
             let descriptor: CallableDescriptorRow = descriptors[descriptor_index];
@@ -188,8 +184,7 @@ public machine collect_closed_callable_realizations(
     realizations: @mutable [u32]
 ) -> ClosedRealizationRoster
     ensures result.realization_count <= realizations.length
-    reaches none
-{
+    reaches none {
     collect_realizations_loop(descriptors, 0u64, target_contract_id, caller_machine_id, realizations, 0u64)
 }
 
@@ -203,8 +198,7 @@ machine scan_restoration_path_loop(
 ) -> MutableRestorationPathDecision
     requires segment_index <= segments.length
     reaches none
-    terminates by segments.length - segment_index
-{
+    terminates by segments.length - segment_index {
     match segment_index < segments.length {
         true -> {
             let segment_kind: u8 = segments[segment_index];
@@ -253,8 +247,7 @@ public machine classify_mutable_call_restoration_path(
     segments: @[u8],
     prefix_tip_is_fixed_array: bool
 ) -> MutableRestorationPathDecision
-    reaches none
-{
+    reaches none {
     match actual_access == |storage_writes|::ACCESS_MUTABLE_BORROW && formal_access == |storage_writes|::ACCESS_MUTABLE_BORROW && formal_has_qualifications {
         true -> {
             let last_index: u64 = match segments.length > 0u64 {
@@ -283,8 +276,7 @@ public machine opaque_call_skips_slot_overwrite(
     path_is_empty: bool,
     formal_matches_borrowed_view: bool
 ) -> bool
-    reaches none
-{
+    reaches none {
     actual_access == |storage_writes|::ACCESS_SHARED_BORROW || (actual_access != |storage_writes|::ACCESS_OWNED && (indexes_behind_view || (slot_kind_tracks_views
         && (root_is_borrowed_view || (path_is_empty && formal_matches_borrowed_view)))))
 }

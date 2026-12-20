@@ -78,8 +78,7 @@ public trait AegraphBridgeTests {
 public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap;
 
 public machine with_bufs<const Test: TestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: TestBufs;
     Test(@mutable bufs);
 }
@@ -87,8 +86,7 @@ public machine with_bufs<const Test: TestFn>()
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         _ -> {
@@ -133,8 +131,7 @@ machine zero_u8_buf(
     idx: u64
 ) -> u64
     requires idx <= buf.length
-    terminates by buf.length - idx
-{
+    terminates by buf.length - idx {
     transition idx >= buf.length {
         true -> 0u64,
         false -> {
@@ -149,8 +146,7 @@ machine zero_u32_buf(
     idx: u64
 ) -> u64
     requires idx <= buf.length
-    terminates by buf.length - idx
-{
+    terminates by buf.length - idx {
     transition idx >= buf.length {
         true -> 0u64,
         false -> {
@@ -166,8 +162,7 @@ machine fill_u32_buf(
     idx: u64
 ) -> u64
     requires idx <= buf.length
-    terminates by buf.length - idx
-{
+    terminates by buf.length - idx {
     transition idx >= buf.length {
         true -> 0u64,
         false -> {
@@ -183,8 +178,7 @@ machine fill_u64_buf(
     idx: u64
 ) -> u64
     requires idx <= buf.length
-    terminates by buf.length - idx
-{
+    terminates by buf.length - idx {
     transition idx >= buf.length {
         true -> 0u64,
         false -> {
@@ -199,8 +193,7 @@ machine fill_u64_buf(
 public machine test_live_implicit_units_and_region_partitioning(
     bufs: @mutable TestBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     _ = zero_u8_buf(@mutable bufs.known_const_valid[..], 0u64);
     _ = zero_u32_buf(@mutable bufs.def_count[..], 0u64);
     bufs.def_count[1u64] = 1u32;
@@ -257,8 +250,7 @@ public machine test_live_implicit_units_and_region_partitioning(
 public machine test_peak_live_regs_and_acceptance_and_ext_overlap(
     bufs: @mutable TestBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     _ = zero_u8_buf(@mutable bufs.defined_in_region[..], 0u64);
     // Original region computes asymmetric tree in high-pressure order (peak = 3):
     // [0] v4 = f(ext0)
@@ -337,8 +329,7 @@ public machine test_peak_live_regs_and_acceptance_and_ext_overlap(
 public machine test_sync_vreg_origins_and_entry_fixed_view_reanchor(
     bufs: @mutable TestBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     _ = fill_u32_buf(@mutable bufs.defining_inst[..], |rp|::NONE_U32, 0u64);
     _ = zero_u8_buf(@mutable bufs.surviving_insts[..], 0u64);
 
@@ -388,8 +379,7 @@ public machine test_sync_vreg_origins_and_entry_fixed_view_reanchor(
 public machine test_visibility_foldable_tail_accepts_safe_separators_and_rejects_hazards(
     bufs: @mutable TestBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.live_after[0u64] = 0u64;
     // Block: [0: shl v2 = v0 << 3, 1: load64 v3 = [v1], 2: add v4 = v2 + v3]
     let prod: |vis|::VisibilityInst = |vis|::VisibilityInst {
@@ -567,8 +557,7 @@ public machine test_visibility_foldable_tail_accepts_safe_separators_and_rejects
 public machine test_collect_region_live_units_and_clobber_check(
     bufs: @mutable TestBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.insts[0u64] = |rp|::BridgeInst {
         id: 1u32,
         kind: |rp|::BK_PURE,
@@ -640,8 +629,7 @@ public machine test_collect_region_live_units_and_clobber_check(
 public machine test_vreg_range_csr_worklist_propagation(
     bufs: @mutable TestBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // Reverse-ordered 4-step range chain starting from v0 in [16, 120]:
     //   prop 0: v4 = shr_u(v3, 2)    -> narrows to [4, 30]
     //   prop 1: v3 = and_mask(v2, 8) -> narrows to [16, 120]
@@ -756,8 +744,7 @@ machine mk_op_node(
 public machine test_placement_reorders_and_breaks_overwrite_cycles(
     bufs: @mutable TestBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // Case 1: `an_input_copy_can_precede_an_independent_constant`
     // Class 0 = Const(1), Class 1 = External(v0). Roots = [0, 1, 1].
     let nodes1: [|pl|::PlacementNode; 2] = [
@@ -914,8 +901,7 @@ public machine test_placement_reorders_and_breaks_overwrite_cycles(
 public machine test_placement_rematerialization_mixed_vector_and_home_upgrade(
     bufs: @mutable TestBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // Case 1: `read_before_rematerializing_a_live_input`
     // Class 0 = Ext(v0, lit=1), Class 1 = Ext(v1), Class 2 = Add(0, 1). Roots = [0, 2].
     let nodes1: [|pl|::PlacementNode; 3] = [
@@ -1187,8 +1173,7 @@ machine mk_flow_block(
 public machine test_flow_dominates_and_branch_bounds(
     bufs: @mutable TestBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Comparison classification (x86_64 zero cmp, arm64 u16 cmp, invalid flags/arity).
     let cmp_x86: |fd|::FlowTest = |fd|::flow_classify_comparison(|fd|::FlowComparisonInput {
         compare_read_count: 1u8,
@@ -1432,8 +1417,7 @@ public machine test_flow_dominates_and_branch_bounds(
 public machine test_shift_catalog_and_dominating_call_literal(
     bufs: @mutable TestBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Unmasked shift catalog (`shifts.rs::tests`):
     //    class 0: input~0 (reg 0), class 1: input~0 (reg 1),
     //    class 2: ShlImm(_, 8)~1@7(child=1) + MulImm(_, 256)~3@7(child=1)
@@ -1821,8 +1805,7 @@ machine mk_contract_row(
 public machine test_replay_outputs_and_origins_audit(
     bufs: @mutable TestBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. `outputs.rs::different_architectures_can_finish_in_reverse_order` + latest prior visit selection.
     //    Target 1 owns (0 -> 5, visit at 2 for machine 7); Target 0 owns (1 -> 4, visit at 3 for machine 9).
     let plans_rev: [|ra|::StagePlanRecord; 4] = [
@@ -2104,8 +2087,7 @@ machine mk_group_inst(
 public machine test_shared_literal_group_witness_and_placement(
     bufs: @mutable TestBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. `groups/tests.rs::tied_extension_source_has_one_permitted_realization` (ARM64):
     //    orig: r4 = SelectEq(r1, r2); r5 = ZeroExtendU8(r3); r6 = Copy(r5); r7 = Copy(r4)
     //    premises: r1=1, r2=0, r3=1 (direct).
@@ -2289,8 +2271,7 @@ machine mk_xfer_inst(
 public machine test_copy_transfer_replay_pricing_identities_and_dataflow(
     bufs: @mutable TestBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // A live copy through a dead temporary may be shortened. Redirecting
     // it, corrupting another register, or claiming a redundant write is
     // minimal must fail.
@@ -2407,8 +2388,7 @@ machine check_logical_shift_threshold_loop(
 )
     requires count <= 64u8
     terminates by 64u8 - count
-    crashes? Trap
-{
+    crashes? Trap {
     transition count < 64u8 {
         true -> {
             |av|::algebra_reset(ws);
@@ -2439,8 +2419,7 @@ machine check_logical_shift_threshold_loop(
 public machine test_algebra_values_polynomials_bounds_and_rewrites(
     bufs: @mutable TestBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Exact logical-shift-to-zero threshold for all legal shifts 1..64 (`values/tests.rs`).
     check_logical_shift_threshold_loop(@mutable bufs.alg_ws, 1u8);
 
@@ -2662,8 +2641,7 @@ machine mk_mix_input(
 public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
     bufs: @mutable TestBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. x86_64 scalar arithmetic + PackedMaterializeZero (from `isolated.rs`).
     let x86_orig: [|pir|::MixedInstRow; 4] = [
         mk_mix_row(3u32, 3u32, |pir|::MIX_OP_MUL, 2u8, 4u32, 5u32, 0u16, 6u32, 1u32, 0u64, 7u32, true, 96u32),
@@ -3959,8 +3937,7 @@ machine mk_preg_form(
 public machine test_packed_regions_and_literal_transfers_replay(
     bufs: @mutable TestBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let no_prems: [|prr|::PackedPremiseLiteral; 0] = [];
     let no_leaves: [u32; 0] = [];
     let no_cutoffs: [u64; 0] = [];
@@ -4215,8 +4192,7 @@ machine check_bound_operation(
     right: u32,
     expected: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let fact: |cc|::ExactFact = |cc|::ExactFact {
         obligation_id: 3u32,
         digest0: 1u64,
@@ -4287,8 +4263,7 @@ machine check_bound_operation(
 public machine test_indexed_masked_arithmetic(
     bufs: @mutable TestBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     |av|::algebra_reset(@mutable bufs.alg_ws);
     let input: |av|::AlgebraValueResult = |av|::algebra_input(@mutable bufs.alg_ws, 1u32);
     let masked: |av|::AlgebraValueResult = |av|::algebra_unary(@mutable bufs.alg_ws, |av|::UNARY_OP_MASK, 4u8, input.value_id);
@@ -4528,8 +4503,7 @@ public machine test_indexed_masked_arithmetic(
 public machine test_correspondence_binary_facts_and_single_packed(
     bufs: @mutable TestBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. `binary.rs`: single-instruction binary choice & effects check.
     let bin_orig: [|cc|::BinaryRow; 1] = [|cc|::BinaryRow { op_kind: |cc|::BIN_OP_SUB, read_count: 2u8, read0: 10u32, read1: 11u32, uses: 1u32, has_bytes: true, encoded_bytes: 6u32 }];
     let no_lits: [|cc|::BinaryLiteralEntry; 0] = [];
@@ -4915,8 +4889,7 @@ machine has_kb_union_loop(
     target_class: u32
 ) -> bool
     requires entry_index <= count
-    terminates by count - entry_index
-{
+    terminates by count - entry_index {
     match entry_index < count && entry_index < |kb|::KB_MAX_OUTPUTS {
         true -> {
             let item: |kb|::KnownBitsUnion = ws.unions[entry_index];
@@ -4936,8 +4909,7 @@ machine has_kb_union_for_class_loop(
     class_id: u32
 ) -> bool
     requires entry_index <= count
-    terminates by count - entry_index
-{
+    terminates by count - entry_index {
     match entry_index < count && entry_index < |kb|::KB_MAX_OUTPUTS {
         true ->
             match ws.unions[entry_index].class_id == class_id {
@@ -4955,8 +4927,7 @@ machine has_kb_equiv_for_class_loop(
     class_id: u32
 ) -> bool
     requires entry_index <= count
-    terminates by count - entry_index
-{
+    terminates by count - entry_index {
     match entry_index < count && entry_index < |kb|::KB_MAX_OUTPUTS {
         true ->
             match ws.equivs[entry_index].class_id == class_id {
@@ -4975,8 +4946,7 @@ machine has_kb_const_equiv_loop(
     const_value: u64
 ) -> bool
     requires entry_index <= count
-    terminates by count - entry_index
-{
+    terminates by count - entry_index {
     match entry_index < count && entry_index < |kb|::KB_MAX_OUTPUTS {
         true -> {
             let item: |kb|::KnownBitsEquiv = ws.equivs[entry_index];
@@ -4998,8 +4968,7 @@ machine has_kb_or_equiv_loop(
     arg1: u32
 ) -> bool
     requires entry_index <= count
-    terminates by count - entry_index
-{
+    terminates by count - entry_index {
     match entry_index < count && entry_index < |kb|::KB_MAX_OUTPUTS {
         true -> {
             let item: |kb|::KnownBitsEquiv = ws.equivs[entry_index];
@@ -5025,8 +4994,7 @@ machine verify_extract_widths_loop(
     requires shift <= 63u64
     requires max_width <= 64u64
     terminates by max_width - width
-    crashes? Trap
-{
+    crashes? Trap {
     transition width < max_width {
         true -> {
             let actual_width: u64 = width + 1u64;
@@ -5072,8 +5040,7 @@ machine verify_extract_shifts_loop(
 )
     requires shift <= 64u64
     terminates by 64u64 - shift
-    crashes? Trap
-{
+    crashes? Trap {
     transition shift < 64u64 {
         true -> {
             match shift >= 1u64 {
@@ -5096,8 +5063,7 @@ machine verify_three_bit_concrete_y_loop(
     acc: |kb|::KnownBits
 ) -> |kb|::KnownBits
     requires y <= 8u64
-    terminates by 8u64 - y
-{
+    terminates by 8u64 - y {
     match y < 8u64 {
         true -> {
             let next_acc: |kb|::KnownBits = match (y & zb) == 0u64 && (y & ob) == ob {
@@ -5125,8 +5091,7 @@ machine verify_three_bit_concrete_x_loop(
     acc: |kb|::KnownBits
 ) -> |kb|::KnownBits
     requires x <= 8u64
-    terminates by 8u64 - x
-{
+    terminates by 8u64 - x {
     match x < 8u64 {
         true -> {
             let next_acc: |kb|::KnownBits = match (x & za) == 0u64 && (x & oa) == oa {
@@ -5144,8 +5109,7 @@ machine verify_three_bit_add_loop(
 )
     requires state_index <= 4096u64
     terminates by 4096u64 - state_index
-    crashes? Trap
-{
+    crashes? Trap {
     transition state_index < 4096u64 {
         true -> {
             let za: u64 = (state_index >> 9u64) & 7u64;
@@ -5186,8 +5150,7 @@ machine verify_three_bit_add_loop(
 public machine test_known_bits_and_entry_ranges(
     bufs: @mutable TestBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Exhaustive 3-bit concrete addition carry check + wrap-around `u64::MAX + 1 == 0`.
     verify_three_bit_add_loop(0u64);
     require_true(|kb|::known_bits_equal(
@@ -5534,8 +5497,7 @@ machine mk_bind_reg(
 public machine test_bindings_and_arguments_audit(
     bufs: @mutable TestBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Placement & provenance audit (`bindings.rs::placement_tests::output_references_remain_attached_to_their_instruction`).
     let reg_ops: [u64; 3] = [101u64, 102u64, 103u64];
     let region: [|ba|::BindingSite; 3] = [
@@ -5931,8 +5893,7 @@ public machine test_bindings_and_arguments_audit(
 public machine test_visits_and_arm_inputs_audit(
     bufs: @mutable TestBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. `direct_arguments_use_the_recorded_arm64_destinations` (`visits.rs:750`):
     //    X0 (view 0) + optional Stack indirect placement -> accepted; X15 (view 30) -> accepted;
     //    X8 / X19 -> rejected (`UNKNOWN_ARM_REG`); wrong view / scalar type / value ID -> rejected.
@@ -6264,8 +6225,7 @@ machine fill_sealed_domain_bytes_loop(
 ) -> u64
     requires byte_cursor <= |sa|::SEALED_DOMAIN_LEN
     requires |sa|::SEALED_DOMAIN_LEN <= out_bytes.length
-    terminates by |sa|::SEALED_DOMAIN_LEN - byte_cursor
-{
+    terminates by |sa|::SEALED_DOMAIN_LEN - byte_cursor {
     match byte_cursor >= |sa|::SEALED_DOMAIN_LEN {
         true -> byte_cursor,
         false -> {
@@ -6283,8 +6243,7 @@ machine encode_bytes_to_hex_loop(
 ) -> u64
     requires byte_cursor <= byte_limit
     requires byte_limit <= raw_bytes.length
-    terminates by byte_limit - byte_cursor
-{
+    terminates by byte_limit - byte_cursor {
     match byte_cursor >= byte_limit {
         true -> byte_cursor,
         false ->
@@ -6313,8 +6272,7 @@ machine encode_bytes_to_hex_loop(
 public machine test_sealed_invocations_audit(
     bufs: @mutable TestBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // Build canonical 182-byte envelope prefix: 32-byte domain + 142-byte metadata + 8-byte LE entry machine id (1).
     mutable envelope_raw: [u8; 182];
     _ = zero_u8_buf(@mutable envelope_raw[..], 0u64);
@@ -6662,8 +6620,7 @@ machine verify_matrix_cases_loop(
     workspace: @mutable |bmr|::ByteMatrixAndReportWorkspace
 ) -> bool
     requires case_cursor <= case_limit
-    terminates by case_limit - case_cursor
-{
+    terminates by case_limit - case_cursor {
     match case_cursor >= case_limit {
         true -> true,
         false -> {
@@ -6700,8 +6657,7 @@ machine cost_err(
 public machine test_byte_matrix_and_report(
     bufs: @mutable TestBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Verify all 32 coprime-stride cases (covers every scale_by_five x branch x demand).
     require_true(verify_matrix_cases_loop(0u64, 32u64, @mutable bufs.matrix_ws));
 
@@ -6854,8 +6810,7 @@ public machine test_byte_matrix_and_report(
 public machine test_byte_capture_and_dag_profile(
     bufs: @mutable TestBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Capture graph: 4 classes (3 unioned -> 2), 2 roots [3, 0], schedule [0, 1, 2].
     //    Class 0: external leaf vreg 5 (node 10, lat 0)
     //    Class 1: internal unary(0) (node 11, lat 2)
@@ -7214,8 +7169,7 @@ public machine test_byte_capture_and_dag_profile(
 public machine test_byte_sites_and_invocations(
     bufs: @mutable TestBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Excluded producers supply evidence without joining the region (`byte_sites.rs:249`)
     //    and invocation evidence retains call/load width at excluded sites (`byte_sites.rs:512`).
     let excluded_sites: [u8; 3] = [
@@ -7657,8 +7611,7 @@ machine check_foreign_site_mutations(
     origins_ok: @[|ba|::RegisterOriginMeta]
 )
     requires sites_ok.length == 3u64
-    crashes? Trap
-{
+    crashes? Trap {
     // Matching registers cannot turn arithmetic into a foreign call.
     mutable replaced: [|ba|::BindingSite; 3] = [sites_ok[0u64], sites_ok[1u64], sites_ok[2u64]];
     replaced[0u64].kind = |ba|::BIND_SITE_SIGN_EXTEND_I32;
@@ -7684,8 +7637,7 @@ machine check_foreign_site_mutations(
 public machine test_foreign_result_chain_and_known_bits_bounds_fail_closed(
     bufs: @mutable TestBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. `known_bits_from_bounds` fails closed on inverted bounds (min > max).
     let inv_kb: |kb|::KnownBits = |kb|::known_bits_from_bounds(20u64, 10u64);
     require_true(inv_kb.known_zeros == 0u64 && inv_kb.known_ones == 0u64);
@@ -7963,8 +7915,7 @@ public machine test_foreign_result_chain_and_known_bits_bounds_fail_closed(
 public machine test_flow_erased_unsigned_sum_and_increment_bounds(
     bufs: @mutable TestBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Two-register unsigned CompareI64 literal classification (`flow.rs::comparison` #17834).
     let cmp_in: |fd|::FlowTwoRegCompareInput = |fd|::FlowTwoRegCompareInput {
         compare_read_count: 2u8,
@@ -8435,8 +8386,7 @@ public machine test_flow_erased_unsigned_sum_and_increment_bounds(
 public machine test_foreign_pointer_exports_and_masked_array_direct_stores(
     _bufs: @mutable TestBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Retained foreign pointer exports (#18062):
     // X86_64 wrapper with 1 scalar param + structural ordinal 1 -> arg_index 2 -> X86Rdx (view 15).
     let x86_res: |ba|::ForeignWrapperExportResult = |ba|::validate_foreign_wrapper_export(|ba|::ForeignWrapperExportInput {
@@ -8604,8 +8554,7 @@ public machine test_foreign_pointer_exports_and_masked_array_direct_stores(
 public machine test_known_bits_contradictory_masks_fail_closed(
     bufs: @mutable TestBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let bad_bits: |kb|::KnownBits = |kb|::KnownBits { known_zeros: |kb|::ALL_ONES_U64, known_ones: 1u64 };
     let good_const: |kb|::KnownBits = |kb|::known_bits_constant(4u64);
 
@@ -8669,8 +8618,7 @@ public machine test_known_bits_contradictory_masks_fail_closed(
 public machine test_known_bits_projection_width_contract_parity(
     bufs: @mutable TestBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. valid_projection_width admits 1..=64 for KB_OP_AND_MASK and only 8/16/32 for KB_OP_ZEXT.
     require_true(!|kb|::valid_projection_width(|kb|::KB_OP_AND_MASK, 0u8));
     require_true(|kb|::valid_projection_width(|kb|::KB_OP_AND_MASK, 1u8));
@@ -8749,8 +8697,7 @@ public machine test_known_bits_projection_width_contract_parity(
 public machine test_wired_all_aegraph_bridge_entrypoints(
     bufs: @mutable TestBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. placement
     require_true(|abe|::ab_slot_mask_is_empty(|abe|::ab_slot_mask_zero()));
     require_true(!|abe|::ab_slot_mask_is_empty(|abe|::ab_slot_mask_bit(5u64)));
@@ -8924,8 +8871,7 @@ machine init_flow_80_blocks_loop(
     requires guards.length == 80u64
     requires block_starts.length == 81u64
     requires idx <= 80u64
-    terminates by 80u64 - idx
-{
+    terminates by 80u64 - idx {
     transition idx < 80u64 {
         false -> {
             block_starts[80u64] = 162u64;
@@ -8974,8 +8920,7 @@ machine init_flow_162_rows_loop(
 )
     requires rows.length == 162u64
     requires idx <= 162u64
-    terminates by 162u64 - idx
-{
+    terminates by 162u64 - idx {
     transition idx < 162u64 {
         false -> {},
         true -> {
@@ -8996,8 +8941,7 @@ machine init_flow_162_rows_loop(
 public machine test_flow_dominance_unbounded_slices(
     bufs: @mutable TestBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     mutable blocks: [|fd|::FlowBlockSpec; 80];
     mutable guards: [|fd|::FlowUnsignedGuard; 80];
     mutable block_starts: [u64; 81];
@@ -9243,8 +9187,7 @@ public machine test_aegraph_bridge_cases(
     bufs: @mutable TestBufs
 )
     satisfies AegraphBridgeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     test_live_implicit_units_and_region_partitioning(bufs);
     with_bufs::<test_peak_live_regs_and_acceptance_and_ext_overlap>();
     with_bufs::<test_sync_vreg_origins_and_entry_fixed_view_reanchor>();
@@ -9283,8 +9226,7 @@ public machine test_byte_capture_and_packed_zero_heapsorts(
     bufs: @mutable TestBufs
 )
     satisfies AegraphBridgeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.mix_ws.orig_zero_count = 0u64;
 
     // 1. 48 reverse-interleaved CaptureNodes with ties on shape_sort_key (groups of 4)
@@ -9322,8 +9264,7 @@ public machine test_byte_capture_and_packed_zero_heapsorts(
         idx: u64
     )
         requires idx <= 48u64 && nodes.length == 48u64 && alt_indices.length == 48u64
-        terminates by 48u64 - idx
-    {
+        terminates by 48u64 - idx {
         match idx < 48u64 {
             false -> {},
             true -> {
@@ -9356,8 +9297,7 @@ public machine test_byte_capture_and_packed_zero_heapsorts(
     )
         requires idx <= 48u64 && nodes.length == 48u64 && alt_indices.length == 48u64
         terminates by 48u64 - idx
-        crashes? Trap
-    {
+        crashes? Trap {
         match idx < 48u64 {
             false -> {},
             true -> {
@@ -9376,8 +9316,7 @@ public machine test_byte_capture_and_packed_zero_heapsorts(
         idx: u64
     )
         requires idx <= 48u64 && zeros.length == 52u64
-        terminates by 48u64 - idx
-    {
+        terminates by 48u64 - idx {
         match idx < 48u64 {
             false -> {},
             true -> {
@@ -9394,8 +9333,7 @@ public machine test_byte_capture_and_packed_zero_heapsorts(
     )
         requires idx <= 48u64 && zeros.length == 52u64
         terminates by 48u64 - idx
-        crashes? Trap
-    {
+        crashes? Trap {
         match idx < 48u64 {
             false -> {},
             true -> {
@@ -9410,8 +9348,7 @@ public machine test_known_bits_unbounded_slices(
     _bufs: @mutable TestBufs
 )
     satisfies AegraphBridgeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 80 e-classes (> legacy KB_MAX_CLASSES = 64):
     //   class 0: Const(0x0F)
     //   class 1: OtherGpr with range [0..255] (known_zeros = ~0xFF)
@@ -9595,8 +9532,7 @@ public machine test_known_bits_unbounded_slices(
         c: u64
     )
         requires out_classes.length == 80u64 && out_nodes.length == 308u64 && out_canon.length == 80u64 && c >= 4u64 && c <= 80u64
-        terminates by 80u64 - c
-    {
+        terminates by 80u64 - c {
         transition c < 80u64 {
             false -> {},
             true -> {
@@ -9662,8 +9598,7 @@ public machine test_copy_transfer_replay_unbounded_slices(
     _bufs: @mutable TestBufs
 )
     satisfies AegraphBridgeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 72 original rows (> XFER_MAX_ITEMS=64) with 75 distinct state registers,
     // 71 retained outputs (> 64), merged literal premises (r1=0, r2=0), and
     // a trailing dead copy (r200 = Copy(r999), uses=0) that prunes r999.
@@ -9814,8 +9749,7 @@ public machine test_copy_transfer_replay_unbounded_slices(
         idx: u64
     )
         requires out_orig.length == 72u64 && idx >= 2u64 && idx <= 71u64
-        terminates by 71u64 - idx
-    {
+        terminates by 71u64 - idx {
         transition idx < 71u64 {
             false -> {},
             true -> {
@@ -9830,8 +9764,7 @@ public machine test_copy_transfer_replay_unbounded_slices(
         idx: u64
     )
         requires out_ret.length == 71u64 && idx >= 1u64 && idx <= 71u64
-        terminates by 71u64 - idx
-    {
+        terminates by 71u64 - idx {
         transition idx < 71u64 {
             false -> {},
             true -> {
@@ -9846,8 +9779,7 @@ public machine test_copy_transfer_replay_unbounded_slices(
         idx: u64
     )
         requires out_chain.length == 70u64 && idx <= 70u64
-        terminates by 70u64 - idx
-    {
+        terminates by 70u64 - idx {
         transition idx < 70u64 {
             false -> {},
             true -> {
@@ -9874,8 +9806,7 @@ public machine test_shared_literal_group_unbounded_slices(
     _bufs: @mutable TestBufs
 )
     satisfies AegraphBridgeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 71 original rows (> GROUP_MAX_ITEMS=64) with 2 shared-literal premises (r1=1, r2=1),
     // 73 orig/placed state entries, 71 external demands, and 71 shared group outputs.
     let prems: [|slg|::GroupPremiseLiteral; 2] = [
@@ -10069,8 +10000,7 @@ public machine test_shared_literal_group_unbounded_slices(
         idx: u64
     )
         requires out_orig.length == 71u64 && idx >= 2u64 && idx <= 71u64
-        terminates by 71u64 - idx
-    {
+        terminates by 71u64 - idx {
         transition idx < 71u64 {
             false -> {},
             true -> {
@@ -10085,8 +10015,7 @@ public machine test_shared_literal_group_unbounded_slices(
         idx: u64
     )
         requires out_ret.length == 71u64 && idx >= 1u64 && idx <= 71u64
-        terminates by 71u64 - idx
-    {
+        terminates by 71u64 - idx {
         transition idx < 71u64 {
             false -> {},
             true -> {
@@ -10101,8 +10030,7 @@ public machine test_replay_audit_unbounded_slices(
     _bufs: @mutable TestBufs
 )
     satisfies AegraphBridgeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Part 1: 70 reverse-ordered stage plans, 70 visits, 70 outputs (> REPLAY_MAX_ITEMS=64).
     mutable plans: [|ra|::StagePlanRecord; 70];
     mutable visits: [|ra|::FunctionObservationRecord; 70];
@@ -10286,8 +10214,7 @@ public machine test_replay_audit_unbounded_slices(
             && out_vvals.length == 70u64
             && out_ovals.length == 70u64
             && idx <= 70u64
-        terminates by 70u64 - idx
-    {
+        terminates by 70u64 - idx {
         transition idx < 70u64 {
             false -> {},
             true -> {
@@ -10348,8 +10275,7 @@ public machine test_replay_audit_unbounded_slices(
             && out_outputs.length == 70u64
             && out_ohops.length == 70u64
             && idx <= 70u64
-        terminates by 70u64 - idx
-    {
+        terminates by 70u64 - idx {
         transition idx < 70u64 {
             false -> {},
             true -> {
@@ -10419,8 +10345,7 @@ public machine test_shift_catalog_and_call_literal_unbounded_slices(
     _bufs: @mutable TestBufs
 )
     satisfies AegraphBridgeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Part 1: 72-class e-graph (> SHIFT_MAX_CLASSES=64):
     //   class 0: Input leaf (reg 9)
     //   class 1: AND_MASK(width=5, cost_tag=1, 5B, child=0)
@@ -10597,8 +10522,7 @@ public machine test_shift_catalog_and_call_literal_unbounded_slices(
         cls: u64
     )
         requires out_classes.length == 72u64 && out_actions.length == 73u64 && cls >= 3u64 && cls <= 72u64
-        terminates by 72u64 - cls
-    {
+        terminates by 72u64 - cls {
         transition cls < 72u64 {
             false -> {},
             true -> {
@@ -10627,8 +10551,7 @@ public machine test_shift_catalog_and_call_literal_unbounded_slices(
         blk: u64
     )
         requires out_blocks.length == 70u64 && out_starts.length == 71u64 && out_regs.length == 70u64 && out_rows.length == 140u64 && blk <= 70u64
-        terminates by 70u64 - blk
-    {
+        terminates by 70u64 - blk {
         transition blk < 70u64 {
             false -> {},
             true -> {
@@ -10717,8 +10640,7 @@ public machine test_visits_and_arm_inputs_unbounded_slices(
     _bufs: @mutable TestBufs
 )
     satisfies AegraphBridgeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 70 distinct call-bearing blocks (> VISIT_MAX_ITEMS=64), each with 1 barrier call
     // and 1 non-call terminator = 140 sites (> 64), 70 calls (> 64), 70 ARM64 direct
     // machine contracts, and 70 recorded scalar inputs (> 64).
@@ -10865,8 +10787,7 @@ public machine test_visits_and_arm_inputs_unbounded_slices(
             && out_oprows.length == 140u64
             && out_regs.length == 70u64
             && idx <= 70u64
-        terminates by 70u64 - idx
-    {
+        terminates by 70u64 - idx {
         transition idx < 70u64 {
             false -> {},
             true -> {
@@ -10962,8 +10883,7 @@ public machine test_bindings_and_arguments_unbounded_slices(
     _bufs: @mutable TestBufs
 )
     satisfies AegraphBridgeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Part 1: 70-site region with 70 reverse-ordered provenance ops (> BIND_MAX_ITEMS=64),
     // 70 retained rows (35 original outputs + 35 fresh scratch allocations), followed by a
     // second region adding 35 more fresh scratch allocations (70 total scratch > 64).
@@ -11092,8 +11012,7 @@ public machine test_bindings_and_arguments_unbounded_slices(
         idx: u64
     )
         requires out_region.length == 70u64 && out_reg_ops.length == 70u64 && out_ret.length == 70u64 && out_ret_ops.length == 104u64 && idx <= 70u64
-        terminates by 70u64 - idx
-    {
+        terminates by 70u64 - idx {
         transition idx < 70u64 {
             false -> {},
             true -> {
@@ -11157,8 +11076,7 @@ public machine test_bindings_and_arguments_unbounded_slices(
         idx: u64
     )
         requires rows.length == 70u64 && idx >= 35u64 && idx <= 70u64
-        terminates by 70u64 - idx
-    {
+        terminates by 70u64 - idx {
         transition idx < 70u64 {
             false -> {},
             true -> {
@@ -11175,8 +11093,7 @@ public machine test_bindings_and_arguments_unbounded_slices(
         idx: u64
     )
         requires out_regs.length == 71u64 && out_rows.length == 71u64 && idx <= 71u64
-        terminates by 71u64 - idx
-    {
+        terminates by 71u64 - idx {
         transition idx < 71u64 {
             false -> {},
             true -> {
@@ -11263,8 +11180,7 @@ public machine test_byte_capture_and_dag_profile_unbounded_slices(
     _bufs: @mutable TestBufs
 )
     satisfies AegraphBridgeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Part 1: 70 classes (> CAPTURE_MAX_CLASSES=32), 40 external leaves (> CAPTURE_MAX_LEAVES=32),
     // 40 roots, and 52 alternatives in class 69 (> CAPTURE_MAX_NODES=48).
     mutable roots: [u32; 40];
@@ -11547,8 +11463,7 @@ public machine test_byte_capture_and_dag_profile_unbounded_slices(
             && out_ext_val.length == 40u64
             && out_live.length == 40u64
             && idx <= 121u64
-        terminates by 121u64 - idx
-    {
+        terminates by 121u64 - idx {
         transition idx < 121u64 {
             false -> {},
             true -> {
@@ -11655,8 +11570,7 @@ public machine test_byte_capture_and_dag_profile_unbounded_slices(
         idx: u64
     )
         requires out_insts.length == 70u64 && out_defs.length == 70u64 && out_edge_args.length == 70u64 && idx <= 70u64
-        terminates by 70u64 - idx
-    {
+        terminates by 70u64 - idx {
         transition idx < 70u64 {
             false -> {},
             true -> {
@@ -11712,8 +11626,7 @@ public machine test_packed_isolated_replay_unbounded_slices(
     _bufs: @mutable TestBufs
 )
     satisfies AegraphBridgeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Part 1: Branch A (AArch64 PackedCopy128Reg) with 70 packed copies (> MIX_MAX_ITEMS=64)
     // + 1 scalar literal = 71 rows, 71 classes, 71 roots, 284 total bytes.
     mutable c_orig: [|pir|::MixedInstRow; 71];
@@ -11917,8 +11830,7 @@ public machine test_packed_isolated_replay_unbounded_slices(
             && out_forms.length == 71u64
             && out_picks.length == 71u64
             && idx <= 71u64
-        terminates by 71u64 - idx
-    {
+        terminates by 71u64 - idx {
         transition idx < 71u64 {
             false -> {},
             true -> {
@@ -11955,8 +11867,7 @@ public machine test_packed_isolated_replay_unbounded_slices(
         idx: u64
     )
         requires out_orig.length == 71u64 && out_ret.length == 71u64 && out_demands.length == 71u64 && out_roots.length == 71u64 && idx <= 71u64
-        terminates by 71u64 - idx
-    {
+        terminates by 71u64 - idx {
         transition idx < 71u64 {
             false -> {},
             true -> {
@@ -12014,8 +11925,7 @@ public machine test_packed_regions_replay_unbounded_slices(
     _bufs: @mutable TestBufs
 )
     satisfies AegraphBridgeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Shared unbounded scratch slices (> PREG_MAX_ITEMS=64).
     mutable terms: [|prr|::PackedTerm; 144];
     mutable inputs: [|prr|::PackedRegBinding; 72];
@@ -12512,8 +12422,7 @@ public machine test_packed_regions_replay_unbounded_slices(
             && out_picks.length == 71u64
             && out_roots.length == 70u64
             && idx <= 71u64
-        terminates by 71u64 - idx
-    {
+        terminates by 71u64 - idx {
         transition idx < 71u64 {
             false -> {},
             true -> {
@@ -12588,8 +12497,7 @@ public machine test_packed_regions_replay_unbounded_slices(
             && out_leaves.length == 70u64
             && out_cutoffs.length == 70u64
             && idx <= 70u64
-        terminates by 70u64 - idx
-    {
+        terminates by 70u64 - idx {
         transition idx < 70u64 {
             false -> {},
             true -> {
@@ -12615,8 +12523,7 @@ public machine test_algebra_values_bitops_heapsort_and_bounds_slice(
     bufs: @mutable TestBufs
 )
     satisfies AegraphBridgeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Part 1: Verify O(1) binary-search `trailing_zeros_u64`, `trailing_ones_u64`, `leading_zeros_u64`
     // across all 64 single-bit / mask positions plus 0 and u64::MAX.
     require_true(|abe|::ab_trailing_zeros_u64(0u64) == 64u64 && |abe|::ab_trailing_zeros_u64(0xFFFFFFFFFFFFFFFFu64) == 0u64);
@@ -12674,8 +12581,7 @@ public machine test_algebra_values_bitops_heapsort_and_bounds_slice(
     )
         requires bit <= 64u64
         terminates by 64u64 - bit
-        crashes? Trap
-    {
+        crashes? Trap {
         transition bit < 64u64 {
             false -> {},
             true -> {
@@ -12697,8 +12603,7 @@ public machine test_algebra_values_bitops_heapsort_and_bounds_slice(
     )
         requires idx <= 12u64
         terminates by 12u64 - idx
-        crashes? Trap
-    {
+        crashes? Trap {
         transition idx < 12u64 {
             false -> {},
             true -> {
@@ -12723,8 +12628,7 @@ public machine test_algebra_values_bitops_heapsort_and_bounds_slice(
     )
         requires out_ids.length == 10u64 && idx <= 10u64
         terminates by 10u64 - idx
-        crashes? Trap
-    {
+        crashes? Trap {
         transition idx < 10u64 {
             false -> {},
             true -> {

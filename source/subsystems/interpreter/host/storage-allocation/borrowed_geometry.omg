@@ -52,8 +52,7 @@ machine copy_segments_loop(
     idx: u64
 )
     requires idx <= src.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     transition idx < src.length && idx < dst.length {
         false -> {},
         true -> {
@@ -76,8 +75,7 @@ machine validate_dims(
     idx: u64
 ) -> ValidateDimsResult
     requires idx <= dims.length
-    terminates by dims.length - idx
-{
+    terminates by dims.length - idx {
     transition idx < dims.length {
         false -> ValidateDimsResult { err: GEOM_OK, has_zero_dim: false },
         true -> {
@@ -129,8 +127,7 @@ machine compute_odometer_offset(
     acc: u64
 ) -> OffsetCalcResult
     requires idx <= dims.length
-    terminates by dims.length - idx
-{
+    terminates by dims.length - idx {
     transition idx < dims.length && idx < indices.length {
         false -> OffsetCalcResult { err: GEOM_OK, offset: acc },
         true -> {
@@ -157,8 +154,7 @@ machine zero_indices_loop(
     idx: u64
 )
     requires idx <= count && count <= indices.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -176,8 +172,7 @@ machine advance_odometer(
     indices: @mutable [u64],
     dim_plus_one: u64
 ) -> bool
-    terminates by dim_plus_one
-{
+    terminates by dim_plus_one {
     transition dim_plus_one == 0u64 {
         true -> false,
         false -> {
@@ -228,8 +223,7 @@ machine odometer_expand_loop(
     pool_len: u64
 ) -> ExpandResult
     requires cell_count <= 1048576u64
-    terminates by 1048576u64 - cell_count
-{
+    terminates by 1048576u64 - cell_count {
     let off_res: OffsetCalcResult = compute_odometer_offset(base_offset, dims, @indices[..], 0u64, base_offset);
     transition off_res.err != GEOM_OK {
         true -> ExpandResult {
@@ -323,8 +317,7 @@ machine path_cmp_at(
     idx: u64
 ) -> i8
     requires idx <= a.length
-    terminates by a.length - idx
-{
+    terminates by a.length - idx {
     transition idx < a.length && idx < b.length {
         false -> {
             transition a.length < b.length {
@@ -372,8 +365,7 @@ machine find_discriminator_range(
 ) -> u64
     requires lo <= records.length
     requires span <= records.length - lo
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> records.length,
         false -> {
@@ -469,8 +461,7 @@ machine check_active_from(
     pos: u64
 ) -> ActiveCheckResult
     requires pos <= path.length
-    terminates by path.length - pos
-{
+    terminates by path.length - pos {
     transition pos < path.length {
         false -> ActiveCheckResult { err: GEOM_OK, active: true },
         true -> {

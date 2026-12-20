@@ -541,8 +541,7 @@ public machine sequence_capacity(
         hi: u64
     ) -> OptU64Result
         requires lo <= hi && hi <= bs.length
-        terminates by hi - lo
-    {
+        terminates by hi - lo {
         transition lo < hi {
             true -> {
                 let mid: u64 = lo + (hi - lo) / 2u64;
@@ -874,8 +873,7 @@ public machine is_internal_vector128_type(
         found_idx: u64
     ) -> bool
         requires idx <= end && end <= fs.length && (!found || found_idx < fs.length)
-        terminates by end - idx
-    {
+        terminates by end - idx {
         transition idx < end {
             true -> {
                 let f: StructuralFieldDecl = fs[idx];
@@ -927,8 +925,7 @@ public machine empty_primitive_array(
         visited_count: u64
     ) -> bool
         requires visited_count <= ds.length
-        terminates by ds.length - visited_count
-    {
+        terminates by ds.length - visited_count {
         transition visited_count < ds.length && cur < ds.length {
             true -> {
                 let d: StructuralDecl = ds[cur];
@@ -958,8 +955,7 @@ machine is_package_witness(
         i: u64
     ) -> bool
         requires i <= ws.length
-        terminates by ws.length - i
-    {
+        terminates by ws.length - i {
         transition i < ws.length {
             true -> {
                 transition ws[i] == tid {
@@ -1003,8 +999,7 @@ public machine resolve_all_structural_shapes_into(
     out_pf_scratch: @mutable [|agg|::PackedFieldLayout],
     out_cr_scratch: @mutable [|geom|::U64SliceRange]
 )
-    requires decls.length <= out_states.length && decls.length <= out_shapes.length
-{
+    requires decls.length <= out_states.length && decls.length <= out_shapes.length {
     init_states(out_states, out_shapes, decls.length, 0u64);
     seed_exec_owners(decls, exec_owners, out_states, out_shapes, 0u64);
     run_rounds(
@@ -1039,8 +1034,7 @@ public machine resolve_all_structural_shapes_into(
         i: u64
     )
         requires n <= st.length && n <= sh.length && i <= n
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true -> {
                 st[i] = STATE_PENDING;
@@ -1059,8 +1053,7 @@ public machine resolve_all_structural_shapes_into(
         i: u64
     )
         requires ds.length <= st.length && ds.length <= sh.length && i <= owners.length
-        terminates by owners.length - i
-    {
+        terminates by owners.length - i {
         transition i < owners.length {
             true -> {
                 let h: ExecutionOwnerHome = owners[i];
@@ -1105,8 +1098,7 @@ public machine resolve_all_structural_shapes_into(
         rounds_left: u64
     )
         requires ds.length <= st.length && ds.length <= sh.length
-        terminates by rounds_left
-    {
+        terminates by rounds_left {
         transition rounds_left > 0u64 {
             true -> {
                 let progressed: bool = sweep(
@@ -1181,8 +1173,7 @@ public machine resolve_all_structural_shapes_into(
         progressed: bool
     ) -> bool
         requires ds.length <= st.length && ds.length <= sh.length && i <= ds.length
-        terminates by ds.length - i
-    {
+        terminates by ds.length - i {
         transition i < ds.length {
             true -> {
                 transition st[i] == STATE_PENDING {
@@ -1277,8 +1268,7 @@ public machine resolve_all_structural_shapes_into(
         out_cr_s: @mutable [|geom|::U64SliceRange],
         idx: u64
     ) -> bool
-        requires idx < ds.length && ds.length <= st.length && ds.length <= sh.length
-    {
+        requires idx < ds.length && ds.length <= st.length && ds.length <= sh.length {
         let d: StructuralDecl = ds[idx];
         transition {
             d.shape_kind == SHAPE_TYPE_PARAM -> {
@@ -1441,8 +1431,7 @@ public machine resolve_all_structural_shapes_into(
         idx: u64,
         d: StructuralDecl
     ) -> bool
-        requires idx < ds.length && ds.length <= st.length && ds.length <= sh.length
-    {
+        requires idx < ds.length && ds.length <= st.length && ds.length <= sh.length {
         transition d.array_extent_kind != EXTENT_LITERAL {
             true -> {
                 st[idx] = STATE_ERROR;
@@ -1519,8 +1508,7 @@ public machine resolve_all_structural_shapes_into(
         idx: u64,
         d: StructuralDecl
     ) -> bool
-        requires idx < ds.length && ds.length <= st.length && ds.length <= sh.length
-    {
+        requires idx < ds.length && ds.length <= st.length && ds.length <= sh.length {
         transition {
             d.record_storage == RECORD_STORAGE_TARGET_LAYOUT -> {
                 st[idx] = STATE_ERROR;
@@ -1578,8 +1566,7 @@ public machine resolve_all_structural_shapes_into(
         align: u16
     ) -> bool
         requires idx < ds.length && ds.length <= st.length && ds.length <= sh.length && fi <= fend && fend <= fs.length
-        terminates by fend - fi
-    {
+        terminates by fend - fi {
         transition fi < fend {
             true -> {
                 let f: StructuralFieldDecl = fs[fi];
@@ -1657,8 +1644,7 @@ public machine resolve_all_structural_shapes_into(
         align: u16,
         fshape: |voc|::ValueShape
     ) -> bool
-        requires idx < ds.length && ds.length <= st.length && ds.length <= sh.length && fi < fend && fend <= fs.length
-    {
+        requires idx < ds.length && ds.length <= st.length && ds.length <= sh.length && fi < fend && fend <= fs.length {
         let next_align: u16 = match fshape.alignment > align {
             true -> fshape.alignment,
             _ -> align
@@ -1686,8 +1672,7 @@ public machine resolve_all_structural_shapes_into(
         out_pos: u64
     ) -> CollectStatus
         requires ds.length <= st.length && ds.length <= sh.length && fi <= fend && fend <= fs.length && out_pos <= out_buf.length
-        terminates by fend - fi
-    {
+        terminates by fend - fi {
         transition fi < fend {
             true -> {
                 let f: StructuralFieldDecl = fs[fi];
@@ -1762,8 +1747,7 @@ public machine resolve_all_structural_shapes_into(
             && cend <= cs.length
             && cf_pos <= out_case_fields.length
             && case_out_idx <= out_case_ranges.length
-        terminates by cend - ci
-    {
+        terminates by cend - ci {
         transition ci < cend {
             true -> {
                 transition case_out_idx < out_case_ranges.length {
@@ -1841,8 +1825,7 @@ public machine resolve_all_structural_shapes_into(
         idx: u64,
         d: StructuralDecl
     ) -> bool
-        requires idx < ds.length && ds.length <= st.length && ds.length <= sh.length
-    {
+        requires idx < ds.length && ds.length <= st.length && ds.length <= sh.length {
         transition d.case_len == 0u64 {
             true -> {
                 st[idx] = STATE_ERROR;
@@ -2002,8 +1985,7 @@ public machine resolve_all_structural_shapes_into(
         i: u64
     )
         requires ds.length <= st.length && ds.length <= sh.length && i <= ds.length
-        terminates by ds.length - i
-    {
+        terminates by ds.length - i {
         transition i < ds.length {
             true -> {
                 transition st[i] == STATE_PENDING {
@@ -2031,8 +2013,7 @@ public machine resolve_all_structural_shapes(
     out_states: @mutable [u8],
     out_shapes: @mutable [ShapeResult]
 )
-    requires decls.length <= out_states.length && decls.length <= out_shapes.length
-{
+    requires decls.length <= out_states.length && decls.length <= out_shapes.length {
     mutable common_shapes: [|voc|::ValueShape; 16];
     mutable case_shapes: [|voc|::ValueShape; 32];
     mutable case_ranges: [|geom|::U64SliceRange; 16];
@@ -2087,8 +2068,7 @@ public machine field_storage_shape(
     field: StructuralFieldDecl,
     owner_id: u64
 ) -> ShapeResult
-    requires decls.length <= resolved.length
-{
+    requires decls.length <= resolved.length {
     transition {
         field.storage_kind == FIELD_STORAGE_NONE -> field_shape_from_resolved(resolved, field, owner_id),
         field.storage_kind == FIELD_STORAGE_FRAGMENTED -> shape_err(LAYOUT_ERR_INVALID_GEOMETRY, owner_id),
@@ -2155,8 +2135,7 @@ public machine field_placement(
     owner_idx: u64,
     conventional_offset: u32
 ) -> NativeFieldPlacementResult
-    requires decls.length <= resolved.length
-{
+    requires decls.length <= resolved.length {
     let fail: NativeFieldPlacementResult = NativeFieldPlacementResult {
         error: LAYOUT_ERR_INVALID_GEOMETRY,
         shape: |voc|::shape_integer(0u32, 0u16),
@@ -2269,8 +2248,7 @@ public machine scalar_array_storage(
     resolved: @[ShapeResult],
     root: u64
 ) -> ScalarArrayStorage
-    requires decls.length <= resolved.length
-{
+    requires decls.length <= resolved.length {
     walk(decls, resolved, root, root, true, 1u64, false, 0u64)
 
     machine invalid(
@@ -2297,8 +2275,7 @@ public machine scalar_array_storage(
         depth: u64
     ) -> ScalarArrayStorage
         requires ds.length <= res.length && depth <= ds.length
-        terminates by ds.length - depth
-    {
+        terminates by ds.length - depth {
         transition depth < ds.length && cur < ds.length && root_idx < ds.length {
             true -> {
                 let d: StructuralDecl = ds[cur];
@@ -2367,8 +2344,7 @@ public machine formal_storage_shape(
     root: u64,
     access: u8
 ) -> ShapeResult
-    requires decls.length <= resolved.length
-{
+    requires decls.length <= resolved.length {
     transition root < decls.length {
         true -> {
             let d: StructuralDecl = decls[root];
@@ -2398,8 +2374,7 @@ public machine internal_borrow_shape(
     resolved: @[ShapeResult],
     root: u64
 ) -> |voc|::OptValueShape
-    requires decls.length <= resolved.length
-{
+    requires decls.length <= resolved.length {
     let none: |voc|::OptValueShape = |voc|::OptValueShape { some: false, shape: |voc|::shape_integer(0u32, 0u16) };
     transition root < decls.length {
         true -> {
@@ -2434,8 +2409,7 @@ public machine structural_parameter_shape(
     access: u8,
     multiplicity: u8
 ) -> |voc|::OptValueShape
-    requires decls.length <= resolved.length
-{
+    requires decls.length <= resolved.length {
     let none: |voc|::OptValueShape = |voc|::OptValueShape { some: false, shape: |voc|::shape_integer(0u32, 0u16) };
     transition root < decls.length {
         true -> {

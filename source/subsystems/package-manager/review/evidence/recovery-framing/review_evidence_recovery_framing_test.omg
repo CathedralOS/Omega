@@ -17,8 +17,7 @@ public trait ReviewEvidenceRecoveryFramingTests {
 public data TestFn = machine(bufs: @mutable Bufs) crashes? Trap;
 
 public machine with_bufs<const Test: TestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: Bufs;
     Test(@mutable bufs);
 }
@@ -26,8 +25,7 @@ public machine with_bufs<const Test: TestFn>()
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         _ -> {
@@ -40,8 +38,7 @@ public machine test_binary_reader_and_identity(
     bufs: @mutable Bufs
 )
     satisfies ReviewEvidenceRecoveryFramingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Binary stream:
     // magic "OMG1" (4B) + u16(80) (2B) + bool(true) (1B) + seq(2, min=1, elem=8) (8B)
     // + service(applied=2, package=0, nonzero 32B digest, path="a", app="T")
@@ -154,8 +151,7 @@ public machine test_text_to_binary_framing(
     bufs: @mutable Bufs
 )
     satisfies ReviewEvidenceRecoveryFramingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let text: @[u8] = "omega_package_policy_text 1\nrecord pkg {\n  field magic {\n    fixed \"OMG1\"\n  }\n  field ver {\n    u16 80\n  }\n  field neg {\n    i64 -2\n  }\n  field flag {\n    bool true\n  }\n  field opt {\n    option none\n  }\n  field esc {\n    string \"a\\\"\\\\\\x0ab\"\n  }\n  field items {\n    sequence 1 {\n      item {\n        tag kind 7\n      }\n    }\n  }\n  field hash {\n    digest 0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20\n  }\n}\n";
     let lim: |framing|::RecoveryLimits = |framing|::RecoveryLimits {
         maximum_bytes: 512,

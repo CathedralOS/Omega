@@ -12,8 +12,7 @@ machine assert_eq_u64(
     actual: u64,
     expected: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match actual == expected {
         true -> {},
         false -> {
@@ -25,8 +24,7 @@ machine assert_eq_u64(
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -37,8 +35,7 @@ machine assert_true(
 
 public machine test_domain_theory_resolution_and_core_policies()
     satisfies Stage05TypingDomainsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_eq_u64(|dom|::core_policy_of_vocab(|dom|::VOCAB_WRAPPING), |dom|::POLICY_WRAPPING);
     assert_eq_u64(|dom|::core_policy_of_vocab(|dom|::VOCAB_SATURATING), |dom|::POLICY_SATURATING);
     assert_eq_u64(|dom|::core_policy_of_vocab(|dom|::VOCAB_TRAPPING), |dom|::POLICY_TRAPPING);
@@ -115,8 +112,7 @@ public machine test_domain_theory_resolution_and_core_policies()
 
 public machine test_refinement_chain_and_scalar_domain_cast()
     satisfies Stage05TypingDomainsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let nodes: [|dom|::DomainTheoryNode; 5] = [
         |dom|::DomainTheoryNode {
             domain_id: 10u64,
@@ -174,8 +170,7 @@ public machine test_refinement_chain_and_scalar_domain_cast()
 
 public machine test_parameter_storage_allocation_and_corrupt_identities()
     satisfies Stage05TypingDomainsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_slot: |tp|::ParameterStorageSlot = |tp|::ParameterStorageSlot {
         occupied: false,
         rigid_ordinal: 0u64,
@@ -266,8 +261,7 @@ public machine test_parameter_storage_allocation_and_corrupt_identities()
 
 public machine test_logical_parameter_fast_path_and_same_type_args()
     satisfies Stage05TypingDomainsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let records: [|tp|::RecordShapeTag; 2] = [
         |tp|::RecordShapeTag {
             is_type_parameter: false,
@@ -301,8 +295,7 @@ public machine test_logical_parameter_fast_path_and_same_type_args()
 
 public machine test_wired_all_typing_domains_entrypoints()
     satisfies Stage05TypingDomainsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // domains.omg through facade
     assert_eq_u64(|dom|::core_policy_of_vocab(|dom|::VOCAB_WRAPPING), |dom|::POLICY_WRAPPING);
     assert_eq_u64(|dom|::core_policy_of_vocab(|dom|::VOCAB_OTHER), |dom|::POLICY_NONE);
@@ -322,8 +315,7 @@ machine fill_domain_chain(
     node_index: u64
 )
     requires node_index <= nodes.length
-    terminates by nodes.length - node_index
-{
+    terminates by nodes.length - node_index {
     transition node_index < nodes.length {
         false -> {},
         true -> {
@@ -350,8 +342,7 @@ machine verify_domains_present(
 )
     requires node_index <= total_nodes
     terminates by total_nodes - node_index
-    crashes? Trap
-{
+    crashes? Trap {
     transition node_index < total_nodes {
         false -> {},
         true -> {
@@ -363,8 +354,7 @@ machine verify_domains_present(
 
 public machine test_domains_unbounded_slices_exceed_legacy_cap()
     satisfies Stage05TypingDomainsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 16-node refinement chain (> legacy DomainSet4 4-domain ceiling).
     mutable nodes: [|dom|::DomainTheoryNode; 16];
     fill_domain_chain(@mutable nodes[..], 0u64);

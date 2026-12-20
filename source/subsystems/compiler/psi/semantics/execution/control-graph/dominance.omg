@@ -52,8 +52,7 @@ public machine intersect(
     immediate: @[u64],
     limit: u64
 ) -> u64
-    requires limit <= 65u64 && limit <= immediate.length && first < limit && second < limit
-{
+    requires limit <= 65u64 && limit <= immediate.length && first < limit && second < limit {
     walk(first, second, immediate, limit)
 
     machine walk(
@@ -63,8 +62,7 @@ public machine intersect(
         limit: u64
     ) -> u64
         requires limit <= 65u64 && limit <= immediate.length && a < limit && b < limit
-        terminates by a + b
-    {
+        terminates by a + b {
         transition a != b {
             true ->
                 match a > b {
@@ -100,8 +98,7 @@ public machine ranked_immediate_dominators(
     count: u64,
     immediate_out: @mutable [u64]
 ) -> bool
-    requires count <= MAX_BLOCKS && count <= pred_masks.length && count <= ordered.length && count + 1u64 <= immediate_out.length
-{
+    requires count <= MAX_BLOCKS && count <= pred_masks.length && count <= ordered.length && count + 1u64 <= immediate_out.length {
     mutable positions: [u64; 64] = [
         NO_SLOT,
         NO_SLOT,
@@ -186,8 +183,7 @@ public machine ranked_immediate_dominators(
         i: u64
     ) -> bool
         requires count <= MAX_BLOCKS && count <= ordered.length && positions.length == MAX_BLOCKS && i <= count
-        terminates by count - i
-    {
+        terminates by count - i {
         transition i < count {
             true -> {
                 let block: u64 = ordered[i];
@@ -213,8 +209,7 @@ public machine ranked_immediate_dominators(
         b: u64
     ) -> bool
         requires count <= MAX_BLOCKS && count <= pred_masks.length && b <= count
-        terminates by count - b
-    {
+        terminates by count - b {
         transition b < count {
             true -> {
                 let valid_mask: u64 = match count == 64u64 {
@@ -238,8 +233,7 @@ public machine ranked_immediate_dominators(
         i: u64
     )
         requires count <= MAX_BLOCKS && positions.length == MAX_BLOCKS && count + 1u64 <= immediate_out.length && i <= count + 1u64
-        terminates by count + 1u64 - i
-    {
+        terminates by count + 1u64 - i {
         transition i < count + 1u64 {
             true -> {
                 immediate_out[i] = match i == 0u64 {
@@ -260,8 +254,7 @@ public machine ranked_immediate_dominators(
         b: u64
     )
         requires count <= MAX_BLOCKS && positions.length == MAX_BLOCKS && count + 1u64 <= immediate_out.length && b <= count
-        terminates by count - b
-    {
+        terminates by count - b {
         transition b < count {
             true -> {
                 match (roots_mask & bit_u64(b)) != 0u64 {
@@ -291,8 +284,7 @@ public machine ranked_immediate_dominators(
         common: u64
     ) -> u64
         requires count <= MAX_BLOCKS && positions.length == MAX_BLOCKS && count + 1u64 <= immediate_out.length && p <= count
-        terminates by count - p
-    {
+        terminates by count - p {
         transition p < count {
             true ->
                 match (preds & bit_u64(p)) == 0u64 {
@@ -336,8 +328,7 @@ public machine ranked_immediate_dominators(
             && positions.length == MAX_BLOCKS
             && count + 1u64 <= immediate_out.length
             && offset <= count
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset < count {
             true -> {
                 let block: u64 = ordered[offset];
@@ -384,8 +375,7 @@ public machine ranked_immediate_dominators(
             && positions.length == MAX_BLOCKS
             && count + 1u64 <= immediate_out.length
             && iter <= count + 1u64
-        terminates by count + 1u64 - iter
-    {
+        terminates by count + 1u64 - iter {
         transition iter < count + 1u64 {
             true -> {
                 let status: u32 = sweep(pred_masks, ordered, roots_mask, count, positions, immediate_out, 0u64, false);
@@ -408,8 +398,7 @@ public machine ranked_immediate_dominators(
         i: u64
     ) -> bool
         requires limit <= immediate_out.length && i <= limit
-        terminates by limit - i
-    {
+        terminates by limit - i {
         transition i < limit {
             true ->
                 match immediate_out[i] == NO_SLOT {
@@ -429,8 +418,7 @@ public machine dominance_forest(
     count: u64,
     nodes_out: @mutable [DominanceInterval]
 ) -> bool
-    requires count <= MAX_BLOCKS && count <= pred_masks.length && count <= ordered.length && count <= nodes_out.length
-{
+    requires count <= MAX_BLOCKS && count <= pred_masks.length && count <= ordered.length && count <= nodes_out.length {
     mutable immediate: [u64; 65] = [
         NO_SLOT,
         NO_SLOT,
@@ -792,8 +780,7 @@ public machine dominance_forest(
             && next_sibling.length == 65u64
             && pos >= 1u64
             && pos <= count + 1u64
-        terminates by count + 1u64 - pos
-    {
+        terminates by count + 1u64 - pos {
         transition pos <= count {
             true -> {
                 let parent: u64 = immediate[pos];
@@ -816,8 +803,7 @@ public machine dominance_forest(
         i: u64
     )
         requires count <= nodes_out.length && i <= count
-        terminates by count - i
-    {
+        terminates by count - i {
         transition i < count {
             true -> {
                 nodes_out[i] = empty_interval();
@@ -847,8 +833,7 @@ public machine dominance_forest(
             && stack_child.length == 65u64
             && sp <= 65u64
             && clock <= 256u64
-        terminates by 2u64 * (256u64 - clock) + sp
-    {
+        terminates by 2u64 * (256u64 - clock) + sp {
         transition sp > 0u64 {
             true -> {
                 let top: u64 = sp - 1u64;
@@ -949,8 +934,7 @@ public machine dominance_forest_rpo_u32_csr(
     requires count + 1u64 <= next_sibling.length
     requires count + 1u64 <= stack_parent.length
     requires count + 1u64 <= stack_child.length
-    requires count <= nodes_out.length
-{
+    requires count <= nodes_out.length {
     let bounds_ok: bool = predecessor_offsets[0u64] == 0u32 && (predecessor_offsets[count] as u64) == edge_count;
     let offsets_ok: bool = bounds_ok && check_monotone_offsets(predecessor_offsets, count, 0u64);
     let preds_ok: bool = offsets_ok && check_pred_slots(predecessors, edge_count, count, 0u64);
@@ -987,8 +971,7 @@ public machine dominance_forest_rpo_u32_csr(
         idx: u64
     ) -> bool
         requires count <= 1000000u64 && count + 1u64 <= offsets.length && idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             false -> true,
             true ->
@@ -1006,8 +989,7 @@ public machine dominance_forest_rpo_u32_csr(
         idx: u64
     ) -> bool
         requires edge_count <= preds.length && idx <= edge_count
-        terminates by edge_count - idx
-    {
+        terminates by edge_count - idx {
         transition idx < edge_count {
             false -> true,
             true ->
@@ -1025,8 +1007,7 @@ public machine dominance_forest_rpo_u32_csr(
         idx: u64
     )
         requires limit <= buf.length && idx <= limit
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         transition idx < limit {
             false -> {},
             true -> {
@@ -1042,8 +1023,7 @@ public machine dominance_forest_rpo_u32_csr(
         idx: u64
     )
         requires count <= 1000000u64 && count + 1u64 <= immediate.length && idx <= count + 1u64
-        terminates by count + 1u64 - idx
-    {
+        terminates by count + 1u64 - idx {
         transition idx < count + 1u64 {
             false -> {},
             true -> {
@@ -1065,8 +1045,7 @@ public machine dominance_forest_rpo_u32_csr(
     ) -> u64
         requires count <= 1000000u64 && count + 1u64 <= immediate.length && a <= count && b <= count
         ensures result <= count
-        terminates by steps
-    {
+        terminates by steps {
         transition steps == 0u64 || a == b {
             true -> a,
             false ->
@@ -1100,8 +1079,7 @@ public machine dominance_forest_rpo_u32_csr(
         requires count <= 1000000u64
         requires count + 1u64 <= immediate.length
         requires cursor <= end_cursor && end_cursor <= predecessors.length
-        terminates by end_cursor - cursor
-    {
+        terminates by end_cursor - cursor {
         transition cursor < end_cursor {
             false -> common,
             true -> {
@@ -1146,8 +1124,7 @@ public machine dominance_forest_rpo_u32_csr(
         requires edge_count <= predecessors.length
         requires count + 1u64 <= immediate.length
         requires block >= 1u64 && block <= count
-        terminates by count - block
-    {
+        terminates by count - block {
         transition block < count {
             false ->
                 match changed {
@@ -1198,8 +1175,7 @@ public machine dominance_forest_rpo_u32_csr(
         requires count + 1u64 <= predecessor_offsets.length
         requires edge_count <= predecessors.length
         requires count + 1u64 <= immediate.length
-        terminates by remaining_rounds
-    {
+        terminates by remaining_rounds {
         transition remaining_rounds == 0u64 {
             true -> false,
             false -> {
@@ -1223,8 +1199,7 @@ public machine dominance_forest_rpo_u32_csr(
         idx: u64
     ) -> bool
         requires limit <= immediate.length && idx <= limit
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         transition idx < limit {
             false -> true,
             true ->
@@ -1247,8 +1222,7 @@ public machine dominance_forest_rpo_u32_csr(
         requires count + 1u64 <= first_child.length
         requires count + 1u64 <= next_sibling.length
         requires pos >= 1u64 && pos <= count + 1u64
-        terminates by count + 1u64 - pos
-    {
+        terminates by count + 1u64 - pos {
         transition pos <= count {
             false -> {},
             true -> {
@@ -1271,8 +1245,7 @@ public machine dominance_forest_rpo_u32_csr(
         idx: u64
     )
         requires count <= nodes_out.length && idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             false -> {},
             true -> {
@@ -1301,8 +1274,7 @@ public machine dominance_forest_rpo_u32_csr(
         requires count <= nodes_out.length
         requires sp <= count + 1u64
         requires clock <= 10000000u64
-        terminates by steps
-    {
+        terminates by steps {
         transition sp == 0u64 || steps == 0u64 {
             true -> {},
             false -> {

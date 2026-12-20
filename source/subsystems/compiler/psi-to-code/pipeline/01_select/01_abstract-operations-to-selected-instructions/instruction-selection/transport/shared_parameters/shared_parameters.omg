@@ -139,8 +139,7 @@ public machine solve_two_tier_roots(
     requires slots.length <= MAX_SHARED_PARAM_SLOTS
     requires pass1_out.length == slots.length
     requires pass2_out.length == slots.length
-    requires is_anchor.length == slots.length
-{
+    requires is_anchor.length == slots.length {
     let slot_count: u64 = slots.length;
     let pass1_has_non_bottom: bool = init_pass1(slots, pass1_out, 0u64, false);
     match pass1_has_non_bottom {
@@ -161,8 +160,7 @@ public machine solve_two_tier_roots(
     ) -> bool
         requires pass1_out.length == slots.length
         requires slot_index <= slots.length
-        terminates by slots.length - slot_index
-    {
+        terminates by slots.length - slot_index {
         transition slot_index < slots.length {
             false -> has_non_bottom,
             true -> {
@@ -186,8 +184,7 @@ public machine solve_two_tier_roots(
         acc: RootLatticeValue
     ) -> RootLatticeValue
         requires edge_index <= edge_end && edge_end <= edge_pool.length
-        terminates by edge_end - edge_index
-    {
+        terminates by edge_end - edge_index {
         transition edge_index < edge_end {
             false -> acc,
             true -> {
@@ -248,8 +245,7 @@ public machine solve_two_tier_roots(
     ) -> bool
         requires pass1_out.length == slots.length
         requires slot_index <= slots.length
-        terminates by slots.length - slot_index
-    {
+        terminates by slots.length - slot_index {
         transition slot_index < slots.length {
             false -> any_changed,
             true -> {
@@ -277,8 +273,7 @@ public machine solve_two_tier_roots(
         remaining_rounds: u64
     )
         requires pass1_out.length == slots.length
-        terminates by remaining_rounds
-    {
+        terminates by remaining_rounds {
         transition remaining_rounds > 0u64 {
             false -> {},
             true -> {
@@ -297,8 +292,7 @@ public machine solve_two_tier_roots(
         edge_end: u64
     ) -> bool
         requires edge_index <= edge_end && edge_end <= edge_pool.length
-        terminates by edge_end - edge_index
-    {
+        terminates by edge_end - edge_index {
         transition edge_index < edge_end {
             false -> false,
             true -> {
@@ -343,8 +337,7 @@ public machine solve_two_tier_roots(
         requires pass2_out.length == slots.length
         requires is_anchor.length == slots.length
         requires slot_index <= slots.length
-        terminates by slots.length - slot_index
-    {
+        terminates by slots.length - slot_index {
         transition slot_index < slots.length {
             false -> {
                 has_propagatable && (has_anchor || has_bottom)
@@ -396,8 +389,7 @@ public machine solve_two_tier_roots(
         acc: RootLatticeValue
     ) -> RootLatticeValue
         requires edge_index <= edge_end && edge_end <= edge_pool.length
-        terminates by edge_end - edge_index
-    {
+        terminates by edge_end - edge_index {
         transition edge_index < edge_end {
             false -> acc,
             true -> {
@@ -458,8 +450,7 @@ public machine solve_two_tier_roots(
         requires is_anchor.length == slots.length
         requires pass2_out.length == slots.length
         requires slot_index <= slots.length
-        terminates by slots.length - slot_index
-    {
+        terminates by slots.length - slot_index {
         transition slot_index < slots.length {
             false -> any_changed,
             true -> {
@@ -492,8 +483,7 @@ public machine solve_two_tier_roots(
         requires pass1_in.length == slots.length
         requires is_anchor.length == slots.length
         requires pass2_out.length == slots.length
-        terminates by remaining_rounds
-    {
+        terminates by remaining_rounds {
         transition remaining_rounds > 0u64 {
             false -> {},
             true -> {
@@ -533,8 +523,7 @@ public machine compute_dominators_64(
     requires pred_spans.length == succ_spans.length
     requires reachable.length == succ_spans.length
     requires bfs_queue.length == succ_spans.length
-    requires dom_bits.length == succ_spans.length
-{
+    requires dom_bits.length == succ_spans.length {
     let block_count: u64 = succ_spans.length;
     init_dom_state(reachable, dom_bits, 0u64);
     transition entry_block_index < block_count {
@@ -561,8 +550,7 @@ public machine compute_dominators_64(
     )
         requires dom_bits.length == reachable.length
         requires block_index <= reachable.length
-        terminates by reachable.length - block_index
-    {
+        terminates by reachable.length - block_index {
         transition block_index < reachable.length {
             false -> {},
             true -> {
@@ -585,8 +573,7 @@ public machine compute_dominators_64(
         requires bfs_queue.length == reachable.length
         requires pool_index <= pool_end && pool_end <= succ_pool.length
         requires queue_len <= bfs_queue.length
-        terminates by pool_end - pool_index
-    {
+        terminates by pool_end - pool_index {
         transition pool_index < pool_end {
             false -> queue_len,
             true -> {
@@ -627,8 +614,7 @@ public machine compute_dominators_64(
         requires reachable.length == succ_spans.length
         requires bfs_queue.length == succ_spans.length
         requires head_index <= queue_len && queue_len <= bfs_queue.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition remaining_steps > 0u64 {
             false -> queue_len,
             true -> {
@@ -691,8 +677,7 @@ public machine compute_dominators_64(
     ) -> u64
         requires dom_bits.length == reachable.length
         requires pool_index <= pool_end && pool_end <= pred_pool.length
-        terminates by pool_end - pool_index
-    {
+        terminates by pool_end - pool_index {
         transition pool_index < pool_end {
             false -> {
                 match has_any {
@@ -739,8 +724,7 @@ public machine compute_dominators_64(
         requires dom_bits.length == pred_spans.length
         requires queue_len <= bfs_queue.length
         requires queue_index <= queue_len
-        terminates by queue_len - queue_index
-    {
+        terminates by queue_len - queue_index {
         transition queue_index < queue_len {
             false -> any_changed,
             true -> {
@@ -844,8 +828,7 @@ public machine compute_dominators_64(
         requires reachable.length == pred_spans.length
         requires dom_bits.length == pred_spans.length
         requires queue_len <= bfs_queue.length
-        terminates by remaining_rounds
-    {
+        terminates by remaining_rounds {
         transition remaining_rounds > 0u64 {
             false -> {},
             true -> {
@@ -865,8 +848,7 @@ public machine dominator_bitset_contains(
     dominator_block: u64,
     target_block: u64
 ) -> bool
-    requires dom_bits.length == reachable.length
-{
+    requires dom_bits.length == reachable.length {
     transition target_block < reachable.length {
         false -> false,
         true -> {
@@ -897,8 +879,7 @@ public machine dominates_euler(
     dominator_block: u64,
     target_block: u64
 ) -> bool
-    requires dom_tout.length == dom_tin.length
-{
+    requires dom_tout.length == dom_tin.length {
     match dominator_block < dom_tin.length && target_block < dom_tin.length {
         false -> false,
         true -> {
@@ -939,8 +920,7 @@ public machine compute_dominators_euler(
     requires idom.length == succ_spans.length
     requires child_targets.length == succ_spans.length
     requires dom_tin.length == succ_spans.length
-    requires dom_tout.length == succ_spans.length
-{
+    requires dom_tout.length == succ_spans.length {
     let block_count: u64 = succ_spans.length;
     clear_euler_state(visited, rpo_num, idom, dom_tin, dom_tout, 0u64);
     transition block_count > 0u64 && block_count < 4294967295u64 && succ_pool.length < 4294967295u64 && entry_block_index < block_count {
@@ -1007,8 +987,7 @@ public machine compute_dominators_euler(
         requires dom_tin.length == visited.length
         requires dom_tout.length == visited.length
         requires index <= visited.length
-        terminates by visited.length - index
-    {
+        terminates by visited.length - index {
         transition index < visited.length {
             false -> {},
             true -> {
@@ -1040,8 +1019,7 @@ public machine compute_dominators_euler(
         requires stack_top <= succ_spans.length
         requires rpo_len <= succ_spans.length
         ensures result <= succ_spans.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition remaining_steps > 0u64 && stack_top > 0u64 {
             false -> rpo_len,
             true -> {
@@ -1108,8 +1086,7 @@ public machine compute_dominators_euler(
         right: u64
     )
         requires left <= buf.length && right < buf.length
-        terminates by right
-    {
+        terminates by right {
         transition left < right {
             false -> {},
             true -> {
@@ -1129,8 +1106,7 @@ public machine compute_dominators_euler(
     )
         requires rpo_len <= rpo.length && order <= rpo_len
         requires rpo_len < 4294967295u64
-        terminates by rpo_len - order
-    {
+        terminates by rpo_len - order {
         transition order < rpo_len {
             false -> {},
             true -> {
@@ -1154,8 +1130,7 @@ public machine compute_dominators_euler(
         remaining_steps: u64
     ) -> u32
         requires idom.length == rpo_num.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition remaining_steps > 0u64 && a != b {
             false -> a,
             true -> {
@@ -1204,8 +1179,7 @@ public machine compute_dominators_euler(
     ) -> u32
         requires idom.length == rpo_num.length
         requires pool_index <= pool_end && pool_end <= pred_pool.length
-        terminates by pool_end - pool_index
-    {
+        terminates by pool_end - pool_index {
         transition pool_index < pool_end {
             false -> acc_idom,
             true -> {
@@ -1242,8 +1216,7 @@ public machine compute_dominators_euler(
         requires idom.length == pred_spans.length
         requires rpo_len <= rpo.length && rpo_index <= rpo_len
         requires pred_spans.length < 4294967295u64
-        terminates by rpo_len - rpo_index
-    {
+        terminates by rpo_len - rpo_index {
         transition rpo_index < rpo_len {
             false -> any_changed,
             true -> {
@@ -1287,8 +1260,7 @@ public machine compute_dominators_euler(
         requires idom.length == pred_spans.length
         requires rpo_len <= rpo.length && rpo_len >= 1u64
         requires pred_spans.length < 4294967295u64
-        terminates by remaining_rounds
-    {
+        terminates by remaining_rounds {
         transition remaining_rounds > 0u64 {
             false -> {},
             true -> {
@@ -1306,8 +1278,7 @@ public machine compute_dominators_euler(
         index: u64
     )
         requires index <= buf.length
-        terminates by buf.length - index
-    {
+        terminates by buf.length - index {
         transition index < buf.length {
             false -> {},
             true -> {
@@ -1325,8 +1296,7 @@ public machine compute_dominators_euler(
     )
         requires child_counts.length == idom.length
         requires block_index <= idom.length
-        terminates by idom.length - block_index
-    {
+        terminates by idom.length - block_index {
         transition block_index < idom.length {
             false -> {},
             true -> {
@@ -1357,8 +1327,7 @@ public machine compute_dominators_euler(
     )
         requires child_starts.length == child_counts_to_cursors.length
         requires block_index <= child_counts_to_cursors.length
-        terminates by child_counts_to_cursors.length - block_index
-    {
+        terminates by child_counts_to_cursors.length - block_index {
         transition block_index < child_counts_to_cursors.length {
             false -> {},
             true -> {
@@ -1385,8 +1354,7 @@ public machine compute_dominators_euler(
         requires child_targets.length == idom.length
         requires idom.length < 4294967295u64
         requires block_index <= idom.length
-        terminates by idom.length - block_index
-    {
+        terminates by idom.length - block_index {
         transition block_index < idom.length {
             false -> {},
             true -> {
@@ -1430,8 +1398,7 @@ public machine compute_dominators_euler(
         requires dom_tin.length == child_starts.length
         requires dom_tout.length == child_starts.length
         requires stack_top <= child_starts.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition remaining_steps > 0u64 && stack_top > 0u64 {
             false -> {},
             true -> {
@@ -1520,8 +1487,7 @@ public machine filter_noop_edge_bindings(
     bindings: @[EdgeBindingCandidate],
     cleared_out: @mutable [bool]
 ) -> u64
-    requires cleared_out.length == bindings.length
-{
+    requires cleared_out.length == bindings.length {
     process_binding(bindings, cleared_out, 0u64, 0u64)
 
     machine slot_is_overwritten(
@@ -1530,8 +1496,7 @@ public machine filter_noop_edge_bindings(
         scan_index: u64
     ) -> bool
         requires scan_index <= bindings.length
-        terminates by bindings.length - scan_index
-    {
+        terminates by bindings.length - scan_index {
         transition scan_index < bindings.length {
             false -> false,
             true -> {
@@ -1553,8 +1518,7 @@ public machine filter_noop_edge_bindings(
         requires cleared_out.length == bindings.length
         requires binding_index <= bindings.length
         requires cleared_count <= binding_index
-        terminates by bindings.length - binding_index
-    {
+        terminates by bindings.length - binding_index {
         transition binding_index < bindings.length {
             false -> cleared_count,
             true -> {
@@ -1644,8 +1608,7 @@ public machine euler_dominates_block(
     dominator_block: u64,
     target_block: u64
 ) -> bool
-    requires dom_tin.length == dom_tout.length
-{
+    requires dom_tin.length == dom_tout.length {
     transition dominator_block < dom_tin.length && target_block < dom_tin.length {
         false -> false,
         true -> {
@@ -1675,8 +1638,7 @@ public machine build_dominators_euler_from_idom(
     requires dom_tin.length == idom.length
     requires dom_tout.length == idom.length
     requires walk_nodes.length >= idom.length
-    requires walk_cursors.length == walk_nodes.length
-{
+    requires walk_cursors.length == walk_nodes.length {
     zero_block_state(child_counts, dom_tin, dom_tout, 0u64);
     child_offsets[0u64] = 0u64;
     transition entry_block < idom.length && idom[entry_block] != UNREACHABLE_DOM_BLOCK {
@@ -1701,8 +1663,7 @@ public machine build_dominators_euler_from_idom(
     )
         requires counts.length == tin.length && tin.length == tout.length
         requires block_index <= counts.length
-        terminates by counts.length - block_index
-    {
+        terminates by counts.length - block_index {
         transition block_index < counts.length {
             false -> {},
             true -> {
@@ -1722,8 +1683,7 @@ public machine build_dominators_euler_from_idom(
     )
         requires idom_slice.length == counts.length && idom_slice.length <= 1048576u64
         requires block_index <= idom_slice.length
-        terminates by idom_slice.length - block_index
-    {
+        terminates by idom_slice.length - block_index {
         transition block_index < idom_slice.length {
             false -> {},
             true -> {
@@ -1752,8 +1712,7 @@ public machine build_dominators_euler_from_idom(
     )
         requires counts.length <= 1048576u64 && offsets.length == counts.length + 1u64
         requires block_index <= counts.length
-        terminates by counts.length - block_index
-    {
+        terminates by counts.length - block_index {
         transition block_index < counts.length {
             false -> {},
             true -> {
@@ -1780,8 +1739,7 @@ public machine build_dominators_euler_from_idom(
     )
         requires cursors.length <= 1048576u64 && offsets.length == cursors.length + 1u64
         requires block_index <= cursors.length
-        terminates by cursors.length - block_index
-    {
+        terminates by cursors.length - block_index {
         transition block_index < cursors.length {
             false -> {},
             true -> {
@@ -1800,8 +1758,7 @@ public machine build_dominators_euler_from_idom(
     )
         requires idom_slice.length == cursors.length && idom_slice.length <= 1048576u64
         requires block_index <= idom_slice.length
-        terminates by idom_slice.length - block_index
-    {
+        terminates by idom_slice.length - block_index {
         transition block_index < idom_slice.length {
             false -> {},
             true -> {
@@ -1838,8 +1795,7 @@ public machine build_dominators_euler_from_idom(
         requires tin.length <= 1048576u64 && tin.length == tout.length && offsets.length == tin.length + 1u64
         requires stack_nodes.length == stack_cursors.length && stack_len <= stack_nodes.length
         requires timer <= 4294967295u64
-        terminates by budget
-    {
+        terminates by budget {
         transition stack_len == 0u64 || budget == 0u64 {
             true -> timer,
             false -> {
@@ -1923,8 +1879,7 @@ public machine solve_two_tier_roots_worklist(
     requires consumer_offsets.length == slots.length + 1u64
     requires consumer_targets.length >= edge_pool.length
     requires worklist.length >= slots.length * 4u64
-    requires in_worklist.length == slots.length
-{
+    requires in_worklist.length == slots.length {
     zero_consumer_counts(consumer_counts, in_worklist, 0u64);
     consumer_offsets[0u64] = 0u64;
     count_slot_consumers(slots, edge_pool, consumer_counts, 0u64);
@@ -2000,8 +1955,7 @@ public machine solve_two_tier_roots_worklist(
         slot_index: u64
     )
         requires counts.length == queued.length && slot_index <= counts.length
-        terminates by counts.length - slot_index
-    {
+        terminates by counts.length - slot_index {
         transition slot_index < counts.length {
             false -> {},
             true -> {
@@ -2017,8 +1971,7 @@ public machine solve_two_tier_roots_worklist(
         slot_index: u64
     )
         requires slot_index <= queued.length
-        terminates by queued.length - slot_index
-    {
+        terminates by queued.length - slot_index {
         transition slot_index < queued.length {
             false -> {},
             true -> {
@@ -2037,8 +1990,7 @@ public machine solve_two_tier_roots_worklist(
     )
         requires counts.length <= MAX_SHARED_PARAM_SLOTS
         requires edge_index <= edge_end && edge_end <= edge_pool.length
-        terminates by edge_end - edge_index
-    {
+        terminates by edge_end - edge_index {
         transition edge_index < edge_end {
             false -> {},
             true -> {
@@ -2069,8 +2021,7 @@ public machine solve_two_tier_roots_worklist(
     )
         requires slots.length <= MAX_SHARED_PARAM_SLOTS && counts.length == slots.length
         requires dst_slot <= slots.length
-        terminates by slots.length - dst_slot
-    {
+        terminates by slots.length - dst_slot {
         transition dst_slot < slots.length {
             false -> {},
             true -> {
@@ -2095,8 +2046,7 @@ public machine solve_two_tier_roots_worklist(
     )
         requires counts.length <= MAX_SHARED_PARAM_SLOTS && offsets.length == counts.length + 1u64
         requires slot_index <= counts.length
-        terminates by counts.length - slot_index
-    {
+        terminates by counts.length - slot_index {
         transition slot_index < counts.length {
             false -> {},
             true -> {
@@ -2123,8 +2073,7 @@ public machine solve_two_tier_roots_worklist(
     )
         requires cursors.length <= MAX_SHARED_PARAM_SLOTS && offsets.length == cursors.length + 1u64
         requires slot_index <= cursors.length
-        terminates by cursors.length - slot_index
-    {
+        terminates by cursors.length - slot_index {
         transition slot_index < cursors.length {
             false -> {},
             true -> {
@@ -2143,8 +2092,7 @@ public machine solve_two_tier_roots_worklist(
         edge_end: u64
     )
         requires edge_index <= edge_end && edge_end <= edge_pool.length
-        terminates by edge_end - edge_index
-    {
+        terminates by edge_end - edge_index {
         transition edge_index < edge_end {
             false -> {},
             true -> {
@@ -2177,8 +2125,7 @@ public machine solve_two_tier_roots_worklist(
     )
         requires slots.length <= MAX_SHARED_PARAM_SLOTS && cursors.length == slots.length
         requires dst_slot <= slots.length
-        terminates by slots.length - dst_slot
-    {
+        terminates by slots.length - dst_slot {
         transition dst_slot < slots.length {
             false -> {},
             true -> {
@@ -2202,8 +2149,7 @@ public machine solve_two_tier_roots_worklist(
         edge_end: u64
     ) -> bool
         requires edge_index <= edge_end && edge_end <= edge_pool.length
-        terminates by edge_end - edge_index
-    {
+        terminates by edge_end - edge_index {
         transition edge_index < edge_end {
             false -> false,
             true ->
@@ -2220,8 +2166,7 @@ public machine solve_two_tier_roots_worklist(
         edge_end: u64
     ) -> bool
         requires edge_index <= edge_end && edge_end <= edge_pool.length
-        terminates by edge_end - edge_index
-    {
+        terminates by edge_end - edge_index {
         transition edge_index < edge_end {
             false -> false,
             true ->
@@ -2241,8 +2186,7 @@ public machine solve_two_tier_roots_worklist(
         has_invariant: bool
     ) -> bool
         requires pass1_out.length == slots.length && slot_index <= slots.length
-        terminates by slots.length - slot_index
-    {
+        terminates by slots.length - slot_index {
         transition slot_index < slots.length {
             false -> {
                 has_non_bottom && has_invariant
@@ -2281,8 +2225,7 @@ public machine solve_two_tier_roots_worklist(
         requires pass1_state.length == in_worklist.length
         requires cursor <= end_pos && end_pos <= targets.length
         requires tail <= worklist.length
-        terminates by end_pos - cursor
-    {
+        terminates by end_pos - cursor {
         transition cursor < end_pos {
             false -> tail,
             true -> {
@@ -2313,8 +2256,7 @@ public machine solve_two_tier_roots_worklist(
         requires slots.length <= MAX_SHARED_PARAM_SLOTS && pass1_state.length == slots.length
         requires offsets.length == slots.length + 1u64 && in_worklist.length == slots.length
         requires slot_index <= slots.length && tail <= worklist.length
-        terminates by slots.length - slot_index
-    {
+        terminates by slots.length - slot_index {
         transition slot_index < slots.length {
             false -> tail,
             true -> {
@@ -2362,8 +2304,7 @@ public machine solve_two_tier_roots_worklist(
         acc: RootLatticeValue
     ) -> RootLatticeValue
         requires edge_index <= edge_end && edge_end <= edge_pool.length
-        terminates by edge_end - edge_index
-    {
+        terminates by edge_end - edge_index {
         transition edge_index < edge_end {
             false -> acc,
             true ->
@@ -2410,8 +2351,7 @@ public machine solve_two_tier_roots_worklist(
         requires slots.length <= MAX_SHARED_PARAM_SLOTS && pass1_out.length == slots.length
         requires offsets.length == slots.length + 1u64 && in_worklist.length == slots.length
         requires head <= tail && tail <= worklist.length
-        terminates by budget
-    {
+        terminates by budget {
         transition head < tail && budget > 0u64 {
             false -> {},
             true -> {
@@ -2481,8 +2421,7 @@ public machine solve_two_tier_roots_worklist(
         requires slots.length <= MAX_SHARED_PARAM_SLOTS && pass1_in.length == slots.length
         requires pass2_out.length == slots.length && is_anchor.length == slots.length
         requires slot_index <= slots.length
-        terminates by slots.length - slot_index
-    {
+        terminates by slots.length - slot_index {
         transition slot_index < slots.length {
             false -> {
                 has_anchor && has_propagatable
@@ -2542,8 +2481,7 @@ public machine solve_two_tier_roots_worklist(
         requires pass1_in.length == pass2_state.length && pass2_state.length == is_anchor.length && pass2_state.length == in_worklist.length
         requires cursor <= end_pos && end_pos <= targets.length
         requires tail <= worklist.length
-        terminates by end_pos - cursor
-    {
+        terminates by end_pos - cursor {
         transition cursor < end_pos {
             false -> tail,
             true -> {
@@ -2575,8 +2513,7 @@ public machine solve_two_tier_roots_worklist(
         requires pass1_in.length == pass2_state.length && pass2_state.length <= MAX_SHARED_PARAM_SLOTS && is_anchor.length == pass2_state.length
         requires offsets.length == pass2_state.length + 1u64 && in_worklist.length == pass2_state.length
         requires src_slot <= pass2_state.length && tail <= worklist.length
-        terminates by pass2_state.length - src_slot
-    {
+        terminates by pass2_state.length - src_slot {
         transition src_slot < pass2_state.length {
             false -> tail,
             true -> {
@@ -2608,8 +2545,7 @@ public machine solve_two_tier_roots_worklist(
         acc: RootLatticeValue
     ) -> RootLatticeValue
         requires edge_index <= edge_end && edge_end <= edge_pool.length
-        terminates by edge_end - edge_index
-    {
+        terminates by edge_end - edge_index {
         transition edge_index < edge_end {
             false -> acc,
             true ->
@@ -2657,8 +2593,7 @@ public machine solve_two_tier_roots_worklist(
             && pass2_out.length == slots.length
         requires offsets.length == slots.length + 1u64 && in_worklist.length == slots.length
         requires head <= tail && tail <= worklist.length
-        terminates by budget
-    {
+        terminates by budget {
         transition head < tail && budget > 0u64 {
             false -> {},
             true -> {

@@ -146,8 +146,7 @@ machine sift_down_u32(
     heap_size: u64
 )
     requires heap_size <= values.length && root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -183,8 +182,7 @@ machine build_u32_heap(
     value_count: u64
 )
     requires value_count <= values.length && remaining_roots <= value_count
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -200,8 +198,7 @@ machine drain_u32_heap(
     heap_size: u64
 )
     requires heap_size <= values.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -219,8 +216,7 @@ machine sort_u32_heapsort(
     values: @mutable [u32],
     value_count: u64
 )
-    requires value_count <= values.length
-{
+    requires value_count <= values.length {
     match value_count <= 1u64 {
         true -> {},
         false -> {
@@ -236,8 +232,7 @@ machine has_adjacent_duplicate_u32(
     idx: u64
 ) -> bool
     requires len <= buf.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match len > 1u64 && idx < len - 1u64 {
         false -> false,
         true -> {
@@ -256,8 +251,7 @@ machine binary_search_u32_span(
     span: u64
 ) -> u64
     requires lo <= buf.length && span <= buf.length - lo
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> buf.length,
         false -> {
@@ -288,8 +282,7 @@ machine lookup_u32_index(
     len: u64,
     target: u32
 ) -> u64
-    requires len <= buf.length
-{
+    requires len <= buf.length {
     let direct: u64 = target as u64;
     match direct < len && buf[direct] == target {
         true -> direct,
@@ -321,8 +314,7 @@ machine validate_uefi_params_loop(
     idx: u64
 ) -> u32
     requires slot_args.length == params.length && idx <= slot_args.length
-    terminates by slot_args.length - idx
-{
+    terminates by slot_args.length - idx {
     match idx < slot_args.length {
         false -> VERDICT_OK,
         true -> {
@@ -358,8 +350,7 @@ machine collect_storage_claims_loop(
     idx: u64
 ) -> bool
     requires claims.length <= places.length && claims.length <= claim_ids.length && idx <= claims.length
-    terminates by claims.length - idx
-{
+    terminates by claims.length - idx {
     match idx < claims.length {
         false -> true,
         true -> {
@@ -382,8 +373,7 @@ machine clear_matched_loop(
     idx: u64
 )
     requires len <= buf.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         false -> {},
         true -> {
@@ -400,8 +390,7 @@ machine find_method_claim_loop(
 ) -> u64
     requires idx <= method_claims.length
     ensures result <= method_claims.length
-    terminates by method_claims.length - idx
-{
+    terminates by method_claims.length - idx {
     match idx < method_claims.length {
         false -> method_claims.length,
         true -> {
@@ -425,8 +414,7 @@ machine validate_storage_params_loop(
     acc_bytes: u64
 ) -> VisibleParameterSummary
     requires slot_args.length == params.length && places_len <= sorted_places.length && places_len <= matched_places.length && idx <= slot_args.length
-    terminates by slot_args.length - idx
-{
+    terminates by slot_args.length - idx {
     match idx < slot_args.length {
         false -> VisibleParameterSummary {
                 verdict: VERDICT_OK,
@@ -530,8 +518,7 @@ public machine validate_visible_parameters(
 ) -> VisibleParameterSummary
     requires machine_claims.length <= scratch_places.length
         && machine_claims.length <= scratch_claim_ids.length
-        && machine_claims.length <= scratch_matched.length
-{
+        && machine_claims.length <= scratch_matched.length {
     transition {
         header.has_extra_args -> VisibleParameterSummary {
                 verdict: VERDICT_EXTRA_ARGS,
@@ -686,8 +673,7 @@ machine select_entry_policy_loop(
     selected_id: u32
 ) -> SelectionOutcome
     requires idx <= records.length
-    terminates by records.length - idx
-{
+    terminates by records.length - idx {
     match idx < records.length {
         false -> {
             match found {
@@ -727,8 +713,7 @@ machine select_signature_loop(
     selected_id: u32
 ) -> SelectionOutcome
     requires idx <= records.length
-    terminates by records.length - idx
-{
+    terminates by records.length - idx {
     match idx < records.length {
         false -> {
             match found {
@@ -918,8 +903,7 @@ machine bind_physical_adapter_loop(
     selected_id: u32
 ) -> PhysicalAdapterBindingOutcome
     requires idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     match idx < rows.length {
         false -> PhysicalAdapterBindingOutcome {
                 verdict: VERDICT_OK,

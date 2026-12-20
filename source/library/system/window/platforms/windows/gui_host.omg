@@ -29,11 +29,13 @@ public machine windows_message_window(
 ) -> u64 {
     message.words[0]
 }
+
 public machine windows_message_kind(
     message: @WindowsMessage
 ) -> u64 {
     message.words[1] & 0xFFFF_FFFF
 }
+
 public machine windows_message_word_parameter(
     message: @WindowsMessage
 ) -> u64 {
@@ -51,23 +53,28 @@ public boundary trait WindowsGuiHost {
         height: i32
     ) -> u64
         reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit;
+
     machine foreground_window(
     ) -> u64
         reaches |presentation|::WindowManagement;
+
     machine is_window(
         window: u64
     ) -> bool
         reaches |presentation|::WindowManagement;
+
     machine window_destroy(
         window: u64
     ) -> bool
         reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit;
+
     // Remove at most one message from this thread, translate and dispatch it.
     // A false result means the queue had no message; this operation never waits.
     machine pump_message(
         message: @mutable WindowsMessage
     ) -> bool
         reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit;
+
     // Add native frame metrics to the requested client size. Windows may
     // enforce its own minimum window size during creation.
     machine window_create_client(
@@ -80,20 +87,24 @@ public boundary trait WindowsGuiHost {
         height: i32
     ) -> u64
         reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit;
+
     machine get_dc(
         window: u64
     ) -> u64
         reaches |presentation|::SurfacePresentation + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation;
+
     machine release_dc(
         window: u64,
         device: u64
     ) -> i32
         reaches |presentation|::SurfacePresentation + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation;
+
     machine client_rectangle(
         window: u64,
         rectangle: @mutable WindowsRectangle
     ) -> i32
         reaches |presentation|::WindowManagement;
+
     // The caller lends live BITMAPINFO and pixel storage for this synchronous call.
     machine stretch_dibits(
         device: u64,
@@ -111,6 +122,7 @@ public boundary trait WindowsGuiHost {
         raster_operation: u32
     ) -> i32
         reaches |presentation|::SurfacePresentation + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation;
+
     machine stretch_dibits_4096(
         device: u64,
         destination_x: i32,
@@ -127,6 +139,7 @@ public boundary trait WindowsGuiHost {
         raster_operation: u32
     ) -> i32
         reaches |presentation|::SurfacePresentation + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation;
+
     // Asynchronous virtual-key state. One means the key was down at call time;
     // the raw pressed-since-last-call latch of GetAsyncKeyState is discarded.
     machine key_state(

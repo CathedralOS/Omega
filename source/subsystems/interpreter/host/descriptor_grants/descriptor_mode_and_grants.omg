@@ -121,8 +121,7 @@ machine validate_logical_tail(
     seg_start: u64
 ) -> bool
     requires seg_start <= cursor && cursor <= bytes.length
-    terminates by bytes.length - cursor
-{
+    terminates by bytes.length - cursor {
     transition (cursor >= bytes.length) {
         true -> check_segment_valid(@bytes[seg_start..cursor]),
         false -> {
@@ -165,8 +164,7 @@ machine cmp_bytes_loop(
     idx: u64
 ) -> i32
     requires idx <= a.length && idx <= b.length
-    terminates by a.length - idx
-{
+    terminates by a.length - idx {
     transition (idx == a.length || idx == b.length) {
         true -> {
             transition (a.length < b.length) {
@@ -206,8 +204,7 @@ machine grant_bsearch_loop(
     requires count <= entries.length
     requires lo <= count
     requires span <= count - lo
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> GrantLookupResult { found: false, index: lo },
         false -> {
@@ -245,8 +242,7 @@ public machine lookup_program_grant(
     pool: @[u8],
     path: @[u8]
 ) -> GrantLookupResult
-    requires count <= entries.length
-{
+    requires count <= entries.length {
     match count == 0u64 {
         true -> GrantLookupResult { found: false, index: 0u64 },
         false -> {
@@ -301,8 +297,7 @@ machine shift_grants_right(
     stop_idx: u64
 )
     requires stop_idx <= dst_idx && dst_idx < entries.length
-    terminates by dst_idx - stop_idx
-{
+    terminates by dst_idx - stop_idx {
     transition (dst_idx == stop_idx) {
         true -> {},
         false -> {
@@ -320,8 +315,7 @@ machine copy_path_bytes(
     idx: u64
 )
     requires idx <= src.length && dst_offset <= dst.length && src.length <= dst.length - dst_offset
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     transition (idx == src.length) {
         true -> {},
         false -> {
@@ -341,8 +335,7 @@ public machine insert_program_grant(
     pinned_id: u64
 ) -> GrantInsertResult
     requires count <= entries.length && pool_used <= pool.length
-    ensures result.new_count <= entries.length && result.new_pool_used <= pool.length
-{
+    ensures result.new_count <= entries.length && result.new_pool_used <= pool.length {
     transition (validate_logical_program_path(path)) {
         false -> GrantInsertResult {
                 status: GRANT_ERR_INVALID_PATH,
@@ -412,8 +405,7 @@ public machine windows_translate_handle(
     len: u64,
     guest: i64
 ) -> WindowsTranslateResult
-    requires len <= slots.length
-{
+    requires len <= slots.length {
     transition (guest == 0i64) {
         true -> WindowsTranslateResult { status: WIN_TRANS_OK, native: 0i64 },
         false -> {
@@ -448,8 +440,7 @@ machine find_free_win_slot(
     len: u64
 ) -> u64
     requires idx <= len && len <= slots.length
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx >= len) {
         true -> len,
         false -> {
@@ -467,8 +458,7 @@ public machine windows_acquire_handle(
     native: i64
 ) -> WindowsAcquireResult
     requires len <= slots.length && slots.length <= 1048576u64
-    ensures result.new_len <= slots.length
-{
+    ensures result.new_len <= slots.length {
     transition (native == 0i64 || native == -1i64) {
         true -> WindowsAcquireResult { ok: true, guest: native, new_len: len },
         false -> {
@@ -498,8 +488,7 @@ public machine windows_close_handle(
     guest: i64,
     succeeded: bool
 )
-    requires len <= slots.length
-{
+    requires len <= slots.length {
     transition (guest < 3i64) {
         true -> {},
         false -> {
@@ -552,8 +541,7 @@ public machine wasi_init_fds(
     has_preopen: bool
 ) -> u64
     requires fds.length >= 1u64
-    ensures result == 1u64
-{
+    ensures result == 1u64 {
     transition (has_preopen) {
         true -> {
             fds[0u64] = WASI_FD_PREOPEN;
@@ -571,8 +559,7 @@ public machine wasi_fd_kind(
     len: u64,
     fd: u32
 ) -> u8
-    requires len <= fds.length
-{
+    requires len <= fds.length {
     transition (fd < 3u32) {
         true -> WASI_FD_CLOSED,
         false -> {
@@ -591,8 +578,7 @@ public machine wasi_alloc_fd(
     kind: u8
 ) -> WasiFdAllocResult
     requires len <= fds.length && fds.length <= 1048576u64
-    ensures result.new_len <= fds.length
-{
+    ensures result.new_len <= fds.length {
     transition (len >= fds.length) {
         true -> WasiFdAllocResult { ok: false, fd: 0u32, new_len: len },
         false -> {
@@ -607,8 +593,7 @@ public machine wasi_close_fd(
     len: u64,
     fd: u32
 ) -> bool
-    requires len <= fds.length
-{
+    requires len <= fds.length {
     transition (fd == 3u32) {
         true -> true,
         false -> {
@@ -641,8 +626,7 @@ public machine wasi_alloc_pollable(
     duration_ns: u64
 ) -> WasiPollableAllocResult
     requires len <= pollables.length && pollables.length <= 1048576u64
-    ensures result.new_len <= pollables.length
-{
+    ensures result.new_len <= pollables.length {
     transition (len >= pollables.length) {
         true -> WasiPollableAllocResult { ok: false, id: 0u32, new_len: len },
         false -> {
@@ -657,8 +641,7 @@ public machine wasi_get_pollable(
     len: u64,
     id: u32
 ) -> WasiPollableLookup
-    requires len <= pollables.length
-{
+    requires len <= pollables.length {
     transition (id == 0u32) {
         true -> WasiPollableLookup { live: false, duration_ns: 0u64 },
         false -> {
@@ -679,8 +662,7 @@ public machine wasi_drop_pollable(
     len: u64,
     id: u32
 )
-    requires len <= pollables.length
-{
+    requires len <= pollables.length {
     transition (id == 0u32) {
         true -> {},
         false -> {

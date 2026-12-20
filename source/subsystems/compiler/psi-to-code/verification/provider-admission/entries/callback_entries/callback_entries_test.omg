@@ -10,8 +10,7 @@ public data CallbackEntriesTestFn = machine() crashes? Trap reaches none;
 
 public machine run_callback_entries_test<const Test: CallbackEntriesTestFn>()
     crashes? Trap
-    reaches none
-{
+    reaches none {
     Test();
 }
 
@@ -19,20 +18,19 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    reaches none
-{
+    reaches none {
     transition cond {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass()
-        reaches none
-    {
+        reaches none {
     }
+
     machine fail()
         crashes? Trap
-        reaches none
-    {
+        reaches none {
         crash Trap;
     }
 }
@@ -40,8 +38,7 @@ machine require_true(
 public machine test_project_native_callback_arguments()
     satisfies CallbackEntriesTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     mutable apps: [|ce|::CallbackApplication; 32];
     mutable placements: [|ce|::CallbackPlacement; 32];
     mutable occs: [|ce|::CallbackOccurrence; 32];
@@ -89,8 +86,7 @@ public machine test_project_native_callback_arguments()
 public machine test_prepare_and_admit_in_order_and_permuted_formals()
     satisfies CallbackEntriesTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     mutable ctx: |ce|::AdmissionContext;
     ctx.plan_psi = 777;
     ctx.target_id = 1;
@@ -313,8 +309,7 @@ machine init_formals_and_params_24(
     idx: u64
 )
     requires 48u64 <= formals.length && 24u64 <= params.length && idx <= 24u64
-    terminates by 24u64 - idx
-{
+    terminates by 24u64 - idx {
     transition idx < 24u64 {
         true -> {
             formals[idx] = idx;
@@ -349,8 +344,7 @@ machine init_unbounded_80(
         && 80u64 <= calling.length
         && 80u64 <= boundary_abis.length
         && idx <= 80u64
-    terminates by 80u64 - idx
-{
+    terminates by 80u64 - idx {
     transition idx < 80u64 {
         true -> {
             let rev: u64 = 79u64 - idx;
@@ -424,8 +418,7 @@ machine init_unbounded_80(
 public machine test_unbounded_callback_entries_80_items_24_formals_and_fail_closed()
     satisfies CallbackEntriesTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     mutable formals: [u64; 48];
     mutable params: [|ce|::EntryParameterSpec; 24];
     init_formals_and_params_24(@mutable formals[..], @mutable params[..], 0u64);

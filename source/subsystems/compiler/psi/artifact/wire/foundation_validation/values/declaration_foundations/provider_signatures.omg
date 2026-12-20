@@ -77,8 +77,7 @@ machine parameters(
         index: u64
     ) -> bool
         requires index <= count
-        terminates by count - index
-    {
+        terminates by count - index {
         transition index == count {
             true -> true,
             false -> {

@@ -99,8 +99,7 @@ public machine admit_package_lock_recovery_slice(
     baselines: @[|pm|::PolicyBaselineRow],
     baseline_count: u64
 ) -> LockfileRecoveryResult
-    requires target_count <= reader_targets.length && pkg_id_count <= sorted_pkg_ids.length && baseline_count <= baselines.length
-{
+    requires target_count <= reader_targets.length && pkg_id_count <= sorted_pkg_ids.length && baseline_count <= baselines.length {
     let tgt_res: |ltv|::PackageLockValidationResult = |ltv|::validate_package_lock_in_slice(target_summaries, target_count, lock_limits);
     match tgt_res.status != |oa|::LOCK_OK {
         true ->
@@ -274,8 +273,7 @@ public machine admit_package_lock_recovery(
     baselines: @[|pm|::PolicyBaselineRow],
     baseline_count: u64
 ) -> LockfileRecoveryResult
-    requires target_count <= reader_targets.length && pkg_id_count <= sorted_pkg_ids.length && baseline_count <= baselines.length
-{
+    requires target_count <= reader_targets.length && pkg_id_count <= sorted_pkg_ids.length && baseline_count <= baselines.length {
     let safe_hex_len: u64 = match has_native_row && native_hex_len <= 64u64 {
         true -> native_hex_len,
         false -> 0u64
@@ -416,8 +414,7 @@ public machine lockfile_encode_policy_decisions(
     limits: |hd|::PolicyLimits,
     output: @mutable [u8]
 ) -> |dtc|::DecisionsEncodeResult
-    ensures result.written <= output.length
-{
+    ensures result.written <= output.length {
     |dtc|::encode_decisions_text(source_subject, expected_source_subject, has_baseline, baseline, comparison, decisions, decision_count, limits, output)
 }
 
@@ -428,8 +425,7 @@ public machine lockfile_recover_policy_decisions(
     maximum_owned_bytes: u64,
     decisions_out: @mutable [|dtc|::CanonicalDecisionRecord]
 ) -> |dtc|::DecisionsTextRecoveryResult
-    ensures result.decision_count <= decisions_out.length
-{
+    ensures result.decision_count <= decisions_out.length {
     |dtc|::recover_decisions_text(text, expected_source_subject, limits, maximum_owned_bytes, decisions_out)
 }
 
@@ -447,8 +443,7 @@ public machine lockfile_encode_compilation_section(
     max_bytes: u64,
     output: @mutable [u8]
 ) -> |cw|::CompilationEncodeResult
-    ensures result.written <= output.length
-{
+    ensures result.written <= output.length {
     |cw|::encode_compilation_section(
         compiler_identity,
         package_identity,
@@ -478,8 +473,7 @@ public machine lockfile_recover_compilation_section(
 ) -> |cw|::CompilationRecoveryResult
     ensures result.binding_count <= bindings_out.length
     ensures result.permission_count <= perms_out.length
-    ensures result.native_byte_count <= native_out.length
-{
+    ensures result.native_byte_count <= native_out.length {
     |cw|::recover_compilation_section(
         text,
         expected_package,
@@ -500,8 +494,7 @@ public machine lockfile_encode_acceptance_section(
     max_bytes: u64,
     output: @mutable [u8]
 ) -> |aw|::AcceptanceEncodeResult
-    ensures result.written <= output.length
-{
+    ensures result.written <= output.length {
     |aw|::encode_acceptance_section(rows, row_count, text_pool, max_bytes, output)
 }
 
@@ -511,8 +504,7 @@ public machine lockfile_recover_acceptance_section(
     maximum_owned: u64,
     rows_out: @mutable [|aw|::CanonicalAcceptanceRow]
 ) -> |aw|::AcceptanceWireRecoveryResult
-    ensures result.row_count <= rows_out.length
-{
+    ensures result.row_count <= rows_out.length {
     |aw|::recover_acceptance_section(text, maximum_rows, maximum_owned, rows_out)
 }
 
@@ -524,8 +516,7 @@ public machine lockfile_encode_omega_lock_v4(
     limits: |lfw|::LockWireLimits,
     output: @mutable [u8]
 ) -> |lfw|::LockWireEncodeResult
-    ensures result.written <= output.length
-{
+    ensures result.written <= output.length {
     |lfw|::encode_omega_lock_v4(targets, target_count, occurrences, payload_pool, limits, output)
 }
 
@@ -536,8 +527,7 @@ public machine lockfile_recover_omega_lock_v4(
     occurrences_out: @mutable [|lfw|::LockOccurrenceWireRecord]
 ) -> |lfw|::LockWireRecoveryResult
     ensures result.target_count <= targets_out.length
-    ensures result.occurrence_count <= occurrences_out.length
-{
+    ensures result.occurrence_count <= occurrences_out.length {
     |lfw|::recover_omega_lock_v4(text, limits, targets_out, occurrences_out)
 }
 
@@ -587,8 +577,7 @@ public machine lockfile_encode_source_closure_v8(
     maximum_record_bytes: u64,
     output: @mutable [u8]
 ) -> |scw|::SourceClosureEncodeResult
-    ensures result.written <= output.length
-{
+    ensures result.written <= output.length {
     |scw|::encode_source_closure_v8(header, packages, authored, services, edges, pool, maximum_record_bytes, output)
 }
 
@@ -602,8 +591,7 @@ public machine lockfile_verify_recovered_source_section(
     edges_out: @mutable [|scw|::WireEdgeEntry],
     pool_out: @mutable [u8]
 ) -> |lfw|::LockSourceVerifyResult
-    ensures result.pool_used <= pool_out.length
-{
+    ensures result.pool_used <= pool_out.length {
     |lfw|::verify_recovered_target_source_section(lock_text, target_record, source_limits, packages_out, authored_out, services_out, edges_out, pool_out)
 }
 
@@ -626,8 +614,7 @@ public machine lockfile_encode_source_closure_v8_with_catalog(
     maximum_record_bytes: u64,
     output: @mutable [u8]
 ) -> |scw|::SourceClosureEncodeResult
-    ensures result.written <= output.length
-{
+    ensures result.written <= output.length {
     |scw|::encode_source_closure_v8_with_catalog(header, packages, authored, services, edges, catalogs, catalog_count, pool, maximum_record_bytes, output)
 }
 
@@ -642,8 +629,7 @@ public machine lockfile_verify_recovered_source_with_catalog(
     catalogs_out: @mutable [|scw|::WireCatalogDependency],
     pool_out: @mutable [u8]
 ) -> |lfw|::LockSourceCatalogVerifyResult
-    ensures result.pool_used <= pool_out.length
-{
+    ensures result.pool_used <= pool_out.length {
     |lfw|::verify_recovered_target_source_with_catalog(
         lock_text,
         target_record,
@@ -694,8 +680,7 @@ public machine lockfile_derive_occurrence_purpose_masks(
     purpose_masks: @mutable [u8; 16]
 ) -> |oros|::OccurrenceRosterVerdict
     requires package_count <= package_key_ids.length && package_count <= |oros|::MAX_LOCK_PACKAGES
-    requires request_count <= requests.length && request_count <= |oros|::MAX_LOCK_REQUESTS
-{
+    requires request_count <= requests.length && request_count <= |oros|::MAX_LOCK_REQUESTS {
     |oros|::derive_occurrence_purpose_masks(package_key_ids, package_count, root_key_id, requests, request_count, purpose_masks)
 }
 

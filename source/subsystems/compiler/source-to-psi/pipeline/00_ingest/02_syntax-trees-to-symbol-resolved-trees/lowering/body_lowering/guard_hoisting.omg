@@ -80,8 +80,7 @@ machine subject_contains_hoistable_loop(
     depth: u64,
     remaining_budget: u32
 ) -> bool
-    terminates by remaining_budget
-{
+    terminates by remaining_budget {
     match remaining_budget == 0u32 || depth == 0u64 {
         true -> false,
         false -> {
@@ -163,8 +162,7 @@ machine unwrap_boolean_guard_wrapper_bounded(
     current: u32,
     remaining_budget: u32
 ) -> u32
-    terminates by remaining_budget
-{
+    terminates by remaining_budget {
     match remaining_budget == 0u32 {
         true -> current,
         false -> {

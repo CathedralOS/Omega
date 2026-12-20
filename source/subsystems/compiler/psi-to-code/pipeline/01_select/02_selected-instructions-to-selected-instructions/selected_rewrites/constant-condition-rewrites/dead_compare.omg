@@ -154,8 +154,7 @@ machine checked_mul_u64_loop(
     acc: u64,
     rem: u64
 ) -> StepCalcResult
-    terminates by rem
-{
+    terminates by rem {
     transition b == 0u64 {
         true -> StepCalcResult { ok: true, steps: acc },
         false -> {
@@ -273,8 +272,7 @@ machine unit_slice_contains_loop(
     idx: u64
 ) -> bool
     requires start <= idx && idx <= end && end <= units.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx < end {
         false -> false,
         true -> {
@@ -312,8 +310,7 @@ machine vreg_slice_contains_loop(
     idx: u64
 ) -> bool
     requires idx <= len && len <= vregs.length
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         false -> false,
         true -> {
@@ -336,8 +333,7 @@ machine is_strictly_sorted_u16(
     idx: u64
 ) -> bool
     requires len <= buf.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         false -> true,
         true -> {
@@ -360,8 +356,7 @@ machine sift_down_u16(
     heap_size: u64
 )
     requires heap_size <= values.length && root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -397,8 +392,7 @@ machine heapify_u16(
     remaining: u64
 )
     requires len <= values.length && remaining <= len
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         true -> {
             let root_index: u64 = remaining - 1u64;
@@ -414,8 +408,7 @@ machine extract_u16(
     heap_size: u64
 )
     requires heap_size <= values.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     transition heap_size > 1u64 {
         true -> {
             let last_index: u64 = heap_size - 1u64;
@@ -437,8 +430,7 @@ machine dedup_sorted_u16(
 ) -> u64
     requires len <= buf.length && read_idx <= len && write_idx <= read_idx
     ensures result <= len
-    terminates by len - read_idx
-{
+    terminates by len - read_idx {
     transition read_idx < len {
         false -> write_idx,
         true -> {
@@ -459,8 +451,7 @@ machine sort_and_dedup_u16(
     len: u64
 ) -> u64
     requires len <= buf.length
-    ensures result <= len
-{
+    ensures result <= len {
     transition len <= 1u64 {
         true -> len,
         false -> {
@@ -483,8 +474,7 @@ machine contains_sorted_u16(
     target: u16
 ) -> bool
     requires low_index <= buf.length && remaining_span <= buf.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span > 0u64 {
         false -> false,
         true -> {
@@ -521,8 +511,7 @@ machine append_unit_with_compaction(
     cur_len: u64,
     value: u16
 ) -> CollectUnitsResult
-    requires cur_len <= out.length
-{
+    requires cur_len <= out.length {
     transition cur_len < out.length {
         true -> {
             out[cur_len] = value;
@@ -554,8 +543,7 @@ machine collect_unit_range_loop(
     cur_len: u64
 ) -> CollectUnitsResult
     requires idx <= end && end <= units.length && cur_len <= out.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx < end {
         false -> CollectUnitsResult { ok: true, len: cur_len },
         true -> {
@@ -614,8 +602,7 @@ machine scan_block_for_dead_unit(
     offset: u64
 ) -> u8
     requires offset <= total_len && base <= insts.length && total_len <= insts.length - base
-    terminates by total_len - offset
-{
+    terminates by total_len - offset {
     transition offset < total_len {
         false -> 0u8,
         true -> {
@@ -645,8 +632,7 @@ machine zero_bools_loop(
     idx: u64
 )
     requires idx <= count && count <= buf.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -670,8 +656,7 @@ machine push_block_successors(
     frontier_len: u64
 ) -> PushFrontierResult
     requires idx <= succ_end && succ_end <= succs.length && frontier_len <= frontier.length
-    terminates by succ_end - idx
-{
+    terminates by succ_end - idx {
     transition idx < succ_end {
         false -> PushFrontierResult { ok: true, len: frontier_len },
         true -> {
@@ -700,8 +685,7 @@ machine audit_dead_unit_dfs(
 ) -> u8
     requires
     blocks.length <= visited.length && frontier_len <= frontier.length
-    terminates by fuel
-{
+    terminates by fuel {
     transition frontier_len == 0u64 {
         true -> DC_OK,
         false -> {
@@ -859,8 +843,7 @@ machine valid_sorted_sites_loop(
     idx: u64
 ) -> bool
     requires idx <= site_count && site_count <= sites.length
-    terminates by site_count - idx
-{
+    terminates by site_count - idx {
     transition idx < site_count {
         false -> true,
         true -> {
@@ -908,8 +891,7 @@ machine sites_contains_sorted_loop(
     target: EventSite
 ) -> bool
     requires low_index <= upper_bound && upper_bound <= sites.length && remaining_span <= upper_bound - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span > 0u64 {
         false -> false,
         true -> {
@@ -947,8 +929,7 @@ machine sites_contains_sorted(
     hi: u64,
     target: EventSite
 ) -> bool
-    requires lo <= hi && hi <= sites.length
-{
+    requires lo <= hi && hi <= sites.length {
     sites_contains_sorted_loop(sites, lo, hi, hi - lo, target)
 }
 
@@ -960,8 +941,7 @@ machine inst_writes_any_vreg_loop(
     audited_len: u64
 ) -> bool
     requires idx <= end && end <= written_vregs.length && audited_len <= audited.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx < end {
         false -> false,
         true -> {
@@ -979,8 +959,7 @@ machine inst_writes_audited(
     audited: @[u32],
     audited_len: u64
 ) -> bool
-    requires audited_len <= audited.length
-{
+    requires audited_len <= audited.length {
     let ws: u64 = row.writes_start as u64;
     let wl: u64 = row.writes_len as u64;
     transition wl == 0u64 {
@@ -1004,8 +983,7 @@ machine same_block_stable_loop(
     audited_len: u64
 ) -> bool
     requires pos <= end_pos && base <= insts.length && end_pos <= insts.length - base && audited_len <= audited.length
-    terminates by end_pos - pos
-{
+    terminates by end_pos - pos {
     transition pos < end_pos {
         false -> true,
         true -> {
@@ -1035,8 +1013,7 @@ machine push_pred_edges_loop(
     frontier_len: u64
 ) -> PushSiteFrontierResult
     requires idx <= edge_end && edge_end <= pred_edges.length && audited_len <= audited.length && frontier_len <= frontier.length
-    terminates by edge_end - idx
-{
+    terminates by edge_end - idx {
     transition idx < edge_end {
         false -> PushSiteFrontierResult { ok: true, len: frontier_len },
         true -> {
@@ -1100,8 +1077,7 @@ machine audit_stable_paths_dfs(
     fuel: u64
 ) -> bool
     requires unit_site_count <= unit_sites.length && audited_len <= audited.length && frontier_len <= frontier.length
-    terminates by fuel
-{
+    terminates by fuel {
     transition frontier_len == 0u64 {
         true -> true,
         false -> {
@@ -1437,8 +1413,7 @@ machine audit_all_dead_units_loop(
     frontier: @mutable [u32]
 ) -> u8
     requires idx <= cmp_unit_count && cmp_unit_count <= cmp_units.length
-    terminates by cmp_unit_count - idx
-{
+    terminates by cmp_unit_count - idx {
     transition idx < cmp_unit_count {
         false -> DC_OK,
         true -> {
@@ -1671,8 +1646,7 @@ machine push_unique_vreg(
     audited_len: u64,
     vreg: u32
 ) -> AgreementResult
-    requires audited_len <= audited.length
-{
+    requires audited_len <= audited.length {
     transition vreg_slice_contains_loop(@audited[..], audited_len, vreg, 0u64) {
         true -> AgreementResult { agrees: true, audited_len: audited_len },
         false -> {
@@ -1697,8 +1671,7 @@ public machine compare_site_agrees(
     audited: @mutable [u32],
     audited_len: u64
 ) -> AgreementResult
-    requires audited_len <= audited.length
-{
+    requires audited_len <= audited.length {
     let fail: AgreementResult = AgreementResult { agrees: false, audited_len: audited_len };
     transition !site.canonical_compare {
         true -> fail,
@@ -1793,8 +1766,7 @@ machine find_reaching_record(
     idx: u64
 ) -> u64
     requires idx <= reaching.length
-    terminates by reaching.length - idx
-{
+    terminates by reaching.length - idx {
     transition idx < reaching.length {
         false -> reaching.length,
         true -> {
@@ -1812,8 +1784,7 @@ machine is_strictly_sorted_sites(
     idx: u64
 ) -> bool
     requires len <= buf.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         false -> true,
         true -> {
@@ -1836,8 +1807,7 @@ machine sift_down_sites(
     heap_size: u64
 )
     requires heap_size <= sites.length && root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -1873,8 +1843,7 @@ machine heapify_sites(
     remaining: u64
 )
     requires len <= sites.length && remaining <= len
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         true -> {
             let root_index: u64 = remaining - 1u64;
@@ -1890,8 +1859,7 @@ machine extract_sites(
     heap_size: u64
 )
     requires heap_size <= sites.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     transition heap_size > 1u64 {
         true -> {
             let last_index: u64 = heap_size - 1u64;
@@ -1913,8 +1881,7 @@ machine dedup_sorted_sites(
 ) -> u64
     requires len <= buf.length && read_idx <= len && write_idx <= read_idx
     ensures result <= len
-    terminates by len - read_idx
-{
+    terminates by len - read_idx {
     transition read_idx < len {
         false -> write_idx,
         true -> {
@@ -1935,8 +1902,7 @@ machine sort_and_dedup_sites(
     len: u64
 ) -> u64
     requires len <= buf.length
-    ensures result <= len
-{
+    ensures result <= len {
     transition len <= 1u64 {
         true -> len,
         false -> {
@@ -1957,8 +1923,7 @@ machine append_site_with_compaction(
     cur_len: u64,
     site: EventSite
 ) -> CollectUnitsResult
-    requires cur_len <= out.length
-{
+    requires cur_len <= out.length {
     transition cur_len < out.length {
         true -> {
             out[cur_len] = site;
@@ -2007,8 +1972,7 @@ machine check_shadow_unit_sites_loop(
     audited_len: u64
 ) -> ShadowSitesCheck
     requires idx <= site_end && site_end <= all_sites.length && unit_sites_len <= unit_sites_out.length && audited_len <= audited_out.length
-    terminates by site_end - idx
-{
+    terminates by site_end - idx {
     let fail: ShadowSitesCheck = ShadowSitesCheck { ok: false, unit_sites_len: 0u64, audited_len: 0u64 };
     transition idx < site_end {
         false -> {
@@ -2135,8 +2099,7 @@ machine audit_shadowed_units_loop(
     frontier: @mutable [EventSite]
 ) -> u8
     requires idx <= cmp_unit_count && cmp_unit_count <= cmp_units.length
-    terminates by cmp_unit_count - idx
-{
+    terminates by cmp_unit_count - idx {
     transition idx < cmp_unit_count {
         false -> DC_OK,
         true -> {
@@ -2380,8 +2343,7 @@ machine shift_settlements_loop(
     idx: u64
 ) -> u8
     requires idx <= count && count <= settlements.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> DC_OK,
         true -> {

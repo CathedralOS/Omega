@@ -76,7 +76,9 @@ public data BlockLayout [copy] {
 
 public data LayoutHeader [copy] {
     selected: u64;
+
     machine: u64;
+
     pre_layout: u64;
     policy: u64;
     architecture: u64;
@@ -156,8 +158,7 @@ machine is_sorted_blocks_loop(
     requires idx >= 1u64 && idx <=
     blocks.length
     terminates by
-    blocks.length - idx
-{
+    blocks.length - idx {
     match idx < blocks.length {
         false -> true,
         true ->
@@ -182,8 +183,7 @@ machine is_sorted_offsets_loop(
     idx: u64
 ) -> bool
     requires idx >= 1u64 && idx <= entries.length
-    terminates by entries.length - idx
-{
+    terminates by entries.length - idx {
     match idx < entries.length {
         false -> true,
         true ->
@@ -211,8 +211,7 @@ machine block_id_appears_after(
     requires idx <=
     blocks.length
     terminates by
-    blocks.length - idx
-{
+    blocks.length - idx {
     match idx >= blocks.length {
         true -> false,
         false ->
@@ -230,8 +229,7 @@ machine blocks_have_unique_ids_loop(
     requires idx <=
     blocks.length
     terminates by
-    blocks.length - idx
-{
+    blocks.length - idx {
     match idx >= blocks.length {
         true -> true,
         false ->
@@ -249,8 +247,7 @@ machine bs_block_offset(
     span: u64
 ) -> LookupResult
     requires lo <= entries.length && span <= entries.length - lo
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> LookupResult { found: false, offset: 0u64 },
         false -> {
@@ -410,8 +407,7 @@ machine find_control_form_loop(
     idx: u64
 ) -> u64
     requires idx <= forms.length
-    terminates by forms.length - idx
-{
+    terminates by forms.length - idx {
     match idx >= forms.length {
         true -> forms.length,
         false -> {
@@ -432,8 +428,7 @@ machine block_ranges_in_bounds(
     requires idx <=
     blocks.length
     terminates by
-    blocks.length - idx
-{
+    blocks.length - idx {
     match idx >= blocks.length {
         true -> true,
         false -> {
@@ -455,8 +450,7 @@ machine fallthrough_commits_loop(
     requires idx <=
     blocks.length
     terminates by
-    blocks.length - idx
-{
+    blocks.length - idx {
     match idx >= blocks.length {
         true -> commits,
         false ->
@@ -657,8 +651,7 @@ machine validate_block_rows_loop(
     elide_fallthrough: bool
 ) -> StepResult
     requires pos <= inst_len
-    terminates by inst_len - pos
-{
+    terminates by inst_len - pos {
     match pos >= inst_len {
         true -> StepResult { status: STATUS_OK, next_offset: output_byte_offset },
         false ->
@@ -755,8 +748,7 @@ machine validate_blocks_loop(
     output_byte_offset: u64
 ) -> StepResult
     requires blk_idx <= before_blocks.length
-    terminates by before_blocks.length - blk_idx
-{
+    terminates by before_blocks.length - blk_idx {
     match blk_idx >= before_blocks.length {
         true -> StepResult { status: STATUS_OK, next_offset: output_byte_offset },
         false ->
@@ -843,10 +835,12 @@ public machine validate_function_transition(
     elide_fallthrough: bool
 ) -> u64 {
     let hdr_ok: bool = after_hdr.selected == before_hdr.selected && after_hdr.
+
     machine == before_hdr.machine && after_hdr.pre_layout == before_hdr.pre_layout && after_hdr.policy == before_hdr.policy && after_hdr.architecture == before_hdr.architecture && after_hdr.architecture == ARCH_X86_64 && after_hdr.function_machine == before_hdr.function_machine && before_blocks.length == after_blocks.length && offsets_strictly_sorted(
         offsets
     )
         && blocks_have_unique_ids_loop(before_blocks, 0u64);
+
     match hdr_ok {
         false -> ERR_ARTIFACT_MISMATCH,
         true -> {

@@ -174,8 +174,7 @@ public machine writer_new(
     byte_limit: u64,
     max_nesting_depth: u64
 ) -> PolicyBinaryWriter
-    reaches none
-{
+    reaches none {
     PolicyBinaryWriter {
         byte_offset: 0u64,
         byte_limit: byte_limit,
@@ -188,8 +187,7 @@ public machine writer_new(
 public machine writer_enter_nested(
     writer: @mutable PolicyBinaryWriter
 ) -> u8
-    reaches none
-{
+    reaches none {
     match writer.status != ENCODE_STATUS_OK {
         true -> writer.status,
         false ->
@@ -209,8 +207,7 @@ public machine writer_enter_nested(
 public machine writer_exit_nested(
     writer: @mutable PolicyBinaryWriter
 )
-    reaches none
-{
+    reaches none {
     match writer.nesting_depth > 0u64 {
         true -> {
             writer.nesting_depth = writer.nesting_depth - 1u64;
@@ -224,8 +221,7 @@ public machine writer_push_u8(
     output_buffer: @mutable [u8],
     byte_value: u8
 ) -> u8
-    reaches none
-{
+    reaches none {
     match writer.status != ENCODE_STATUS_OK {
         true -> writer.status,
         false -> {
@@ -250,8 +246,7 @@ public machine writer_push_bool(
     output_buffer: @mutable [u8],
     flag: bool
 ) -> u8
-    reaches none
-{
+    reaches none {
     let encoded_byte: u8 = match flag {
         true -> 1u8,
         false -> 0u8
@@ -264,8 +259,7 @@ public machine writer_push_u16_le(
     output_buffer: @mutable [u8],
     value: u16
 ) -> u8
-    reaches none
-{
+    reaches none {
     let first_status: u8 = writer_push_u8(writer, output_buffer, (value & 255u16) as u8);
     match first_status != ENCODE_STATUS_OK {
         true -> first_status,
@@ -278,8 +272,7 @@ public machine writer_push_u32_le(
     output_buffer: @mutable [u8],
     value: u32
 ) -> u8
-    reaches none
-{
+    reaches none {
     let status_byte0: u8 = writer_push_u8(writer, output_buffer, (value & 255u32) as u8);
     match status_byte0 != ENCODE_STATUS_OK {
         true -> status_byte0,
@@ -304,8 +297,7 @@ public machine writer_push_u64_le(
     output_buffer: @mutable [u8],
     value: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     let low_status: u8 = writer_push_u32_le(writer, output_buffer, (value & 4294967295u64) as u32);
     match low_status != ENCODE_STATUS_OK {
         true -> low_status,
@@ -318,8 +310,7 @@ public machine writer_push_i64_le(
     output_buffer: @mutable [u8],
     value: i64
 ) -> u8
-    reaches none
-{
+    reaches none {
     let raw_bits: u64 = match value >= 0i64 {
         true -> value as u64,
         false ->
@@ -339,8 +330,7 @@ public machine writer_push_raw_slice(
     output_buffer: @mutable [u8],
     source_bytes: @[u8]
 ) -> u8
-    reaches none
-{
+    reaches none {
     match writer.status != ENCODE_STATUS_OK {
         true -> writer.status,
         false -> copy_loop(writer, output_buffer, source_bytes, 0u64)
@@ -354,8 +344,7 @@ public machine writer_push_raw_slice(
     ) -> u8
         requires byte_index <= inner_source.length
         terminates by inner_source.length - byte_index
-        reaches none
-    {
+        reaches none {
         match byte_index == inner_source.length {
             true -> ENCODE_STATUS_OK,
             false -> {
@@ -374,8 +363,7 @@ public machine writer_push_framed_bytes(
     output_buffer: @mutable [u8],
     source_bytes: @[u8]
 ) -> u8
-    reaches none
-{
+    reaches none {
     let length_status: u8 = writer_push_u64_le(writer, output_buffer, source_bytes.length);
     match length_status != ENCODE_STATUS_OK {
         true -> length_status,
@@ -390,8 +378,7 @@ public machine writer_push_framed_pool_span(
     span_start: u64,
     span_length: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     match span_start <= text_pool.length && span_length <= text_pool.length - span_start {
         false -> {
             writer.status = ENCODE_STATUS_BUFFER_FULL;
@@ -406,8 +393,7 @@ public machine writer_push_digest(
     output_buffer: @mutable [u8],
     digest: [u8; 32]
 ) -> u8
-    reaches none
-{
+    reaches none {
     writer_push_raw_slice(writer, output_buffer, @digest[0u64..32u64])
 }
 
@@ -417,8 +403,7 @@ public machine encode_envelope_header(
     magic_bytes: @[u8],
     version: u16
 ) -> u8
-    reaches none
-{
+    reaches none {
     let magic_status: u8 = writer_push_raw_slice(writer, output_buffer, magic_bytes);
     match magic_status != ENCODE_STATUS_OK {
         true -> magic_status,
@@ -432,8 +417,7 @@ public machine encode_nominal_owner(
     owner_kind: u8,
     owner_digest: [u8; 32]
 ) -> u8
-    reaches none
-{
+    reaches none {
     match owner_kind {
         0u8 -> {
             let tag_status: u8 = writer_push_u8(writer, output_buffer, NOMINAL_OWNER_PACKAGE);
@@ -462,8 +446,7 @@ public machine encode_nominal_identity(
     text_pool: @[u8],
     identity: NominalIdentityRecord
 ) -> u8
-    reaches none
-{
+    reaches none {
     let owner_status: u8 = encode_nominal_owner(writer, output_buffer, identity.owner_kind, identity.owner_digest);
     match owner_status != ENCODE_STATUS_OK {
         true -> owner_status,
@@ -475,8 +458,7 @@ public machine encode_nominal_identity(
 
 public machine callable_policy_magic(
 ) -> @[u8]
-    reaches none
-{
+    reaches none {
     "OMEGA-CALLABLE-POLICY\0"
 }
 
@@ -485,8 +467,7 @@ public machine encode_callable_role(
     output_buffer: @mutable [u8],
     role_tag: u8
 ) -> u8
-    reaches none
-{
+    reaches none {
     match role_tag <= CALLABLE_ROLE_PRIVATE_CHECKED {
         true -> writer_push_u8(writer, output_buffer, role_tag),
         false -> {
@@ -502,8 +483,7 @@ public machine encode_capability_flow(
     text_pool: @[u8],
     flow: CapabilityFlowRecord
 ) -> u8
-    reaches none
-{
+    reaches none {
     let identity_status: u8 = encode_nominal_identity(writer, output_buffer, text_pool, flow.capability);
     match identity_status != ENCODE_STATUS_OK {
         true -> identity_status,
@@ -523,8 +503,7 @@ public machine encode_crash_cause(
     output_buffer: @mutable [u8],
     cause_tag: u8
 ) -> u8
-    reaches none
-{
+    reaches none {
     match cause_tag == CRASH_CAUSE_TRAP || cause_tag == CRASH_CAUSE_ABORT {
         true -> writer_push_u8(writer, output_buffer, cause_tag),
         false -> {
@@ -543,8 +522,7 @@ public machine encode_crash_summary_header(
     inferred_tag: u8,
     inferred_causes: @[u8]
 ) -> u8
-    reaches none
-{
+    reaches none {
     match interface_tag > CRASH_INTERFACE_PUBLISHED_CEILING {
         true -> {
             writer.status = ENCODE_STATUS_INVALID_TAG;
@@ -578,8 +556,7 @@ public machine encode_inferred_crash(
     inferred_tag: u8,
     causes: @[u8]
 ) -> u8
-    reaches none
-{
+    reaches none {
     match inferred_tag {
         0u8 -> writer_push_u8(writer, output_buffer, CRASH_INFERRED_UNKNOWN),
         1u8 -> {
@@ -609,8 +586,7 @@ public machine encode_inferred_crash(
     ) -> u8
         requires cause_index <= inner_causes.length
         terminates by inner_causes.length - cause_index
-        reaches none
-    {
+        reaches none {
         match cause_index == inner_causes.length {
             true -> ENCODE_STATUS_OK,
             false -> {
@@ -630,8 +606,7 @@ public machine encode_mutation_header(
     completeness_tag: u8,
     path_count: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     match completeness_tag > WRITE_FRAME_OPAQUE {
         true -> {
             writer.status = ENCODE_STATUS_INVALID_TAG;
@@ -653,8 +628,7 @@ public machine encode_termination_header(
     termination_tag: u8,
     premise_count: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     match termination_tag {
         0u8 -> writer_push_u8(writer, output_buffer, TERMINATION_NO_GUARANTEE),
         1u8 -> {
@@ -677,8 +651,7 @@ public machine encode_termination_premise_header(
     text_pool: @[u8],
     premise: TerminationPremiseHeader
 ) -> u8
-    reaches none
-{
+    reaches none {
     let profile_status: u8 = encode_nominal_identity(writer, output_buffer, text_pool, premise.profile);
     match profile_status != ENCODE_STATUS_OK {
         true -> profile_status,
@@ -723,8 +696,7 @@ public machine encode_establishment_route(
     text_pool: @[u8],
     route: EstablishmentRouteRecord
 ) -> u8
-    reaches none
-{
+    reaches none {
     match route.route_kind > PROGRESS_ROUTE_BOUNDARY_REQUIREMENT {
         true -> {
             writer.status = ENCODE_STATUS_INVALID_TAG;
@@ -750,8 +722,7 @@ public machine encode_establishment_route(
 
 public machine calling_policy_magic(
 ) -> @[u8]
-    reaches none
-{
+    reaches none {
     "OMEGA-CALLING-POLICY\0"
 }
 
@@ -766,8 +737,7 @@ public machine encode_declaration_abi(
     declaring_app_length: u64,
     operands: @[DeclarationAbiOperandRecord]
 ) -> u8
-    reaches none
-{
+    reaches none {
     let coord_status: u8 = writer_push_u64_le(writer, output_buffer, coordinate);
     match coord_status != ENCODE_STATUS_OK {
         true -> coord_status,
@@ -801,8 +771,7 @@ public machine encode_declaration_abi(
     ) -> u8
         requires operand_index <= inner_operands.length
         terminates by inner_operands.length - operand_index
-        reaches none
-    {
+        reaches none {
         match operand_index == inner_operands.length {
             true -> ENCODE_STATUS_OK,
             false -> {
@@ -840,8 +809,7 @@ public machine encode_native_parameter_origin(
     output_buffer: @mutable [u8],
     origin: NativeParameterOriginRecord
 ) -> u8
-    reaches none
-{
+    reaches none {
     match origin.origin_kind {
         0u8 -> {
             let tag_status: u8 = writer_push_u8(writer, output_buffer, NATIVE_ORIGIN_SEMANTIC_FORMAL);
@@ -887,8 +855,7 @@ public machine encode_callback_destination(
     output_buffer: @mutable [u8],
     destination: CallbackDestinationRecord
 ) -> u8
-    reaches none
-{
+    reaches none {
     match destination.destination_kind {
         0u8 -> {
             let tag_status: u8 = writer_push_u8(writer, output_buffer, CALLBACK_DEST_PARAMETER);
@@ -922,8 +889,7 @@ public machine encode_layout_placement(
     output_buffer: @mutable [u8],
     placement: LayoutPlacementRecord
 ) -> u8
-    reaches none
-{
+    reaches none {
     match placement.placement_kind {
         0u8 -> {
             let tag_status: u8 = writer_push_u8(writer, output_buffer, LAYOUT_PLACEMENT_AT);
@@ -974,8 +940,7 @@ public machine encode_layout_placement(
 
 public machine representation_policy_magic(
 ) -> @[u8]
-    reaches none
-{
+    reaches none {
     "OMEGA-REPRESENTATION-POLICY\0"
 }
 
@@ -985,8 +950,7 @@ public machine encode_opaque_representation_header(
     text_pool: @[u8],
     record: OpaqueRepresentationHeader
 ) -> u8
-    reaches none
-{
+    reaches none {
     let opaque_status: u8 = encode_nominal_identity(writer, output_buffer, text_pool, record.opaque);
     match opaque_status != ENCODE_STATUS_OK {
         true -> opaque_status,
@@ -1034,8 +998,7 @@ public machine encode_trait_parent(
     parent: TraitParentRecord,
     lifetime_arguments: @[u32]
 ) -> u8
-    reaches none
-{
+    reaches none {
     match parent.composition_kind > TRAIT_COMPOSITION_SERVICE_REACH || lifetime_arguments.length != parent.lifetime_count {
         true -> {
             writer.status = ENCODE_STATUS_INVALID_TAG;
@@ -1076,8 +1039,7 @@ public machine encode_trait_parent(
     ) -> u8
         requires value_index <= values.length
         terminates by values.length - value_index
-        reaches none
-    {
+        reaches none {
         match value_index == values.length {
             true -> ENCODE_STATUS_OK,
             false -> {

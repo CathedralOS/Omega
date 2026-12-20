@@ -11,8 +11,7 @@ machine assert_true(
     cond: bool
 )
     crashes? Trap
-    ensures cond
-{
+    ensures cond {
     match cond {
         true -> {},
         false -> {
@@ -23,8 +22,7 @@ machine assert_true(
 
 public machine test_crash_ceilings_and_formal_validation()
     satisfies Stage05MachineContractsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Declared none without crash clauses -> DeclaredNone; beside crash clauses -> Reject.
     let none_ok: |ct|::CrashCeilingResult = |ct|::resolve_crash_ceiling(|ct|::DECLARER_MACHINE, false, true, false);
     assert_true(none_ok.status == |ct|::MC_OK && none_ok.ceiling == |ct|::CRASH_DECLARED_NONE);
@@ -108,8 +106,7 @@ public machine test_crash_ceilings_and_formal_validation()
 
 public machine test_unqualified_peeling_and_states_nothing()
     satisfies Stage05MachineContractsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Type reference table:
     // 0: plain (TY_OTHER)
     // 1: Constrained(0)
@@ -235,8 +232,7 @@ public machine test_unqualified_peeling_and_states_nothing()
 
 public machine test_prepared_formals_and_open_binder_slices()
     satisfies Stage05MachineContractsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let prep: [|mc|::PreparedFormalRow; 2] = [
         |mc|::PreparedFormalRow {
             declared: true,
@@ -302,8 +298,7 @@ public machine test_prepared_formals_and_open_binder_slices()
 
 public machine test_callback_owner_row_and_result_relation()
     satisfies Stage05MachineContractsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Callback signature: formal 0 = borrowed record, formal 1 = enclosing const Count (scalar #1).
     let cb_params: [|mc|::CallbackParamDesc; 2] = [
         |mc|::CallbackParamDesc {
@@ -402,8 +397,7 @@ public machine test_callback_owner_row_and_result_relation()
 
 public machine test_open_qualification_params_csr_closure()
     satisfies Stage05MachineContractsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 6 nodes: chain 0 -> 1 -> 2 -> 3, back-edge 3 -> 0, plus unreachable cycle 4 <-> 5.
     let offsets: [u64; 7] = [0u64, 1u64, 3u64, 4u64, 5u64, 6u64, 7u64];
     let binders: [u64; 7] = [1u64, 2u64, 2u64, 3u64, 0u64, 5u64, 4u64];
@@ -418,8 +412,7 @@ public machine test_open_qualification_params_csr_closure()
 
 public machine test_machine_contracts_entrypoints_wiring()
     satisfies Stage05MachineContractsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|entry|::has_builtin_scalar_storage(|ct|::SCALAR_INT, false));
     assert_true(|entry|::check_published_premises(true, 2u64, 2u64) == |ct|::MC_OK);
 
@@ -430,8 +423,7 @@ public machine test_machine_contracts_entrypoints_wiring()
 
 public machine test_reference_projected_sum_case_membership_twins()
     satisfies Stage05MachineContractsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Direct sum subject does not need project_record.
     let direct_ok: |ct|::SumCaseMembershipResult = |ct|::peel_reference_sum_case_membership(|ct|::SumCaseMembershipInput {
         subject_shape: |ct|::SUBJECT_SHAPE_DIRECT_SUM,

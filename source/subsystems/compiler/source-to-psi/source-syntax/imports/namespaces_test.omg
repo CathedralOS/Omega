@@ -15,8 +15,7 @@ public trait NamespaceTests {
 machine check(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match ok {
         true -> {},
         false -> {
@@ -29,8 +28,7 @@ machine lex(
     source: @[u8],
     stream: @mutable |tokens|::CompactTokenStream
 ) -> |input|::ParserCursor
-    crashes? Trap
-{
+    crashes? Trap {
     let result: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, stream);
     check(result.status == |lexer|::OK);
     |input|::cursor_new(stream, 42u32)
@@ -41,8 +39,7 @@ machine check_member(
     start: u64,
     end: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     check(|identifiers|::ident_is_source_backed(member) && member.source_gen == 7u32);
     check(member.source_span.source_id == 42u64 && member.source_span.span.start == start && member.source_span.span.end == end);
 }
@@ -53,8 +50,7 @@ machine parse_package(
     members: @mutable [|identifiers|::Identifier],
     used: u32
 ) -> |namespaces|::PackageResult
-    crashes? Trap
-{
+    crashes? Trap {
     let head: |input|::ParserCursor = lex(source, stream);
     let path: |input|::ParserCursor = |input|::cursor_advance(stream, head);
     |namespaces|::parse_package_declaration(stream, path, 7u32, members, used, 3u32)
@@ -62,8 +58,7 @@ machine parse_package(
 
 public machine test_package_path_members_and_remaining_input()
     satisfies NamespaceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable stream: |tokens|::CompactTokenStream;
     mutable members: [|identifiers|::Identifier; 5];
     let original: |namespaces|::PackageResult = parse_package("package foundation;", @mutable stream, @mutable members[..], 0);
@@ -103,8 +98,7 @@ public machine test_package_path_members_and_remaining_input()
 machine check_last(
     result: |namespaces|::PackageResult
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition result {
         |namespaces|::PackageResult::Parsed { declaration, rest } -> {
             check(declaration.path.start.arena_index == 5u32 && declaration.path.start.generation == 3u32 && declaration.path.count == 1u32 && rest.pos == rest.end);
@@ -123,8 +117,7 @@ machine reject(
     start: u32,
     end: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition parse_package(source, stream, members, used) {
         |namespaces|::PackageResult::Refused { refusal } -> {
             check(refusal.source_span.source_id == 42u32 && refusal.source_span.start == start && refusal.source_span.end == end);
@@ -138,8 +131,7 @@ machine reject(
 
 public machine test_missing_members_and_page_capacity()
     satisfies NamespaceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable stream: |tokens|::CompactTokenStream;
     mutable members: [|identifiers|::Identifier; 1];
     reject("package ;", @mutable stream, @mutable members[..], 0, 8, 9);
@@ -154,8 +146,7 @@ public machine test_missing_members_and_page_capacity()
 machine route(
     source: @[u8]
 ) -> bool
-    crashes? Trap
-{
+    crashes? Trap {
     mutable stream: |tokens|::CompactTokenStream;
     let head: |input|::ParserCursor = lex(source, @mutable stream);
     |domains|::is_legacy_authored_route(@stream, head)
@@ -163,8 +154,7 @@ machine route(
 
 public machine test_route_requires_an_identifier_head_and_semicolon()
     satisfies NamespaceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     check(route("pkg::route;"));
     check(route(" /*x*/ pkg /* y */ :: public :: route ;"));
     check(!route("public::route;"));

@@ -90,8 +90,7 @@ public machine run_native_driver_preflight(
     final_text: @[u8],
     relocation_offset: u64
 ) -> NativeDriverPreflightResult
-    requires supplier_count <= supplier_keys.length
-{
+    requires supplier_count <= supplier_keys.length {
     let budget: |dispatch|::NativeOptimizationBudgetSpec = |dispatch|::native_optimization_budget_spec();
     let target_status: u64 = |facade|::check_target(program);
     match target_status == |facade|::FACADE_OK {

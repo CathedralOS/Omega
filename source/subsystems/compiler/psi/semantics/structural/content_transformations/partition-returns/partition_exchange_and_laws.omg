@@ -57,8 +57,7 @@ machine check_side_terms_loop(
     idx: u64
 ) -> bool
     requires idx <= parts.length
-    terminates by parts.length - idx
-{
+    terminates by parts.length - idx {
     transition (idx >= parts.length) {
         true -> true,
         false -> {
@@ -161,8 +160,7 @@ machine any_law_for_projection_loop(
     idx: u64
 ) -> bool
     requires idx <= laws.length
-    terminates by laws.length - idx
-{
+    terminates by laws.length - idx {
     transition (idx >= laws.length) {
         true -> false,
         false -> {
@@ -183,8 +181,7 @@ machine any_covering_law_loop(
     idx: u64
 ) -> bool
     requires idx <= laws.length
-    terminates by laws.length - idx
-{
+    terminates by laws.length - idx {
     transition (idx >= laws.length) {
         true -> false,
         false -> {
@@ -207,8 +204,7 @@ machine check_quals_loop(
     idx: u64
 ) -> DecompCheckOutcome
     requires idx <= domains.length
-    terminates by domains.length - idx
-{
+    terminates by domains.length - idx {
     transition (idx >= domains.length) {
         true -> DecompCheckOutcome { ok: true, code: 0u64 },
         false -> {
@@ -259,8 +255,7 @@ machine has_dup_u64_inner(
 ) -> bool
     requires idx < items.length
     requires prior <= idx
-    terminates by idx - prior
-{
+    terminates by idx - prior {
     transition (prior >= idx) {
         true -> false,
         false -> {
@@ -277,8 +272,7 @@ machine has_dup_u64_loop(
     idx: u64
 ) -> bool
     requires idx <= items.length
-    terminates by items.length - idx
-{
+    terminates by items.length - idx {
     transition (idx >= items.length) {
         true -> false,
         false -> {

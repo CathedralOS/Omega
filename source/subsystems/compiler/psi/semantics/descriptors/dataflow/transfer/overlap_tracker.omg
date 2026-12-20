@@ -12,8 +12,7 @@ public data Location4 [copy] {
 public machine loc_whole(
     root: u64
 ) -> Location4
-    ensures result.len == 0u64
-{
+    ensures result.len == 0u64 {
     Location4 { root: root, segs: [0u64, 0u64, 0u64, 0u64], len: 0u64 }
 }
 
@@ -21,8 +20,7 @@ public machine loc_1(
     root: u64,
     s0: u64
 ) -> Location4
-    ensures result.len == 1u64
-{
+    ensures result.len == 1u64 {
     Location4 { root: root, segs: [s0, 0u64, 0u64, 0u64], len: 1u64 }
 }
 
@@ -31,8 +29,7 @@ public machine loc_2(
     s0: u64,
     s1: u64
 ) -> Location4
-    ensures result.len == 2u64
-{
+    ensures result.len == 2u64 {
     Location4 { root: root, segs: [s0, s1, 0u64, 0u64], len: 2u64 }
 }
 
@@ -42,8 +39,7 @@ public machine loc_3(
     s1: u64,
     s2: u64
 ) -> Location4
-    ensures result.len == 3u64
-{
+    ensures result.len == 3u64 {
     Location4 { root: root, segs: [s0, s1, s2, 0u64], len: 3u64 }
 }
 
@@ -54,8 +50,7 @@ machine segs_match_prefix_slices(
 ) -> bool
     requires a.length <= b.length
     requires idx <= a.length
-    terminates by a.length - idx
-{
+    terminates by a.length - idx {
     transition (idx < a.length) {
         false -> true,
         true -> {
@@ -96,8 +91,7 @@ public machine loc_contains(
     inner: Location4
 ) -> bool
     requires outer.len <= 4u64
-    requires inner.len <= 4u64
-{
+    requires inner.len <= 4u64 {
     loc_contains_slices(outer.root, @outer.segs[0u64..outer.len], inner.root, @inner.segs[0u64..inner.len])
 }
 
@@ -106,8 +100,7 @@ public machine loc_equal(
     b: Location4
 ) -> bool
     requires a.len <= 4u64
-    requires b.len <= 4u64
-{
+    requires b.len <= 4u64 {
     loc_equal_slices(a.root, @a.segs[0u64..a.len], b.root, @b.segs[0u64..b.len])
 }
 
@@ -121,8 +114,7 @@ machine writes_conflict(
     previous: WriteDestination,
     candidate: WriteDestination
 ) -> bool
-    requires previous.location.len <= 4u64 && candidate.location.len <= 4u64
-{
+    requires previous.location.len <= 4u64 && candidate.location.len <= 4u64 {
     let earlier: Location4 = previous.location;
     let later: Location4 = candidate.location;
     let same_parameter: bool = previous.parameter == candidate.parameter;
@@ -148,8 +140,7 @@ machine entries_valid_and_sorted(
     idx: u64
 ) -> bool
     requires count <= entries.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx >= count {
         true -> true,
         false -> {
@@ -174,8 +165,7 @@ public machine overlap_tracker_check_and_insert(
     parameter: u64
 ) -> InsertOutcome
     requires count <= entries.length
-    ensures result.count <= entries.length
-{
+    ensures result.count <= entries.length {
     transition location.root == 0u64 || location.len > 4u64 || !entries_valid_and_sorted(@entries[..count], count, 0u64) {
         true -> InsertOutcome { status: InsertStatus::InvalidLocation, count: count },
         false -> {
@@ -196,8 +186,7 @@ public machine overlap_tracker_check_and_insert(
     ) -> InsertOutcome
         requires index <= count && count <= entries.length && candidate.location.len <= 4u64
         ensures result.count <= entries.length
-        terminates by count - index
-    {
+        terminates by count - index {
         transition {
             index < count && entries[index].location.root <= candidate.location.root -> {
                 let previous: WriteDestination = entries[index];
@@ -223,8 +212,7 @@ public machine overlap_tracker_check_and_insert(
         candidate: WriteDestination
     )
         requires position <= cursor && cursor < entries.length
-        terminates by cursor - position
-    {
+        terminates by cursor - position {
         transition position == cursor {
             true -> {
                 entries[position] = candidate;
@@ -245,8 +233,7 @@ public machine overlap_tracker_check_and_insert(
     ) -> u64
         requires start <= entries.length && span <= entries.length - start
         ensures result <= entries.length
-        terminates by span
-    {
+        terminates by span {
         transition span == 0u64 {
             true -> start,
             false -> {
@@ -283,8 +270,7 @@ machine compact_locations_loop(
     requires write_cursor <= read_cursor
     requires read_cursor <= item_count
     ensures result <= item_count
-    terminates by item_count - read_cursor
-{
+    terminates by item_count - read_cursor {
     match read_cursor < item_count {
         false -> write_cursor,
         true -> {
@@ -311,8 +297,7 @@ machine locations_valid_and_sorted(
     idx: u64
 ) -> bool
     requires item_count <= locations.length && idx <= item_count
-    terminates by item_count - idx
-{
+    terminates by item_count - idx {
     transition idx >= item_count {
         true -> true,
         false -> {
@@ -333,8 +318,7 @@ public machine compact_sorted_locations_in_place(
     item_count: u64
 ) -> u64
     requires item_count <= locations.length
-    ensures result <= item_count
-{
+    ensures result <= item_count {
     match !locations_valid_and_sorted(@locations[..item_count], item_count, 0u64) {
         true -> 0u64,
         false ->
@@ -374,8 +358,7 @@ machine location_order(
         index: u64
     ) -> LocationOrder
         requires index <= 4u64
-        terminates by 4u64 - index
-    {
+        terminates by 4u64 - index {
         transition {
             index == left.len && index == right.len -> LocationOrder::Equal,
             index == left.len -> LocationOrder::Before,
@@ -402,8 +385,7 @@ public machine sort_and_dedup_last_wins(
         count: u64
     ) -> UpdateBatch
         requires count <= index && index <= updates.length
-        terminates by updates.length - index
-    {
+        terminates by updates.length - index {
         transition index < updates.length {
             false -> UpdateBatch::Ready { count: count },
             true -> {
@@ -447,8 +429,7 @@ public machine sort_and_dedup_last_wins(
         entry: KeyedUpdateRow
     )
         requires position <= cursor && cursor < updates.length
-        terminates by cursor - position
-    {
+        terminates by cursor - position {
         transition position == cursor {
             true -> {
                 updates[position] = entry;
@@ -470,8 +451,7 @@ machine lower_bound(
 ) -> u64
     requires start <= rows.length && span <= rows.length - start
     ensures result <= rows.length
-    terminates by span
-{
+    terminates by span {
     transition span == 0u64 {
         true -> start,
         false -> {
@@ -499,8 +479,7 @@ machine keyed_rows_valid_and_strictly_sorted(
     idx: u64
 ) -> bool
     requires idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     transition idx >= rows.length {
         true -> true,
         false -> {
@@ -535,8 +514,7 @@ public machine retain_changed_assignments(
         scanning: bool
     ) -> UpdateBatch
         requires retained <= index && index <= assigned.length && cursor <= slots.length
-        terminates by assigned.length - index
-    {
+        terminates by assigned.length - index {
         transition index == assigned.length {
             true -> UpdateBatch::Ready { count: retained },
             false -> {
@@ -584,8 +562,7 @@ public machine retain_changed_assignments(
     ) -> u64
         requires cursor <= slots.length
         ensures result <= slots.length
-        terminates by slots.length - cursor
-    {
+        terminates by slots.length - cursor {
         match cursor < slots.length && location_order(slots[cursor].location, location) == LocationOrder::Before {
             true -> advance(slots, cursor + 1u64, location),
             false -> cursor
@@ -656,8 +633,7 @@ machine compare_slice_path(
     min_len: u64
 ) -> LocationOrder
     requires min_len <= a.length && min_len <= b.length && idx <= min_len
-    terminates by min_len - idx
-{
+    terminates by min_len - idx {
     transition idx == min_len {
         true -> {
             transition {
@@ -717,8 +693,7 @@ machine span_entries_valid_and_sorted(
     idx: u64
 ) -> bool
     requires count <= entries.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx >= count {
         true -> true,
         false -> {
@@ -742,8 +717,7 @@ public machine overlap_tracker_check_and_insert_spans(
     parameter: u64
 ) -> InsertOutcome
     requires count <= entries.length
-    ensures result.count <= entries.length
-{
+    ensures result.count <= entries.length {
     transition !loc_span_valid(location, segs.length) || !span_entries_valid_and_sorted(@entries[..count], count, segs.length, 0u64) {
         true -> InsertOutcome { status: InsertStatus::InvalidLocation, count: count },
         false -> {
@@ -765,8 +739,7 @@ public machine overlap_tracker_check_and_insert_spans(
     ) -> InsertOutcome
         requires index <= count && count <= entries.length
         ensures result.count <= entries.length
-        terminates by count - index
-    {
+        terminates by count - index {
         transition {
             index < count && entries[index].location.root <= candidate.location.root -> {
                 let previous: WriteDestinationSpan = entries[index];
@@ -792,8 +765,7 @@ public machine overlap_tracker_check_and_insert_spans(
         candidate: WriteDestinationSpan
     )
         requires position <= cursor && cursor < entries.length
-        terminates by cursor - position
-    {
+        terminates by cursor - position {
         transition position == cursor {
             true -> {
                 entries[position] = candidate;
@@ -814,8 +786,7 @@ public machine overlap_tracker_check_and_insert_spans(
     ) -> u64
         requires start <= entries.length && span <= entries.length - start
         ensures result <= entries.length
-        terminates by span
-    {
+        terminates by span {
         transition span == 0u64 {
             true -> start,
             false -> {
@@ -843,8 +814,7 @@ machine location_spans_valid_and_sorted(
     idx: u64
 ) -> bool
     requires item_count <= locations.length && idx <= item_count
-    terminates by item_count - idx
-{
+    terminates by item_count - idx {
     transition idx >= item_count {
         true -> true,
         false -> {
@@ -870,8 +840,7 @@ machine compact_location_spans_loop(
     requires write_cursor <= read_cursor
     requires read_cursor <= item_count
     ensures result <= item_count
-    terminates by item_count - read_cursor
-{
+    terminates by item_count - read_cursor {
     match read_cursor < item_count {
         false -> write_cursor,
         true -> {
@@ -895,8 +864,7 @@ public machine compact_sorted_locations_spans_in_place(
     segs: @[u64]
 ) -> u64
     requires item_count <= locations.length
-    ensures result <= item_count
-{
+    ensures result <= item_count {
     match !location_spans_valid_and_sorted(@locations[..item_count], item_count, segs, 0u64) {
         true -> 0u64,
         false ->
@@ -916,8 +884,7 @@ machine lower_bound_spans(
 ) -> u64
     requires start <= rows.length && span <= rows.length - start
     ensures result <= rows.length
-    terminates by span
-{
+    terminates by span {
     transition span == 0u64 {
         true -> start,
         false -> {
@@ -952,8 +919,7 @@ public machine sort_and_dedup_last_wins_spans(
         count: u64
     ) -> UpdateBatch
         requires count <= index && index <= updates.length
-        terminates by updates.length - index
-    {
+        terminates by updates.length - index {
         transition index < updates.length {
             false -> UpdateBatch::Ready { count: count },
             true -> {
@@ -997,8 +963,7 @@ public machine sort_and_dedup_last_wins_spans(
         entry: KeyedUpdateSpanRow
     )
         requires position <= cursor && cursor < updates.length
-        terminates by cursor - position
-    {
+        terminates by cursor - position {
         transition position == cursor {
             true -> {
                 updates[position] = entry;
@@ -1018,8 +983,7 @@ machine keyed_span_rows_valid_and_strictly_sorted(
     idx: u64
 ) -> bool
     requires idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     transition idx >= rows.length {
         true -> true,
         false -> {
@@ -1054,8 +1018,7 @@ public machine retain_changed_assignments_spans(
         scanning: bool
     ) -> UpdateBatch
         requires retained <= index && index <= assigned.length && cursor <= slots.length
-        terminates by assigned.length - index
-    {
+        terminates by assigned.length - index {
         transition index == assigned.length {
             true -> UpdateBatch::Ready { count: retained },
             false -> {
@@ -1105,8 +1068,7 @@ public machine retain_changed_assignments_spans(
     ) -> u64
         requires cursor <= slots.length
         ensures result <= slots.length
-        terminates by slots.length - cursor
-    {
+        terminates by slots.length - cursor {
         match cursor < slots.length && location_span_order(segs, slots[cursor].location, location) == LocationOrder::Before {
             true -> advance_spans(slots, segs, cursor + 1u64, location),
             false -> cursor

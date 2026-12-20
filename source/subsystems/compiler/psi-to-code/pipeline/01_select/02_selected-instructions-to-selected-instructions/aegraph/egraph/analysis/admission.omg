@@ -191,8 +191,7 @@ machine safe_midpoint(
     hi: u64
 ) -> u64
     requires lo < hi
-    ensures result >= lo && result < hi
-{
+    ensures result >= lo && result < hi {
     let diff: u64 = hi - lo;
     let step: u64 = diff / 2u64;
     transition step < diff {
@@ -209,8 +208,7 @@ machine sorted_contains_u32_loop(
     steps_remaining: u64
 ) -> bool
     requires lo <= hi && hi <= items.length
-    terminates by steps_remaining
-{
+    terminates by steps_remaining {
     transition steps_remaining == 0u64 || lo >= hi {
         true -> false,
         _ -> {
@@ -237,8 +235,7 @@ machine sorted_contains_u64_loop(
     steps_remaining: u64
 ) -> bool
     requires lo <= hi && hi <= items.length
-    terminates by steps_remaining
-{
+    terminates by steps_remaining {
     transition steps_remaining == 0u64 || lo >= hi {
         true -> false,
         _ -> {
@@ -341,8 +338,7 @@ machine check_operands_loop(
     is_vec128: @[bool]
 ) -> bool
     requires n_ops <= operands.length && idx <= n_ops && vreg_count <= is_gpr64.length && vreg_count <= is_vec128.length
-    terminates by n_ops - idx
-{
+    terminates by n_ops - idx {
     transition idx >= n_ops {
         true -> true,
         _ -> {
@@ -367,8 +363,7 @@ machine expected_operand_access(
     idx: u64,
     n_ops: u64
 ) -> u8
-    requires idx < n_ops
-{
+    requires idx < n_ops {
     transition idx + 1u64 == n_ops {
         true -> ADM_ACCESS_DEF,
         _ -> ADM_ACCESS_USE
@@ -413,8 +408,7 @@ public machine adm_is_pure_aegraph_inst(
     requires n_ops <= operands.length
         && def_count.length <= is_gpr64.length
         && def_count.length <= is_vec128.length
-        && def_count.length <= is_edge_transfer_arg.length
-{
+        && def_count.length <= is_edge_transfer_arg.length {
     let is_select: bool = inst.kind == ADM_KIND_SELECT_I64;
     let header_bad: bool = n_ops == 0u64 || (!is_select && inst.has_implicit_uses) || inst.has_implicit_defs || inst.has_provenance_edges;
     transition header_bad {

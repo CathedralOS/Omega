@@ -37,7 +37,9 @@ public data PlacedBlockSpan [copy] {
 
 public data PlacedFunctionFragment [copy] {
     source_function_index: u64;
+
     machine: u64;
+
     section_offset: u64;
     byte_count: u64;
     blocks: |lay|::SliceRange;
@@ -97,7 +99,9 @@ public machine text_section_function(
     match machine > 0u64 && (machine -1u64) < functions.length {
         true -> {
             let idx: u64 =
+
             machine -1u64;
+
             match functions[idx].machine == machine {
                 true -> |lay|::OptIndex { found: true, index: idx },
                 _ -> walk(functions, machine, 0u64)
@@ -112,8 +116,7 @@ public machine text_section_function(
         i: u64
     ) -> |lay|::OptIndex
         requires i <= functions.length
-        terminates by functions.length - i
-    {
+        terminates by functions.length - i {
         transition i < functions.length {
             true ->
                 match functions[i].machine == machine {
@@ -167,8 +170,7 @@ public machine placed_fragment_instruction_span(
         bi: u64
     ) -> |lay|::OptIndex
         requires bi <= fb.length
-        terminates by fb.length - bi
-    {
+        terminates by fb.length - bi {
         transition bi < fb.length {
             true -> {
                 let s_start: u64 = fb[bi].instructions.start;
@@ -196,8 +198,7 @@ public machine placed_fragment_instruction_span(
     ) -> |lay|::OptIndex
         requires cur <= end
         requires end <= spans.length
-        terminates by end - cur
-    {
+        terminates by end - cur {
         transition cur < end {
             true ->
                 match spans[cur].instruction == instruction_id {

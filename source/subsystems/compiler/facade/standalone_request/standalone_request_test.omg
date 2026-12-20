@@ -9,8 +9,7 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     match condition {
         true -> {},
         _ -> {
@@ -26,8 +25,7 @@ machine put_u32(
 ) -> u64
     requires buffer.length >= 4u64 && cursor <= buffer.length - 4u64
     reaches none
-    ensures result == cursor + 4u64 && result <= buffer.length
-{
+    ensures result == cursor + 4u64 && result <= buffer.length {
     buffer[cursor] = (field_value & 255u32) as u8;
     buffer[cursor + 1u64] = ((field_value >> 8u32) & 255u32) as u8;
     buffer[cursor + 2u64] = ((field_value >> 16u32) & 255u32) as u8;
@@ -40,8 +38,7 @@ machine poke_u32(
     offset: u64,
     field_value: u32
 )
-    reaches none
-{
+    reaches none {
     match buffer.length >= 4u64 && offset <= buffer.length - 4u64 {
         true -> {
             buffer[offset] = (field_value & 255u32) as u8;
@@ -61,8 +58,7 @@ machine put_zeroes(
     requires byte_count <= buffer.length && cursor <= buffer.length - byte_count
     reaches none
     terminates by byte_count
-    ensures result <= buffer.length
-{
+    ensures result <= buffer.length {
     transition byte_count > 0u64 {
         true -> {
             buffer[cursor] = 0u8;
@@ -79,8 +75,7 @@ machine put_ocreq_header(
 ) -> u64
     requires buffer.length >= 16u64
     reaches none
-    ensures result == 16u64
-{
+    ensures result == 16u64 {
     buffer[0u64] = 79u8;
     buffer[1u64] = 67u8;
     buffer[2u64] = 82u8;
@@ -102,8 +97,7 @@ machine build_minimal_gitlab_request(
 ) -> u64
     requires buffer.length >= 320u64
     reaches none
-    ensures result >= 64u64 && result <= 300u64
-{
+    ensures result >= 64u64 && result <= 300u64 {
     let subject_start: u64 = put_ocreq_header(buffer, 0u32, 0u32);
     // packages count = 1
     let after_pkg_count: u64 = put_u32(buffer, subject_start, 1u32);
@@ -152,8 +146,7 @@ machine build_minimal_gitlab_request(
 }
 
 machine test_tables_and_arithmetic()
-    crashes? Trap
-{
+    crashes? Trap {
     // Scalar-resource table: codes 1..38 + boundaries 0 and 39.
     require_true(|request|::scalar_resource_space(0u32) == |request|::SPACE_UNASSIGNED);
     require_true(|request|::scalar_resource_default_limit(0u32) == 0u64);
@@ -221,8 +214,7 @@ machine test_tables_and_arithmetic()
 }
 
 machine test_ocout_encoding()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable frame: [u8; 48];
 
     // Complete-only publication: tag 0 never encodes an OCOUT frame.
@@ -277,8 +269,7 @@ machine test_ocout_encoding()
 }
 
 machine test_ocreq_structure_and_vectors()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buffer: [u8; 320];
     let total_length: u64 = build_minimal_gitlab_request(@mutable buffer[..]);
 
@@ -362,22 +353,19 @@ machine test_ocreq_structure_and_vectors()
 
 public machine run_tables_and_arithmetic()
     satisfies StandaloneRequestTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     test_tables_and_arithmetic();
 }
 
 public machine run_ocout_encoding()
     satisfies StandaloneRequestTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     test_ocout_encoding();
 }
 
 public machine run_ocreq_structure_and_vectors()
     satisfies StandaloneRequestTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     test_ocreq_structure_and_vectors();
 }
 
@@ -390,8 +378,7 @@ machine build_rich_request(
 ) -> u64
     requires buffer.length >= 320u64
     reaches none
-    ensures result >= 64u64 && result <= 300u64
-{
+    ensures result >= 64u64 && result <= 300u64 {
     let subject_start: u64 = put_ocreq_header(buffer, 0u32, 0u32);
     let after_pkg_count: u64 = put_u32(buffer, subject_start, 1u32);
     let after_owner: u64 = put_u32(buffer, after_pkg_count, |request|::OWNER_NAMED);
@@ -496,8 +483,7 @@ machine build_rich_request(
 
 public machine run_lineage_snapshot_edge_vectors()
     satisfies StandaloneRequestTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buffer: [u8; 320];
 
     // GitHub + directory + product edge

@@ -226,8 +226,7 @@ machine crash_routes_match_step(
 ) -> bool
     requires idx <= actual.length
     requires actual.length == expected.length
-    terminates by actual.length - idx
-{
+    terminates by actual.length - idx {
     transition idx == actual.length {
         true -> true,
         false -> {
@@ -276,8 +275,7 @@ machine find_checked_candidate_step(
 ) -> CheckedCandidateResult
     requires idx <= rows.length
     requires found_pos <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     transition idx == rows.length {
         true -> {
             transition found_count == 1u64 {

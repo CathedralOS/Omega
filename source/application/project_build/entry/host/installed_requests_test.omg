@@ -62,8 +62,7 @@ public machine test_a_query_cannot_bypass_registration_or_binding(
 )
     satisfies InstalledRequestTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     |installed|::clear(@mutable buffers.session);
     |fixtures|::check(|installed|::closed_local_check(@buffers.session));
     buffers.session.call_count = 1;
@@ -87,8 +86,7 @@ public machine test_checked_sites_follow_the_publication_and_expire_between_buil
 )
     satisfies InstalledRequestTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     sites(@mutable buffers.companion);
     let fingerprint: [u8; 32] = buffers.companion.fingerprint;
     |fixtures|::check(|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
@@ -116,8 +114,7 @@ public machine test_root_pairs_share_the_launch_order_but_not_dependency_slots(
 )
     satisfies InstalledRequestTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     sites(@mutable buffers.companion);
     let fingerprint: [u8; 32] = buffers.companion.fingerprint;
     let slot: u32 = |symbols|::intern_name(@mutable buffers.companion.roots.names, "linux_x86_64::ProgramEntry");
@@ -155,8 +152,7 @@ public machine test_interleaved_services_and_provider_use_one_receiver_and_ticke
 )
     satisfies InstalledRequestTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     let atom: u8 = |vocabulary|::UNSAFE_RAW_MEMORY_READ;
     buffers.companion.entry_id = 2;
     buffers.companion.fingerprint[31] = 17;
@@ -286,8 +282,7 @@ public machine test_interleaved_services_and_provider_use_one_receiver_and_ticke
         tag: u8,
         ticket: u64
     )
-        requires index < buffers.session.calls.length
-    {
+        requires index < buffers.session.calls.length {
         let prepare: bool = tag == |tags|::CALL_RESULT_SCALAR;
         let marker: bool = tag == |tags|::CALL_RESULT_STRUCTURAL;
         buffers.vm.tmp_scalars[0] = |values|::u64_val(ticket);
@@ -341,8 +336,7 @@ public machine test_interleaved_services_and_provider_use_one_receiver_and_ticke
         buffers: @mutable |fixtures|::Buffers,
         expected: u64
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         match reply(buffers) {
             |requests|::Response::Unsigned { serial, value } -> |fixtures|::check(serial == buffers.vm.waiting.serial && value == expected),
             _ -> {
@@ -357,8 +351,7 @@ public machine test_only_a_new_query_on_the_live_receiver_can_suspend_the_launch
 )
     satisfies InstalledRequestTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     sites(@mutable buffers.companion);
     mutable query: |queries|::Query;
     query.occurrence = 1;
@@ -456,8 +449,7 @@ public machine test_a_described_product_must_survive_later_pauses_and_the_final_
 )
     satisfies InstalledRequestTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     |installed|::clear(@mutable buffers.session);
     let package: u8 = |project|::PRODUCT_VARIANT_PACKAGE;
     let app: u8 = |project|::PRODUCT_VARIANT_APPLICATION;
@@ -496,8 +488,7 @@ public machine test_invalid_last_site_never_installs_a_prefix(
 )
     satisfies InstalledRequestTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     sites(@mutable buffers.companion);
     let fingerprint: [u8; 32] = buffers.companion.fingerprint;
     buffers.companion.refused = true;
@@ -537,8 +528,7 @@ public machine test_extra_companion_cannot_install_a_service_on_a_closed_entry(
 )
     satisfies InstalledRequestTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     let published: |publish|::CanonicalPublishResult = |fixtures|::program(buffers, |tags|::ACCESS_MUTABLE_BORROW);
     sites(@mutable buffers.companion);
     mutable spans: [|views|::FieldSpan; 1];
@@ -556,8 +546,7 @@ public machine test_full_call_order_keeps_registration_capacity_separate(
 )
     satisfies InstalledRequestTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     buffers.companion.entry_id = 2;
     buffers.companion.fingerprint[31] = 17;
     let fingerprint: [u8; 32] = buffers.companion.fingerprint;
@@ -599,8 +588,7 @@ public machine test_full_call_order_keeps_registration_capacity_separate(
         index: u64
     )
         requires index <= calls.length && calls.length <= |publish|::CANONICAL_MAX_OPS
-        terminates by calls.length - index
-    {
+        terminates by calls.length - index {
         transition index < calls.length {
             true -> {
                 let id: u64 = index + 1;

@@ -8,6 +8,7 @@ boundary trait WindowsWideCommandLine {
     machine get(
     ) -> u64
         reaches |process|::ProcessArguments;
+
     machine copy(
         destination: @mutable [u16; 32768],
         source: u64,
@@ -22,8 +23,7 @@ public WindowsProcessArguments satisfies |arguments|::ProcessArgumentReader {
         index: u64,
         output: @mutable [u8]
     ) -> |arguments|::ArgumentRead
-        reaches |process|::ProcessArguments
-    {
+        reaches |process|::ProcessArguments {
         let address: u64 = WindowsWideCommandLine::get();
         transition address != 0 {
             true -> read_copy(address, index, output),
@@ -38,8 +38,7 @@ machine read_copy(
     output: @mutable [u8]
 ) -> |arguments|::ArgumentRead
     requires address != 0
-    reaches |process|::ProcessArguments
-{
+    reaches |process|::ProcessArguments {
     mutable raw: [u16; 32768];
     let copied: u64 = WindowsWideCommandLine::copy(@mutable raw, address, 32768);
     transition copied != 0 {
@@ -77,8 +76,7 @@ public WindowsProcessEnvironment satisfies |arguments|::ProcessEnvironmentReader
         name: @[u8],
         output: @mutable [u8]
     ) -> |arguments|::EnvironmentRead
-        reaches |process|::ProcessArguments
-    {
+        reaches |process|::ProcessArguments {
         transition name.length == 0 || name.length >= 32 {
             true -> |arguments|::EnvironmentRead::InvalidEncoding,
             false -> {
@@ -103,8 +101,7 @@ public WindowsProcessEnvironment satisfies |arguments|::ProcessEnvironmentReader
     machine read_executable_path(
         output: @mutable [u8]
     ) -> |arguments|::EnvironmentRead
-        reaches |process|::ProcessArguments
-    {
+        reaches |process|::ProcessArguments {
         mutable wide_path: [u16; 4096];
         let written: u32 = WindowsWideEnvironment::get_module_file_name(0, @mutable wide_path, 4096);
         let count: u64 = written as u64;
@@ -122,8 +119,7 @@ machine encode_ascii_name(
     index: u64
 ) -> bool
     requires name.length < wide.length && index <= name.length
-    terminates by name.length - index
-{
+    terminates by name.length - index {
     transition index == name.length {
         true -> {
             wide[index] = 0;
@@ -147,8 +143,7 @@ machine terminator(
     pos: u64,
     remaining: u64
 ) -> u64
-    terminates by remaining
-{
+    terminates by remaining {
     transition pos < line.length && remaining > 0 {
         true -> {
             transition line[pos] == 0 {

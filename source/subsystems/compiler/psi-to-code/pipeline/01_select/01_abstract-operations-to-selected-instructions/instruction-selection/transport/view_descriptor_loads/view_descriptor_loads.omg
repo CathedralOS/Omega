@@ -23,8 +23,7 @@ public machine view_descriptor_loads_select_hoisted_float_constants_with_order(
     actions_out: @mutable [|fch|::FloatHoistAction]
 ) -> u64
     requires candidates.length <= order_scratch.length
-    requires candidates.length <= actions_out.length
-{
+    requires candidates.length <= actions_out.length {
     |fch|::select_hoisted_float_constants_with_order(candidates, budget, order_scratch, actions_out)
 }
 
@@ -46,8 +45,7 @@ public machine view_descriptor_loads_compute_loop_fp_liveness_and_peaks_with_scr
     blocks.length == live_out.length
     requires
     blocks.length <= param_mask_by_block.length
-    requires loop_blocks.length <= 18446744073709551613u64
-{
+    requires loop_blocks.length <= 18446744073709551613u64 {
     |fch|::compute_loop_fp_liveness_and_peaks_with_scratch(blocks, succ_pool, in_loop, loop_blocks, instructions, param_mask_by_block, live_in, live_out)
 }
 
@@ -58,8 +56,7 @@ public machine view_descriptor_loads_select_hoisted_float_constants_with_scratch
     actions_out: @mutable [|fch|::FloatHoistAction]
 ) -> u64
     requires candidates.length <= visited.length
-    requires candidates.length <= actions_out.length
-{
+    requires candidates.length <= actions_out.length {
     |fch|::select_hoisted_float_constants_with_scratch(candidates, budget, visited, actions_out)
 }
 
@@ -75,8 +72,7 @@ public machine view_descriptor_loads_is_descriptor_function_immutable(
     written_slot_count: u64
 ) -> bool
     requires written_place_count <= written_places.length
-    requires written_slot_count <= written_slots.length
-{
+    requires written_slot_count <= written_slots.length {
     |hpc|::is_descriptor_function_immutable(
         place_id,
         has_local_slot,
@@ -97,8 +93,7 @@ public machine view_descriptor_loads_expand_aliased_written_places_sorted(
     has_opaque_write: bool
 ) -> u64
     requires written_count <= written_places.length
-    ensures result <= written_places.length
-{
+    ensures result <= written_places.length {
     |hpc|::expand_aliased_written_places_sorted(aliases, written_places, written_count, has_opaque_write)
 }
 
@@ -114,8 +109,7 @@ public machine view_descriptor_loads_is_descriptor_function_immutable_sorted(
     written_slot_count: u64
 ) -> bool
     requires written_place_count <= written_places.length
-    requires written_slot_count <= written_slots.length
-{
+    requires written_slot_count <= written_slots.length {
     |hpc|::is_descriptor_function_immutable_sorted(
         place_id,
         has_local_slot,
@@ -152,8 +146,7 @@ public machine view_descriptor_loads_propagate_base_view_worklist_csr(
     requires param_count <= param_vregs.length
     requires param_count <= param_remaining.length
     requires param_count <= param_agreed.length
-    requires param_count <= param_conflicted.length
-{
+    requires param_count <= param_conflicted.length {
     |vdl|::propagate_base_view_worklist_csr(
         vreg_count,
         param_count,
@@ -180,8 +173,7 @@ public machine view_descriptor_loads_mark_exit_jump_blocks_bfs(
     requires block_count <= |vdl|::MAX_VDL_ITEMS
     requires block_count + 1u64 <= jump_pred_offsets.length
     requires block_count <= exits.length
-    requires block_count <= worklist.length
-{
+    requires block_count <= worklist.length {
     |vdl|::mark_exit_jump_blocks_bfs(block_count, jump_pred_offsets, jump_pred_blocks, exits, worklist)
 }
 

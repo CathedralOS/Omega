@@ -30,8 +30,7 @@ public machine fc_template_init_slice(
     fixup: |fc_admit|::FixupHeader,
     callbacks: @[|fc_admit|::CallbackFixup]
 ) -> bool
-    reaches none
-{
+    reaches none {
     |fc_admit|::template_init_slice(
         header_out,
         operand_views_out,

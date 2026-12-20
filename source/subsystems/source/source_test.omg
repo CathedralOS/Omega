@@ -73,8 +73,7 @@ public trait SourceFacadeTests {
 public data SourceFacadeTestFn = machine(workspace: @mutable SourceTestWorkspace) crashes? Trap;
 
 public machine with_source_workspace<const Test: SourceFacadeTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: SourceTestWorkspace;
     Test(@mutable workspace);
 }
@@ -82,17 +81,17 @@ public machine with_source_workspace<const Test: SourceFacadeTestFn>()
 machine require_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition condition {
         true -> passed(),
         false -> failed()
     }
+
     machine passed() {
     }
+
     machine failed()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -113,8 +112,7 @@ machine bytes_equal(
     ) -> bool
         requires first_slice.length == second_slice.length
         requires byte_index <= first_slice.length
-        terminates by first_slice.length - byte_index
-    {
+        terminates by first_slice.length - byte_index {
         transition byte_index < first_slice.length {
             true ->
                 match first_slice[byte_index] == second_slice[byte_index] {
@@ -131,8 +129,7 @@ machine push_pool_text(
     used: @mutable u32,
     text: @[u8]
 ) -> |an_model|::TextSlice
-    crashes? Trap
-{
+    crashes? Trap {
     let outcome: |an_model|::AppendTextOutcome = |an_model|::append_text_bytes(pool, $used, text);
     require_true(outcome.ok);
     $used = outcome.next_used;
@@ -144,8 +141,7 @@ public machine test_utf8_validation_and_diagnostic_formatting(
     workspace: @mutable SourceTestWorkspace
 )
     satisfies SourceFacadeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Valid multi-byte UTF-8 inside a comment on line 2.
     let valid_source: [u8; 42] = "const A: u64 = 1;\n// \xC3\xA9\nconst B: u64 = 2;\n";
     let valid_utf8: |utf8|::Utf8ValidationOutcome = |utf8|::validate_utf8_span(@valid_source[..]);
@@ -226,8 +222,7 @@ public machine test_canonical_analysis_wire_and_rules_twins(
     workspace: @mutable SourceTestWorkspace
 )
     satisfies SourceFacadeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable pool_used: u32 = 0u32;
     let target_name: |an_model|::TextSlice = push_pool_text(@mutable workspace.text_pool[..], @mutable pool_used, "linux_x86_64");
     let record_name: |an_model|::TextSlice = push_pool_text(@mutable workspace.text_pool[..], @mutable pool_used, "PaddedPacket");
@@ -654,8 +649,7 @@ public machine test_canonical_complexity_pipeline_twins(
     workspace: @mutable SourceTestWorkspace
 )
     satisfies SourceFacadeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Work algebra & report review twins.
     require_true(|src|::resolve_complexity_analysis_limit(false, 0u64) == |cx_work|::DEFAULT_ANALYSIS_LIMIT);
     require_true(|src|::resolve_complexity_analysis_limit(true, 999999999u64) == |cx_work|::MAX_ANALYSIS_LIMIT);
@@ -830,8 +824,7 @@ public machine test_canonical_rewrite_plan_and_transaction_twins(
     workspace: @mutable SourceTestWorkspace
 )
     satisfies SourceFacadeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Format & rule roster facade twins.
     let unformatted: [u8; 28] = "machine ok(  ) -> u64 { 1 }\n";
     let format_res: |fmt|::FormatResult = |src|::format_source_text(@unformatted[..], @mutable workspace.source_workspace, @mutable workspace.format_output[..]);
@@ -975,8 +968,7 @@ public machine test_requires_literal_scalar_upper_bound(
     workspace: @mutable SourceTestWorkspace
 )
     satisfies SourceFacadeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let _touch: u8 = workspace.diagnostic_buffer[0u64];
 
     // 1. Mirror Rust `extracts_minimum_bound_across_conjunction_equal_less_than_and_less_or_equal`:
@@ -1095,8 +1087,7 @@ public machine test_requires_literal_scalar_upper_bound(
         branch_count: u64
     )
         requires branch_count == 70u64 && clauses.length >= 140u64 && branch_cursor <= branch_count
-        terminates by branch_count - branch_cursor
-    {
+        terminates by branch_count - branch_cursor {
         transition (branch_cursor < branch_count) {
             false -> {},
             true -> {
@@ -1112,8 +1103,7 @@ public machine test_wired_all_source_entrypoints(
     workspace: @mutable SourceTestWorkspace
 )
     satisfies SourceFacadeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|entry|::source_is_identifier("alpha", 0u64, 5u64));
     require_true(!|entry|::source_is_identifier("machine", 0u64, 7u64));
     require_true(|entry|::source_is_word_token(|lex|::TOK_IDENT));

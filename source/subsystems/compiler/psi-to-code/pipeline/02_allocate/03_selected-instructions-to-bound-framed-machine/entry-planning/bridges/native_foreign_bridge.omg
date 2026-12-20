@@ -95,8 +95,7 @@ machine scan_pieces_stack_cursor_step(
 ) -> |bv|::CheckedU32
     requires end <= pieces.length
     requires cursor <= end
-    terminates by end - cursor
-{
+    terminates by end - cursor {
     match cursor < end {
         false -> |bv|::CheckedU32 { ok: true, value: frame_cursor },
         true -> {
@@ -127,8 +126,7 @@ machine scan_outgoing_args_step(
     requires end <= args.length
     requires cursor <= end
     requires home_count <= homes.length
-    terminates by end - cursor
-{
+    terminates by end - cursor {
     match cursor < end {
         false -> CursorScanResult {
                 status: NF_STATUS_OK,
@@ -262,8 +260,7 @@ machine result_pieces_has_stack_step(
 ) -> bool
     requires end <= pieces.length
     requires cursor <= end
-    terminates by end - cursor
-{
+    terminates by end - cursor {
     match cursor < end {
         false -> false,
         true ->
@@ -282,8 +279,7 @@ machine validate_arg_sign_extends_step(
 ) -> u64
     requires end <= args.length
     requires cursor <= end
-    terminates by end - cursor
-{
+    terminates by end - cursor {
     match cursor < end {
         false -> NF_STATUS_OK,
         true -> {
@@ -318,8 +314,7 @@ machine alloc_arg_snapshots_step(
     requires end <= out_snapshots.length
     requires cursor <= end
     requires home_count <= homes.length
-    terminates by end - cursor
-{
+    terminates by end - cursor {
     match cursor < end {
         false -> CursorScanResult {
                 status: NF_STATUS_OK,
@@ -374,8 +369,7 @@ machine emit_arg_sign_extends_step(
 ) -> |bv|::EmitOpsResult
     requires end <= args.length
     requires cursor <= end
-    terminates by end - cursor
-{
+    terminates by end - cursor {
     match cursor < end {
         false -> |bv|::EmitOpsResult { status: |bv|::BR_STATUS_OK, op_count: op_count },
         true -> {
@@ -445,8 +439,7 @@ public machine plan_foreign_call_frame(
     snapshots_scratch: @mutable [u32],
     ops_out: @mutable [|bv|::AdapterOpRow]
 ) -> PlannedForeignCallResult
-    requires args.length <= snapshots_scratch.length
-{
+    requires args.length <= snapshots_scratch.length {
     match req.arch == |bv|::BR_ARCH_X86_64 || req.arch == |bv|::BR_ARCH_AARCH64 {
         false -> fail_foreign_plan(NF_STATUS_INCOMPATIBLE_PLAN),
         true -> {

@@ -45,8 +45,7 @@ public data WholeElementViewReplaceCheck [copy] {
 public machine validate_scalar_field_store_type(
     check: ScalarFieldStoreCheck
 ) -> u8
-    reaches none
-{
+    reaches none {
     let matches_field: bool = match check.has_package_stored_field_type {
         true -> check.member_is_callable_scalar && check.source_is_callable_scalar && check.callable_selected_and_admitted,
         false -> check.scalar_types_equal || (check.member_is_callable_scalar && check.source_is_callable_scalar && check.callable_structurally_widens)
@@ -63,8 +62,7 @@ public machine select_scalar_store_route_by_identity(
     has_aggregate_view: bool,
     has_matching_byte_region: bool
 ) -> u8
-    reaches none
-{
+    reaches none {
     match has_aggregate_view {
         true -> ROUTE_SCALAR_AGGREGATE_VIEW,
         false ->
@@ -79,8 +77,7 @@ public machine select_scalar_store_route_by_identity(
 public machine validate_whole_element_view_replace(
     check: WholeElementViewReplaceCheck
 ) -> u8
-    reaches none
-{
+    reaches none {
     match !check.path_empty || !check.field_absent || !check.has_representation_element_view {
         true -> STORE_SKIP_VIEW_PATH,
         false -> {

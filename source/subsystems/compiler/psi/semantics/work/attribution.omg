@@ -117,8 +117,7 @@ public machine sparse_lower_bound(
     id: u64
 ) -> u64
     requires len <= entries.length
-    ensures result <= len
-{
+    ensures result <= len {
     match len == 0u64 {
         true -> 0u64,
         false -> {
@@ -154,8 +153,7 @@ public machine sparse_lower_bound(
     ) -> u64
         requires limit <= entries.length && low_index <= limit && remaining_span <= limit - low_index
         ensures result <= limit
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
@@ -249,8 +247,7 @@ public machine zero_dense_range(
     end_index: u64
 )
     requires slot_index <= end_index && end_index <= slots.length
-    terminates by end_index - slot_index
-{
+    terminates by end_index - slot_index {
     transition slot_index < end_index {
         true -> {
             slots[slot_index] = |sch|::attribution_zero();
@@ -267,8 +264,7 @@ public machine sparse_shift_right(
     current_index: u64
 )
     requires position <= current_index && current_index < sparse.length
-    terminates by current_index - position
-{
+    terminates by current_index - position {
     transition current_index > position {
         true -> {
             sparse[current_index] = sparse[current_index - 1u64];
@@ -508,8 +504,7 @@ public machine attr_map_eq_slices(
         slot_index: u64
     ) -> bool
         requires x_len <= xs.length && y_len <= ys.length && slot_index <= limit_len
-        terminates by limit_len - slot_index
-    {
+        terminates by limit_len - slot_index {
         transition slot_index < limit_len {
             true -> {
                 let xv: |sch|::WorkAttribution = match slot_index < x_len {
@@ -536,8 +531,7 @@ public machine attr_map_eq_slices(
         entry_index: u64
     ) -> bool
         requires entry_index <= limit_len && limit_len <= xs.length && limit_len <= ys.length
-        terminates by limit_len - entry_index
-    {
+        terminates by limit_len - entry_index {
         transition entry_index < limit_len {
             true -> {
                 transition xs[entry_index].id != ys[entry_index].id || !|sch|::attribution_eq(xs[entry_index].row, ys[entry_index].row) {
@@ -644,8 +638,7 @@ public machine attr_map_write_slices(
         slot_index: u64
     ) -> |lim|::RecordStatus
         requires slot_index <= limit_len && limit_len <= slots.length
-        terminates by limit_len - slot_index
-    {
+        terminates by limit_len - slot_index {
         transition slot_index < limit_len {
             true -> {
                 transition slots[slot_index].executions > 0u64 {
@@ -672,8 +665,7 @@ public machine attr_map_write_slices(
         entry_index: u64
     ) -> |lim|::RecordStatus
         requires entry_index <= limit_len && limit_len <= entries.length
-        terminates by limit_len - entry_index
-    {
+        terminates by limit_len - entry_index {
         transition entry_index < limit_len {
             true -> {
                 let st: |lim|::RecordStatus = write_site_and_row(
@@ -736,8 +728,7 @@ public machine attr_map_read_slices(
         total: u64
     ) -> u8
         requires entry_index <= total
-        terminates by total - entry_index
-    {
+        terminates by total - entry_index {
         transition entry_index < total {
             true -> {
                 let kind_r: |rr|::ReadU32Res = |rr|::rr_read_u32(r, bytes);

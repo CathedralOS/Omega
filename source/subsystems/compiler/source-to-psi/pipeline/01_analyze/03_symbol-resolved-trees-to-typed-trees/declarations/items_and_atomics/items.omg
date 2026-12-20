@@ -104,8 +104,7 @@ public machine bind_cleanup_lifetimes(
         requires parameters.length == arguments.length
         requires parameters.length <= bindings.length
         requires position <= parameters.length
-        terminates by parameters.length - position
-    {
+        terminates by parameters.length - position {
         transition position < parameters.length {
             true -> {
                 bindings[position] = CleanupLifetimeBinding {
@@ -154,8 +153,7 @@ machine find_lifetime_ordinal(
 ) -> u64
     requires position <= parameters.length
     ensures result <= parameters.length
-    terminates by parameters.length - position
-{
+    terminates by parameters.length - position {
     transition {
         position == parameters.length -> parameters.length,
         parameters[position] == argument -> position,
@@ -197,8 +195,7 @@ machine bind_trait_lifetimes(
     requires arguments.length <= ordinals.length
     requires arguments.length <= 4294967295
     requires slot <= arguments.length
-    terminates by arguments.length - slot
-{
+    terminates by arguments.length - slot {
     transition {
         slot == arguments.length -> ConformanceBindOutcome {
                 status: CONFORMANCE_BOUND,

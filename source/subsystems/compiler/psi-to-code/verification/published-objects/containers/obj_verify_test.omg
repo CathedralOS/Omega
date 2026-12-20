@@ -8,8 +8,7 @@ public trait ObjVerifyTests {
 public data ObjVerifyTestFn = machine() crashes? Trap;
 
 public machine run_obj_verify_test<const Test: ObjVerifyTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
@@ -17,8 +16,7 @@ machine assert_true(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     transition condition {
         true -> {},
         false -> {
@@ -82,8 +80,7 @@ machine write_u64_le(
 
 public machine test_verify_elf64_positive_and_tamper_twins()
     satisfies ObjVerifyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Build minimal valid 2-segment ELF64 x86-64 image (8192 bytes):
     //   PHDR 0: RX text at offset 4096, vaddr 0x401000, size 256, align 4096
     //   PHDR 1: RW data at offset 4352, vaddr 0x402100, size 128, align 4096
@@ -148,8 +145,7 @@ public machine test_verify_elf64_positive_and_tamper_twins()
 
 public machine test_verify_pe64_positive_and_tamper_twins()
     satisfies ObjVerifyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Minimal valid PE32+ x86-64 image (2048 bytes):
     //   PE header at 64, Optional header (112 B) at 88, Section table (2 * 40 B) at 200
     mutable img: [u8; 2048];
@@ -215,8 +211,7 @@ public machine test_verify_pe64_positive_and_tamper_twins()
 
 public machine test_verify_macho64_positive_and_tamper_twins()
     satisfies ObjVerifyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Minimal valid Mach-O 64-bit ARM64 image (2048 bytes):
     //   Header (32 B) + LC_SEGMENT_64 __TEXT (72 B) + LC_SEGMENT_64 __DATA (72 B)
     //   + LC_MAIN (24 B) + LC_CODE_SIGNATURE (16 B) = 184 B of load commands

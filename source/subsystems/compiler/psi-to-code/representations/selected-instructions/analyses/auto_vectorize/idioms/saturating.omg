@@ -146,8 +146,7 @@ machine entry_constant_loop(
     register: u32
 ) -> EntryConstResult
     requires remaining <= entry_insts.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true -> EntryConstResult { found: false, value: 0i64 },
         false -> {

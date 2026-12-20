@@ -102,8 +102,7 @@ public machine write_u8(
     v: u8
 ) -> WireCursor
     requires offset <= buf.length
-    ensures result.offset <= buf.length
-{
+    ensures result.offset <= buf.length {
     match offset >= buf.length {
         true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         _ -> {
@@ -119,8 +118,7 @@ public machine write_u32_le(
     v: u32
 ) -> WireCursor
     requires offset <= buf.length
-    ensures result.offset <= buf.length
-{
+    ensures result.offset <= buf.length {
     match buf.length < 4u64 {
         true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         _ ->
@@ -143,8 +141,7 @@ public machine write_u64_le(
     v: u64
 ) -> WireCursor
     requires offset <= buf.length
-    ensures result.offset <= buf.length
-{
+    ensures result.offset <= buf.length {
     match buf.length < 8u64 {
         true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         _ ->
@@ -169,8 +166,7 @@ public machine write_id(
     id: u64
 ) -> WireCursor
     requires offset <= buf.length
-    ensures result.offset <= buf.length
-{
+    ensures result.offset <= buf.length {
     match id == 0u64 {
         true -> WireCursor { code: ERR_ZERO_ID, offset: offset },
         _ -> write_u64_le(buf, offset, id)
@@ -184,8 +180,7 @@ public machine read_u8(
 ) -> ReadU8
     requires len <= buf.length
     requires offset <= len
-    ensures result.offset <= len
-{
+    ensures result.offset <= len {
     match offset == len {
         true -> ReadU8 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u8 },
         _ -> ReadU8 { code: OK, offset: offset + 1u64, value: buf[offset] }
@@ -199,8 +194,7 @@ public machine read_u32_le(
 ) -> ReadU32
     requires len <= buf.length
     requires offset <= len
-    ensures result.offset <= len
-{
+    ensures result.offset <= len {
     match len < 4u64 {
         true -> ReadU32 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u32 },
         _ ->
@@ -224,8 +218,7 @@ public machine read_u64_le(
 ) -> ReadU64
     requires len <= buf.length
     requires offset <= len
-    ensures result.offset <= len
-{
+    ensures result.offset <= len {
     let r0: ReadU32 = read_u32_le(buf, len, offset);
     match r0.code != OK {
         true -> ReadU64 { code: r0.code, offset: r0.offset, value: 0u64 },
@@ -250,8 +243,7 @@ public machine read_id(
 ) -> ReadU64
     requires len <= buf.length
     requires offset <= len
-    ensures result.offset <= len
-{
+    ensures result.offset <= len {
     let r: ReadU64 = read_u64_le(buf, len, offset);
     match r.code != OK {
         true -> r,
@@ -284,8 +276,7 @@ public machine write_theorem_source(
     src: TheoremSourceRow
 ) -> WireCursor
     requires offset <= buf.length
-    ensures result.offset <= buf.length
-{
+    ensures result.offset <= buf.length {
     match src.tag {
         1u8 -> {
             let c1: WireCursor = write_u8(buf, offset, SOURCE_NAMED);
@@ -316,8 +307,7 @@ public machine read_theorem_source(
 ) -> ReadTheoremSource
     requires len <= buf.length
     requires offset <= len
-    ensures result.offset <= len
-{
+    ensures result.offset <= len {
     let empty_src: TheoremSourceRow = TheoremSourceRow { tag: 0u8, id_or_pos: 0u64 };
     let t: ReadU8 = read_u8(buf, len, offset);
     match t.code != OK {
@@ -379,8 +369,7 @@ machine write_subjects_loop(
     requires subject_index <= end
     requires end <= subjects.length
     ensures result.offset <= buf.length
-    terminates by end - subject_index
-{
+    terminates by end - subject_index {
     match subject_index == end {
         true -> WireCursor { code: OK, offset: offset },
         _ -> {
@@ -413,8 +402,7 @@ machine read_subjects_loop(
     requires subject_index <= subject_count
     requires subject_count <= out_subjects.length
     ensures result.offset <= len
-    terminates by subject_count - subject_index
-{
+    terminates by subject_count - subject_index {
     match subject_index == subject_count {
         true -> WireCursor { code: OK, offset: offset },
         _ -> {
@@ -446,8 +434,7 @@ public machine write_hypothesis_header_slice(
     proof_param_count: u32
 ) -> WireCursor
     requires offset <= buf.length
-    ensures result.offset <= buf.length
-{
+    ensures result.offset <= buf.length {
     // A hypothesis (proof parameter) cannot carry nested proof parameters.
     match proof_param_count != 0u32 {
         true -> WireCursor { code: ERR_NESTED_PROOF_PARAMS, offset: offset },
@@ -491,8 +478,7 @@ public machine read_hypothesis_header_into(
 ) -> ReadHypothesisHeader
     requires len <= buf.length
     requires offset <= len
-    ensures result.offset <= len
-{
+    ensures result.offset <= len {
     let param_read: ReadU32 = read_u32_le(buf, len, offset);
     match param_read.code != OK {
         true ->
@@ -593,8 +579,7 @@ public machine write_hypothesis_header(
 ) -> WireCursor
     requires offset <= buf.length
     requires h.subject_count <= MAX_LIST
-    ensures result.offset <= buf.length
-{
+    ensures result.offset <= buf.length {
     write_hypothesis_header_slice(buf, offset, h.param_count, @h.subjects[0u64..h.subject_count], h.requires_count, h.ensures_count, h.proof_param_count)
 }
 
@@ -619,8 +604,7 @@ public machine write_closed_callable_result(
     res: ClosedCallableResult
 ) -> WireCursor
     requires offset <= buf.length
-    ensures result.offset <= buf.length
-{
+    ensures result.offset <= buf.length {
     match res.tag {
         1u8 -> write_u8(buf, offset, CC_RES_UNIT),
         2u8 ->
@@ -652,8 +636,7 @@ public machine read_closed_callable_result(
 ) -> ReadClosedCallableResult
     requires len <= buf.length
     requires offset <= len
-    ensures result.offset <= len
-{
+    ensures result.offset <= len {
     let empty: ClosedCallableResult = ClosedCallableResult { tag: 0u8, scalar_or_id: 0u64 };
     let t: ReadU8 = read_u8(buf, len, offset);
     match t.code != OK {
@@ -731,8 +714,7 @@ public machine write_proof_callable_target(
     t: ProofCallableTarget
 ) -> WireCursor
     requires offset <= buf.length
-    ensures result.offset <= buf.length
-{
+    ensures result.offset <= buf.length {
     match t.tag {
         1u8 -> {
             let c1: WireCursor = write_u8(buf, offset, PO_TARGET_MACHINE);
@@ -765,8 +747,7 @@ public machine read_proof_callable_target(
 ) -> ReadProofCallableTarget
     requires len <= buf.length
     requires offset <= len
-    ensures result.offset <= len
-{
+    ensures result.offset <= len {
     let empty: ProofCallableTarget = ProofCallableTarget { tag: 0u8, first_id: 0u64, second_id: 0u64 };
     let t: ReadU8 = read_u8(buf, len, offset);
     match t.code != OK {
@@ -821,8 +802,7 @@ public machine write_proof_runtime_result(
     res: ProofRuntimeResult
 ) -> WireCursor
     requires offset <= buf.length
-    ensures result.offset <= buf.length
-{
+    ensures result.offset <= buf.length {
     match res.tag {
         0u8 -> write_u8(buf, offset, PO_RES_UNIT),
         1u8 ->
@@ -855,8 +835,7 @@ public machine read_proof_runtime_result(
 ) -> ReadProofRuntimeResult
     requires len <= buf.length
     requires offset <= len
-    ensures result.offset <= len
-{
+    ensures result.offset <= len {
     let empty: ProofRuntimeResult = ProofRuntimeResult { tag: 0u8, payload: 0u64 };
     let t: ReadU8 = read_u8(buf, len, offset);
     match t.code != OK {
@@ -917,8 +896,7 @@ public machine write_borrow_boundary(
     b: BorrowBoundary
 ) -> WireCursor
     requires offset <= buf.length
-    ensures result.offset <= buf.length
-{
+    ensures result.offset <= buf.length {
     match b.tag {
         1u8 -> {
             let c1: WireCursor = write_u8(buf, offset, BOUNDARY_STATEMENT);
@@ -957,8 +935,7 @@ public machine read_borrow_boundary(
 ) -> ReadBorrowBoundary
     requires len <= buf.length
     requires offset <= len
-    ensures result.offset <= len
-{
+    ensures result.offset <= len {
     let empty: BorrowBoundary = BorrowBoundary {
         tag: 0u8,
         statement_index: 0u64,
@@ -1031,8 +1008,7 @@ public machine write_borrow_place_segment(
     seg: BorrowPlaceSegment
 ) -> WireCursor
     requires offset <= buf.length
-    ensures result.offset <= buf.length
-{
+    ensures result.offset <= buf.length {
     match seg.tag {
         1u8 ->
             match seg.a > 4294967295u64 {
@@ -1098,8 +1074,7 @@ public machine read_borrow_place_segment(
 ) -> ReadBorrowPlaceSegment
     requires len <= buf.length
     requires offset <= len
-    ensures result.offset <= len
-{
+    ensures result.offset <= len {
     let empty: BorrowPlaceSegment = BorrowPlaceSegment { tag: 0u8, a: 0u64, b: 0u64 };
     let t: ReadU8 = read_u8(buf, len, offset);
     match t.code != OK {

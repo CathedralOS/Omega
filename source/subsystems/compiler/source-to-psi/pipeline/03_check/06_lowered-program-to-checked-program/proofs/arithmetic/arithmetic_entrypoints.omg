@@ -46,8 +46,7 @@ public machine arithmetic_term_mentions_node_slice(
     stack: @mutable [u64],
     max_steps: u64
 ) -> bool
-    requires node_count <= nodes.length
-{
+    requires node_count <= nodes.length {
     |bi|::term_mentions_node_slice(nodes, node_count, root_term, subject_term, stack, max_steps)
 }
 
@@ -59,8 +58,7 @@ public machine arithmetic_below_compound_can_reach_slice(
     stack: @mutable [u64],
     max_steps: u64
 ) -> bool
-    requires node_count <= nodes.length
-{
+    requires node_count <= nodes.length {
     |bi|::below_compound_can_reach_slice(nodes, node_count, root_term, subject_term, stack, max_steps)
 }
 
@@ -72,8 +70,7 @@ public machine arithmetic_evaluate_closed_term_slice(
     closed_values: @mutable [|bi|::ExactInteger],
     max_passes: u64
 ) -> |bi|::ExactIntegerResult
-    requires node_count <= nodes.length
-{
+    requires node_count <= nodes.length {
     |bi|::evaluate_closed_term_slice(nodes, node_count, target_term, closed_valid, closed_values, max_passes)
 }
 
@@ -87,8 +84,7 @@ public machine arithmetic_exact_constant_offset_slice(
     closed_values: @mutable [|bi|::ExactInteger],
     max_depth: u64
 ) -> |bi|::ConstantOffsetResult
-    requires node_count <= nodes.length
-{
+    requires node_count <= nodes.length {
     |bi|::exact_constant_offset_slice(nodes, node_count, term_id, subject_term, carrier, closed_valid, closed_values, max_depth)
 }
 
@@ -101,8 +97,7 @@ public machine arithmetic_isolate_math_offset_slice(
     steps: @mutable [|bi|::MathOffsetStep],
     max_steps: u64
 ) -> |bi|::MathOffsetResult
-    requires node_count <= nodes.length
-{
+    requires node_count <= nodes.length {
     |bi|::isolate_math_offset_slice(nodes, node_count, term_id, subject_term, stack, steps, max_steps)
 }
 
@@ -116,8 +111,7 @@ public machine arithmetic_evaluate_term_interval_slice(
     max_passes: u64
 ) -> |bi|::ExactInterval
     requires node_count <= nodes.length
-    requires slot_count <= slots.length
-{
+    requires slot_count <= slots.length {
     |bi|::evaluate_term_interval_slice(nodes, node_count, slots, slot_count, target_term, evaluated, max_passes)
 }
 
@@ -132,8 +126,7 @@ public machine arithmetic_bound_from_arithmetic_image_slice(
     max_passes: u64
 ) -> |bi|::ExactIntegerResult
     requires node_count <= nodes.length
-    requires slot_count <= slots.length
-{
+    requires slot_count <= slots.length {
     |bi|::bound_from_arithmetic_image_slice(nodes, node_count, slots, slot_count, term_id, direction, evaluated, max_passes)
 }
 
@@ -154,8 +147,7 @@ public machine arithmetic_settle_value_bounds_slice(
 )
     requires node_count <= nodes.length
     requires fact_count <= facts.length
-    requires slot_count <= slots.length
-{
+    requires slot_count <= slots.length {
     |bi|::settle_value_bounds_slice(
         nodes,
         node_count,
@@ -189,8 +181,7 @@ public machine arithmetic_prove_correlated_subtract_slice(
 ) -> |bi|::ImageProofResult
     requires node_count <= nodes.length
     requires slot_count <= slots.length
-    requires fact_count <= facts.length
-{
+    requires fact_count <= facts.length {
     |bi|::prove_correlated_subtract_slice(
         nodes,
         node_count,
@@ -218,8 +209,7 @@ public machine arithmetic_prove_mathematical_offset_order_slice(
     max_expr_depth: u64
 ) -> |bi|::ImageProofResult
     requires node_count <= nodes.length
-    requires slot_count <= slots.length
-{
+    requires slot_count <= slots.length {
     |bi|::prove_mathematical_offset_order_slice(nodes, node_count, slots, slot_count, left_term, right_term, evaluated, max_expr_depth)
 }
 
@@ -237,8 +227,7 @@ public machine arithmetic_prove_remaining_capacity_image_slice(
 ) -> |bi|::ImageProofResult
     requires node_count <= nodes.length
     requires slot_count <= slots.length
-    requires fact_count <= facts.length
-{
+    requires fact_count <= facts.length {
     |bi|::prove_remaining_capacity_image_slice(nodes, node_count, slots, slot_count, facts, fact_count, sum_term, limit_term, evaluated, max_expr_depth)
 }
 
@@ -257,8 +246,7 @@ public machine arithmetic_prove_mathematical_composed_image_slice(
 ) -> |bi|::ImageProofResult
     requires node_count <= nodes.length
     requires slot_count <= slots.length
-    requires fact_count <= facts.length
-{
+    requires fact_count <= facts.length {
     |bi|::prove_mathematical_composed_image_slice(
         nodes,
         node_count,
@@ -290,8 +278,7 @@ public machine arithmetic_prove_arithmetic_interval_slice(
 ) -> |bi|::ImageProofResult
     requires node_count <= nodes.length
     requires slot_count <= slots.length
-    requires fact_count <= facts.length
-{
+    requires fact_count <= facts.length {
     |bi|::prove_arithmetic_interval_slice(
         nodes,
         node_count,
@@ -322,8 +309,7 @@ public machine arithmetic_linear_form_from_expr_slice(
     requires node_count <= nodes.length
     requires atom_count <= atoms.length
     ensures result.form.term_count <= |lin|::MAX_FORM_TERMS
-    ensures result.next_atom_count <= atoms.length
-{
+    ensures result.next_atom_count <= atoms.length {
     |lin|::linear_form_from_expr_slice(nodes, node_count, root_index, atoms, atom_count, frames, step_budget)
 }
 
@@ -338,8 +324,7 @@ public machine arithmetic_linear_form_from_existing_expr_slice(
 ) -> |lin|::LinearFormResult
     requires node_count <= nodes.length
     requires atom_count <= atoms.length
-    ensures result.form.term_count <= |lin|::MAX_FORM_TERMS
-{
+    ensures result.form.term_count <= |lin|::MAX_FORM_TERMS {
     |lin|::linear_form_from_existing_expr_slice(nodes, node_count, root_index, atoms, atom_count, frames, step_budget)
 }
 
@@ -351,8 +336,7 @@ public machine arithmetic_is_linear_scalar_expr_slice(
     frames: @mutable [|lin|::ExprWorkFrame],
     step_budget: u64
 ) -> bool
-    requires node_count <= nodes.length
-{
+    requires node_count <= nodes.length {
     |lin|::is_linear_scalar_expr_slice(nodes, node_count, root_index, scratch_atoms, frames, step_budget)
 }
 
@@ -365,8 +349,7 @@ public machine arithmetic_build_linear_basis_slice(
     contradiction_uses: @mutable [i64]
 ) -> |lin|::BasisBuildSliceResult
     requires equation_count <= equation_forms.length
-    ensures result.basis_count <= basis.length
-{
+    ensures result.basis_count <= basis.length {
     |lin|::build_linear_basis_slice(equation_forms, equation_count, basis, basis_uses, working_uses, contradiction_uses)
 }
 
@@ -379,8 +362,7 @@ public machine arithmetic_reduce_linear_target_slice(
     working_uses: @mutable [i64],
     exact_coefficients: @mutable [i64]
 ) -> |lin|::TargetReductionSliceResult
-    requires basis_count <= basis.length
-{
+    requires basis_count <= basis.length {
     |lin|::reduce_linear_target_slice(basis, basis_uses, basis_count, equation_count, target_form, working_uses, exact_coefficients)
 }
 
@@ -393,8 +375,7 @@ public machine arithmetic_solve_linear_constant_slice(
     working_uses: @mutable [i64],
     exact_coefficients: @mutable [i64]
 ) -> |lin|::OptionalI64
-    requires basis_count <= basis.length
-{
+    requires basis_count <= basis.length {
     |lin|::solve_linear_constant_slice(basis, basis_uses, basis_count, equation_count, subject_form, working_uses, exact_coefficients)
 }
 
@@ -408,8 +389,7 @@ public machine arithmetic_solve_linear_equality_from_basis_slice(
     working_uses: @mutable [i64],
     exact_coefficients: @mutable [i64]
 ) -> |lin|::TargetReductionSliceResult
-    requires basis_count <= basis.length
-{
+    requires basis_count <= basis.length {
     |lin|::solve_linear_equality_from_basis_slice(basis, basis_uses, basis_count, equation_count, left_form, right_form, working_uses, exact_coefficients)
 }
 
@@ -424,8 +404,7 @@ public machine arithmetic_solve_linear_order_from_basis_slice(
     working_uses: @mutable [i64],
     exact_coefficients: @mutable [i64]
 ) -> |lin|::TargetReductionSliceResult
-    requires basis_count <= basis.length
-{
+    requires basis_count <= basis.length {
     |lin|::solve_linear_order_from_basis_slice(
         basis,
         basis_uses,
@@ -449,8 +428,7 @@ public machine arithmetic_check_linear_equality_contradiction_slice(
     working_uses: @mutable [i64],
     exact_coefficients: @mutable [i64]
 ) -> bool
-    requires basis_count <= basis.length
-{
+    requires basis_count <= basis.length {
     |lin|::check_linear_equality_contradiction_slice(basis, basis_uses, basis_count, equation_count, left_form, right_form, working_uses, exact_coefficients)
 }
 
@@ -464,8 +442,7 @@ public machine arithmetic_filter_acyclic_value_equalities_slice(
     kept_fact_indices: @mutable [u64]
 ) -> |lin|::AcyclicFilterResult
     requires definition_count <= definitions.length
-    ensures result.kept_count <= kept_fact_indices.length
-{
+    ensures result.kept_count <= kept_fact_indices.length {
     |lin|::filter_acyclic_value_equalities_slice(definitions, definition_count, linear_only, kept_def_indices, worklist, seen, kept_fact_indices)
 }
 
@@ -479,8 +456,7 @@ public machine arithmetic_mentions_parameter_width_with_scratch(
     stack: @mutable [u64],
     visited: @mutable [bool]
 ) -> bool
-    requires len <= nodes.length
-{
+    requires len <= nodes.length {
     |wd|::mentions_parameter_width_with_scratch(nodes, len, root, binders, stack, visited)
 }
 
@@ -493,8 +469,7 @@ public machine arithmetic_width_goal_covered_with_scratch(
     stack: @mutable [u64],
     visited: @mutable [bool]
 ) -> bool
-    requires len <= nodes.length
-{
+    requires len <= nodes.length {
     |wd|::width_goal_covered_with_scratch(nodes, len, left, right, binders, stack, visited)
 }
 
@@ -507,7 +482,6 @@ public machine arithmetic_isolate_offset_from_with_scratch(
     steps: @mutable [|wd|::OffsetStep],
     visited: @mutable [bool]
 ) -> |wd|::OffsetIsolationResult
-    requires len <= nodes.length
-{
+    requires len <= nodes.length {
     |wd|::isolate_offset_from_with_scratch(nodes, len, term, subject, stack, steps, visited)
 }

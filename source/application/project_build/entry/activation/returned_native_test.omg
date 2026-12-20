@@ -21,8 +21,7 @@ public trait ReturnedNativeTests {
 machine check(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition condition {
         true -> {},
         false -> {
@@ -35,8 +34,7 @@ machine begin(
     buffers: @mutable |fixtures|::Buffers,
     width: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     |requests|::publish(@mutable buffers.companion, 5, 1, width);
     buffers.companion.entry_id = 1;
     buffers.companion.fingerprint[7] = 27;
@@ -55,8 +53,7 @@ machine execute(
     target: u8,
     locator: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let owner: |tickets|::Owner = host.owner;
     let original: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: host.original };
     let prepare: |tickets|::Site = |tickets|::Site { machine_id: 1, operation_id: 7, boundary_id: 3 };
@@ -80,8 +77,7 @@ machine execute(
 machine finish(
     host: @mutable |tickets|::Activation
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let owner: |tickets|::Owner = host.owner;
     check(|tickets|::finish(host, owner, true) in |tickets|::Completion::Returned);
 }
@@ -105,8 +101,7 @@ machine retain(
 machine imports(
     buffers: @mutable |fixtures|::Buffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     begin(buffers, 1);
     execute(@mutable buffers.session.host.roots, |catalog|::TARGET_WINDOWS_X86_64, 1);
     execute(@mutable buffers.session.host.roots, |catalog|::TARGET_WINDOWS_ARM64, 2);
@@ -134,8 +129,7 @@ public machine test_repeated_native_selection_keeps_each_target_locator_and_the_
 )
     satisfies ReturnedNativeTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     imports(buffers);
     buffers.companion.native_names.count = 0;
     buffers.companion.calls[0] = buffers.companion.calls[1];
@@ -165,8 +159,7 @@ public machine test_dormant_selection_and_live_syscall_require_a_clean_return_to
 )
     satisfies ReturnedNativeTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     begin(buffers, 0);
     finish(@mutable buffers.session.host.roots);
     check(retain(buffers, 2, 7) && buffers.session.native.count == 0);
@@ -201,8 +194,7 @@ public machine test_invalid_second_import_discards_the_entire_result(
 )
     satisfies ReturnedNativeTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     imports(buffers);
     buffers.session.host.roots.native_rows[1].locator_id = 1;
     check(!retain(buffers, 2, 7));
@@ -235,8 +227,7 @@ public machine test_unpaused_native_declaration_keeps_no_execution_ticket(
 )
     satisfies ReturnedNativeTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     |requests|::publish(@mutable buffers.companion, 5, 1, 1);
     buffers.companion.entry_id = 1;
     buffers.companion.fingerprint[7] = 27;

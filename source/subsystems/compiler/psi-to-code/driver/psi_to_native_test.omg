@@ -23,8 +23,7 @@ public trait PsiToNativeTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         _ -> {
@@ -35,8 +34,7 @@ machine require_true(
 
 public machine test_psi_to_native_driver_preflight_pipeline()
     satisfies PsiToNativeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let zero_ids: [u64; 16] = [
         0u64,
         0u64,
@@ -241,8 +239,7 @@ public data SavedPsiDriverTestBuffers {
 public data SavedPsiDriverTestFn = machine(bufs: @mutable SavedPsiDriverTestBuffers) crashes? Trap;
 
 public machine with_saved_psi_driver_bufs<const Test: SavedPsiDriverTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: SavedPsiDriverTestBuffers;
     Test(@mutable bufs);
 }
@@ -258,8 +255,7 @@ public machine test_published_executable_matches_canonical_result(
     bufs: @mutable SavedPsiDriverTestBuffers
 )
     satisfies PsiToNativeSavedPsiTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let text: [u8; 2] = [0x90, 0xc3];
     let image: |elf|::StaticEmitResult = |elf|::emit_static_elf_executable(
         @mutable bufs.image_output[..],
@@ -295,8 +291,7 @@ public machine test_psi_to_native_compile_saved_psi_canonical_refusals(
     bufs: @mutable SavedPsiDriverTestBuffers
 )
     satisfies PsiToNativeSavedPsiTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Positive + negative twins for canonical native ABI profile dispatch via parent facade.
     require_true(|ptn|::canonical_native_abi_for_profile(|target_profile_mod|::PROFILE_LINUX_X64) != 0u8);
     require_true(|ptn|::canonical_native_abi_for_profile(|target_profile_mod|::PROFILE_MACOS_ARM64) != 0u8);
@@ -329,8 +324,7 @@ public machine test_psi_to_native_compile_saved_psi_canonical_refusals(
 public data TargetAbiDriverTestFn = machine(workspace: @mutable |target_abi|::TargetAbiDriverWorkspace) crashes? Trap;
 
 public machine with_target_abi_driver_bufs<const Test: TargetAbiDriverTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |target_abi|::TargetAbiDriverWorkspace;
     Test(@mutable workspace);
 }
@@ -346,8 +340,7 @@ public machine test_psi_to_native_wired_six_target_abi_driver(
     workspace: @mutable |target_abi|::TargetAbiDriverWorkspace
 )
     satisfies PsiToNativeTargetAbiTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Positive: full 6-hosted-target ABI matrix passes with distinct sealed register environments.
     let matrix: |target_abi|::SixTargetMatrixReport = |ptn|::verify_six_hosted_target_abi_matrix(workspace);
     require_true(matrix.ok && matrix.verified_count == 6u64 && matrix.refusal == |target_abi_refusals|::ABI_DRIVER_OK);
@@ -368,8 +361,7 @@ public machine test_psi_to_native_wired_six_target_abi_driver(
 
 public machine test_psi_to_code_envelope_all_48_wired()
     satisfies PsiToNativeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let env_ok: |env|::PsiToNativeEnvelopeResult = |env|::validate_psi_to_code_envelope(true);
     let env_off: |env|::PsiToNativeEnvelopeResult = |env|::validate_psi_to_code_envelope(false);
     require_true(env_ok.status == |env|::PTN_SUB_ENVELOPE_OK && env_ok.checked_subpackages == 25u64);
@@ -427,8 +419,7 @@ public machine test_psi_to_code_envelope_all_48_wired()
 
 public machine test_native_abi_follows_the_platform_calling_convention()
     satisfies PsiToNativeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let sysv: u8 = |ptn|::canonical_native_abi_for_profile(|target_profile_mod|::PROFILE_LINUX_X64);
     let microsoft: u8 = |ptn|::canonical_native_abi_for_profile(|target_profile_mod|::PROFILE_WINDOWS_X64);
     require_true(sysv != 0 && microsoft != 0 && sysv != microsoft);
@@ -441,8 +432,7 @@ public machine test_native_abi_follows_the_platform_calling_convention()
 
 public machine test_psi_to_native_stage00_and_wasm_target_entrypoints()
     satisfies PsiToNativeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Target ABI driver hosted profile check: positive hosted profile, negative unknown profile.
     require_true(|ptn|::is_hosted_native_profile(|target_profile_mod|::PROFILE_LINUX_X64));
     require_true(!|ptn|::is_hosted_native_profile(99u8));

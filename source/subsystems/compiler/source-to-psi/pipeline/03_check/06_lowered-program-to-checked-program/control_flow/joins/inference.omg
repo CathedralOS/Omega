@@ -78,8 +78,7 @@ machine seed_view_root_worklist_step(
     requires place_index <= place_count
     requires worklist_length <= worklist.length
     ensures result.len <= worklist.length
-    terminates by place_count - place_index
-{
+    terminates by place_count - place_index {
     transition place_index == place_count {
         true -> JoinPushResult { ok: true, len: worklist_length },
         false ->
@@ -120,8 +119,7 @@ machine propagate_view_root_edges_step(
     requires place_count <= in_worklist.length
     requires worklist_length <= worklist.length
     ensures result.len <= worklist.length
-    terminates by edge_end - edge_index
-{
+    terminates by edge_end - edge_index {
     transition edge_index == edge_end {
         true -> JoinPushResult { ok: true, len: worklist_length },
         false -> {
@@ -207,8 +205,7 @@ machine forwarded_view_roots_worklist_loop(
     requires place_count <= roots.length
     requires place_count <= in_worklist.length
     requires worklist_length <= worklist.length
-    terminates by budget
-{
+    terminates by budget {
     transition budget == 0u64 || worklist_length == 0u64 {
         true -> worklist_length,
         false -> {
@@ -276,8 +273,7 @@ public machine solve_forwarded_view_roots_worklist(
     requires place_count + 1u64 <= edge_offsets.length
     requires place_count <= roots.length
     requires place_count <= in_worklist.length
-    requires place_count <= worklist.length
-{
+    requires place_count <= worklist.length {
     let seeded: JoinPushResult = seed_view_root_worklist_step(0u64, place_count, roots, in_worklist, worklist, 0u64);
     match seeded.ok {
         false -> 1u64,
@@ -312,8 +308,7 @@ machine propagate_monotone_bound_drop_step(
     requires value_count <= in_worklist.length
     requires worklist_length <= worklist.length
     ensures result.len <= worklist.length
-    terminates by dep_edge_end - dep_edge_index
-{
+    terminates by dep_edge_end - dep_edge_index {
     transition dep_edge_index == dep_edge_end {
         true -> JoinPushResult { ok: true, len: worklist_length },
         false -> {
@@ -396,8 +391,7 @@ machine seed_monotone_drop_worklist_step(
     requires value_index <= value_count
     requires worklist_length <= worklist.length
     ensures result.len <= worklist.length
-    terminates by value_count - value_index
-{
+    terminates by value_count - value_index {
     transition value_index == value_count {
         true -> JoinPushResult { ok: true, len: worklist_length },
         false ->
@@ -435,8 +429,7 @@ machine monotone_bound_drop_worklist_loop(
     requires value_count <= bound_masks.length
     requires value_count <= in_worklist.length
     requires worklist_length <= worklist.length
-    terminates by budget
-{
+    terminates by budget {
     transition budget == 0u64 || worklist_length == 0u64 {
         true -> worklist_length,
         false -> {
@@ -503,8 +496,7 @@ public machine solve_monotone_bound_drops_worklist(
     requires value_count + 1u64 <= dep_offsets.length
     requires value_count <= bound_masks.length
     requires value_count <= in_worklist.length
-    requires value_count <= worklist.length
-{
+    requires value_count <= worklist.length {
     let seeded: JoinPushResult = seed_monotone_drop_worklist_step(0u64, value_count, bound_masks, in_worklist, worklist, 0u64);
     match seeded.ok {
         false -> 1u64,
@@ -557,8 +549,7 @@ machine copy_entry_rows_step(
     requires cursor <= entry_limit
     requires out_len <= out_rows.length
     ensures result <= out_rows.length
-    terminates by entry_limit - cursor
-{
+    terminates by entry_limit - cursor {
     transition cursor == entry_limit {
         true -> out_len,
         false ->
@@ -581,8 +572,7 @@ machine partition_op_rows_step(
     requires low_index <= op_rows.length
     requires remaining_span <= op_rows.length - low_index
     ensures result <= op_rows.length
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> low_index,
         false -> {
@@ -619,8 +609,7 @@ machine copy_op_rows_step(
     requires cursor <= op_limit
     requires out_len <= out_rows.length
     ensures result <= out_rows.length
-    terminates by op_limit - cursor
-{
+    terminates by op_limit - cursor {
     transition cursor == op_limit {
         true -> out_len,
         false ->
@@ -644,8 +633,7 @@ public machine collect_block_dominating_rows(
     out_len: u64
 ) -> u64
     requires out_len <= out_rows.length
-    ensures result <= out_rows.length
-{
+    ensures result <= out_rows.length {
     let entry_limit: u64 = match counts.entry_count <= entry_rows.length {
         true -> counts.entry_count,
         false -> entry_rows.length
@@ -694,8 +682,7 @@ machine init_block_entry_heads_step(
     requires block_count <= block_entry_head.length
     requires block_count <= block_entry_tail.length
     requires slot <= block_count
-    terminates by block_count - slot
-{
+    terminates by block_count - slot {
     transition slot == block_count {
         true -> {},
         false -> {
@@ -730,8 +717,7 @@ public machine push_block_entry_intrusive(
     node_count: u64
 ) -> DominanceCollectResult
     requires node_count <= block_entry_nodes.length
-    ensures result.count <= block_entry_nodes.length
-{
+    ensures result.count <= block_entry_nodes.length {
     match block_count <= block_entry_head.length && block_count <= block_entry_tail.length && block_slot < block_count && node_count < block_entry_nodes.length
             && node_count < 4294967295u64 {
         false -> DominanceCollectResult { ok: false, count: node_count },
@@ -774,8 +760,7 @@ machine collect_intrusive_entry_list_step(
     requires node_count <= block_entry_nodes.length
     requires out_len <= out_rows.length
     ensures result.count <= out_rows.length
-    terminates by steps_remaining
-{
+    terminates by steps_remaining {
     transition node == EMPTY_ENTRY_NODE_U32 {
         true -> DominanceCollectResult { ok: true, count: out_len },
         false ->
@@ -815,8 +800,7 @@ machine partition_op_rows_u32_step(
     requires remaining_span <= upper_bound - low_index
     ensures low_index <= result && result <= upper_bound
     ensures result <= op_rows.length
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> low_index,
         false -> {
@@ -853,8 +837,7 @@ machine copy_op_rows_u32_range_step(
     requires cursor <= limit
     requires out_len <= out_rows.length
     ensures result.count <= out_rows.length
-    terminates by limit - cursor
-{
+    terminates by limit - cursor {
     transition cursor == limit {
         true -> DominanceCollectResult { ok: true, count: out_len },
         false ->
@@ -879,8 +862,7 @@ machine copy_u32_range_step(
     requires cursor <= limit
     requires out_len <= out_rows.length
     ensures result.count <= out_rows.length
-    terminates by limit - cursor
-{
+    terminates by limit - cursor {
     transition cursor == limit {
         true -> DominanceCollectResult { ok: true, count: out_len },
         false ->
@@ -919,8 +901,7 @@ machine collect_dominating_chain_step(
     requires block_count + 1u64 <= edge_target_row_offsets.length
     requires out_len <= out_rows.length
     ensures result.count <= out_rows.length
-    terminates by steps_remaining
-{
+    terminates by steps_remaining {
     transition cur_block == NO_DOMINATOR_U32 {
         true -> DominanceCollectResult { ok: true, count: out_len },
         false ->
@@ -1019,8 +1000,7 @@ public machine collect_dominating_rows_intrusive_csr(
     edge_target_row_entries: @[u32],
     out_rows: @mutable [u32]
 ) -> DominanceCollectResult
-    ensures result.count <= out_rows.length
-{
+    ensures result.count <= out_rows.length {
     match block_count > 0u64 && block_count <= idom.length && (block_entry_head.length == 0u64 || block_count <= block_entry_head.length) && node_count <= block_entry_nodes.length
             && block_count < 18446744073709551615u64 && block_count + 1u64 <= block_row_offsets.length && block_count + 1u64 <= edge_target_row_offsets.length
             && (used_block as u64) < block_count {
@@ -1068,8 +1048,7 @@ machine fill_empty_edge_slots(
     i: u64
 )
     requires edge_count <= edge_slots.length && i <= edge_count
-    terminates by edge_count - i
-{
+    terminates by edge_count - i {
     transition i < edge_count {
         true -> {
             edge_slots[i] = EMPTY_EDGE_BOUND_SLOT_U32;
@@ -1172,8 +1151,7 @@ public machine stream_forwarded_view_arrival(
     requires place_count <= roots.length
     requires place_count <= has_arrival.length
     requires dep_edge_len <= dep_edges.length
-    ensures result.next_edge_len <= dep_edges.length
-{
+    ensures result.next_edge_len <= dep_edges.length {
     transition place_slot < place_count && place_count <= 4294967295u64 {
         false -> StreamViewArrivalResult { ok: false, next_edge_len: dep_edge_len },
         true -> {
@@ -1249,8 +1227,7 @@ public machine finalize_unreached_view_roots(
         i: u64
     )
         requires count <= tracked.length && count <= has_arrival.length && count <= roots.length && i <= count
-        terminates by count - i
-    {
+        terminates by count - i {
         transition i < count {
             false -> {},
             true -> {
@@ -1266,8 +1243,7 @@ public machine finalize_unreached_view_roots(
         roots: @mutable [ViewRootState],
         i: u64
     )
-        requires i < roots.length
-    {
+        requires i < roots.length {
         transition is_tracked && !reached {
             true -> {
                 roots[i] = ViewRootState { kind: VIEW_ROOT_NONE, formal_place: 0u64, exact: false };

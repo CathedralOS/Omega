@@ -77,8 +77,7 @@ public machine derive_callee_save_storage(
     out_slots: @mutable [CalleeSaveSlotOut]
 ) -> CalleeSaveStorageResult
     requires modified_count <= modified_units.length
-    requires group_count <= groups.length
-{
+    requires group_count <= groups.length {
     let step: DeriveStep = derive_groups_step(0u64, group_count, 0u64, 0u64, 1u64, 0u64, modified_units, modified_count, groups, group_units, out_slots);
     match step.status != STORAGE_OK {
         true -> CalleeSaveStorageResult {
@@ -136,8 +135,7 @@ machine derive_groups_step(
     requires idx <= group_count
     requires group_count <= groups.length
     requires modified_count <= modified_units.length
-    terminates by group_count - idx
-{
+    terminates by group_count - idx {
     match idx >= group_count {
         true -> DeriveStep {
                 status: STORAGE_OK,
@@ -288,8 +286,7 @@ machine count_modified_in_group(
     requires modified_count <= modified_units.length
     requires u_start <= u_end
     requires u_end <= group_units.length
-    terminates by modified_count - idx
-{
+    terminates by modified_count - idx {
     match idx >= modified_count {
         true -> acc,
         false -> {
@@ -313,8 +310,7 @@ machine slice_contains_u16(
 ) -> bool
     requires idx <= end
     requires end <= buf.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx >= end {
         true -> false,
         false -> {
@@ -337,8 +333,7 @@ machine find_uncovered_unit(
     requires idx <= modified_count
     requires modified_count <= modified_units.length
     requires group_count <= groups.length
-    terminates by modified_count - idx
-{
+    terminates by modified_count - idx {
     match idx >= modified_count {
         true -> UncoveredLookup { found: false, unit: 65535u16 },
         false -> {
@@ -360,8 +355,7 @@ machine unit_in_any_group(
 ) -> bool
     requires idx <= group_count
     requires group_count <= groups.length
-    terminates by group_count - idx
-{
+    terminates by group_count - idx {
     match idx >= group_count {
         true -> false,
         false -> {

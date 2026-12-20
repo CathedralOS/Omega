@@ -41,8 +41,7 @@ machine clear_bool_visited(
 )
     requires limit <= visited.length
     requires idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     match idx == limit {
         true -> {},
         false -> {
@@ -61,8 +60,7 @@ machine peel_unary_ref_bool(
     requires cur < nodes.length
     requires nodes.length <= visited.length
     ensures result < nodes.length
-    terminates by rem_unvisited
-{
+    terminates by rem_unvisited {
     match rem_unvisited == 0u64 {
         true -> cur,
         false ->
@@ -97,8 +95,7 @@ machine push_rev_args(
     requires remaining <= arg_handles.length - start
     requires sp <= work.length
     ensures result.sp <= work.length
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> PushArgsOut { ok: true, sp: sp },
         false ->
@@ -135,8 +132,7 @@ machine walk_const_checks_loop(
     requires sp <= work.length
     requires out_len <= out_exprs.length
     ensures result.out_len <= out_exprs.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     match sp == 0u64 {
         true -> WalkChecksOut { ok: true, out_len: out_len },
         false ->
@@ -213,8 +209,7 @@ public machine collect_type_const_checks_into(
     visited: @mutable [bool],
     out_exprs: @mutable [u64]
 ) -> ConstCheckResult
-    ensures result.out_len <= out_exprs.length
-{
+    ensures result.out_len <= out_exprs.length {
     match is_mathematical || !is_relevant || type_is_inferred || names_indexed_data || root >= nodes.length {
         true -> ConstCheckResult { used_work_stack: false, capacity_ok: true, out_len: 0u64 },
         false ->
@@ -280,8 +275,7 @@ public machine collect_type_const_checks(
     work: @mutable [u64],
     out_exprs: @mutable [u64]
 ) -> ConstCheckResult
-    ensures result.out_len <= out_exprs.length
-{
+    ensures result.out_len <= out_exprs.length {
     mutable visited: [bool; 1024];
     collect_type_const_checks_into(
         is_mathematical,

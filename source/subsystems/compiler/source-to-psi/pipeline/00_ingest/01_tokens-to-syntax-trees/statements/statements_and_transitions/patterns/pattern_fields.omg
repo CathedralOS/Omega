@@ -120,8 +120,7 @@ machine fields(
     first: u64,
     remaining: u64
 ) -> Result
-    terminates by remaining
-{
+    terminates by remaining {
     let code: u8 = |input|::cursor_code(stream, cursor);
     transition {
         code == |input|::PUNCT_RIGHT_BRACE -> Result::Parsed { rest: |input|::cursor_advance(stream, cursor) },

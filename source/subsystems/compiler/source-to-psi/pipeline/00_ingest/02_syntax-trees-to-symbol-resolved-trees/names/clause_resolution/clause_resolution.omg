@@ -114,8 +114,7 @@ public machine cr_resolve_proposition_expression_tree(
     worklist: @mutable [|pms|::PropWorkItem],
     step_budget: u64
 ) -> u64
-    requires local_binder_len <= local_binders.length
-{
+    requires local_binder_len <= local_binders.length {
     |pms|::resolve_proposition_expression_tree(
         root_expr,
         owner_is_trait,

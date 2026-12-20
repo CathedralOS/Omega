@@ -137,8 +137,7 @@ public machine validate_literal_initializer_tree(
         work_stack: @mutable [u32],
         stack_depth: u64
     ) -> PushDepthResult
-        terminates by child_remaining
-    {
+        terminates by child_remaining {
         transition child_remaining == 0u64 {
             true -> PushDepthResult { ok: true, depth: stack_depth },
             false ->
@@ -159,8 +158,7 @@ public machine validate_literal_initializer_tree(
         stack_depth: u64,
         remaining_steps: u64
     ) -> bool
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition stack_depth == 0u64 {
             true -> true,
             false -> {
@@ -225,8 +223,7 @@ machine find_declared_field_type(
     remaining_fields: u64,
     target_field_symbol: u32
 ) -> u32
-    terminates by remaining_fields
-{
+    terminates by remaining_fields {
     transition remaining_fields == 0u64 || field_offset >= declared_fields.length {
         true -> DESTINATION_ABSENT,
         false -> {
@@ -280,8 +277,7 @@ public machine propagate_initializer_destinations(
         work_stack: @mutable [DestinationWorkItem],
         stack_depth: u64
     ) -> PushDepthResult
-        terminates by element_remaining
-    {
+        terminates by element_remaining {
         transition element_remaining == 0u64 {
             true -> PushDepthResult { ok: true, depth: stack_depth },
             false ->
@@ -315,8 +311,7 @@ public machine propagate_initializer_destinations(
         work_stack: @mutable [DestinationWorkItem],
         stack_depth: u64
     ) -> PushDepthResult
-        terminates by authored_remaining
-    {
+        terminates by authored_remaining {
         transition authored_remaining == 0u64 {
             true -> PushDepthResult { ok: true, depth: stack_depth },
             false ->
@@ -374,8 +369,7 @@ public machine propagate_initializer_destinations(
         leaf_count: u64,
         remaining_steps: u64
     ) -> DestinationWalkResult
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition stack_depth == 0u64 {
             true -> DestinationWalkResult {
                     carrier_matched: true,

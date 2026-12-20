@@ -28,8 +28,7 @@ public machine evaluate_open_or_create_lock_file(
     create_new_outcome: u8,
     existing_open_ok: bool
 ) -> LockOpenDecision
-    reaches none
-{
+    reaches none {
     match create_new_outcome == CREATE_OUTCOME_OK {
         true -> LockOpenDecision {
                 status: LOCK_OPEN_CREATED,

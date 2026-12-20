@@ -247,8 +247,7 @@ machine fold_asm_targets_loop(
     accum: u8
 ) -> u8
     requires index <= state_targets.length
-    terminates by state_targets.length - index
-{
+    terminates by state_targets.length - index {
     match index < state_targets.length {
         false -> accum,
         true -> {
@@ -283,8 +282,7 @@ machine collect_first_external_via_step(
 ) -> ExternalViaSummary
     requires clause_binding_ids.length == clause_has_via_expr.length
     requires idx <= clause_binding_ids.length
-    terminates by clause_binding_ids.length - idx
-{
+    terminates by clause_binding_ids.length - idx {
     match idx >= clause_binding_ids.length {
         true -> accum,
         false -> {
@@ -318,8 +316,7 @@ public machine collect_first_external_via(
     clause_binding_ids: @[u32],
     clause_has_via_expr: @[bool]
 ) -> ExternalViaSummary
-    requires clause_binding_ids.length == clause_has_via_expr.length
-{
+    requires clause_binding_ids.length == clause_has_via_expr.length {
     collect_first_external_via_step(
         clause_binding_ids,
         clause_has_via_expr,

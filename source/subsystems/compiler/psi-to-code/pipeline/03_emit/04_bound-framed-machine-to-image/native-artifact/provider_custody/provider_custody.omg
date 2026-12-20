@@ -105,8 +105,7 @@ machine count_matching_executions_loop(
     matches: u64
 ) -> u64
     requires index <= rows.length
-    terminates by rows.length - index
-{
+    terminates by rows.length - index {
     match matches >= 2u64 || index >= rows.length {
         true -> matches,
         false -> {
@@ -150,8 +149,7 @@ machine find_sole_port_effect_loop(
     found_index: u64
 ) -> PortEffectMatch
     requires index <= effects.length
-    terminates by effects.length - index
-{
+    terminates by effects.length - index {
     match found_count >= 2u64 || index >= effects.length {
         true -> PortEffectMatch { ok: found_count == 1u64, index: found_index },
         false -> {
@@ -200,8 +198,7 @@ machine any_text_reloc_intersects_loop(
     index: u64
 ) -> bool
     requires index <= relocs.length
-    terminates by relocs.length - index
-{
+    terminates by relocs.length - index {
     match index >= relocs.length {
         true -> false,
         false -> {
@@ -245,8 +242,7 @@ machine bytes_equal_4(
     a: @[u8],
     b: @[u8]
 ) -> bool
-    requires a.length == IMMEDIATE_PORT_WRITE_WIDTH && b.length == IMMEDIATE_PORT_WRITE_WIDTH
-{
+    requires a.length == IMMEDIATE_PORT_WRITE_WIDTH && b.length == IMMEDIATE_PORT_WRITE_WIDTH {
     a[0u64] == b[0u64] && a[1u64] == b[1u64] && a[2u64] == b[2u64] && a[3u64] == b[3u64]
 }
 
@@ -324,8 +320,7 @@ machine find_sole_return_edge_loop(
     found_text_offset: u64
 ) -> ReturnMatch
     requires index <= rows.length
-    terminates by rows.length - index
-{
+    terminates by rows.length - index {
     match found_count >= 2u64 || index >= rows.length {
         true -> ReturnMatch { ok: found_count == 1u64, text_offset: found_text_offset },
         false -> {

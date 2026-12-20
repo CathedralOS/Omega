@@ -95,8 +95,7 @@ public data FloatPolicyRegisterRoster [copy] {
 public machine form_by_index(
     form_index: u64
 ) -> FloatResultPolicyForm
-    reaches none
-{
+    reaches none {
     match form_index == 0u64 {
         true -> FloatResultPolicyForm { policy: FLOAT_POLICY_TRAPPING, format: IEEE_FORMAT_BINARY32 },
         false ->
@@ -120,24 +119,21 @@ public machine form_by_index(
 public machine form_is_binary32(
     form: FloatResultPolicyForm
 ) -> bool
-    reaches none
-{
+    reaches none {
     form.format == IEEE_FORMAT_BINARY32
 }
 
 public machine form_can_trap(
     form: FloatResultPolicyForm
 ) -> bool
-    reaches none
-{
+    reaches none {
     form.policy == FLOAT_POLICY_TRAPPING
 }
 
 public machine form_operand_count(
     form: FloatResultPolicyForm
 ) -> u64
-    reaches none
-{
+    reaches none {
     match form.policy == FLOAT_POLICY_TRAPPING {
         true -> 1u64,
         false -> 2u64
@@ -147,8 +143,7 @@ public machine form_operand_count(
 public machine form_ordinal(
     form: FloatResultPolicyForm
 ) -> u8
-    reaches none
-{
+    reaches none {
     let policy_base: u8 = match form.policy == FLOAT_POLICY_TRAPPING {
         true -> 0u8,
         false -> 6u8
@@ -164,8 +159,7 @@ public machine form_equals(
     left: FloatResultPolicyForm,
     right: FloatResultPolicyForm
 ) -> bool
-    reaches none
-{
+    reaches none {
     left.policy == right.policy && left.format == right.format
 }
 
@@ -173,8 +167,7 @@ public machine is_finite_bits(
     wide: bool,
     bits: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     match wide {
         true -> (bits & F64_EXPONENT_MASK) != F64_EXPONENT_MASK,
         false -> (bits & F32_EXPONENT_MASK) != F32_EXPONENT_MASK
@@ -185,8 +178,7 @@ public machine is_infinite_bits(
     wide: bool,
     bits: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     match wide {
         true -> (bits & F64_EXPONENT_MASK) == F64_EXPONENT_MASK && (bits & F64_MANTISSA_MASK) == 0u64,
         false -> (bits & F32_EXPONENT_MASK) == F32_EXPONENT_MASK && (bits & F32_MANTISSA_MASK) == 0u64
@@ -196,8 +188,7 @@ public machine is_infinite_bits(
 public machine maximum_bits(
     wide: bool
 ) -> u64
-    reaches none
-{
+    reaches none {
     match wide {
         true -> F64_MAX_BITS,
         false -> F32_MAX_BITS
@@ -207,8 +198,7 @@ public machine maximum_bits(
 public machine sign_bit_bits(
     wide: bool
 ) -> u64
-    reaches none
-{
+    reaches none {
     match wide {
         true -> F64_SIGN_BIT,
         false -> F32_SIGN_BIT
@@ -220,8 +210,7 @@ public machine expected_result(
     form: FloatResultPolicyForm,
     triple: FloatPolicyTriple
 ) -> FloatPolicyExpected
-    reaches none
-{
+    reaches none {
     let wide: bool = !form_is_binary32(form);
     match form_can_trap(form) {
         true ->
@@ -245,8 +234,7 @@ public machine build_inputs(
     form: FloatResultPolicyForm,
     triple: FloatPolicyTriple
 ) -> FloatPolicyInputs
-    reaches none
-{
+    reaches none {
     let wide: bool = !form_is_binary32(form);
     match form_can_trap(form) {
         true -> FloatPolicyInputs { count: 1u64, words: [triple.raw, 0u64] },
@@ -275,8 +263,7 @@ public machine build_cases(
     wide: bool,
     output: @mutable FloatPolicyCaseList
 )
-    reaches none
-{
+    reaches none {
     let zero_pos: u64 = match wide {
         true -> F64_POS_ZERO_BITS,
         false -> F32_POS_ZERO_BITS
@@ -343,8 +330,7 @@ public machine encode_reference_float_policy_stream(
     form: FloatResultPolicyForm,
     roster: FloatPolicyRegisterRoster
 ) -> |harness|::ByteStream
-    reaches none
-{
+    reaches none {
     mutable stream: |harness|::ByteStream = |harness|::byte_stream_empty();
     let expected_operands: u64 = match form_can_trap(form) {
         true -> 2u64,
@@ -385,8 +371,7 @@ public machine validate_reference_float_policy_stream(
     roster: FloatPolicyRegisterRoster,
     stream: |harness|::ByteStream
 ) -> bool
-    reaches none
-{
+    reaches none {
     let expected_stream: |harness|::ByteStream = encode_reference_float_policy_stream(architecture, form, roster);
     expected_stream.length > 0u64 && |harness|::byte_streams_equal(expected_stream, stream)
 }
@@ -398,8 +383,7 @@ public machine verify_exact_stream(
     roster: FloatPolicyRegisterRoster,
     expected_stream: |harness|::ByteStream
 ) -> |harness|::ConformanceVerdict
-    reaches none
-{
+    reaches none {
     let encoded: |harness|::ByteStream = encode_reference_float_policy_stream(architecture, form, roster);
     match |harness|::byte_streams_equal(encoded, expected_stream) {
         false -> |harness|::verdict_fail(FLOAT_CONFORMANCE_ERR_STREAM_MISMATCH, 0u64, 0u64, 0u8, 1u64, 0u64),
@@ -414,8 +398,7 @@ public machine verify_exact_stream(
 public machine default_roster_for_form(
     form: FloatResultPolicyForm
 ) -> FloatPolicyRegisterRoster
-    reaches none
-{
+    reaches none {
     match form_can_trap(form) {
         true -> FloatPolicyRegisterRoster { registers: [0u8, 1u8, 0u8, 0u8], count: 2u64 },
         false -> FloatPolicyRegisterRoster { registers: [0u8, 1u8, 2u8, 0u8], count: 3u64 }
@@ -426,8 +409,7 @@ public machine default_roster_for_form(
 public machine verify_rejects_corrupted_and_substituted_streams(
     architecture: u8
 ) -> |harness|::ConformanceVerdict
-    reaches none
-{
+    reaches none {
     check_forms(architecture, 0u64, 0u64, 0u64)
 
     machine check_forms(
@@ -438,8 +420,7 @@ public machine verify_rejects_corrupted_and_substituted_streams(
     ) -> |harness|::ConformanceVerdict
         reaches none
         requires form_index <= FLOAT_POLICY_FORM_COUNT
-        terminates by FLOAT_POLICY_FORM_COUNT - form_index
-    {
+        terminates by FLOAT_POLICY_FORM_COUNT - form_index {
         match form_index < FLOAT_POLICY_FORM_COUNT {
             false -> |harness|::verdict_pass(checked_cases, checked_mutations),
             true -> {
@@ -566,8 +547,7 @@ public machine verify_rejects_corrupted_and_substituted_streams(
     machine swap_first_and_last(
         roster: FloatPolicyRegisterRoster
     ) -> FloatPolicyRegisterRoster
-        reaches none
-    {
+        reaches none {
         mutable swapped: FloatPolicyRegisterRoster = roster;
         match swapped.count >= 2u64 && swapped.count <= 4u64 {
             true -> {
@@ -594,8 +574,7 @@ public machine verify_rejects_corrupted_and_substituted_streams(
     ) -> |harness|::ConformanceVerdict
         reaches none
         requires byte_index <= stream_length && stream_length <= |harness|::MAX_STREAM_BYTES
-        terminates by stream_length - byte_index
-    {
+        terminates by stream_length - byte_index {
         match byte_index < stream_length {
             false -> |harness|::verdict_pass(checked_cases, checked_mutations),
             true -> {
@@ -642,8 +621,7 @@ public machine verify_rejects_corrupted_and_substituted_streams(
     ) -> |harness|::ConformanceVerdict
         reaches none
         requires bit_index <= 8u8
-        terminates by 8u8 - bit_index
-    {
+        terminates by 8u8 - bit_index {
         match bit_index < 8u8 {
             false -> |harness|::verdict_pass(checked_cases, checked_mutations),
             true -> {
@@ -675,8 +653,7 @@ public machine verify_rejects_corrupted_and_substituted_streams(
     ) -> |harness|::ConformanceVerdict
         reaches none
         requires other_index <= FLOAT_POLICY_FORM_COUNT
-        terminates by FLOAT_POLICY_FORM_COUNT - other_index
-    {
+        terminates by FLOAT_POLICY_FORM_COUNT - other_index {
         match other_index < FLOAT_POLICY_FORM_COUNT {
             false -> |harness|::verdict_pass(checked_cases, checked_mutations),
             true -> {

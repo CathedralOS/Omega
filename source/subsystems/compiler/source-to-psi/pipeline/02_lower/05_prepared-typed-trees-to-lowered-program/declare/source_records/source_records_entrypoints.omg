@@ -11,8 +11,7 @@ public machine retained_regions(
     out_regions: @mutable [|ar|::RetainedRegionOut],
     step_budget: u64
 ) -> |ar|::RetainedRegionsOutcome
-    ensures result.region_count <= out_regions.length
-{
+    ensures result.region_count <= out_regions.length {
     |ar|::retained_regions(nodes, lifetime_pool, children_pool, root_ref, ancestors, pending, out_regions, step_budget)
 }
 
@@ -29,8 +28,7 @@ public machine sort_and_dedup_opaque_carriers(
     count: u64
 ) -> u64
     requires count <= carriers.length
-    ensures result <= count
-{
+    ensures result <= count {
     |op|::sort_and_dedup_opaque_carriers(carriers, count)
 }
 
@@ -43,8 +41,7 @@ public machine sort_and_dedup_opaque_carriers_with_scratch(
     requires count <= carriers.length
     requires count <= order_scratch.length
     requires count <= carriers_scratch.length
-    ensures result <= count
-{
+    ensures result <= count {
     |op|::sort_and_dedup_opaque_carriers_with_scratch(carriers, count, order_scratch, carriers_scratch)
 }
 
@@ -72,8 +69,7 @@ public machine publish_opaque_carriers_with_native_layouts(
     rebase_out: @mutable [|op|::FieldRebasePair],
     published_out: @mutable [|op|::PublishedOpaqueRow]
 ) -> |op|::PublishOpaqueOutcome
-    requires carrier_has_native_layout.length == structural_types.length
-{
+    requires carrier_has_native_layout.length == structural_types.length {
     |op|::publish_opaque_carriers_with_native_layouts(
         carriers,
         sorted_demand,

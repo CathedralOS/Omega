@@ -134,8 +134,7 @@ machine find_sum_case_loop(
 ) -> SumCaseLookupResult
     requires case_start <= sum_cases.length && case_count <= sum_cases.length - case_start
     requires cursor_index <= case_count
-    terminates by case_count - cursor_index
-{
+    terminates by case_count - cursor_index {
     match cursor_index == case_count {
         true -> SumCaseLookupResult { found: false, case_row_index: 0u64, case_position: 0u64 },
         false -> {
@@ -174,8 +173,7 @@ machine find_live_field_by_identity_loop(
 ) -> LiveFieldLookupResult
     requires field_start <= field_rows.length && field_count <= field_rows.length - field_start && field_count < 18446744073709551615u64
     requires cursor_index <= field_count && live_position <= cursor_index
-    terminates by field_count - cursor_index
-{
+    terminates by field_count - cursor_index {
     match cursor_index == field_count {
         true -> LiveFieldLookupResult { found: false, field_row_index: 0u64, live_position: 0u64 },
         false -> {
@@ -229,8 +227,7 @@ machine field_geometry_walk_loop(
     requires field_start <= field_rows.length && field_count <= field_rows.length - field_start && field_count < 18446744073709551615u64
     requires cursor_index <= field_count && live_position <= cursor_index
     requires !use_common_layout || (common_layout_start <= placed_layouts.length && common_layout_count <= placed_layouts.length - common_layout_start)
-    terminates by field_count - cursor_index
-{
+    terminates by field_count - cursor_index {
     match cursor_index == field_count {
         true ->
             FieldGeometryResult {
@@ -573,8 +570,7 @@ machine storage_projection_step_loop(
 ) -> RuntimeStorageProjectionResult
     requires segment_cursor <= segment_end && segment_end <= segments.length
     requires written_indices <= output_indices.length
-    terminates by segment_end - segment_cursor
-{
+    terminates by segment_end - segment_cursor {
     match segment_cursor == segment_end {
         true ->
             match has_selected_shape {
@@ -1414,8 +1410,7 @@ machine find_matching_leaf_type_loop(
     matched_type_identity: u64
 ) -> u64
     requires cursor_index <= type_count && type_count <= type_rows.length
-    terminates by type_count - cursor_index
-{
+    terminates by type_count - cursor_index {
     match cursor_index == type_count {
         true ->
             match match_count == 1u64 {
@@ -1688,8 +1683,7 @@ machine find_primitive_scalar_type_loop(
     matched_type_identity: u64
 ) -> u64
     requires cursor_index <= type_count && type_count <= type_rows.length
-    terminates by type_count - cursor_index
-{
+    terminates by type_count - cursor_index {
     match cursor_index == type_count {
         true ->
             match match_count == 1u64 {

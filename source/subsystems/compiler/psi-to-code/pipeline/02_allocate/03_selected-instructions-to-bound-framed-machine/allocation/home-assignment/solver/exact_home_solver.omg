@@ -136,8 +136,7 @@ machine validate_domain_views_loop(
     view_index: u64
 ) -> bool
     requires view_index <= MAX_SOLVER_VIEWS
-    terminates by MAX_SOLVER_VIEWS - view_index
-{
+    terminates by MAX_SOLVER_VIEWS - view_index {
     match view_index < MAX_SOLVER_VIEWS {
         false -> true,
         true ->
@@ -164,8 +163,7 @@ machine validate_all_domains_loop(
     domain_index: u64
 ) -> bool
     requires domain_index <= MAX_SOLVER_DOMAINS
-    terminates by MAX_SOLVER_DOMAINS - domain_index
-{
+    terminates by MAX_SOLVER_DOMAINS - domain_index {
     match domain_index < problem.domain_count && domain_index < MAX_SOLVER_DOMAINS {
         false -> true,
         true ->
@@ -183,8 +181,7 @@ machine validate_edges_loop(
     edge_index: u64
 ) -> bool
     requires edge_len <= edges.length && edge_index <= edge_len
-    terminates by edge_len - edge_index
-{
+    terminates by edge_len - edge_index {
     match edge_index < edge_len {
         false -> true,
         true -> {
@@ -224,8 +221,7 @@ machine score_check_domains_loop(
     out_saved_mask: @mutable u64
 ) -> bool
     requires domain_index <= homes.length
-    terminates by homes.length - domain_index
-{
+    terminates by homes.length - domain_index {
     match domain_index < homes.length {
         false -> {
             $out_saved_mask = running_saved_mask;
@@ -255,8 +251,7 @@ machine score_check_interference_loop(
     edge_index: u64
 ) -> bool
     requires edge_index <= MAX_SOLVER_EDGES
-    terminates by MAX_SOLVER_EDGES - edge_index
-{
+    terminates by MAX_SOLVER_EDGES - edge_index {
     match edge_index < problem.interference_len && edge_index < MAX_SOLVER_EDGES {
         false -> true,
         true -> {
@@ -286,8 +281,7 @@ machine score_check_early_loop(
     edge_index: u64
 ) -> bool
     requires edge_index <= MAX_SOLVER_EDGES
-    terminates by MAX_SOLVER_EDGES - edge_index
-{
+    terminates by MAX_SOLVER_EDGES - edge_index {
     match edge_index < problem.early_len && edge_index < MAX_SOLVER_EDGES {
         false -> true,
         true -> {
@@ -318,8 +312,7 @@ machine score_count_broken_copies_loop(
     broken_count: u64
 ) -> u64
     requires edge_index <= MAX_SOLVER_EDGES && broken_count <= edge_index
-    terminates by MAX_SOLVER_EDGES - edge_index
-{
+    terminates by MAX_SOLVER_EDGES - edge_index {
     match edge_index < problem.copies_len && edge_index < MAX_SOLVER_EDGES {
         false -> broken_count,
         true -> {
@@ -369,8 +362,7 @@ machine fill_u64_slice_loop(
     slot_index: u64
 ) -> u64
     requires slot_index <= buf.length
-    terminates by buf.length - slot_index
-{
+    terminates by buf.length - slot_index {
     match slot_index < buf.length {
         false -> slot_index,
         true -> {
@@ -386,8 +378,7 @@ machine build_mcs_adj_loop(
     workspace: @mutable ExactSolverWorkspace
 ) -> u64
     requires edge_index <= MAX_SOLVER_EDGES
-    terminates by MAX_SOLVER_EDGES - edge_index
-{
+    terminates by MAX_SOLVER_EDGES - edge_index {
     match edge_index < problem.interference_len && edge_index < MAX_SOLVER_EDGES {
         false -> edge_index,
         true -> {
@@ -412,8 +403,7 @@ machine compute_mcs_degrees_loop(
     workspace: @mutable ExactSolverWorkspace
 ) -> u64
     requires domain_index <= MAX_SOLVER_DOMAINS
-    terminates by MAX_SOLVER_DOMAINS - domain_index
-{
+    terminates by MAX_SOLVER_DOMAINS - domain_index {
     match domain_index < domain_count && domain_index < MAX_SOLVER_DOMAINS {
         false -> domain_index,
         true -> {
@@ -432,8 +422,7 @@ machine pick_mcs_domain_loop(
     best_weight: u64
 ) -> u64
     requires scan_index <= MAX_SOLVER_DOMAINS
-    terminates by MAX_SOLVER_DOMAINS - scan_index
-{
+    terminates by MAX_SOLVER_DOMAINS - scan_index {
     match scan_index < domain_count && scan_index < MAX_SOLVER_DOMAINS {
         false -> best_domain,
         true ->
@@ -461,8 +450,7 @@ machine find_latest_ranked_neighbor_loop(
     best_rank: u64
 ) -> u64
     requires scan_index <= MAX_SOLVER_DOMAINS
-    terminates by MAX_SOLVER_DOMAINS - scan_index
-{
+    terminates by MAX_SOLVER_DOMAINS - scan_index {
     match scan_index < domain_count && scan_index < MAX_SOLVER_DOMAINS {
         false -> best_parent,
         true -> {
@@ -492,8 +480,7 @@ machine update_mcs_neighbors_loop(
     workspace: @mutable ExactSolverWorkspace
 ) -> u64
     requires scan_index <= MAX_SOLVER_DOMAINS
-    terminates by MAX_SOLVER_DOMAINS - scan_index
-{
+    terminates by MAX_SOLVER_DOMAINS - scan_index {
     match scan_index < domain_count && scan_index < MAX_SOLVER_DOMAINS {
         false -> scan_index,
         true -> {
@@ -529,8 +516,7 @@ machine mcs_steps_loop(
     workspace: @mutable ExactSolverWorkspace
 ) -> u64
     requires step_index <= MAX_SOLVER_DOMAINS
-    terminates by MAX_SOLVER_DOMAINS - step_index
-{
+    terminates by MAX_SOLVER_DOMAINS - step_index {
     match step_index < domain_count && step_index < MAX_SOLVER_DOMAINS {
         false -> step_index,
         true -> {
@@ -622,8 +608,7 @@ machine any_empty_domain_loop(
     domain_index: u64
 ) -> bool
     requires domain_index <= MAX_SOLVER_DOMAINS
-    terminates by MAX_SOLVER_DOMAINS - domain_index
-{
+    terminates by MAX_SOLVER_DOMAINS - domain_index {
     match domain_index < problem.domain_count && domain_index < MAX_SOLVER_DOMAINS {
         false -> false,
         true ->
@@ -639,8 +624,7 @@ machine any_self_interference_loop(
     edge_index: u64
 ) -> bool
     requires edge_index <= MAX_SOLVER_EDGES
-    terminates by MAX_SOLVER_EDGES - edge_index
-{
+    terminates by MAX_SOLVER_EDGES - edge_index {
     match edge_index < problem.interference_len && edge_index < MAX_SOLVER_EDGES {
         false -> false,
         true -> {
@@ -659,8 +643,7 @@ machine init_order_domains_loop(
     workspace: @mutable ExactSolverWorkspace
 ) -> u64
     requires domain_index <= MAX_SOLVER_DOMAINS
-    terminates by MAX_SOLVER_DOMAINS - domain_index
-{
+    terminates by MAX_SOLVER_DOMAINS - domain_index {
     match domain_index < domain_count && domain_index < MAX_SOLVER_DOMAINS {
         false -> domain_index,
         true -> {
@@ -693,8 +676,7 @@ machine order_domains_sorted(
     idx: u64
 ) -> bool
     requires n <= MAX_SOLVER_DOMAINS && idx >= 1u64 && idx <= n
-    terminates by n - idx
-{
+    terminates by n - idx {
     transition idx < n {
         false -> true,
         true ->
@@ -712,8 +694,7 @@ machine sift_down_order_domains(
     workspace: @mutable ExactSolverWorkspace
 )
     requires heap_count <= MAX_SOLVER_DOMAINS && root_index < heap_count
-    terminates by heap_count - root_index
-{
+    terminates by heap_count - root_index {
     let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
     transition root_index < remaining_after_root {
         true -> {
@@ -754,8 +735,7 @@ machine build_order_domains_heap(
     workspace: @mutable ExactSolverWorkspace
 )
     requires heap_count <= MAX_SOLVER_DOMAINS && cursor <= heap_count
-    terminates by cursor
-{
+    terminates by cursor {
     transition cursor > 0u64 {
         true -> {
             let next_root: u64 = cursor - 1u64;
@@ -772,8 +752,7 @@ machine drain_order_domains_heap(
     workspace: @mutable ExactSolverWorkspace
 )
     requires remaining <= MAX_SOLVER_DOMAINS
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 1u64 {
         true -> {
             let last: u64 = remaining - 1u64;
@@ -815,8 +794,7 @@ machine insert_candidate_view_loop(
     workspace: @mutable ExactSolverWorkspace
 ) -> u64
     requires start_offset <= cursor_index && cursor_index < 2048u64
-    terminates by cursor_index - start_offset
-{
+    terminates by cursor_index - start_offset {
     match cursor_index == start_offset {
         true -> {
             workspace.candidate_views[start_offset] = insert_view;
@@ -853,8 +831,7 @@ machine collect_domain_candidates_loop(
     workspace: @mutable ExactSolverWorkspace
 ) -> u64
     requires view_index <= MAX_SOLVER_VIEWS
-    terminates by MAX_SOLVER_VIEWS - view_index
-{
+    terminates by MAX_SOLVER_VIEWS - view_index {
     match view_index < problem.view_count && view_index < MAX_SOLVER_VIEWS {
         false -> $write_cursor,
         true -> {
@@ -894,8 +871,7 @@ machine build_ranked_candidates_loop(
     workspace: @mutable ExactSolverWorkspace
 ) -> u64
     requires pos_index <= MAX_SOLVER_DOMAINS
-    terminates by MAX_SOLVER_DOMAINS - pos_index
-{
+    terminates by MAX_SOLVER_DOMAINS - pos_index {
     match pos_index < problem.domain_count && pos_index < MAX_SOLVER_DOMAINS {
         false -> {
             workspace.candidate_offsets[pos_index] = $write_cursor;
@@ -940,8 +916,7 @@ machine split_interference_loop(
     workspace: @mutable ExactSolverWorkspace
 ) -> u64
     requires edge_index <= MAX_SOLVER_EDGES
-    terminates by MAX_SOLVER_EDGES - edge_index
-{
+    terminates by MAX_SOLVER_EDGES - edge_index {
     match edge_index < problem.interference_len && edge_index < MAX_SOLVER_EDGES {
         false -> edge_index,
         true -> {
@@ -974,8 +949,7 @@ machine split_early_loop(
     workspace: @mutable ExactSolverWorkspace
 ) -> u64
     requires edge_index <= MAX_SOLVER_EDGES
-    terminates by MAX_SOLVER_EDGES - edge_index
-{
+    terminates by MAX_SOLVER_EDGES - edge_index {
     match edge_index < problem.early_len && edge_index < MAX_SOLVER_EDGES {
         false -> edge_index,
         true -> {
@@ -1007,8 +981,7 @@ machine collect_copies_for_later_loop(
     workspace: @mutable ExactSolverWorkspace
 ) -> u64
     requires edge_index <= MAX_SOLVER_EDGES
-    terminates by MAX_SOLVER_EDGES - edge_index
-{
+    terminates by MAX_SOLVER_EDGES - edge_index {
     match edge_index < problem.copies_len && edge_index < MAX_SOLVER_EDGES {
         false -> $write_cursor,
         true -> {
@@ -1054,8 +1027,7 @@ machine count_unavoidable_copies_loop(
     unavoidable: u64
 ) -> u64
     requires edge_index <= MAX_SOLVER_EDGES && unavoidable <= edge_index
-    terminates by MAX_SOLVER_EDGES - edge_index
-{
+    terminates by MAX_SOLVER_EDGES - edge_index {
     match edge_index < problem.copies_len && edge_index < MAX_SOLVER_EDGES {
         false -> unavoidable,
         true -> {
@@ -1080,8 +1052,7 @@ machine build_copy_csr_loop(
     workspace: @mutable ExactSolverWorkspace
 ) -> u64
     requires domain_index <= MAX_SOLVER_DOMAINS
-    terminates by MAX_SOLVER_DOMAINS - domain_index
-{
+    terminates by MAX_SOLVER_DOMAINS - domain_index {
     match domain_index < problem.domain_count && domain_index < MAX_SOLVER_DOMAINS {
         false -> {
             workspace.copy_offsets[domain_index] = $write_cursor;
@@ -1105,8 +1076,7 @@ machine candidate_conflicts_with_earlier_loop(
     peer_index: u64
 ) -> bool
     requires peer_index <= MAX_SOLVER_DOMAINS
-    terminates by MAX_SOLVER_DOMAINS - peer_index
-{
+    terminates by MAX_SOLVER_DOMAINS - peer_index {
     match peer_index < problem.domain_count && peer_index < MAX_SOLVER_DOMAINS {
         false -> false,
         true -> {
@@ -1162,8 +1132,7 @@ machine count_extra_broken_copies_loop(
     extra_broken: u64
 ) -> u64
     requires copy_cursor <= copy_end && copy_end <= MAX_SOLVER_EDGES && extra_broken <= copy_cursor
-    terminates by copy_end - copy_cursor
-{
+    terminates by copy_end - copy_cursor {
     match copy_cursor < copy_end {
         false -> extra_broken,
         true -> {
@@ -1195,8 +1164,7 @@ machine branch_and_bound_loop(
     workspace: @mutable ExactSolverWorkspace
 ) -> u64
     requires depth <= problem.domain_count && problem.domain_count <= MAX_SOLVER_DOMAINS
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     match remaining_steps == 0u64 {
         true -> {
             $budget_hit = true;
@@ -1503,8 +1471,7 @@ machine cert_zero_u32_step(
     buf: @mutable [u32]
 )
     requires limit <= buf.length && cursor <= limit
-    terminates by limit - cursor
-{
+    terminates by limit - cursor {
     transition cursor == limit {
         true -> {},
         false -> {
@@ -1526,8 +1493,7 @@ machine cert_count_edges_step(
     requires domain_count < 4294967295u64
     requires domain_count + 1u64 <= offsets.length
     requires edge_len <= edges.length && idx <= edge_len
-    terminates by edge_len - idx
-{
+    terminates by edge_len - idx {
     transition idx == edge_len {
         true -> CertPropResult {
                 ok: true,
@@ -1577,8 +1543,7 @@ machine cert_prefix_offsets_step(
 ) -> PropQueueStep
     requires domain_count < 4294967295u64 && domain_count + 1u64 <= offsets.length
     requires slot <= domain_count
-    terminates by domain_count - slot
-{
+    terminates by domain_count - slot {
     transition slot == domain_count {
         true -> PropQueueStep { ok: true, qlen: running },
         false -> {
@@ -1606,8 +1571,7 @@ machine cert_scatter_edges_step(
 ) -> bool
     requires domain_count < 4294967295u64 && domain_count + 1u64 <= offsets.length
     requires edge_len <= edges.length && idx <= edge_len
-    terminates by edge_len - idx
-{
+    terminates by edge_len - idx {
     transition idx == edge_len {
         true -> true,
         false -> {
@@ -1727,8 +1691,7 @@ machine lowest_set_bit_step(
 ) -> u64
     requires bit <= 64u64
     ensures result <= 64u64
-    terminates by 64u64 - bit
-{
+    terminates by 64u64 - bit {
     transition bit == 64u64 {
         true -> 64u64,
         false ->
@@ -1749,8 +1712,7 @@ machine filter_mask_by_constraint_step(
     kept_mask: u64
 ) -> u64
     requires view_count <= views.length && view_count <= 64u64 && view_idx <= view_count
-    terminates by view_count - view_idx
-{
+    terminates by view_count - view_idx {
     transition view_idx == view_count {
         true -> kept_mask,
         false -> {
@@ -1790,8 +1752,7 @@ machine cert_seed_singletons_step(
     requires domain_count <= domain_masks.length && domain_count <= processed.length && domain_count <= queue.length
     requires idx <= domain_count && qlen <= idx
     ensures result.qlen <= domain_count
-    terminates by domain_count - idx
-{
+    terminates by domain_count - idx {
     transition idx == domain_count {
         true -> PropQueueStep { ok: true, qlen: qlen },
         false -> {
@@ -1833,8 +1794,7 @@ machine cert_propagate_neighbors_step(
     requires edge_cursor <= edge_end && edge_end <= prop_edges.length
     requires qlen <= domain_count
     ensures result.qlen <= domain_count
-    terminates by edge_end - edge_cursor
-{
+    terminates by edge_end - edge_cursor {
     transition edge_cursor == edge_end {
         true -> PropQueueStep { ok: true, qlen: qlen },
         false -> {
@@ -1908,8 +1868,7 @@ machine cert_propagate_bfs_step(
     requires domain_count + 1u64 <= prop_offsets.length
     requires domain_count <= domain_masks.length && domain_count <= processed.length && domain_count <= queue.length
     requires head <= qlen && qlen <= domain_count
-    terminates by domain_count - head
-{
+    terminates by domain_count - head {
     transition head == qlen {
         true -> true,
         false -> {
@@ -1998,8 +1957,7 @@ machine domain_forced_saved_step(
     common: u64
 ) -> u64
     requires view_count <= views.length && view_count <= 64u64 && view_idx <= view_count
-    terminates by view_count - view_idx
-{
+    terminates by view_count - view_idx {
     transition view_idx == view_count {
         true ->
             match has_any {
@@ -2030,8 +1988,7 @@ machine all_forced_saved_step(
 ) -> u64
     requires view_count <= views.length && view_count <= 64u64
     requires domain_count <= domain_masks.length && dom <= domain_count
-    terminates by domain_count - dom
-{
+    terminates by domain_count - dom {
     transition dom == domain_count {
         true -> forced_acc,
         false -> {
@@ -2050,8 +2007,7 @@ machine min_nonzero_view_price_step(
     best_price: u64
 ) -> u64
     requires view_count <= views.length && view_count <= 64u64 && view_idx <= view_count
-    terminates by view_count - view_idx
-{
+    terminates by view_count - view_idx {
     transition view_idx == view_count {
         true -> best_price,
         false ->
@@ -2076,8 +2032,7 @@ machine union_domain_masks_step(
     acc: u64
 ) -> u64
     requires domain_count <= domain_masks.length && dom <= domain_count
-    terminates by domain_count - dom
-{
+    terminates by domain_count - dom {
     transition dom == domain_count {
         true -> acc,
         false -> union_domain_masks_step(dom + 1u64, domain_count, domain_masks, acc | domain_masks[dom])
@@ -2092,8 +2047,7 @@ machine build_free_views_mask_step(
     acc: u64
 ) -> u64
     requires view_count <= views.length && view_count <= 64u64 && view_idx <= view_count
-    terminates by view_count - view_idx
-{
+    terminates by view_count - view_idx {
     transition view_idx == view_count {
         true -> acc,
         false -> {
@@ -2113,8 +2067,7 @@ machine cert_reset_owners_step(
     owners: @mutable [u32]
 )
     requires limit <= owners.length && idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx == limit {
         true -> {},
         false -> {
@@ -2130,8 +2083,7 @@ machine cert_reset_seen_step(
     seen: @mutable [bool]
 )
     requires limit <= seen.length && idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx == limit {
         true -> {},
         false -> {
@@ -2160,8 +2112,7 @@ machine augment_free_bfs_step(
     requires domain_count <= domain_masks.length && domain_count < 4294967295u64
     requires 65u64 <= bfs_member.length && 65u64 <= bfs_prev_node.length && 65u64 <= bfs_via_view.length
     requires head <= qlen && qlen <= 65u64
-    terminates by 65u64 - head
-{
+    terminates by 65u64 - head {
     transition head == qlen {
         true -> false,
         false -> {
@@ -2221,8 +2172,7 @@ machine augment_free_bfs_step(
     )
         requires node < 65u64 && view < owners.length
         requires 65u64 <= bfs_member.length && 65u64 <= bfs_prev_node.length && 65u64 <= bfs_via_view.length
-        terminates by steps
-    {
+        terminates by steps {
         transition steps == 0u64 {
             true -> {},
             false -> {
@@ -2260,8 +2210,7 @@ machine augment_free_bfs_step(
         requires node < 65u64 && 65u64 <= bfs_member.length && 65u64 <= bfs_prev_node.length && 65u64 <= bfs_via_view.length
         requires view_idx <= view_count && qlen <= 65u64
         ensures result.qlen <= 65u64
-        terminates by view_count - view_idx
-    {
+        terminates by view_count - view_idx {
         transition view_idx == view_count {
             true -> PropQueueStep { ok: false, qlen: qlen },
             false ->
@@ -2325,8 +2274,7 @@ machine count_clique_missing_step(
     requires 65u64 <= bfs_member.length && 65u64 <= bfs_prev_node.length && 65u64 <= bfs_via_view.length
     requires cursor <= end && end <= clique_entries.length && end <= 4294967295u64
     requires missing <= cursor
-    terminates by end - cursor
-{
+    terminates by end - cursor {
     transition cursor == end {
         true -> PropQueueStep { ok: true, qlen: missing },
         false -> {
@@ -2398,8 +2346,7 @@ machine scan_cliques_bound_step(
     requires view_count <= 64u64 && view_count <= owners.length && view_count <= seen.length
     requires domain_count <= domain_masks.length && domain_count < 4294967295u64
     requires 65u64 <= bfs_member.length && 65u64 <= bfs_prev_node.length && 65u64 <= bfs_via_view.length
-    terminates by clique_count - clique_idx
-{
+    terminates by clique_count - clique_idx {
     transition clique_idx == clique_count {
         true -> PropQueueStep { ok: true, qlen: extra },
         false -> {
@@ -2580,8 +2527,7 @@ machine mcs_init_u32_loop(
     idx: u64
 )
     requires limit <= buf.length && idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx < limit {
         false -> {},
         true -> {
@@ -2599,8 +2545,7 @@ machine mcs_csr_count_degrees_loop(
     edge_idx: u64
 ) -> bool
     requires edge_count <= edges.length && domain_count <= degrees.length && edge_idx <= edge_count
-    terminates by edge_count - edge_idx
-{
+    terminates by edge_count - edge_idx {
     transition edge_idx < edge_count {
         false -> true,
         true -> {
@@ -2641,8 +2586,7 @@ machine mcs_csr_prefix_offsets_loop(
 ) -> bool
     requires domain_count <= SOLVER_MAX_U32_DOMAINS && domain_count <= degrees.length && domain_count < offsets.length
     requires vertex <= domain_count
-    terminates by domain_count - vertex
-{
+    terminates by domain_count - vertex {
     transition vertex < domain_count {
         false ->
             match running <= SOLVER_MAX_U32_DOMAINS {
@@ -2675,8 +2619,7 @@ machine mcs_csr_fill_neighbors_loop(
     edge_idx: u64
 ) -> bool
     requires edge_count <= edges.length && domain_count <= cursor.length && edge_idx <= edge_count
-    terminates by edge_count - edge_idx
-{
+    terminates by edge_count - edge_idx {
     transition edge_idx < edge_count {
         false -> true,
         true -> {
@@ -2720,8 +2663,7 @@ machine mcs_csr_row_contains_loop(
     target: u32
 ) -> bool
     requires pos <= end && end <= neighbors.length
-    terminates by end - pos
-{
+    terminates by end - pos {
     transition pos < end {
         false -> false,
         true ->
@@ -2741,8 +2683,7 @@ machine mcs_csr_dedup_row_loop(
 ) -> u64
     requires new_start <= write_pos && write_pos <= read_pos && read_pos <= row_end && row_end <= neighbors.length
     ensures result >= new_start && result <= row_end
-    terminates by row_end - read_pos
-{
+    terminates by row_end - read_pos {
     transition read_pos < row_end {
         false -> write_pos,
         true -> {
@@ -2767,8 +2708,7 @@ machine mcs_csr_dedup_all_rows_loop(
 ) -> bool
     requires domain_count <= SOLVER_MAX_U32_DOMAINS && domain_count < offsets.length && vertex <= domain_count
     requires write_pos <= neighbors.length
-    terminates by domain_count - vertex
-{
+    terminates by domain_count - vertex {
     transition vertex < domain_count {
         false ->
             match write_pos <= SOLVER_MAX_U32_DOMAINS {
@@ -2802,8 +2742,7 @@ machine mcs_pick_next_domain_loop(
 ) -> McsPickU32
     requires domain_count <= SOLVER_MAX_U32_DOMAINS && domain_count <= rank.length && domain_count <= selected_neighbors.length
     requires vertex <= domain_count
-    terminates by domain_count - vertex
-{
+    terminates by domain_count - vertex {
     transition vertex < domain_count {
         false -> best,
         true -> {
@@ -2832,8 +2771,7 @@ machine mcs_find_latest_earlier_loop(
     best: EarlierParentU32
 ) -> EarlierParentU32
     requires domain_count <= rank.length && pos <= end && end <= neighbors.length
-    terminates by end - pos
-{
+    terminates by end - pos {
     transition pos < end {
         false -> best,
         true -> {
@@ -2866,8 +2804,7 @@ machine mcs_check_earlier_clique_loop(
 ) -> bool
     requires domain_count <= rank.length && pos <= end && end <= neighbors.length
     requires parent_start <= parent_end && parent_end <= neighbors.length
-    terminates by end - pos
-{
+    terminates by end - pos {
     transition pos < end {
         false -> true,
         true -> {
@@ -2897,8 +2834,7 @@ machine mcs_update_neighbors_loop(
 )
     requires domain_count <= SOLVER_MAX_U32_DOMAINS && domain_count < offsets.length && domain_count <= rank.length && domain_count <= selected_neighbors.length
     requires pos <= end && end <= neighbors.length
-    terminates by end - pos
-{
+    terminates by end - pos {
     transition pos < end {
         false -> {},
         true -> {
@@ -2943,8 +2879,7 @@ machine mcs_csr_main_loop(
 ) -> bool
     requires domain_count <= SOLVER_MAX_U32_DOMAINS && domain_count < offsets.length
     requires domain_count <= rank.length && domain_count <= selected_neighbors.length && step <= domain_count
-    terminates by domain_count - step
-{
+    terminates by domain_count - step {
     transition step < domain_count {
         false -> true,
         true -> {
@@ -3163,8 +3098,7 @@ machine proj_dfs_push_neighbors_loop(
     stack_len: @mutable u64
 ) -> bool
     requires pos <= end && end <= link_neighbors.length
-    terminates by end - pos
-{
+    terminates by end - pos {
     match pos >= end {
         true -> true,
         false -> {
@@ -3208,8 +3142,7 @@ machine proj_dfs_mark_component_loop(
     steps_left: u64
 ) -> bool
     requires vreg_extent <= SOLVER_MAX_U32_DOMAINS && vreg_extent < link_offsets.length
-    terminates by steps_left
-{
+    terminates by steps_left {
     match $stack_len == 0u64 {
         true -> true,
         false ->
@@ -3294,8 +3227,7 @@ machine proj_build_domains_loop(
     requires vreg_extent <= SOLVER_MAX_U32_DOMAINS && vreg_extent < link_offsets.length
     requires vreg_extent <= vreg_to_domain.length && vreg_extent <= expected_flag.length
     requires idx <= legality.length
-    terminates by legality.length - idx
-{
+    terminates by legality.length - idx {
     match idx >= legality.length {
         true -> true,
         false -> {
@@ -3405,8 +3337,7 @@ machine proj_map_edges_loop(
     idx: u64
 ) -> bool
     requires idx <= edges_in.length
-    terminates by edges_in.length - idx
-{
+    terminates by edges_in.length - idx {
     match idx >= edges_in.length {
         true -> true,
         false ->
@@ -3445,8 +3376,7 @@ machine proj_apply_homes_loop(
     idx: u64
 ) -> bool
     requires idx <= homes_in.length
-    terminates by homes_in.length - idx
-{
+    terminates by homes_in.length - idx {
     match idx >= homes_in.length {
         true -> true,
         false -> {
@@ -3483,8 +3413,7 @@ machine proj_check_all_expected_cleared_loop(
     idx: u64
 ) -> bool
     requires idx <= vreg_extent && vreg_extent <= expected_flag.length
-    terminates by vreg_extent - idx
-{
+    terminates by vreg_extent - idx {
     match idx >= vreg_extent {
         true -> true,
         false ->

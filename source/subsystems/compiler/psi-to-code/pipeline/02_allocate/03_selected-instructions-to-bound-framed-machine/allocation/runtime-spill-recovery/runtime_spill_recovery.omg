@@ -31,8 +31,7 @@ public machine spill_recovery_discount_conditional_cold_call_depths_euler(
         && latch_count <= latches.length
         && block_count <= dom_tin.length
         && block_count <= dom_tout.length
-        && block_count <= depths.length
-{
+        && block_count <= depths.length {
     |cand|::discount_conditional_cold_call_depths_euler(block_count, has_call, latches, latch_count, dom_tin, dom_tout, depths)
 }
 
@@ -45,8 +44,7 @@ public machine spill_recovery_collect_natural_loop_latches_csr(
     latches_out: @mutable [u32]
 ) -> |cb|::OptU64
     requires block_count <= 4294967295u64 && block_count + 1u64 <= succ_offsets.length && block_count <= dom_tin.length && block_count <= dom_tout.length
-    ensures result.value <= latches_out.length
-{
+    ensures result.value <= latches_out.length {
     |cand|::collect_natural_loop_latches_csr(block_count, succ_offsets, succ_targets, dom_tin, dom_tout, latches_out)
 }
 
@@ -59,8 +57,7 @@ public machine spill_recovery_find_shortage_clique(
     capacity: u64,
     out_members: @mutable [u64]
 ) -> u64
-    ensures result <= out_members.length
-{
+    ensures result <= out_members.length {
     |fr|::find_shortage_clique(adjacency, peer_count, seeds, seed_count, capacity, out_members)
 }
 
@@ -76,8 +73,7 @@ public machine spill_recovery_find_shortage_clique_bitset(
     chosen_words_scratch: @mutable [u64],
     out_members: @mutable [u64]
 ) -> u64
-    ensures result <= out_members.length
-{
+    ensures result <= out_members.length {
     |fr|::find_shortage_clique_bitset(
         adj_words,
         row_words,
@@ -105,8 +101,7 @@ public machine spill_recovery_find_shortage_witness_bitset(
     cand_members_scratch: @mutable [u64],
     out_members: @mutable [u64]
 ) -> u64
-    ensures result <= out_members.length
-{
+    ensures result <= out_members.length {
     |fr|::find_shortage_witness_bitset(
         adj_words,
         row_words,
@@ -143,8 +138,7 @@ public machine spill_recovery_certify_shortage_bitset(
 ) -> |fr|::ShortageCertificateSummary
     ensures result.member_count <= members_out.length
     ensures result.obstruction_count <= obstruction_out.length
-    ensures result.rematerialize_count <= rematerialize_out.length
-{
+    ensures result.rematerialize_count <= rematerialize_out.length {
     |fr|::certify_shortage_bitset(
         domain_rows,
         sorted_views,
@@ -176,8 +170,7 @@ public machine spill_recovery_access_reads(
 // 4. traffic.omg
 public machine spill_recovery_zero_traffic_totals(
 ) -> |tr|::TrafficTotals
-    reaches none
-{
+    reaches none {
     |tr|::zero_traffic_totals()
 }
 
@@ -188,8 +181,7 @@ public machine spill_recovery_minimum_spill_traffic_slice(
     current: @mutable [|tr|::TrafficEntry],
     next: @mutable [|tr|::TrafficEntry]
 ) -> |tr|::TrafficOptimumResult
-    reaches none
-{
+    reaches none {
     |tr|::minimum_spill_traffic_slice(requests, request_count, slots, current, next)
 }
 
@@ -204,8 +196,7 @@ public machine spill_recovery_measure_block_traffic_slice(
     window_requests: @mutable [|tr|::SpillRequest]
 )
     requires inst_count <= insts.length
-    reaches none
-{
+    reaches none {
     |tr|::measure_block_traffic_slice(insts, inst_count, speculative, totals, slots, current, next, window_requests);
 }
 
@@ -224,7 +215,6 @@ public machine spill_recovery_collect_established_stores_with_scratch(
     out_stores: @mutable [u32],
     establishing: @mutable [|u|::OpPlace]
 ) -> |cb|::OptU64
-    requires access_count <= accesses.length
-{
+    requires access_count <= accesses.length {
     |u|::collect_established_stores_with_scratch(accesses, access_count, definition_inst, out_stores, establishing)
 }

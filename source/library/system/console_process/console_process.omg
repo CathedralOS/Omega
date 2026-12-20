@@ -160,8 +160,7 @@ public boundary trait ConsoleProcessService {
 
 public machine stdio_inherit(
 ) -> StdioConfig
-    reaches none
-{
+    reaches none {
     StdioConfig {
         stdin: StreamMode::Inherit,
         stdout: StreamMode::Inherit,
@@ -171,8 +170,7 @@ public machine stdio_inherit(
 
 public machine stdio_piped(
 ) -> StdioConfig
-    reaches none
-{
+    reaches none {
     StdioConfig {
         stdin: StreamMode::Pipe,
         stdout: StreamMode::Pipe,
@@ -183,40 +181,36 @@ public machine stdio_piped(
 public machine child_is_live(
     child: @ChildProcess
 ) -> bool
-    reaches none
-{
+    reaches none {
     child.handle != 0
 }
 
 public machine pipe_reader_is_open(
     pipe: @PipeReader
 ) -> bool
-    reaches none
-{
+    reaches none {
     pipe.handle != 0
 }
 
 public machine pipe_writer_is_open(
     pipe: @PipeWriter
 ) -> bool
-    reaches none
-{
+    reaches none {
     pipe.handle != 0
 }
 
 public machine has_no_nul(
     bytes: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     walk(bytes, bytes.length)
+
     machine walk(
         bytes: @[u8],
         remaining: u64
     ) -> bool
         requires remaining <= bytes.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0 {
             true ->
                 match bytes[remaining - 1] == 0 {

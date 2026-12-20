@@ -336,8 +336,7 @@ machine seed_canonical_defs_loop(
     idx: u64
 )
     requires idx <= defs.length
-    terminates by defs.length - idx
-{
+    terminates by defs.length - idx {
     match idx >= defs.length {
         true -> {},
         false -> {
@@ -366,8 +365,7 @@ machine seed_canonical_entries_loop(
     idx: u64
 )
     requires idx <= vregs.length
-    terminates by vregs.length - idx
-{
+    terminates by vregs.length - idx {
     match idx >= vregs.length {
         true -> {},
         false -> {
@@ -404,8 +402,7 @@ machine contains_u64_loop(
 ) -> bool
     requires len <= items.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx >= len {
         true -> false,
         false ->
@@ -446,8 +443,7 @@ machine find_folded_target_loop(
 ) -> u64
     requires len <= folded.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx >= len {
         true -> block_id,
         false -> {
@@ -480,8 +476,7 @@ machine upsert_folded_loop(
 ) -> bool
     requires len <= folded.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx >= len {
         true -> false,
         false -> {
@@ -541,8 +536,7 @@ machine operand_reads_reg_loop(
 ) -> bool
     requires end <= operands.length
     requires start <= end
-    terminates by end - start
-{
+    terminates by end - start {
     match start >= end {
         true -> false,
         false -> {
@@ -563,8 +557,7 @@ machine prov_contains_val_loop(
 ) -> bool
     requires end <= prov_vals.length
     requires start <= end
-    terminates by end - start
-{
+    terminates by end - start {
     match start >= end {
         true -> false,
         false ->
@@ -586,8 +579,7 @@ machine precedes_trapping_check_loop(
 ) -> bool
     requires end <= insts.length
     requires idx <= end
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx >= end {
         true -> false,
         false -> {
@@ -618,8 +610,7 @@ machine init_entry_summaries_loop(
     idx: u64
 )
     requires idx <= vregs.length
-    terminates by vregs.length - idx
-{
+    terminates by vregs.length - idx {
     match idx >= vregs.length {
         true -> {},
         false -> {
@@ -666,8 +657,7 @@ machine scan_inst_writes_loop(
     requires op_idx <= op_end
     requires block_inst_end <= insts.length
     requires following_start <= block_inst_end
-    terminates by op_end - op_idx
-{
+    terminates by op_end - op_idx {
     match op_idx >= op_end {
         true -> {},
         false -> {
@@ -742,8 +732,7 @@ machine scan_block_insts_loop(
 )
     requires block_inst_end <= insts.length
     requires inst_idx <= block_inst_end
-    terminates by block_inst_end - inst_idx
-{
+    terminates by block_inst_end - inst_idx {
     match inst_idx >= block_inst_end {
         true -> {},
         false -> {
@@ -781,8 +770,7 @@ machine scan_succ_bindings_writes_loop(
 )
     requires b_end <= bindings.length
     requires b_idx <= b_end
-    terminates by b_end - b_idx
-{
+    terminates by b_end - b_idx {
     match b_idx >= b_end {
         true -> {},
         false -> {
@@ -836,8 +824,7 @@ machine scan_block_succs_writes_loop(
 )
     requires s_end <= succs.length
     requires s_idx <= s_end
-    terminates by s_end - s_idx
-{
+    terminates by s_end - s_idx {
     match s_idx >= s_end {
         true -> {},
         false -> {
@@ -868,8 +855,7 @@ machine scan_blocks_summaries_loop(
     requires b_idx <=
     blocks.length
     terminates by
-    blocks.length - b_idx
-{
+    blocks.length - b_idx {
     match b_idx >= blocks.length {
         true -> {},
         false -> {
@@ -927,8 +913,7 @@ machine seed_taint_loop(
     any_seeded: bool
 ) -> bool
     requires idx <= vregs.length
-    terminates by vregs.length - idx
-{
+    terminates by vregs.length - idx {
     match idx >= vregs.length {
         true -> any_seeded,
         false -> {
@@ -957,8 +942,7 @@ machine inst_reads_tainted_loop(
 ) -> bool
     requires end <= operands.length
     requires idx <= end
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx >= end {
         true -> false,
         false -> {
@@ -981,8 +965,7 @@ machine taint_inst_writes_loop(
 ) -> bool
     requires end <= operands.length
     requires idx <= end
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx >= end {
         true -> changed,
         false -> {
@@ -1033,8 +1016,7 @@ machine taint_block_insts_loop(
 ) -> bool
     requires end <= insts.length
     requires idx <= end
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx >= end {
         true -> changed,
         false -> {
@@ -1053,8 +1035,7 @@ machine taint_bindings_loop(
 ) -> bool
     requires end <= bindings.length
     requires idx <= end
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx >= end {
         true -> changed,
         false -> {
@@ -1082,8 +1063,7 @@ machine taint_succs_loop(
 ) -> bool
     requires end <= succs.length
     requires idx <= end
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx >= end {
         true -> changed,
         false -> {
@@ -1111,8 +1091,7 @@ machine taint_blocks_pass_loop(
     requires b_idx <=
     blocks.length
     terminates by
-    blocks.length - b_idx
-{
+    blocks.length - b_idx {
     match b_idx >= blocks.length {
         true -> changed,
         false -> {
@@ -1144,8 +1123,7 @@ machine taint_fixpoint_loop(
     unnormalized: @mutable [bool],
     budget: u64
 )
-    terminates by budget
-{
+    terminates by budget {
     match budget == 0u64 {
         true -> {},
         false -> {
@@ -1196,8 +1174,7 @@ machine count_param_incoming_bindings_loop(
     requires end <= bindings.length
     requires idx <= end
     requires reg_count < offsets.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx >= end {
         true -> {},
         false -> {
@@ -1231,8 +1208,7 @@ machine count_param_incoming_succs_loop(
     requires end <= succs.length
     requires idx <= end
     requires reg_count < offsets.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx >= end {
         true -> {},
         false -> {
@@ -1260,8 +1236,7 @@ machine count_param_incoming_blocks_loop(
     blocks.length
     requires reg_count < offsets.length
     terminates by
-    blocks.length - b_idx
-{
+    blocks.length - b_idx {
     match b_idx >= blocks.length {
         true -> {},
         false -> {
@@ -1285,8 +1260,7 @@ machine prefix_sum_offsets_loop(
 ) -> u64
     requires count <= offsets.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> running,
         false -> {
@@ -1312,8 +1286,7 @@ machine copy_cursors_loop(
     requires count <= offsets.length
     requires count <= cursors.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> {},
         false -> {
@@ -1334,8 +1307,7 @@ machine scatter_param_incoming_bindings_loop(
     requires end <= bindings.length
     requires idx <= end
     requires reg_count <= cursors.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx >= end {
         true -> {},
         false -> {
@@ -1371,8 +1343,7 @@ machine scatter_param_incoming_succs_loop(
     requires end <= succs.length
     requires idx <= end
     requires reg_count <= cursors.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx >= end {
         true -> {},
         false -> {
@@ -1401,8 +1372,7 @@ machine scatter_param_incoming_blocks_loop(
     blocks.length
     requires reg_count <= cursors.length
     terminates by
-    blocks.length - b_idx
-{
+    blocks.length - b_idx {
     match b_idx >= blocks.length {
         true -> {},
         false -> {
@@ -1431,8 +1401,7 @@ machine propagate_copy_insts_loop(
 ) -> bool
     requires end <= insts.length
     requires idx <= end
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx >= end {
         true -> changed,
         false -> {
@@ -1501,8 +1470,7 @@ machine propagate_copy_blocks_loop(
     requires b_idx <=
     blocks.length
     terminates by
-    blocks.length - b_idx
-{
+    blocks.length - b_idx {
     match b_idx >= blocks.length {
         true -> changed,
         false -> {
@@ -1527,8 +1495,7 @@ machine all_incoming_canonical_loop(
 ) -> bool
     requires end <= args.length
     requires idx <= end
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx >= end {
         true -> true,
         false -> {
@@ -1559,8 +1526,7 @@ machine propagate_block_params_loop(
     changed: bool
 ) -> bool
     requires idx <= vregs.length
-    terminates by vregs.length - idx
-{
+    terminates by vregs.length - idx {
     match idx >= vregs.length {
         true -> changed,
         false -> {
@@ -1607,8 +1573,7 @@ machine canonical_fixpoint_loop(
     canonical: @mutable [bool],
     budget: u64
 )
-    terminates by budget
-{
+    terminates by budget {
     match budget == 0u64 {
         true -> {},
         false -> {
@@ -1633,8 +1598,7 @@ machine copy_seeded_canonical_loop(
     requires count <= pre_trap.length
     requires count <= canonical.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> {},
         false -> {
@@ -1658,8 +1622,7 @@ machine count_pred_succs_loop(
     requires end <= succs.length
     requires idx <= end
     requires block_count < offsets.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx >= end {
         true -> {},
         false -> {
@@ -1692,8 +1655,7 @@ machine count_pred_blocks_loop(
     blocks.length
     requires block_count < offsets.length
     terminates by
-    blocks.length - b_idx
-{
+    blocks.length - b_idx {
     match b_idx >= blocks.length {
         true -> {},
         false -> {
@@ -1721,8 +1683,7 @@ machine scatter_pred_succs_loop(
     requires end <= succs.length
     requires idx <= end
     requires block_count <= cursors.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx >= end {
         true -> {},
         false -> {
@@ -1763,8 +1724,7 @@ machine scatter_pred_blocks_loop(
     blocks.length
     requires block_count <= cursors.length
     terminates by
-    blocks.length - b_idx
-{
+    blocks.length - b_idx {
     match b_idx >= blocks.length {
         true -> {},
         false -> {
@@ -1790,8 +1750,7 @@ machine count_source_block_occurrences_loop(
     blocks.length
     requires acc <= idx
     terminates by
-    blocks.length - idx
-{
+    blocks.length - idx {
     match idx >= blocks.length {
         true -> acc,
         false -> {
@@ -1833,8 +1792,7 @@ machine has_source_edge_loop(
     to_block: u64
 ) -> bool
     requires idx <= source_edges.length
-    terminates by source_edges.length - idx
-{
+    terminates by source_edges.length - idx {
     match idx >= source_edges.length {
         true -> false,
         false -> {
@@ -1880,8 +1838,7 @@ machine verify_incoming_edges_loop(
 ) -> bool
     requires end <= pred_edges.length
     requires idx <= end
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx >= end {
         true -> true,
         false -> {
@@ -2013,8 +1970,7 @@ machine lookup_def_range_loop(
     value_id: u64
 ) -> |sr|::OptionalInterval
     requires idx <= def_ranges.length
-    terminates by def_ranges.length - idx
-{
+    terminates by def_ranges.length - idx {
     match idx >= def_ranges.length {
         true -> |sr|::OptionalInterval {
                 present: false,
@@ -2039,8 +1995,7 @@ machine register_range_equals_loop(
 ) -> bool
     requires len <= reg_ranges.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx >= len {
         true -> false,
         false -> {
@@ -2064,8 +2019,7 @@ machine find_block_slice_pos_loop(
     requires end <= entries.length
     requires idx <= end
     ensures result >= idx && result <= end
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx >= end {
         true -> end,
         false ->
@@ -2083,8 +2037,7 @@ machine shift_block_entries_right_loop(
 )
     requires insert_pos <= cursor
     requires cursor < entries.length
-    terminates by cursor - insert_pos
-{
+    terminates by cursor - insert_pos {
     match cursor <= insert_pos {
         true -> {},
         false -> {
@@ -2104,8 +2057,7 @@ machine upsert_block_refinement_entry(
 ) -> u64
     requires slice_start <= slice_end
     requires slice_end <= entries.length
-    ensures result >= slice_end && result <= entries.length
-{
+    ensures result >= slice_end && result <= entries.length {
     let pos: u64 = find_block_slice_pos_loop(entries, slice_start, slice_end, register_id);
     match pos < slice_end && entries[pos].register_id == register_id {
         true -> {
@@ -2149,8 +2101,7 @@ machine apply_refinement_to_matching_regs_loop(
     requires slice_start <= slice_end
     requires slice_end <= block_entries.length
     ensures result >= slice_start && result <= block_entries.length
-    terminates by single_def_len - sd_idx
-{
+    terminates by single_def_len - sd_idx {
     match sd_idx >= single_def_len {
         true -> slice_end,
         false -> {
@@ -2205,8 +2156,7 @@ machine apply_block_refinements_loop(
     requires slice_start <= slice_end
     requires slice_end <= block_entries.length
     ensures result >= slice_start && result <= block_entries.length
-    terminates by refinements.length - ref_idx
-{
+    terminates by refinements.length - ref_idx {
     match ref_idx >= refinements.length {
         true -> slice_end,
         false -> {
@@ -2274,8 +2224,7 @@ machine project_blocks_refinements_loop(
     requires entry_len <= block_entries.length
     ensures result <= block_entries.length
     terminates by
-    blocks.length - b_idx
-{
+    blocks.length - b_idx {
     match b_idx >= blocks.length {
         true -> {
             block_offsets[blocks.length] = entry_len;
@@ -2355,8 +2304,7 @@ machine collect_register_ranges_loop(
     reg_range_len: @mutable u64
 )
     requires idx <= vregs.length
-    terminates by vregs.length - idx
-{
+    terminates by vregs.length - idx {
     match idx >= vregs.length {
         true -> {},
         false -> {
@@ -2424,8 +2372,7 @@ machine count_true_loop(
     requires limit <= flags.length
     requires idx <= limit
     requires acc <= idx
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     match idx >= limit {
         true -> acc,
         false -> {
@@ -2458,8 +2405,7 @@ machine clear_bool_prefix_loop(
     idx: u64
 )
     requires len <= buf.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         false -> {},
         true -> {
@@ -2475,8 +2421,7 @@ machine clear_u64_prefix_loop(
     idx: u64
 )
     requires len <= buf.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         false -> {},
         true -> {

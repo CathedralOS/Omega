@@ -75,8 +75,7 @@ machine scan_family_params_loop(
     requires start <= tparams.length
     requires len <= tparams.length - start
     requires offset <= len
-    terminates by len - offset
-{
+    terminates by len - offset {
     match offset == len {
         true -> saw_value,
         false -> {
@@ -123,8 +122,7 @@ machine find_u64_pos_loop(
 ) -> FoundPos
     requires pos <= items.length
     ensures result.found == false || result.index < items.length
-    terminates by items.length - pos
-{
+    terminates by items.length - pos {
     match pos == items.length {
         true -> FoundPos { found: false, index: 0u64 },
         false ->
@@ -145,8 +143,7 @@ machine every_name_step(
 ) -> bool
     requires cur_idx < nodes.length
     requires sp <= stack.length
-    terminates by steps
-{
+    terminates by steps {
     match steps == 0u64 {
         true -> false,
         false -> {
@@ -187,8 +184,7 @@ machine every_name_loop(
     steps: u64
 ) -> bool
     requires sp <= stack.length
-    terminates by steps
-{
+    terminates by steps {
     match sp == 0u64 {
         true -> true,
         false ->
@@ -247,8 +243,7 @@ machine lower_index_pool_loop(
     requires count <= nodes.length
     requires count <= out_terms.length
     requires pos <= count
-    terminates by count - pos
-{
+    terminates by count - pos {
     match pos == count {
         true -> LowerIndexOutcome { status: FAM_OK, root_term_idx: 0u64, term_count: count },
         false -> {

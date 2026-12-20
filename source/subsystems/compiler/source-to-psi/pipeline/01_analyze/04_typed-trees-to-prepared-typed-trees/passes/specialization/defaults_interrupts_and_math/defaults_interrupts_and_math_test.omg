@@ -11,8 +11,7 @@ machine assert_equal_u32(
     actual: u32,
     expected: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition actual == expected {
         true -> {},
         false -> {
@@ -25,8 +24,7 @@ machine assert_equal_bool(
     actual: bool,
     expected: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition actual == expected {
         true -> {},
         false -> {
@@ -38,8 +36,7 @@ machine assert_equal_bool(
 // 1. Enclosing default lookup walks nested declarations up to the nearest TraitDefault conformance row.
 public machine test_enclosing_default_member_lookup()
     satisfies Stage04DefaultsInterruptsAndMathTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable rows: [|default_arguments|::SymbolOwnershipRow; 3];
     // Symbol 0: TraitDefault realization for trait 50, requirement 90.
     rows[0u64] = |default_arguments|::SymbolOwnershipRow {
@@ -78,8 +75,7 @@ public machine test_enclosing_default_member_lookup()
 // 2. Default read deduplication compacts duplicate reads and rejects conflicting member ownership.
 public machine test_default_read_deduplication_and_conflict()
     satisfies Stage04DefaultsInterruptsAndMathTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable reads: [|default_arguments|::DefaultBinderRead; 3];
     reads[0u64] = |default_arguments|::DefaultBinderRead {
         expression_handle: 10u32,
@@ -122,8 +118,7 @@ public machine test_default_read_deduplication_and_conflict()
 // 3. Interrupt registrar selection distinguishes closed targets, open callers, and prepared mismatches.
 public machine test_interrupt_registrar_selection()
     satisfies Stage04DefaultsInterruptsAndMathTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let open_caller: |interrupts_and_math_definitions|::InterruptRegistrarSelectionInput = |interrupts_and_math_definitions|::InterruptRegistrarSelectionInput {
         requirement_target: 100u32,
         has_closed_target: false,
@@ -154,8 +149,7 @@ public machine test_interrupt_registrar_selection()
 // 4. Mathematical definition binder validation and cache lookup consume deferred formulas exactly once.
 public machine test_mathematical_definition_validation_and_cache()
     satisfies Stage04DefaultsInterruptsAndMathTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable checks: [|interrupts_and_math_definitions|::PropositionBinderCheckRow; 1];
     checks[0u64] = |interrupts_and_math_definitions|::PropositionBinderCheckRow {
         formal_is_type_binder: true,
@@ -209,8 +203,7 @@ public machine test_mathematical_definition_validation_and_cache()
 // 5. Interrupt registrar preflight validates installer and boundary requirement before cloning arguments.
 public machine test_interrupt_registrar_preflight_fast_paths()
     satisfies Stage04DefaultsInterruptsAndMathTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_equal_u32(
         |interrupts_and_math_definitions|::classify_interrupt_registrar_preflight(|interrupts_and_math_definitions|::InterruptRegistrarPreflightInput {
             has_request: false,
@@ -265,8 +258,7 @@ public machine test_interrupt_registrar_preflight_fast_paths()
 
 public machine test_wired_defaults_interrupts_and_math_entrypoints()
     satisfies Stage04DefaultsInterruptsAndMathTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable rows: [|default_arguments|::SymbolOwnershipRow; 1];
     let miss: |default_arguments|::DefaultMemberMatch = |ep|::defaults_interrupts_find_enclosing_default_member(@rows[0u64..0u64], 1u32, 2u32);
     assert_equal_bool(miss.found, false);

@@ -23,16 +23,14 @@ public trait TargetVocabularyTests {
 public data TargetVocabularyTestFn = machine() crashes? Trap;
 
 public machine run_target_vocabulary_test<const Test: TargetVocabularyTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -42,8 +40,7 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -89,8 +86,7 @@ machine sample_digest(
 
 public machine test_provenance_and_execution_facts()
     satisfies TargetVocabularyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // CallSiteOwner accessors and InvocationSite conversion.
     let op_owner: |prov|::CallSiteOwner = |prov|::owner_operation(7u64);
     require_true(|prov|::call_site_owner_operation(op_owner).some && |prov|::call_site_owner_operation(op_owner).value == 7u64);
@@ -208,8 +204,7 @@ public machine test_provenance_and_execution_facts()
 
 public machine test_entry_emission_and_publication_facts()
     satisfies TargetVocabularyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let psi_id: |fi|::TerminalPsiIdentity = |fi|::TerminalPsiIdentity {
         vocabulary_marker: 1u16,
         program_fingerprint: sample_digest(0x44u8)
@@ -352,8 +347,7 @@ public machine test_entry_emission_and_publication_facts()
 
 public machine test_arithmetic_and_operations()
     satisfies TargetVocabularyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Fixed word vs wide fixed integer predicates.
     let w64: |arith|::ClosedIntegerDesc = |arith|::ClosedIntegerDesc {
         carrier: |arith|::CARRIER_FIXED,
@@ -447,8 +441,7 @@ public machine test_arithmetic_and_operations()
     )
         requires ord <= |arith|::TRAPPING_FORM_COUNT
         crashes? Trap
-        terminates by |arith|::TRAPPING_FORM_COUNT - ord
-    {
+        terminates by |arith|::TRAPPING_FORM_COUNT - ord {
         transition ord < |arith|::TRAPPING_FORM_COUNT {
             true -> {
                 let res: |arith|::OptTrappingForm = |arith|::trapping_form_from_ordinal(ord);
@@ -476,8 +469,7 @@ public machine test_arithmetic_and_operations()
 
 public machine test_calling_abi_and_validation()
     satisfies TargetVocabularyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // publishes_parameter_abi: unit with scalar or owned structural publishes; unit with only shared does not.
     let shared_only: [u8; 1] = [|ops|::ACCESS_SHARED];
     let with_owned: [u8; 2] = [|ops|::ACCESS_SHARED, |ops|::ACCESS_OWNED];
@@ -621,8 +613,7 @@ public machine test_calling_abi_and_validation()
 
 public machine test_fixed_activation_encoding_and_frame()
     satisfies TargetVocabularyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let zero_field: |fact|::FixedField = |fact|::FixedField { offset: 0u32, bytes: 0u32 };
     let zero_case: |fact|::FixedCase3 = |fact|::FixedCase3 {
         tag: 0u64,
@@ -742,8 +733,7 @@ public machine test_fixed_activation_encoding_and_frame()
 
 public machine test_boundary_execution_and_realizations()
     satisfies TargetVocabularyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // ProviderExecutionBinding & NativeBindingExecution non-zero invariants.
     let prov_ok: |bnd|::ProviderExecutionBinding = |bnd|::provider_execution_binding_new(1u64, 2u64, 3u64, 4u64, 5u64);
     require_true(prov_ok.valid);
@@ -1034,8 +1024,7 @@ public machine test_boundary_execution_and_realizations()
     )
         requires ord <= |bnd|::IEEE_FLOAT_ARITH_OP_COUNT
         crashes? Trap
-        terminates by |bnd|::IEEE_FLOAT_ARITH_OP_COUNT - ord
-    {
+        terminates by |bnd|::IEEE_FLOAT_ARITH_OP_COUNT - ord {
         transition ord < |bnd|::IEEE_FLOAT_ARITH_OP_COUNT {
             true -> {
                 let op: |bnd|::IeeeFloatArithmeticOp = |bnd|::ieee_float_op_from_ordinal(ord);
@@ -1049,8 +1038,7 @@ public machine test_boundary_execution_and_realizations()
 
 public machine test_values_and_identity_codec()
     satisfies TargetVocabularyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // TargetCasePointerSlot and DescriptorInputGuard.
     let slot: |vals|::TargetCasePointerSlot = |vals|::TargetCasePointerSlot {
         byte_offset: 16u32,
@@ -1273,8 +1261,7 @@ public machine test_values_and_identity_codec()
 
 public machine test_fail_closed_invariants()
     satisfies TargetVocabularyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Invalid integer sign rejected by fixed predicates, saturating_carrier_from_integer, and atomic_storage_integer_type_closed.
     let bad_sign: |arith|::ClosedIntegerDesc = |arith|::ClosedIntegerDesc { carrier: |arith|::CARRIER_FIXED, sign: 99u8, bits: 32u16 };
     let bad_wide_sign: |arith|::ClosedIntegerDesc = |arith|::ClosedIntegerDesc { carrier: |arith|::CARRIER_FIXED, sign: 99u8, bits: 128u16 };
@@ -1501,8 +1488,7 @@ machine digests_equal(
         i: u64
     ) -> bool
         requires i <= 32u64
-        terminates by 32u64 - i
-    {
+        terminates by 32u64 - i {
         transition i >= 32u64 {
             true -> true,
             _ -> {
@@ -1517,8 +1503,7 @@ machine digests_equal(
 
 public machine test_calling_plan_and_boundary_identity_codecs()
     satisfies TargetVocabularyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let reg_rdi: |idc|::MachineRegister = |idc|::MachineRegister { tag: |idc|::REG_X86_RDI, index: 0u8 };
     let reg_rax: |idc|::MachineRegister = |idc|::MachineRegister { tag: |idc|::REG_X86_RAX, index: 0u8 };
     let reg_x0: |idc|::MachineRegister = |idc|::MachineRegister { tag: |idc|::REG_AARCH64_X, index: 0u8 };
@@ -1798,8 +1783,7 @@ public machine test_calling_plan_and_boundary_identity_codecs()
 
 public machine test_normalized_foreign_identity_codecs()
     satisfies TargetVocabularyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let dom: [u8; 4] = [70u8, 79u8, 82u8, 71u8];
     let target_name: [u8; 5] = [108u8, 105u8, 110u8, 117u8, 120u8];
     let p0: [u8; 4] = [108u8, 105u8, 98u8, 99u8];
@@ -1989,8 +1973,7 @@ public machine test_normalized_foreign_identity_codecs()
 
 public machine test_structural_type_and_slot_identity_codecs()
     satisfies TargetVocabularyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let dom: [u8; 4] = [83u8, 84u8, 82u8, 67u8];
     let empty_req: [u8; 0] = [];
     mutable enc1: |de|::DomainDigestEncoder;
@@ -2122,8 +2105,7 @@ public machine test_structural_type_and_slot_identity_codecs()
 
 public machine test_sum_layout_runtime_indices_and_access_bindings_codecs()
     satisfies TargetVocabularyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let dom: [u8; 4] = [76u8, 65u8, 89u8, 84u8];
     mutable enc1: |de|::DomainDigestEncoder;
     mutable enc2: |de|::DomainDigestEncoder;
@@ -2262,8 +2244,7 @@ public machine test_sum_layout_runtime_indices_and_access_bindings_codecs()
 
 public machine test_wired_all_target_vocabulary_entrypoints()
     satisfies TargetVocabularyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. arithmetic + boundary + calling + execution_facts
     let bad_int: |arith|::ClosedIntegerDesc = |arith|::ClosedIntegerDesc { carrier: 255u8, sign: 0u8, bits: 64u16 };
     require_true(!|tv_ep|::tv_is_fixed_integer_word(bad_int));

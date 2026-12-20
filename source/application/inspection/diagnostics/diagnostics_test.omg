@@ -13,8 +13,7 @@ public trait InspectionAndDiagnosticsTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -25,8 +24,7 @@ machine assert_true(
 
 public machine test_diagnostic_grouping_and_cause_normalization()
     satisfies InspectionAndDiagnosticsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|id|::should_bypass_diagnostic_grouping(0u64, false));
     assert_true(|id|::should_bypass_diagnostic_grouping(1u64, false));
     assert_true(!|id|::should_bypass_diagnostic_grouping(2u64, false));
@@ -93,8 +91,7 @@ public machine test_diagnostic_grouping_and_cause_normalization()
 
 public machine test_terminal_summary_classifications()
     satisfies InspectionAndDiagnosticsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|id|::result_kind_code(|id|::TerminalResultKind::Unit) == 0u64);
     assert_true(|id|::result_kind_code(|id|::TerminalResultKind::Scalar) == 1u64);
     assert_true(|id|::result_kind_code(|id|::TerminalResultKind::Structural) == 2u64);
@@ -114,8 +111,7 @@ public machine test_terminal_summary_classifications()
 
 public machine test_inspection_bounds_and_safe_diagnostic_formatting_twins()
     satisfies InspectionAndDiagnosticsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Positive twin: matched seals and in-bounds semantic section pass.
     assert_true(|id|::validate_semantic_section_bounds(3u64, 3u64, 64u64, 128u64, 256u64, 512u64));
 
@@ -154,8 +150,7 @@ public machine test_inspection_bounds_and_safe_diagnostic_formatting_twins()
 
 public machine test_wired_inspection_entrypoints()
     satisfies InspectionAndDiagnosticsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable out_buf: [u8; 64];
     let cause_res: |sum|::SummaryWriteResult = |entrypoints|::write_cause_of("boom", @mutable out_buf[..]);
     assert_true(cause_res.ok && cause_res.written > 0u64);

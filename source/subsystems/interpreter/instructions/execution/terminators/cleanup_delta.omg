@@ -27,8 +27,7 @@ public machine verify_homes_disjoint(
     linear_places: @[u64],
     structural_places: @[u64]
 ) -> bool
-    reaches none
-{
+    reaches none {
     merge_disjoint(linear_places, structural_places, 0u64, 0u64)
 
     machine advance_structural(
@@ -38,8 +37,7 @@ public machine verify_homes_disjoint(
     ) -> u64
         requires structural_index <= structural_places.length
         ensures result <= structural_places.length
-        terminates by structural_places.length - structural_index
-    {
+        terminates by structural_places.length - structural_index {
         transition structural_index < structural_places.length {
             false -> structural_index,
             true ->
@@ -57,8 +55,7 @@ public machine verify_homes_disjoint(
         structural_index: u64
     ) -> bool
         requires linear_index <= linear_places.length && structural_index <= structural_places.length
-        terminates by linear_places.length - linear_index
-    {
+        terminates by linear_places.length - linear_index {
         transition linear_index < linear_places.length {
             false -> true,
             true -> {
@@ -86,8 +83,7 @@ public machine classify_retire_home(
     has_packed_array: bool,
     is_retired_packed_array: bool
 ) -> u8
-    reaches none
-{
+    reaches none {
     let packed_live: bool = has_packed_array && !is_retired_packed_array;
     let structural_live: bool = !is_removed_structural && (has_structural_value || has_linear_home);
     match structural_live == packed_live {
@@ -106,8 +102,7 @@ machine binary_search_u64(
     target_entry_id: u64
 ) -> bool
     requires entry_count <= sorted_entries.length
-    reaches none
-{
+    reaches none {
     search_range(sorted_entries, entry_count, target_entry_id, 0u64, entry_count)
 
     machine search_range(
@@ -118,8 +113,7 @@ machine binary_search_u64(
         span: u64
     ) -> bool
         requires entry_count <= sorted_entries.length && low_index <= entry_count && span <= entry_count - low_index
-        terminates by span
-    {
+        terminates by span {
         transition span == 0u64 {
             true -> false,
             false -> {
@@ -153,8 +147,7 @@ public machine find_delta_entry(
     requires delta_count <= delta_entries.length
     ensures result.entry_index <= delta_count
     ensures !result.found || result.entry_index < delta_count
-    reaches none
-{
+    reaches none {
     search_delta(delta_entries, delta_count, target_entry_id, 0u64, delta_count)
 
     machine search_delta(
@@ -167,8 +160,7 @@ public machine find_delta_entry(
         requires delta_count <= delta_entries.length && low_index <= delta_count && span <= delta_count - low_index
         ensures result.entry_index <= delta_count
         ensures !result.found || result.entry_index < delta_count
-        terminates by span
-    {
+        terminates by span {
         transition span == 0u64 {
             true -> DeltaSearchResult { found: false, entry_index: low_index, is_added: false },
             false -> {
@@ -207,8 +199,7 @@ public machine frontier_contains(
     target_entry_id: u64
 ) -> bool
     requires base_count <= base_entries.length && delta_count <= delta_entries.length
-    reaches none
-{
+    reaches none {
     let delta_lookup: DeltaSearchResult = find_delta_entry(delta_entries, delta_count, target_entry_id);
     match delta_lookup.found {
         true -> delta_lookup.is_added,
@@ -222,8 +213,7 @@ machine remove_delta_at(
     remove_index: u64
 )
     requires delta_count <= delta_entries.length && remove_index < delta_count
-    reaches none
-{
+    reaches none {
     shift_left(delta_entries, delta_count, remove_index)
 
     machine shift_left(
@@ -232,8 +222,7 @@ machine remove_delta_at(
         write_index: u64
     )
         requires delta_count <= delta_entries.length && write_index < delta_count
-        terminates by delta_count - 1u64 - write_index
-    {
+        terminates by delta_count - 1u64 - write_index {
         transition write_index + 1u64 < delta_count {
             false -> {},
             true -> {
@@ -251,8 +240,7 @@ machine insert_delta_at(
     new_entry: FrontierDeltaEntry
 )
     requires delta_count < delta_entries.length && insert_index <= delta_count
-    reaches none
-{
+    reaches none {
     shift_right(delta_entries, insert_index, delta_count);
     delta_entries[insert_index] = new_entry;
 
@@ -262,8 +250,7 @@ machine insert_delta_at(
         cursor_index: u64
     )
         requires cursor_index < delta_entries.length && insert_index <= cursor_index
-        terminates by cursor_index - insert_index
-    {
+        terminates by cursor_index - insert_index {
         transition cursor_index > insert_index {
             false -> {},
             true -> {
@@ -284,8 +271,7 @@ public machine frontier_add(
 ) -> FrontierMutationResult
     requires base_count <= base_entries.length && delta_count <= delta_entries.length
     ensures result.new_delta_count <= delta_entries.length
-    reaches none
-{
+    reaches none {
     let lookup: DeltaSearchResult = find_delta_entry(delta_entries, delta_count, entry_id);
     match lookup.found {
         true ->
@@ -341,8 +327,7 @@ public machine frontier_discard(
 ) -> FrontierMutationResult
     requires base_count <= base_entries.length && delta_count <= delta_entries.length
     ensures result.new_delta_count <= delta_entries.length
-    reaches none
-{
+    reaches none {
     let lookup: DeltaSearchResult = find_delta_entry(delta_entries, delta_count, entry_id);
     match lookup.found {
         true ->
@@ -410,8 +395,7 @@ public machine frontier_merge_canonical(
 ) -> FrontierMergeResult
     requires base_count <= base_entries.length && delta_count <= delta_entries.length
     ensures result.merged_count <= merged_out.length
-    reaches none
-{
+    reaches none {
     merge_base(base_entries, base_count, delta_entries, delta_count, merged_out, 0u64, 0u64, 0u64)
 
     machine emit_deltas_before(
@@ -424,8 +408,7 @@ public machine frontier_merge_canonical(
     ) -> MergeCursor
         requires delta_count <= delta_entries.length && delta_index <= delta_count && out_count <= merged_out.length
         ensures result.delta_index <= delta_count && result.out_count <= merged_out.length
-        terminates by delta_count - delta_index
-    {
+        terminates by delta_count - delta_index {
         transition delta_index < delta_count {
             false -> MergeCursor {
                     delta_index: delta_index,
@@ -470,8 +453,7 @@ public machine frontier_merge_canonical(
     ) -> FrontierMergeResult
         requires delta_count <= delta_entries.length && delta_index <= delta_count && out_count <= merged_out.length
         ensures result.merged_count <= merged_out.length
-        terminates by delta_count - delta_index
-    {
+        terminates by delta_count - delta_index {
         transition delta_index < delta_count {
             false -> FrontierMergeResult { merged_count: out_count, capacity_exceeded: false },
             true -> {
@@ -507,8 +489,7 @@ public machine frontier_merge_canonical(
             && delta_index <= delta_count
             && out_count <= merged_out.length
         ensures result.merged_count <= merged_out.length
-        terminates by base_count - base_index
-    {
+        terminates by base_count - base_index {
         transition base_index < base_count {
             false -> emit_remaining_deltas(delta_entries, delta_count, merged_out, delta_index, out_count),
             true -> {

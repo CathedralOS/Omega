@@ -43,8 +43,7 @@ machine find_type_node(
     target_id: u64
 ) -> u64
     requires types_len <= types.length
-    ensures result <= types_len
-{
+    ensures result <= types_len {
     find_type_node_step(types, 0u64, types_len, target_id, 0u64, types_len)
 }
 
@@ -60,8 +59,7 @@ machine find_type_node_step(
     requires types_len <= types.length
     requires found_slot <= types_len
     ensures result <= types_len
-    terminates by types_len - node_cursor
-{
+    terminates by types_len - node_cursor {
     transition node_cursor == types_len {
         true ->
             match hits == 1u64 {
@@ -90,8 +88,7 @@ machine application_position(
 ) -> u64
     requires low <= high && high <= applications.length
     ensures result <= applications.length
-    terminates by high - low
-{
+    terminates by high - low {
     match low == high {
         true -> low,
         false -> {
@@ -113,8 +110,7 @@ machine insert_application_at(
     application: u64
 )
     requires position <= index && index < applications.length
-    terminates by index - position
-{
+    terminates by index - position {
     match index == position {
         true -> {
             applications[position] = application;
@@ -131,8 +127,7 @@ machine collect_application(
     applications: @mutable [u64],
     count: u64
 ) -> ExtentDepsResult
-    requires count <= applications.length
-{
+    requires count <= applications.length {
     match node.shape_kind == SHAPE_FIXED_ARRAY && node.has_extent_app {
         false -> ExtentDepsResult { status: EXTENT_OK, count: count },
         true -> {
@@ -163,8 +158,7 @@ machine clear_links(
     index: u64
 )
     requires index <= links.length
-    terminates by links.length - index
-{
+    terminates by links.length - index {
     match index == links.length {
         true -> {},
         false -> {
@@ -182,8 +176,7 @@ machine enqueue_type(
     head: u64,
     identity: u64
 ) -> PendingTypes
-    requires types.length == links.length
-{
+    requires types.length == links.length {
     let slot: u64 = find_type_node(types, types.length, identity);
     match {
         identity == 0u64 || slot == types.length -> PendingTypes { head: 0, status: EXTENT_ERR_MISSING_DECL },
@@ -207,8 +200,7 @@ machine enqueue_roots(
     pending: PendingTypes
 ) -> PendingTypes
     requires index <= roots.length && types.length == links.length
-    terminates by roots.length - index
-{
+    terminates by roots.length - index {
     match index == roots.length || pending.status != EXTENT_OK {
         true -> pending,
         false -> {
@@ -226,8 +218,7 @@ machine enqueue_fields(
     pending: PendingTypes
 ) -> PendingTypes
     requires index <= fields.length && types.length == links.length
-    terminates by fields.length - index
-{
+    terminates by fields.length - index {
     match index == fields.length || pending.status != EXTENT_OK {
         true -> pending,
         false -> {
@@ -248,8 +239,7 @@ machine enqueue_children(
     links: @mutable [u64],
     head: u64
 ) -> PendingTypes
-    requires types.length == links.length
-{
+    requires types.length == links.length {
     let start: u64 = node.fields_start;
     match {
         node.shape_kind > SHAPE_PRIMITIVE_SCALAR -> PendingTypes { head: 0, status: EXTENT_ERR_FIELDS },
@@ -268,8 +258,7 @@ machine preflight_walk_extents(
     remaining: u64
 ) -> u8
     requires types.length == links.length
-    terminates by remaining
-{
+    terminates by remaining {
     match {
         pending.status != EXTENT_OK -> pending.status,
         pending.head == 0u64 -> EXTENT_OK,
@@ -295,8 +284,7 @@ machine app_seen_in_earlier_visited(
     app_id: u64
 ) -> bool
     requires types.length == links.length && scan <= limit && limit <= types.length
-    terminates by limit - scan
-{
+    terminates by limit - scan {
     match scan == limit {
         true -> false,
         false -> {
@@ -317,8 +305,7 @@ machine preflight_distinct_apps_fit(
     cap: u64
 ) -> bool
     requires types.length == links.length && slot <= types.length && counted <= cap
-    terminates by types.length - slot
-{
+    terminates by types.length - slot {
     match slot == types.length {
         true -> true,
         false -> {
@@ -349,8 +336,7 @@ machine collect_extents(
     remaining: u64
 ) -> ExtentDepsResult
     requires types.length == links.length && count <= applications.length
-    terminates by remaining
-{
+    terminates by remaining {
     match {
         pending.status != EXTENT_OK -> ExtentDepsResult { status: pending.status, count: 0 },
         pending.head == 0u64 -> ExtentDepsResult { status: EXTENT_OK, count: count },
@@ -415,8 +401,7 @@ public machine observed_field_carrier(
     types: @[StructuralTypeNode],
     types_len: u64
 ) -> u64
-    requires types_len <= types.length
-{
+    requires types_len <= types.length {
     let pos: u64 = find_type_node(types, types_len, carrier_id);
     transition pos < types_len {
         false -> carrier_id,
@@ -441,8 +426,7 @@ public machine element_view_carrier(
     types: @[StructuralTypeNode],
     types_len: u64
 ) -> ElementCarrierLookup
-    requires types_len <= types.length
-{
+    requires types_len <= types.length {
     let pos: u64 = find_type_node(types, types_len, descriptor_type);
     transition pos < types_len {
         false -> ElementCarrierLookup { ok: false, element_type: 0u64 },

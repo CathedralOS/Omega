@@ -8,16 +8,14 @@ public trait BooleanBranchFusionTests {
 public data BooleanBranchFusionTestFn = machine() crashes? Trap;
 
 public machine run_boolean_branch_fusion_test<const Test: BooleanBranchFusionTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -49,8 +47,7 @@ machine make_node(
 
 public machine test_thread_boolean_join_and_settlement_guard()
     satisfies BooleanBranchFusionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|bbf|::is_conditional_branch(|bbf|::TERM_COND_NONZERO));
     assert_true(|bbf|::is_conditional_branch(|bbf|::TERM_COND_U64_GT));
     assert_true(!|bbf|::is_conditional_branch(|bbf|::TERM_JUMP));
@@ -78,8 +75,7 @@ public machine test_thread_boolean_join_and_settlement_guard()
 
 public machine test_fuse_materialized_boolean_branches_and_polarity()
     satisfies BooleanBranchFusionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let uses_dead: [u64; 4] = [0u64, 1u64, 1u64, 0u64];
 
     // 1. MaterializeBooleanEqual + CopyI64 + CompareI64Zero + ConditionalBranchZero (fallthrough=when_true=10)

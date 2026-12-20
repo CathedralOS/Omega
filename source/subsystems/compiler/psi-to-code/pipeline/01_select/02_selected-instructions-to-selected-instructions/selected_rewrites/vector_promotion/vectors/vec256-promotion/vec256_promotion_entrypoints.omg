@@ -21,8 +21,7 @@ public machine find_covering_slot_vector_qword(
     total_offset: u32,
     vector_bytes: u32
 ) -> |vp|::CoveringVectorQwordMatch
-    requires entry_count <= entries.length && vector_bytes >= 8u32 && vector_bytes <= 64u32
-{
+    requires entry_count <= entries.length && vector_bytes >= 8u32 && vector_bytes <= 64u32 {
     |vp|::find_covering_slot_vector_qword(entries, entry_count, slot_id, total_offset, vector_bytes)
 }
 

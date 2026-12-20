@@ -80,8 +80,7 @@ machine digest32_cmp(
         i: u64
     ) -> i8
         requires i <= 32u64
-        terminates by 32u64 - i
-    {
+        terminates by 32u64 - i {
         transition i < 32u64 {
             true ->
                 match a[i] < b[i] {
@@ -230,8 +229,7 @@ public machine find_change_by_key(
     changes: @[InspectionChangeEntry],
     key: @[u8; 32]
 ) -> u64
-    ensures result <= changes.length
-{
+    ensures result <= changes.length {
     match changes.length == 0u64 {
         true -> 0u64,
         _ -> {
@@ -271,8 +269,7 @@ public machine find_change_by_key(
     ) -> u64
         requires lo <= changes.length && span <= changes.length - lo
         ensures result <= changes.length
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             true -> {
                 let half: u64 = span / 2u64;
@@ -357,8 +354,7 @@ public machine validate_package_inspection_context(
         acc: u64
     ) -> u64
         requires i <= changes.length
-        terminates by changes.length - i
-    {
+        terminates by changes.length - i {
         transition i < changes.length {
             true -> {
                 let c: u64 = changes[i].contexts_len;
@@ -379,8 +375,7 @@ public machine validate_package_inspection_context(
     ) -> u64
         requires i <= reviews.length
         ensures result <= reviews.length
-        terminates by reviews.length - i
-    {
+        terminates by reviews.length - i {
         transition i < reviews.length {
             true ->
                 match reviews[i].context.purpose == purpose && digest32_cmp(@reviews[i].key_digest, key) == 0i8 {
@@ -399,8 +394,7 @@ public machine validate_package_inspection_context(
         ci: u64
     ) -> bool
         requires ci <= ctxs.length
-        terminates by ctxs.length - ci
-    {
+        terminates by ctxs.length - ci {
         transition ci < ctxs.length {
             true -> {
                 let ctx: InspectionContextRecord = ctxs[ci];
@@ -431,8 +425,7 @@ public machine validate_package_inspection_context(
         pi: u64
     ) -> u8
         requires pi <= pkgs.length
-        terminates by pkgs.length - pi
-    {
+        terminates by pkgs.length - pi {
         transition pi < pkgs.length {
             true -> {
                 let pkg: InspectionPackageRecord = pkgs[pi];
@@ -470,8 +463,7 @@ public machine build_package_display_index(
     entries_out: @mutable [PackageDisplayEntry]
 ) -> u64
     requires packages.length <= entries_out.length
-    ensures result == packages.length
-{
+    ensures result == packages.length {
     populate_entries_pass(packages, pool, entries_out, 0u64, 0u64, false);
     match packages.length > 1u64 && !entries_sorted_by_digest(entries_out, packages.length, 1u64) {
         true -> {
@@ -487,8 +479,7 @@ public machine build_package_display_index(
         run_end: u64
     )
         requires entry_index <= run_end && run_end <= entries_out.length
-        terminates by run_end - entry_index
-    {
+        terminates by run_end - entry_index {
         transition entry_index < run_end {
             true -> {
                 entries_out[entry_index].ambiguous_name = true;
@@ -507,8 +498,7 @@ public machine build_package_display_index(
         has_distinct_digest: bool
     )
         requires run_start <= current_index && current_index <= packages.length && packages.length <= entries_out.length
-        terminates by packages.length - current_index
-    {
+        terminates by packages.length - current_index {
         transition current_index < packages.length {
             true -> {
                 entries_out[current_index] = PackageDisplayEntry {
@@ -556,8 +546,7 @@ public machine build_package_display_index(
         scan_index: u64
     ) -> bool
         requires entry_count <= entries.length && scan_index >= 1u64 && scan_index <= entry_count
-        terminates by entry_count - scan_index
-    {
+        terminates by entry_count - scan_index {
         transition scan_index < entry_count {
             true ->
                 match digest32_cmp(@entries[scan_index - 1u64].key_digest, @entries[scan_index].key_digest) > 0i8 {
@@ -574,8 +563,7 @@ public machine build_package_display_index(
         heap_size: u64
     )
         requires heap_size <= entries.length && root_index < heap_size
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let tail_count: u64 = heap_size - root_index;
         transition tail_count > root_index + 1u64 {
             false -> {},
@@ -614,8 +602,7 @@ public machine build_package_display_index(
         remaining_roots: u64
     )
         requires heap_size <= entries.length && remaining_roots <= heap_size
-        terminates by remaining_roots
-    {
+        terminates by remaining_roots {
         transition remaining_roots == 0u64 {
             true -> {},
             false -> {
@@ -631,8 +618,7 @@ public machine build_package_display_index(
         heap_size: u64
     )
         requires heap_size <= entries.length
-        terminates by heap_size
-    {
+        terminates by heap_size {
         transition heap_size <= 1u64 {
             true -> {},
             false -> {
@@ -650,8 +636,7 @@ public machine build_package_display_index(
         entries: @mutable [PackageDisplayEntry],
         entry_count: u64
     )
-        requires entry_count <= entries.length
-    {
+        requires entry_count <= entries.length {
         build_max_heap_entries(entries, entry_count, entry_count / 2u64);
         drain_max_heap_entries(entries, entry_count)
     }
@@ -662,8 +647,7 @@ public machine find_package_display_entry_by_digest(
     display_entries: @[PackageDisplayEntry],
     owner_digest: @[u8; 32]
 ) -> u64
-    ensures result <= display_entries.length
-{
+    ensures result <= display_entries.length {
     match display_entries.length == 0u64 {
         true -> 0u64,
         _ -> {
@@ -703,8 +687,7 @@ public machine find_package_display_entry_by_digest(
     ) -> u64
         requires low_index <= display_entries.length && remaining_span <= display_entries.length - low_index
         ensures result <= display_entries.length
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
@@ -881,8 +864,7 @@ public machine render_nominal_owner_name(
     ) -> u64
         requires i <= packages.length
         ensures result <= packages.length
-        terminates by packages.length - i
-    {
+        terminates by packages.length - i {
         transition i < packages.length {
             true ->
                 match digest32_cmp(@packages[i].key_digest, digest) == 0i8 {
@@ -901,8 +883,7 @@ public machine render_nominal_owner_name(
         acc: u64
     ) -> u64
         requires i <= packages.length && acc <= i
-        terminates by packages.length - i
-    {
+        terminates by packages.length - i {
         transition i < packages.length {
             true -> {
                 let s: |ren|::TextSpan = packages[i].name;
@@ -1000,8 +981,7 @@ public machine render_build_snapshot_summary(
         i: u64
     )
         requires i <= paths.length
-        terminates by paths.length - i
-    {
+        terminates by paths.length - i {
         transition i < paths.length && !out.failed {
             true -> {
                 let s: |ren|::TextSpan = paths[i];
@@ -1031,8 +1011,7 @@ public machine render_build_snapshot_summary(
         i: u64
     )
         requires i <= entries.length
-        terminates by entries.length - i
-    {
+        terminates by entries.length - i {
         transition i < entries.length && !out.failed {
             true -> {
                 let e: SealedOutputEntry = entries[i];

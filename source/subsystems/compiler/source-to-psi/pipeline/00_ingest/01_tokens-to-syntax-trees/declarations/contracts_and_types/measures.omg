@@ -28,8 +28,7 @@ public machine parse_measure_definition(
     tables: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Result
-    crashes? Trap
-{
+    crashes? Trap {
     transition |paths|::parse_path_handle_span(source, stream, cursor, generation, @mutable tables.expressions, |paths|::PathSpelling::LastMember) {
         |paths|::PathResult::Full -> Result::Incomplete,
         |paths|::PathResult::Expected { expected as code, site } -> Result::Refused { error: |expected|::token(stream, site, code) },

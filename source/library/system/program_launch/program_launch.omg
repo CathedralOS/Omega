@@ -87,35 +87,35 @@ public machine validate_logical_path(
         true -> check_lead(path),
         _ -> false
     }
+
     machine check_lead(
         p: @[u8]
     ) -> bool
-        requires p.length > 0 && p.length <= LAUNCH_MAX_PATH
-    {
+        requires p.length > 0 && p.length <= LAUNCH_MAX_PATH {
         transition p[0] == 47 {
             true -> scan(p, 0),
             _ -> false
         }
     }
+
     machine scan(
         p: @[u8],
         i: u64
     ) -> bool
         requires p.length <= LAUNCH_MAX_PATH, i <= p.length
-        terminates by 2 * (p.length - i) + 1
-    {
+        terminates by 2 * (p.length - i) + 1 {
         transition i < p.length {
             true -> step(p, i),
             _ -> true
         }
     }
+
     machine step(
         p: @[u8],
         i: u64
     ) -> bool
         requires p.length <= LAUNCH_MAX_PATH, i < p.length
-        terminates by 2 * (p.length - i)
-    {
+        terminates by 2 * (p.length - i) {
         let c: u8 = p[i];
         let bad_nul: bool = c == 0;
         let bad_bs: bool = c == 92;
@@ -135,25 +135,25 @@ public machine validate_executable_path(
         true -> scan(path, 0),
         _ -> false
     }
+
     machine scan(
         p: @[u8],
         i: u64
     ) -> bool
         requires p.length <= LAUNCH_MAX_PATH, i <= p.length
-        terminates by 2 * (p.length - i) + 1
-    {
+        terminates by 2 * (p.length - i) + 1 {
         transition i < p.length {
             true -> step(p, i),
             _ -> true
         }
     }
+
     machine step(
         p: @[u8],
         i: u64
     ) -> bool
         requires p.length <= LAUNCH_MAX_PATH, i < p.length
-        terminates by 2 * (p.length - i)
-    {
+        terminates by 2 * (p.length - i) {
         transition p[i] == 0 {
             true -> false,
             _ -> scan(p, i + 1)
@@ -166,13 +166,13 @@ public machine validate_launch_arg(
     arg: @[u8]
 ) -> bool {
     scan(arg, 0)
+
     machine scan(
         a: @[u8],
         i: u64
     ) -> bool
         requires i <= a.length
-        terminates by a.length - i
-    {
+        terminates by a.length - i {
         transition i < a.length {
             true -> {
                 transition a[i] == 0 {
@@ -193,32 +193,33 @@ machine copy_to_grant_path(
         true -> do_copy(src, dst, 0),
         _ -> false
     }
+
     machine do_copy(
         src: @[u8],
         dst: @mutable GrantPath,
         i: u64
     ) -> bool
         requires src.length <= LAUNCH_MAX_PATH, i <= src.length
-        terminates by 2 * (src.length - i) + 1
-    {
+        terminates by 2 * (src.length - i) + 1 {
         transition i < src.length {
             true -> step(src, dst, i),
             _ -> finish(dst, src.length)
         }
     }
+
     machine step(
         src: @[u8],
         dst: @mutable GrantPath,
         i: u64
     ) -> bool
         requires src.length <= LAUNCH_MAX_PATH, i < src.length
-        terminates by 2 * (src.length - i)
-    {
+        terminates by 2 * (src.length - i) {
         dst.bytes[i] = src[i];
         transition {
             _ -> do_copy(src, dst, i + 1)
         }
     }
+
     machine finish(
         dst: @mutable GrantPath,
         n: u64
@@ -236,27 +237,27 @@ machine grant_path_equals(
         true -> walk(gp, s, 0),
         _ -> false
     }
+
     machine walk(
         gp: @GrantPath,
         s: @[u8],
         i: u64
     ) -> bool
         requires gp.len == s.length, gp.len <= LAUNCH_MAX_PATH, i <= gp.len
-        terminates by 2 * (gp.len - i) + 1
-    {
+        terminates by 2 * (gp.len - i) + 1 {
         transition i < gp.len {
             true -> step(gp, s, i),
             _ -> true
         }
     }
+
     machine step(
         gp: @GrantPath,
         s: @[u8],
         i: u64
     ) -> bool
         requires gp.len == s.length, gp.len <= LAUNCH_MAX_PATH, i < gp.len
-        terminates by 2 * (gp.len - i)
-    {
+        terminates by 2 * (gp.len - i) {
         transition gp.bytes[i] == s[i] {
             true -> walk(gp, s, i + 1),
             _ -> false
@@ -269,27 +270,27 @@ public machine lookup_grant(
     logical_path: @[u8]
 ) -> u64 {
     walk(table, logical_path, 0)
+
     machine walk(
         table: @LaunchTable,
         logical_path: @[u8],
         i: u64
     ) -> u64
         requires i <= LAUNCH_MAX_GRANTS
-        terminates by 2 * (LAUNCH_MAX_GRANTS - i) + 1
-    {
+        terminates by 2 * (LAUNCH_MAX_GRANTS - i) + 1 {
         transition i < table.count && i < LAUNCH_MAX_GRANTS {
             true -> step(table, logical_path, i),
             _ -> LAUNCH_NOT_FOUND
         }
     }
+
     machine step(
         table: @LaunchTable,
         logical_path: @[u8],
         i: u64
     ) -> u64
         requires i < LAUNCH_MAX_GRANTS
-        terminates by 2 * (LAUNCH_MAX_GRANTS - i)
-    {
+        terminates by 2 * (LAUNCH_MAX_GRANTS - i) {
         let g: ProgramGrant = table.grants[i];
         transition g.active && grant_path_equals(@g.logical_path, logical_path) {
             true -> i,
@@ -313,6 +314,7 @@ public machine register_grant(
         true -> insert(table, logical_path, executable_path, timeout_ms, slot),
         _ -> false
     }
+
     machine insert(
         table: @mutable LaunchTable,
         logical_path: @[u8],
@@ -320,8 +322,7 @@ public machine register_grant(
         timeout_ms: u64,
         slot: u64
     ) -> bool
-        requires slot < LAUNCH_MAX_GRANTS
-    {
+        requires slot < LAUNCH_MAX_GRANTS {
         mutable lp: GrantPath;
         mutable ex: GrantPath;
         let mut_lp_ok: bool = copy_to_grant_path(logical_path, @mutable lp);
@@ -349,27 +350,27 @@ public machine add_read_grant(
         true -> append_read(table, idx, read_path),
         _ -> false
     }
+
     machine append_read(
         table: @mutable LaunchTable,
         idx: u64,
         read_path: @[u8]
     ) -> bool
-        requires idx < LAUNCH_MAX_GRANTS
-    {
+        requires idx < LAUNCH_MAX_GRANTS {
         let rc: u64 = table.grants[idx].read_count;
         transition rc < LAUNCH_MAX_PATHS_PER_GRANT {
             true -> write_slot(table, idx, rc, read_path),
             _ -> false
         }
     }
+
     machine write_slot(
         table: @mutable LaunchTable,
         idx: u64,
         rc: u64,
         read_path: @[u8]
     ) -> bool
-        requires idx < LAUNCH_MAX_GRANTS, rc < LAUNCH_MAX_PATHS_PER_GRANT
-    {
+        requires idx < LAUNCH_MAX_GRANTS, rc < LAUNCH_MAX_PATHS_PER_GRANT {
         mutable g: ProgramGrant = table.grants[idx];
         mutable rp: GrantPath;
         let ok: bool = copy_to_grant_path(read_path, @mutable rp);
@@ -390,27 +391,27 @@ public machine add_write_grant(
         true -> append_write(table, idx, write_path),
         _ -> false
     }
+
     machine append_write(
         table: @mutable LaunchTable,
         idx: u64,
         write_path: @[u8]
     ) -> bool
-        requires idx < LAUNCH_MAX_GRANTS
-    {
+        requires idx < LAUNCH_MAX_GRANTS {
         let wc: u64 = table.grants[idx].write_count;
         transition wc < LAUNCH_MAX_PATHS_PER_GRANT {
             true -> write_slot(table, idx, wc, write_path),
             _ -> false
         }
     }
+
     machine write_slot(
         table: @mutable LaunchTable,
         idx: u64,
         wc: u64,
         write_path: @[u8]
     ) -> bool
-        requires idx < LAUNCH_MAX_GRANTS, wc < LAUNCH_MAX_PATHS_PER_GRANT
-    {
+        requires idx < LAUNCH_MAX_GRANTS, wc < LAUNCH_MAX_PATHS_PER_GRANT {
         mutable g: ProgramGrant = table.grants[idx];
         mutable wp: GrantPath;
         let ok: bool = copy_to_grant_path(write_path, @mutable wp);
@@ -429,14 +430,14 @@ public machine path_has_dir_prefix(
         true -> walk(path, pref, 0),
         _ -> false
     }
+
     machine walk(
         path: @[u8],
         pref: @[u8],
         i: u64
     ) -> bool
         requires pref.length <= path.length, i <= pref.length
-        terminates by pref.length - i
-    {
+        terminates by pref.length - i {
         transition i < pref.length {
             true -> {
                 transition path[i] == pref[i] {
@@ -447,12 +448,12 @@ public machine path_has_dir_prefix(
             _ -> check_boundary(path, pref.length)
         }
     }
+
     machine check_boundary(
         path: @[u8],
         plen: u64
     ) -> bool
-        requires plen <= path.length
-    {
+        requires plen <= path.length {
         transition plen == path.length || (plen > 0 && path[plen - 1] == 47) {
             true -> true,
             _ -> (path[plen] == 47)
@@ -470,27 +471,27 @@ machine build_remapped_path(
         true -> apply_remap(logical_path, remap_from.length, remap_to, out),
         _ -> copy_to_grant_path(logical_path, out)
     }
+
     machine apply_remap(
         logical_path: @[u8],
         from_len: u64,
         remap_to: @[u8],
         out: @mutable GrantPath
     ) -> bool
-        requires from_len > 0, from_len <= logical_path.length
-    {
+        requires from_len > 0, from_len <= logical_path.length {
         transition from_len < logical_path.length {
             true -> apply_with_suffix(logical_path, from_len, remap_to, out),
             _ -> apply_slice(logical_path, from_len, remap_to, out)
         }
     }
+
     machine apply_with_suffix(
         logical_path: @[u8],
         from_len: u64,
         remap_to: @[u8],
         out: @mutable GrantPath
     ) -> bool
-        requires from_len > 0, from_len < logical_path.length
-    {
+        requires from_len > 0, from_len < logical_path.length {
         let to_ends_slash: bool = remap_to.length > 0 && remap_to[remap_to.length - 1] == 47;
         let suf_starts_slash: bool = logical_path[from_len] == 47;
         transition to_ends_slash && suf_starts_slash {
@@ -503,20 +504,21 @@ machine build_remapped_path(
             }
         }
     }
+
     machine apply_slice(
         logical_path: @[u8],
         eff_from_len: u64,
         remap_to: @[u8],
         out: @mutable GrantPath
     ) -> bool
-        requires eff_from_len <= logical_path.length
-    {
+        requires eff_from_len <= logical_path.length {
         let suffix_len: u64 = logical_path.length - eff_from_len;
         transition remap_to.length <= LAUNCH_MAX_PATH && suffix_len <= LAUNCH_MAX_PATH - remap_to.length {
             true -> copy_to(logical_path, eff_from_len, remap_to, out, 0, suffix_len),
             _ -> false
         }
     }
+
     machine copy_to(
         logical_path: @[u8],
         from_len: u64,
@@ -526,13 +528,13 @@ machine build_remapped_path(
         suffix_len: u64
     ) -> bool
         requires from_len <= logical_path.length, remap_to.length <= LAUNCH_MAX_PATH, suffix_len <= LAUNCH_MAX_PATH - remap_to.length, suffix_len <= logical_path.length - from_len, i <= remap_to.length
-        terminates by 2 * (remap_to.length - i) + 1
-    {
+        terminates by 2 * (remap_to.length - i) + 1 {
         transition i < remap_to.length {
             true -> step_to(logical_path, from_len, remap_to, out, i, suffix_len),
             _ -> copy_suf(logical_path, from_len, remap_to.length, out, 0, suffix_len)
         }
     }
+
     machine step_to(
         logical_path: @[u8],
         from_len: u64,
@@ -542,13 +544,13 @@ machine build_remapped_path(
         suffix_len: u64
     ) -> bool
         requires from_len <= logical_path.length, remap_to.length <= LAUNCH_MAX_PATH, suffix_len <= LAUNCH_MAX_PATH - remap_to.length, suffix_len <= logical_path.length - from_len, i < remap_to.length
-        terminates by 2 * (remap_to.length - i)
-    {
+        terminates by 2 * (remap_to.length - i) {
         out.bytes[i] = remap_to[i];
         transition {
             _ -> copy_to(logical_path, from_len, remap_to, out, i + 1, suffix_len)
         }
     }
+
     machine copy_suf(
         logical_path: @[u8],
         from_len: u64,
@@ -558,13 +560,13 @@ machine build_remapped_path(
         suffix_len: u64
     ) -> bool
         requires from_len <= logical_path.length, base <= LAUNCH_MAX_PATH, suffix_len <= LAUNCH_MAX_PATH, suffix_len <= LAUNCH_MAX_PATH - base, suffix_len <= logical_path.length - from_len, j <= suffix_len
-        terminates by 2 * (suffix_len - j) + 1
-    {
+        terminates by 2 * (suffix_len - j) + 1 {
         transition j < suffix_len {
             true -> step_suf(logical_path, from_len, base, out, j, suffix_len),
             _ -> finish(out, base + suffix_len)
         }
     }
+
     machine step_suf(
         logical_path: @[u8],
         from_len: u64,
@@ -574,13 +576,13 @@ machine build_remapped_path(
         suffix_len: u64
     ) -> bool
         requires from_len <= logical_path.length, base <= LAUNCH_MAX_PATH, suffix_len <= LAUNCH_MAX_PATH, suffix_len <= LAUNCH_MAX_PATH - base, suffix_len <= logical_path.length - from_len, j < suffix_len
-        terminates by 2 * (suffix_len - j)
-    {
+        terminates by 2 * (suffix_len - j) {
         out.bytes[base + j] = logical_path[from_len + j];
         transition {
             _ -> copy_suf(logical_path, from_len, base, out, j + 1, suffix_len)
         }
     }
+
     machine finish(
         out: @mutable GrantPath,
         total: u64
@@ -606,6 +608,7 @@ public machine delegate_subset(
         true -> check_ceiling(parent, child, pidx, logical_path, remap_from, remap_to, child_timeout_ms),
         _ -> false
     }
+
     machine check_ceiling(
         parent: @LaunchTable,
         child: @mutable LaunchTable,
@@ -615,14 +618,14 @@ public machine delegate_subset(
         remap_to: @[u8],
         child_timeout_ms: u64
     ) -> bool
-        requires pidx < LAUNCH_MAX_GRANTS, child.count < LAUNCH_MAX_GRANTS
-    {
+        requires pidx < LAUNCH_MAX_GRANTS, child.count < LAUNCH_MAX_GRANTS {
         let cslot: u64 = child.count;
         transition child_timeout_ms <= parent.grants[pidx].timeout_ms {
             true -> insert_child(parent, child, pidx, logical_path, remap_from, remap_to, child_timeout_ms, cslot),
             _ -> false
         }
     }
+
     machine insert_child(
         parent: @LaunchTable,
         child: @mutable LaunchTable,
@@ -633,8 +636,7 @@ public machine delegate_subset(
         child_timeout_ms: u64,
         cslot: u64
     ) -> bool
-        requires pidx < LAUNCH_MAX_GRANTS, cslot < LAUNCH_MAX_GRANTS
-    {
+        requires pidx < LAUNCH_MAX_GRANTS, cslot < LAUNCH_MAX_GRANTS {
         mutable remapped: GrantPath;
         let ok_map: bool = build_remapped_path(logical_path, remap_from, remap_to, @mutable remapped);
         transition ok_map && remapped.len <= LAUNCH_MAX_PATH && validate_logical_path(@remapped.bytes[0..remapped.len]) {
@@ -642,6 +644,7 @@ public machine delegate_subset(
             _ -> false
         }
     }
+
     machine check_dup(
         parent: @LaunchTable,
         child: @mutable LaunchTable,
@@ -650,14 +653,14 @@ public machine delegate_subset(
         child_timeout_ms: u64,
         cslot: u64
     ) -> bool
-        requires pidx < LAUNCH_MAX_GRANTS, cslot < LAUNCH_MAX_GRANTS, remapped.len <= LAUNCH_MAX_PATH
-    {
+        requires pidx < LAUNCH_MAX_GRANTS, cslot < LAUNCH_MAX_GRANTS, remapped.len <= LAUNCH_MAX_PATH {
         let dup: u64 = lookup_grant(child, @remapped.bytes[0..remapped.len]);
         transition dup == LAUNCH_NOT_FOUND {
             true -> commit(parent, child, pidx, remapped, child_timeout_ms, cslot),
             _ -> false
         }
     }
+
     machine commit(
         parent: @LaunchTable,
         child: @mutable LaunchTable,
@@ -666,8 +669,7 @@ public machine delegate_subset(
         child_timeout_ms: u64,
         cslot: u64
     ) -> bool
-        requires pidx < LAUNCH_MAX_GRANTS, cslot < LAUNCH_MAX_GRANTS
-    {
+        requires pidx < LAUNCH_MAX_GRANTS, cslot < LAUNCH_MAX_GRANTS {
         child.grants[cslot] = parent.grants[pidx];
         child.grants[cslot].logical_path = remapped;
         child.grants[cslot].timeout_ms = child_timeout_ms;

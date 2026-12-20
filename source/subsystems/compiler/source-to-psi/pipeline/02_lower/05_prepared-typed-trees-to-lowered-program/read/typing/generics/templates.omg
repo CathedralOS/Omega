@@ -45,8 +45,7 @@ machine all_math_template_params_loop(
     requires start <= tparams.length
     requires len <= tparams.length - start
     requires offset <= len
-    terminates by len - offset
-{
+    terminates by len - offset {
     match offset == len {
         true -> true,
         false -> {
@@ -84,8 +83,7 @@ machine scan_type_template_params_loop(
     requires start <= tparams.length
     requires len <= tparams.length - start
     requires offset <= len
-    terminates by len - offset
-{
+    terminates by len - offset {
     match offset == len {
         true -> saw_type,
         false -> {
@@ -122,8 +120,7 @@ machine all_math_binders_loop(
     requires start <= tparams.length
     requires len <= tparams.length - start
     requires offset <= len
-    terminates by len - offset
-{
+    terminates by len - offset {
     match offset == len {
         true -> true,
         false ->
@@ -143,8 +140,7 @@ machine all_type_only_params_loop(
     requires start <= tparams.length
     requires len <= tparams.length - start
     requires offset <= len
-    terminates by len - offset
-{
+    terminates by len - offset {
     match offset == len {
         true -> true,
         false ->
@@ -184,8 +180,7 @@ machine find_structural_machine_param_loop(
     requires start <= tparams.length
     requires len <= tparams.length - start
     requires offset <= len
-    terminates by len - offset
-{
+    terminates by len - offset {
     match offset == len {
         true -> CallableParamLookup { found: false, sig_id: 0u64 },
         false -> {
@@ -222,8 +217,7 @@ machine scan_machines_for_callable_loop(
     pos: u64
 ) -> CallableParamLookup
     requires pos <= machines.length
-    terminates by machines.length - pos
-{
+    terminates by machines.length - pos {
     match pos == machines.length {
         true -> CallableParamLookup { found: false, sig_id: 0u64 },
         false -> {
@@ -269,8 +263,7 @@ machine any_enclosing_dispatches_loop(
     cur_idx: u64,
     steps: u64
 ) -> bool
-    terminates by steps
-{
+    terminates by steps {
     match !has_cur || steps == 0u64 || cur_idx >= machines.length {
         true -> false,
         false -> {
@@ -290,8 +283,7 @@ public machine template_body_requires_lowering(
     machine_idx: u64,
     machines: @[MachineTemplateMeta]
 ) -> bool
-    requires machine_idx < machines.length
-{
+    requires machine_idx < machines.length {
     let meta: MachineTemplateMeta = machines[machine_idx];
     let states_nothing: bool = !meta.has_result && !meta.has_ensures;
     match states_nothing || meta.dispatches {

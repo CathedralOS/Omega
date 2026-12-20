@@ -136,8 +136,7 @@ machine copy_candidates_loop(
     idx: u64
 )
     requires count <= src.length && count <= dst.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -154,8 +153,7 @@ machine candidates_is_sorted_loop(
     idx: u64
 ) -> bool
     requires count <= buf.length && idx > 0u64 && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> true,
         true ->
@@ -172,8 +170,7 @@ machine candidates_sift_down(
     root_index: u64
 )
     requires heap_len <= buf.length && root_index < heap_len
-    terminates by heap_len - root_index
-{
+    terminates by heap_len - root_index {
     let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -209,8 +206,7 @@ machine candidates_heapify_loop(
     next_root: u64
 )
     requires heap_len <= buf.length && next_root <= heap_len
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -226,8 +222,7 @@ machine candidates_extract_loop(
     heap_len: u64
 )
     requires heap_len <= buf.length
-    terminates by heap_len
-{
+    terminates by heap_len {
     match heap_len <= 1u64 {
         true -> {},
         false -> {
@@ -246,8 +241,7 @@ machine sort_candidates_by_inst_loop(
     count: u64,
     idx: u64
 )
-    requires count <= buf.length && idx <= count
-{
+    requires count <= buf.length && idx <= count {
     match count <= 1u64 {
         true -> {},
         false ->
@@ -272,8 +266,7 @@ machine assign_aligned_offsets_loop(
     written: u64
 ) -> DurableHomeLayoutResult
     requires count <= sorted.length && idx <= count && written <= idx && count <= out_offsets.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> DurableHomeLayoutResult { ok: true, count: written, total_bytes: cursor },
         true -> {
@@ -329,8 +322,7 @@ machine find_first_call_producer_loop(
     idx: u64
 ) -> u32
     requires idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     transition idx < rows.length {
         false -> NO_PRODUCER_INST,
         true ->
@@ -354,8 +346,7 @@ machine scan_observation_producers_loop(
     acc: UniqueInstHit
 ) -> UniqueInstHit
     requires idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     transition idx < rows.length {
         false -> acc,
         true -> {
@@ -429,8 +420,7 @@ machine scan_call_matches_loop(
     acc: CallMatchSummary
 ) -> CallMatchSummary
     requires idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     transition idx < rows.length {
         false -> acc,
         true -> {
@@ -497,8 +487,7 @@ machine all_register_locations_loop(
     idx: u64
 ) -> bool
     requires idx <= location_kinds.length
-    terminates by location_kinds.length - idx
-{
+    terminates by location_kinds.length - idx {
     transition idx < location_kinds.length {
         false -> true,
         true ->

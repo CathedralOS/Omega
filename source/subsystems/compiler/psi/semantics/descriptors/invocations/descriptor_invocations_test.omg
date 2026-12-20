@@ -8,8 +8,7 @@ public trait DescriptorInvocationsTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -20,8 +19,7 @@ machine assert_true(
 
 public machine test_machine_and_public_invocation_signatures()
     satisfies DescriptorInvocationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let formals: [|di|::StructuralParamSpec; 2] = [
         |di|::StructuralParamSpec {
             access: |di|::ACCESS_SHARED_BORROW,
@@ -112,8 +110,7 @@ public machine test_machine_and_public_invocation_signatures()
 
 public machine test_public_result_slots_and_writable_slots()
     satisfies DescriptorInvocationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let steps: [|di|::PathStepInfo; 4] = [
         |di|::PathStepInfo {
             segment_kind: |di|::SEG_FIELD,

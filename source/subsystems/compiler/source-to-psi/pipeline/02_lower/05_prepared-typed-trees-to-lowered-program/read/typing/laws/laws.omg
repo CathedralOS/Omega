@@ -54,8 +54,7 @@ public machine seal_law(
     requires pointwise_count <= pointwise_laws.length
     requires declared_premise_cursor <= declared_premises_pool.length
     ensures result.pointwise_count <= pointwise_laws.length
-    ensures result.declared_premise_cursor <= declared_premises_pool.length
-{
+    ensures result.declared_premise_cursor <= declared_premises_pool.length {
     |ti|::seal_law(laws, law_index, law_formals_pool, binders, premises, goal, pointwise_laws, pointwise_count, declared_premises_pool, declared_premise_cursor)
 }
 

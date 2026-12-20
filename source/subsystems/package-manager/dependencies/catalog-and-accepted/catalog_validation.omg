@@ -121,8 +121,7 @@ machine has_anchored_member_slice_loop(
     idx: u64
 ) -> bool
     requires src_len <= sources.length && idx <= src_len
-    terminates by src_len - idx
-{
+    terminates by src_len - idx {
     transition idx < src_len {
         false -> false,
         true -> {
@@ -144,8 +143,7 @@ machine sources_sorted_by_key_id_slice_loop(
     previous_key_id: u64
 ) -> bool
     requires source_count <= sources.length && source_index <= source_count
-    terminates by source_count - source_index
-{
+    terminates by source_count - source_index {
     transition source_index < source_count {
         false -> true,
         true -> {
@@ -166,8 +164,7 @@ machine has_adjacent_custody_conflict_slice_loop(
     previous_entry: SourceCustodyEntry
 ) -> bool
     requires source_count <= sources.length && source_index <= source_count
-    terminates by source_count - source_index
-{
+    terminates by source_count - source_index {
     transition source_index < source_count {
         false -> false,
         true -> {
@@ -190,8 +187,7 @@ machine copy_sources_slice_loop(
     idx: u64
 )
     requires count <= src.length && count <= dst.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -207,8 +203,7 @@ machine sift_down_sources_slice(
     end: u64
 )
     requires root < end && end <= items.length
-    terminates by end - root
-{
+    terminates by end - root {
     let tail_count: u64 = end - root;
     transition tail_count > root + 1u64 {
         true -> {
@@ -244,8 +239,7 @@ machine build_sources_heap_slice(
     pos: u64
 )
     requires n <= items.length && pos <= n
-    terminates by pos
-{
+    terminates by pos {
     transition pos > 0u64 {
         true -> {
             sift_down_sources_slice(items, pos - 1u64, n);
@@ -260,8 +254,7 @@ machine drain_sources_heap_slice(
     end: u64
 )
     requires end <= items.length
-    terminates by end
-{
+    terminates by end {
     transition end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
@@ -279,8 +272,7 @@ machine heapsort_sources_slice(
     items: @mutable [SourceCustodyEntry],
     n: u64
 )
-    requires n <= items.length
-{
+    requires n <= items.length {
     transition n > 1u64 {
         true -> {
             build_sources_heap_slice(items, n, n / 2u64);
@@ -295,8 +287,7 @@ machine check_custody_conflict_with_scratch(
     source_count: u64,
     sorted_sources_scratch: @mutable [SourceCustodyEntry]
 ) -> u64
-    requires source_count <= sources.length
-{
+    requires source_count <= sources.length {
     let empty_entry: SourceCustodyEntry = SourceCustodyEntry {
         key_id: 0u64,
         lineage: 0u64,
@@ -359,8 +350,7 @@ machine check_observer_and_ledger_slice(
     previous_anchored_lineage: u64,
     previous_anchored_resolution_id: u64
 ) -> u64
-    requires src_len <= sources.length
-{
+    requires src_len <= sources.length {
     transition d.observer_kind == OBS_WORKSPACE {
         true -> {
             // Pre-check Git resolution before scanning for anchored member (matching Rust backport).
@@ -411,8 +401,7 @@ machine validate_deps_slice_loop(
     previous_anchored_resolution_id: u64
 ) -> u64
     requires dep_len <= deps.length && src_len <= sources.length && idx <= dep_len
-    terminates by dep_len - idx
-{
+    terminates by dep_len - idx {
     transition idx < dep_len {
         false -> CAT_OK,
         true -> {
@@ -643,8 +632,7 @@ machine binary_search_projected_coordinate_slice_loop(
 ) -> CoordinateSearchResult
     requires low_index <= upper_bound && upper_bound <= projected.length && remaining_span <= upper_bound - low_index
     ensures result.slot_index <= upper_bound
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span > 0u64 {
         false -> CoordinateSearchResult { found: false, slot_index: low_index },
         true -> {
@@ -682,8 +670,7 @@ machine binary_search_projected_coordinate_slice(
     target: ProjectedCatalogDependency
 ) -> CoordinateSearchResult
     requires projected_count <= projected.length
-    ensures result.slot_index <= projected_count
-{
+    ensures result.slot_index <= projected_count {
     match projected_count == 0u64 {
         true -> CoordinateSearchResult { found: false, slot_index: 0u64 },
         false -> {
@@ -736,8 +723,7 @@ machine shift_projected_right_slice_loop(
     cursor_index: u64
 )
     requires insert_index <= cursor_index && cursor_index < projected.length
-    terminates by cursor_index - insert_index
-{
+    terminates by cursor_index - insert_index {
     transition cursor_index <= insert_index {
         true -> {},
         false -> {
@@ -759,8 +745,7 @@ machine project_catalog_dependencies_slice_loop(
     requires observation_count <= observations.length && observation_index <= observation_count
     requires projected_count <= staging.length && projected_count <= output_capacity
     ensures result.projected_count <= staging.length && result.projected_count <= output_capacity
-    terminates by observation_count - observation_index
-{
+    terminates by observation_count - observation_index {
     transition observation_index < observation_count {
         false -> CatalogProjectionSummary { status: CAT_OK, projected_count: projected_count },
         true -> {
@@ -817,8 +802,7 @@ machine copy_projected_slice_loop(
     idx: u64
 )
     requires count <= src.length && count <= dst.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {

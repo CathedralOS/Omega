@@ -57,15 +57,13 @@ public machine function_contribution(
         i: u64
     )
         requires n <= slots.length && i <= n
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true -> {
                 slots[i] = RankSlot { stamp: 0u64, rank: 0u64 };
                 clear_slots(slots, n, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -82,8 +80,7 @@ public machine function_contribution(
         requires bi <=
         blocks.length && vreg_count <= slots.length
         terminates by
-        blocks.length - bi
-    {
+        blocks.length - bi {
         transition bi < blocks.length {
             true -> {
                 let next_s: u64 = match stamp == 18446744073709551615u64 {
@@ -130,8 +127,7 @@ public machine function_contribution(
         vreg_count: u64,
         candidate: u64
     ) -> u64
-        requires vreg_count <= slots.length
-    {
+        requires vreg_count <= slots.length {
         transition candidate == 0u64 {
             true -> {
                 clear_slots(slots, vreg_count, 0u64);
@@ -151,8 +147,7 @@ public machine function_contribution(
         total: u64
     ) -> MeasureResult
         requires pos <= insts.length && vreg_count <= slots.length
-        terminates by insts.length - pos
-    {
+        terminates by insts.length - pos {
         transition pos < insts.length {
             true -> {
                 let inst: InstMeasureRow = insts[pos];
@@ -228,8 +223,7 @@ public machine function_contribution(
         total: u64
     ) -> MeasureResult
         requires limit <= ops.length && i <= limit && vreg_count <= slots.length
-        terminates by limit - i
-    {
+        terminates by limit - i {
         transition i < limit {
             true -> {
                 let op: InstOperandRow = ops[i];
@@ -265,8 +259,7 @@ public machine function_contribution(
         i: u64
     )
         requires i <= ops.length && vreg_count <= slots.length
-        terminates by ops.length - i
-    {
+        terminates by ops.length - i {
         transition i < ops.length {
             true -> {
                 let op: InstOperandRow = ops[i];
@@ -275,13 +268,11 @@ public machine function_contribution(
                     true -> {
                         slots[vr] = RankSlot { stamp: block_stamp, rank: rank_val };
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 record_defs(ops, slots, vreg_count, block_stamp, rank_val, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }

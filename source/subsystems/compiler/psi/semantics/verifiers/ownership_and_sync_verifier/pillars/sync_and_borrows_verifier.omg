@@ -234,8 +234,7 @@ machine is_inert_compiler_boundary_slice(
     boundary_id: u64
 ) -> bool
     requires idx <= boundaries.length
-    terminates by boundaries.length - idx
-{
+    terminates by boundaries.length - idx {
     transition idx == boundaries.length {
         true -> false,
         false -> {
@@ -256,8 +255,7 @@ machine all_surviving_births_emitted(
 ) -> bool
     requires birth_count <= birth_emitted.length
     requires idx <= surviving.length
-    terminates by surviving.length - idx
-{
+    terminates by surviving.length - idx {
     transition idx == surviving.length {
         true -> true,
         false -> {
@@ -282,8 +280,7 @@ machine all_materialized_loans_backed(
 ) -> bool
     requires loan_count <= loans.length
     requires loan_index <= loan_count
-    terminates by loan_count - loan_index
-{
+    terminates by loan_count - loan_index {
     transition loan_index == loan_count {
         true -> true,
         false -> {
@@ -301,8 +298,7 @@ machine find_escaping_returned_storage(
 ) -> u8
     requires returned.storage_count <= 8u64
     requires storage_index <= returned.storage_count
-    terminates by returned.storage_count - storage_index
-{
+    terminates by returned.storage_count - storage_index {
     transition storage_index == returned.storage_count {
         true -> |returned_addresses|::STORAGE_BORROWED,
         false -> {
@@ -721,8 +717,7 @@ machine unpack_conflict_mask_row(
     requires col <= node_count
     requires write_pos <= conflict_nodes.length
     ensures result <= conflict_nodes.length
-    terminates by node_count - col
-{
+    terminates by node_count - col {
     transition col == node_count {
         true -> write_pos,
         false -> {
@@ -752,8 +747,7 @@ machine unpack_conflict_masks_csr(
     requires row <= node_count
     requires write_pos <= conflict_nodes.length
     ensures result <= conflict_nodes.length
-    terminates by node_count - row
-{
+    terminates by node_count - row {
     transition row == node_count {
         true -> {
             conflict_offsets[row] = write_pos;
@@ -776,8 +770,7 @@ machine unpack_reachable_mask(
     requires block_count <= 8u64
     requires block_count <= out.length
     requires idx <= block_count
-    terminates by block_count - idx
-{
+    terminates by block_count - idx {
     transition idx == block_count {
         true -> {},
         false -> {
@@ -799,8 +792,7 @@ machine pack_legacy_boundaries(
     requires count <= dst.length
     requires param_pool.length == 12u64
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> {},
         false -> {
@@ -1075,8 +1067,7 @@ machine continue_legacy_stage8_10(
     returned_catalog: @|returned_addresses|::BodyCatalog,
     prior_verified: u64
 ) -> |refusals|::PillarVerifyOutcome
-    requires prior_verified <= 64u64
-{
+    requires prior_verified <= 64u64 {
     match legacy_verify_stage8_10(input, returned_sources, returned_catalog) {
         |refusals|::PillarVerifyOutcome::Refused { reason } -> |refusals|::PillarVerifyOutcome::Refused { reason: reason },
         |refusals|::PillarVerifyOutcome::Admitted { verified_subpackages } ->
@@ -1093,8 +1084,7 @@ machine continue_legacy_stage6_7(
     returned_catalog: @|returned_addresses|::BodyCatalog,
     prior_verified: u64
 ) -> |refusals|::PillarVerifyOutcome
-    requires prior_verified <= 48u64
-{
+    requires prior_verified <= 48u64 {
     match legacy_verify_stage6_7(input) {
         |refusals|::PillarVerifyOutcome::Refused { reason } -> |refusals|::PillarVerifyOutcome::Refused { reason: reason },
         |refusals|::PillarVerifyOutcome::Admitted { verified_subpackages } ->
@@ -1111,8 +1101,7 @@ machine continue_legacy_stage4_5(
     returned_catalog: @|returned_addresses|::BodyCatalog,
     prior_verified: u64
 ) -> |refusals|::PillarVerifyOutcome
-    requires prior_verified <= 32u64
-{
+    requires prior_verified <= 32u64 {
     match legacy_verify_stage4_5(input) {
         |refusals|::PillarVerifyOutcome::Refused { reason } -> |refusals|::PillarVerifyOutcome::Refused { reason: reason },
         |refusals|::PillarVerifyOutcome::Admitted { verified_subpackages } ->
@@ -1129,8 +1118,7 @@ machine continue_legacy_stage2_3(
     returned_catalog: @|returned_addresses|::BodyCatalog,
     prior_verified: u64
 ) -> |refusals|::PillarVerifyOutcome
-    requires prior_verified <= 16u64
-{
+    requires prior_verified <= 16u64 {
     match legacy_verify_stage2_3(input) {
         |refusals|::PillarVerifyOutcome::Refused { reason } -> |refusals|::PillarVerifyOutcome::Refused { reason: reason },
         |refusals|::PillarVerifyOutcome::Admitted { verified_subpackages } ->

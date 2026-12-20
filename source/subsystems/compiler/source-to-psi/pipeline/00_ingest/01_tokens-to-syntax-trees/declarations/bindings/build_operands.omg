@@ -27,8 +27,7 @@ public machine mark(
         remaining: u64
     )
         requires remaining <= table.nodes.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0 {
             true -> {
                 let node: |values|::ExpressionNode = table.nodes[remaining - 1];
@@ -82,8 +81,7 @@ machine mark_call(
         i: u64
     )
         requires i <= ends.length
-        terminates by ends.length - i
-    {
+        terminates by ends.length - i {
         transition i < ends.length {
             true -> {
                 let end: u64 = ends[i] as u64;

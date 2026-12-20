@@ -208,8 +208,7 @@ machine count_defs_in_inst(
 ) -> UniqueDefResult
     requires op_index <= op_end
     requires op_end <= operands.length
-    terminates by op_end - op_index
-{
+    terminates by op_end - op_index {
     transition op_index >= op_end {
         true -> UniqueDefResult { count: found_count, defined_operand: found_operand },
         _ -> {
@@ -243,8 +242,7 @@ machine find_unique_producer(
     found_op: u16
 ) -> UniqueProducerResult
     requires inst_index <= insts.length
-    terminates by insts.length - inst_index
-{
+    terminates by insts.length - inst_index {
     transition inst_index >= insts.length {
         true -> UniqueProducerResult {
                 count: found_count,
@@ -280,8 +278,7 @@ machine find_ext_inst(
     inst_index: u64
 ) -> u64
     requires inst_index <= insts.length
-    terminates by insts.length - inst_index
-{
+    terminates by insts.length - inst_index {
     transition inst_index >= insts.length {
         true -> insts.length,
         _ -> {
@@ -299,8 +296,7 @@ machine find_vreg(
     vreg_index: u64
 ) -> u64
     requires vreg_index <= vregs.length
-    terminates by vregs.length - vreg_index
-{
+    terminates by vregs.length - vreg_index {
     transition vreg_index >= vregs.length {
         true -> vregs.length,
         _ -> {
@@ -332,8 +328,7 @@ machine has_terminator_def_of_vreg(
     op_index: u64
 ) -> bool
     requires op_index <= terminator_operands.length
-    terminates by terminator_operands.length - op_index
-{
+    terminates by terminator_operands.length - op_index {
     transition op_index >= terminator_operands.length {
         true -> false,
         _ -> {
@@ -352,8 +347,7 @@ machine has_successor_param_def_of_vreg(
     binding_index: u64
 ) -> bool
     requires binding_index <= successor_bindings.length
-    terminates by successor_bindings.length - binding_index
-{
+    terminates by successor_bindings.length - binding_index {
     transition binding_index >= successor_bindings.length {
         true -> false,
         _ -> {

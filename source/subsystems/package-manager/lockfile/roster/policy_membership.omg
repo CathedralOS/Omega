@@ -35,8 +35,7 @@ machine binary_search_u64_step(
 ) -> bool
     requires lo <= sorted_ids.length
     requires span <= sorted_ids.length - lo
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> false,
         false -> {
@@ -84,8 +83,7 @@ machine lower_bound_baseline_step(
 ) -> u64
     requires lo <= sorted_baselines.length
     requires span <= sorted_baselines.length - lo
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> lo,
         false -> {
@@ -113,8 +111,7 @@ machine scan_owner_context(
     context_id: u32
 ) -> bool
     requires index <= bound
-    terminates by bound - index
-{
+    terminates by bound - index {
     match index >= bound || index >= sorted_baselines.length {
         true -> false,
         false -> {
@@ -135,8 +132,7 @@ machine is_baselines_sorted_by_pkg(
     rows: @[PolicyBaselineRow],
     bound: u64
 ) -> bool
-    requires bound <= rows.length
-{
+    requires bound <= rows.length {
     match bound <= 1u64 {
         true -> true,
         false -> scan(rows, bound, 1u64)
@@ -148,8 +144,7 @@ machine is_baselines_sorted_by_pkg(
         index: u64
     ) -> bool
         requires bound <= rows.length && index >= 1u64 && index <= bound
-        terminates by bound - index
-    {
+        terminates by bound - index {
         transition index < bound {
             true ->
                 match rows[index - 1u64].package_id <= rows[index].package_id {
@@ -167,8 +162,7 @@ machine has_matching_owner_in_context_unchecked(
     owner_pkg: u64,
     context_id: u32
 ) -> bool
-    requires count <= sorted_baselines.length
-{
+    requires count <= sorted_baselines.length {
     let start: u64 = lower_bound_baseline_step(sorted_baselines, 0u64, count, owner_pkg);
     match start > count {
         true -> false,
@@ -202,8 +196,7 @@ machine validate_baselines_step(
     requires pkg_count <= sorted_packages.length
     requires bound <= sorted_baselines.length
     requires index <= bound
-    terminates by bound - index
-{
+    terminates by bound - index {
     match index >= bound {
         true -> MembershipVerdict::Valid,
         false -> {
@@ -253,8 +246,7 @@ machine is_u64_sorted(
     values: @[u64],
     bound: u64
 ) -> bool
-    requires bound <= values.length
-{
+    requires bound <= values.length {
     match bound <= 1u64 {
         true -> true,
         false -> scan(values, bound, 1u64)
@@ -266,8 +258,7 @@ machine is_u64_sorted(
         index: u64
     ) -> bool
         requires bound <= values.length && index >= 1u64 && index <= bound
-        terminates by bound - index
-    {
+        terminates by bound - index {
         transition index < bound {
             true ->
                 match values[index - 1u64] <= values[index] {
@@ -283,8 +274,7 @@ machine sort_u64_if_needed(
     values: @mutable [u64],
     bound: u64
 ) -> bool
-    requires bound <= values.length
-{
+    requires bound <= values.length {
     match bound <= 1u64 || is_u64_sorted(@values[..], bound) {
         true -> false,
         false -> {
@@ -300,8 +290,7 @@ machine sort_u64_if_needed(
         heap_size: u64
     )
         requires heap_size <= values.length && root_index < heap_size
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         transition root_index < remaining_after_root {
             false -> {},
@@ -337,8 +326,7 @@ machine sort_u64_if_needed(
         remaining: u64
     )
         requires len <= values.length && remaining <= len
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             false -> {},
             true -> {
@@ -354,8 +342,7 @@ machine sort_u64_if_needed(
         heap_size: u64
     )
         requires heap_size <= values.length
-        terminates by heap_size
-    {
+        terminates by heap_size {
         transition heap_size > 1u64 {
             false -> {},
             true -> {
@@ -374,8 +361,7 @@ machine sort_baselines_if_needed(
     rows: @mutable [PolicyBaselineRow],
     bound: u64
 ) -> bool
-    requires bound <= rows.length
-{
+    requires bound <= rows.length {
     match bound <= 1u64 || is_baselines_sorted_by_pkg(@rows[..], bound) {
         true -> false,
         false -> {
@@ -398,8 +384,7 @@ machine sort_baselines_if_needed(
         heap_size: u64
     )
         requires heap_size <= rows.length && root_index < heap_size
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         transition root_index < remaining_after_root {
             false -> {},
@@ -435,8 +420,7 @@ machine sort_baselines_if_needed(
         remaining: u64
     )
         requires len <= rows.length && remaining <= len
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             false -> {},
             true -> {
@@ -452,8 +436,7 @@ machine sort_baselines_if_needed(
         heap_size: u64
     )
         requires heap_size <= rows.length
-        terminates by heap_size
-    {
+        terminates by heap_size {
         transition heap_size > 1u64 {
             false -> {},
             true -> {

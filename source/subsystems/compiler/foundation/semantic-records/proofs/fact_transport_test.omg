@@ -24,8 +24,7 @@ public trait FactTransportTests {
 public data FactTransportTestFn = machine(bufs: @mutable FactTransportTestBufs) crashes? Trap;
 
 public machine with_fact_transport_bufs<const Test: FactTransportTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: FactTransportTestBufs;
     Test(@mutable bufs);
 }
@@ -33,17 +32,17 @@ public machine with_fact_transport_bufs<const Test: FactTransportTestFn>()
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -105,8 +104,7 @@ machine errors_contain_kind(
         kind: u8
     ) -> bool
         requires err_index <= bound && bound <= items.length
-        terminates by bound - err_index
-    {
+        terminates by bound - err_index {
         transition err_index < bound {
             true ->
                 match items[err_index].kind == kind {
@@ -122,8 +120,7 @@ public machine test_clean_multi_disposition_and_canonical_roundtrip(
     bufs: @mutable FactTransportTestBufs
 )
     satisfies FactTransportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let boundary: |ft|::StageBoundary = |ft|::stage_boundary_new(|ft|::STAGE_NATIVE_TARGET_LOWER_04, |ft|::STAGE_NATIVE_SELECT_05);
     let rule_bytes: [u8; 37] = "value_id_to_vregcse_many_to_one_merge";
     bufs.rule_spans[0u64] = |ft|::SliceSpan { offset: 0u32, count: 16u32 };
@@ -336,8 +333,7 @@ public machine test_escape_hatch_and_firewall_rejections(
     bufs: @mutable FactTransportTestBufs
 )
     satisfies FactTransportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Firewall A violation + backward boundary + invalid mask + unexplained loss + missing barriers/carriers
     let bad_boundary: |ft|::StageBoundary = |ft|::stage_boundary_new(|ft|::STAGE_PSI_OPTIMIZE, |ft|::STAGE_SOURCE_CHECK_06);
     let ev: |ft|::SupportingEvidenceKind = |ft|::evidence_contract_clause(1u32);
@@ -436,8 +432,7 @@ public machine test_multi_subject_blank_rule_and_parser_rejections(
     bufs: @mutable FactTransportTestBufs
 )
     satisfies FactTransportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let boundary: |ft|::StageBoundary = |ft|::stage_boundary_new(|ft|::STAGE_NATIVE_TARGET_LOWER_04, |ft|::STAGE_NATIVE_SELECT_05);
     let blank_bytes: [u8; 3] = "   ";
     bufs.rule_spans[0u64] = |ft|::SliceSpan { offset: 0u32, count: 3u32 };

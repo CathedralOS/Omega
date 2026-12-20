@@ -272,8 +272,7 @@ machine find_interned_place_step(
     idx: u64
 ) -> u64
     requires idx <= place_count
-    terminates by place_count - idx
-{
+    terminates by place_count - idx {
     match idx == place_count {
         true -> place_count,
         false ->
@@ -301,8 +300,7 @@ machine intern_path_step(
     place_count: u64
 ) -> InternPathOut
     requires offset <= seg_count
-    terminates by seg_count - offset
-{
+    terminates by seg_count - offset {
     match offset == seg_count {
         true -> InternPathOut {
                 status: REFUSAL_OK,
@@ -367,8 +365,7 @@ machine copy_ops_step(
     out_start: u64
 ) -> u64
     requires offset <= count
-    terminates by count - offset
-{
+    terminates by count - offset {
     match offset == count {
         true -> count,
         false -> {
@@ -408,8 +405,7 @@ machine emit_ends_at_position_step(
     revised_before: ProgramPoint
 ) -> EmitEndsAtPosOut
     requires end_cursor <= ends.length
-    terminates by ends.length - end_cursor
-{
+    terminates by ends.length - end_cursor {
     match end_cursor == ends.length {
         true ->
             EmitEndsAtPosOut {
@@ -529,8 +525,7 @@ machine rebuild_block_positions_step(
 ) -> RebuildBlockOut
     requires pos <= op_count
     requires end_cursor <= ends.length
-    terminates by op_count - pos
-{
+    terminates by op_count - pos {
     let emitted: EmitEndsAtPosOut = emit_ends_at_position_step(
         block.block_id,
         pos,
@@ -664,8 +659,7 @@ machine process_blocks_step(
     blocks.length
     requires end_cursor <= ends.length
     terminates by
-    blocks.length - block_idx
-{
+    blocks.length - block_idx {
     match block_idx == blocks.length {
         true ->
             ProcessBlocksOut {
@@ -808,8 +802,7 @@ machine is_relocated_sorted_step(
     idx: u64
 ) -> bool
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx == count || idx + 1u64 >= count {
         true -> true,
         false ->
@@ -830,8 +823,7 @@ machine relocated_sift_down(
     heap_len: u64
 )
     requires heap_len <= relocated.length && root_index < heap_len
-    terminates by heap_len - root_index
-{
+    terminates by heap_len - root_index {
     let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
     transition root_index < remaining_after_root {
         true -> {
@@ -867,8 +859,7 @@ machine relocated_heapify_loop(
     len: u64
 )
     requires len <= relocated.length && idx <= len
-    terminates by idx
-{
+    terminates by idx {
     transition idx > 0u64 {
         true -> {
             let parent: u64 = idx - 1u64;
@@ -884,8 +875,7 @@ machine relocated_extract_loop(
     end: u64
 )
     requires end <= relocated.length
-    terminates by end
-{
+    terminates by end {
     transition end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
@@ -904,8 +894,7 @@ machine sort_relocated_step(
     count: u64,
     _idx: u64
 ) -> u64
-    requires _idx <= count
-{
+    requires _idx <= count {
     let len: u64 = match count <= relocated.length {
         true -> count,
         false -> relocated.length
@@ -930,8 +919,7 @@ machine binary_search_relocated_step(
     hi: u64
 ) -> u64
     requires lo <= hi
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     match lo == hi {
         true -> count,
         false -> {
@@ -962,8 +950,7 @@ machine relocate_obligations_inplace_step(
     idx: u64
 ) -> u64
     requires idx <= obligations.length
-    terminates by obligations.length - idx
-{
+    terminates by obligations.length - idx {
     match idx == obligations.length {
         true -> obligations.length,
         false -> {
@@ -992,8 +979,7 @@ machine relocate_contracts_inplace_step(
     idx: u64
 ) -> u64
     requires idx <= contracts.length
-    terminates by contracts.length - idx
-{
+    terminates by contracts.length - idx {
     match idx == contracts.length {
         true -> contracts.length,
         false -> {
@@ -1186,8 +1172,7 @@ public machine find_unique_formation_loan(
         matched_id: u64
     ) -> UniqueLoanMatch
         requires idx <= loans.length
-        terminates by loans.length - idx
-    {
+        terminates by loans.length - idx {
         match idx >= loans.length {
             true ->
                 match has_match {
@@ -1351,8 +1336,7 @@ machine sparse_positions_sift_down(
     heap_len: u64
 )
     requires heap_len <= sparse_positions.length && root_index < heap_len
-    terminates by heap_len - root_index
-{
+    terminates by heap_len - root_index {
     let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
     transition root_index < remaining_after_root {
         true -> {
@@ -1388,8 +1372,7 @@ machine sparse_positions_heapify_loop(
     sparse_count: u64
 )
     requires sparse_count <= sparse_positions.length && idx <= sparse_count
-    terminates by idx
-{
+    terminates by idx {
     transition idx > 0u64 {
         true -> {
             let parent: u64 = idx - 1u64;
@@ -1405,8 +1388,7 @@ machine sparse_positions_extract_loop(
     end: u64
 )
     requires end <= sparse_positions.length
-    terminates by end
-{
+    terminates by end {
     transition end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
@@ -1426,8 +1408,7 @@ machine sort_sparse_positions_step(
     _cursor_index: u64
 ) -> u64
     requires sparse_count <= sparse_positions.length
-    requires _cursor_index <= sparse_count
-{
+    requires _cursor_index <= sparse_count {
     match sparse_count > 1u64 {
         true -> {
             sparse_positions_heapify_loop(sparse_positions, sparse_count / 2u64, sparse_count);
@@ -1445,8 +1426,7 @@ machine is_sparse_positions_sorted_step(
 ) -> bool
     requires sparse_count <= sparse_positions.length
     requires cursor_index <= sparse_count
-    terminates by sparse_count - cursor_index
-{
+    terminates by sparse_count - cursor_index {
     transition cursor_index >= sparse_count {
         true -> true,
         false ->
@@ -1483,8 +1463,7 @@ machine bsearch_sparse_position_step(
 ) -> DescriptorPosition
     requires low_index <= sparse_positions.length
     requires remaining_span <= sparse_positions.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> DescriptorPosition { present: false, block_id: 0u64, position: 0u64 },
         false -> {

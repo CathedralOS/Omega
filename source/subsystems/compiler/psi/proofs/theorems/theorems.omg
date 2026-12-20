@@ -129,8 +129,7 @@ machine check_data_subjects_numbered_step(
     requires start <= subjects.length
     requires len <= subjects.length - start
     requires subject_index <= len
-    terminates by len - subject_index
-{
+    terminates by len - subject_index {
     transition subject_index == len {
         true -> true,
         false -> {
@@ -150,8 +149,7 @@ public machine theorem_data_subjects_well_numbered(
     subjects: @[TheoremDataSubject]
 ) -> bool
     requires contract.data_subjects_start <= subjects.length
-    requires contract.data_subjects_len <= subjects.length - contract.data_subjects_start
-{
+    requires contract.data_subjects_len <= subjects.length - contract.data_subjects_start {
     check_data_subjects_numbered_step(subjects, contract.data_subjects_start, 0u64, contract.data_subjects_len)
 }
 

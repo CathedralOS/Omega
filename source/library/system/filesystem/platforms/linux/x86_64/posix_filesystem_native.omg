@@ -13,29 +13,34 @@ boundary trait PosixFilesystemLinuxX86ByteViews: |abi|::Calling<|byte_views|::Li
         buffer: @mutable [u8]
     ) -> i64
         reaches |authority|::FilesystemContentRead;
+
     machine write(
         fd: i32,
         bytes: @[u8]
     ) -> i64
         reaches |authority|::FilesystemContentWrite;
+
     machine pread64(
         fd: i32,
         buffer: @mutable [u8],
         offset: i64
     ) -> i64
         reaches |authority|::FilesystemContentRead;
+
     machine pwrite64(
         fd: i32,
         bytes: @[u8],
         offset: i64
     ) -> i64
         reaches |authority|::FilesystemContentWrite;
+
     machine readlinkat(
         dirfd: i32,
         path: @[u8; 4096],
         buffer: @mutable [u8]
     ) -> i64
         reaches |authority|::FilesystemMetadataQuery;
+
     machine getdents64(
         fd: i32,
         buffer: @mutable [u8]
@@ -51,39 +56,46 @@ boundary trait PosixFilesystemLinux: |abi|::Calling<|byte_views|::LinuxX86ByteVi
         mode: i32
     ) -> i32
         reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation;
+
     machine close(
         fd: i32
     ) -> i32
         reaches none;
+
     machine lseek(
         fd: i32,
         offset: i64,
         whence: i32
     ) -> i64
         reaches none;
+
     machine mkdirat(
         dirfd: i32,
         path: @[u8; 4096],
         mode: i32
     ) -> i32
         reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation;
+
     machine unlinkat(
         dirfd: i32,
         path: @[u8; 4096],
         flags: i32
     ) -> i32
         reaches |authority|::FilesystemNamespaceMutation;
+
     machine fchmodat(
         dirfd: i32,
         path: @[u8; 4096],
         mode: u32
     ) -> i32
         reaches |authority|::FilesystemMetadataMutation;
+
     machine fchmod(
         fd: i32,
         mode: u32
     ) -> i32
         reaches |authority|::FilesystemMetadataMutation;
+
     machine renameat(
         from_dirfd: i32,
         from: @[u8; 4096],
@@ -91,6 +103,7 @@ boundary trait PosixFilesystemLinux: |abi|::Calling<|byte_views|::LinuxX86ByteVi
         to: @[u8; 4096]
     ) -> i32
         reaches |authority|::FilesystemNamespaceMutation;
+
     machine linkat(
         from_dirfd: i32,
         from: @[u8; 4096],
@@ -99,12 +112,14 @@ boundary trait PosixFilesystemLinux: |abi|::Calling<|byte_views|::LinuxX86ByteVi
         flags: i32
     ) -> i32
         reaches |authority|::FilesystemNamespaceMutation;
+
     machine symlinkat(
         target: @[u8; 4096],
         link_dirfd: i32,
         link: @[u8; 4096]
     ) -> i32
         reaches |authority|::FilesystemNamespaceMutation;
+
     machine newfstatat(
         dirfd: i32,
         path: @[u8; 4096],
@@ -112,16 +127,19 @@ boundary trait PosixFilesystemLinux: |abi|::Calling<|byte_views|::LinuxX86ByteVi
         flags: i32
     ) -> i32
         reaches |authority|::FilesystemMetadataQuery;
+
     machine fstat(
         fd: i32,
         buffer: @mutable [u8; 144]
     ) -> i32
         reaches |authority|::FilesystemMetadataQuery;
+
     machine ftruncate(
         fd: i32,
         length: i64
     ) -> i32
         reaches |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation;
+
     machine utimensat(
         dirfd: i32,
         path: u64,
@@ -129,23 +147,28 @@ boundary trait PosixFilesystemLinux: |abi|::Calling<|byte_views|::LinuxX86ByteVi
         flags: i32
     ) -> i32
         reaches |authority|::FilesystemMetadataMutation;
+
     machine fsync(
         fd: i32
     ) -> i32
         reaches none;
+
     machine fdatasync(
         fd: i32
     ) -> i32
         reaches none;
+
     machine dup(
         fd: i32
     ) -> i32
         reaches none;
+
     machine flock(
         fd: i32,
         operation: i32
     ) -> i32
         reaches none;
+
     machine fchownat(
         dirfd: i32,
         path: @[u8; 4096],
@@ -154,6 +177,7 @@ boundary trait PosixFilesystemLinux: |abi|::Calling<|byte_views|::LinuxX86ByteVi
         flags: i32
     ) -> i32
         reaches |authority|::FilesystemMetadataMutation;
+
     machine fchown(
         fd: i32,
         uid: i32,
@@ -167,124 +191,124 @@ public LinuxX8664PosixFilesystemIo satisfies |linux_fs|::LinuxPosixFilesystemIo 
         fd: i32,
         buffer: @mutable [u8]
     ) -> i64
-        reaches |authority|::FilesystemContentRead
-    {
+        reaches |authority|::FilesystemContentRead {
         PosixFilesystemLinuxX86ByteViews::read(fd, buffer)
     }
+
     machine write(
         fd: i32,
         bytes: @[u8]
     ) -> i64
-        reaches |authority|::FilesystemContentWrite
-    {
+        reaches |authority|::FilesystemContentWrite {
         PosixFilesystemLinuxX86ByteViews::write(fd, bytes)
     }
+
     machine pread64(
         fd: i32,
         buffer: @mutable [u8],
         offset: i64
     ) -> i64
-        reaches |authority|::FilesystemContentRead
-    {
+        reaches |authority|::FilesystemContentRead {
         PosixFilesystemLinuxX86ByteViews::pread64(fd, buffer, offset)
     }
+
     machine pwrite64(
         fd: i32,
         bytes: @[u8],
         offset: i64
     ) -> i64
-        reaches |authority|::FilesystemContentWrite
-    {
+        reaches |authority|::FilesystemContentWrite {
         PosixFilesystemLinuxX86ByteViews::pwrite64(fd, bytes, offset)
     }
+
     machine readlinkat(
         dirfd: i32,
         path: @[u8; 4096],
         buffer: @mutable [u8]
     ) -> i64
-        reaches |authority|::FilesystemMetadataQuery
-    {
+        reaches |authority|::FilesystemMetadataQuery {
         PosixFilesystemLinuxX86ByteViews::readlinkat(dirfd, path, buffer)
     }
+
     machine getdents64(
         fd: i32,
         buffer: @mutable [u8]
     ) -> i64
-        reaches |authority|::DirectoryEnumeration
-    {
+        reaches |authority|::DirectoryEnumeration {
         PosixFilesystemLinuxX86ByteViews::getdents64(fd, buffer)
     }
+
     machine openat(
         dirfd: i32,
         path: @[u8; 4096],
         flags: i32,
         mode: i32
     ) -> i32
-        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-    {
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
         PosixFilesystemLinux::openat(dirfd, path, flags, mode)
     }
+
     machine close(
         fd: i32
     ) -> i32
-        reaches none
-    {
+        reaches none {
         PosixFilesystemLinux::close(fd)
     }
+
     machine lseek(
         fd: i32,
         offset: i64,
         whence: i32
     ) -> i64
-        reaches none
-    {
+        reaches none {
         PosixFilesystemLinux::lseek(fd, offset, whence)
     }
+
     machine mkdirat(
         dirfd: i32,
         path: @[u8; 4096],
         mode: i32
     ) -> i32
-        reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-    {
+        reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
         PosixFilesystemLinux::mkdirat(dirfd, path, mode)
     }
+
     machine unlinkat(
         dirfd: i32,
         path: @[u8; 4096],
         flags: i32
     ) -> i32
-        reaches |authority|::FilesystemNamespaceMutation
-    {
+        reaches |authority|::FilesystemNamespaceMutation {
         PosixFilesystemLinux::unlinkat(dirfd, path, flags)
     }
+
     machine fchmodat(
         dirfd: i32,
         path: @[u8; 4096],
         mode: u32
     ) -> i32
-        reaches |authority|::FilesystemMetadataMutation
-    {
+        reaches |authority|::FilesystemMetadataMutation {
         PosixFilesystemLinux::fchmodat(dirfd, path, mode)
     }
+
     machine fchmod(
         fd: i32,
         mode: u32
     ) -> i32
-        reaches |authority|::FilesystemMetadataMutation
-    {
+        reaches |authority|::FilesystemMetadataMutation {
         PosixFilesystemLinux::fchmod(fd, mode)
     }
+
     machine renameat(
         from_dirfd: i32,
         from: @[u8; 4096],
         to_dirfd: i32,
         to: @[u8; 4096]
     ) -> i32
-        reaches |authority|::FilesystemNamespaceMutation
-    {
+        reaches |authority|::FilesystemNamespaceMutation {
         PosixFilesystemLinux::renameat(from_dirfd, from, to_dirfd, to)
     }
+
     machine linkat(
         from_dirfd: i32,
         from: @[u8; 4096],
@@ -292,84 +316,84 @@ public LinuxX8664PosixFilesystemIo satisfies |linux_fs|::LinuxPosixFilesystemIo 
         to: @[u8; 4096],
         flags: i32
     ) -> i32
-        reaches |authority|::FilesystemNamespaceMutation
-    {
+        reaches |authority|::FilesystemNamespaceMutation {
         PosixFilesystemLinux::linkat(from_dirfd, from, to_dirfd, to, flags)
     }
+
     machine symlinkat(
         target: @[u8; 4096],
         link_dirfd: i32,
         link: @[u8; 4096]
     ) -> i32
-        reaches |authority|::FilesystemNamespaceMutation
-    {
+        reaches |authority|::FilesystemNamespaceMutation {
         PosixFilesystemLinux::symlinkat(target, link_dirfd, link)
     }
+
     machine newfstatat(
         dirfd: i32,
         path: @[u8; 4096],
         buffer: @mutable [u8; 144],
         flags: i32
     ) -> i32
-        reaches |authority|::FilesystemMetadataQuery
-    {
+        reaches |authority|::FilesystemMetadataQuery {
         PosixFilesystemLinux::newfstatat(dirfd, path, buffer, flags)
     }
+
     machine fstat(
         fd: i32,
         buffer: @mutable [u8; 144]
     ) -> i32
-        reaches |authority|::FilesystemMetadataQuery
-    {
+        reaches |authority|::FilesystemMetadataQuery {
         PosixFilesystemLinux::fstat(fd, buffer)
     }
+
     machine ftruncate(
         fd: i32,
         length: i64
     ) -> i32
-        reaches |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation
-    {
+        reaches |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation {
         PosixFilesystemLinux::ftruncate(fd, length)
     }
+
     machine utimensat(
         dirfd: i32,
         path: u64,
         times: @[u8; 32],
         flags: i32
     ) -> i32
-        reaches |authority|::FilesystemMetadataMutation
-    {
+        reaches |authority|::FilesystemMetadataMutation {
         PosixFilesystemLinux::utimensat(dirfd, path, times, flags)
     }
+
     machine fsync(
         fd: i32
     ) -> i32
-        reaches none
-    {
+        reaches none {
         PosixFilesystemLinux::fsync(fd)
     }
+
     machine fdatasync(
         fd: i32
     ) -> i32
-        reaches none
-    {
+        reaches none {
         PosixFilesystemLinux::fdatasync(fd)
     }
+
     machine dup(
         fd: i32
     ) -> i32
-        reaches none
-    {
+        reaches none {
         PosixFilesystemLinux::dup(fd)
     }
+
     machine flock(
         fd: i32,
         operation: i32
     ) -> i32
-        reaches none
-    {
+        reaches none {
         PosixFilesystemLinux::flock(fd, operation)
     }
+
     machine fchownat(
         dirfd: i32,
         path: @[u8; 4096],
@@ -377,17 +401,16 @@ public LinuxX8664PosixFilesystemIo satisfies |linux_fs|::LinuxPosixFilesystemIo 
         gid: i32,
         flags: i32
     ) -> i32
-        reaches |authority|::FilesystemMetadataMutation
-    {
+        reaches |authority|::FilesystemMetadataMutation {
         PosixFilesystemLinux::fchownat(dirfd, path, uid, gid, flags)
     }
+
     machine fchown(
         fd: i32,
         uid: i32,
         gid: i32
     ) -> i32
-        reaches |authority|::FilesystemMetadataMutation
-    {
+        reaches |authority|::FilesystemMetadataMutation {
         PosixFilesystemLinux::fchown(fd, uid, gid)
     }
 }

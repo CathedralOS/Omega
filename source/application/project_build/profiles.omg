@@ -25,8 +25,7 @@ public machine inspect(
     roots: @|parser|::ParsedRootItems,
     names: @mutable [|discovery|::Name]
 ) -> Catalog
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     mutable catalog: |discovery|::Catalog;
     transition collect(source, roots, 0, names, @mutable catalog) {
         false -> {
@@ -66,8 +65,7 @@ machine collect(
     catalog: @mutable |discovery|::Catalog
 ) -> bool
     requires index <= roots.count
-    terminates by roots.count - index
-{
+    terminates by roots.count - index {
     transition {
         index == roots.count -> true,
         index >= roots.items.length -> false,
@@ -93,8 +91,7 @@ public machine select_initial(
     requested: @[u8],
     entries: @mutable |planner|::EntryDeclarations
 ) -> bool
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     mutable names: [|discovery|::Name; |parser|::ROOT_ITEM_CAPACITY];
     transition inspect(command, path, source, roots, @mutable names[..]) {
         Catalog::Refused -> false,
@@ -121,8 +118,7 @@ public machine select_initial(
 machine report_error(
     command: Command
 )
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     match command {
         Command::List -> |err|::ErrorConsole::write("error: "),
         Command::Build -> |err|::ErrorConsole::write("\n  error: "),
@@ -137,8 +133,7 @@ machine report_names(
 )
     reaches |process|::StandardError
     requires index <= names.length
-    terminates by names.length - index
-{
+    terminates by names.length - index {
     transition index < names.length {
         false -> {},
         true -> {

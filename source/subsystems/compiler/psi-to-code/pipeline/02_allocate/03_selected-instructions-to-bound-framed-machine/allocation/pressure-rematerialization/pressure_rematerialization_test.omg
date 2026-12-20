@@ -12,8 +12,7 @@ public trait Stage03PressureRematerializationTests {
 public data Stage03PressureRematerializationTestFn = machine() crashes? Trap;
 
 public machine run_pressure_rematerialization_test<const Test: Stage03PressureRematerializationTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
@@ -21,8 +20,7 @@ machine assert_true(
     cond: bool
 )
     ensures cond
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -34,8 +32,7 @@ machine assert_true(
 // Test 1: O(N) bitset dense instruction-ID validation accepts permutations and rejects duplicates/gaps/overflow.
 public machine test_dense_instruction_id_bitset_validation()
     satisfies Stage03PressureRematerializationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable seen: [u64; 2] = [0u64, 0u64];
     let perm_ok: [u64; 5] = [3u64, 0u64, 4u64, 1u64, 2u64];
     assert_true(|cs|::validate_dense_instruction_ids(@perm_ok[..], 5u64, @mutable seen[..]));
@@ -55,8 +52,7 @@ public machine test_dense_instruction_id_bitset_validation()
 // Test 2: Candidate action derivation enforces policy arity, ordering, prior def, and unique flexible use.
 public machine test_candidate_action_policy_arity_and_validation()
     satisfies Stage03PressureRematerializationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let future_uses: [|cs|::FutureUseRow; 2] = [
         |cs|::FutureUseRow {
             block_id: 2u64,
@@ -132,8 +128,7 @@ public machine test_candidate_action_policy_arity_and_validation()
 // Test 3: Application rewrites targeted uses, shifts boundary settlements >= insertion_index, and inserts MaterializeI64.
 public machine test_apply_rewrites_shifts_settlements_and_inserts()
     satisfies Stage03PressureRematerializationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let future_uses: [|cs|::FutureUseRow; 2] = [
         |cs|::FutureUseRow {
             block_id: 2u64,
@@ -226,8 +221,7 @@ public machine test_apply_rewrites_shifts_settlements_and_inserts()
 // Test 4: Terminator-targeted rematerialization appends before terminator + work budget admission.
 public machine test_terminator_apply_and_work_budget()
     satisfies Stage03PressureRematerializationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let future_uses: [|cs|::FutureUseRow; 1] = [|cs|::FutureUseRow { block_id: 1u64, point: 20u64, instruction_id: 9u64, operand_slot: 0u64 }];
     let action: |cs|::DerivedAction = |cs|::DerivedAction {
         outcome: |cs|::OUTCOME_ACTION,
@@ -302,8 +296,7 @@ public machine test_terminator_apply_and_work_budget()
 // Test 5: Fail-closed bounds, policy, u32 ID overflow, atomic rewrite refusal, and settlement overflow checks.
 public machine test_pressure_rematerialization_fail_closed_guards()
     satisfies Stage03PressureRematerializationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let future_uses: [|cs|::FutureUseRow; 2] = [
         |cs|::FutureUseRow {
             block_id: 2u64,
@@ -552,8 +545,7 @@ public machine test_pressure_rematerialization_fail_closed_guards()
 
 public machine test_pressure_rematerialization_entrypoints_wiring()
     satisfies Stage03PressureRematerializationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|ep|::pressure_remat_sat_add_u64(3u64, 4u64) == 7u64);
     let ids_ok: [u64; 2] = [0u64, 1u64];
     let ids_dup: [u64; 2] = [0u64, 0u64];

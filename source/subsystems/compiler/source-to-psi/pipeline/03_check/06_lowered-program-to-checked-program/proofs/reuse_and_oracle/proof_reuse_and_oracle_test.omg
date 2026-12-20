@@ -21,8 +21,7 @@ public trait ProofReuseAndOracleTests {
 public data ProofReuseOracleTestFunction = machine(workspace: @mutable ProofReuseOracleWorkspace) crashes? Trap;
 
 public machine with_proof_reuse_oracle_workspace<const Test: ProofReuseOracleTestFunction>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: ProofReuseOracleWorkspace;
     Test(@mutable workspace);
 }
@@ -30,8 +29,7 @@ public machine with_proof_reuse_oracle_workspace<const Test: ProofReuseOracleTes
 machine require_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         _ -> {
@@ -44,8 +42,7 @@ public machine test_transported_proof_index_preserves_dag_sharing(
     workspace: @mutable ProofReuseOracleWorkspace
 )
     satisfies ProofReuseAndOracleTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_count: u64 = |tables|::table_clear_buckets(@mutable workspace.transport_buckets[..]);
 
     let miss: |tables|::TransportedProofLookup = |tables|::transported_proof_index_get(
@@ -92,8 +89,7 @@ public machine test_storage_index_oracle_relation_and_extent_filtered_fixed_inde
     workspace: @mutable ProofReuseOracleWorkspace
 )
     satisfies ProofReuseAndOracleTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_relations: u64 = |tables|::table_clear_buckets(@mutable workspace.relation_buckets[..]);
     let empty_fixed: u64 = |tables|::table_clear_buckets(@mutable workspace.fixed_index_buckets[..]);
 
@@ -184,8 +180,7 @@ public machine test_wired_reuse_and_oracle_entrypoints(
     workspace: @mutable ProofReuseOracleWorkspace
 )
     satisfies ProofReuseAndOracleTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let h1: u64 = |ep|::reuse_hash_node_address(42u64);
     let h2: u64 = |ep|::reuse_hash_node_address(43u64);
     require_true(h1 == |ep|::reuse_hash_node_address(42u64) && h1 != h2);
@@ -206,8 +201,7 @@ machine fill_transport_prime_loop(
     requires entry_count <= entries.length && entry_count <= next_index && next_index <= limit && limit <= 100u64
     ensures result <= entries.length
     crashes? Trap
-    terminates by limit - next_index
-{
+    terminates by limit - next_index {
     match next_index < limit {
         false -> entry_count,
         true -> {
@@ -232,8 +226,7 @@ machine verify_transport_prime_loop(
 )
     requires entry_count <= entries.length && next_index <= limit && limit <= 100u64
     crashes? Trap
-    terminates by limit - next_index
-{
+    terminates by limit - next_index {
     match next_index < limit {
         false -> {},
         true -> {
@@ -255,8 +248,7 @@ machine fill_relation_prime_loop(
     requires entry_count <= entries.length && entry_count <= next_index && next_index <= limit && limit <= 100u64
     ensures result <= entries.length
     crashes? Trap
-    terminates by limit - next_index
-{
+    terminates by limit - next_index {
     match next_index < limit {
         false -> entry_count,
         true -> {
@@ -286,8 +278,7 @@ machine verify_relation_prime_loop(
 )
     requires entry_count <= entries.length && next_index <= limit && limit <= 100u64
     crashes? Trap
-    terminates by limit - next_index
-{
+    terminates by limit - next_index {
     match next_index < limit {
         false -> {},
         true -> {
@@ -314,8 +305,7 @@ machine fill_fixed_prime_loop(
     requires entry_count <= entries.length && entry_count <= next_index && next_index <= limit && limit <= 100u64
     ensures result <= entries.length
     crashes? Trap
-    terminates by limit - next_index
-{
+    terminates by limit - next_index {
     match next_index < limit {
         false -> entry_count,
         true -> {
@@ -343,8 +333,7 @@ machine verify_fixed_prime_loop(
 )
     requires entry_count <= entries.length && next_index <= limit && limit <= 100u64
     crashes? Trap
-    terminates by limit - next_index
-{
+    terminates by limit - next_index {
     match next_index < limit {
         false -> {},
         true -> {
@@ -363,8 +352,7 @@ public machine test_prime_capacity_full_load_and_wired_table_entrypoints(
     workspace: @mutable ProofReuseOracleWorkspace
 )
     satisfies ProofReuseAndOracleTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. TransportedProofIndex with prime 11-bucket slice filled to 100% load.
     let t_zero: u64 = |ep|::reuse_table_clear_buckets(@mutable workspace.transport_buckets[0u64..11u64]);
     let t_count: u64 = fill_transport_prime_loop(

@@ -30,8 +30,7 @@ machine zero_states_loop(
 )
     requires count <= states.length && idx <= count
     reaches none
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             states[idx] = 0u8;
@@ -54,8 +53,7 @@ machine walk_dfs_loop(
     requires package_count <= edge_ranges.length && package_count <= states.length && package_count <= stack.length
     requires stack_depth <= package_count
     reaches none
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     match stack_depth == 0u64 {
         true ->
             match visited_count == package_count {
@@ -177,8 +175,7 @@ public machine validate_subject_csr_walk_with_scratch(
     states: @mutable [u8],
     stack: @mutable [WalkFrame]
 ) -> u8
-    reaches none
-{
+    reaches none {
     match package_count == 0u64 || package_count > MAX_UNBOUNDED_WALK_PACKAGES || package_count > edge_ranges.length || package_count > states.length
             || package_count > stack.length || root_index >= package_count {
         true -> WALK_ERR_INVALID_GRAPH,
@@ -221,8 +218,7 @@ public machine validate_subject_csr_walk(
     edge_ranges: @[PackageEdgeRange],
     edge_targets: @[u64]
 ) -> u8
-    reaches none
-{
+    reaches none {
     match package_count > MAX_WALK_PACKAGES {
         true -> WALK_ERR_INVALID_GRAPH,
         false -> {

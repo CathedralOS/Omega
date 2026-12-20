@@ -125,8 +125,7 @@ public machine find_operand_footprint(
         target: u16
     ) -> OptFootprintIndex
         requires i <= end && end <= pool.length
-        terminates by end - i
-    {
+        terminates by end - i {
         match i < end {
             false -> OptFootprintIndex { found: false, index: 0u64 },
             _ ->
@@ -155,8 +154,7 @@ public machine count_function_instructions(
     ) -> u64
         requires i <= end && end <=
         blocks.length
-        terminates by end - i
-    {
+        terminates by end - i {
         match i < end {
             false -> acc,
             _ -> {

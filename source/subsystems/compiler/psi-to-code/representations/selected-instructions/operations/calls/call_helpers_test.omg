@@ -20,8 +20,7 @@ public trait CallHelpersTests {
 public data CallHelpersTestFn = machine(bufs: @mutable CallHelpersTestBufs) crashes? Trap;
 
 public machine with_call_helpers_bufs<const Test: CallHelpersTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CallHelpersTestBufs;
     Test(@mutable bufs);
 }
@@ -29,17 +28,17 @@ public machine with_call_helpers_bufs<const Test: CallHelpersTestFn>()
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -48,8 +47,7 @@ public machine test_inline_call_path_execution_order_and_grouping_independence(
     bufs: @mutable CallHelpersTestBufs
 )
     satisfies CallHelpersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty: |ch|::InlineCallPath = |ch|::inline_path_empty();
     require_true(|ch|::inline_path_is_empty(empty));
     require_true(|ch|::inline_path_eq(@bufs.arena, empty, empty, @mutable bufs.flat_a, @mutable bufs.flat_b));
@@ -96,8 +94,7 @@ machine build_left_chain_slices(
 ) -> |ch|::InlinePathPushResult
     requires node_count <= nodes.length && idx <= total && total <= 256u64
     ensures result.node_count <= nodes.length
-    terminates by total - idx
-{
+    terminates by total - idx {
     match idx < total {
         false -> |ch|::InlinePathPushResult { some: true, path: cur, node_count: node_count },
         true -> {
@@ -126,8 +123,7 @@ machine build_right_chain_slices(
 ) -> |ch|::InlinePathPushResult
     requires node_count <= nodes.length && remaining <= 256u64
     ensures result.node_count <= nodes.length
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> |ch|::InlinePathPushResult { some: true, path: cur, node_count: node_count },
         false -> {
@@ -153,8 +149,7 @@ public machine test_inline_call_path_unbounded_slices_above_64_nodes(
     bufs: @mutable CallHelpersTestBufs
 )
     satisfies CallHelpersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let _unused: u64 = bufs.arena.count;
     mutable nodes: [|ch|::ExpansionNode; 256];
     let empty: |ch|::InlineCallPath = |ch|::inline_path_empty();
@@ -222,8 +217,7 @@ public machine test_private_inputs_dynamic_and_tail_call_instantiation(
     bufs: @mutable CallHelpersTestBufs
 )
     satisfies CallHelpersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let _unused: u64 = bufs.arena.count;
     // Build an AArch64 physical model with x0 (id 0, mask 1), x1 (id 1, mask 2),
     // x16 selector (id 16, mask 1<<16), x19 owner (id 19, mask 1<<19), x30 link (mask 1<<30).

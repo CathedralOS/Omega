@@ -10,16 +10,14 @@ public trait InterruptInstallationGuardsTests {
 public data InterruptInstallationGuardsTestFn = machine() crashes? Trap;
 
 public machine run_interrupt_installation_guards_test<const Test: InterruptInstallationGuardsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -30,8 +28,7 @@ machine assert_true(
 
 public machine test_roster_layout_and_simultaneous_pairs()
     satisfies InterruptInstallationGuardsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|ig|::validate_installation_roster_len(6u64));
     assert_true(|ig|::validate_installation_roster_len(7u64));
     assert_true(!|ig|::validate_installation_roster_len(5u64));
@@ -83,8 +80,7 @@ public machine test_roster_layout_and_simultaneous_pairs()
 
 public machine test_x86_vector_frames_and_runtime_stack_bounds()
     satisfies InterruptInstallationGuardsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Vector 14 (#PF) has error code; vector 32 (external IRQ) does not.
     assert_true(|ig|::x86_vector_has_error_code(14u64));
     assert_true(!|ig|::x86_vector_has_error_code(32u64));
@@ -205,8 +201,7 @@ machine eval_gate_attr_body_loop(
     requires body_len <= insts.length
     requires idx <= body_len
     requires reg_vals.length >= 32u64
-    terminates by body_len - idx
-{
+    terminates by body_len - idx {
     match idx >= body_len {
         true -> true,
         false -> {
@@ -263,8 +258,7 @@ machine verify_all_256_gate_bytes_loop(
 ) -> bool
     requires body_len <= insts.length
     requires byte_val <= 256u64
-    terminates by 256u64 - byte_val
-{
+    terminates by 256u64 - byte_val {
     match byte_val >= 256u64 {
         true -> true,
         false -> {
@@ -288,8 +282,7 @@ machine verify_all_256_gate_bytes_loop(
 
 public machine test_gate_attributes_accepts_only_dpl0_and_dpl3_across_all_256_bytes()
     satisfies InterruptInstallationGuardsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable st: |igl|::IgState = |igl|::new_ig_state(test_ig_keys(), 2u32, 0u32, 2u32);
     mutable insts: [|igl|::IgInst; 16];
     mutable blocks: [|igl|::IgBlock; 4];
@@ -379,8 +372,7 @@ machine sample_dedicated_entry(
 
 public machine test_with_validated_full_pipeline_and_negative_twins()
     satisfies InterruptInstallationGuardsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable st: |igl|::IgState = |igl|::new_ig_state(test_ig_keys(), 20u32, 0u32, 2u32);
     mutable insts: [|igl|::IgInst; 1024];
     mutable blocks: [|igl|::IgBlock; 256];
@@ -552,8 +544,7 @@ public machine test_with_validated_full_pipeline_and_negative_twins()
 
 public machine test_wired_interrupt_installation_guards_entrypoints()
     satisfies InterruptInstallationGuardsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|ep|::interrupt_guards_validate_roster_len(6u64));
     assert_true(!|ep|::interrupt_guards_validate_roster_len(5u64));
     assert_true(|ep|::interrupt_guards_status_is_ok(|igl|::IgStatus::Ok));

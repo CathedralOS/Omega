@@ -8,8 +8,7 @@ public trait PrivateCellsEngineTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -20,8 +19,7 @@ machine assert_true(
 
 public machine test_modes_recursion_and_registrar_dfs()
     satisfies PrivateCellsEngineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|pce|::should_skip_private_wait_check(false, false, true, false));
     assert_true(!|pce|::should_skip_private_wait_check(false, true, true, false));
     assert_true(|pce|::initial_serial_mode(|pce|::SCOPE_EXECUTABLE, false, false, false));
@@ -56,8 +54,7 @@ public machine test_modes_recursion_and_registrar_dfs()
 
 public machine test_async_intersection_and_unsigned_bounds()
     satisfies PrivateCellsEngineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable common: [u64; 4] = [1u64, 3u64, 5u64, 7u64];
     let exit2: [u64; 3] = [2u64, 3u64, 7u64];
     let n1: u64 = |pce|::intersect_async_shared(@mutable common[..], 4u64, @exit2[..]);
@@ -82,8 +79,7 @@ public machine test_async_intersection_and_unsigned_bounds()
 
 public machine test_fail_closed_registrar_bfs_bounds_and_blocked_cause()
     satisfies PrivateCellsEngineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Unknown blocked cause normalizes to FAIL_UNPROVED.
     assert_true(|pce|::normalize_blocked_cause(true, 99u8) == |pce|::FAIL_UNPROVED);
     assert_true(|pce|::normalize_blocked_cause(false, 99u8) == |pce|::FAIL_UNPROVED);

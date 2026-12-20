@@ -74,6 +74,7 @@ public data ExitSourceRequirementsView [copy] {
 
 public data ExitFunctionRequirements [copy] {
     machine: u64;
+
     blocks: |lay|::SliceRange;
 }
 
@@ -121,7 +122,9 @@ public machine exit_requirements_function(
     match machine > 0u64 && (machine -1u64) < functions.length {
         true -> {
             let idx: u64 =
+
             machine -1u64;
+
             match functions[idx].machine == machine {
                 true -> |lay|::OptIndex { found: true, index: idx },
                 _ -> walk(functions, machine, 0u64)
@@ -136,8 +139,7 @@ public machine exit_requirements_function(
         i: u64
     ) -> |lay|::OptIndex
         requires i <= functions.length
-        terminates by functions.length - i
-    {
+        terminates by functions.length - i {
         transition i < functions.length {
             true ->
                 match functions[i].machine == machine {

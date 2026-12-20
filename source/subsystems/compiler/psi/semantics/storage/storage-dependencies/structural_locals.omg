@@ -46,8 +46,7 @@ machine scan_unique_decl_step(
 ) -> DeclMatchAcc
     requires idx <= len
     requires len <= types.length
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx == len || acc.count > 1u64 {
         true -> acc,
         false -> {
@@ -67,8 +66,7 @@ machine all_projected_start_with_referent_step(
 ) -> bool
     requires idx <= end
     requires end <= projected.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx == end {
         true -> true,
         false -> {
@@ -87,8 +85,7 @@ machine all_projected_are_element_step(
 ) -> bool
     requires idx <= end
     requires end <= projected.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx == end {
         true -> true,
         false -> {
@@ -107,8 +104,7 @@ machine check_projected_contents(
     len: u64
 ) -> bool
     requires start <= projected.length
-    requires len <= projected.length - start
-{
+    requires len <= projected.length - start {
     let is_record_like: bool = shape_kind == |sd|::SHAPE_RECORD || shape_kind == |sd|::SHAPE_SUM || shape_kind == |sd|::SHAPE_MIXED;
     transition is_record_like {
         true -> true,
@@ -137,8 +133,7 @@ public machine validate_vacant_structural_local(
 ) -> u8
     requires types_len <= types.length
     requires res.projected_start <= projected.length
-    requires res.projected_len <= projected.length - res.projected_start
-{
+    requires res.projected_len <= projected.length - res.projected_start {
     let m: DeclMatchAcc = scan_unique_decl_step(types, 0u64, types_len, res.structural_type, DeclMatchAcc { count: 0u64, shape_kind: 0u8 });
     transition m.count == 0u64 {
         true -> LOCAL_ERR_MISSING_DECL,

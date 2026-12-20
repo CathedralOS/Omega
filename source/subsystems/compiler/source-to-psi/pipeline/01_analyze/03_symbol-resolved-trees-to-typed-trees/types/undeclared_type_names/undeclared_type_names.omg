@@ -59,8 +59,7 @@ machine scan_plain_path_loop(
     segment_length: u64
 ) -> bool
     requires byte_index <= spelled.length
-    terminates by spelled.length - byte_index
-{
+    terminates by spelled.length - byte_index {
     transition byte_index < spelled.length {
         false -> (segment_length > 0u64),
         true -> {
@@ -94,8 +93,7 @@ machine unwrap_type_ref_loop(
     node_index: u64,
     remaining_steps: u64
 ) -> UnresolvedTypeResult
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition remaining_steps > 0u64 {
         false -> UnresolvedTypeResult { found: false, name_id: 0u64 },
         true ->
@@ -132,8 +130,7 @@ machine walk_enclosing_declaration_loop(
     symbol_index: u64,
     remaining_steps: u64
 ) -> EnclosingDeclarationResult
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition remaining_steps > 0u64 {
         false -> EnclosingDeclarationResult { found: false, declaration_index: 0u64 },
         true ->

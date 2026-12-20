@@ -8,16 +8,14 @@ public trait ForwardFixedViewsTests {
 public data ForwardFixedViewsTestFn = machine() crashes? Trap;
 
 public machine run_forward_fixed_views_test<const Test: ForwardFixedViewsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -118,8 +116,7 @@ machine empty_alias(
 
 public machine test_entry_param_forward_and_dead_copy_compaction()
     satisfies ForwardFixedViewsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // v0: entry param pinned to x0 (view=10, mask=1).
     // inst0: v1 = copy v0 (saved copy, 1 use -> becomes dead after forward!)
     // inst1: v2 = copy v1 (reload for call arg in x0, used at inst2 with fixed view=10)
@@ -203,8 +200,7 @@ public machine test_entry_param_forward_and_dead_copy_compaction()
 
 public machine test_clobber_and_normalized_foreign_call_guards()
     satisfies ForwardFixedViewsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Intervening clobber of x0 between reload copy (inst1) and call (inst3) must block forwarding.
     mutable vregs: [|ffv|::VregInfo; 4] = [
         |ffv|::VregInfo {
@@ -367,8 +363,7 @@ public machine test_clobber_and_normalized_foreign_call_guards()
 
 public machine test_multi_view_dst_invalidation_and_no_view_guard()
     satisfies ForwardFixedViewsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // NO_VIEW must not conflict with NO_VIEW when both masks are zero.
     assert_true(!|ffv|::views_conflict(|ffv|::NO_VIEW, 0u64, |ffv|::NO_VIEW, 0u64));
     assert_true(|ffv|::views_conflict(10u64, 0u64, 10u64, 0u64));
@@ -509,8 +504,7 @@ public machine test_multi_view_dst_invalidation_and_no_view_guard()
 
 public machine test_fail_closed_oob_and_zero_mask_guards()
     satisfies ForwardFixedViewsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Zero-mask entry fixed view must NOT seed a source (would evade clobber checks).
     mutable zero_vregs: [|ffv|::VregInfo; 4] = [
         |ffv|::VregInfo {
@@ -642,8 +636,7 @@ public machine test_fail_closed_oob_and_zero_mask_guards()
 
 public machine test_entry_defined_guards_in_forward_fixed_views()
     satisfies ForwardFixedViewsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable sources: [|ffv|::FixedSourceEntry; 4] = [empty_src(), empty_src(), empty_src(), empty_src()];
     mutable aliases: [|ffv|::FixedAliasEntry; 4] = [empty_alias(), empty_alias(), empty_alias(), empty_alias()];
     mutable dead_copies: [bool; 4] = [false, false, false, false];

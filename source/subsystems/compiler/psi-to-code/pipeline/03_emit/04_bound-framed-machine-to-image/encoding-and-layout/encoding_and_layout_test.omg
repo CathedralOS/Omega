@@ -40,16 +40,14 @@ public trait EncodingAndLayoutTests {
 public data EncodingAndLayoutTestFn = machine() crashes? Trap;
 
 public machine run_encoding_and_layout_test<const Test: EncodingAndLayoutTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -59,16 +57,14 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_cascading_x86_branch_relaxation()
     satisfies EncodingAndLayoutTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 3 blocks:
     //   B0: 6B conditional branch to B2 (fallthrough B1)
     //   B1: 122B body + 6B conditional branch to B2 (fallthrough B2)
@@ -172,8 +168,7 @@ public machine test_cascading_x86_branch_relaxation()
 
 public machine test_fallthrough_elision_and_relative_branches()
     satisfies EncodingAndLayoutTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Fallthrough jump at end of B0 -> B1 (5B -> 0B) reflows B1 from offset 8 to offset 3.
     mutable blocks: [|br|::BlockLayout; 2] = [
         |br|::BlockLayout {
@@ -410,8 +405,7 @@ public machine test_fallthrough_elision_and_relative_branches()
 
 public machine test_jump_threading_chains_and_cycles()
     satisfies EncodingAndLayoutTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 5 blocks (unsorted IDs to test sorted index lookup):
     //   B50 (offset 0): conditional jump -> B20 (trampoline -> B10 -> B40)
     //   B20 (offset 10): single direct x86 jmp -> B10
@@ -556,8 +550,7 @@ public machine test_jump_threading_chains_and_cycles()
 
 public machine test_branch_patching_widening_and_order()
     satisfies EncodingAndLayoutTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Frame-application widening: B0 has a 2B short x86 conditional branch to B2
     // across a 130B body in B1 (target offset 132, ref = 2, disp = 130 > 127!).
     // Widening grows B0's branch 2B -> 6B (+4B insertion at position 2), shifting
@@ -855,8 +848,7 @@ public machine test_branch_patching_widening_and_order()
         i: u64
     )
         requires i <= rows.length && rows.length == 40u64
-        terminates by rows.length - i
-    {
+        terminates by rows.length - i {
         transition i < rows.length {
             false -> {},
             true -> {
@@ -883,8 +875,7 @@ public machine test_branch_patching_widening_and_order()
 
 public machine test_text_placement_dense_calls_trampolines_and_fields()
     satisfies EncodingAndLayoutTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Dense function offset placement + alignment & duplicate detection.
     let ids: [u32; 3] = [0u32, 2u32, 1u32];
     let sizes: [u64; 3] = [16u64, 12u64, 8u64];
@@ -985,8 +976,7 @@ public machine test_text_placement_dense_calls_trampolines_and_fields()
 
 public machine test_post_alloc_latency_scheduler_and_aliasing()
     satisfies EncodingAndLayoutTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable ws: |pas|::SchedulerWorkspace;
 
     // 1. Memory aliasing checks: same-base disjoint vs overlapping vs modified base vs unknown.
@@ -1146,8 +1136,7 @@ public machine test_post_alloc_latency_scheduler_and_aliasing()
 
 public machine test_spill_reload_matchers_escape_and_cfg_dataflow()
     satisfies EncodingAndLayoutTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. x86-64 RSP load/store matchers (disp0, disp8 signed, disp32 signed) & mov r64,r64 roundtrip.
     let x86_ld0: [u8; 4] = [0x48u8, 0x8bu8, 0x04u8, 0x24u8]; // mov rax, [rsp]
     let m0: |sr|::X86MemMatch = |sr|::match_x86_64_load_rsp64(@x86_ld0[..]);
@@ -1433,8 +1422,7 @@ public machine test_spill_reload_matchers_escape_and_cfg_dataflow()
 
 public machine test_aarch64_ldpstp_pairing_post_index_and_streaming()
     satisfies EncodingAndLayoutTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Streaming vector loads: ldr q0,[x0]; add x0,x0,#16; ldr q1,[x0]; add x0,x0,#16 -> ldp q0,q1,[x0],#32
     mutable stream: [u32; 4] = [0x3dc0_0000u32, 0x9100_4000u32, 0x3dc0_0001u32, 0x9100_4000u32];
     require_true(!|ldp|::pair_loads_and_stores(@mutable stream[..]));
@@ -1526,8 +1514,7 @@ public machine test_aarch64_ldpstp_pairing_post_index_and_streaming()
 // 1:1 port of function alignment padding & branch evidence suffix construction (#13498).
 public machine test_function_alignment_padding_and_x86_nops()
     satisfies EncodingAndLayoutTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let x86_0: |tplace|::PaddedByteCountResult = |tplace|::padded_function_byte_count(|tp|::ARCH_X86_64, 0u64);
     let x86_5: |tplace|::PaddedByteCountResult = |tplace|::padded_function_byte_count(|tp|::ARCH_X86_64, 5u64);
     let x86_16: |tplace|::PaddedByteCountResult = |tplace|::padded_function_byte_count(|tp|::ARCH_X86_64, 16u64);
@@ -1574,8 +1561,7 @@ public machine test_function_alignment_padding_and_x86_nops()
 
 public machine test_post_alloc_decoders_and_x86_liveness()
     satisfies EncodingAndLayoutTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. AArch64 single-register unsigned-offset ldr/str decoding.
     // `ldr x1, [sp, #16]` => 0xf9400be1 (imm12 = 2, rn = 31, rt = 1).
     let ldr_x1: |pdl|::Aarch64SingleMemOp = |pdl|::decode_aarch64_single_mem_op(0xf9400be1u32);
@@ -1692,8 +1678,7 @@ public machine test_post_alloc_decoders_and_x86_liveness()
 
 public machine test_publication_and_control_encoding()
     satisfies EncodingAndLayoutTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Bridge call relocation + foreign adapter export BLAKE3 commitment & Mach-O/ELF prefixing.
     let x86_reloc: |pce|::BridgeCallRelocation = |pce|::bridge_call_relocation_from_field(|pce|::ADAPTER_CALL_X86_REL32, 12u64);
     require_true(x86_reloc.offset == 12u64 && x86_reloc.relocation_kind == |pce|::RELOC_X86_64_RELATIVE32);
@@ -1919,8 +1904,7 @@ public machine test_publication_and_control_encoding()
 
 public machine test_post_alloc_liveness_worklist_matches_fixpoint()
     satisfies EncodingAndLayoutTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // B0 -> B1; B1 -> {B2, B3}; B2 -> B1; B3 exits with bit 0 live.
     let rows: [|pdl|::BlockLivenessRow; 4] = [
         |pdl|::BlockLivenessRow {
@@ -1984,8 +1968,7 @@ public machine test_post_alloc_liveness_worklist_matches_fixpoint()
 
 public machine test_resolve_layout_stage04_body_and_entry_pipelines()
     satisfies EncodingAndLayoutTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let header: |resolve_views|::BaselineHeaderInput = |resolve_views|::BaselineHeaderInput {
         pre_layout_machine: 1u64,
         input_machine: 1u64,
@@ -2188,8 +2171,7 @@ public machine test_resolve_layout_stage04_body_and_entry_pipelines()
 
 public machine test_spill_reload_fail_closed_sp_writes_untracked_copy_and_oob_succ()
     satisfies EncodingAndLayoutTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let no_esc: |sr|::StackEscapeSummary = |sr|::StackEscapeSummary { any_escape: false, unknown_escape: false };
     let no_ranges: [|sr|::EscapeRange; 0] = [];
     let slot16: |sr|::SlotKey = |sr|::SlotKey { offset: 16i32, size: 8u8 };
@@ -2330,8 +2312,7 @@ public machine test_spill_reload_fail_closed_sp_writes_untracked_copy_and_oob_su
 
 public machine test_post_alloc_decode_and_liveness_fail_closed()
     satisfies EncodingAndLayoutTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 0x66 without REX.W forces 16-bit partial-register operand size and must decode as a barrier.
     let xor_ax: [u8; 3] = [0x66u8, 0x31u8, 0xc0u8];
     let d_xor_ax: |pdl|::DecodedX86Insn = |pdl|::decode_x86_64_insn(@xor_ax[..]);
@@ -2435,8 +2416,7 @@ public machine test_post_alloc_decode_and_liveness_fail_closed()
 
 public machine test_aarch64_ldpstp_fail_closed_encoders_and_decoder()
     satisfies EncodingAndLayoutTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. encode_ldp_stp rejects invalid class_kind, OOB registers, and load with rt1 == rt2 (stores may duplicate).
     require_true(!|ldp|::encode_ldp_stp(true, |ldp|::PREG_NONE, 0u32, 1u32, 31u32, 0i64).some);
     require_true(!|ldp|::encode_ldp_stp(false, 9u8, 0u32, 1u32, 31u32, 0i64).some);
@@ -2538,8 +2518,7 @@ public machine test_aarch64_ldpstp_fail_closed_encoders_and_decoder()
 
 public machine test_branch_relaxation_and_patching_fail_closed()
     satisfies EncodingAndLayoutTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let zero_inst: |br|::InstRow = |br|::InstRow {
         inst_id: 1u64,
         offset: 0u64,
@@ -2852,8 +2831,7 @@ public machine test_branch_relaxation_and_patching_fail_closed()
 
 public machine test_branch_patching_threading_and_relaxation_fail_closed()
     satisfies EncodingAndLayoutTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. AArch64 8-byte widened conditional (`b.<inv> #8; b target`) measures its 26-bit
     // displacement from `row_offset + 4` (`[-134217728, 134217724]`, 4-byte aligned).
     require_true(!|bp|::cond_branch_reaches(|tp|::ARCH_AARCH64, 134217728u64, 8u64, 0u64));
@@ -3114,8 +3092,7 @@ public machine test_branch_patching_threading_and_relaxation_fail_closed()
 
 public machine test_jump_threading_and_branch_patching_above_32_with_scratch()
     satisfies EncodingAndLayoutTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 36-block jump-threading trampoline chain (> MAX_THREAD_BLOCKS = 32):
     // B0 (cond -> B1) -> B1 (jmp B2) -> ... -> B34 (jmp B35) -> B35 (non-trampoline at offset 350).
     mutable tblocks: [|jt|::ThreadBlock; 36];
@@ -3200,8 +3177,7 @@ public machine test_jump_threading_and_branch_patching_above_32_with_scratch()
     )
         requires
         blocks.length == 36u64 && insts.length == 36u64 && exits.length == 36u64 && i <= 36u64
-        terminates by 36u64 - i
-    {
+        terminates by 36u64 - i {
         transition i < 36u64 {
             true -> {
                 blocks[i] = |jt|::ThreadBlock {
@@ -3254,8 +3230,7 @@ public machine test_jump_threading_and_branch_patching_above_32_with_scratch()
     )
         requires
         blocks.length == 36u64 && insts.length == 34u64 && insertions.length == 34u64 && i <= 34u64
-        terminates by 34u64 - i
-    {
+        terminates by 34u64 - i {
         match i == 0u64 {
             true -> {
                 blocks[34u64] = |br|::BlockLayout {
@@ -3307,8 +3282,7 @@ public machine test_jump_threading_and_branch_patching_above_32_with_scratch()
 // high_limb_carry_through_flag_preserving_bmi2}` and `x86_decode.rs` ADC/SBB + imm ALU checks (`#16751`).
 public machine test_x86_liveness_decode_and_bmi2_carry_fold()
     satisfies EncodingAndLayoutTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. MUL/IMUL r64 (`[0x49, 0xf7, 0xe1|0xe9]`) reads RAX|r9, writes RAX|RDX|FLAGS;
     //    DIV (`0xf1`) stays a barrier.
     let mul_r9: [u8; 3] = [0x49u8, 0xf7u8, 0xe1u8];
@@ -3412,8 +3386,7 @@ public machine test_x86_liveness_decode_and_bmi2_carry_fold()
         idx: u64
     )
         requires idx <= rows.length && out.length >= rows.length
-        terminates by rows.length - idx
-    {
+        terminates by rows.length - idx {
         match idx >= rows.length {
             true -> {},
             false -> {
@@ -3440,8 +3413,7 @@ public machine test_x86_liveness_decode_and_bmi2_carry_fold()
 // plus unknown-instruction barrier serialization.
 public machine test_emitted_block_cost_dependencies_memory_and_barriers()
     satisfies EncodingAndLayoutTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Serial chain: mov rax, rcx (`48 89 c1`); mov rcx, rdx (`48 89 ca`) -> critical = 2 * weight.
     let serial_bytes: [u8; 6] = [0x48u8, 0x89u8, 0xc1u8, 0x48u8, 0x89u8, 0xcau8];
     let offsets2: [u64; 2] = [0u64, 3u64];
@@ -3473,8 +3445,7 @@ public machine test_emitted_block_cost_dependencies_memory_and_barriers()
 // barrier escapes and multi-word AArch64 extended-register `add/sub r, sp, x` escapes.
 public machine test_barrier_rsp_and_aarch64_extended_sp_escape_detection()
     satisfies EncodingAndLayoutTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. x86-64 positive twins: `push rsp` (54), `cmove eax, esp` (0f 44 c4), `cmove rax, rsp` (48 0f 44 c4).
     let push_rsp: [u8; 1] = [0x54u8];
     let cmove_eax_esp: [u8; 3] = [0x0fu8, 0x44u8, 0xc4u8];
@@ -3511,8 +3482,7 @@ public machine test_barrier_rsp_and_aarch64_extended_sp_escape_detection()
 
 public machine test_wired_all_encoding_and_layout_entrypoints()
     satisfies EncodingAndLayoutTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_ins: [|bp|::InsertionPoint; 0] = [];
     let sh: |cb|::OptU64 = |el_ep|::el_shift_offset_by_insertions(16u64, @empty_ins[..], 0u64);
     require_true(sh.some && sh.value == 16u64);
@@ -3564,8 +3534,7 @@ public machine test_wired_all_encoding_and_layout_entrypoints()
 
 public machine test_jump_threading_heapsort_and_in_place_path_compression()
     satisfies EncodingAndLayoutTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 48 unsorted blocks (> MAX_THREAD_BLOCKS = 32):
     //   - logical block 0: entry block (2 branches: cond to chain head 1, jump to cycle head 42)
     //   - logical blocks 1..40: 40-hop direct x86 jump trampoline chain -> landing block 41
@@ -3642,8 +3611,7 @@ public machine test_jump_threading_heapsort_and_in_place_path_compression()
         blocks.length &&
         blocks.length == 48u64 && insts.length == 49u64
         terminates by
-        blocks.length - idx
-    {
+        blocks.length - idx {
         transition idx < 48u64 {
             true -> {
                 let logical: u64 = 47u64 - idx;
@@ -3723,8 +3691,7 @@ public machine test_jump_threading_heapsort_and_in_place_path_compression()
     )
         requires idx <= 47u64 && insts.length == 49u64
         terminates by 47u64 - idx
-        crashes? Trap
-    {
+        crashes? Trap {
         transition idx < 47u64 {
             true -> {
                 require_true(insts[idx].target_block == 1041u64 && insts[idx].target_offset == 410u64);
@@ -3737,8 +3704,7 @@ public machine test_jump_threading_heapsort_and_in_place_path_compression()
 
 public machine test_post_alloc_scheduler_unbounded_slices()
     satisfies EncodingAndLayoutTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 73-instruction region (> legacy MAX_SCHED_REGION = 64):
     //   0..63: RAW chain on r0 (in-order [0..63])
     //   64:    barrier serializing prefix and suffix
@@ -3931,8 +3897,7 @@ public machine test_post_alloc_scheduler_unbounded_slices()
         loc_unk: |pas|::MemLoc
     )
         requires out.length == 73u64 && idx <= 64u64
-        terminates by 64u64 - idx
-    {
+        terminates by 64u64 - idx {
         transition idx < 64u64 {
             false -> {},
             true -> {
@@ -3958,8 +3923,7 @@ public machine test_post_alloc_scheduler_unbounded_slices()
     )
         requires order_out.length == 73u64 && limit <= 73u64 && idx <= limit
         terminates by limit - idx
-        crashes? Trap
-    {
+        crashes? Trap {
         transition idx < limit {
             false -> {},
             true -> {
@@ -3975,8 +3939,7 @@ public machine test_post_alloc_scheduler_unbounded_slices()
 // `word_pairs_respect_register_banks_and_scaled_writeback`.
 public machine test_aarch64_arithmetic_folding_and_word_pair_transfers()
     satisfies EncodingAndLayoutTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. MUL x3,x1,x2 / MOV x3,x3 / ADD x3,x3,x4 -> elided, elided, MADD x3,x1,x2,x4 (12B -> 4B).
     mutable chain: [u32; 3] = [0x9b02_7c23u32, 0xaa03_03e3u32, 0x8b04_0063u32];
     require_true(|el_ep|::el_aarch64_fold_register_operations(@mutable chain[..]));
@@ -4082,8 +4045,7 @@ public machine test_aarch64_arithmetic_folding_and_word_pair_transfers()
     )
         requires prods.length == 5u64 && conss.length == 5u64 && exps.length == 5u64 && idx <= 5u64
         terminates by 5u64 - idx
-        crashes? Trap
-    {
+        crashes? Trap {
         transition idx < 5u64 {
             false -> {},
             true -> {
@@ -4102,8 +4064,7 @@ public machine test_aarch64_arithmetic_folding_and_word_pair_transfers()
     )
         requires prods.length == 10u64 && conss.length == 10u64 && idx <= 10u64
         terminates by 10u64 - idx
-        crashes? Trap
-    {
+        crashes? Trap {
         transition idx < 10u64 {
             false -> {},
             true -> {
@@ -4119,8 +4080,7 @@ public machine test_aarch64_arithmetic_folding_and_word_pair_transfers()
 // Mirrors all 4 unit tests in `post_alloc_opt/aarch64_arguments.rs`.
 public machine test_aarch64_arguments_tail_copy_rescheduling()
     satisfies EncodingAndLayoutTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Protect hidden result register (x8) and extended parameter register (x9) while exposing x6.
     let indirect_scratch: u32 = |el_ep|::el_aarch64_disposable_scratch_mask(true, 0x0003_ffffu32, 1u32 <<% 8u32, 1u32 <<% 0u32);
     require_true((indirect_scratch & ((1u32 <<% 0u32) | (1u32 <<% 8u32))) == 0u32);
@@ -4193,8 +4153,7 @@ public machine test_aarch64_arguments_tail_copy_rescheduling()
 // Mirrors `post_alloc_opt/{aarch64_control.rs,aarch64_bounds.rs}` positive and negative cases.
 public machine test_aarch64_control_and_bounds_folding()
     satisfies EncodingAndLayoutTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. `subtract_and_test`:
     //    - SUB x3, x1, x2 (0xcb02_0023) + CMP x1, x2 (0xeb02_003f) -> SUBS x3, x1, x2 (0xeb02_0023)
     let sub_same: |ldp|::OptWord = |el_ep|::el_aarch64_subtract_and_test(0xcb02_0023u32, 0xeb02_003fu32, false, false);
@@ -4264,8 +4223,7 @@ machine init_1100_liveness_chain(
     requires rows.length == 1100u64
     requires succ_targets.length == 1099u64
     requires blk <= 1100u64
-    terminates by 1100u64 - blk
-{
+    terminates by 1100u64 - blk {
     match blk >= 1100u64 {
         true -> {},
         false -> {
@@ -4309,8 +4267,7 @@ machine init_1100_liveness_chain(
 
 public machine test_unbounded_post_alloc_liveness_worklist()
     satisfies EncodingAndLayoutTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1100-block chain (> 1024 legacy cap):
     // Block 1099 exits with live bits {0, 1} (mask 3).
     // Block 500 kills bit 1 (pass_mask = ~2) and generates bit 2 (gen_mask = 4).
@@ -4388,8 +4345,7 @@ public machine test_unbounded_post_alloc_liveness_worklist()
 
 public machine test_aarch64_neon_and_pairwise_folding()
     satisfies EncodingAndLayoutTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. `aarch64_neon::accumulate` across all four 128-bit lane widths (16B/8H/4S/2D).
     let s16b: |ldp|::OptWord = |el_ep|::el_aarch64_neon_accumulate(0x4f0d_0441u32, 0x4e21_8400u32);
     require_true(s16b.some && s16b.word == 0x4f0d_1440u32);

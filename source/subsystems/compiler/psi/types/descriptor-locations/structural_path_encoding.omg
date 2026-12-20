@@ -32,8 +32,7 @@ machine write_u32_le(
     pos: u64
 )
     requires pos <= 16u64
-    requires 24u64 <= out.length
-{
+    requires 24u64 <= out.length {
     out[pos] = (val & 255u32) as u8;
     out[pos + 1u64] = ((val >> 8u32) & 255u32) as u8;
     out[pos + 2u64] = ((val >> 16u32) & 255u32) as u8;
@@ -46,8 +45,7 @@ machine write_u64_le(
     pos: u64
 )
     requires pos <= 16u64
-    requires 24u64 <= out.length
-{
+    requires 24u64 <= out.length {
     out[pos] = (val & 255u64) as u8;
     out[pos + 1u64] = ((val >> 8u64) & 255u64) as u8;
     out[pos + 2u64] = ((val >> 16u64) & 255u64) as u8;
@@ -63,8 +61,7 @@ public machine encode_structural_path_segment(
     seg: EncodableSegment,
     out: @mutable [u8]
 ) -> u64
-    requires 24u64 <= out.length
-{
+    requires 24u64 <= out.length {
     transition seg.tag == TAG_FIELD {
         true -> {
             out[0u64] = TAG_FIELD;

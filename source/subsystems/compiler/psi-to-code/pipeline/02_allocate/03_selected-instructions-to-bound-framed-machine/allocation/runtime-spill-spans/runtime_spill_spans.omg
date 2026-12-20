@@ -51,8 +51,7 @@ machine surviving_home_loop(
     idx: u64
 ) -> bool
     requires idx <= views.length
-    terminates by views.length - idx
-{
+    terminates by views.length - idx {
     match idx < views.length {
         false -> false,
         true -> {
@@ -86,8 +85,7 @@ machine scan_crossed_writes_loop(
 ) -> u64
     requires end_limit <= insts.length && idx <= end_limit && written_count <= idx && end_limit <= out_crossed.length
     ensures result <= end_limit
-    terminates by end_limit - idx
-{
+    terminates by end_limit - idx {
     match idx < end_limit {
         false -> written_count,
         true -> {
@@ -166,8 +164,7 @@ public machine collect_crossed_unit_writes(
     out_crossed: @mutable [u64]
 ) -> u64
     requires insts.length <= out_crossed.length && first_unpinned <= insts.length && last_unpinned <= insts.length
-    ensures result <= insts.length
-{
+    ensures result <= insts.length {
     match policy == POLICY_UNIT_WRITE_CROSSING && shared_reload && first_unpinned < insts.length {
         false -> 0u64,
         true -> {
@@ -190,8 +187,7 @@ machine binary_search_u64_span(
     span: u64
 ) -> bool
     requires lo <= buf.length && span <= buf.length - lo
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> false,
         false -> {
@@ -228,8 +224,7 @@ machine build_span_closes_loop(
 ) -> u64
     requires crossed_len <= crossed.length && insts.length <= out_closes.length && idx <= insts.length && written <= idx
     ensures result <= insts.length
-    terminates by insts.length - idx
-{
+    terminates by insts.length - idx {
     match idx < insts.length {
         false -> written,
         true -> {
@@ -264,8 +259,7 @@ machine is_strictly_ascending_u64_loop(
 ) -> bool
     requires len <= buf.length
     requires idx >= 1u64 && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx < len {
         false -> true,
         true ->
@@ -280,8 +274,7 @@ machine is_strictly_ascending_u64(
     buf: @[u64],
     len: u64
 ) -> bool
-    requires len <= buf.length
-{
+    requires len <= buf.length {
     match len <= 1u64 {
         true -> true,
         false -> is_strictly_ascending_u64_loop(buf, len, 1u64)
@@ -302,8 +295,7 @@ public machine build_block_span_closes(
     out_closes: @mutable [u64]
 ) -> u64
     requires crossed_len <= crossed.length && insts.length <= out_closes.length
-    ensures result <= insts.length
-{
+    ensures result <= insts.length {
     // If `crossed` is not strictly sorted, conservatively treat no writes as crossed
     // so every class-unit write closes the spill reload span.
     let effective_crossed_len: u64 = match is_strictly_ascending_u64(crossed, crossed_len) {
@@ -318,8 +310,7 @@ public machine next_chunk_width(
     byte_size: u32,
     offset: u32
 ) -> u8
-    requires offset <= byte_size
-{
+    requires offset <= byte_size {
     let rem: u32 = byte_size - offset;
     match rem >= 8u32 {
         true -> 8u8,
@@ -359,8 +350,7 @@ machine verify_chunk_loads_loop(
     last_close: u64
 ) -> StructuralUseOutcome
     requires idx <= records.length && cur_offset <= byte_size && matched <= idx
-    terminates by records.length - idx
-{
+    terminates by records.length - idx {
     match idx < records.length {
         false -> {
             match cur_offset == byte_size && has_first {
@@ -519,8 +509,7 @@ public machine verify_structural_use_chunks(
     span_closes: @[u64],
     span_closes_len: u64
 ) -> StructuralUseOutcome
-    requires span_closes_len <= span_closes.length
-{
+    requires span_closes_len <= span_closes.length {
     match !is_strictly_ascending_u64(span_closes, span_closes_len) {
         true -> StructuralUseOutcome {
                 valid: false,
@@ -575,8 +564,7 @@ public data CallBoundaryReachability [copy] {
 machine all_blocks_mask(
     block_count: u64
 ) -> u64
-    requires block_count <= 64u64
-{
+    requires block_count <= 64u64 {
     match block_count == 0u64 {
         true -> 0u64,
         false ->
@@ -594,8 +582,7 @@ machine csr_targets_valid_loop(
     block_count: u64
 ) -> bool
     requires edge_index <= edge_end && edge_end <= succ_targets.length
-    terminates by edge_end - edge_index
-{
+    terminates by edge_end - edge_index {
     match edge_index < edge_end {
         false -> true,
         true ->
@@ -613,8 +600,7 @@ machine csr_cfg_valid_loop(
     block_index: u64
 ) -> bool
     requires block_count < succ_offsets.length && block_index <= block_count
-    terminates by block_count - block_index
-{
+    terminates by block_count - block_index {
     match block_index < block_count {
         false -> true,
         true -> {
@@ -640,8 +626,7 @@ public machine compute_call_boundary_reachability(
     succ_targets: @[u64],
     block_has_clobber_mask: u64
 ) -> CallBoundaryReachability
-    requires block_count <= 64u64 && block_count < succ_offsets.length
-{
+    requires block_count <= 64u64 && block_count < succ_offsets.length {
     match !csr_cfg_valid_loop(block_count, succ_offsets, succ_targets, 0u64) {
         true -> CallBoundaryReachability {
                 call_free_entry_mask: 0u64,
@@ -690,8 +675,7 @@ public machine compute_call_boundary_reachability(
         succ_offsets: @[u64],
         succ_targets: @[u64]
     ) -> u64
-        requires block_index < block_count && block_count <= 64u64 && block_count < succ_offsets.length
-    {
+        requires block_index < block_count && block_count <= 64u64 && block_count < succ_offsets.length {
         let start_offset: u64 = succ_offsets[block_index];
         let end_offset: u64 = succ_offsets[block_index + 1u64];
         transition start_offset <= end_offset && end_offset <= succ_targets.length {
@@ -708,8 +692,7 @@ public machine compute_call_boundary_reachability(
         acc_mask: u64
     ) -> u64
         requires edge_index <= edge_end && edge_end <= succ_targets.length && block_count <= 64u64
-        terminates by edge_end - edge_index
-    {
+        terminates by edge_end - edge_index {
         transition edge_index < edge_end {
             false -> acc_mask,
             true -> {
@@ -732,8 +715,7 @@ public machine compute_call_boundary_reachability(
         acc_mask: u64
     ) -> u64
         requires block_count <= 64u64 && block_count < succ_offsets.length && block_index <= block_count
-        terminates by block_count - block_index
-    {
+        terminates by block_count - block_index {
         transition block_index < block_count {
             false -> acc_mask,
             true -> {
@@ -755,8 +737,7 @@ public machine compute_call_boundary_reachability(
         remaining_rounds: u64
     ) -> u64
         requires block_count <= 64u64 && block_count < succ_offsets.length
-        terminates by remaining_rounds
-    {
+        terminates by remaining_rounds {
         transition remaining_rounds == 0u64 {
             true -> current_mask,
             false -> {
@@ -778,8 +759,7 @@ public machine compute_call_boundary_reachability(
         remaining_rounds: u64
     ) -> u64
         requires block_count <= 64u64 && block_count < succ_offsets.length
-        terminates by remaining_rounds
-    {
+        terminates by remaining_rounds {
         transition remaining_rounds == 0u64 {
             true -> current_mask,
             false -> {
@@ -802,8 +782,7 @@ public machine has_any_natural_loop_backedge(
     succ_targets: @[u64],
     dom_masks: @[u64]
 ) -> bool
-    requires block_count <= 64u64 && block_count < succ_offsets.length && block_count <= dom_masks.length
-{
+    requires block_count <= 64u64 && block_count < succ_offsets.length && block_count <= dom_masks.length {
     match !csr_cfg_valid_loop(block_count, succ_offsets, succ_targets, 0u64) {
         true -> true,
         false -> scan_blocks(block_count, succ_offsets, succ_targets, dom_masks, 0u64)
@@ -817,8 +796,7 @@ public machine has_any_natural_loop_backedge(
         block_count: u64
     ) -> bool
         requires edge_index <= edge_end && edge_end <= succ_targets.length && block_count <= 64u64
-        terminates by edge_end - edge_index
-    {
+        terminates by edge_end - edge_index {
         transition edge_index < edge_end {
             false -> false,
             true -> {
@@ -839,8 +817,7 @@ public machine has_any_natural_loop_backedge(
         src_block: u64
     ) -> bool
         requires block_count <= 64u64 && block_count < succ_offsets.length && block_count <= dom_masks.length && src_block <= block_count
-        terminates by block_count - src_block
-    {
+        terminates by block_count - src_block {
         transition src_block < block_count {
             false -> false,
             true -> {
@@ -898,8 +875,7 @@ machine sparse_ranges_valid_loop(
     idx: u64
 ) -> bool
     requires idx <= block_ranges.length
-    terminates by block_ranges.length - idx
-{
+    terminates by block_ranges.length - idx {
     match idx < block_ranges.length {
         false -> true,
         true -> {
@@ -954,8 +930,7 @@ public machine lookup_sparse_block_range(
         span_length: u64
     ) -> SparseSliceOutcome
         requires lower_bound <= block_ranges.length && span_length <= block_ranges.length - lower_bound
-        terminates by span_length
-    {
+        terminates by span_length {
         match span_length == 0u64 {
             true -> SparseSliceOutcome { found: false, start_offset: 0u64, end_offset: 0u64 },
             false -> {
@@ -1030,8 +1005,7 @@ machine validate_block_inst_offsets_loop(
     idx: u64
 ) -> bool
     requires block_count < offsets.length && idx <= block_count
-    terminates by block_count - idx
-{
+    terminates by block_count - idx {
     transition idx < block_count {
         false -> true,
         true -> {
@@ -1051,8 +1025,7 @@ machine validate_use_blocks_ascending_loop(
     idx: u64
 ) -> bool
     requires idx <= use_blocks.length
-    terminates by use_blocks.length - idx
-{
+    terminates by use_blocks.length - idx {
     transition idx < use_blocks.length {
         false -> true,
         true -> {
@@ -1082,8 +1055,7 @@ machine scan_meta_flags_loop(
     any_struct: bool
 ) -> MetaFlagsSummary
     requires block_count <= block_meta.length && idx <= block_count
-    terminates by block_count - idx
-{
+    terminates by block_count - idx {
     transition idx < block_count {
         false -> MetaFlagsSummary {
                 any_flexible: any_flex,
@@ -1112,8 +1084,7 @@ machine fill_shared_reload_loop(
     shared_reload_out: @mutable [bool]
 )
     requires block_count <= block_meta.length && block_count <= shared_reload_out.length && idx <= block_count
-    terminates by block_count - idx
-{
+    terminates by block_count - idx {
     transition idx < block_count {
         false -> {},
         true -> {
@@ -1139,8 +1110,7 @@ machine build_block_span_closes_into_loop(
 ) -> SpanCloseWriteOutcome
     requires crossed_len <= crossed.length && idx <= insts.length && write_pos <= out_closes.length
     ensures result.next_pos <= out_closes.length
-    terminates by insts.length - idx
-{
+    terminates by insts.length - idx {
     transition idx < insts.length {
         false -> SpanCloseWriteOutcome { ok: true, next_pos: write_pos },
         true -> {
@@ -1194,8 +1164,7 @@ machine collect_crossed_and_closes_for_block(
     item_count: u64
 ) -> BlockSpansOutcome
     requires item_count <= span_closes_out.length
-    ensures result.next_item_count <= span_closes_out.length
-{
+    ensures result.next_item_count <= span_closes_out.length {
     transition block_insts.length <= crossed_scratch.length && first_unpinned <= block_insts.length && last_unpinned <= block_insts.length {
         false -> BlockSpansOutcome { ok: false, crossed_any: false, next_item_count: item_count },
         true -> {
@@ -1255,8 +1224,7 @@ machine plan_reload_spans_use_blocks_loop(
         && use_idx <= use_blocks.length
         && range_count <= span_close_ranges_out.length
         && item_count <= span_closes_out.length
-    terminates by use_blocks.length - use_idx
-{
+    terminates by use_blocks.length - use_idx {
     transition use_idx < use_blocks.length {
         false ->
             ReloadSpanPlanOutcome {
@@ -1470,8 +1438,7 @@ machine fill_bool_slice_loop(
     idx: u64
 )
     requires count <= flags.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -1503,8 +1470,7 @@ public machine compute_call_boundary_reachability_into(
         && block_count <= call_free_entry.length
         && block_count <= via_clobber_entry.length
         && block_count <= strictly_call_free.length
-        && block_count <= worklist.length
-{
+        && block_count <= worklist.length {
     match !csr_cfg_valid_loop(block_count, succ_offsets, succ_targets, 0u64) {
         true -> {
             fill_bool_slice_loop(call_free_entry, block_count, false, 0u64);
@@ -1564,8 +1530,7 @@ public machine compute_call_boundary_reachability_into(
             && block_count <= worklist.length
             && sp <= worklist.length
         ensures result <= worklist.length
-        terminates by edge_end - edge_index
-    {
+        terminates by edge_end - edge_index {
         transition edge_index < edge_end {
             false -> sp,
             true -> {
@@ -1601,8 +1566,7 @@ public machine compute_call_boundary_reachability_into(
             && block_count <= visited.length
             && block_count <= worklist.length
             && sp <= worklist.length
-        ensures result <= worklist.length
-    {
+        ensures result <= worklist.length {
         let start_off: u64 = succ_offsets[block_index];
         let end_off: u64 = succ_offsets[block_index + 1u64];
         match start_off <= end_off && end_off <= succ_targets.length {
@@ -1626,8 +1590,7 @@ public machine compute_call_boundary_reachability_into(
             && block_count <= visited.length
             && block_count <= worklist.length
             && sp <= worklist.length
-        terminates by budget
-    {
+        terminates by budget {
         transition sp == 0u64 || budget == 0u64 {
             true -> {},
             false -> {
@@ -1665,8 +1628,7 @@ public machine compute_call_boundary_reachability_into(
             && block_index <= block_count
             && sp <= worklist.length
         ensures result <= worklist.length
-        terminates by block_count - block_index
-    {
+        terminates by block_count - block_index {
         transition block_index < block_count {
             false -> sp,
             true -> {
@@ -1699,8 +1661,7 @@ public machine compute_call_boundary_reachability_into(
         budget: u64
     )
         requires block_count < succ_offsets.length && block_count <= visited.length && block_count <= worklist.length && sp <= worklist.length
-        terminates by budget
-    {
+        terminates by budget {
         transition sp == 0u64 || budget == 0u64 {
             true -> {},
             false -> {
@@ -1726,8 +1687,7 @@ public machine compute_call_boundary_reachability_into(
             && block_count <= via_clobber_entry.length
             && block_count <= strictly_call_free.length
             && idx <= block_count
-        terminates by block_count - idx
-    {
+        terminates by block_count - idx {
         transition idx < block_count {
             false -> {},
             true -> {
@@ -1749,8 +1709,7 @@ public machine has_any_natural_loop_backedge_euler(
     dom_tin: @[u32],
     dom_tout: @[u32]
 ) -> bool
-    requires block_count < succ_offsets.length && block_count <= dom_tin.length && block_count <= dom_tout.length
-{
+    requires block_count < succ_offsets.length && block_count <= dom_tin.length && block_count <= dom_tout.length {
     match !csr_cfg_valid_loop(block_count, succ_offsets, succ_targets, 0u64) || !euler_intervals_valid(block_count, dom_tin, dom_tout, 0u64) {
         true -> true,
         false -> scan_blocks_euler(block_count, succ_offsets, succ_targets, dom_tin, dom_tout, 0u64)
@@ -1763,8 +1722,7 @@ public machine has_any_natural_loop_backedge_euler(
         idx: u64
     ) -> bool
         requires block_count <= dom_tin.length && block_count <= dom_tout.length && idx <= block_count
-        terminates by block_count - idx
-    {
+        terminates by block_count - idx {
         transition idx < block_count {
             false -> true,
             true -> {
@@ -1794,8 +1752,7 @@ public machine has_any_natural_loop_backedge_euler(
             && block_count <= dom_tout.length
             && edge_index <= edge_end
             && edge_end <= succ_targets.length
-        terminates by edge_end - edge_index
-    {
+        terminates by edge_end - edge_index {
         transition edge_index < edge_end {
             false -> false,
             true -> {
@@ -1825,8 +1782,7 @@ public machine has_any_natural_loop_backedge_euler(
         src_block: u64
     ) -> bool
         requires block_count < succ_offsets.length && block_count <= dom_tin.length && block_count <= dom_tout.length && src_block <= block_count
-        terminates by block_count - src_block
-    {
+        terminates by block_count - src_block {
         transition src_block < block_count {
             false -> false,
             true -> {

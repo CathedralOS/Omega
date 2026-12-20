@@ -25,7 +25,7 @@ public boundary trait ProcessArguments {
     machine argument<'a>(
         args: @'a Arguments,
         index: u64
-    ) -> @'a[u8]
+    ) -> @'a [u8]
         requires index < args.count
         ensures |bytes|::no_nul(result)
         reaches none;

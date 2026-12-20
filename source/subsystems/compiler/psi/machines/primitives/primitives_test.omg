@@ -20,8 +20,7 @@ public trait PrimitivesTests {
 public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap;
 
 public machine with_bufs<const Test: TestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: TestBufs;
     Test(@mutable bufs);
 }
@@ -29,8 +28,7 @@ public machine with_bufs<const Test: TestFn>()
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         _ -> {
@@ -44,8 +42,7 @@ public machine atomic_primitives_test(
     bufs: @mutable TestBufs
 )
     satisfies PrimitivesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.dummy = 1u64;
 
     mutable load_ok: |at|::AtomicAccessEvent;
@@ -108,8 +105,7 @@ public machine register_access_test(
     bufs: @mutable TestBufs
 )
     satisfies PrimitivesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.dummy = 2u64;
 
     mutable halt: |ra|::RegisterAccessEvent;
@@ -140,8 +136,7 @@ public machine float_and_trapping_int_test(
     bufs: @mutable TestBufs
 )
     satisfies PrimitivesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.dummy = 3u64;
 
     mutable trap_f: |fp|::FloatResultPolicy = |fp|::FloatResultPolicy {
@@ -191,8 +186,7 @@ public machine test_wired_primitives_entrypoints(
     _bufs: @mutable TestBufs
 )
     satisfies PrimitivesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|pep|::mp_ordering_valid_for_load(|at|::ORDER_RECEIVE));
     require_true(!|pep|::mp_ordering_valid_for_load(|at|::ORDER_PUBLISH));
     require_true(|pep|::mp_ordering_valid_for_store(|at|::ORDER_PUBLISH));

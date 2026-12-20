@@ -11,8 +11,7 @@ public trait PsiAccessCapabilitiesTests {
 public data PsiAccessCapabilitiesTestFn = machine() crashes? Trap;
 
 public machine run_psi_access_capabilities_test<const Test: PsiAccessCapabilitiesTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
@@ -20,8 +19,7 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    reaches none
-{
+    reaches none {
     transition cond {
         true -> {},
         _ -> {
@@ -33,8 +31,7 @@ machine require_true(
 machine access_mode_at(
     index: u64
 ) -> |caps|::StructuralAccess
-    requires index < 4u64
-{
+    requires index < 4u64 {
     transition index {
         0u64 -> |caps|::StructuralAccess::Owned,
         1u64 -> |caps|::StructuralAccess::SharedBorrow,
@@ -48,8 +45,7 @@ machine expected_covers(
     requested_index: u64
 ) -> bool
     requires available_index < 4u64
-    requires requested_index < 4u64
-{
+    requires requested_index < 4u64 {
     match available_index {
         0u64 -> true,
         1u64 -> requested_index == 1u64,
@@ -63,8 +59,7 @@ machine expected_admits(
     requested_index: u64
 ) -> bool
     requires available_index < 4u64
-    requires requested_index < 4u64
-{
+    requires requested_index < 4u64 {
     match available_index {
         0u64 -> requested_index != 0u64,
         1u64 -> requested_index == 1u64,
@@ -78,8 +73,7 @@ machine expected_admits_referent(
     requested_index: u64
 ) -> bool
     requires available_index < 4u64
-    requires requested_index < 4u64
-{
+    requires requested_index < 4u64 {
     match available_index {
         0u64 -> false,
         1u64 -> requested_index == 1u64,
@@ -94,8 +88,7 @@ machine check_matrix_inner(
 ) -> bool
     requires available_index < 4u64
     requires requested_index <= 4u64
-    terminates by 4u64 - requested_index
-{
+    terminates by 4u64 - requested_index {
     transition requested_index == 4u64 {
         true -> true,
         false -> {
@@ -121,8 +114,7 @@ machine check_matrix_outer(
     available_index: u64
 ) -> bool
     requires available_index <= 4u64
-    terminates by 4u64 - available_index
-{
+    terminates by 4u64 - available_index {
     transition available_index == 4u64 {
         true -> true,
         false -> {
@@ -136,8 +128,7 @@ machine check_matrix_outer(
 
 public machine access_matrix_and_predicates_test()
     satisfies PsiAccessCapabilitiesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let matrix_ok: bool = check_matrix_outer(0u64);
     let pred_ok: bool = !|caps|::is_reading_borrow(|caps|::StructuralAccess::Owned) && |caps|::is_reading_borrow(|caps|::StructuralAccess::SharedBorrow)
         && |caps|::is_reading_borrow(|caps|::StructuralAccess::MutableBorrow) && !|caps|::is_reading_borrow(|caps|::StructuralAccess::WriteOnlyBorrow)
@@ -156,8 +147,7 @@ public machine access_matrix_and_predicates_test()
 
 public machine cleanup_actions_test()
     satisfies PsiAccessCapabilitiesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let discard_root: |cleanup|::TerminalAffineCleanupAction = |cleanup|::TerminalAffineCleanupAction::DiscardRoot { place: 11u64 };
     let retire_home: |cleanup|::TerminalAffineCleanupAction = |cleanup|::TerminalAffineCleanupAction::RetireHome { place: 22u64 };
     let discard_res: |cleanup|::TerminalAffineCleanupAction = |cleanup|::TerminalAffineCleanupAction::DiscardResidual {
@@ -203,8 +193,7 @@ public machine cleanup_actions_test()
 
 public machine borrows_and_claims_test()
     satisfies PsiAccessCapabilitiesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let b_stmt: |borrows|::TerminalBorrowBoundarySource = |borrows|::TerminalBorrowBoundarySource::Statement { statement_index: 4u64 };
     let b_call: |borrows|::TerminalBorrowBoundarySource = |borrows|::TerminalBorrowBoundarySource::Call {
         statement_index: 4u64,
@@ -280,8 +269,7 @@ public machine borrows_and_claims_test()
 
 public machine test_wired_capabilities_entrypoints()
     satisfies PsiAccessCapabilitiesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|caps|::access_eq(|caps|::StructuralAccess::SharedBorrow, |caps|::StructuralAccess::SharedBorrow));
     require_true(!|caps|::access_eq(|caps|::StructuralAccess::SharedBorrow, |caps|::StructuralAccess::MutableBorrow));
     require_true(|caps|::is_reading_borrow(|caps|::StructuralAccess::SharedBorrow));

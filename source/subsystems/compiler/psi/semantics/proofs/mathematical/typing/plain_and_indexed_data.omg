@@ -134,8 +134,7 @@ machine validate_plain_fields(
     has_payload: bool
 ) -> PlainBlockValidation
     requires offset <= end_offset && end_offset <= fields.length
-    terminates by end_offset - offset
-{
+    terminates by end_offset - offset {
     transition offset < end_offset {
         true -> {
             let f: PlainFieldSpec = fields[offset];
@@ -197,8 +196,7 @@ machine validate_plain_member_cases(
     has_payload: bool
 ) -> PlainBlockValidation
     requires case_offset <= case_end && case_end <= cases.length
-    terminates by case_end - case_offset
-{
+    terminates by case_end - case_offset {
     transition case_offset < case_end {
         true -> {
             let cs: PlainCaseSpan = cases[case_offset];
@@ -273,8 +271,7 @@ public machine validate_plain_data_block(
     ) -> PlainBlockValidation
         requires member_idx <= members.length
         requires (member_count as u64) == members.length
-        terminates by members.length - member_idx
-    {
+        terminates by members.length - member_idx {
         transition member_idx < members.length {
             true -> {
                 let ms: PlainMemberSpan = members[member_idx];
@@ -391,8 +388,7 @@ public machine validate_generic_plain_data(
         has_payload: bool
     ) -> PlainBlockValidation
         requires offset <= end_offset && end_offset <= fields.length
-        terminates by end_offset - offset
-    {
+        terminates by end_offset - offset {
         transition offset < end_offset {
             true -> {
                 let f: PlainFieldSpec = fields[offset];
@@ -440,8 +436,7 @@ public machine validate_generic_plain_data(
     ) -> PlainBlockValidation
         requires case_idx <= cases.length
         requires cases.length <= (|lv|::U32_MAX as u64)
-        terminates by cases.length - case_idx
-    {
+        terminates by cases.length - case_idx {
         transition case_idx < cases.length {
             true -> {
                 let cs: PlainCaseSpan = cases[case_idx];
@@ -507,8 +502,7 @@ public machine plain_data_case_hypotheses(
         acc: u32
     ) -> u32
         requires offset <= end_offset && end_offset <= fields.length
-        terminates by end_offset - offset
-    {
+        terminates by end_offset - offset {
         transition offset < end_offset {
             true -> {
                 let next_acc: u32 = match plain_field_is_recursive(fields[offset]) && acc < |lv|::U32_MAX {
@@ -573,8 +567,7 @@ public machine plain_data_constructor_position(
         case_index: u32
     ) -> PlainIndexResult
         requires idx <= target && target < members.length
-        terminates by target -idx
-    {
+        terminates by target -idx {
         transition idx < target {
             true -> {
                 let next_sum: PlainIndexResult = checked_add_u32(acc, members[idx].case_count);
@@ -673,8 +666,7 @@ public machine plain_data_hypothesis_db_index(
     ) -> PlainIndexResult
         requires offset <= end_offset && target < end_offset && end_offset <= fields.length
         requires before_rec <= total_rec
-        terminates by end_offset - offset
-    {
+        terminates by end_offset - offset {
         transition offset < end_offset {
             true -> {
                 let is_rec: bool = plain_field_is_recursive(fields[offset]);
@@ -739,8 +731,7 @@ machine apply_argument_slice(
     idx: u64
 ) -> |tw|::TermOpResult
     requires idx <= args.length
-    terminates by args.length - idx
-{
+    terminates by args.length - idx {
     transition idx < args.length {
         true -> {
             let arg: u32 = args[idx];
@@ -903,8 +894,7 @@ public machine build_plain_constructor_type(
         codomain: u32
     ) -> |tw|::TermOpResult
         requires start <= end_offset && end_offset <= fields.length
-        terminates by end_offset - start
-    {
+        terminates by end_offset - start {
         transition start < end_offset {
             true -> {
                 let prev_end: u64 = end_offset - 1u64;
@@ -956,8 +946,7 @@ public machine build_plain_case_value(
         inner: u32
     ) -> |tw|::TermOpResult
         requires field_idx <= arity
-        terminates by arity - field_idx
-    {
+        terminates by arity - field_idx {
         transition field_idx < arity {
             true -> {
                 let db: PlainIndexResult = plain_data_field_db_index(arity, hypotheses, field_idx, inner);
@@ -1237,8 +1226,7 @@ public machine indexed_field_position(
         target_name: u32
     ) -> PlainIndexResult
         requires idx <= fields.length
-        terminates by fields.length - idx
-    {
+        terminates by fields.length - idx {
         transition idx < fields.length {
             true ->
                 match fields[idx].name == target_name {
@@ -1276,8 +1264,7 @@ public machine indexed_count_uniform_parameters(
         acc: u32
     ) -> u32
         requires idx <= parameters.length
-        terminates by parameters.length - idx
-    {
+        terminates by parameters.length - idx {
         transition idx < parameters.length {
             true -> {
                 let next_acc: u32 = match indexed_param_is_uniform(parameters[idx].name, fields) && acc < |lv|::U32_MAX {
@@ -1296,8 +1283,7 @@ machine slice_has_duplicate_field_name(
     start: u64,
     end_offset: u64
 ) -> bool
-    requires start <= end_offset && end_offset <= fields.length
-{
+    requires start <= end_offset && end_offset <= fields.length {
     outer(fields, start, end_offset)
 
     machine inner(
@@ -1307,8 +1293,7 @@ machine slice_has_duplicate_field_name(
         end_offset: u64
     ) -> bool
         requires j <= end_offset && end_offset <= fields.length
-        terminates by end_offset - j
-    {
+        terminates by end_offset - j {
         transition j < end_offset {
             true ->
                 match fields[j].name == probe_name {
@@ -1325,8 +1310,7 @@ machine slice_has_duplicate_field_name(
         end_offset: u64
     ) -> bool
         requires i <= end_offset && end_offset <= fields.length
-        terminates by end_offset - i
-    {
+        terminates by end_offset - i {
         transition i < end_offset {
             true ->
                 match inner(fields, fields[i].name, i + 1u64, end_offset) {
@@ -1345,8 +1329,7 @@ machine payload_collides_with_fields(
     end_offset: u64
 ) -> bool
     requires offset <= end_offset && end_offset <= payloads.length
-    terminates by end_offset - offset
-{
+    terminates by end_offset - offset {
     transition offset < end_offset {
         true ->
             match indexed_field_position(fields, payloads[offset].name).ok {
@@ -1388,8 +1371,7 @@ public machine validate_indexed_data_spec(
         child_indices_len: u64
     ) -> u8
         requires idx <= indices.length
-        terminates by indices.length - idx
-    {
+        terminates by indices.length - idx {
         transition idx < indices.length {
             true ->
                 match indexed_field_position(fields, indices[idx]).ok {
@@ -1408,8 +1390,7 @@ public machine validate_indexed_data_spec(
         case_idx: u64
     ) -> u8
         requires case_idx <= cases.length
-        terminates by cases.length - case_idx
-    {
+        terminates by cases.length - case_idx {
         transition case_idx < cases.length {
             true -> {
                 let cs: IndexedCaseSpec = cases[case_idx];
@@ -1657,8 +1638,7 @@ public machine build_indexed_sigma_type(
         acc: u32
     ) -> |tw|::TermOpResult
         requires remaining <= domains.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             true -> {
                 let next_rem: u64 = remaining - 1u64;
@@ -1723,8 +1703,7 @@ public machine build_indexed_value_tuple(
         acc: u32
     ) -> |tw|::TermOpResult
         requires remaining <= values.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             true -> {
                 let next_rem: u64 = remaining - 1u64;

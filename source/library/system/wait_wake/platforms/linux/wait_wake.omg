@@ -74,8 +74,7 @@ public machine wait<const Io: FutexIo>(
     reaches |core_wait|::WaitWake
     blocks?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let observed: u64 = $word;
     transition observed != expected {
         true -> |core_wait|::WaitOutcome::Mismatched,
@@ -90,8 +89,7 @@ machine wait_park<const Io: FutexIo>(
     reaches |core_wait|::WaitWake
     blocks?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let raw: i64 = blocks? Io::futex_wait(word, 128i32, futex_low32(expected), 0u64, 0u64, 0u32);
     futex_wait_outcome(raw)
 }
@@ -101,8 +99,7 @@ public machine wake_one<const Io: FutexIo>(
 ) -> u64
     reaches |core_wait|::WaitWake
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let raw: i64 = Io::futex_wake(word, 129i32, 1i32, 0u64, 0u64, 0u32);
     wake_result(raw)
 }
@@ -113,8 +110,7 @@ public machine wake_many<const Io: FutexIo>(
 ) -> u64
     reaches |core_wait|::WaitWake
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     transition limit == 0u64 {
         true -> 0u64,
         false -> wake_nonzero::<Io>(word, limit)
@@ -127,8 +123,7 @@ machine wake_nonzero<const Io: FutexIo>(
 ) -> u64
     reaches |core_wait|::WaitWake
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let count: i32 = clamp_wake_count(limit);
     let raw: i64 = Io::futex_wake(word, 129i32, count, 0u64, 0u64, 0u32);
     wake_result(raw)

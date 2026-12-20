@@ -48,8 +48,7 @@ public machine within_extent(
 machine endpoint(
     value: i128
 ) -> |proof|::ExactInteger
-    requires value >= -18446744073709551615i128 && value <= 18446744073709551615i128
-{
+    requires value >= -18446744073709551615i128 && value <= 18446744073709551615i128 {
     transition value < 0 {
         true -> |proof|::exact_canonical(true, 0, (0i128 - value) as u64),
         false -> |proof|::exact_from_u64(value as u64)

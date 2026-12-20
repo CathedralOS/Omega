@@ -222,8 +222,7 @@ public machine contains_arguments(
     start: u64,
     count: u64
 ) -> bool
-    ensures !result || (start <= table.rows.length && count <= table.rows.length - start)
-{
+    ensures !result || (start <= table.rows.length && count <= table.rows.length - start) {
     transition {
         start > table.rows.length || count > table.rows.length - start -> false,
         table.count > table.rows.length || start > table.count || count > table.count - start -> false,
@@ -270,8 +269,7 @@ public machine bound_program_frames_aligned_16(
         limit: u64
     ) -> bool
         requires func_index <= limit && limit <= MAX_BOUND_FUNCTIONS
-        terminates by limit - func_index
-    {
+        terminates by limit - func_index {
         transition func_index < limit {
             true ->
                 match (source_program.functions[func_index].frame_size_bytes & 15u64) == 0u64 {

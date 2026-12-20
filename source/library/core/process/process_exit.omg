@@ -9,8 +9,8 @@ use types/never.omg;
 // terminate the process. Permission to exit comes from the host runtime
 // environment rather than merely naming this trait.
 public boundary trait ProcessExit {
-    machine exit_process(return_code: i32) -> |never|::Never
-    reaches
-        ProcessExit
-;
+    machine exit_process(
+        return_code: i32
+    ) -> |never|::Never
+        reaches ProcessExit;
 }

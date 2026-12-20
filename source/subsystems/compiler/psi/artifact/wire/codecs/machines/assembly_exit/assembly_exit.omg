@@ -150,8 +150,7 @@ machine check_adjacent_bindings(
     seen_mask: u64
 ) -> u32
     requires idx <= bindings.length
-    terminates by bindings.length - idx
-{
+    terminates by bindings.length - idx {
     match idx >= bindings.length {
         true -> OK,
         false -> {
@@ -226,8 +225,7 @@ machine check_blocks_hw_consistency(
     requires idx <=
     blocks.length
     terminates by
-    blocks.length - idx
-{
+    blocks.length - idx {
     match idx >= blocks.length {
         true -> OK,
         false -> {
@@ -266,8 +264,7 @@ machine check_idt_params(
     saw_ack: bool
 ) -> u32
     requires idx <= params.length
-    terminates by params.length - idx
-{
+    terminates by params.length - idx {
     match idx >= params.length {
         true ->
             match entry == HW_IDT_ERROR_CODE && !saw_frame {
@@ -293,8 +290,7 @@ machine all_linear_opaque(
     idx: u64
 ) -> bool
     requires idx <= params.length
-    terminates by params.length - idx
-{
+    terminates by params.length - idx {
     match idx >= params.length {
         true -> true,
         false ->

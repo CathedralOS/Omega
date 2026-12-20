@@ -190,8 +190,7 @@ machine contains_u64(
     idx: u64
 ) -> bool
     requires idx <= items.length
-    terminates by items.length - idx
-{
+    terminates by items.length - idx {
     match idx >= items.length {
         true -> false,
         false ->
@@ -215,8 +214,7 @@ public machine has_service(
     idx: u64
 ) -> bool
     requires idx <= services.length
-    terminates by services.length - idx
-{
+    terminates by services.length - idx {
     match idx >= services.length {
         true -> false,
         false ->
@@ -233,8 +231,7 @@ machine find_domain(
     idx: u64
 ) -> LookupResult
     requires idx <= domains.length
-    terminates by domains.length - idx
-{
+    terminates by domains.length - idx {
     match idx >= domains.length {
         true -> LookupResult { found: false, index: 0u64 },
         false ->
@@ -251,8 +248,7 @@ machine find_boundary_by_id(
     idx: u64
 ) -> LookupResult
     requires idx <= boundaries.length
-    terminates by boundaries.length - idx
-{
+    terminates by boundaries.length - idx {
     match idx >= boundaries.length {
         true -> LookupResult { found: false, index: 0u64 },
         false ->
@@ -269,8 +265,7 @@ machine find_machine_by_id(
     idx: u64
 ) -> LookupResult
     requires idx <= machines.length
-    terminates by machines.length - idx
-{
+    terminates by machines.length - idx {
     match idx >= machines.length {
         true -> LookupResult { found: false, index: 0u64 },
         false ->
@@ -287,8 +282,7 @@ machine require_known_services_slice(
     start: u64,
     rem: u64
 ) -> u32
-    terminates by rem
-{
+    terminates by rem {
     match rem == 0u64 {
         true -> OK,
         false ->
@@ -312,8 +306,7 @@ machine check_routes_strictly_increasing(
     has_prev: bool,
     prev_key: u64
 ) -> bool
-    terminates by rem
-{
+    terminates by rem {
     match rem == 0u64 {
         true -> true,
         false ->
@@ -339,8 +332,7 @@ machine check_route_identities(
     start: u64,
     rem: u64
 ) -> bool
-    terminates by rem
-{
+    terminates by rem {
     match rem == 0u64 {
         true -> true,
         false ->
@@ -418,8 +410,7 @@ machine validate_domains_loop(
     idx: u64
 ) -> u32
     requires idx <= domains.length
-    terminates by domains.length - idx
-{
+    terminates by domains.length - idx {
     match idx >= domains.length {
         true -> OK,
         false -> {
@@ -455,8 +446,7 @@ machine find_exact_boundary_by_identity(
     first_idx: u64
 ) -> ExactBoundaryMatch
     requires idx <= boundaries.length
-    terminates by boundaries.length - idx
-{
+    terminates by boundaries.length - idx {
     match idx >= boundaries.length {
         true -> ExactBoundaryMatch { count: matches, index: first_idx },
         false ->
@@ -478,8 +468,7 @@ machine slice_is_strictly_increasing(
     has_prev: bool,
     prev: u64
 ) -> bool
-    terminates by rem
-{
+    terminates by rem {
     match rem == 0u64 {
         true -> true,
         false ->
@@ -507,8 +496,7 @@ machine slices_equal_u64(
     b_start: u64,
     rem: u64
 ) -> bool
-    terminates by rem
-{
+    terminates by rem {
     match rem == 0u64 {
         true -> true,
         false ->
@@ -533,8 +521,7 @@ machine slice_contains_u64(
     rem: u64,
     needle: u64
 ) -> bool
-    terminates by rem
-{
+    terminates by rem {
     match rem == 0u64 {
         true -> false,
         false ->
@@ -556,8 +543,7 @@ machine sorted_slice_contains_u64(
     needle: u64
 ) -> bool
     requires low <= items.length && span <= items.length - low
-    terminates by span
-{
+    terminates by span {
     transition span == 0u64 {
         true -> false,
         false -> {
@@ -588,8 +574,7 @@ machine all_in_ceiling(
     ceil_count: u64
 ) -> bool
     requires ceil_start <= ceil.length && ceil_count <= ceil.length - ceil_start
-    terminates by rem
-{
+    terminates by rem {
     match rem == 0u64 {
         true -> true,
         false ->
@@ -615,8 +600,7 @@ machine all_covered_by_union(
     upper_start: u64,
     upper_count: u64
 ) -> bool
-    terminates by rem
-{
+    terminates by rem {
     match rem == 0u64 {
         true -> true,
         false ->
@@ -706,8 +690,7 @@ machine validate_install_deps_loop(
     idx: u64
 ) -> u32
     requires idx <= install_deps.length
-    terminates by install_deps.length - idx
-{
+    terminates by install_deps.length - idx {
     match idx >= install_deps.length {
         true -> OK,
         false -> {
@@ -811,8 +794,7 @@ machine validate_boundary_requires_loop(
     start: u64,
     rem: u64
 ) -> u32
-    terminates by rem
-{
+    terminates by rem {
     match rem == 0u64 {
         true -> OK,
         false ->
@@ -874,8 +856,7 @@ machine validate_boundary_normal_quals_loop(
     start: u64,
     rem: u64
 ) -> u32
-    terminates by rem
-{
+    terminates by rem {
     match rem == 0u64 {
         true -> OK,
         false ->
@@ -1083,8 +1064,7 @@ machine struct_params_match(
     m_start: u64,
     rem: u64
 ) -> bool
-    terminates by rem
-{
+    terminates by rem {
     match rem == 0u64 {
         true -> true,
         false ->
@@ -1115,8 +1095,7 @@ machine all_truth_in_slice(
     start: u64,
     rem: u64
 ) -> bool
-    terminates by rem
-{
+    terminates by rem {
     match rem == 0u64 {
         true -> start <= props.length,
         false ->
@@ -1139,8 +1118,7 @@ machine all_non_truth_contained(
     h_start: u64,
     h_count: u64
 ) -> bool
-    terminates by n_rem
-{
+    terminates by n_rem {
     match n_rem == 0u64 {
         true -> true,
         false ->
@@ -1266,8 +1244,7 @@ machine all_present_bool(
     start: u64,
     rem: u64
 ) -> bool
-    terminates by rem
-{
+    terminates by rem {
     match rem == 0u64 {
         true -> true,
         false ->
@@ -1288,8 +1265,7 @@ machine check_sig_param_domains(
     start: u64,
     rem: u64
 ) -> u32
-    terminates by rem
-{
+    terminates by rem {
     match rem == 0u64 {
         true -> OK,
         false ->
@@ -1314,8 +1290,7 @@ machine check_provider_sig_params(
     start: u64,
     rem: u64
 ) -> u32
-    terminates by rem
-{
+    terminates by rem {
     match rem == 0u64 {
         true -> OK,
         false ->

@@ -119,7 +119,7 @@ machine span_ok(
 machine span_bytes<'pool>(
     retained: @'pool Retained,
     span: |views|::FieldSpan
-) -> @'pool[u8] {
+) -> @'pool [u8] {
     transition span.offset <= retained.text.length && span.length <= retained.text.length - span.offset && span.offset <= retained.used && span.length <= retained.used - span.offset {
         true -> @retained.text[span.offset..span.offset + span.length],
         false -> ""
@@ -272,8 +272,7 @@ machine find_double_colon(
     cursor: u64
 ) -> u64
     requires cursor <= text.length
-    terminates by text.length - cursor
-{
+    terminates by text.length - cursor {
     transition {
         text.length < 2u64 || cursor >= text.length - 1u64 -> text.length,
         text[cursor] == 58u8 && text[cursor + 1u64] == 58u8 -> cursor,
@@ -314,8 +313,7 @@ public machine capture(
         index: u64
     ) -> bool
         requires index <= retained.package_count
-        terminates by retained.package_count - index
-    {
+        terminates by retained.package_count - index {
         transition {
             index == retained.package_count || index >= retained.packages.length -> false,
             |provenance|::package_key_eq(retained.packages[index], key) -> true,
@@ -335,8 +333,7 @@ machine capture_providers(
     row_index: u64
 ) -> bool
     requires row_index <= executed.count
-    terminates by executed.count - row_index
-{
+    terminates by executed.count - row_index {
     transition {
         row_index == executed.count -> true,
         row_index >= executed.rows.length -> false,
@@ -437,8 +434,7 @@ machine capture_natives(
     row_index: u64
 ) -> bool
     requires row_index <= executed.count
-    terminates by executed.count - row_index
-{
+    terminates by executed.count - row_index {
     transition {
         row_index == executed.count -> true,
         row_index >= executed.rows.length -> false,
@@ -631,8 +627,7 @@ machine find_loaded_page(
     page_index: u64
 ) -> u64
     requires page_index <= limit
-    terminates by limit - page_index
-{
+    terminates by limit - page_index {
     transition {
         page_index == limit -> limit,
         page_index >= pages.files.length -> limit,
@@ -729,8 +724,7 @@ public machine collect_missing_providers(
         added: bool
     ) -> bool
         requires row_index <= retained.provider_count
-        terminates by retained.provider_count - row_index
-    {
+        terminates by retained.provider_count - row_index {
         transition {
             row_index == retained.provider_count -> added,
             row_index >= retained.providers.length || pages.packages.count > pages.packages.packages.length -> added,
@@ -794,8 +788,7 @@ public machine collect_missing_providers(
         index: u64
     ) -> u64
         requires index <= pages.packages.count
-        terminates by pages.packages.count - index
-    {
+        terminates by pages.packages.count - index {
         transition {
             index == pages.packages.count || index >= pages.packages.packages.length -> pages.packages.count,
             |targets|::bytes_eq(@pages.packages.packages[index].bytes[..], @digest[..]) -> index,
@@ -815,8 +808,7 @@ public machine collect_missing_providers(
         cursor: u64
     ) -> bool
         requires cursor <= source.length
-        terminates by source.length - cursor
-    {
+        terminates by source.length - cursor {
         transition {
             trait_name.length == 0u64 || cursor >= source.length -> false,
             _ -> {
@@ -845,8 +837,7 @@ public machine collect_missing_providers(
         page_index: u64
     ) -> bool
         requires page_index <= limit
-        terminates by limit - page_index
-    {
+        terminates by limit - page_index {
         transition {
             page_index == limit || page_index >= pages.files.length -> false,
             page_index == subject_page -> trait_referenced(pages, limit, subject_page, trait_name, page_index + 1u64),
@@ -873,8 +864,7 @@ public machine collect_missing_providers(
         index: u64
     ) -> bool
         requires index <= extras.count
-        terminates by extras.count - index
-    {
+        terminates by extras.count - index {
         transition {
             index == extras.count -> false,
             index >= extras.rows.length || extras.used > extras.text.length -> false,
@@ -974,8 +964,7 @@ machine bind_providers(
     row_index: u64
 ) -> u8
     requires row_index <= retained.provider_count
-    terminates by retained.provider_count - row_index
-{
+    terminates by retained.provider_count - row_index {
     transition {
         row_index == retained.provider_count -> BIND_OK,
         row_index >= retained.providers.length -> BIND_ERR_PRECONDITION,
@@ -1031,8 +1020,7 @@ machine bind_natives(
     row_index: u64
 ) -> u8
     requires row_index <= retained.native_count
-    terminates by retained.native_count - row_index
-{
+    terminates by retained.native_count - row_index {
     transition {
         row_index == retained.native_count -> BIND_OK,
         row_index >= retained.natives.length -> BIND_ERR_PRECONDITION,

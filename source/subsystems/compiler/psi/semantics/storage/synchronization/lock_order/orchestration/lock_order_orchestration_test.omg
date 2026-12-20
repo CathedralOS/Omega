@@ -8,8 +8,7 @@ public trait LockOrderOrchestrationTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -20,8 +19,7 @@ machine assert_true(
 
 public machine test_execution_order_gate_and_worker_composition()
     satisfies LockOrderOrchestrationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let no_fail: |loo|::Failure = |loo|::failure_none();
     let summary_clean: |loo|::ExecutionOrderSummary = |loo|::ExecutionOrderSummary {
         unresolved_binding: no_fail,
@@ -189,8 +187,7 @@ public machine test_execution_order_gate_and_worker_composition()
 
 public machine test_interrupt_preemption_and_concurrent_lock_order()
     satisfies LockOrderOrchestrationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let no_fail: |loo|::Failure = |loo|::failure_none();
     let lock_a: |loo|::LockKey = |loo|::LockKey { kind: |loo|::SUBJECT_FORMAL, root_id: 0u64, field_id: 1u64 };
     let lock_b: |loo|::LockKey = |loo|::LockKey { kind: |loo|::SUBJECT_FORMAL, root_id: 0u64, field_id: 2u64 };

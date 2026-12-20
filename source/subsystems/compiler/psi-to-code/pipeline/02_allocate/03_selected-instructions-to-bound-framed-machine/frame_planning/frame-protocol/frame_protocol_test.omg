@@ -11,16 +11,14 @@ public trait FrameProtocolTests {
 public data FrameProtocolTestFn = machine() crashes? Trap;
 
 public machine run_frame_protocol_test<const Test: FrameProtocolTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine expect(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -94,8 +92,7 @@ machine empty_foreign_call(
 
 public machine test_x86_64_frame_protocol_and_refusals()
     satisfies FrameProtocolTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let views: [|fp|::RegisterViewInfo; 3] = [
         |fp|::RegisterViewInfo {
             view_id: 10u32,
@@ -231,8 +228,7 @@ public machine test_x86_64_frame_protocol_and_refusals()
 
 public machine test_aarch64_split_lower_and_scratch_selection()
     satisfies FrameProtocolTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let views: [|fp|::RegisterViewInfo; 5] = [
         |fp|::RegisterViewInfo {
             view_id: 1u32,
@@ -344,8 +340,7 @@ public machine test_aarch64_split_lower_and_scratch_selection()
 
 public machine test_physical_stack_direct_tail_and_callable_calls()
     satisfies FrameProtocolTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let fns: [|sd|::StackFunctionIn; 3] = [
         |sd|::StackFunctionIn {
             machine_id: 1u32,
@@ -524,8 +519,7 @@ public machine test_physical_stack_direct_tail_and_callable_calls()
 
 public machine test_physical_stack_foreign_calls_and_callbacks()
     satisfies FrameProtocolTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let fns: [|sd|::StackFunctionIn; 1] = [|sd|::StackFunctionIn { machine_id: 1u32, layout_machine_id: 1u32, allocated_machine_id: 1u32, frame_size_bytes: 96u64, red_zone_resident_bytes: 32u64, max_temporary_bytes: 0u32, insts_start: 0u64, insts_count: 2u64, contracts_start: 0u64, contracts_count: 0u64, foreign_start: 0u64, foreign_count: 2u64 }];
     let insts: [|sd|::SelectedInstRow; 2] = [
         |sd|::SelectedInstRow {
@@ -630,8 +624,7 @@ public machine test_physical_stack_foreign_calls_and_callbacks()
 
 public machine test_frame_protocol_and_stack_demand_fail_closed_guards()
     satisfies FrameProtocolTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. frame_protocol: duplicate preserved register is refused with PROTO_ERR_NON_CANONICAL_SLOTS,
     //    and invalid probe refuses without mutating out_slots.
     let views: [|fp|::RegisterViewInfo; 1] = [|fp|::RegisterViewInfo { view_id: 10u32, reg_kind: |fp|::REG_KIND_X86_GPR, reg_number: 3u8 }];
@@ -992,8 +985,7 @@ public machine test_frame_protocol_and_stack_demand_fail_closed_guards()
 
 public machine test_frameless_leaf_protocol_fast_path_and_probe_rejection()
     satisfies FrameProtocolTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let x86_hdr: |fp|::FrameProtocolHeader = |fp|::FrameProtocolHeader {
         policy: |fp|::POLICY_CANONICAL_FIXED_FRAME_V1,
         frame_abi: |fp|::ABI_SYSV_AMD64,
@@ -1064,8 +1056,7 @@ public machine test_frameless_leaf_protocol_fast_path_and_probe_rejection()
 
 public machine test_direct_inputs_use_the_extended_bank_and_policy_stack_layout()
     satisfies FrameProtocolTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let bits: [u16; 19] = [
         64,
         64,
@@ -1105,8 +1096,7 @@ public machine test_direct_inputs_use_the_extended_bank_and_policy_stack_layout(
 // non-probe functions and x86-64 probes keep `has_hosted_instruction = false`.
 public machine test_aarch64_cpu_feature_probe_marks_hosted_instruction_extent()
     satisfies FrameProtocolTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let fns: [|sd|::StackFunctionIn; 2] = [
         |sd|::StackFunctionIn {
             machine_id: 1u32,
@@ -1215,8 +1205,7 @@ public machine test_aarch64_cpu_feature_probe_marks_hosted_instruction_extent()
 
 public machine test_wired_all_frame_protocol_entrypoints()
     satisfies FrameProtocolTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     expect(|fp|::argument_register_count(|fp|::ABI_SYSV_AMD64) > 0u64);
     expect(|fp|::frame_protocol_codec(|fp|::ABI_DARWIN_AAPCS64) == |fp|::CODEC_AARCH64);
     expect(|fp|::continuation_admits_custody(|fp|::CODEC_AARCH64, |fp|::CUSTODY_SAVED_LINK_SLOT));

@@ -31,8 +31,7 @@ public machine po_scan_function_reductions(
     requires edge_count <= edges.length
     requires register_count <= |po_disc|::MAX_DISCOVERY_REGS
     requires initial_site_count <= out_sites.length
-    ensures result.site_count <= out_sites.length
-{
+    ensures result.site_count <= out_sites.length {
     |po_disc|::scan_function_reductions(
         blocks,
         block_count,
@@ -69,8 +68,7 @@ public machine po_scan_function_reductions_slices(
     requires register_count <= uses.length && register_count <= prod_block.length && register_count <= prod_pos.length
     requires register_count <= 1048576u64
     requires initial_site_count <= out_sites.length
-    ensures result.site_count <= out_sites.length
-{
+    ensures result.site_count <= out_sites.length {
     |po_disc|::scan_function_reductions_slices(
         blocks,
         block_count,
@@ -99,8 +97,7 @@ public machine po_has_serial_work(
     is_return: bool,
     return_reg: u32
 ) -> bool
-    requires row_count <= rows.length
-{
+    requires row_count <= rows.length {
     |po_fb|::has_serial_work(block_count, register_count, ids_are_positions, entry_param_reg, rows, row_count, is_return, return_reg)
 }
 
@@ -116,8 +113,7 @@ public machine po_has_serial_work_slices(
     has_depth: @mutable [bool],
     depths: @mutable [u64]
 ) -> bool
-    requires row_count <= rows.length
-{
+    requires row_count <= rows.length {
     |po_fb|::has_serial_work_slices(block_count, register_count, ids_are_positions, entry_param_reg, rows, row_count, is_return, return_reg, has_depth, depths)
 }
 
@@ -135,8 +131,7 @@ public machine po_plan_feedback_exchange_slices(
     reg_count: u64
 ) -> |po_fb|::FeedbackExchangePlan
     requires body_count <= body_rows.length && edge_count <= edge_rows.length && binding_count <= bindings.length
-    requires reg_count <= mentions.length && reg_count <= origins.length
-{
+    requires reg_count <= mentions.length && reg_count <= origins.length {
     |po_fb|::plan_feedback_exchange_slices(
         body_rows,
         body_count,
@@ -189,8 +184,7 @@ public machine po_apply_latency_schedule_block_slices(
     budget: |po_lat|::LatencyBudget,
     trial: |po_lat|::LatencyTrial
 ) -> |po_lat|::LatencyApplyOutcome
-    requires row_count <= rows.length
-{
+    requires row_count <= rows.length {
     |po_lat|::apply_latency_schedule_block_slices(machine_id, block_count, rows, row_count, budget, trial)
 }
 
@@ -291,8 +285,7 @@ public machine po_carried_input_slices(
     binding_count: u64,
     header_branches_to_body: bool
 ) -> u32
-    requires body_count <= body_rows.length && edge_count <= edge_rows.length && binding_count <= bindings.length
-{
+    requires body_count <= body_rows.length && edge_count <= edge_rows.length && binding_count <= bindings.length {
     |po_fb|::carried_input_slices(body_rows, body_count, call_index, edge_rows, edge_count, bindings, binding_count, header_branches_to_body)
 }
 
@@ -340,8 +333,7 @@ public machine po_measure_live_pressure_cost_slice(
     use_counts: @mutable [u64],
     defined_flags: @mutable [bool]
 ) -> |po_core|::PressureCost
-    requires row_count <= rows.length && register_count <= use_counts.length && register_count <= defined_flags.length
-{
+    requires row_count <= rows.length && register_count <= use_counts.length && register_count <= defined_flags.length {
     |po_core|::measure_live_pressure_cost_slice(rows, row_count, terminator_use, register_count, use_counts, defined_flags)
 }
 
@@ -362,8 +354,7 @@ public machine po_plan_reduction_schedule_slice(
         && register_count <= def_positions.length
         && register_count <= use_counts.length
         && row_count <= leaves.length
-        && row_count <= inputs.length
-{
+        && row_count <= inputs.length {
     |po_core|::plan_reduction_schedule_slice(rows, row_count, terminator_use, register_count, mode, out_rows, def_positions, use_counts, leaves, inputs)
 }
 
@@ -387,8 +378,7 @@ public machine po_verify_reduction_certificate_slice(
         && register_count <= defined_flags.length
         && register_count <= source_call_id.length
         && row_count <= before_leaves.length
-        && row_count <= candidate_leaves.length
-{
+        && row_count <= candidate_leaves.length {
     |po_core|::verify_reduction_certificate_slice(
         before,
         candidate,
@@ -427,8 +417,7 @@ public machine po_evaluate_reduction_candidate_slice(
         && register_count <= defined_flags.length
         && row_count <= leaves_scratch_a.length
         && row_count <= leaves_scratch_b.length
-        && row_count <= leaf_inputs.length
-{
+        && row_count <= leaf_inputs.length {
     |po_core|::evaluate_reduction_candidate_slice(
         before,
         row_count,
@@ -469,8 +458,7 @@ public machine po_apply_selected_reduction_slice(
         && register_count <= defined_flags.length
         && row_count <= leaves_scratch_a.length
         && row_count <= leaves_scratch_b.length
-        && row_count <= leaf_inputs.length
-{
+        && row_count <= leaf_inputs.length {
     |po_core|::apply_selected_reduction_slice(
         selected,
         rule,

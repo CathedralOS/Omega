@@ -49,8 +49,7 @@ machine reset_u64_loop(
 ) -> u64
     requires idx <= count
     requires count <= buf.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx >= count {
         true -> 0u64,
         false -> {
@@ -67,8 +66,7 @@ machine reset_u8_loop(
 ) -> u64
     requires idx <= count
     requires count <= buf.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx >= count {
         true -> 0u64,
         false -> {
@@ -121,8 +119,7 @@ machine region_count_uses_loop(
 ) -> u64
     requires i <= end
     requires end <= insts.length
-    terminates by end - i
-{
+    terminates by end - i {
     transition i >= end {
         true -> 0u64,
         false -> {
@@ -164,8 +161,7 @@ machine add_live_out_uses_loop(
 ) -> u64
     requires idx <= count
     requires count <= live_out_vregs.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx >= count {
         true -> 0u64,
         false -> {
@@ -228,8 +224,7 @@ machine region_peak_step_loop(
 ) -> u64
     requires i <= end
     requires end <= insts.length
-    terminates by end - i
-{
+    terminates by end - i {
     transition i >= end {
         true -> lc.peak,
         false -> {
@@ -281,8 +276,7 @@ public machine region_peak_live_regs(
     live: @mutable [u8]
 ) -> u64
     requires end <= insts.length
-    requires live_out_count <= live_out_vregs.length
-{
+    requires live_out_count <= live_out_vregs.length {
     let rlen: u64 = rem_uses.length;
     let llen: u64 = live.length;
     let clamped_start: u64 = match start <= end {
@@ -369,8 +363,7 @@ machine sched_count_uses_loop(
 ) -> u64
     requires idx <= sched_len
     requires sched_len <= sched.length
-    terminates by sched_len - idx
-{
+    terminates by sched_len - idx {
     transition idx >= sched_len {
         true -> 0u64,
         false -> {
@@ -390,8 +383,7 @@ machine sched_add_roots_loop(
 ) -> u64
     requires idx <= root_len
     requires root_len <= roots.length
-    terminates by root_len - idx
-{
+    terminates by root_len - idx {
     transition idx >= root_len {
         true -> 0u64,
         false -> {
@@ -412,8 +404,7 @@ machine sched_peak_step_loop(
 ) -> u64
     requires idx <= sched_len
     requires sched_len <= sched.length
-    terminates by sched_len - idx
-{
+    terminates by sched_len - idx {
     transition idx >= sched_len {
         true -> lc.peak,
         false -> {
@@ -448,8 +439,7 @@ public machine schedule_peak_live_regs(
     live: @mutable [u8]
 ) -> u64
     requires sched_len <= sched.length
-    requires root_len <= roots.length
-{
+    requires root_len <= roots.length {
     let rlen: u64 = rem_uses.length;
     let llen: u64 = live.length;
     _ = reset_u64_loop(rem_uses, 0u64, rlen);
@@ -482,8 +472,7 @@ machine ext_overlap_loop(
 ) -> bool
     requires idx <= count
     requires count <= used_ext.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx >= count {
         true -> false,
         false -> {
@@ -522,8 +511,7 @@ public machine can_assign_primary_root(
     orig_last_ext_use: @[u64],
     new_last_ext_use: @[u64]
 ) -> bool
-    requires used_ext_count <= used_ext.length
-{
+    requires used_ext_count <= used_ext.length {
     !ext_overlap_loop(used_ext, 0u64, used_ext_count, orig_pos, sched_idx, orig_last_ext_use, new_last_ext_use)
 }
 
@@ -594,8 +582,7 @@ machine sync_origins_loop(
 ) -> u64
     requires idx <= vreg_count
     requires vreg_count <= vregs.length
-    terminates by vreg_count - idx
-{
+    terminates by vreg_count - idx {
     transition idx >= vreg_count {
         true -> 0u64,
         false -> {
@@ -613,7 +600,6 @@ public machine sync_vreg_origins(
     surviving_insts: @[u8],
     entry_anchor_inst: u32
 ) -> u64
-    requires vreg_count <= vregs.length
-{
+    requires vreg_count <= vregs.length {
     sync_origins_loop(vregs, 0u64, vreg_count, defining_inst, surviving_insts, entry_anchor_inst)
 }

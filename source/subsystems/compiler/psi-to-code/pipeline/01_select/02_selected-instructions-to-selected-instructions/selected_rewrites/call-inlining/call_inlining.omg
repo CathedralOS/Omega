@@ -16,8 +16,7 @@ public machine ci_lookup_machine_function(
     target_machine_id: u64
 ) -> u64
     requires index.entry_count <= |bsp|::MAX_FUNCTIONS
-    ensures result <= index.entry_count
-{
+    ensures result <= index.entry_count {
     |bsp|::lookup_machine_function(index, target_machine_id)
 }
 
@@ -74,8 +73,7 @@ public machine ci_analyze_parallel_copy_hazards(
     pairs: @[|ip|::EdgeCopyPair],
     count: u64
 ) -> |ip|::CopyHazardSummary
-    requires count <= pairs.length
-{
+    requires count <= pairs.length {
     |ip|::analyze_parallel_copy_hazards(pairs, count)
 }
 
@@ -91,8 +89,7 @@ public machine ci_check_multi_pred_join_strategy_slices(
     param_classes: @[u64],
     param_can_copy: @[bool]
 ) -> |elig|::MultiPredJoinDecision
-    requires param_classes.length == param_can_copy.length
-{
+    requires param_classes.length == param_can_copy.length {
     |elig|::check_multi_pred_join_strategy_slices(header, param_classes, param_can_copy)
 }
 
@@ -101,8 +98,7 @@ public machine ci_check_demoted_tail_call_match_slices(
     candidate_constraint_matches: @[bool],
     candidate_constraint_keys: @[u64]
 ) -> |elig|::DemotedTailCallResult
-    requires candidate_constraint_matches.length == candidate_constraint_keys.length
-{
+    requires candidate_constraint_matches.length == candidate_constraint_keys.length {
     |elig|::check_demoted_tail_call_match_slices(header, candidate_constraint_matches, candidate_constraint_keys)
 }
 
@@ -119,8 +115,7 @@ public machine ci_compute_callee_cycles_csr_into(
         && block_count <= pred_counts_out.length
         && block_count <= in_cycle_out.length
         && block_count <= visited_scratch.length
-        && block_count <= queue_scratch.length
-{
+        && block_count <= queue_scratch.length {
     |elig|::compute_callee_cycles_csr_into(block_count, succ_offsets, succ_targets, pred_counts_out, in_cycle_out, visited_scratch, queue_scratch)
 }
 
@@ -131,8 +126,7 @@ public machine ci_resolve_trivial_jump_chain_with_visited(
     visited: @mutable [bool]
 ) -> |cfg|::TrivialJumpChainResult
     requires
-    blocks.length <= visited.length
-{
+    blocks.length <= visited.length {
     |cfg|::resolve_trivial_jump_chain_with_visited(blocks, entry_block_id, start_index, visited)
 }
 
@@ -141,8 +135,7 @@ public machine ci_classify_float_minmax_diamond_slices(
     true_arm_args: @[u64],
     false_arm_args: @[u64]
 ) -> |cfg|::FloatMinMaxMatchResult
-    requires true_arm_args.length == false_arm_args.length
-{
+    requires true_arm_args.length == false_arm_args.length {
     |cfg|::classify_float_minmax_diamond_slices(header, true_arm_args, false_arm_args)
 }
 
@@ -203,8 +196,7 @@ public machine ci_build_machine_index_flat_into(
     entries: @mutable [|bsp|::MachineIndexEntry]
 ) -> u64
     requires functions.length <= entries.length
-    ensures result == functions.length
-{
+    ensures result == functions.length {
     |bsp|::build_machine_index_flat_into(functions, entries)
 }
 
@@ -213,8 +205,7 @@ public machine ci_build_machine_index_into(
     entries: @mutable [|bsp|::MachineIndexEntry]
 ) -> u64
     requires functions.length <= entries.length
-    ensures result == functions.length
-{
+    ensures result == functions.length {
     |bsp|::build_machine_index_into(functions, entries)
 }
 
@@ -224,8 +215,7 @@ public machine ci_lookup_machine_function_in_slice(
     target_machine_id: u64
 ) -> u64
     requires entry_count <= entries.length
-    ensures result <= entry_count
-{
+    ensures result <= entry_count {
     |bsp|::lookup_machine_function_in_slice(entries, entry_count, target_machine_id)
 }
 
@@ -293,8 +283,7 @@ public machine ci_compute_callee_cycles_csr(
     succ_targets: @[u64],
     pred_counts_out: @mutable [u64]
 ) -> u64
-    requires block_count <= 64u64 && block_count < succ_offsets.length && block_count <= pred_counts_out.length
-{
+    requires block_count <= 64u64 && block_count < succ_offsets.length && block_count <= pred_counts_out.length {
     |elig|::compute_callee_cycles_csr(block_count, succ_offsets, succ_targets, pred_counts_out)
 }
 
@@ -341,7 +330,6 @@ public machine ci_analyze_callee_cycles_with_scratch(
     queue: @mutable [u64]
 ) -> bool
     requires count <=
-    blocks.length && count <= out_preds.length && count <= out_in_cycle.length
-{
+    blocks.length && count <= out_preds.length && count <= out_in_cycle.length {
     |ip|::analyze_callee_cycles_with_scratch(blocks, count, out_preds, out_in_cycle, visited, queue)
 }

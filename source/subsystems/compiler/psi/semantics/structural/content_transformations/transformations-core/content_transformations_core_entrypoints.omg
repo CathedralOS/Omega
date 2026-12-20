@@ -8,8 +8,7 @@ public machine content_core_has_duplicate_composition_row(
     sorted_fingerprints: @[u64],
     len: u64
 ) -> bool
-    requires len <= sorted_fingerprints.length
-{
+    requires len <= sorted_fingerprints.length {
     |entry_claims|::has_duplicate_composition_row(sorted_fingerprints, len)
 }
 
@@ -17,8 +16,7 @@ public machine content_core_claims_strictly_sorted_by_place(
     rows: @[|entry_claims|::EntryClaimKey],
     len: u64
 ) -> bool
-    requires len <= rows.length
-{
+    requires len <= rows.length {
     |entry_claims|::claims_strictly_sorted_by_place(rows, len)
 }
 

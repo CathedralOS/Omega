@@ -87,8 +87,7 @@ machine eval_serial_work_loop(
 ) -> bool
     requires row_count <= rows.length && idx <= row_count
     requires reg_count <= has_depth.length && reg_count <= depths.length
-    terminates by row_count - idx
-{
+    terminates by row_count - idx {
     match idx >= row_count {
         true -> true,
         false -> {
@@ -152,8 +151,7 @@ machine clear_depth_scratch(
     idx: u64
 )
     requires count <= has_depth.length && count <= depths.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -178,8 +176,7 @@ public machine has_serial_work_slices(
     has_depth: @mutable [bool],
     depths: @mutable [u64]
 ) -> bool
-    requires row_count <= rows.length
-{
+    requires row_count <= rows.length {
     let ep: u64 = entry_param_reg as u64;
     let rr: u64 = return_reg as u64;
     match block_count != 1u64 || !ids_are_positions || !is_return || entry_param_reg == |po|::NO_REGISTER || ep >= register_count || return_reg == |po|::NO_REGISTER
@@ -207,8 +204,7 @@ public machine has_serial_work(
     is_return: bool,
     return_reg: u32
 ) -> bool
-    requires row_count <= rows.length
-{
+    requires row_count <= rows.length {
     match register_count > MAX_CALLEE_REGS || row_count > MAX_CALLEE_ROWS {
         true -> false,
         false -> {
@@ -238,8 +234,7 @@ public machine copy_source_loop(
     value: u32
 ) -> u32
     requires remaining <= rows.length
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> value,
         false -> {
@@ -268,8 +263,7 @@ machine find_carried_binding_loop(
 ) -> u32
     requires tail_count <= tail_rows.length && edge_count <= edge_rows.length
     requires binding_count <= bindings.length && idx <= binding_count
-    terminates by binding_count - idx
-{
+    terminates by binding_count - idx {
     match idx >= binding_count {
         true -> |po|::NO_REGISTER,
         false -> {
@@ -301,8 +295,7 @@ public machine carried_input_slices(
     binding_count: u64,
     header_branches_to_body: bool
 ) -> u32
-    requires body_count <= body_rows.length && edge_count <= edge_rows.length && binding_count <= bindings.length
-{
+    requires body_count <= body_rows.length && edge_count <= edge_rows.length && binding_count <= bindings.length {
     match !header_branches_to_body || call_index >= body_count {
         true -> |po|::NO_REGISTER,
         false -> {
@@ -331,8 +324,7 @@ public machine carried_input(
     binding_count: u64,
     header_branches_to_body: bool
 ) -> u32
-    requires body_count <= body_rows.length && edge_count <= edge_rows.length && binding_count <= bindings.length
-{
+    requires body_count <= body_rows.length && edge_count <= edge_rows.length && binding_count <= bindings.length {
     match binding_count > MAX_EDGE_BINDINGS || edge_count > MAX_EDGE_ROWS {
         true -> |po|::NO_REGISTER,
         false -> carried_input_slices(body_rows, body_count, call_index, edge_rows, edge_count, bindings, binding_count, header_branches_to_body)
@@ -346,8 +338,7 @@ machine find_first_xor_loop(
 ) -> u64
     requires count <= rows.length && idx <= count
     ensures result <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> count,
         false ->
@@ -364,8 +355,7 @@ machine find_last_xor_loop(
     not_found: u64
 ) -> u64
     requires remaining <= rows.length
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> not_found,
         false ->
@@ -382,8 +372,7 @@ machine window_ops_admitted_loop(
     end: u64
 ) -> bool
     requires end <= rows.length && idx <= end
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx >= end {
         true -> true,
         false -> {
@@ -405,8 +394,7 @@ machine find_post_window_call_loop(
 ) -> u64
     requires count <= rows.length && idx <= count
     ensures result <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> count,
         false -> {
@@ -437,8 +425,7 @@ machine trace_xor_chain_loop(
     late_op: u8
 ) -> TraceLateResult
     requires end <= rows.length && idx <= end
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx >= end {
         true -> TraceLateResult { ok: has_late, late_operand: late_op },
         false -> {
@@ -467,8 +454,7 @@ machine count_window_uses_of_reg_loop(
     acc: u64
 ) -> u64
     requires end <= rows.length && idx <= end && acc <= 1048576u64
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx >= end {
         true -> acc,
         false -> {
@@ -498,8 +484,7 @@ machine window_defs_neither_loop(
     reg_b: u32
 ) -> bool
     requires end <= rows.length && idx <= end
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx >= end {
         true -> true,
         false -> {
@@ -522,8 +507,7 @@ machine prefix_xors_private_loop(
 ) -> bool
     requires last <= rows.length && idx <= last
     requires reg_count <= mentions.length && reg_count <= origins.length
-    terminates by last - idx
-{
+    terminates by last - idx {
     match idx >= last {
         true -> true,
         false -> {
@@ -577,8 +561,7 @@ public machine plan_feedback_exchange_slices(
     reg_count: u64
 ) -> FeedbackExchangePlan
     requires body_count <= body_rows.length && edge_count <= edge_rows.length && binding_count <= bindings.length
-    requires reg_count <= mentions.length && reg_count <= origins.length
-{
+    requires reg_count <= mentions.length && reg_count <= origins.length {
     match body_count < 3u64 || !callee_has_serial_work {
         true -> empty_plan(),
         false -> {
@@ -711,8 +694,7 @@ public machine plan_feedback_exchange(
     reg_count: u64
 ) -> FeedbackExchangePlan
     requires body_count <= body_rows.length && edge_count <= edge_rows.length && binding_count <= bindings.length
-    requires reg_count <= mentions.length && reg_count <= origins.length
-{
+    requires reg_count <= mentions.length && reg_count <= origins.length {
     match body_count > MAX_BODY_ROWS || edge_count > MAX_EDGE_ROWS || binding_count > MAX_EDGE_BINDINGS {
         true -> empty_plan(),
         false ->
@@ -738,8 +720,7 @@ public machine apply_feedback_exchange(
     body_count: u64,
     plan: FeedbackExchangePlan
 ) -> bool
-    requires body_count <= body_rows.length
-{
+    requires body_count <= body_rows.length {
     match !plan.found || plan.first_row >= body_count || plan.last_row >= body_count || plan.first_row >= plan.last_row {
         true -> false,
         false -> {

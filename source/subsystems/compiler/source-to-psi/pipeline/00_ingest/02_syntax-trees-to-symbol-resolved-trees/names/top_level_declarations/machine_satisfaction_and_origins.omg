@@ -196,8 +196,7 @@ public machine lookup_unique_generic_data_template(
         remaining_span: u64
     ) -> u64
         requires low_index <= templates.length && remaining_span <= templates.length - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span == 0u64 {
             true -> low_index,
             false -> {

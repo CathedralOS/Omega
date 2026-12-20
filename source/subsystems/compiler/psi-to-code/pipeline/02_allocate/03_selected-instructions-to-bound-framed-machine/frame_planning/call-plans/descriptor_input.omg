@@ -66,8 +66,7 @@ machine find_unique_inst_pos_step(
     hit: GuardScanHit
 ) -> GuardScanHit
     requires idx <= insts.length && hit.count <= idx
-    terminates by insts.length - idx
-{
+    terminates by insts.length - idx {
     transition idx < insts.length {
         true ->
             match insts[idx].instruction_id == target_id {
@@ -83,8 +82,7 @@ machine find_inst_pos(
     target_id: u32,
     idx: u64
 ) -> u64
-    requires idx <= insts.length
-{
+    requires idx <= insts.length {
     let hit: GuardScanHit = find_unique_inst_pos_step(insts, target_id, idx, GuardScanHit { count: 0u64, position: 0u64 });
     match hit.count == 1u64 {
         true -> hit.position,
@@ -101,8 +99,7 @@ machine scan_trapping_guards(
     hit: GuardScanHit
 ) -> GuardScanHit
     requires idx <= prefix.length && hit.count <= idx
-    terminates by prefix.length - idx
-{
+    terminates by prefix.length - idx {
     transition idx < prefix.length {
         true -> {
             let inst: DescriptorBlockInst = prefix[idx];

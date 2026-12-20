@@ -13,8 +13,7 @@ public trait RecordOperandsTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -25,8 +24,7 @@ machine assert_true(
 
 public machine test_transported_claims_and_nominal_root()
     satisfies RecordOperandsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let zb: |cc|::ClaimBindingSpec = |cc|::ClaimBindingSpec {
         claim_id: 0u64,
         path_tag: 0u64,
@@ -104,8 +102,7 @@ public machine test_transported_claims_and_nominal_root()
 
 public machine test_inactive_case_cannot_hide_transported_claim()
     satisfies RecordOperandsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let zb: |cc|::ClaimBindingSpec = |cc|::ClaimBindingSpec {
         claim_id: 0u64,
         path_tag: 0u64,
@@ -154,8 +151,7 @@ public machine test_inactive_case_cannot_hide_transported_claim()
 
 public machine test_range_scoped_operand_frontier_staging()
     satisfies RecordOperandsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let r0: |ofr|::OperandFrontierRow = |ofr|::OperandFrontierRow { place_id: 1u64, overlaps_arg: true };
     let r1: |ofr|::OperandFrontierRow = |ofr|::OperandFrontierRow { place_id: 6u64, overlaps_arg: false };
     let r2: |ofr|::OperandFrontierRow = |ofr|::OperandFrontierRow { place_id: 6u64, overlaps_arg: true };
@@ -190,8 +186,7 @@ public machine test_range_scoped_operand_frontier_staging()
 
 public machine test_unified_record_operands_entrypoints()
     satisfies RecordOperandsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // constructor_claims: construction with matching binding succeeds; unconsumed transported claim fails closed.
     let b: |cc|::ClaimBindingSpec = |cc|::ClaimBindingSpec {
         claim_id: 1u64,
@@ -222,8 +217,7 @@ machine populate_claims_12(
     requires claim_count == 12u64
     requires bindings.length >= 13u64
     requires transported.length >= 12u64
-    terminates by claim_count - claim_index
-{
+    terminates by claim_count - claim_index {
     transition claim_index < claim_count {
         false -> {},
         true -> {
@@ -251,8 +245,7 @@ machine populate_op_frontier_16(
     requires row_index <= row_count
     requires row_count == 16u64
     requires rows.length >= 16u64
-    terminates by row_count - row_index
-{
+    terminates by row_count - row_index {
     transition row_index < row_count {
         false -> {},
         true -> {
@@ -267,8 +260,7 @@ machine populate_op_frontier_16(
 
 public machine test_record_operands_unbounded_slices()
     satisfies RecordOperandsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Constructor claims: 12 transported claims + 1 fresh nominal root (13 bindings > legacy MAX_OP_CLAIMS = 8).
     mutable bindings_13: [|cc|::ClaimBindingSpec; 13];
     mutable transported_12: [|cc|::TransportedClaim; 12];

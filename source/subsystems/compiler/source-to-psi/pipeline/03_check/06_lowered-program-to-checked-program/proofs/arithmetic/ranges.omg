@@ -170,8 +170,7 @@ machine all_divisible_step(
 ) -> bool
     requires pos <= coeffs.length
     requires divisor != 0i64 && divisor != -1i64
-    terminates by coeffs.length - pos
-{
+    terminates by coeffs.length - pos {
     match pos < coeffs.length {
         false -> true,
         true ->
@@ -239,8 +238,7 @@ machine propagate_wrapping_chain_loop(
     requires step_count <= guard_direct_provable.length
     requires step_index <= step_count
     requires direct_checks <= step_index
-    terminates by step_count - step_index
-{
+    terminates by step_count - step_index {
     match step_index < step_count {
         false ->
             WrappingChainStepResult {
@@ -265,7 +263,6 @@ public machine propagate_wrapping_chain_direct(
     step_count: u64
 ) -> WrappingChainStepResult
     requires step_count <= op_kinds.length
-    requires step_count <= guard_direct_provable.length
-{
+    requires step_count <= guard_direct_provable.length {
     propagate_wrapping_chain_loop(op_kinds, guard_direct_provable, step_count, 0u64, 0u64, true)
 }

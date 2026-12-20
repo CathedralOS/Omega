@@ -12,8 +12,7 @@ machine slice_eq_range_loop(
     requires full_offset <= full.length
     requires part_len <= full.length - full_offset
     requires idx <= part_len
-    terminates by part_len - idx
-{
+    terminates by part_len - idx {
     transition (idx >= part_len) {
         true -> true,
         false -> {
@@ -35,8 +34,7 @@ public machine path_matches_prefix_and_suffix(
 ) -> bool
     requires full_len <= full.length
     requires prefix_len <= prefix.length
-    requires suffix_len <= suffix.length
-{
+    requires suffix_len <= suffix.length {
     transition (prefix_len > full_len || full_len - prefix_len != suffix_len) {
         true -> false,
         false -> {
@@ -71,8 +69,7 @@ machine arrival_roots_loop(
 ) -> ArrivalResult
     requires len <= edges.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx >= len) {
         true -> {
             transition has_roots {
@@ -105,8 +102,7 @@ public machine validate_arrival_roots(
     len: u64,
     dest_claim: u64
 ) -> ArrivalResult
-    requires len <= edges.length
-{
+    requires len <= edges.length {
     transition (len == 0u64) {
         true -> ArrivalResult { status: 3u64, has_roots: false, roots_mask: 0u64 },
         false -> arrival_roots_loop(edges, len, 0u64, dest_claim, false, 0u64)
@@ -187,8 +183,7 @@ machine traversal_key_hash_slot(
     key_high: u64,
     key_low: u64
 ) -> u64
-    ensures result < TRAVERSAL_SLOT_COUNT
-{
+    ensures result < TRAVERSAL_SLOT_COUNT {
     let high_lo: u64 = key_high & 4294967295u64;
     let high_hi: u64 = (key_high >> 32u64) & 4294967295u64;
     let low_lo: u64 = key_low & 4294967295u64;
@@ -206,8 +201,7 @@ machine traversal_linear_find(
 ) -> u64
     requires entry_index <= TRAVERSAL_MAX_ENTRIES
     ensures result <= TRAVERSAL_MAX_ENTRIES
-    terminates by TRAVERSAL_MAX_ENTRIES - entry_index
-{
+    terminates by TRAVERSAL_MAX_ENTRIES - entry_index {
     match entry_index < table.entry_count && entry_index < TRAVERSAL_MAX_ENTRIES {
         false -> TRAVERSAL_MAX_ENTRIES,
         true ->
@@ -228,8 +222,7 @@ machine traversal_probe_find(
     requires slot_position < TRAVERSAL_SLOT_COUNT
     requires probe_step <= TRAVERSAL_SLOT_COUNT
     ensures result <= TRAVERSAL_MAX_ENTRIES
-    terminates by TRAVERSAL_SLOT_COUNT - probe_step
-{
+    terminates by TRAVERSAL_SLOT_COUNT - probe_step {
     match table.entry_count <= TRAVERSAL_MAX_ENTRIES && probe_step < TRAVERSAL_SLOT_COUNT {
         false -> TRAVERSAL_MAX_ENTRIES,
         true -> {
@@ -258,8 +251,7 @@ machine traversal_find_entry(
     key_high: u64,
     key_low: u64
 ) -> u64
-    ensures result <= TRAVERSAL_MAX_ENTRIES
-{
+    ensures result <= TRAVERSAL_MAX_ENTRIES {
     match table.use_slots {
         false -> traversal_linear_find(table, key_high, key_low, 0u64),
         true -> traversal_probe_find(table, key_high, key_low, traversal_key_hash_slot(key_high, key_low), 0u64)
@@ -275,8 +267,7 @@ machine traversal_place_slot(
     requires entry_index < TRAVERSAL_MAX_ENTRIES
     requires slot_position < TRAVERSAL_SLOT_COUNT
     requires probe_step <= TRAVERSAL_SLOT_COUNT
-    terminates by TRAVERSAL_SLOT_COUNT - probe_step
-{
+    terminates by TRAVERSAL_SLOT_COUNT - probe_step {
     transition probe_step < TRAVERSAL_SLOT_COUNT {
         false -> {},
         true -> {
@@ -296,8 +287,7 @@ machine traversal_rebuild_slots(
     entry_index: u64
 )
     requires entry_index <= TRAVERSAL_MAX_ENTRIES
-    terminates by TRAVERSAL_MAX_ENTRIES - entry_index
-{
+    terminates by TRAVERSAL_MAX_ENTRIES - entry_index {
     transition entry_index < table.entry_count && entry_index < TRAVERSAL_MAX_ENTRIES {
         false -> {},
         true -> {
@@ -397,8 +387,7 @@ machine traversal_key_hash_slot_bounded(
     slot_count: u64
 ) -> u64
     requires slot_count > 0u64
-    ensures result < slot_count
-{
+    ensures result < slot_count {
     let high_low: u64 = key_high & 4294967295u64;
     let high_high: u64 = (key_high >> 32u64) & 4294967295u64;
     let low_low: u64 = key_low & 4294967295u64;
@@ -413,8 +402,7 @@ machine zero_traversal_slots_loop(
     slot_index: u64
 )
     requires slot_index <= slots.length
-    terminates by slots.length - slot_index
-{
+    terminates by slots.length - slot_index {
     transition slot_index < slots.length {
         false -> {},
         true -> {
@@ -434,8 +422,7 @@ machine traversal_linear_find_slice(
     requires entry_count <= entries.length
     requires entry_index <= entry_count
     ensures result <= entry_count
-    terminates by entry_count - entry_index
-{
+    terminates by entry_count - entry_index {
     match entry_index < entry_count {
         false -> entry_count,
         true ->
@@ -460,8 +447,7 @@ machine traversal_probe_find_slice(
     requires slot_position < slots.length
     requires probe_step <= slots.length
     ensures result <= entry_count
-    terminates by slots.length - probe_step
-{
+    terminates by slots.length - probe_step {
     match probe_step < slots.length {
         false -> entry_count,
         true -> {
@@ -498,8 +484,7 @@ machine traversal_find_entry_slice(
     key_low: u64
 ) -> u64
     requires header.entry_count <= entries.length
-    ensures result <= header.entry_count
-{
+    ensures result <= header.entry_count {
     match header.use_slots && slots.length > 0u64 {
         false -> traversal_linear_find_slice(entries, header.entry_count, key_high, key_low, 0u64),
         true ->
@@ -525,8 +510,7 @@ machine traversal_place_slot_slice(
     requires slots.length > 0u64
     requires slot_position < slots.length
     requires probe_step <= slots.length
-    terminates by slots.length - probe_step
-{
+    terminates by slots.length - probe_step {
     match probe_step < slots.length {
         false -> false,
         true -> {
@@ -557,8 +541,7 @@ machine traversal_rebuild_slots_slice(
     requires entry_count <= entries.length
     requires entry_index <= entry_count
     requires slots.length > 0u64
-    terminates by entry_count - entry_index
-{
+    terminates by entry_count - entry_index {
     match entry_index < entry_count {
         false -> true,
         true ->

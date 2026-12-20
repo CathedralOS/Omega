@@ -66,8 +66,7 @@ machine digest_eq_32(
         byte_index: u64
     ) -> bool
         requires byte_index <= 32u64
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             true ->
                 match a[byte_index] == b[byte_index] {
@@ -270,8 +269,7 @@ public machine validate_scalar_refinement(
         value_index: u64
     ) -> bool
         requires value_index <= vals.length
-        terminates by vals.length - value_index
-    {
+        terminates by vals.length - value_index {
         transition value_index < vals.length {
             true ->
                 match vals[value_index] == SCALAR_REFINEMENT_SUBJECT {
@@ -296,8 +294,7 @@ public machine instantiate_scalar_refinement_values(
         value_index: u64
     )
         requires value_index <= vals.length
-        terminates by vals.length - value_index
-    {
+        terminates by vals.length - value_index {
         transition value_index < vals.length {
             true -> {
                 vals[value_index] = target;
@@ -305,6 +302,7 @@ public machine instantiate_scalar_refinement_values(
             },
             _ -> done()
         }
+
         machine done() {
         }
     }

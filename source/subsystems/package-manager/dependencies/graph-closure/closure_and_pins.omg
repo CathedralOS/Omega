@@ -111,8 +111,7 @@ machine nodes_strictly_sorted_loop(
     count: u64
 ) -> bool
     requires count <= nodes.length && node_index <= count
-    terminates by count - node_index
-{
+    terminates by count - node_index {
     transition count <= 1u64 || node_index >= count - 1u64 {
         true -> true,
         false ->
@@ -130,8 +129,7 @@ machine binary_search_node_by_key_loop(
     key_id: u32
 ) -> u64
     requires low_index <= nodes.length && remaining_span <= nodes.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> NONE_POS,
         false -> {
@@ -161,8 +159,7 @@ machine lookup_node_position(
     strictly_sorted: bool,
     key_id: u32
 ) -> u64
-    requires count <= nodes.length
-{
+    requires count <= nodes.length {
     match strictly_sorted {
         true -> binary_search_node_by_key_loop(nodes, 0u64, count, key_id),
         false -> find_first_node_by_key(nodes, 0u64, count, key_id)
@@ -176,8 +173,7 @@ machine find_first_node_by_key(
     key_id: u32
 ) -> u64
     requires limit <= nodes.length && idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx >= limit {
         true -> NONE_POS,
         false ->
@@ -208,8 +204,7 @@ machine find_dup_alias_prior(
     alias_id: u32
 ) -> bool
     requires limit <= node_edges.length && idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx >= limit {
         true -> false,
         false -> {
@@ -232,8 +227,7 @@ machine check_node_aliases_sorted_loop(
     is_strictly_sorted: bool
 ) -> bool
     requires edge_offset <= node_edges.length
-    terminates by node_edges.length - edge_offset
-{
+    terminates by node_edges.length - edge_offset {
     transition edge_offset >= node_edges.length {
         true -> false,
         false -> {
@@ -268,8 +262,7 @@ machine check_node_aliases_loop(
     start: u64,
     len: u64
 ) -> bool
-    requires start <= edges.length && len <= edges.length - start
-{
+    requires start <= edges.length && len <= edges.length - start {
     let node_edges: @[ClosureEdge] = edges[start..start + len];
     transition node_edges.length <= 1u64 {
         true -> false,
@@ -296,8 +289,7 @@ machine check_duplicates_and_aliases_loop(
     mask: u32
 ) -> u32
     requires count <= nodes.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx >= count {
         true -> mask,
         false -> {
@@ -335,8 +327,7 @@ machine zero_bool_slice_loop(
     count: u64
 )
     requires count <= flags.length && slot_index <= count
-    terminates by count - slot_index
-{
+    terminates by count - slot_index {
     transition slot_index >= count {
         true -> {},
         false -> {
@@ -352,8 +343,7 @@ machine zero_u8_slice_loop(
     count: u64
 )
     requires count <= values.length && slot_index <= count
-    terminates by count - slot_index
-{
+    terminates by count - slot_index {
     transition slot_index >= count {
         true -> {},
         false -> {
@@ -375,8 +365,7 @@ machine resolve_edge_targets_loop(
     requires node_count <= nodes.length
     requires edge_limit <= edges.length && edge_limit <= resolved_targets.length
     requires edge_index <= edge_limit
-    terminates by edge_limit - edge_index
-{
+    terminates by edge_limit - edge_index {
     transition edge_index >= edge_limit {
         true -> {},
         false -> {
@@ -394,8 +383,7 @@ machine lookup_edge_target(
     edge_slot: u64
 ) -> u64
     requires node_count <= nodes.length
-    requires edge_slot < edges.length
-{
+    requires edge_slot < edges.length {
     match edge_slot < resolved_targets.length {
         true -> resolved_targets[edge_slot],
         false -> find_first_node_by_key(nodes, 0u64, node_count, edges[edge_slot].target_key)
@@ -413,8 +401,7 @@ machine check_missing_targets_edges_loop(
 ) -> bool
     requires node_count <= nodes.length
     requires start <= edges.length && edge_length <= edges.length - start && edge_offset <= edge_length
-    terminates by edge_length - edge_offset
-{
+    terminates by edge_length - edge_offset {
     transition edge_offset >= edge_length {
         true -> false,
         false -> {
@@ -436,8 +423,7 @@ machine check_missing_targets_nodes_loop(
     node_index: u64
 ) -> bool
     requires node_count <= nodes.length && node_index <= node_count
-    terminates by node_count - node_index
-{
+    terminates by node_count - node_index {
     transition node_index >= node_count {
         true -> false,
         false -> {
@@ -472,8 +458,7 @@ machine push_reach_edges_loop(
     requires start <= edges.length && edge_length <= edges.length - start && edge_offset <= edge_length
     requires queue_tail <= node_count
     ensures result <= node_count
-    terminates by edge_length - edge_offset
-{
+    terminates by edge_length - edge_offset {
     transition edge_offset >= edge_length {
         true -> queue_tail,
         false -> {
@@ -549,8 +534,7 @@ machine mark_reachable_bfs_loop(
 )
     requires node_count <= nodes.length && node_count <= reachable.length && node_count <= queue.length
     requires queue_head <= node_count && queue_tail <= node_count
-    terminates by node_count - queue_head
-{
+    terminates by node_count - queue_head {
     transition queue_head >= queue_tail || queue_head >= node_count {
         true -> {},
         false -> {
@@ -589,8 +573,7 @@ machine any_unreachable_loop(
     node_count: u64
 ) -> bool
     requires node_count <= reachable.length && node_index <= node_count
-    terminates by node_count - node_index
-{
+    terminates by node_count - node_index {
     transition node_index >= node_count {
         true -> false,
         false ->
@@ -610,8 +593,7 @@ machine find_in_stack_loop(
     target_node: u64
 ) -> u64
     requires stack_depth <= stack_node.length && slot_index <= stack_depth
-    terminates by stack_depth - slot_index
-{
+    terminates by stack_depth - slot_index {
     transition slot_index >= stack_depth {
         true -> NONE_POS,
         false ->
@@ -634,8 +616,7 @@ machine copy_cycle_keys_loop(
     requires node_count <= nodes.length && node_count < cycle_out.length
     requires stack_depth <= stack_node.length && slot_index <= stack_depth && output_index <= node_count
     ensures result <= node_count
-    terminates by stack_depth - slot_index
-{
+    terminates by stack_depth - slot_index {
     transition slot_index >= stack_depth || output_index >= node_count {
         true -> output_index,
         false -> {
@@ -669,8 +650,7 @@ machine dfs_cycle_step_loop(
         && node_count <= stack_edge.length
         && node_count < cycle_out.length
     requires stack_depth <= node_count
-    terminates by fuel
-{
+    terminates by fuel {
     transition stack_depth == 0u64 {
         true -> 0u64,
         false -> {
@@ -811,8 +791,7 @@ machine find_cycle_outer_loop(
         && node_count <= stack_edge.length
         && node_count < cycle_out.length
     requires node_index <= node_count
-    terminates by node_count - node_index
-{
+    terminates by node_count - node_index {
     transition node_index >= node_count {
         true -> 0u64,
         false ->
@@ -866,8 +845,7 @@ public machine validate_package_closure_slices(
     requires node_count <= nodes.length
     requires node_count <= reachable_scratch.length && node_count <= queue_scratch.length
     requires node_count <= color_scratch.length && node_count <= stack_node_scratch.length && node_count <= stack_edge_scratch.length
-    requires node_count < cycle_out.length
-{
+    requires node_count < cycle_out.length {
     let strictly_sorted: bool = nodes_strictly_sorted_loop(nodes, 0u64, node_count);
     let mask_duplicates: u32 = check_duplicates_and_aliases_loop(nodes, edges, 0u64, node_count, strictly_sorted, 0u32);
     let mask_role: u32 = match root_role != ROLE_PACKAGE && root_role != ROLE_APPLICATION && root_role != ROLE_SHARED_LIBRARY {
@@ -929,8 +907,7 @@ public machine validate_package_closure(
     edges: @[ClosureEdge],
     cycle_out: @mutable [u32; MAX_CYCLE_KEYS]
 ) -> ClosureValidationResult
-    requires node_count <= nodes.length && node_count <= MAX_CLOSURE_NODES
-{
+    requires node_count <= nodes.length && node_count <= MAX_CLOSURE_NODES {
     mutable resolved_targets: [u64; MAX_CLOSURE_EDGES];
     mutable reachable: [bool; MAX_CLOSURE_NODES];
     mutable queue: [u64; MAX_CLOSURE_NODES];
@@ -960,8 +937,7 @@ machine insert_sorted_u32(
     value: u32
 ) -> u64
     requires output_length <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     match output_length >= out.length {
         true -> output_length,
         false ->
@@ -990,8 +966,7 @@ machine insert_sorted_u32(
         value: u32
     )
         requires slot_index < out.length
-        terminates by slot_index
-    {
+        terminates by slot_index {
         transition slot_index == 0u64 {
             true -> {
                 out[0u64] = value;
@@ -1024,8 +999,7 @@ machine collect_reachable_keys_loop(
     requires node_count <= nodes.length && node_count <= reachable.length && node_count <= out_keys.length
     requires node_index <= node_count && output_length <= out_keys.length
     ensures result <= out_keys.length
-    terminates by node_count - node_index
-{
+    terminates by node_count - node_index {
     transition node_index >= node_count {
         true -> output_length,
         false ->
@@ -1059,8 +1033,7 @@ public machine reachable_packages_slices(
 ) -> u64
     requires node_count <= nodes.length && node_count <= reachable_scratch.length && node_count <= queue_scratch.length
     requires out_keys.length >= 1u64 && node_count <= out_keys.length
-    ensures result <= out_keys.length
-{
+    ensures result <= out_keys.length {
     let strictly_sorted: bool = nodes_strictly_sorted_loop(nodes, 0u64, node_count);
     let root_position: u64 = lookup_node_position(nodes, node_count, strictly_sorted, root_key);
     match root_position >= node_count {
@@ -1092,8 +1065,7 @@ public machine reachable_packages(
     purpose_filter: u8,
     out_keys: @mutable [u32; MAX_CLOSURE_NODES]
 ) -> u64
-    requires node_count <= nodes.length && node_count <= MAX_CLOSURE_NODES
-{
+    requires node_count <= nodes.length && node_count <= MAX_CLOSURE_NODES {
     mutable resolved_targets: [u64; MAX_CLOSURE_EDGES];
     mutable reachable: [bool; MAX_CLOSURE_NODES];
     mutable queue: [u64; MAX_CLOSURE_NODES];
@@ -1119,8 +1091,7 @@ machine contains_u32_loop(
     val: u32
 ) -> bool
     requires limit <= arr.length && idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx >= limit {
         true -> false,
         false ->
@@ -1140,8 +1111,7 @@ machine validate_pin_updates_loop(
 ) -> GitPinInitResult
     requires accepted_count <= accepted_keys.length
     requires update_count <= update_keys.length && idx <= update_count
-    terminates by update_count - idx
-{
+    terminates by update_count - idx {
     transition idx >= update_count {
         true -> GitPinInitResult { status: PIN_INIT_OK, bad_key: 0u32 },
         false -> {
@@ -1165,8 +1135,7 @@ public machine validate_git_pin_updates(
     update_count: u64
 ) -> GitPinInitResult
     requires accepted_count <= accepted_keys.length
-    requires update_count <= update_keys.length
-{
+    requires update_count <= update_keys.length {
     validate_pin_updates_loop(accepted_keys, accepted_count, update_keys, 0u64, update_count)
 }
 
@@ -1175,8 +1144,7 @@ machine is_lower_hex_loop(
     idx: u64
 ) -> bool
     requires idx <= bytes.length
-    terminates by bytes.length - idx
-{
+    terminates by bytes.length - idx {
     transition idx >= bytes.length {
         true -> true,
         false -> {
@@ -1216,8 +1184,7 @@ machine scan_pins_loop(
     acc: PinScanState
 ) -> PinScanState
     requires pin_count <= pins.length && idx <= pin_count
-    terminates by pin_count - idx
-{
+    terminates by pin_count - idx {
     transition idx >= pin_count || acc.error_status != 0u8 {
         true -> acc,
         false -> {
@@ -1270,8 +1237,7 @@ public machine resolve_git_exact_revision(
     parsed_commit_id: u64
 ) -> GitExactRevisionResult
     requires pin_count <= pins.length
-    requires update_count <= update_lineages.length
-{
+    requires update_count <= update_lineages.length {
     let zero: GitExactRevisionResult = GitExactRevisionResult {
         status: GIT_RES_NONE,
         commit_id: 0u64,
@@ -1411,8 +1377,7 @@ machine scan_activation_loop(
     saw_recorded: bool
 ) -> u8
     requires pkg_count <= packages.length && idx <= pkg_count
-    terminates by pkg_count - idx
-{
+    terminates by pkg_count - idx {
     transition idx >= pkg_count {
         true ->
             match saw_recorded {
@@ -1440,8 +1405,7 @@ public machine admit_locked_build_activation(
     origin_nav: u32,
     origin_res: u64
 ) -> u8
-    requires pkg_count <= packages.length
-{
+    requires pkg_count <= packages.length {
     scan_activation_loop(packages, 0u64, pkg_count, origin_lineage, origin_nav, origin_res, false)
 }
 
@@ -1453,8 +1417,7 @@ machine match_packages_loop(
     root_key: u32
 ) -> bool
     requires count <= recorded.length && count <= fresh.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx >= count {
         true -> true,
         false -> {
@@ -1485,8 +1448,7 @@ public machine mutable_local_graph_matches(
     fresh_count: u64,
     dep_requests_equal: bool
 ) -> bool
-    requires rec_count <= recorded.length && fresh_count <= fresh.length
-{
+    requires rec_count <= recorded.length && fresh_count <= fresh.length {
     (rec_root_role == ROLE_PACKAGE || rec_root_role == ROLE_APPLICATION || rec_root_role == ROLE_SHARED_LIBRARY) && rec_context_hash == fresh_context_hash
         && rec_target_profile == fresh_target_profile && rec_root_role == fresh_root_role && rec_root_key == fresh_root_key && rec_count == fresh_count
         && dep_requests_equal && match_packages_loop(recorded, fresh, 0u64, rec_count, rec_root_key)

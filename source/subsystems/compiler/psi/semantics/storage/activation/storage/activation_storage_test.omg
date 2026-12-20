@@ -10,8 +10,7 @@ public trait PsiSemanticsActivationStorageTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -22,8 +21,7 @@ machine assert_true(
 
 public machine activation_claim_shape_validation_test()
     satisfies PsiSemanticsActivationStorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let types: [|act|::ActivationTypeDecl; 3] = [
         // 1: backing BoundedOwned(64), no_code_affine_cleanup = true
         |act|::ActivationTypeDecl {
@@ -130,8 +128,7 @@ public machine activation_claim_shape_validation_test()
 
 public machine activation_flow_selection_and_copy_test()
     satisfies PsiSemanticsActivationStorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let attempt_place: |fl|::ActivationPlace = |fl|::ActivationPlace { root: 10u64, depth: 0u8, seg0: 0u64, seg1: 0u64 };
     let claim_place: |fl|::ActivationPlace = |fl|::ActivationPlace { root: 10u64, depth: 2u8, seg0: 1u64, seg1: 2u64 };
     let dest_place: |fl|::ActivationPlace = |fl|::ActivationPlace { root: 20u64, depth: 0u8, seg0: 0u64, seg1: 0u64 };
@@ -180,8 +177,7 @@ public machine activation_flow_selection_and_copy_test()
 
 public machine activation_flow_loan_closure_test()
     satisfies PsiSemanticsActivationStorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let parent_place: |fl|::ActivationPlace = |fl|::ActivationPlace { root: 1u64, depth: 0u8, seg0: 0u64, seg1: 0u64 };
     let child_place: |fl|::ActivationPlace = |fl|::ActivationPlace { root: 2u64, depth: 0u8, seg0: 0u64, seg1: 0u64 };
     let empty_loan: |fl|::LoanRow = |fl|::LoanRow {
@@ -228,8 +224,7 @@ public machine activation_flow_loan_closure_test()
 
 public machine activation_flow_suspension_bfs_and_reference_lookup_test()
     satisfies PsiSemanticsActivationStorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Reverse-caller graph over 5 machines (slots 0..4):
     //   slot 0 -> calls slot 1
     //   slot 1 -> calls slot 2
@@ -294,8 +289,7 @@ public machine activation_flow_suspension_bfs_and_reference_lookup_test()
 
 public machine activation_flow_suspension_malformed_csr_fail_closed_test()
     satisfies PsiSemanticsActivationStorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Malformed caller_offsets (edge_end exceeds caller_slots.length) must fail closed by marking all machines suspending.
     mutable is_susp_bad_csr: [bool; 3] = [false, true, false];
     let bad_offsets: [u64; 4] = [0u64, 0u64, 9u64, 9u64];
@@ -314,8 +308,7 @@ public machine activation_flow_suspension_malformed_csr_fail_closed_test()
 
 public machine activation_flow_cycle_claim_lifetime_test()
     satisfies PsiSemanticsActivationStorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // CFG: entry 0 -> header 1 -> body 2 -> release 3 -> header 1; release 3 -> exit 4.
     // Cycle = [1, 2, 3]; cycle entry header = 1 (from external block 0).
     let cfg: [|fl|::BlockSuccessorEdge; 5] = [
@@ -362,8 +355,7 @@ public machine activation_flow_cycle_claim_lifetime_test()
 
 public machine test_wired_all_activation_storage_entrypoints()
     satisfies PsiSemanticsActivationStorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_types: [|act|::ActivationTypeDecl; 0] = [];
     let non_estab: |act|::EstablishClaimOp = |act|::EstablishClaimOp {
         is_establish_claim: false,

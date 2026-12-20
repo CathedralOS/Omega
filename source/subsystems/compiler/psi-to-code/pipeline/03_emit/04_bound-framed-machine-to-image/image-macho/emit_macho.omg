@@ -43,8 +43,7 @@ machine write_le_u32(
 ) -> u64
     requires out.length >= 4u64 && pos <= out.length - 4u64
     ensures result == pos + 4u64
-    reaches none
-{
+    reaches none {
     let b: [u8; 4] = |cb|::u32_to_le_bytes(v);
     out[pos] = b[0];
     out[pos + 1u64] = b[1];
@@ -60,8 +59,7 @@ machine write_le_u64(
 ) -> u64
     requires out.length >= 8u64 && pos <= out.length - 8u64
     ensures result == pos + 8u64
-    reaches none
-{
+    reaches none {
     let b: [u8; 8] = |cb|::u64_to_le_bytes(v);
     out[pos] = b[0];
     out[pos + 1u64] = b[1];
@@ -81,8 +79,7 @@ machine copy_slice_at(
 ) -> u64
     requires src.length <= dst.length && pos <= dst.length - src.length
     ensures src.length <= dst.length && pos <= dst.length - src.length && result == pos + src.length
-    reaches none
-{
+    reaches none {
     loop (src, dst, pos, 0u64);
     pos + src.length
 
@@ -94,8 +91,7 @@ machine copy_slice_at(
     )
         requires i <= src.length && dst_pos <= dst.length
         reaches none
-        terminates by src.length - i
-    {
+        terminates by src.length - i {
         transition i < src.length && dst_pos < dst.length {
             true -> {
                 dst[dst_pos] = src[i];
@@ -112,8 +108,7 @@ machine zero_range(
     end: u64
 )
     requires start <= end && end <= dst.length
-    reaches none
-{
+    reaches none {
     clear(dst, start, end)
 
     machine clear(
@@ -123,8 +118,7 @@ machine zero_range(
     )
         requires offset <= limit && limit <= bytes.length
         reaches none
-        terminates by limit - offset
-    {
+        terminates by limit - offset {
         transition {
             limit >= 8u64 && offset <= limit - 8u64 -> {
                 bytes[offset] = 0;
@@ -152,8 +146,7 @@ machine slice_has_nul(
 ) -> bool
     requires idx <= bytes.length
     reaches none
-    terminates by bytes.length - idx
-{
+    terminates by bytes.length - idx {
     transition idx < bytes.length {
         false -> false,
         true ->
@@ -177,8 +170,7 @@ public machine build_macho_symtab(
     out_strtab: @mutable [u8]
 ) -> SymtabBuildResult
     ensures result.nlist_len <= out_nlists.length && result.strtab_len <= out_strtab.length
-    reaches none
-{
+    reaches none {
     match out_strtab.length == 0u64 {
         true -> SymtabBuildResult {
                 status: EMIT_ERR_BUFFER_TOO_SMALL,
@@ -262,8 +254,7 @@ public machine build_macho_symtab(
         requires idx <= symbols.length && npos <= nlists.length && spos <= strtab.length && nsyms <= idx
         ensures result.nlist_len <= nlists.length && result.strtab_len <= strtab.length
         reaches none
-        terminates by symbols.length - idx
-    {
+        terminates by symbols.length - idx {
         transition idx < symbols.length {
             false -> SymtabBuildResult {
                     status: EMIT_OK,
@@ -377,8 +368,7 @@ machine append_name(
     start: u64
 ) -> u64
     ensures result <= table.length
-    reaches none
-{
+    reaches none {
     transition start >= table.length {
         true -> 0u64,
         false -> {
@@ -443,8 +433,7 @@ public machine emit_macho_executable_image(
         && dylibs.length <= 15u64
         && code_sig_identifier.length >= 1u64
         && code_sig_identifier.length <= |cs|::MAX_IDENT_LEN
-    ensures result.bytes_written <= out.length
-{
+    ensures result.bytes_written <= out.length {
     let dylib_cmds_sz: u64 = sum_dylib_cmd_sizes(dylibs, 0u64, 0u64);
     let inp: |mplan|::MachOPlanInputs = |mplan|::MachOPlanInputs {
         text_len: text_bytes.length,
@@ -614,8 +603,7 @@ public machine emit_macho_executable_image(
     ) -> bool
         requires idx <= dylibs.length
         reaches none
-        terminates by dylibs.length - idx
-    {
+        terminates by dylibs.length - idx {
         transition idx < dylibs.length {
             false -> true,
             true -> {
@@ -640,8 +628,7 @@ public machine emit_macho_executable_image(
         requires dylibs.length <= 15u64 && idx <= dylibs.length && acc <= |mplan|::MAX_MACHO_DYLIB_COMMANDS_SIZE
         ensures result <= |mplan|::MAX_MACHO_DYLIB_COMMANDS_SIZE
         reaches none
-        terminates by dylibs.length - idx
-    {
+        terminates by dylibs.length - idx {
         transition idx < dylibs.length {
             false -> acc,
             true -> {
@@ -670,8 +657,7 @@ public machine emit_macho_executable_image(
         requires pos <= out.length && idx <= dylibs.length
         ensures result <= out.length
         reaches none
-        terminates by dylibs.length - idx
-    {
+        terminates by dylibs.length - idx {
         transition idx < dylibs.length {
             false -> pos,
             true -> {

@@ -39,8 +39,7 @@ machine copy_file_bytes(
     n: u64
 )
     requires byte_index <= n && n <= src.length && n <= dst.length
-    terminates by n - byte_index
-{
+    terminates by n - byte_index {
     transition byte_index < n {
         true -> {
             dst[byte_index] = src[byte_index];
@@ -57,8 +56,7 @@ machine equal_file_bytes(
     n: u64
 ) -> bool
     requires byte_index <= n && n <= a.length && n <= b.length
-    terminates by n - byte_index
-{
+    terminates by n - byte_index {
     transition byte_index < n {
         true -> {
             transition a[byte_index] != b[byte_index] {
@@ -78,8 +76,7 @@ machine append_bytes_slice(
 ) -> u64
     requires pos <= out.length && src_index <= src.length
     ensures result <= out.length
-    terminates by src.length - src_index
-{
+    terminates by src.length - src_index {
     transition src_index < src.length && pos < out.length {
         true -> {
             out[pos] = src[src_index];
@@ -95,8 +92,7 @@ machine append_byte_slice(
     b: u8
 ) -> u64
     requires pos <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     match pos < out.length {
         true -> {
             out[pos] = b;
@@ -113,8 +109,7 @@ machine extract_u32_decimal_digits(
 ) -> u64
     requires count <= digits.length
     ensures result <= digits.length
-    terminates by digits.length - count
-{
+    terminates by digits.length - count {
     transition rem > 0u32 && count < digits.length {
         true -> {
             let d: u32 = rem % 10u32;
@@ -133,8 +128,7 @@ machine append_reverse_digits_slice(
 ) -> u64
     requires pos <= out.length && remaining <= digits.length
     ensures result <= out.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 && pos < out.length {
         true -> {
             let digit_index: u64 = remaining - 1u64;
@@ -171,8 +165,7 @@ public machine check_site_format_slice(
     reveal_sites: bool,
     out: @mutable [u8]
 ) -> CheckSiteFormatOutcome
-    ensures result.written <= out.length
-{
+    ensures result.written <= out.length {
     transition reveal_sites {
         false -> {
             let msg: @[u8] = check_site_withheld_message();

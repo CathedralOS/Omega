@@ -10,8 +10,7 @@ public trait Stage05ComponentsRankingsAndFinishTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -22,8 +21,7 @@ machine assert_true(
 
 public machine test_forwarded_inputs_and_reborrowed_slice()
     satisfies Stage05ComponentsRankingsAndFinishTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable arena: |rank|::RankExprArena = |rank|::empty_arena();
     let ty_bool: u64 = |rank|::vt_bool();
     let ty_u32: u64 = |rank|::vt_int(32u64);
@@ -101,8 +99,7 @@ public machine test_forwarded_inputs_and_reborrowed_slice()
 
 public machine test_rank_substitution_and_carry_worklist()
     satisfies Stage05ComponentsRankingsAndFinishTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable arena: |rank|::RankExprArena = |rank|::empty_arena();
     let ty_u64: u64 = |rank|::vt_int(64u64);
 
@@ -206,8 +203,7 @@ public machine test_rank_substitution_and_carry_worklist()
 
 public machine test_finish_reading_closure_and_stub_retry()
     satisfies Stage05ComponentsRankingsAndFinishTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable all_state: |fin|::ClosureState = |fin|::empty_closure_state(2u64);
     all_state.extra_symbols_on_read[0u64] = 1u64;
     all_state.policy_root_adds = 1u64;
@@ -231,8 +227,7 @@ public machine test_finish_reading_closure_and_stub_retry()
 
 public machine test_finish_publication_fast_paths_and_provisional_providers()
     satisfies Stage05ComponentsRankingsAndFinishTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable reqs: [u64; 8];
     mutable req_len: u64 = 0u64;
     assert_true(|fin|::dedup_requirements(@mutable reqs[..], @mutable req_len) == 0u64);
@@ -316,8 +311,7 @@ public machine test_finish_publication_fast_paths_and_provisional_providers()
 
 public machine test_components_rankings_and_finish_entrypoints_wiring()
     satisfies Stage05ComponentsRankingsAndFinishTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let arr: [u64; 2] = [4u64, 12u64];
     assert_true(|entry|::contains_sorted_u64(@arr[..], 2u64, 12u64));
     assert_true(!|entry|::contains_sorted_u64(@arr[..], 2u64, 5u64));
@@ -336,8 +330,7 @@ machine fill_finish_test_inputs(
     count: u64
 )
     requires count <= 1000u64 && count <= reqs.length && count <= envs.length && count <= reach.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -357,8 +350,7 @@ machine assert_u64_sorted(
 )
     requires len <= arr.length && idx <= len
     terminates by len - idx
-    crashes? Trap
-{
+    crashes? Trap {
     transition idx < len {
         false -> {},
         true -> {
@@ -380,8 +372,7 @@ machine assert_reach_sorted(
 )
     requires len <= rows.length && idx <= len
     terminates by len - idx
-    crashes? Trap
-{
+    crashes? Trap {
     transition idx < len {
         false -> {},
         true -> {
@@ -400,8 +391,7 @@ machine assert_reach_sorted(
 
 public machine test_unbounded_finish_heapsort_envelopes_csr_and_closure()
     satisfies Stage05ComponentsRankingsAndFinishTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 24 reversed requirements & reach rows (> legacy 8-req envelope cap).
     mutable reqs: [u64; 24];
     mutable envs: [|fin|::MachineEnvelopeSlot; 24];
@@ -536,8 +526,7 @@ machine fill_u64_rank_params(
     idx: u64
 )
     requires idx <= params.length
-    terminates by params.length - idx
-{
+    terminates by params.length - idx {
     transition idx == params.length {
         true -> {},
         false -> {
@@ -562,8 +551,7 @@ machine push_slot_nodes_and_reversed_args(
     requires slots.length == 8u64
     requires rev_args.length == 8u64
     requires idx <= 8u64
-    terminates by 8u64 - idx
-{
+    terminates by 8u64 - idx {
     transition idx == 8u64 {
         true -> true,
         false -> {
@@ -587,8 +575,7 @@ machine build_field_chain_node(
     ty_rec: u64,
     remaining: u64
 ) -> u64
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true -> cur_id,
         false -> {
@@ -609,8 +596,7 @@ machine build_nested_add_chain(
     ty_u64: u64,
     remaining: u64
 ) -> u64
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true -> cur_id,
         false -> {
@@ -635,8 +621,7 @@ machine fill_carry_chain_8(
     requires sigs.length == 8u64
     requires sites.length == 8u64
     requires idx <= 8u64
-    terminates by 8u64 - idx
-{
+    terminates by 8u64 - idx {
     transition idx == 8u64 {
         true -> {},
         false -> {
@@ -662,8 +647,7 @@ machine fill_carry_chain_8(
 
 public machine test_unbounded_rankings_arena_signatures_and_carry()
     satisfies Stage05ComponentsRankingsAndFinishTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ty_u64: u64 = |rank|::vt_int(64u64);
     let ty_rec: u64 = |rank|::vt_record(7u64, 0u64, 1u64);
     mutable arena_nodes: [|rank|::RankExpr; 256];

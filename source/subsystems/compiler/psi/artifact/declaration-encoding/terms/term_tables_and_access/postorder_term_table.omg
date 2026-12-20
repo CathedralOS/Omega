@@ -62,8 +62,7 @@ public machine validate_single_root_term_table(
     ) -> u8
         requires row_idx <= rows.length
         requires sp <= pending.length
-        terminates by rows.length - row_idx
-    {
+        terminates by rows.length - row_idx {
         transition row_idx < rows.length {
             false ->
                 match sp == 1u64 {
@@ -131,8 +130,7 @@ public machine validate_single_root_term_table(
     ) -> u8
         requires start <= handles.length
         requires count <= handles.length - start
-        requires sp <= pending.length
-    {
+        requires sp <= pending.length {
         match count == 0u64 {
             true -> 0u8,
             false ->
@@ -158,8 +156,7 @@ public machine validate_single_root_term_table(
         ) -> bool
             requires start <= handles.length && count <= handles.length - start
             requires pos <= count
-            terminates by count - pos
-        {
+            terminates by count - pos {
             transition pos < count {
                 false -> false,
                 true ->
@@ -182,8 +179,7 @@ public machine validate_single_root_term_table(
             requires start <= handles.length && count <= handles.length - start
             requires base <= pending.length && count <= pending.length - base
             requires pos <= count
-            terminates by count - pos
-        {
+            terminates by count - pos {
             transition pos < count {
                 false -> 0u8,
                 true -> {

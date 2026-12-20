@@ -19,8 +19,7 @@ public trait CompilerIdentityTests {
 public data CompilerIdentityTestFn = machine(bufs: @mutable CompilerIdentityTestBufs) crashes? Trap;
 
 public machine with_compiler_identity_bufs<const Test: CompilerIdentityTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CompilerIdentityTestBufs;
     Test(@mutable bufs);
 }
@@ -28,17 +27,17 @@ public machine with_compiler_identity_bufs<const Test: CompilerIdentityTestFn>()
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -47,8 +46,7 @@ public machine test_cargo_outputs_and_input_classification(
     bufs: @mutable CompilerIdentityTestBufs
 )
     satisfies CompilerIdentityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 32-byte identity comparison and zero check
     require_true(|ci|::compiler_identity_is_zero(@bufs.id_a));
     require_true(|ci|::compiler_identity_equals(@bufs.id_a, @bufs.id_b));
@@ -195,8 +193,7 @@ public machine test_cargo_env_prefix_matching(
     bufs: @mutable CompilerIdentityTestBufs
 )
     satisfies CompilerIdentityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // "CARGO_CFG_X" (11 bytes)
     bufs.path.len = 11u64;
     bufs.path.bytes[0u64] = 67u8;
@@ -236,8 +233,7 @@ machine fill_byte_slice(
     i: u64
 )
     requires i <= buf.length
-    terminates by buf.length - i
-{
+    terminates by buf.length - i {
     transition i < buf.length {
         true -> {
             buf[i] = val;
@@ -251,8 +247,7 @@ public machine test_unbounded_path_separator_normalization_and_env_prefix_slices
     bufs: @mutable CompilerIdentityTestBufs
 )
     satisfies CompilerIdentityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 200-byte relative path (> MAX_PATH_BYTES = 128) with backslashes across the boundary.
     mutable long_path: [u8; 200];
     fill_byte_slice(@mutable long_path[..], 97u8, 0u64);

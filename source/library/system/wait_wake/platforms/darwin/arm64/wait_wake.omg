@@ -60,8 +60,7 @@ public DarwinWaitWake satisfies |core_wait|::WaitWake {
         reaches |core_wait|::WaitWake
         blocks?
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         let observed: u64 = $word;
         transition observed != expected {
             true -> |core_wait|::WaitOutcome::Mismatched,
@@ -75,8 +74,7 @@ public DarwinWaitWake satisfies |core_wait|::WaitWake {
             reaches |core_wait|::WaitWake
             blocks?
             crashes? Trap
-            crashes? Abort
-        {
+            crashes? Abort {
             // UL_COMPARE_AND_WAIT64 | ULF_NO_ERRNO = 5 | 16777216 = 16777221
             let _raw: i32 = blocks? DarwinUlockIo::ulock_wait(16777221u32, word, expected, 0u32);
             |core_wait|::WaitOutcome::Woken
@@ -88,8 +86,7 @@ public DarwinWaitWake satisfies |core_wait|::WaitWake {
     ) -> u64
         reaches |core_wait|::WaitWake
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         let raw: i32 = DarwinUlockIo::ulock_wake(16777221u32, word, 0u64);
         transition raw >= 0i32 {
             true -> 1u64,
@@ -103,8 +100,7 @@ public DarwinWaitWake satisfies |core_wait|::WaitWake {
     ) -> u64
         reaches |core_wait|::WaitWake
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         transition limit == 0u64 {
             true -> 0u64,
             false -> wake_nonzero(word, limit)
@@ -116,8 +112,7 @@ public DarwinWaitWake satisfies |core_wait|::WaitWake {
         ) -> u64
             reaches |core_wait|::WaitWake
             crashes? Trap
-            crashes? Abort
-        {
+            crashes? Abort {
             transition limit == 1u64 {
                 true -> wake_single(word),
                 false -> wake_all(word, limit)
@@ -129,8 +124,7 @@ public DarwinWaitWake satisfies |core_wait|::WaitWake {
         ) -> u64
             reaches |core_wait|::WaitWake
             crashes? Trap
-            crashes? Abort
-        {
+            crashes? Abort {
             let raw: i32 = DarwinUlockIo::ulock_wake(16777221u32, word, 0u64);
             transition raw >= 0i32 {
                 true -> 1u64,
@@ -144,8 +138,7 @@ public DarwinWaitWake satisfies |core_wait|::WaitWake {
         ) -> u64
             reaches |core_wait|::WaitWake
             crashes? Trap
-            crashes? Abort
-        {
+            crashes? Abort {
             // UL_COMPARE_AND_WAIT64 | ULF_WAKE_ALL | ULF_NO_ERRNO = 16777477
             let raw: i32 = DarwinUlockIo::ulock_wake(16777477u32, word, 0u64);
             transition raw >= 0i32 {
@@ -164,8 +157,7 @@ public DarwinAtomicWaitWake satisfies |sys_wait|::AtomicWaitWake {
         reaches |core_wait|::WaitWake
         blocks?
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         let observed: u64 = word.load(Receive);
         transition observed != expected {
             true -> |core_wait|::WaitOutcome::Mismatched,
@@ -179,8 +171,7 @@ public DarwinAtomicWaitWake satisfies |sys_wait|::AtomicWaitWake {
             reaches |core_wait|::WaitWake
             blocks?
             crashes? Trap
-            crashes? Abort
-        {
+            crashes? Abort {
             let _raw: i32 = blocks? DarwinUlockIo::atomic_ulock_wait(16777221u32, word, expected, 0u32);
             |core_wait|::WaitOutcome::Woken
         }
@@ -191,8 +182,7 @@ public DarwinAtomicWaitWake satisfies |sys_wait|::AtomicWaitWake {
     ) -> u64
         reaches |core_wait|::WaitWake
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         let raw: i32 = DarwinUlockIo::atomic_ulock_wake(16777221u32, word, 0u64);
         transition raw >= 0i32 {
             true -> 1u64,
@@ -206,8 +196,7 @@ public DarwinAtomicWaitWake satisfies |sys_wait|::AtomicWaitWake {
     ) -> u64
         reaches |core_wait|::WaitWake
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         transition limit == 0u64 {
             true -> 0u64,
             false -> wake_nonzero(word, limit)
@@ -219,8 +208,7 @@ public DarwinAtomicWaitWake satisfies |sys_wait|::AtomicWaitWake {
         ) -> u64
             reaches |core_wait|::WaitWake
             crashes? Trap
-            crashes? Abort
-        {
+            crashes? Abort {
             transition limit == 1u64 {
                 true -> wake_single(word),
                 false -> wake_all(word, limit)
@@ -232,8 +220,7 @@ public DarwinAtomicWaitWake satisfies |sys_wait|::AtomicWaitWake {
         ) -> u64
             reaches |core_wait|::WaitWake
             crashes? Trap
-            crashes? Abort
-        {
+            crashes? Abort {
             let raw: i32 = DarwinUlockIo::atomic_ulock_wake(16777221u32, word, 0u64);
             transition raw >= 0i32 {
                 true -> 1u64,
@@ -247,8 +234,7 @@ public DarwinAtomicWaitWake satisfies |sys_wait|::AtomicWaitWake {
         ) -> u64
             reaches |core_wait|::WaitWake
             crashes? Trap
-            crashes? Abort
-        {
+            crashes? Abort {
             let raw: i32 = DarwinUlockIo::atomic_ulock_wake(16777477u32, word, 0u64);
             transition raw >= 0i32 {
                 true -> limit,

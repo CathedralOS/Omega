@@ -11,8 +11,7 @@ public trait ArithmeticSafetyTests {
 machine require_ok(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition condition {
         true -> {},
         false -> {
@@ -23,8 +22,7 @@ machine require_ok(
 
 public machine test_signed_case_payload_requires_the_whole_converted_range()
     satisfies ArithmeticSafetyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |types|::TypedSyntaxSideTable;
     |types|::init_typed_side_table(@mutable typed);
     let parcel: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, 6, 0, 0);
@@ -83,8 +81,7 @@ public machine test_signed_case_payload_requires_the_whole_converted_range()
 
 public machine test_guarded_crash_needs_both_matching_edge_and_disjoint_actual()
     satisfies ArithmeticSafetyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |types|::TypedSyntaxSideTable;
     |types|::init_typed_side_table(@mutable typed);
     mutable program: |ir|::LoweredProgram;
@@ -148,8 +145,7 @@ public machine test_guarded_crash_needs_both_matching_edge_and_disjoint_actual()
 
 public machine test_shared_path_cannot_supply_mutable_access()
     satisfies ArithmeticSafetyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |types|::TypedSyntaxSideTable;
     |types|::init_typed_side_table(@mutable typed);
     let bytes: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0, 0);
@@ -197,8 +193,7 @@ public machine test_shared_path_cannot_supply_mutable_access()
 
 public machine test_subtraction_guard_must_order_the_same_fields()
     satisfies ArithmeticSafetyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |types|::TypedSyntaxSideTable;
     |types|::init_typed_side_table(@mutable typed);
     let record: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_DATA, 6, 0, 0);

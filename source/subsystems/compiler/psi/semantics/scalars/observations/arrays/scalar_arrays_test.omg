@@ -10,8 +10,7 @@ public trait PsiSemanticsScalarArraysTests {
 machine expect(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         false -> {
@@ -22,8 +21,7 @@ machine expect(
 
 public machine packed_simd_lane_and_plain_type_test()
     satisfies PsiSemanticsScalarArraysTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable types: [|sa|::ScalarArrayTypeRow; 6];
     // 1: u8 primitive
     types[0u64] = |sa|::ScalarArrayTypeRow {
@@ -143,8 +141,7 @@ public machine packed_simd_lane_and_plain_type_test()
 
 public machine scalar_array_leaf_count_and_path_test()
     satisfies PsiSemanticsScalarArraysTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1: u8 primitive; 2: [u8; 4]; 3: [[u8; 4]; 3] (12 leaves); 4: [[u8; 4]; 0] (0 leaves)
     mutable types: [|sa|::ScalarArrayTypeRow; 4];
     types[0u64] = |sa|::ScalarArrayTypeRow {
@@ -245,8 +242,7 @@ public machine scalar_array_leaf_count_and_path_test()
 
 public machine scalar_read_endpoint_and_alignment_test()
     satisfies PsiSemanticsScalarArraysTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Alignment bounds: fresh inline clamps floor to cap; exact match gives known alignment.
     let eq: |so|::KnownAlignment = |so|::known_storage_alignment(true, 16u64, true, 8u64);
     expect(eq.known && eq.alignment == 8u64);
@@ -391,8 +387,7 @@ public machine scalar_read_endpoint_and_alignment_test()
 
 public machine test_wired_scalar_arrays_entrypoints()
     satisfies PsiSemanticsScalarArraysTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable plain_ty: |sa|::ScalarArrayTypeRow;
     plain_ty.is_copyable = true;
     mutable linear_ty: |sa|::ScalarArrayTypeRow;

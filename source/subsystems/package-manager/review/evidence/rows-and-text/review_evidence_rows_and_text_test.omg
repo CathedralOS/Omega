@@ -18,8 +18,7 @@ public trait ReviewEvidenceRowsAndTextTests {
 public data TestFn = machine(bufs: @mutable Bufs) crashes? Trap;
 
 public machine with_bufs<const Test: TestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: Bufs;
     Test(@mutable bufs);
 }
@@ -27,8 +26,7 @@ public machine with_bufs<const Test: TestFn>()
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         _ -> {
@@ -41,8 +39,7 @@ public machine test_policy_row_classification_and_ordering(
     bufs: @mutable Bufs
 )
     satisfies ReviewEvidenceRowsAndTextTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|re|::is_valid_row_kind_tag(|re|::ROW_HEADER));
     require_true(|re|::is_valid_row_kind_tag(|re|::ROW_PUBLIC_MATHEMATICAL_DEFINITION));
     require_true(|re|::is_valid_row_kind_tag(23));
@@ -115,8 +112,7 @@ public machine test_text_writer_and_encoder_budgets(
     bufs: @mutable Bufs
 )
     satisfies ReviewEvidenceRowsAndTextTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|re|::is_valid_markup_label("binary_format"));
     require_true(|re|::is_valid_markup_label("u8"));
     require_true(!|re|::is_valid_markup_label(""));

@@ -58,8 +58,7 @@ machine zero_u64_prefix(
     n: u64
 )
     requires i <= n && n <= buf.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             buf[i] = 0;
@@ -209,8 +208,7 @@ machine install_slices(
     i: u64
 )
     requires i <= block_offsets.length && block_offsets.length <= plan_rows.length
-    terminates by block_offsets.length - i
-{
+    terminates by block_offsets.length - i {
     transition i < block_offsets.length {
         true -> {
             let block: u64 = block_offsets[i];
@@ -266,8 +264,7 @@ machine scopes_slices(
         && n <= loops.length
         && n <= forwards.length
         && m <= order_edges.length
-        && m <= preds.length
-{
+        && m <= preds.length {
     zero_u64_prefix(stamps, 0, n);
     zero_u64_prefix(through, 0, n);
     zero_u64_prefix(from, 0, n);
@@ -324,8 +321,7 @@ machine scan_slices(
         && i <= m
         && m <= order_edges.length
         && m <= preds.length
-    terminates by m - i
-{
+    terminates by m - i {
     transition i < m {
         false -> true,
         true -> {
@@ -380,8 +376,7 @@ machine collect_slices(
     n: u64
 ) -> bool
     requires i <= n && n <= through.length && n <= from.length && n <= loops.length && n <= forwards.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i == n {
         true -> true,
         false -> {
@@ -420,8 +415,7 @@ machine open(
     i: u64
 )
     requires i <= spans.length && spans.length <= out.length
-    terminates by spans.length - i
-{
+    terminates by spans.length - i {
     transition i < spans.length {
         false -> {},
         true -> {
@@ -451,8 +445,7 @@ machine nest_slices(
     remaining: u64
 ) -> bool
     requires n <= plan_rows.length && i <= end && end <= plan_scopes.length && depth <= stack.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition i == end {
         true -> true,
         false -> {
@@ -492,8 +485,7 @@ machine heights_slices(
     depth: u64
 ) -> bool
     requires i <= n && n <= plan_rows.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i == n {
         true -> depth == 0,
         false -> {

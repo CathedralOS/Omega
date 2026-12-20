@@ -20,8 +20,7 @@ public trait ProgramStorageTests {
 public data ProgramStorageTestFn = machine(bufs: @mutable ProgramStorageTestBufs) crashes? Trap;
 
 public machine with_program_storage_bufs<const Test: ProgramStorageTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: ProgramStorageTestBufs;
     Test(@mutable bufs);
 }
@@ -29,17 +28,17 @@ public machine with_program_storage_bufs<const Test: ProgramStorageTestFn>()
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -48,8 +47,7 @@ public machine test_structural_case_dispatch_and_payload_transport(
     bufs: @mutable ProgramStorageTestBufs
 )
     satisfies ProgramStorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let local_with_place: |sc|::SelectedCaseDispatchSource = |sc|::dispatch_source_local(3u32, true, 42u64);
     let local_no_place: |sc|::SelectedCaseDispatchSource = |sc|::dispatch_source_local(4u32, false, 0u64);
     let borrowed: |sc|::SelectedCaseDispatchSource = |sc|::dispatch_source_borrowed(99u64, 7u32, 24u32);
@@ -106,8 +104,7 @@ public machine test_selected_functions_dense_ids_and_paged_sharing(
     bufs: @mutable ProgramStorageTestBufs
 )
     satisfies ProgramStorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.func.machine_id = 1u64;
     bufs.func.entry_block = 0u32;
     bufs.func.has_structural_result = true;
@@ -209,8 +206,7 @@ machine push_payload_bindings(
 )
     requires i <= count && count <= payloads.length && count <= 1000u64
     crashes? Trap
-    terminates by count - i
-{
+    terminates by count - i {
     transition i < count {
         true -> {
             let binding: |sc|::SelectedCasePayloadBinding = |sc|::SelectedCasePayloadBinding {
@@ -236,8 +232,7 @@ machine fill_dense_blocks(
     count: u64
 )
     requires i <= count && count <= block_ids.length && count <= 1000u64
-    terminates by count - i
-{
+    terminates by count - i {
     transition i < count {
         true -> {
             block_ids[i] = i as u32;
@@ -253,8 +248,7 @@ machine fill_dense_vregs(
     count: u64
 )
     requires i <= count && count <= vregs.length && count <= 1000u64
-    terminates by count - i
-{
+    terminates by count - i {
     transition i < count {
         true -> {
             vregs[i] = |sf|::VRegDescriptor {
@@ -278,8 +272,7 @@ machine fill_sorted_param_blocks(
     count: u64
 )
     requires i <= count && count <= param_blocks.length && count <= 1000u64
-    terminates by count - i
-{
+    terminates by count - i {
     transition i < count {
         true -> {
             param_blocks[i] = |sf|::StructuralBlockParamEntry { block_id: i * 2u64 + 1u64, row_count: i + 1u64 };
@@ -298,8 +291,7 @@ machine push_many_functions(
 )
     requires i <= count && count <= 1000u64
     crashes? Trap
-    terminates by count - i
-{
+    terminates by count - i {
     transition i < count {
         true -> {
             require_true(|sf|::functions_table_push_slice(tbl, page_metas, entries, 1000u64 + i));
@@ -316,8 +308,7 @@ machine copy_page_metas(
     count: u64
 )
     requires i <= count && count <= dst.length && count <= src.length
-    terminates by count - i
-{
+    terminates by count - i {
     transition i < count {
         true -> {
             dst[i] = |sf|::FunctionPageMeta { page_storage_id: src[i].page_storage_id, len: src[i].len };
@@ -334,8 +325,7 @@ machine copy_entries(
     count: u64
 )
     requires i <= count && count <= dst.length && count <= src.length
-    terminates by count - i
-{
+    terminates by count - i {
     transition i < count {
         true -> {
             dst[i] = |sf|::FunctionSlotRef { machine_id: src[i].machine_id, storage_id: src[i].storage_id };
@@ -349,8 +339,7 @@ public machine test_structural_case_and_selected_functions_slices_beyond_legacy_
     _bufs: @mutable ProgramStorageTestBufs
 )
     satisfies ProgramStorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Structural case edge slice: push 24 bindings (> CASE_MAX_PAYLOADS = 16).
     mutable case_header: |sc|::SelectedStructuralCaseEdgeHeader;
     mutable case_payloads: [|sc|::SelectedCasePayloadBinding; 24];

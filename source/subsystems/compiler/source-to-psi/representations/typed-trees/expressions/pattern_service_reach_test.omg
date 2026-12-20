@@ -20,8 +20,7 @@ public trait PatternServiceTests {
 public data PatternServiceTestFn = machine(bufs: @mutable PatternServiceTestBufs) crashes? Trap;
 
 public machine with_pattern_service_bufs<const Test: PatternServiceTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: PatternServiceTestBufs;
     Test(@mutable bufs);
 }
@@ -30,8 +29,7 @@ machine assert_ok(
     cond: bool
 )
     ensures cond
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         _ -> {
@@ -45,8 +43,7 @@ machine mk_node(
     direct: u8,
     target: u32
 ) -> |pc|::PatternExprNode
-    reaches none
-{
+    reaches none {
     |pc|::PatternExprNode {
         valid: true,
         generation: 1u32,
@@ -65,8 +62,7 @@ public machine test_pattern_component_chains_matches_and_cycles(
     bufs: @mutable PatternServiceTestBufs
 )
     satisfies PatternServiceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Node 0: SavedSubject with Case component (valid source).
     bufs.graph.nodes[0u64] = |pc|::PatternExprNode {
         valid: true,
@@ -154,8 +150,7 @@ public machine test_service_reach_lineage_canonicalization_and_cycles(
     bufs: @mutable PatternServiceTestBufs
 )
     satisfies PatternServiceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |sr|::sr_reset(@mutable bufs.reaches);
 
     // Fast path: non-applied row only settles cleanly with 0 canonical entries.
@@ -220,8 +215,7 @@ public machine test_open_visited_component_table(
     bufs: @mutable PatternServiceTestBufs
 )
     satisfies PatternServiceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let zero_entry: |pc|::PatternVisitedEntry = |pc|::PatternVisitedEntry {
         arena_index: 0u32,
         generation: 0u32,
@@ -297,8 +291,7 @@ machine fill_canonical_services_loop(
 )
     requires step <= limit && limit <= 48u64
     crashes? Trap
-    terminates by limit - step
-{
+    terminates by limit - step {
     transition step == limit {
         true -> {},
         false -> {
@@ -320,8 +313,7 @@ machine verify_canonical_services_loop(
 )
     requires step <= limit && limit <= 48u64
     crashes? Trap
-    terminates by limit - step
-{
+    terminates by limit - step {
     transition step == limit {
         true -> {},
         false -> {
@@ -338,8 +330,7 @@ public machine test_canonical_service_table_rehash(
     bufs: @mutable PatternServiceTestBufs
 )
     satisfies PatternServiceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable table: |sr|::CanonicalServiceTable = |sr|::canonical_service_table_empty();
     fill_canonical_services_loop(@mutable table, 0u64, 30u64);
     assert_ok(table.use_slots && table.entry_count == 30u64);
@@ -356,8 +347,7 @@ machine seed_unbounded_sr_rows(
 )
     requires n <= 72u64 && i <= n && specs.length >= 72u64
     crashes? Trap
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             let sym: u32 = (i + 1u64) as u32;
@@ -390,8 +380,7 @@ machine verify_unbounded_sr_rows(
 )
     requires n <= rows.length && n <= 72u64 && i <= n
     crashes? Trap
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             assert_ok(rows[i].canonical_id == (i as u32));
@@ -415,8 +404,7 @@ machine fill_unbounded_canonical_slices(
 )
     requires n <= 80u64 && i <= n
     crashes? Trap
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             let sym: u32 = (100u64 - i) as u32;
@@ -456,8 +444,7 @@ public machine test_service_reach_and_canonical_unbounded_slices_above_64(
     bufs: @mutable PatternServiceTestBufs
 )
     satisfies PatternServiceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Applied service reach lineage above legacy 64-row / 128-pending cap (72-node cycle + 1 duplicate + 1 derived parent = 74 rows).
     mutable rows: [|sr|::ServiceReachRow; 80] = zero_value::<[|sr|::ServiceReachRow; 80]>();
     mutable parents: [u32; 96] = zero_value::<[u32; 96]>();
@@ -553,8 +540,7 @@ machine seed_unbounded_pattern_chain(
 )
     requires n <= 76u64 && i <= n && nodes.length >= 80u64
     reaches none
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             let kind: u8 = match (i & 1u64) == 0u64 {
@@ -572,8 +558,7 @@ public machine test_pattern_component_unbounded_slices_above_64(
     bufs: @mutable PatternServiceTestBufs
 )
     satisfies PatternServiceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 78 nodes (> 64 legacy cap): node 0 is SavedSubject(Case), nodes 1..76 chain Borrow/Cast -> Case,
     // node 77 is Match([76, 75]) -> unanimous Case, nodes 78 <-> 79 form a cycle -> PC_NONE.
     mutable nodes: [|pc|::PatternExprNode; 80] = zero_value::<[|pc|::PatternExprNode; 80]>();

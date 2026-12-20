@@ -166,8 +166,7 @@ machine pow2_loop(
     bits: u64,
     acc: u64
 ) -> u64
-    terminates by bits
-{
+    terminates by bits {
     match (bits > 0u64) && (bits <= 32u64) && (acc <= 4294967296u64) {
         false -> acc,
         true -> pow2_loop(bits - 1u64, acc * 2u64)
@@ -193,8 +192,7 @@ machine bit_op_loop(
     rem: u64,
     acc: u64
 ) -> u64
-    terminates by rem
-{
+    terminates by rem {
     match (rem > 0u64) && (rem <= 32u64) && (bit_val <= 4294967296u64) && (acc <= 8589934592u64) {
         false -> acc,
         true -> {

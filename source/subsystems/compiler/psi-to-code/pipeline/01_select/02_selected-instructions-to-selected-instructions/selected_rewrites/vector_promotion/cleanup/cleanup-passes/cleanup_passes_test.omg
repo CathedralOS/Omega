@@ -10,16 +10,14 @@ public trait CleanupPassesTests {
 public data CleanupPassesTestFn = machine() crashes? Trap;
 
 public machine run_cleanup_passes_test<const Test: CleanupPassesTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -29,8 +27,7 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -39,8 +36,7 @@ machine assert_eq_bool(
     actual: bool,
     expected: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(actual == expected);
 }
 
@@ -48,15 +44,13 @@ machine assert_eq_u8(
     actual: u8,
     expected: u8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(actual == expected);
 }
 
 public machine test_select_conditions_tbl_bytes_and_range_overlap()
     satisfies CleanupPassesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Signed vs unsigned comparisons around -1 (u64::MAX) vs 1.
     let neg1: u64 = |cp|::ALL_BITS_U64;
     assert_eq_bool(|cp|::eval_select_condition(|cp|::COND_U64_LT, neg1, 1u64), false);
@@ -80,8 +74,7 @@ public machine test_select_conditions_tbl_bytes_and_range_overlap()
 
 public machine test_redundant_extension_widths_and_protected_reachability()
     satisfies CleanupPassesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_eq_u8(|cp|::unsigned_bits_of_u64(0u64), 1u8);
     assert_eq_u8(|cp|::unsigned_bits_of_u64(15u64), 4u8);
     assert_eq_u8(|cp|::unsigned_bits_of_u64(255u64), 8u8);
@@ -109,8 +102,7 @@ public machine test_redundant_extension_widths_and_protected_reachability()
 
 public machine test_fuse_compare_zero_branches_and_guards()
     satisfies CleanupPassesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable classes: [u16; 32];
     classes[3u64] = 1u16; // expected GPR class
     classes[4u64] = 2u16; // wrong class
@@ -186,8 +178,7 @@ public machine test_fuse_compare_zero_branches_and_guards()
 
 public machine test_split_x86_tbl_u8x16_low_nibbles_and_hoisting()
     satisfies CleanupPassesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // v0: table (entry param)
     // v1: arbitrary input index (entry param -> NOT sanitized, needs hoisted sanitizer at block 0 pos 0!)
     // v2: const GPR = 0x0f0f0f0f0f0f0f0f (low-nibble mask!)
@@ -319,8 +310,7 @@ public machine test_split_x86_tbl_u8x16_low_nibbles_and_hoisting()
 
 public machine test_sorted_split_store32_flat_map_forwarding_and_invalidation()
     satisfies CleanupPassesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_entry: |cp|::SplitStore32Entry = |cp|::SplitStore32Entry {
         slot_id: 0u32,
         byte_offset: 0u32,
@@ -359,8 +349,7 @@ public machine test_sorted_split_store32_flat_map_forwarding_and_invalidation()
 
 public machine test_tbl_split_sorted_insertions_and_fail_closed_overflow()
     satisfies CleanupPassesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Out-of-order vreg def-site placement: v2 defined at inst 0, v1 defined at inst 1.
     //    Sanitizer for v2 must land immediately after inst 0 (at pos 1), and sanitizer for v1
     //    must land immediately after def(v1) (shifted to pos 3) — never before def(v1)!
@@ -470,8 +459,7 @@ public machine test_tbl_split_sorted_insertions_and_fail_closed_overflow()
 
 public machine test_cleanup_passes_fail_closed_guards()
     satisfies CleanupPassesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Zero bit widths in is_extension_redundant fail closed.
     assert_eq_bool(|cp|::is_extension_redundant(|cp|::EXT_ZERO_U8, 0u64, true, 0u8, false, 64u8), false);
     assert_eq_bool(|cp|::is_extension_redundant(|cp|::EXT_SIGN_I8, 0u64, false, 64u8, true, 0u8), false);
@@ -588,8 +576,7 @@ public machine test_cleanup_passes_fail_closed_guards()
 
 public machine test_split_tbl_blocks_slices_above_caps_and_dirty_scratch()
     satisfies CleanupPassesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. fuse_compare_zero_branches_block handles vreg_classes above the old 32-vreg cap.
     mutable wide_classes: [u16; 40];
     wide_classes[37u64] = 1u16;
@@ -706,8 +693,7 @@ public machine test_split_tbl_blocks_slices_above_caps_and_dirty_scratch()
 
 public machine test_split_x86_tbl_rejects_ambiguous_multi_def_sanitized_and_const_gpr()
     satisfies CleanupPassesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Entry parameter overwritten by PackedMaterializeZero (without caller setting is_multi_def)
     //    must NOT be treated as already_sanitized or lowered to RAW.
     mutable f_ambig_vec: |cb|::TblFunction;
@@ -809,8 +795,7 @@ public machine test_split_x86_tbl_rejects_ambiguous_multi_def_sanitized_and_cons
 
 public machine test_split_x86_tbl_zero_interleaving_widen_rewrite()
     satisfies CleanupPassesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Exact zero-interleaving selector with mixed high-bit zero markers (0x80 and 0xff):
     // bytes: [0, 0x80, 1, 0xff, 2, 0x80, 3, 0x80, 4, 0x80, 5, 0x80, 6, 0x80, 7, 0x80].
     let widen_lo: u64 = 0x80038002ff018000u64;
@@ -948,8 +933,7 @@ public machine test_split_x86_tbl_zero_interleaving_widen_rewrite()
 
 public machine test_known_widths_integer_add_and_sub_preservation()
     satisfies CleanupPassesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let w8_both: |cp|::KnownWidths = |cp|::KnownWidths { has_cb: true, cb: 8u8, has_sb: true, sb: 9u8 };
     let w16_signed: |cp|::KnownWidths = |cp|::KnownWidths { has_cb: false, cb: 0u8, has_sb: true, sb: 16u8 };
     let w15_both: |cp|::KnownWidths = |cp|::KnownWidths { has_cb: true, cb: 15u8, has_sb: true, sb: 16u8 };
@@ -996,8 +980,7 @@ public machine test_known_widths_integer_add_and_sub_preservation()
 
 public machine test_cleanup_passes_entrypoints_wiring()
     satisfies CleanupPassesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|ep|::cleanup_passes_ranges_overlap_u32(0u32, 8u32, 4u32, 8u32));
     require_true(!|ep|::cleanup_passes_ranges_overlap_u32(0u32, 8u32, 8u32, 8u32));
     require_true(|ep|::cleanup_passes_is_low_bit_mask(255u64));
@@ -1011,8 +994,7 @@ public machine test_cleanup_passes_entrypoints_wiring()
 
 public machine test_compare_branch_and_tbl_split_unbounded_csr()
     satisfies CleanupPassesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Unbounded compare-zero branch fusion on a 20-instruction block (> MAX_BLOCK_INSTS = 12).
     mutable cmp_insts: [|cb|::CmpBranchInstruction; 20];
     cmp_insts[19u64] = |cb|::CmpBranchInstruction {

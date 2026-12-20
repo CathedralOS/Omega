@@ -117,8 +117,7 @@ machine crash_summary_find_inline(
     position: u64
 ) -> u64
     requires position <= len && len <= rows.length
-    terminates by len - position
-{
+    terminates by len - position {
     transition position == len {
         true -> CRASH_SUMMARY_MAX_MACHINES,
         false ->
@@ -137,8 +136,7 @@ machine crash_summary_probe_slot(
     remaining_probes: u64
 ) -> u64
     requires slot_position < CRASH_SUMMARY_SLOT_COUNT && slots.length == CRASH_SUMMARY_SLOT_COUNT
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     transition remaining_probes == 0u64 {
         true -> CRASH_SUMMARY_SLOT_COUNT,
         false -> {
@@ -164,8 +162,7 @@ machine crash_summary_place_slot(
     remaining_probes: u64
 )
     requires entry_index < CRASH_SUMMARY_MAX_MACHINES && slot_position < CRASH_SUMMARY_SLOT_COUNT && slots.length == CRASH_SUMMARY_SLOT_COUNT
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     transition remaining_probes == 0u64 {
         true -> {},
         false ->
@@ -183,8 +180,7 @@ machine crash_summary_promote_loop(
     entry_index: u64
 )
     requires entry_index <= tbl.len && tbl.len <= CRASH_SUMMARY_MAX_MACHINES
-    terminates by tbl.len - entry_index
-{
+    terminates by tbl.len - entry_index {
     transition entry_index == tbl.len {
         true -> {},
         false -> {
@@ -324,8 +320,7 @@ machine crash_summary_clear_slots_slice(
     slot_idx: u64
 )
     requires slot_idx <= slots.length
-    terminates by slots.length - slot_idx
-{
+    terminates by slots.length - slot_idx {
     transition slot_idx == slots.length {
         true -> {},
         false -> {
@@ -342,8 +337,7 @@ machine crash_summary_place_slot_slice(
     remaining_probes: u64
 ) -> bool
     requires slots.length > 0u64 && slot_position < slots.length && remaining_probes <= slots.length
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     transition remaining_probes == 0u64 {
         true -> false,
         false ->
@@ -370,8 +364,7 @@ machine crash_summary_promote_slices_loop(
     len: u64
 ) -> bool
     requires slots.length > 0u64 && entry_index <= len && len <= rows.length
-    terminates by len - entry_index
-{
+    terminates by len - entry_index {
     transition entry_index == len {
         true -> true,
         false -> {
@@ -392,8 +385,7 @@ machine crash_summary_find_inline_slice(
 ) -> u64
     requires position <= len && len <= rows.length
     ensures result <= len
-    terminates by len - position
-{
+    terminates by len - position {
     transition position == len {
         true -> len,
         false ->
@@ -414,8 +406,7 @@ machine crash_summary_find_open_slice(
 ) -> u64
     requires len <= rows.length && slots.length > 0u64 && slot_position < slots.length && remaining_probes <= slots.length
     ensures result <= len
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     transition remaining_probes == 0u64 {
         true -> len,
         false -> {
@@ -447,8 +438,7 @@ public machine crash_summary_upsert_slices(
     machine_id: u64,
     route_mask: u64
 ) -> CrashSummaryUpsertResult
-    ensures result.state.len <= rows.length || !result.ok
-{
+    ensures result.state.len <= rows.length || !result.ok {
     let len: u64 = state.len;
     match len > rows.length || (state.promoted && slots.length == 0u64) {
         true -> CrashSummaryUpsertResult { ok: false, state: state },

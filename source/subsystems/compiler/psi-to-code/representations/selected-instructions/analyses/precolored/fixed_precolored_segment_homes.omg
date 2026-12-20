@@ -59,8 +59,7 @@ machine count_unassigned_degree(
     acc: u64
 ) -> u64
     requires other_idx <= dom_len && acc <= other_idx
-    terminates by dom_len - other_idx
-{
+    terminates by dom_len - other_idx {
     transition (other_idx >= dom_len || other_idx >= domains.length || other_idx >= assigned_flags.length || target_idx >= domains.length) {
         true -> acc,
         false -> {
@@ -85,8 +84,7 @@ machine count_viable_views(
     acc: u64
 ) -> u64
     requires c_offset <= cand_pool.length && acc <= c_offset
-    terminates by cand_pool.length - c_offset
-{
+    terminates by cand_pool.length - c_offset {
     transition (dom_idx >= domains.length) {
         true -> acc,
         false -> {
@@ -132,8 +130,7 @@ machine view_conflicts_assigned(
     other_idx: u64
 ) -> bool
     requires other_idx <= dom_len
-    terminates by dom_len - other_idx
-{
+    terminates by dom_len - other_idx {
     transition (other_idx >= dom_len || other_idx >= domains.length || other_idx >= assigned_flags.length || other_idx >= assigned_views.length
             || dom_idx >= domains.length) {
         true -> false,
@@ -204,8 +201,7 @@ machine select_next_domain_loop(
     best: SelectBest
 ) -> SelectBest
     requires idx <= dom_len
-    terminates by dom_len - idx
-{
+    terminates by dom_len - idx {
     transition (idx >= dom_len || idx >= domains.length || idx >= assigned_flags.length) {
         true -> best,
         false -> {
@@ -254,8 +250,7 @@ machine count_guaranteed_affinities(
     acc: u64
 ) -> u64
     requires idx <= edge_len && acc <= idx
-    terminates by edge_len - idx
-{
+    terminates by edge_len - idx {
     transition (idx >= edge_len || idx >= edges.length) {
         true -> acc,
         false -> {
@@ -297,8 +292,7 @@ machine neighbor_would_strand(
     other_idx: u64
 ) -> bool
     requires other_idx <= dom_len
-    terminates by dom_len - other_idx
-{
+    terminates by dom_len - other_idx {
     transition (other_idx >= dom_len || other_idx >= domains.length || other_idx >= assigned_flags.length || dom_idx >= domains.length) {
         true -> false,
         false -> {
@@ -342,8 +336,7 @@ machine count_viable_excluding_view(
     acc: u64
 ) -> u64
     requires c_offset <= cand_pool.length && acc <= c_offset
-    terminates by cand_pool.length - c_offset
-{
+    terminates by cand_pool.length - c_offset {
     transition (dom_idx >= domains.length) {
         true -> acc,
         false -> {
@@ -435,8 +428,7 @@ machine choose_best_view_loop(
     best: ViewChoice
 ) -> ViewChoice
     requires c_offset <= cand_pool.length
-    terminates by cand_pool.length - c_offset
-{
+    terminates by cand_pool.length - c_offset {
     transition (dom_idx >= domains.length) {
         true -> best,
         false -> {
@@ -522,8 +514,7 @@ machine clear_flags_loop(
     idx: u64
 )
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx >= len || idx >= flags.length) {
         true -> {},
         false -> {
@@ -544,8 +535,7 @@ machine assign_domains_loop(
     assigned_views: @mutable [u16],
     remaining: u64
 ) -> AssignResult
-    terminates by remaining
-{
+    terminates by remaining {
     transition (remaining == 0u64) {
         true -> AssignResult { status: HOME_OK, error_register: 0u32, error_segment: 0u32 },
         false -> {
@@ -617,8 +607,7 @@ machine validate_domain_candidates_loop(
     offset: u64
 ) -> bool
     requires cands_start <= cand_pool.length && cands_len <= cand_pool.length - cands_start && offset <= cands_len
-    terminates by cands_len - offset
-{
+    terminates by cands_len - offset {
     transition (offset >= cands_len) {
         true -> true,
         false -> {
@@ -639,8 +628,7 @@ machine validate_domains_loop(
     idx: u64
 ) -> AssignResult
     requires dom_len <= domains.length && idx <= dom_len
-    terminates by dom_len - idx
-{
+    terminates by dom_len - idx {
     transition (idx >= dom_len) {
         true -> AssignResult { status: HOME_OK, error_register: 0u32, error_segment: 0u32 },
         false -> {
@@ -673,8 +661,7 @@ machine validate_edges_loop(
     idx: u64
 ) -> bool
     requires edge_len <= edges.length && idx <= edge_len
-    terminates by edge_len - idx
-{
+    terminates by edge_len - idx {
     transition (idx >= edge_len) {
         true -> true,
         false -> {
@@ -742,8 +729,7 @@ machine zero_affinity_offsets_loop(
     slot_index: u64
 )
     requires limit <= buf.length && slot_index <= limit
-    terminates by limit - slot_index
-{
+    terminates by limit - slot_index {
     transition slot_index >= limit {
         true -> {},
         false -> {
@@ -766,8 +752,7 @@ machine count_affinity_degrees_loop(
     edge_index: u64
 ) -> bool
     requires edge_count <= edges.length && domain_count < domain_offsets.length && edge_index <= edge_count
-    terminates by edge_count - edge_index
-{
+    terminates by edge_count - edge_index {
     transition edge_index >= edge_count {
         true -> true,
         false -> {
@@ -806,8 +791,7 @@ machine prefix_sum_affinity_offsets_loop(
 ) -> AffinityCsrResult
     requires domain_count < domain_offsets.length && domain_count <= write_cursors.length && domain_index <= domain_count
     requires running_total <= capacity
-    terminates by domain_count - domain_index
-{
+    terminates by domain_count - domain_index {
     transition domain_index >= domain_count {
         true -> AffinityCsrResult { ok: true, total_incident: running_total },
         false -> {
@@ -835,8 +819,7 @@ machine scatter_affinity_edges_loop(
     edge_index: u64
 ) -> bool
     requires edge_count <= edges.length && domain_count <= write_cursors.length && edge_index <= edge_count
-    terminates by edge_count - edge_index
-{
+    terminates by edge_count - edge_index {
     transition edge_index >= edge_count {
         true -> true,
         false -> {
@@ -878,8 +861,7 @@ public machine build_affinity_adjacency_csr(
     write_cursors: @mutable [u64],
     flat_incident: @mutable [AffinityEdge]
 ) -> AffinityCsrResult
-    requires domain_count < domain_offsets.length && domain_count <= write_cursors.length && edge_count <= edges.length
-{
+    requires domain_count < domain_offsets.length && domain_count <= write_cursors.length && edge_count <= edges.length {
     zero_affinity_offsets_loop(domain_offsets, domain_count + 1u64, 0u64);
     match count_affinity_degrees_loop(domain_count, edges, edge_count, domain_offsets, 0u64) {
         false -> AffinityCsrResult { ok: false, total_incident: 0u64 },

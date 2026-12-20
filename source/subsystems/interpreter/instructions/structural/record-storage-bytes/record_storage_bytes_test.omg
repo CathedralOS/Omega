@@ -11,8 +11,7 @@ public trait RecordStorageBytesTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -47,8 +46,7 @@ machine base_input(
 
 public machine test_prepare_constructor_byte_field_all_carriers()
     satisfies RecordStorageBytesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let shared_ok: |bf|::ByteFieldCheckInput = base_input();
     let mut_arg_bad: |bf|::ByteFieldCheckInput = |bf|::ByteFieldCheckInput {
         carrier_kind: |bf|::CARRIER_SHARED_VIEW,
@@ -158,8 +156,7 @@ public machine test_prepare_constructor_byte_field_all_carriers()
 
 public machine test_relocate_place_and_packed_scalar_indexing()
     satisfies RecordStorageBytesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let src: |cs|::RuntimePlace = |cs|::RuntimePlace {
         opaque_identity: 10u64,
         len: 1u64,
@@ -198,8 +195,7 @@ public machine test_relocate_place_and_packed_scalar_indexing()
 
 public machine test_resident_field_bindings_short_circuit_and_overlap()
     satisfies RecordStorageBytesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let b0: |cs|::RuntimePlace = |cs|::RuntimePlace {
         opaque_identity: 5u64,
         len: 2u64,
@@ -230,8 +226,7 @@ public machine test_resident_field_bindings_short_circuit_and_overlap()
 
 public machine test_byte_carrier_layout_sorted_array_path_and_membership_presentation()
     satisfies RecordStorageBytesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Byte-carrier scalar leaf layout validation & fits_at.
     let valid_fields: [|bcmp|::ByteCarrierFieldSpec; 3] = [
         |bcmp|::ByteCarrierFieldSpec {
@@ -365,8 +360,7 @@ public machine test_byte_carrier_layout_sorted_array_path_and_membership_present
 
 public machine test_unified_record_storage_bytes_entrypoints()
     satisfies RecordStorageBytesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // byte_carrier_and_membership_presentation: layout fits positive + fail-closed overflow.
     assert_true(|entry|::fits_byte_carrier_layout_at(4u64, 4u64, 8u64));
     assert_true(!|entry|::fits_byte_carrier_layout_at(5u64, 4u64, 8u64));
@@ -426,8 +420,7 @@ public machine test_unified_record_storage_bytes_entrypoints()
 
 public machine test_zeroed_byte_array_resident_materialization_guard()
     satisfies RecordStorageBytesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|cs|::needs_zeroed_byte_array_resident_materialization(true, false, true, 64u64));
     assert_true(!|cs|::needs_zeroed_byte_array_resident_materialization(false, false, true, 64u64));
     assert_true(!|cs|::needs_zeroed_byte_array_resident_materialization(true, true, true, 64u64));
@@ -443,8 +436,7 @@ machine fill_csr_bindings_24_loop(
     idx: u64
 )
     requires ids.length == 24u64 && offs.length == 24u64 && lens.length == 24u64 && segs.length == 240u64 && idx <= 24u64
-    terminates by 24u64 - idx
-{
+    terminates by 24u64 - idx {
     transition (idx >= 24u64) {
         true -> {},
         false -> {
@@ -469,8 +461,7 @@ machine fill_csr_bindings_24_loop(
 
 public machine test_constructor_storage_unbounded_slices_and_csr_24()
     satisfies RecordStorageBytesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 12-segment home relocated from 4-segment source to 6-segment destination -> 14 segments (> legacy cap 8)
     let src: [u64; 4] = [1u64, 2u64, 3u64, 4u64];
     let dst: [u64; 6] = [90u64, 91u64, 92u64, 93u64, 94u64, 95u64];

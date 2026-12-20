@@ -28,15 +28,13 @@ public machine rri_establishment_access_compatible(
 public machine rri_is_exclusive_borrow(
     access: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     |aj|::is_exclusive_borrow(access)
 }
 
 public machine rri_carrier_shape(
     is_scalar_storage: bool
 ) -> |aj|::CarrierShape
-    reaches none
-{
+    reaches none {
     |aj|::carrier_shape(is_scalar_storage)
 }

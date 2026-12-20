@@ -51,8 +51,7 @@ public machine resolve_function_field_candidate(
     ) -> FunctionFieldResult
         requires i <= cs.length
         requires matched_idx <= cs.length
-        terminates by cs.length - i
-    {
+        terminates by cs.length - i {
         transition i < cs.length {
             true ->
                 match cs[i].member_hash == target {
@@ -211,8 +210,7 @@ public machine select_table_formal(
         acc: u64
     ) -> u64
         requires limit <= order.length && i <= limit && acc <= i
-        terminates by limit - i
-    {
+        terminates by limit - i {
         transition i < limit {
             true -> {
                 let next_acc: u64 = match order[i] == PARAM_KIND_STRUCTURAL {
@@ -265,8 +263,7 @@ public machine verify_wrapper_closure_ops(
         invoked_view: bool
     ) -> bool
         requires i <= ops.length
-        terminates by ops.length - i
-    {
+        terminates by ops.length - i {
         transition i < ops.length {
             true -> {
                 let op: WrapperClosureOp = ops[i];
@@ -335,8 +332,7 @@ public machine admits_sealed_table_domain(
         i: u64
     ) -> bool
         requires i <= routes.length
-        terminates by routes.length - i
-    {
+        terminates by routes.length - i {
         transition i < routes.length {
             true ->
                 match route_admitted(routes[i]) {

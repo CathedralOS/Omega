@@ -117,8 +117,7 @@ public machine target(
     handle: |spans|::PageHandle,
     rest: |input|::ParserCursor
 ) -> Action
-    requires rest.pos > 0
-{
+    requires rest.pos > 0 {
     mutable site: Site = previous;
     site.node.target_type = handle;
     site.node.target_label.end = (|tokens|::stream_span(stream, rest.pos - 1)).end as u64;

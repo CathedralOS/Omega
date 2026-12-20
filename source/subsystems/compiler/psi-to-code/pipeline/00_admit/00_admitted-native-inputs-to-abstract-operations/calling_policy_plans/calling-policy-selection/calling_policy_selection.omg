@@ -110,8 +110,7 @@ machine scan_record_fields_bottom_up(
     requires field_end <= fields.length
     requires found_count <= 1u64
     requires found_depth <= current_shape_index
-    terminates by (field_end - field_cursor) -> |nat|::Nat::Descending
-{
+    terminates by (field_end - field_cursor) -> |nat|::Nat::Descending {
     transition field_cursor >= field_end {
         true -> {
             transition found_count == 1u64 {
@@ -210,8 +209,7 @@ machine resolve_shape_path_bottom_up(
     requires root_shape_index < shapes.length
     requires shapes.length <= resolved.length
     requires current_shape_index <= root_shape_index + 1u64
-    terminates by (root_shape_index + 1u64 - current_shape_index) -> |nat|::Nat::Descending
-{
+    terminates by (root_shape_index + 1u64 - current_shape_index) -> |nat|::Nat::Descending {
     transition current_shape_index > root_shape_index {
         true -> {
             resolved[root_shape_index]
@@ -365,8 +363,7 @@ machine scan_parameter_roots_for_opaque(
 ) -> ParameterMatchState
     requires parameter_index <= parameter_roots.length
     requires match_count <= parameter_index
-    terminates by (parameter_roots.length - parameter_index) -> |nat|::Nat::Descending
-{
+    terminates by (parameter_roots.length - parameter_index) -> |nat|::Nat::Descending {
     transition parameter_index >= parameter_roots.length {
         true -> {
             ParameterMatchState {
@@ -440,8 +437,7 @@ machine match_native_parameter_for_formal(
 ) -> NativeMappingMatchState
     requires native_index <= native_parameters.length
     requires match_count <= native_index
-    terminates by (native_parameters.length - native_index) -> |nat|::Nat::Descending
-{
+    terminates by (native_parameters.length - native_index) -> |nat|::Nat::Descending {
     transition native_index >= native_parameters.length {
         true -> {
             NativeMappingMatchState {
@@ -581,8 +577,7 @@ machine validate_policy_roster_loop(
     request_index: u64
 ) -> u64
     requires request_index <= requests.length
-    terminates by (requests.length - request_index) -> |nat|::Nat::Descending
-{
+    terminates by (requests.length - request_index) -> |nat|::Nat::Descending {
     transition request_index >= requests.length {
         true -> {
             POLICY_ROSTER_ACCEPTED
@@ -674,8 +669,7 @@ machine has_policy_for_declaring_or_owner_loop(
     instance_index: u64
 ) -> bool
     requires instance_index <= instances.length
-    terminates by (instances.length - instance_index) -> |nat|::Nat::Descending
-{
+    terminates by (instances.length - instance_index) -> |nat|::Nat::Descending {
     transition instance_index >= instances.length {
         true -> {
             false
@@ -718,8 +712,7 @@ machine scan_settled_calling_applications(
 ) -> SettledMatchState
     requires application_index <= settled.length
     requires match_count <= application_index
-    terminates by (settled.length - application_index) -> |nat|::Nat::Descending
-{
+    terminates by (settled.length - application_index) -> |nat|::Nat::Descending {
     transition application_index >= settled.length {
         true -> {
             SettledMatchState {
@@ -861,8 +854,7 @@ machine abi_entries_strictly_sorted(
     idx: u64
 ) -> bool
     requires entry_count <= entries.length && idx <= entry_count
-    terminates by entry_count - idx
-{
+    terminates by entry_count - idx {
     match idx < entry_count {
         false -> true,
         true ->
@@ -883,8 +875,7 @@ machine lower_bound_abi_index(
     abi_identifier: u64
 ) -> u64
     requires entry_count <= entries.length
-    ensures result <= entry_count
-{
+    ensures result <= entry_count {
     search_span(entries, entry_count, abi_identifier, 0u64, entry_count)
 
     machine search_span(
@@ -896,8 +887,7 @@ machine lower_bound_abi_index(
     ) -> u64
         requires limit_count <= rows.length && low_index <= limit_count && span_length <= limit_count - low_index
         ensures result <= limit_count
-        terminates by span_length
-    {
+        terminates by span_length {
         transition span_length > 0u64 {
             false -> low_index,
             true -> {
@@ -932,8 +922,7 @@ public machine lookup_or_insert_calling_abi_index(
     next_row_index: u64
 ) -> SortedAbiInsertResult
     requires entry_count <= entries.length
-    ensures result.entry_count <= entries.length
-{
+    ensures result.entry_count <= entries.length {
     match abi_entries_strictly_sorted(@entries[..], entry_count, 0u64) {
         false -> SortedAbiInsertResult {
                 ok: false,
@@ -979,8 +968,7 @@ public machine lookup_or_insert_calling_abi_index(
         insert_index: u64
     )
         requires write_index < rows.length && insert_index <= write_index
-        terminates by write_index - insert_index
-    {
+        terminates by write_index - insert_index {
         transition write_index > insert_index {
             false -> {},
             true -> {
@@ -996,8 +984,7 @@ public machine contains_calling_abi_index(
     entry_count: u64,
     abi_identifier: u64
 ) -> bool
-    requires entry_count <= entries.length
-{
+    requires entry_count <= entries.length {
     match abi_entries_strictly_sorted(entries, entry_count, 0u64) {
         false -> false,
         true -> {

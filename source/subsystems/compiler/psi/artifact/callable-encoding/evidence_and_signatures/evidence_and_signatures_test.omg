@@ -10,8 +10,7 @@ public trait EvidenceAndSignaturesTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -22,8 +21,7 @@ machine assert_true(
 
 public machine test_evidence_owners_lanes_and_subjects_roundtrip()
     satisfies EvidenceAndSignaturesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buf: [u8; 96];
 
     let lane: |ev|::EvidenceLaneRow = |ev|::EvidenceLaneRow {
@@ -81,8 +79,7 @@ public machine test_evidence_owners_lanes_and_subjects_roundtrip()
 
 public machine test_signatures_dependencies_and_tight_bounds()
     satisfies EvidenceAndSignaturesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buf: [u8; 64];
 
     // 1. Referent and Stored lifetime dependencies.
@@ -169,8 +166,7 @@ public machine test_signatures_dependencies_and_tight_bounds()
 
 public machine test_evidence_output_field_skip_combined_bounds_and_zero_mutation()
     satisfies EvidenceAndSignaturesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. EvidenceLane with non-empty output_field text ("out" = 3 bytes) followed by subject_count = 1 and 5 subject bytes.
     // Layout: owner(5) + kind(1) + pos(4) + term(4) + has_of(1) + of_len(4) + "out"(3) + subject_count(4) + subject(5) = 31 bytes.
     mutable lane_buf: [u8; 31];
@@ -249,8 +245,7 @@ public machine test_evidence_output_field_skip_combined_bounds_and_zero_mutation
 
 public machine test_wired_evidence_and_signatures_entrypoints()
     satisfies EvidenceAndSignaturesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let lane_ok: [u8; 1] = [|ev|::LANE_REQUIRES];
     let lane_bad: [u8; 1] = [99u8];
     let r_ok: |sig|::ReadU8 = |ep|::evidence_and_signatures_decode_lane_kind(@lane_ok[..], 0u64);

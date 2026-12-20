@@ -48,14 +48,19 @@ public data CanonicalPsiartTestBufs {
 public trait PublishCanonicalPsiartTests {
     machine run()
         crashes? Trap;
+
     machine checked_operands()
         crashes? Trap;
+
     machine integer_evidence()
         crashes? Trap;
+
     machine test_groups()
         crashes? Trap;
+
     machine scalar_views()
         crashes? Trap;
+
     machine nested_arrays_and_borrows()
         crashes? Trap;
 }
@@ -64,8 +69,7 @@ machine require_ok(
     condition: bool
 )
     ensures condition
-    crashes? Trap
-{
+    crashes? Trap {
     transition condition {
         true -> {},
         false -> {
@@ -89,8 +93,7 @@ machine slices_equal(
         index: u64
     ) -> bool
         requires first.length == second.length && index <= first.length
-        terminates by first.length - index
-    {
+        terminates by first.length - index {
         transition index < first.length {
             false -> true,
             true -> {
@@ -147,8 +150,7 @@ machine require_semantic_round_trip(
     bufs: @mutable CanonicalPsiartTestBufs,
     result: |canonical_stage07|::CanonicalPsiPublishResult
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let written: u64 = result.written;
     require_ok(result.ok && written > 0 && written <= bufs.out_bytes.length);
     let bytes: @[u8] = @bufs.out_bytes[0u64..written];
@@ -166,8 +168,7 @@ machine require_semantic_round_trip(
 
 public machine test_closed_indirect_call_binds_the_selected_specialization()
     satisfies PublishCanonicalPsiartTests::checked_operands
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -230,8 +231,7 @@ public machine test_closed_indirect_call_binds_the_selected_specialization()
 
 public machine test_private_callback_keeps_the_selected_abort_route()
     satisfies PublishCanonicalPsiartTests::checked_operands
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -346,8 +346,7 @@ public machine test_private_callback_keeps_the_selected_abort_route()
 
 public machine test_forwarded_mutable_cell_is_read_after_release()
     satisfies PublishCanonicalPsiartTests::checked_operands
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     check_forwarded_cell(@mutable bufs, 64);
     check_forwarded_cell(@mutable bufs, 24);
@@ -357,8 +356,7 @@ machine check_forwarded_cell(
     bufs: @mutable CanonicalPsiartTestBufs,
     bits: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     mutable program: |lowered_ir|::LoweredProgram;
@@ -437,8 +435,7 @@ machine check_forwarded_cell(
         block: u32,
         result: u32
     ) -> |lowered_ir|::LoweredMachine
-        requires spec >= 2
-    {
+        requires spec >= 2 {
         let start: u32 = spec - 1;
         |lowered_ir|::LoweredMachine {
             sym_id: declare_symbol(symbols, |resolved_table|::KIND_MACHINE, |resolved_table|::ROOT_SYMBOL, name),
@@ -457,8 +454,7 @@ machine check_forwarded_cell(
 
 public machine test_returned_loan_excludes_only_a_proven_disjoint_home()
     satisfies PublishCanonicalPsiartTests::checked_operands
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -524,8 +520,7 @@ public machine test_returned_loan_excludes_only_a_proven_disjoint_home()
 
 public machine test_returned_write_destination_releases_after_store()
     satisfies PublishCanonicalPsiartTests::checked_operands
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     check_destination(@mutable bufs, |projection|::REF_ACCESS_WRITE_ONLY);
     check_destination(@mutable bufs, |typed_table|::REF_ACCESS_MUTABLE);
@@ -535,8 +530,7 @@ machine check_destination(
     bufs: @mutable CanonicalPsiartTestBufs,
     access: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     mutable program: |lowered_ir|::LoweredProgram;
@@ -603,8 +597,7 @@ machine check_destination(
 
 public machine test_sized_booleans_do_not_publish_as_plain_truth()
     satisfies PublishCanonicalPsiartTests::scalar_views
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     |typed_table|::init_typed_side_table(@mutable typed);
     require_ok(|scalar_body|::is_boolean(|storage_types|::scalar_type_for_type_id(@typed, |typed_table|::TYPE_BOOL)));
@@ -617,8 +610,7 @@ public machine test_sized_booleans_do_not_publish_as_plain_truth()
         table: @mutable |typed_table|::TypedSyntaxSideTable,
         width: u64
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         let id: u32 = |typed_table|::intern_boolean(@mutable table.pool, width);
         require_ok(id != |typed_table|::TYPE_NONE);
         let scalar: |scalar_body|::ScalarType = |storage_types|::scalar_type_for_type_id(table, id);
@@ -628,8 +620,7 @@ public machine test_sized_booleans_do_not_publish_as_plain_truth()
 
 public machine test_scalar_call_carriers_survive_signatures_and_edges()
     satisfies PublishCanonicalPsiartTests::checked_operands
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -703,8 +694,7 @@ public machine test_scalar_call_carriers_survive_signatures_and_edges()
 
 public machine test_boolean_edges_bind_the_selected_operand()
     satisfies PublishCanonicalPsiartTests::checked_operands
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -752,8 +742,7 @@ public machine test_boolean_edges_bind_the_selected_operand()
 
 public machine test_layout_queries_require_checked_fixed_layouts()
     satisfies PublishCanonicalPsiartTests::checked_operands
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -824,8 +813,7 @@ public machine test_layout_queries_require_checked_fixed_layouts()
 // return the scalar read through it. No reference crosses the return.
 public machine test_shared_integer_parameter_keeps_its_place_through_a_local()
     satisfies PublishCanonicalPsiartTests::scalar_views
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -864,8 +852,7 @@ public machine test_shared_integer_parameter_keeps_its_place_through_a_local()
 
 public machine test_integer_reference_reads()
     satisfies PublishCanonicalPsiartTests::scalar_views
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     check(@mutable bufs, 64, 1);
     check(@mutable bufs, 64, 0);
@@ -880,8 +867,7 @@ public machine test_integer_reference_reads()
         bits: u32,
         sign: u32
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
         mutable typed: |typed_table|::TypedSyntaxSideTable;
         mutable program: |lowered_ir|::LoweredProgram;
@@ -955,8 +941,7 @@ machine local_admission(
 
 public machine test_publish_selected_build_receiver_before_main()
     satisfies PublishCanonicalPsiartTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -1078,8 +1063,7 @@ public machine test_publish_selected_build_receiver_before_main()
         plan_symbol: u32,
         buffers: @mutable CanonicalPsiartTestBufs
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         let attempt: |canonical_stage07|::CanonicalPsiCustodyPublishResult = |canonical_stage07|::publish_build_entry(
             symbols,
             types,
@@ -1098,8 +1082,7 @@ public machine test_publish_selected_build_receiver_before_main()
 
 public machine test_publish_canonical_psiart_v4_and_verify_closed_module()
     satisfies PublishCanonicalPsiartTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -1312,8 +1295,7 @@ public machine test_publish_canonical_psiart_v4_and_verify_closed_module()
 
 public machine test_package_storage_uses_the_defining_file_and_key()
     satisfies PublishCanonicalPsiartTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -1357,8 +1339,7 @@ public machine test_package_storage_uses_the_defining_file_and_key()
 
 public machine test_default_body_uses_trait_file_and_leaf()
     satisfies PublishCanonicalPsiartTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -1401,8 +1382,7 @@ public machine test_default_body_uses_trait_file_and_leaf()
 
 public machine test_contract_types_use_their_catalog_path_only_for_installed_owners()
     satisfies PublishCanonicalPsiartTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -1446,8 +1426,7 @@ public machine test_contract_types_use_their_catalog_path_only_for_installed_own
 
 public machine test_generic_payload_publication_needs_its_own_field_application()
     satisfies PublishCanonicalPsiartTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -1543,8 +1522,7 @@ public machine test_generic_payload_publication_needs_its_own_field_application(
 // for every declared position, including the last one.
 public machine test_publish_shared_arguments_through_the_last_declared_parameter()
     satisfies PublishCanonicalPsiartTests::nested_arrays_and_borrows
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     // The full signature and per-argument evidence outgrow the small fixture buffer.
     mutable artifact: [u8; 65536];
@@ -1609,8 +1587,7 @@ public machine test_publish_shared_arguments_through_the_last_declared_parameter
     )
         crashes? Trap
         requires remaining <= |canonical_publish|::CANONICAL_MAX_DECL_MIXED_PARAMS
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0 {
             true -> {},
             false -> {
@@ -1624,8 +1601,7 @@ public machine test_publish_shared_arguments_through_the_last_declared_parameter
 
 public machine test_interleaved_structural_and_scalar_parameters()
     satisfies PublishCanonicalPsiartTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -1701,8 +1677,7 @@ public machine test_interleaved_structural_and_scalar_parameters()
 
 public machine test_empty_arrays_keep_literal_extent_and_element_identity()
     satisfies PublishCanonicalPsiartTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -1739,8 +1714,7 @@ public machine test_empty_arrays_keep_literal_extent_and_element_identity()
 
 public machine test_structural_arrays_use_owned_places_in_source_order()
     satisfies PublishCanonicalPsiartTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -1796,8 +1770,7 @@ public machine test_structural_arrays_use_owned_places_in_source_order()
 
 public machine test_scalar_array_and_slice_share_the_primitive_row()
     satisfies PublishCanonicalPsiartTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -1879,8 +1852,7 @@ public machine test_scalar_array_and_slice_share_the_primitive_row()
 
 public machine test_shared_borrow_keeps_array_constructor_storage()
     satisfies PublishCanonicalPsiartTests::nested_arrays_and_borrows
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -1943,8 +1915,7 @@ public machine test_shared_borrow_keeps_array_constructor_storage()
 
 public machine test_whole_array_view_borrows_until_the_consuming_call()
     satisfies PublishCanonicalPsiartTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -2023,8 +1994,7 @@ public machine test_whole_array_view_borrows_until_the_consuming_call()
 
 public machine test_shared_record_suffix_measures_the_formal_and_releases_the_result()
     satisfies PublishCanonicalPsiartTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -2168,8 +2138,7 @@ public machine test_shared_record_suffix_measures_the_formal_and_releases_the_re
 
 public machine test_fixed_array_places_and_constant_projections()
     satisfies PublishCanonicalPsiartTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -2259,8 +2228,7 @@ public machine test_fixed_array_places_and_constant_projections()
 
 public machine test_structural_return_has_separate_contract_source_and_caller_places()
     satisfies PublishCanonicalPsiartTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -2395,8 +2363,7 @@ public machine test_structural_return_has_separate_contract_source_and_caller_pl
 
 public machine test_zeroed_record_place()
     satisfies PublishCanonicalPsiartTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -2450,8 +2417,7 @@ public machine test_zeroed_record_place()
 // Trap-only contract. A forged admission must not authorize a reachable arm.
 public machine test_publish_impossible_crash_guard()
     satisfies PublishCanonicalPsiartTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -2516,8 +2482,7 @@ public machine test_publish_impossible_crash_guard()
 
 public machine test_publish_canonical_psiart_multiblock_comparisons_widen_and_calls()
     satisfies PublishCanonicalPsiartTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     |resolved_table|::init_side_table(@mutable resolved);
@@ -2904,8 +2869,7 @@ public machine test_publish_canonical_psiart_multiblock_comparisons_widen_and_ca
 // SHA-256 139784702a5a957e9290665630f2c2e5a841e01d4cbd6afe00e740b9d26a2562.
 public machine test_publish_local_integer128()
     satisfies PublishCanonicalPsiartTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -3055,8 +3019,7 @@ public machine test_publish_local_integer128()
         bufs: @mutable CanonicalPsiartTestBufs,
         rows: @[u8]
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         let result: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
             resolved,
             typed,
@@ -3075,8 +3038,7 @@ public machine test_publish_local_integer128()
         start: u64
     ) -> bool
         requires start <= bytes.length
-        terminates by bytes.length - start
-    {
+        terminates by bytes.length - start {
         transition {
             start == bytes.length || rows.length > bytes.length - start -> false,
             slices_equal(@bytes[start..start + rows.length], rows) -> true,
@@ -3087,8 +3049,7 @@ public machine test_publish_local_integer128()
 
 public machine test_publish_canonical_psiart_custody_and_malformed_negative_twins()
     satisfies PublishCanonicalPsiartTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -3310,8 +3271,7 @@ public machine test_publish_canonical_psiart_custody_and_malformed_negative_twin
 
 public machine test_publish_multiblock_diamond_phi_canonical_psiart_v4()
     satisfies PublishCanonicalPsiartTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     |resolved_table|::init_side_table(@mutable resolved);
@@ -3388,8 +3348,7 @@ public machine test_publish_multiblock_diamond_phi_canonical_psiart_v4()
 
 public machine test_publish_canonical_psiart_refuses_bad_symbol_local_range_and_call_signature()
     satisfies PublishCanonicalPsiartTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     |resolved_table|::init_side_table(@mutable resolved);
@@ -3541,8 +3500,7 @@ public machine test_publish_canonical_psiart_refuses_bad_symbol_local_range_and_
 
 public machine test_exact_cast_seal_uses_checked_local()
     satisfies PublishCanonicalPsiartTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     // let n: u16 = 255u16; n as u8
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
@@ -3623,8 +3581,7 @@ public machine test_exact_cast_seal_uses_checked_local()
 
 public machine test_division_seal_uses_checked_divisor()
     satisfies PublishCanonicalPsiartTests::integer_evidence
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -3679,8 +3636,7 @@ public machine test_division_seal_uses_checked_divisor()
 
 public machine test_exact_binary_sites_retain_policy_and_local_obligation()
     satisfies PublishCanonicalPsiartTests::integer_evidence
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -3759,8 +3715,7 @@ public machine test_exact_binary_sites_retain_policy_and_local_obligation()
 
 public machine test_bounded_addition_requires_the_checked_pair()
     satisfies PublishCanonicalPsiartTests::integer_evidence
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -3800,8 +3755,7 @@ public machine test_bounded_addition_requires_the_checked_pair()
 
 public machine test_guarded_difference_requires_the_checked_pair()
     satisfies PublishCanonicalPsiartTests::integer_evidence
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -3841,8 +3795,7 @@ public machine test_guarded_difference_requires_the_checked_pair()
 
 public machine test_exact_shift_obligations()
     satisfies PublishCanonicalPsiartTests::integer_evidence
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -3880,8 +3833,7 @@ public machine test_exact_shift_obligations()
         bufs: @mutable CanonicalPsiartTestBufs,
         tag: u8
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         let custody: |canonical_stage07|::CanonicalPublicationCustody = |canonical_stage07|::default_portable_publication_custody();
         let published: |canonical_stage07|::CanonicalPsiCustodyPublishResult = |canonical_stage07|::publish_canonical_psiart_with_custody(
             resolved,
@@ -3909,8 +3861,7 @@ public machine test_exact_shift_obligations()
 
 public machine test_publish_trapping_shift_sites()
     satisfies PublishCanonicalPsiartTests::integer_evidence
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -3953,8 +3904,7 @@ public machine test_publish_trapping_shift_sites()
         primitive: u8,
         bufs: @mutable CanonicalPsiartTestBufs
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         let published: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
             resolved,
             typed,
@@ -3982,8 +3932,7 @@ public machine test_publish_trapping_shift_sites()
 
 public machine test_nominal_array_fields_reuse_the_element_and_preserve_extent()
     satisfies PublishCanonicalPsiartTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -4041,8 +3990,7 @@ public machine test_nominal_array_fields_reuse_the_element_and_preserve_extent()
 
 public machine test_nominal_slice_parameters_share_the_element_and_keep_their_access()
     satisfies PublishCanonicalPsiartTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -4080,8 +4028,7 @@ public machine test_nominal_slice_parameters_share_the_element_and_keep_their_ac
 
 public machine test_byte_domain_addition_checks_the_literal_and_constructor_field()
     satisfies PublishCanonicalPsiartTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -4143,8 +4090,7 @@ public machine test_byte_domain_addition_checks_the_literal_and_constructor_fiel
 
 public machine test_publish_shared_byte_fields_in_lifetime_record()
     satisfies PublishCanonicalPsiartTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -4358,8 +4304,7 @@ machine boundary_application(
     first: u32,
     result: u32
 ) -> u32
-    crashes? Trap
-{
+    crashes? Trap {
     let member: u32 = declare_symbol(resolved, |resolved_table|::KIND_STATE, owner, name);
     require_ok(member > 0 && (member as u64) <= typed.boundary_owner.length && (member as u64) <= typed.sym_types.length);
     typed.boundary_owner[(member - 1) as u64] = owner;
@@ -4371,8 +4316,7 @@ machine boundary_application(
 
 public machine test_borrowed_direct_calls_keep_storage_separate_from_scalars()
     satisfies PublishCanonicalPsiartTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -4465,8 +4409,7 @@ public machine test_borrowed_direct_calls_keep_storage_separate_from_scalars()
 
 public machine test_provider_options_use_source_labels_and_declared_storage()
     satisfies PublishCanonicalPsiartTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     |canonical_publish|::reset_publish_input(@mutable bufs.workspace.input);
     bufs.workspace.input.structural_type_count = 1;
@@ -4520,8 +4463,7 @@ machine label(
     index: u64,
     name: @[u8]
 )
-    requires index < input.structural_cases.length
-{
+    requires index < input.structural_cases.length {
     let start: u64 = |canonical_publish|::push_name_bytes(input, name);
     input.structural_cases[index] = |canonical_publish|::PublishedStructuralCase { id: index + 1, name_start: start, name_len: name.length, .. };
 }
@@ -4532,8 +4474,7 @@ machine targets(
 )
     requires left <= (|selections|::TARGET_COUNT as u64)
     terminates by left
-    crashes? Trap
-{
+    crashes? Trap {
     transition left > 0 {
         false -> {},
         true -> {
@@ -4552,8 +4493,7 @@ machine targets(
 
 public machine test_provider_publication_pairs_the_applied_option_with_its_activation()
     satisfies PublishCanonicalPsiartTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -4746,8 +4686,7 @@ public machine test_provider_publication_pairs_the_applied_option_with_its_activ
 
 public machine test_native_binding_keeps_the_closed_locator_and_its_activation()
     satisfies PublishCanonicalPsiartTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -4986,8 +4925,7 @@ public machine test_native_binding_keeps_the_closed_locator_and_its_activation()
 
 public machine test_path_bindings_pair_only_their_own_activations()
     satisfies PublishCanonicalPsiartTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -5075,8 +5013,7 @@ public machine test_path_bindings_pair_only_their_own_activations()
 
 public machine test_dependency_requests_require_the_installed_signature()
     satisfies PublishCanonicalPsiartTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -5180,8 +5117,7 @@ public machine test_dependency_requests_require_the_installed_signature()
         types: @|typed_table|::TypedSyntaxSideTable,
         application: u32
     ) -> |requests|::Request
-        crashes? Trap
-    {
+        crashes? Trap {
         require_ok(application != 0 && (application as u64) <= types.boundary_applications.length);
         let member: u32 = types.boundary_applications[(application - 1) as u64].symbol;
         |requests|::classify(symbols, types, member, |typed_table|::applied_boundary_signature(types, application))
@@ -5200,8 +5136,7 @@ machine record(
     types: @mutable |typed_table|::TypedSyntaxSideTable,
     name: @[u8]
 ) -> u32
-    crashes? Trap
-{
+    crashes? Trap {
     let symbol: u32 = declare_symbol(symbols, |resolved_table|::KIND_DATA, |resolved_table|::ROOT_SYMBOL, name);
     require_ok(symbol > 0 && symbol as u64 <= symbols.build_prelude_data.length);
     symbols.build_prelude_data[(symbol - 1) as u64] = true;
@@ -5212,8 +5147,7 @@ machine prepare_selection(
     resolved: @mutable |resolved_table|::ResolvedSyntaxSideTable,
     typed: @mutable |typed_table|::TypedSyntaxSideTable
 ) -> u32
-    crashes? Trap
-{
+    crashes? Trap {
     |resolved_table|::init_side_table(resolved);
     |typed_table|::init_typed_side_table(typed);
     let owner: u32 = declare_symbol(resolved, |resolved_table|::KIND_TRAIT, |resolved_table|::ROOT_SYMBOL, "BuildBindingOperations");
@@ -5242,8 +5176,7 @@ machine selected_request(
 
 public machine test_service_requests_bind_the_installed_pair_to_one_catalog_entry()
     satisfies PublishCanonicalPsiartTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -5346,8 +5279,7 @@ public machine test_service_requests_bind_the_installed_pair_to_one_catalog_entr
 
 public machine test_boundary_acceptance_requests_bind_the_installed_pair_and_fail_closed()
     satisfies PublishCanonicalPsiartTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -5415,8 +5347,7 @@ public machine test_boundary_acceptance_requests_bind_the_installed_pair_and_fai
 
 public machine test_representation_selection_requests_bind_both_operands_and_fail_closed()
     satisfies PublishCanonicalPsiartTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -5496,8 +5427,7 @@ public machine test_representation_selection_requests_bind_both_operands_and_fai
 
 public machine test_unsafe_requests_require_the_same_installed_atom_on_both_calls()
     satisfies PublishCanonicalPsiartTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -5580,8 +5510,7 @@ machine require_primitive(
     names: @[u8],
     expected: @[u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let last: u64 = row.name_start +| row.name_len;
     require_ok(row.shape_tag == |type_wire|::TAG_PRIMITIVE_SCALAR);
     require_ok(row.name_start < last && last <= names.length);
@@ -5590,8 +5519,7 @@ machine require_primitive(
 
 public machine test_boundary_scalar_declarations_follow_the_signature()
     satisfies PublishCanonicalPsiartTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -5627,8 +5555,7 @@ public machine test_boundary_scalar_declarations_follow_the_signature()
 
 public machine test_process_exit_primitive_and_requirement_publication_and_refusal()
     satisfies PublishCanonicalPsiartTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -5693,8 +5620,7 @@ public machine test_process_exit_primitive_and_requirement_publication_and_refus
 
 public machine test_boundary_calls_reuse_the_declared_signature()
     satisfies PublishCanonicalPsiartTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -5870,8 +5796,7 @@ machine record_pair(
     program: @mutable |lowered_ir|::LoweredProgram,
     access: u32
 ) -> u32
-    crashes? Trap
-{
+    crashes? Trap {
     build_constant_add_program(resolved, typed, program);
     let inner: u32 = declare_symbol(resolved, |resolved_table|::KIND_DATA, |resolved_table|::ROOT_SYMBOL, "Inner");
     let code: u32 = declare_symbol(resolved, |resolved_table|::KIND_FIELD, inner, "code");
@@ -5894,8 +5819,7 @@ machine record_pair(
 
 public machine test_record_qualification_and_shared_dereference()
     satisfies PublishCanonicalPsiartTests::checked_operands
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -5943,8 +5867,7 @@ public machine test_record_qualification_and_shared_dereference()
 
 public machine test_match_joins_copyable_and_affine_values_on_structural_edges()
     satisfies PublishCanonicalPsiartTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -5999,8 +5922,7 @@ public machine test_match_joins_copyable_and_affine_values_on_structural_edges()
 
 public machine test_scalar_index_preserves_the_enclosing_record_path()
     satisfies PublishCanonicalPsiartTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -6108,8 +6030,7 @@ machine array_field(
     typed: @mutable |typed_table|::TypedSyntaxSideTable,
     program: @mutable |lowered_ir|::LoweredProgram
 ) -> u32
-    crashes? Trap
-{
+    crashes? Trap {
     let child: u32 = program.fields[0].type_id;
     let array: u32 = |typed_table|::intern_array(@mutable typed.pool, child, |typed_table|::FixedArrayLength::Literal { value: 2 });
     let payload: u32 = program.fields[0].symbol;
@@ -6121,8 +6042,7 @@ machine array_field(
 
 public machine test_indexed_record_reads_lend_the_original_path_or_copy_the_value()
     satisfies PublishCanonicalPsiartTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -6183,8 +6103,7 @@ public machine test_indexed_record_reads_lend_the_original_path_or_copy_the_valu
 
 public machine test_indexed_replacement_preserves_the_array_field_and_selector()
     satisfies PublishCanonicalPsiartTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -6265,16 +6184,14 @@ public machine test_indexed_replacement_preserves_the_array_field_and_selector()
         verdict: @|checked_verdict|::CheckedProgramVerdict,
         bufs: @mutable CanonicalPsiartTestBufs
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         require_ok(!|canonical_stage07|::publish_canonical_psiart(resolved, typed, program, verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
     }
 }
 
 public machine test_boundary_calls_bind_each_structural_result_to_its_own_home()
     satisfies PublishCanonicalPsiartTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -6325,8 +6242,7 @@ public machine test_boundary_calls_bind_each_structural_result_to_its_own_home()
 
 public machine test_owned_record_arguments_transfer_a_child_of_the_parameter()
     satisfies PublishCanonicalPsiartTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -6383,8 +6299,7 @@ public machine test_owned_record_arguments_transfer_a_child_of_the_parameter()
 
 public machine test_branch_keeps_an_affine_local_consumed_by_both_returns()
     satisfies PublishCanonicalPsiartTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -6463,8 +6378,7 @@ public machine test_branch_keeps_an_affine_local_consumed_by_both_returns()
         program: @mutable |lowered_ir|::LoweredProgram,
         local: u32
     ) -> u32
-        crashes? Trap
-    {
+        crashes? Trap {
         let block: u32 = |lowered_ir|::append_block(program);
         let ty: u32 = program.fields[0].type_id;
         let value: u32 = |lowered_ir|::append_inst(program, block, |lowered_ir|::OP_LOAD_LOCAL, ty, local, 0, 0);
@@ -6478,8 +6392,7 @@ public machine test_branch_keeps_an_affine_local_consumed_by_both_returns()
 
 public machine test_affine_local_move_consumes_the_exact_load_and_cleans_its_result()
     satisfies PublishCanonicalPsiartTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -6523,8 +6436,7 @@ public machine test_affine_local_move_consumes_the_exact_load_and_cleans_its_res
 
 public machine test_record_local_copies_are_disjoint_and_require_unrestricted_storage()
     satisfies PublishCanonicalPsiartTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -6567,8 +6479,7 @@ public machine test_record_local_copies_are_disjoint_and_require_unrestricted_st
 
 public machine test_owned_record_arguments_preserve_boundary_access()
     satisfies PublishCanonicalPsiartTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -6618,8 +6529,7 @@ public machine test_owned_record_arguments_preserve_boundary_access()
 
 public machine test_borrowed_direct_call_lends_a_field()
     satisfies PublishCanonicalPsiartTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -6673,8 +6583,7 @@ public machine test_borrowed_direct_call_lends_a_field()
 
 public machine test_record_parameters_publish_child_storage_once()
     satisfies PublishCanonicalPsiartTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -6793,8 +6702,7 @@ machine declare_symbol(
 
 public machine test_sum_parameters_share_the_lifetime_across_case_payloads()
     satisfies PublishCanonicalPsiartTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -6913,8 +6821,7 @@ public machine test_sum_parameters_share_the_lifetime_across_case_payloads()
 
 public machine test_sum_parameters_publish_case_payload_partitions()
     satisfies PublishCanonicalPsiartTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -7028,8 +6935,7 @@ public machine test_sum_parameters_publish_case_payload_partitions()
 
 public machine test_published_lengths_of_a_local_array_and_a_byte_literal()
     satisfies PublishCanonicalPsiartTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -7077,8 +6983,7 @@ public machine test_published_lengths_of_a_local_array_and_a_byte_literal()
 
 public machine test_checked_byte_domain_preserves_owned_array_storage()
     satisfies PublishCanonicalPsiartTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -7116,8 +7021,7 @@ public machine test_checked_byte_domain_preserves_owned_array_storage()
 
 public machine test_fixed_byte_literals_use_scalar_array_storage()
     satisfies PublishCanonicalPsiartTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -7176,8 +7080,7 @@ public machine test_fixed_byte_literals_use_scalar_array_storage()
 
 public machine test_byte_literal_destinations_have_dense_ordinals_and_no_operation_result()
     satisfies PublishCanonicalPsiartTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -7229,8 +7132,7 @@ public machine test_byte_literal_destinations_have_dense_ordinals_and_no_operati
 
 public machine test_publish_registered_group_and_release_its_settings()
     satisfies PublishCanonicalPsiartTests::test_groups
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -7538,8 +7440,7 @@ public machine test_publish_registered_group_and_release_its_settings()
         ty: u32,
         count: u32
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         let owner: u32 = |typed_table|::type_data_a(@typed.pool, record_type);
         let member: u32 = declare_symbol(resolved, |resolved_table|::KIND_FIELD, owner, name);
         let index: u64 = program.field_count;
@@ -7560,8 +7461,7 @@ public machine test_publish_registered_group_and_release_its_settings()
 
 public machine test_publish_build_prelude_product_target_and_stub_call()
     satisfies PublishCanonicalPsiartTests::test_groups
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -7770,8 +7670,7 @@ public machine test_publish_build_prelude_product_target_and_stub_call()
 
 public machine test_exclusive_join_keeps_each_original_cell()
     satisfies PublishCanonicalPsiartTests::nested_arrays_and_borrows
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -7831,8 +7730,7 @@ public machine test_exclusive_join_keeps_each_original_cell()
 
 public machine test_byte_prefix_keeps_the_checked_endpoint_and_selector()
     satisfies PublishCanonicalPsiartTests::nested_arrays_and_borrows
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -7867,8 +7765,7 @@ public machine test_byte_prefix_keeps_the_checked_endpoint_and_selector()
 
 public machine test_mutable_array_loan_retains_the_checked_selector()
     satisfies PublishCanonicalPsiartTests::nested_arrays_and_borrows
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -7929,8 +7826,7 @@ public machine test_mutable_array_loan_retains_the_checked_selector()
 
 public machine test_returned_loan_needs_an_uninterrupted_binding_chain()
     satisfies PublishCanonicalPsiartTests::nested_arrays_and_borrows
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -7993,8 +7889,7 @@ public machine test_returned_loan_needs_an_uninterrupted_binding_chain()
 
 public machine test_defaulted_array_read_without_a_loan()
     satisfies PublishCanonicalPsiartTests::nested_arrays_and_borrows
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -8036,8 +7931,7 @@ public machine test_defaulted_array_read_without_a_loan()
 
 public machine test_terminal_arms_discard_affine_storage_after_a_shared_array_loan()
     satisfies PublishCanonicalPsiartTests::nested_arrays_and_borrows
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -8083,8 +7977,7 @@ public machine test_terminal_arms_discard_affine_storage_after_a_shared_array_lo
 
 public machine test_whole_replacement_uses_the_declared_referent()
     satisfies PublishCanonicalPsiartTests::nested_arrays_and_borrows
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -8125,8 +8018,7 @@ public machine test_whole_replacement_uses_the_declared_referent()
 
 public machine test_write_reborrow_keeps_the_parameter_place()
     satisfies PublishCanonicalPsiartTests::nested_arrays_and_borrows
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -8156,8 +8048,7 @@ public machine test_write_reborrow_keeps_the_parameter_place()
 
 public machine test_write_only_borrow_parameter_and_field_store()
     satisfies PublishCanonicalPsiartTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -8209,8 +8100,7 @@ public machine test_write_only_borrow_parameter_and_field_store()
 
 public machine test_nested_fixed_array_row_construction_and_indexing()
     satisfies PublishCanonicalPsiartTests::nested_arrays_and_borrows
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -8273,8 +8163,7 @@ public machine test_nested_fixed_array_row_construction_and_indexing()
 
 public machine test_multiblock_shared_borrowed_return_and_byte_slice_return()
     satisfies PublishCanonicalPsiartTests::nested_arrays_and_borrows
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -8352,8 +8241,7 @@ public machine test_multiblock_shared_borrowed_return_and_byte_slice_return()
 
 public machine test_write_only_borrowed_return_and_scalar_domain_cast()
     satisfies PublishCanonicalPsiartTests::nested_arrays_and_borrows
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     // Positive 1: @write i32 scalar cell borrowed return (returned_write_destination shape).
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
@@ -8480,8 +8368,7 @@ public machine test_write_only_borrowed_return_and_scalar_domain_cast()
 
 public machine test_mutable_and_write_scalar_slices()
     satisfies PublishCanonicalPsiartTests::nested_arrays_and_borrows
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     // Positive 1: @mutable [u64], @mutable [u8], and @write [u8] slice parameters publish cleanly.
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
@@ -8528,8 +8415,7 @@ public machine test_mutable_and_write_scalar_slices()
 
 public machine test_fixed_array_structural_join()
     satisfies PublishCanonicalPsiartTests::nested_arrays_and_borrows
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     // Positive 2: multi-block structural join (OP_BLOCK_PARAM) returning a fixed array [u64; 2].
     mutable resolved_j: |resolved_table|::ResolvedSyntaxSideTable;
@@ -8585,8 +8471,7 @@ public machine test_fixed_array_structural_join()
 
 public machine test_direct_call_requirements_follow_the_published_callee()
     satisfies PublishCanonicalPsiartTests::nested_arrays_and_borrows
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     |canonical_publish|::reset_publish_input(@mutable bufs.workspace.input);
     bufs.workspace.input.machine_count = 2;
@@ -8626,8 +8511,7 @@ public machine test_direct_call_requirements_follow_the_published_callee()
 
 public machine test_result_bound_follows_the_return_edge()
     satisfies PublishCanonicalPsiartTests::nested_arrays_and_borrows
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -8669,8 +8553,7 @@ public machine test_result_bound_follows_the_return_edge()
 
 public machine test_conditional_requires_and_ensures_contracts()
     satisfies PublishCanonicalPsiartTests::nested_arrays_and_borrows
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     // Positive 1: `requires a <= 50, b <= 50` + `ensures result <= 100` (`bounded_scalar_sums` shape).
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
@@ -8787,8 +8670,7 @@ public machine test_conditional_requires_and_ensures_contracts()
 
 public machine test_array_slices_scalar_refs_and_ieee_floats()
     satisfies PublishCanonicalPsiartTests::nested_arrays_and_borrows
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     // Positive 1: `@[[u64; 2]]` and `@mutable [[u64; 2]]` array-slice parameters (PR #19748).
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
@@ -8919,8 +8801,7 @@ public machine test_array_slices_scalar_refs_and_ieee_floats()
 
 public machine test_bitwise_result_clauses_and_crash_routes()
     satisfies PublishCanonicalPsiartTests::nested_arrays_and_borrows
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -9199,8 +9080,7 @@ public machine test_bitwise_result_clauses_and_crash_routes()
 
 public machine test_scalar_cell_referent_read_and_write()
     satisfies PublishCanonicalPsiartTests::nested_arrays_and_borrows
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -9281,8 +9161,7 @@ public machine test_scalar_cell_referent_read_and_write()
 
 public machine test_return_settles_only_the_current_machines_owned_record_roots()
     satisfies PublishCanonicalPsiartTests::nested_arrays_and_borrows
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     let input: @mutable |canonical_publish|::CanonicalPublishInput = @mutable bufs.workspace.input;
     input.structural_types[0] = |canonical_publish|::PublishedStructuralTypeSpec {
@@ -9368,8 +9247,7 @@ public machine test_return_settles_only_the_current_machines_owned_record_roots(
 
 public machine test_suspending_application_allows_bound_nonwaiting_internal_provider_and_fails_closed()
     satisfies PublishCanonicalPsiartTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -9513,8 +9391,7 @@ public machine test_suspending_application_allows_bound_nonwaiting_internal_prov
 
 public machine test_guarded_crash_route_with_checked_condition_publishes_and_unknown_fails_closed()
     satisfies PublishCanonicalPsiartTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -9580,8 +9457,7 @@ public machine test_guarded_crash_route_with_checked_condition_publishes_and_unk
 
 public machine test_fixed_byte_window_reference_recast_publishes_and_fails_closed()
     satisfies PublishCanonicalPsiartTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -9758,8 +9634,7 @@ public machine test_fixed_byte_window_reference_recast_publishes_and_fails_close
 
 public machine test_initialized_mutable_scalar_array_fixed_and_runtime_writes()
     satisfies PublishCanonicalPsiartTests::nested_arrays_and_borrows
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -9843,8 +9718,7 @@ public machine test_initialized_mutable_scalar_array_fixed_and_runtime_writes()
 
 public machine test_publish_large_scalar_call_argument_budget()
     satisfies PublishCanonicalPsiartTests::checked_operands
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -9969,8 +9843,7 @@ public machine test_publish_large_scalar_call_argument_budget()
         arg_val: u32,
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> true,
             false -> {
@@ -9993,8 +9866,7 @@ public machine test_publish_large_scalar_call_argument_budget()
 
 public machine test_mutable_scalar_slice_establish_write_read_and_length()
     satisfies PublishCanonicalPsiartTests::nested_arrays_and_borrows
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -10140,8 +10012,7 @@ public machine test_mutable_scalar_slice_establish_write_read_and_length()
         acc: u64
     ) -> u64
         requires op_index <= input.struct_ops.length
-        terminates by input.struct_ops.length - op_index
-    {
+        terminates by input.struct_ops.length - op_index {
         transition op_index >= input.struct_op_count || op_index >= input.struct_ops.length {
             true -> acc,
             false -> {
@@ -10157,8 +10028,7 @@ public machine test_mutable_scalar_slice_establish_write_read_and_length()
 
 public machine test_scalar_byte_and_element_subslices_suffix_and_range()
     satisfies PublishCanonicalPsiartTests::nested_arrays_and_borrows
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
 
     // Positive 1 & 2: @[u8] suffix [1..] and bounded [1..3], aliased into an immutable local and read.
@@ -10180,8 +10050,7 @@ public machine test_scalar_byte_and_element_subslices_suffix_and_range()
         min_len: u64,
         expect_ok: bool
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
         mutable typed: |typed_table|::TypedSyntaxSideTable;
         mutable program: |lowered_ir|::LoweredProgram;
@@ -10285,8 +10154,7 @@ public machine test_scalar_byte_and_element_subslices_suffix_and_range()
         acc: u64
     ) -> u64
         requires op_index <= input.struct_ops.length
-        terminates by input.struct_ops.length - op_index
-    {
+        terminates by input.struct_ops.length - op_index {
         transition op_index >= input.struct_op_count || op_index >= input.struct_ops.length {
             true -> acc,
             false -> {
@@ -10302,8 +10170,7 @@ public machine test_scalar_byte_and_element_subslices_suffix_and_range()
 
 public machine test_zeroed_record_array_and_indexed_field_write()
     satisfies PublishCanonicalPsiartTests::nested_arrays_and_borrows
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     check_case(@mutable bufs, true, true);
     // Negative twin: non-zeroable record element must fail closed on OP_ESTABLISH_ZEROED_STRUCTURAL.
@@ -10314,8 +10181,7 @@ public machine test_zeroed_record_array_and_indexed_field_write()
         zeroable_elem: bool,
         expect_ok: bool
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
         mutable typed: |typed_table|::TypedSyntaxSideTable;
         mutable program: |lowered_ir|::LoweredProgram;
@@ -10412,8 +10278,7 @@ public machine test_zeroed_record_array_and_indexed_field_write()
         acc: u64
     ) -> u64
         requires op_index <= input.struct_ops.length
-        terminates by input.struct_ops.length - op_index
-    {
+        terminates by input.struct_ops.length - op_index {
         transition op_index >= input.struct_op_count || op_index >= input.struct_ops.length {
             true -> acc,
             false -> {
@@ -10429,8 +10294,7 @@ public machine test_zeroed_record_array_and_indexed_field_write()
 
 public machine test_embedded_record_array_slice_borrow_shared_and_mutable()
     satisfies PublishCanonicalPsiartTests::nested_arrays_and_borrows
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     // Positive: shared slice borrow @b.bytes[..] from @Buf parameter emits OP_ESTABLISH_ELEMENT_VIEW with 1 path segment.
     check_case(@mutable bufs, |typed_table|::REF_ACCESS_SHARED, |typed_table|::REF_ACCESS_SHARED, |structural|::OP_ESTABLISH_ELEMENT_VIEW, true);
@@ -10446,8 +10310,7 @@ public machine test_embedded_record_array_slice_borrow_shared_and_mutable()
         expected_op: u8,
         expect_ok: bool
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
         mutable typed: |typed_table|::TypedSyntaxSideTable;
         mutable program: |lowered_ir|::LoweredProgram;
@@ -10575,8 +10438,7 @@ public machine test_embedded_record_array_slice_borrow_shared_and_mutable()
         op_index: u64
     ) -> bool
         requires op_index <= input.struct_ops.length
-        terminates by input.struct_ops.length - op_index
-    {
+        terminates by input.struct_ops.length - op_index {
         transition op_index >= input.struct_op_count || op_index >= input.struct_ops.length {
             true -> false,
             false -> {
@@ -10593,8 +10455,7 @@ public machine test_embedded_record_array_slice_borrow_shared_and_mutable()
 
 public machine test_mutable_scalar_element_view_subslices_suffix_and_range()
     satisfies PublishCanonicalPsiartTests::nested_arrays_and_borrows
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
 
     // Positive 1: @mutable [u8] suffix [1..], aliased into local, written and read back.
@@ -10617,8 +10478,7 @@ public machine test_mutable_scalar_element_view_subslices_suffix_and_range()
         min_len: u64,
         expect_ok: bool
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
         mutable typed: |typed_table|::TypedSyntaxSideTable;
         mutable program: |lowered_ir|::LoweredProgram;
@@ -10732,8 +10592,7 @@ public machine test_mutable_scalar_element_view_subslices_suffix_and_range()
         acc: u64
     ) -> u64
         requires op_index <= input.struct_ops.length
-        terminates by input.struct_ops.length - op_index
-    {
+        terminates by input.struct_ops.length - op_index {
         transition op_index >= input.struct_op_count || op_index >= input.struct_ops.length {
             true -> acc,
             false -> {
@@ -10749,8 +10608,7 @@ public machine test_mutable_scalar_element_view_subslices_suffix_and_range()
 
 public machine test_direct_array_and_prefix_subslices()
     satisfies PublishCanonicalPsiartTests::nested_arrays_and_borrows
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
 
     // Positive 1: direct shared byte-array subslice @a[1..3] on @[u8; 4].
@@ -10844,8 +10702,7 @@ public machine test_direct_array_and_prefix_subslices()
         expected_subslice: u8,
         expect_ok: bool
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
         mutable typed: |typed_table|::TypedSyntaxSideTable;
         mutable program: |lowered_ir|::LoweredProgram;
@@ -10971,8 +10828,7 @@ public machine test_direct_array_and_prefix_subslices()
     machine check_slice_prefix(
         bufs: @mutable CanonicalPsiartTestBufs
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
         mutable typed: |typed_table|::TypedSyntaxSideTable;
         mutable program: |lowered_ir|::LoweredProgram;
@@ -11061,8 +10917,7 @@ public machine test_direct_array_and_prefix_subslices()
         acc: u64
     ) -> u64
         requires op_index <= input.struct_ops.length
-        terminates by input.struct_ops.length - op_index
-    {
+        terminates by input.struct_ops.length - op_index {
         transition op_index >= input.struct_op_count || op_index >= input.struct_ops.length {
             true -> acc,
             false -> {
@@ -11078,8 +10933,7 @@ public machine test_direct_array_and_prefix_subslices()
 
 public machine test_copyable_record_slice_projected_field_read_and_write()
     satisfies PublishCanonicalPsiartTests::nested_arrays_and_borrows
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -11214,8 +11068,7 @@ public machine test_copyable_record_slice_projected_field_read_and_write()
         acc: u64
     ) -> u64
         requires op_index <= input.struct_ops.length
-        terminates by input.struct_ops.length - op_index
-    {
+        terminates by input.struct_ops.length - op_index {
         transition op_index >= input.struct_op_count || op_index >= input.struct_ops.length {
             true -> acc,
             false -> {
@@ -11231,8 +11084,7 @@ public machine test_copyable_record_slice_projected_field_read_and_write()
 
 public machine test_copyable_record_slice_whole_record_write()
     satisfies PublishCanonicalPsiartTests::nested_arrays_and_borrows
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
@@ -11368,8 +11220,7 @@ public machine test_copyable_record_slice_whole_record_write()
         acc: u64
     ) -> u64
         requires op_index <= input.struct_ops.length
-        terminates by input.struct_ops.length - op_index
-    {
+        terminates by input.struct_ops.length - op_index {
         transition op_index >= input.struct_op_count || op_index >= input.struct_ops.length {
             true -> acc,
             false -> {

@@ -196,8 +196,7 @@ machine find_free_inflight_step(
     idx: u64
 ) -> u64
     requires idx <= slots.length
-    terminates by slots.length - idx
-{
+    terminates by slots.length - idx {
     match idx < slots.length {
         false -> slots.length,
         true ->
@@ -214,8 +213,7 @@ machine find_inflight_by_token_step(
     idx: u64
 ) -> u64
     requires idx <= slots.length
-    terminates by slots.length - idx
-{
+    terminates by slots.length - idx {
     match idx < slots.length {
         false -> slots.length,
         true ->
@@ -364,8 +362,7 @@ machine poll_machines_step(
     reported: u64
 ) -> u64
     requires idx <= slots.length
-    terminates by slots.length - idx
-{
+    terminates by slots.length - idx {
     match idx < slots.length {
         false -> reported,
         true -> {
@@ -468,8 +465,7 @@ machine insert_top_step(
     cur: u64,
     item: CompletedMachine
 )
-    terminates by cur
-{
+    terminates by cur {
     match cur > 0u64 && cur < top.length {
         true -> {
             let prev: CompletedMachine = top[cur - 1u64];
@@ -503,8 +499,7 @@ machine select_top_step(
     top_len: u64
 ) -> u64
     requires idx <= completed.length
-    terminates by completed.length - idx
-{
+    terminates by completed.length - idx {
     match idx < completed_len && idx < completed.length {
         false -> top_len,
         true -> {

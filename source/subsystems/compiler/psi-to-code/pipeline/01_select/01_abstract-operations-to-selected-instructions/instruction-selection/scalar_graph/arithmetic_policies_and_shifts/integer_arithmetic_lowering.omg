@@ -238,8 +238,7 @@ machine find_dense_count_loop(
 ) -> u64
     requires idx <= row_count && row_count <= sorted_values.length
     ensures result <= row_count
-    terminates by row_count - idx
-{
+    terminates by row_count - idx {
     match idx >= row_count {
         true -> row_count,
         false ->
@@ -256,8 +255,7 @@ machine zero_u16_loop(
     idx: u64
 )
     requires idx <= limit && limit <= buf.length
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     match idx >= limit {
         true -> {},
         false -> {
@@ -275,8 +273,7 @@ machine fill_value_handles_loop(
     slot: u64
 )
     requires slot <= dense_count && dense_count <= sorted_values.length && handle_len <= handles.length
-    terminates by dense_count - slot
-{
+    terminates by dense_count - slot {
     match slot >= dense_count {
         true -> {},
         false -> {
@@ -340,8 +337,7 @@ machine binary_search_u64_loop(
     target: u64
 ) -> ValueSlotLookup
     requires lo <= arr.length && len <= arr.length - lo
-    terminates by len
-{
+    terminates by len {
     match len == 0u64 {
         true -> ValueSlotLookup { found: false, slot: 0u64 },
         false -> {
@@ -645,8 +641,7 @@ public machine emit_clamp_saturating_word(
     bits: u64,
     value_id: u64
 ) -> IntVregRes
-    requires bits >= 1u64 && bits <= 63u64
-{
+    requires bits >= 1u64 && bits <= 63u64 {
     let maximum_val: u64 = |aps|::saturation_maximum(signed, bits);
     let zero: IntVregRes = emit_mat_const(st, insts, vregs, value_id, false, 64u64, 0u64);
     match int_status_is_ok(zero.status) {
@@ -718,8 +713,7 @@ machine emit_fold_shift_count(
     divisor: u64,
     value_id: u64
 ) -> IntVregRes
-    requires shift <= 32u64 && divisor >= 1u64 && divisor <= 63u64
-{
+    requires shift <= 32u64 && divisor >= 1u64 && divisor <= 63u64 {
     let radix: u64 = 1u64 << shift;
     let mask: u64 = radix - 1u64;
     let cur_arch: u8 = st.arch;
@@ -767,8 +761,7 @@ public machine emit_wrapping_shift_count(
     value_bits: u64,
     value_id: u64
 ) -> IntVregRes
-    requires value_bits >= 1u64 && value_bits <= 63u64
-{
+    requires value_bits >= 1u64 && value_bits <= 63u64 {
     let is_pow2: bool = (value_bits & (value_bits - 1u64)) == 0u64;
     match is_pow2 {
         true -> {
@@ -1097,8 +1090,7 @@ public machine emit_partial_trapping_shift_count_check(
     count_vreg: u64,
     value_id: u64
 ) -> IntStatus
-    requires bits >= 1u64 && bits <= 63u64
-{
+    requires bits >= 1u64 && bits <= 63u64 {
     match st.keys.has_trapping_key {
         false -> IntStatus::ErrCustody,
         true -> {
@@ -1145,8 +1137,7 @@ public machine emit_partial_trapping_range_check(
     raw_vreg: u64,
     value_id: u64
 ) -> IntStatus
-    requires bits >= 1u64 && bits <= 63u64
-{
+    requires bits >= 1u64 && bits <= 63u64 {
     match st.keys.has_trapping_key {
         false -> IntStatus::ErrCustody,
         true ->
@@ -1258,8 +1249,7 @@ machine emit_pow2_remainder_body(
     obligation_id: u64,
     shift: u64
 ) -> IntVregRes
-    requires shift <= 63u64
-{
+    requires shift <= 63u64 {
     match shift == 0u64 {
         true -> emit_mat_const(st, insts, vregs, value_id, scalar.signed, scalar.bits, 0u64),
         false -> {

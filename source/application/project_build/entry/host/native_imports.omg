@@ -52,8 +52,7 @@ machine byte_type(
     index: u64
 ) -> bool
     requires index <= records.length
-    terminates by records.length - index
-{
+    terminates by records.length - index {
     transition {
         index == records.length || element == 0 -> false,
         records[index].header.type_id != element -> byte_type(semantic, records, element, index + 1),
@@ -88,8 +87,7 @@ machine copy(
     index: u64
 ) -> bool
     requires index <= bytes.length
-    terminates by bytes.length - index
-{
+    terminates by bytes.length - index {
     transition index == bytes.length {
         true -> true,
         false -> {

@@ -13,8 +13,7 @@ machine find_domain_step(
 ) -> u64
     requires domain_index <= domain_count
     requires domain_count <= rows.length
-    terminates by domain_count - domain_index
-{
+    terminates by domain_count - domain_index {
     transition domain_index == domain_count {
         true -> NOT_FOUND,
         false -> {
@@ -34,8 +33,7 @@ public machine resolve_domain(
     semantic_domain: u64,
     carrier: u64
 ) -> u64
-    requires domain_count <= rows.length
-{
+    requires domain_count <= rows.length {
     let first: u64 = find_domain_step(rows, 0u64, domain_count, semantic_domain, carrier);
     transition first < domain_count {
         false -> NOT_FOUND,
@@ -56,8 +54,7 @@ machine strictly_ascending_step(
 ) -> bool
     requires item_index <= end
     requires end <= items.length
-    terminates by end - item_index
-{
+    terminates by end - item_index {
     transition item_index == end {
         true -> true,
         false -> {
@@ -104,8 +101,7 @@ machine contains_u64_step(
 ) -> bool
     requires item_index <= item_count
     requires item_count <= items.length
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_index == item_count {
         true -> false,
         false -> {
@@ -160,8 +156,7 @@ machine push_pending_rev_slice_step(
     requires pending_cap <= pending_dom.length
     requires pending_cap <= pending_done.length
     reaches none
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true -> true,
         false -> {
@@ -214,8 +209,7 @@ machine walk_slice_step(
     requires rem_nodes <= node_cap
     requires sp <= pending_cap
     reaches none
-    terminates by pending_stride * rem_nodes + sp
-{
+    terminates by pending_stride * rem_nodes + sp {
     transition sp == 0u64 {
         true -> true,
         false -> {
@@ -465,8 +459,7 @@ public machine domain_closure_slice(
 ) -> ClosureSliceResult
     requires rows_len <= rows.length
     requires pruned_len <= pruned.length
-    reaches none
-{
+    reaches none {
     let pending_cap: u64 = match pending_dom.length <= pending_done.length {
         true -> pending_dom.length,
         false -> pending_done.length
@@ -529,8 +522,7 @@ public machine domain_closure(
 ) -> ClosureResult
     requires rows_len <= rows.length
     requires pruned_len <= pruned.length
-    reaches none
-{
+    reaches none {
     mutable pending_dom: [u64; 64];
     mutable pending_done: [bool; 64];
     mutable active: [u64; 32];
@@ -572,8 +564,7 @@ machine has_dup_id_inner(
     requires first_index < domain_count
     requires second_index <= domain_count
     requires domain_count <= rows.length
-    terminates by domain_count - second_index
-{
+    terminates by domain_count - second_index {
     transition second_index == domain_count {
         true -> false,
         false -> {
@@ -592,8 +583,7 @@ machine has_dup_id_outer(
 ) -> bool
     requires first_index <= domain_count
     requires domain_count <= rows.length
-    terminates by domain_count - first_index
-{
+    terminates by domain_count - first_index {
     transition first_index == domain_count {
         true -> false,
         false -> {
@@ -616,8 +606,7 @@ machine all_closure_nodes_content_independent_step(
     requires rows_len <= rows.length
     requires node_index <= node_count
     requires node_count <= node_domains.length
-    terminates by node_count - node_index
-{
+    terminates by node_count - node_index {
     transition node_index == node_count {
         true -> true,
         false -> {
@@ -647,8 +636,7 @@ machine collect_content_independent_step(
     requires domain_count <= rows.length
     requires output_length <= output_ids.length
     ensures result <= output_ids.length
-    terminates by domain_count - domain_index
-{
+    terminates by domain_count - domain_index {
     transition domain_index == domain_count {
         true -> output_length,
         false -> {
@@ -679,8 +667,7 @@ machine u64_slice_is_sorted(
     requires idx <= count
     requires count <= items.length
     reaches none
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> true,
         true ->
@@ -699,8 +686,7 @@ machine sift_down_u64(
     requires heap_size <= items.length
     requires root_index < heap_size
     reaches none
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let tail_count: u64 = heap_size - root_index;
     transition tail_count > root_index + 1u64 {
         true -> {
@@ -738,8 +724,7 @@ machine build_heap_u64(
     requires count <= items.length
     requires remaining <= count
     reaches none
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true -> {},
         false -> {
@@ -756,8 +741,7 @@ machine drain_heap_u64(
 )
     requires heap_size <= items.length
     reaches none
-    terminates by heap_size
-{
+    terminates by heap_size {
     transition heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -776,8 +760,7 @@ machine sort_u64_slice_if_unsorted(
     count: u64
 )
     requires count <= items.length
-    reaches none
-{
+    reaches none {
     transition count <= 1u64 {
         true -> {},
         false -> {
@@ -798,8 +781,7 @@ machine rows_ids_strictly_ascending(
     domain_count: u64
 ) -> bool
     requires idx >= 1u64 && idx <= domain_count && domain_count <= rows.length
-    terminates by domain_count - idx
-{
+    terminates by domain_count - idx {
     transition idx < domain_count {
         true ->
             match rows[idx - 1u64].id < rows[idx].id {
@@ -817,8 +799,7 @@ public machine content_independent_memberships(
     required_pool: @[u64],
     output_ids: @mutable [u64]
 ) -> u64
-    requires domain_count <= rows.length
-{
+    requires domain_count <= rows.length {
     transition domain_count == 0u64 {
         true -> 0u64,
         false -> {
@@ -887,8 +868,7 @@ machine sort_key_index(
     entries: @mutable [DomainKeyIndex],
     count: u64
 )
-    requires count <= entries.length
-{
+    requires count <= entries.length {
     transition count <= 1u64 {
         true -> {},
         false -> {
@@ -903,8 +883,7 @@ machine sort_key_index(
         root: u64
     )
         requires heap_len <= arr.length && root < heap_len
-        terminates by heap_len - root
-    {
+        terminates by heap_len - root {
         let tail_count: u64 = heap_len - root;
         transition tail_count > root + 1u64 {
             true -> {
@@ -940,8 +919,7 @@ machine sort_key_index(
         remaining: u64
     )
         requires len <= arr.length && remaining <= len
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             false -> {},
             true -> {
@@ -957,8 +935,7 @@ machine sort_key_index(
         heap_len: u64
     )
         requires heap_len <= arr.length
-        terminates by heap_len
-    {
+        terminates by heap_len {
         transition heap_len > 1u64 {
             false -> {},
             true -> {
@@ -980,8 +957,7 @@ machine find_unique_key(
     semantic_domain: u64
 ) -> u64
     requires count <= entries.length
-    ensures result <= count
-{
+    ensures result <= count {
     let pos: u64 = bsearch_key(entries, count, carrier, semantic_domain, 0u64, count);
     transition pos < count {
         false -> count,
@@ -1005,8 +981,7 @@ machine find_unique_key(
     ) -> u64
         requires limit <= arr.length && lo <= limit && span <= limit - lo
         ensures result <= limit
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             false -> limit,
             true -> {
@@ -1125,8 +1100,7 @@ public machine requirements_satisfy_u32(
             && count <= heads.length
             && count <= ans.length
             && idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             false -> {},
             true -> {
@@ -1151,8 +1125,7 @@ public machine requirements_satisfy_u32(
         idx: u64
     )
         requires count <= keys.length && count <= ans.length && idx >= 1u64 && idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             false -> {},
             true -> {
@@ -1204,8 +1177,7 @@ public machine requirements_satisfy_u32(
             && pos < count
             && r_cur <= r_end
             && r_end <= req_pool.length
-        terminates by r_end - r_cur
-    {
+        terminates by r_end - r_cur {
         transition r_cur < r_end {
             false -> true,
             true -> {
@@ -1255,8 +1227,7 @@ public machine requirements_satisfy_u32(
             && count <= heads.length
             && count <= ans.length
             && pos <= count
-        terminates by count - pos
-    {
+        terminates by count - pos {
         transition pos < count {
             false -> true,
             true -> {
@@ -1294,8 +1265,7 @@ public machine requirements_satisfy_u32(
     ) -> u64
         requires count <= rem.length && count < 4294967295u64 && count <= pend.length && idx <= count && p_len <= idx
         ensures result <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             false -> p_len,
             true ->
@@ -1323,8 +1293,7 @@ public machine requirements_satisfy_u32(
     ) -> u64
         requires e_count <= nodes.length && count <= rem.length && count <= pend.length && count <= ans.length && p_len <= count
         ensures result <= count
-        terminates by rem_steps
-    {
+        terminates by rem_steps {
         transition rem_steps > 0u64 && cursor != DEP_NONE && (cursor as u64) < e_count {
             false -> p_len,
             true -> {
@@ -1368,8 +1337,7 @@ public machine requirements_satisfy_u32(
         budget: u64
     )
         requires e_count <= nodes.length && count <= heads.length && count <= rem.length && count <= pend.length && count <= ans.length && p_len <= count
-        terminates by budget
-    {
+        terminates by budget {
         transition budget > 0u64 && p_len > 0u64 {
             false -> {},
             true -> {
@@ -1391,8 +1359,7 @@ public machine requirements_satisfy_u32(
         idx: u64
     )
         requires count <= rem.length && count <= ans.length && idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             false -> {},
             true -> {
@@ -1411,8 +1378,7 @@ machine fill_local_content_independent_loop(
 )
     requires domain_count <= rows.length && domain_count <= local_ok.length && idx <= domain_count
     reaches none
-    terminates by domain_count - idx
-{
+    terminates by domain_count - idx {
     transition idx < domain_count {
         false -> {},
         true -> {
@@ -1433,8 +1399,7 @@ machine collect_true_domain_ids_loop(
     requires domain_count <= rows.length && domain_count <= answers.length && idx <= domain_count && out_len <= output_ids.length
     ensures result.count <= output_ids.length
     reaches none
-    terminates by domain_count - idx
-{
+    terminates by domain_count - idx {
     transition idx < domain_count {
         false -> ContentIndependentResult { status: REQ_SOLVE_OK, count: out_len },
         true ->
@@ -1462,8 +1427,7 @@ machine fill_domain_id_keys_loop(
     requires domain_count <= key_index.length
     requires idx <= domain_count
     reaches none
-    terminates by domain_count - idx
-{
+    terminates by domain_count - idx {
     transition idx < domain_count {
         false -> {},
         true -> {
@@ -1482,8 +1446,7 @@ machine sorted_key_index_has_dup_carrier(
     requires idx >= 1u64
     requires idx <= count
     reaches none
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> false,
         true ->
@@ -1502,8 +1465,7 @@ machine rows_have_duplicate_id_using_scratch(
     requires domain_count <= rows.length
     requires domain_count <= key_index.length
     requires domain_count < 4294967295u64
-    reaches none
-{
+    reaches none {
     transition domain_count <= 1u64 {
         true -> false,
         false -> {
@@ -1529,8 +1491,7 @@ public machine content_independent_memberships_slice(
     answers: @mutable [bool],
     output_ids: @mutable [u64]
 ) -> ContentIndependentResult
-    requires domain_count <= rows.length
-{
+    requires domain_count <= rows.length {
     transition domain_count == 0u64 {
         true -> ContentIndependentResult { status: REQ_SOLVE_OK, count: 0u64 },
         false -> {

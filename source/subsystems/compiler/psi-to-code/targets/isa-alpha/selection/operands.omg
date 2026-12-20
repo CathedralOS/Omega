@@ -230,8 +230,7 @@ public machine describe_alpha_block(
         requires idx <= items.length
         requires inst_written <= out_insts.length
         requires succ_written <= out_succs.length
-        terminates by items.length - idx
-    {
+        terminates by items.length - idx {
         match idx == items.length {
             true -> AlphaBlockDescription {
                     status: OPERANDS_OK,

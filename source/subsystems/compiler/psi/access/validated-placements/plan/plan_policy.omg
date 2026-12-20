@@ -29,8 +29,7 @@ public machine validate_transfer_range(
     transfer_bytes: u64,
     layout_size: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     transition transfer_bytes <= |af|::U64_MAX - offset {
         false -> |af|::ADM_TRANSFER_RANGE_OVERFLOW,
         true -> {
@@ -47,8 +46,7 @@ public machine validate_region_access_spec(
     offset: u64,
     layout_size: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     let perms_bad: bool = !|af|::permissions_any(spec.permissions) || spec.permissions.atomic_mask != 0u16 || spec.observation >= |af|::OBS_ATOMIC
         || spec.exposure > |af|::EXPOSURE_BINDING_PRIVATE || (spec.observation == |af|::OBS_EXTERNAL && (spec.permissions.swap || (spec.permissions.read
         && spec.permissions.take)));
@@ -74,8 +72,7 @@ public machine validate_region_access_spec(
 public machine validate_entry_policy(
     spec: |af|::FieldAccessSpec
 ) -> PolicyValidationResult
-    reaches none
-{
+    reaches none {
     let zero_perms: |af|::AccessPermissionsSpec = |af|::AccessPermissionsSpec {
         read: false,
         write: false,
@@ -200,8 +197,7 @@ public machine validate_entry_policy(
         perms: |af|::AccessPermissionsSpec,
         exposure: u8
     ) -> PolicyValidationResult
-        reaches none
-    {
+        reaches none {
         let width_u64: u64 = width_bits as u64;
         let ok: bool = width_bits > 0u16 && width_bits <= 128u16 && (width_u64 % 8u64) == 0u64;
         transition ok {
@@ -235,8 +231,7 @@ public machine logical_extent_covers_effect(
     fragments: @[|af|::LogicalFieldFragment],
     effect: |af|::ByteFootprint
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition effect.length_bytes <= LOCAL_U64_MAX - effect.start {
         false -> false,
         true -> {
@@ -297,8 +292,7 @@ public machine logical_extent_covers_effect(
     ) -> bool
         requires fragment_index <= fragment_list.length
         reaches none
-        terminates by fragment_list.length - fragment_index
-    {
+        terminates by fragment_list.length - fragment_index {
         transition fragment_index < fragment_list.length {
             false -> (next_layout_bit == end_layout_bit),
             true -> {
@@ -329,8 +323,7 @@ public machine logical_extent_covers_effect(
         byte_count: u64
     ) -> u64
         requires byte_count <= LOCAL_MAX_BYTE_FOR_BITS
-        reaches none
-    {
+        reaches none {
         byte_count * 8u64
     }
 
@@ -342,8 +335,7 @@ public machine logical_extent_covers_effect(
     ) -> bool
         requires matched_count <= fragment_list.length
         reaches none
-        terminates by fragment_list.length - matched_count
-    {
+        terminates by fragment_list.length - matched_count {
         transition matched_count < fragment_list.length {
             false -> (next_bit == end_bit),
             true -> {
@@ -377,8 +369,7 @@ public machine logical_extent_covers_effect(
     ) -> u64
         requires fragment_index <= fragment_list.length
         reaches none
-        terminates by fragment_list.length - fragment_index
-    {
+        terminates by fragment_list.length - fragment_index {
         transition fragment_index < fragment_list.length {
             false -> fragment_list.length,
             true -> {
@@ -398,8 +389,7 @@ public machine logical_extent_covers_effect(
     ) -> bool
         requires matched_count <= fragment_list.length
         reaches none
-        terminates by fragment_list.length - matched_count
-    {
+        terminates by fragment_list.length - matched_count {
         transition matched_count < fragment_list.length {
             false -> (next_bit == total_bits),
             true -> {
@@ -427,8 +417,7 @@ public machine logical_extent_covers_effect(
     ) -> u64
         requires fragment_index <= fragment_list.length
         reaches none
-        terminates by fragment_list.length - fragment_index
-    {
+        terminates by fragment_list.length - fragment_index {
         transition fragment_index < fragment_list.length {
             false -> fragment_list.length,
             true -> {
@@ -454,8 +443,7 @@ public machine validate_unit_exclusivity(
     all_fragments: @[|af|::LogicalFieldFragment],
     regions: @[|af|::FieldRegion]
 ) -> u8
-    reaches none
-{
+    reaches none {
     let scan: ExternalWriteScan = check_external_writes(descriptors, all_fragments, 0u64, false, 0u64);
     transition scan.status != |af|::ADM_OK {
         true -> scan.status,
@@ -489,8 +477,7 @@ public machine validate_unit_exclusivity(
         descriptor: |af|::FieldAccessDescriptor,
         fragment_pool: @[|af|::LogicalFieldFragment]
     ) -> bool
-        reaches none
-    {
+        reaches none {
         transition descriptor.fragment_start <= fragment_pool.length && descriptor.fragment_count <= fragment_pool.length - descriptor.fragment_start {
             false -> false,
             true ->
@@ -510,8 +497,7 @@ public machine validate_unit_exclusivity(
     ) -> ExternalWriteScan
         requires descriptor_index <= descriptor_list.length && atomic_count <= descriptor_index
         reaches none
-        terminates by descriptor_list.length - descriptor_index
-    {
+        terminates by descriptor_list.length - descriptor_index {
         transition descriptor_index < descriptor_list.length {
             false -> ExternalWriteScan {
                     status: |af|::ADM_OK,
@@ -551,8 +537,7 @@ public machine validate_unit_exclusivity(
     ) -> u8
         requires descriptor_index <= descriptor_list.length
         reaches none
-        terminates by descriptor_list.length - descriptor_index
-    {
+        terminates by descriptor_list.length - descriptor_index {
         transition descriptor_index < descriptor_list.length {
             false -> |af|::ADM_OK,
             true -> {
@@ -585,8 +570,7 @@ public machine validate_unit_exclusivity(
     ) -> bool
         requires descriptor_index <= descriptor_list.length
         reaches none
-        terminates by descriptor_list.length - descriptor_index
-    {
+        terminates by descriptor_list.length - descriptor_index {
         transition descriptor_index < descriptor_list.length {
             false -> false,
             true -> {
@@ -606,8 +590,7 @@ public machine validate_unit_exclusivity(
     ) -> bool
         requires descriptor_index <= descriptor_list.length
         reaches none
-        terminates by descriptor_list.length - descriptor_index
-    {
+        terminates by descriptor_list.length - descriptor_index {
         transition descriptor_index < descriptor_list.length {
             false -> false,
             true -> {
@@ -626,8 +609,7 @@ public machine validate_unit_exclusivity(
     ) -> bool
         requires region_index <= region_list.length
         reaches none
-        terminates by region_list.length - region_index
-    {
+        terminates by region_list.length - region_index {
         transition region_index < region_list.length {
             false -> false,
             true -> {
@@ -649,8 +631,7 @@ public machine validate_unit_exclusivity(
     ) -> bool
         requires region_index <= region_list.length
         reaches none
-        terminates by region_list.length - region_index
-    {
+        terminates by region_list.length - region_index {
         transition region_index < region_list.length {
             false -> false,
             true -> {
@@ -670,8 +651,7 @@ public machine validate_unit_exclusivity(
     ) -> u8
         requires left_index <= descriptor_list.length
         reaches none
-        terminates by descriptor_list.length - left_index
-    {
+        terminates by descriptor_list.length - left_index {
         transition left_index < descriptor_list.length {
             false -> |af|::ADM_OK,
             true -> {
@@ -696,8 +676,7 @@ public machine validate_unit_exclusivity(
     ) -> bool
         requires right_index <= descriptor_list.length
         reaches none
-        terminates by descriptor_list.length - right_index
-    {
+        terminates by descriptor_list.length - right_index {
         transition right_index < descriptor_list.length {
             false -> false,
             true -> {
@@ -721,8 +700,7 @@ public machine validate_unit_exclusivity(
     ) -> u8
         requires region_index <= region_list.length
         reaches none
-        terminates by region_list.length - region_index
-    {
+        terminates by region_list.length - region_index {
         transition region_index < region_list.length {
             false -> |af|::ADM_OK,
             true -> {
@@ -752,8 +730,7 @@ public machine validate_unit_exclusivity(
 public machine encode_field_access_bytes(
     spec: |af|::FieldAccessSpec
 ) -> EncodedFieldAccess
-    reaches none
-{
+    reaches none {
     mutable encoded_bytes: [u8; 32];
     zero_32(@mutable encoded_bytes[..], 0u64);
     transition {
@@ -813,8 +790,7 @@ public machine encode_field_access_bytes(
     )
         requires byte_index <= 32u64, buffer.length == 32u64
         reaches none
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             true -> {
                 buffer[byte_index] = 0u8;
@@ -831,8 +807,7 @@ public machine encode_field_access_bytes(
     )
         requires bit_index <= 12u64, buffer.length == 32u64
         reaches none
-        terminates by 12u64 - bit_index
-    {
+        terminates by 12u64 - bit_index {
         transition bit_index < 12u64 {
             true -> {
                 let bit_shift: u16 = bit_index as u16;
@@ -853,8 +828,7 @@ machine put_le_u64(
     offset: u64,
     value: u64
 )
-    reaches none
-{
+    reaches none {
     put_step(output, offset, value, 0u64);
 
     machine put_step(
@@ -865,8 +839,7 @@ machine put_le_u64(
     )
         requires byte_index <= 8u64
         reaches none
-        terminates by 8u64 - byte_index
-    {
+        terminates by 8u64 - byte_index {
         transition byte_index < 8u64 && base_offset <= output_bytes.length && byte_index < output_bytes.length - base_offset {
             true -> {
                 let bit_shift: u64 = byte_index * 8u64;
@@ -883,8 +856,7 @@ public machine fnv1a_byte(
     hash_state: u64,
     byte_value: u8
 ) -> u64
-    reaches none
-{
+    reaches none {
     let xored: u64 = hash_state ^ (byte_value as u64);
     wrapping_mul_u64(xored, FNV1A_PRIME)
 }
@@ -894,8 +866,7 @@ machine wrapping_mul_u64(
     left_factor: u64,
     right_factor: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     let mask32: u64 = 4294967295u64;
     let left_low: u64 = left_factor & mask32;
     let left_high: u64 = left_factor >> 32u64;
@@ -912,8 +883,7 @@ public machine fnv1a_bytes(
     hash_state: u64,
     bytes: @[u8]
 ) -> u64
-    reaches none
-{
+    reaches none {
     step(hash_state, bytes, 0u64)
 
     machine step(
@@ -923,8 +893,7 @@ public machine fnv1a_bytes(
     ) -> u64
         requires byte_index <= byte_slice.length
         reaches none
-        terminates by byte_slice.length - byte_index
-    {
+        terminates by byte_slice.length - byte_index {
         transition byte_index < byte_slice.length {
             false -> running_hash,
             true -> step(fnv1a_byte(running_hash, byte_slice[byte_index]), byte_slice, byte_index + 1u64)
@@ -936,8 +905,7 @@ public machine fnv1a_u64(
     hash_state: u64,
     value: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     step(hash_state, value, 0u64)
 
     machine step(
@@ -947,8 +915,7 @@ public machine fnv1a_u64(
     ) -> u64
         requires byte_index <= 8u64
         reaches none
-        terminates by 8u64 - byte_index
-    {
+        terminates by 8u64 - byte_index {
         transition byte_index < 8u64 {
             false -> running_hash,
             true -> {
@@ -963,8 +930,7 @@ public machine fnv1a_u64(
 machine fnv1a_nonzero(
     hash_value: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     transition hash_value == 0u64 {
         true -> 1u64,
         _ -> hash_value
@@ -975,8 +941,7 @@ public machine access_plan_compatibility_fingerprint(
     layout_report_fingerprint: u64,
     entries: @[|af|::FieldAccessSpec]
 ) -> u64
-    reaches none
-{
+    reaches none {
     let domain_hash: u64 = fnv1a_bytes(FNV1A_OFFSET_BASIS, "omega.access-plan.v5");
     let layout_hash: u64 = fnv1a_u64(domain_hash, layout_report_fingerprint);
     let count_hash: u64 = fnv1a_u64(layout_hash, entries.length);
@@ -989,8 +954,7 @@ public machine access_plan_compatibility_fingerprint(
     ) -> u64
         requires entry_index <= entry_list.length
         reaches none
-        terminates by entry_list.length - entry_index
-    {
+        terminates by entry_list.length - entry_index {
         transition entry_index < entry_list.length {
             false -> running_hash,
             true -> {
@@ -1010,8 +974,7 @@ public machine placement_compatibility_fingerprint(
     access_fields_id: u64,
     reach_services: @[u64]
 ) -> u64
-    reaches none
-{
+    reaches none {
     let domain_hash: u64 = fnv1a_bytes(FNV1A_OFFSET_BASIS, "omega.placement-plan.v1");
     let fields_hash: u64 = fnv1a_u64(domain_hash, access_fields_id);
     let count_hash: u64 = fnv1a_u64(fields_hash, reach_services.length);
@@ -1024,8 +987,7 @@ public machine placement_compatibility_fingerprint(
     ) -> u64
         requires service_index <= service_ids.length
         reaches none
-        terminates by service_ids.length - service_index
-    {
+        terminates by service_ids.length - service_index {
         transition service_index < service_ids.length {
             false -> running_hash,
             true -> hash_services(fnv1a_u64(running_hash, service_ids[service_index]), service_ids, service_index + 1u64)

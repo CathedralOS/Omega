@@ -65,8 +65,7 @@ public machine final_image_symbol_digest(
     out_digest: @mutable [u8]
 ) -> bool
     requires out_digest.length >= 32u64
-    reaches none
-{
+    reaches none {
     let domain: [u8; 41] = "omega.final-image-symbol-table.blake3.v1\0";
     |de|::dde_init(enc, @domain[..]);
     |de|::dde_byte(enc, arch_tag);
@@ -88,8 +87,7 @@ public machine final_image_symbol_digest(
         e: @mutable |de|::DomainDigestEncoder,
         h: |it|::ImportSymbolHandle
     )
-        reaches none
-    {
+        reaches none {
         let valid_b: u8 = match h.valid {
             true -> 1u8,
             false -> 0u8
@@ -107,8 +105,7 @@ public machine final_image_symbol_digest(
     ) -> bool
         requires symbol_index <= syms.length
         reaches none
-        terminates by syms.length - symbol_index
-    {
+        terminates by syms.length - symbol_index {
         transition symbol_index < syms.length {
             false -> true,
             true -> {
@@ -137,8 +134,7 @@ public machine final_image_symbol_digest(
     ) -> u64
         requires src.length == 32u64 && dst.length >= 32u64 && i <= 32u64
         reaches none
-        terminates by 32u64 - i
-    {
+        terminates by 32u64 - i {
         transition i < 32u64 {
             false -> i,
             true -> {
@@ -155,8 +151,7 @@ public machine section_size_and_alignment(
     sections: @[ObjectSectionRow],
     kind: u8
 ) -> SectionStats
-    reaches none
-{
+    reaches none {
     scan(sections, kind, 0u64)
 
     machine scan(
@@ -166,8 +161,7 @@ public machine section_size_and_alignment(
     ) -> SectionStats
         requires idx <= secs.length
         reaches none
-        terminates by secs.length - idx
-    {
+        terminates by secs.length - idx {
         transition idx < secs.length {
             false -> SectionStats { size: 0u64, alignment: 1u64 },
             true ->
@@ -198,8 +192,7 @@ public machine copy_object_imports_dense(
     out_imports: @mutable [|it|::ImageImportRecord]
 ) -> CopyCountResult
     ensures result.count <= out_imports.length
-    reaches none
-{
+    reaches none {
     match norm_by_slot.length >= symbols.length && normalized_imports.length < 4294967295u64 {
         false -> CopyCountResult { ok: false, count: 0u64 },
         true ->
@@ -222,8 +215,7 @@ public machine copy_object_imports_dense(
         requires idx <= syms.length && out_idx <= out.length
         ensures result.count <= out.length
         reaches none
-        terminates by syms.length - idx
-    {
+        terminates by syms.length - idx {
         transition idx < syms.length {
             false -> CopyCountResult { ok: true, count: out_idx },
             true -> {
@@ -250,8 +242,7 @@ public machine copy_object_imports_dense(
     ) -> u64
         requires count <= buf.length && idx <= count
         reaches none
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             false -> idx,
             true -> {
@@ -269,8 +260,7 @@ public machine copy_object_imports_dense(
     ) -> IndexNormalizedOutcome
         requires norms.length < 4294967295u64 && idx <= norms.length
         reaches none
-        terminates by norms.length - idx
-    {
+        terminates by norms.length - idx {
         transition idx < norms.length {
             false -> IndexNormalizedOutcome { has_collision: has_collision },
             true -> {
@@ -299,8 +289,7 @@ public machine copy_object_imports_dense(
         requires idx <= norms.length
         ensures result <= norms.length
         reaches none
-        terminates by norms.length - idx
-    {
+        terminates by norms.length - idx {
         transition idx < norms.length {
             false -> norms.length,
             true -> {
@@ -325,8 +314,7 @@ public machine copy_object_imports_dense(
         requires table.length == syms.length && idx <= syms.length && out_idx <= out.length
         ensures result.count <= out.length
         reaches none
-        terminates by syms.length - idx
-    {
+        terminates by syms.length - idx {
         transition idx < syms.length {
             false -> CopyCountResult { ok: true, count: out_idx },
             true -> {
@@ -392,8 +380,7 @@ public machine copy_object_relocations_validated(
     out_relocs: @mutable [ObjectRelocInput]
 ) -> CopyCountResult
     ensures result.count <= out_relocs.length
-    reaches none
-{
+    reaches none {
     match relocations.length <= out_relocs.length {
         false -> CopyCountResult { ok: false, count: 0u64 },
         true -> CopyCountResult {
@@ -411,8 +398,7 @@ public machine copy_object_relocations_validated(
         requires rels.length <= out.length && idx <= rels.length
         ensures result <= out.length
         reaches none
-        terminates by rels.length - idx
-    {
+        terminates by rels.length - idx {
         transition idx < rels.length {
             false -> idx,
             true -> {

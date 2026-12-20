@@ -196,8 +196,7 @@ public machine digest32_eq(
         byte_index: u64
     ) -> bool
         requires byte_index <= 32u64
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         match byte_index < 32u64 {
             false -> true,
             _ ->
@@ -221,8 +220,7 @@ machine overlays_contain_aarch64_platform(
         overlay_index: u64
     ) -> bool
         requires overlay_index <= overlays.length
-        terminates by overlays.length - overlay_index
-    {
+        terminates by overlays.length - overlay_index {
         match overlay_index < overlays.length {
             false -> false,
             _ -> {
@@ -301,8 +299,7 @@ public machine compute_target_register_environment_identity_checked(
         key_index: u64
     ) -> |cb|::WriteResult
         requires pos <= out.length && key_index <= keys.length
-        terminates by keys.length - key_index
-    {
+        terminates by keys.length - key_index {
         match key_index < keys.length {
             false -> |cb|::WriteResult { ok: true, next_pos: pos },
             _ -> {
@@ -461,8 +458,7 @@ public machine target_exit_abi_allows_system_call_slice(
         key_index: u64
     ) -> bool
         requires key_index <= keys.length
-        terminates by keys.length - key_index
-    {
+        terminates by keys.length - key_index {
         match key_index < keys.length {
             false -> false,
             _ ->
@@ -490,24 +486,21 @@ public machine target_exit_abi_allows_system_call(
 public machine register_environment_alpha_register(
     view_id: u16
 ) -> |al|::AlphaRegisterLookup
-    reaches none
-{
+    reaches none {
     |al|::alpha_register(view_id)
 }
 
 public machine register_environment_riscv64_register(
     view_id: u16
 ) -> |rv64|::Riscv64RegisterLookup
-    reaches none
-{
+    reaches none {
     |rv64|::riscv64_register(view_id)
 }
 
 public machine register_environment_build_riscv64_model(
     out: @mutable |rv64|::Riscv64PhysicalModel
 )
-    reaches none
-{
+    reaches none {
     |rv64|::build_riscv64_physical_register_model(out)
 }
 

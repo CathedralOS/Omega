@@ -102,8 +102,7 @@ machine find_unique_type_loop(
     requires idx <= types.length
     requires found_idx <= types.length
     ensures result <= types.length
-    terminates by types.length - idx
-{
+    terminates by types.length - idx {
     transition (idx == types.length) {
         true -> {
             transition (matches == 1u64) {
@@ -281,8 +280,7 @@ machine find_block_param_pos_loop(
 ) -> u64
     requires idx <= places.length
     ensures result <= places.length
-    terminates by places.length - idx
-{
+    terminates by places.length - idx {
     transition (idx == places.length) {
         true -> places.length,
         false -> {
@@ -307,8 +305,7 @@ machine scan_forwards_loop(
     cur_tag: u64
 ) -> ProjectionBeforeResult
     requires idx <= forwards.length
-    terminates by forwards.length - idx
-{
+    terminates by forwards.length - idx {
     transition (idx == forwards.length) {
         true -> ProjectionBeforeResult {
                 found: has_cur,
@@ -390,8 +387,7 @@ machine pair_lower_bound(
     target: BlockPlacePair
 ) -> u64
     requires lo <= pairs.length && span <= pairs.length - lo
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> lo,
         false -> {
@@ -417,8 +413,7 @@ machine pair_shift_right(
     cur: u64
 )
     requires pos <= cur && cur < pairs.length
-    terminates by cur - pos
-{
+    terminates by cur - pos {
     match cur == pos {
         true -> {},
         false -> {
@@ -471,8 +466,7 @@ machine enqueue_preds_loop(
     requires edge_idx <= edges.length
     requires pending_count <= pending.length
     ensures result.pending_count <= pending.length
-    terminates by edges.length - edge_idx
-{
+    terminates by edges.length - edge_idx {
     transition (edge_idx == edges.length) {
         true -> EnqueuePredsResult { ok: true, pending_count: pending_count },
         false -> {
@@ -505,8 +499,7 @@ machine edges_sorted_by_target_loop(
     idx: u64
 ) -> bool
     requires idx <= edges.length
-    terminates by edges.length - idx
-{
+    terminates by edges.length - idx {
     transition (idx == edges.length) {
         true -> true,
         false -> {
@@ -530,8 +523,7 @@ machine edges_lower_bound_loop(
 ) -> u64
     requires lo <= edges.length && span <= edges.length - lo
     ensures result <= edges.length
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> lo,
         false -> {
@@ -564,8 +556,7 @@ machine enqueue_preds_sorted_loop(
     requires edge_idx <= edges.length
     requires pending_count <= pending.length
     ensures result.pending_count <= pending.length
-    terminates by edges.length - edge_idx
-{
+    terminates by edges.length - edge_idx {
     transition (edge_idx == edges.length) {
         true -> EnqueuePredsResult { ok: true, pending_count: pending_count },
         false -> {
@@ -603,8 +594,7 @@ machine enqueue_preds_dispatch(
     pending_count: u64
 ) -> EnqueuePredsResult
     requires pending_count <= pending.length
-    ensures result.pending_count <= pending.length
-{
+    ensures result.pending_count <= pending.length {
     transition (edges_sorted) {
         false -> enqueue_preds_loop(places, forwards, edges, 0u64, block_id, root_place, pending, pending_count),
         true -> {
@@ -630,8 +620,7 @@ machine storage_names_loop(
     requires behind_count <= behind.length
     requires steps <= max_steps
     ensures result.count <= behind.length
-    terminates by max_steps - steps
-{
+    terminates by max_steps - steps {
     transition (pending_count == 0u64) {
         true -> CollectStorageNamesResult { ok: true, count: behind_count },
         false -> {
@@ -745,8 +734,7 @@ machine has_incoming_edge_loop(
     idx: u64
 ) -> bool
     requires idx <= edges.length
-    terminates by edges.length - idx
-{
+    terminates by edges.length - idx {
     transition (idx == edges.length) {
         true -> false,
         false -> {
@@ -768,8 +756,7 @@ public machine collect_storage_names(
     behind: @mutable [BlockPlacePair],
     fuel: u64
 ) -> CollectStorageNamesResult
-    ensures result.count <= behind.length
-{
+    ensures result.count <= behind.length {
     transition (behind.length == 0u64) {
         true -> CollectStorageNamesResult { ok: false, count: 0u64 },
         false -> {

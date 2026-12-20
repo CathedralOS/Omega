@@ -236,8 +236,7 @@ machine limit_from_opaque_regions(
     limit: u32
 ) -> u32
     requires idx <= regions.length
-    terminates by regions.length - idx
-{
+    terminates by regions.length - idx {
     transition idx < regions.length {
         true -> {
             let r: OpaqueRegionSpec = regions[idx];
@@ -256,8 +255,7 @@ machine limit_from_discriminators(
     limit: u32
 ) -> u32
     requires idx <= discriminators.length
-    terminates by discriminators.length - idx
-{
+    terminates by discriminators.length - idx {
     transition idx < discriminators.length {
         true -> {
             let d: DiscriminatorSpec = discriminators[idx];
@@ -276,8 +274,7 @@ machine limit_from_fields(
     limit: u32
 ) -> u32
     requires idx <= fields.length
-    terminates by fields.length - idx
-{
+    terminates by fields.length - idx {
     transition idx < fields.length {
         true -> {
             let f: LayoutFieldSpec = fields[idx];
@@ -314,8 +311,7 @@ machine collect_active_fields_loop(
 ) -> ActiveCollectResult
     requires idx <= fields.length && active_count <= active.length
     ensures result.active_count <= active.length && result.status <= 6u64
-    terminates by fields.length - idx
-{
+    terminates by fields.length - idx {
     transition idx < fields.length {
         true -> {
             let f: LayoutFieldSpec = fields[idx];
@@ -437,8 +433,7 @@ machine partition_leaves_loop(
 ) -> u64
     requires hi <= active.length && write_leaf <= idx && idx <= hi
     ensures result >= write_leaf && result <= hi
-    terminates by hi - idx
-{
+    terminates by hi - idx {
     transition idx < hi {
         true -> {
             let fi_u32: u32 = active[idx];
@@ -471,8 +466,7 @@ machine emit_leaf_intervals_loop(
 ) -> IntervalRangeResult
     requires leaf_end <= active.length && idx <= leaf_end && out_cur <= out_intervals.length
     ensures result.out_end <= out_intervals.length && result.status <= 6u64
-    terminates by leaf_end - idx
-{
+    terminates by leaf_end - idx {
     transition idx < leaf_end {
         true -> {
             let fi: u64 = active[idx] as u64;
@@ -511,8 +505,7 @@ machine is_active_slice_sorted_by_depth(
     idx: u64
 ) -> bool
     requires idx <= active.length
-    terminates by active.length - idx
-{
+    terminates by active.length - idx {
     transition active.length > 1u64 && idx < active.length - 1u64 {
         true -> {
             let a: RepetitionDimSpec = dim_at_depth(fields, rep_dims, active[idx], depth);
@@ -535,8 +528,7 @@ machine sift_down_active_by_depth(
     heap_count: u64
 )
     requires heap_count <= active.length && root < heap_count
-    terminates by heap_count - root
-{
+    terminates by heap_count - root {
     let tail_count: u64 = heap_count - root;
     transition tail_count > root + 1u64 {
         false -> {},
@@ -578,8 +570,7 @@ machine build_active_heap(
     count: u64
 )
     requires count <= active.length && remaining_roots <= count
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -598,8 +589,7 @@ machine drain_active_heap(
     heap_count: u64
 )
     requires heap_count <= active.length
-    terminates by heap_count
-{
+    terminates by heap_count {
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -644,8 +634,7 @@ machine find_depth_group_end(
 ) -> u64
     requires hi <= active.length && idx <= hi
     ensures result >= idx && result <= hi
-    terminates by hi - idx
-{
+    terminates by hi - idx {
     transition idx < hi {
         true -> {
             let cur_dim: RepetitionDimSpec = dim_at_depth(fields, rep_dims, active[idx], depth);
@@ -667,8 +656,7 @@ machine check_group_paths_valid(
     idx: u64
 ) -> bool
     requires g_end <= active.length && idx <= g_end
-    terminates by g_end - idx
-{
+    terminates by g_end - idx {
     transition idx < g_end {
         true -> {
             let d: RepetitionDimSpec = dim_at_depth(fields, rep_dims, active[idx], depth);
@@ -689,8 +677,7 @@ machine expand_intervals_in_place(
     rep_length: u64
 ) -> bool
     requires end_idx <= out_intervals.length && idx <= end_idx
-    terminates by end_idx - idx
-{
+    terminates by end_idx - idx {
     transition idx < end_idx {
         true -> {
             let exp: |dc|::ByteInterval = |dc|::expand_repetition_interval(out_intervals[idx], byte_stride, rep_length);
@@ -718,8 +705,7 @@ machine coverage_iterative_step(
 ) -> IntervalRangeResult
     requires sp <= frames.length && out_cur <= out_intervals.length
     ensures result.out_end <= out_intervals.length && result.status <= 6u64
-    terminates by budget
-{
+    terminates by budget {
     transition sp > 0u64 && budget > 0u64 {
         true -> {
             let top: u64 = sp - 1u64;
@@ -877,8 +863,7 @@ machine accumulate_contiguous_prefix_loop(
     end: u32
 ) -> u32
     requires count <= intervals.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             let iv: |dc|::ByteInterval = intervals[idx];

@@ -53,8 +53,7 @@ machine u32_at_in_bounds(
     offset: u64
 ) -> u32
     requires bytes.length >= 4u64
-    requires offset <= bytes.length - 4u64
-{
+    requires offset <= bytes.length - 4u64 {
     let b0: u32 = bytes[offset] as u32;
     let b1: u32 = bytes[offset + 1u64] as u32;
     let b2: u32 = bytes[offset + 2u64] as u32;
@@ -70,8 +69,7 @@ machine u32_eq_at(
     requires a.length >= 4u64
     requires b.length >= 4u64
     requires offset <= a.length - 4u64
-    requires offset <= b.length - 4u64
-{
+    requires offset <= b.length - 4u64 {
     a[offset] == b[offset] && a[offset + 1u64] == b[offset + 1u64] && a[offset + 2u64] == b[offset + 2u64] && a[offset + 3u64] == b[offset + 3u64]
 }
 
@@ -84,8 +82,7 @@ machine range_equal_loop(
     requires start <= end
     requires end <= a.length
     requires end <= b.length
-    terminates by end - start
-{
+    terminates by end - start {
     match end >= 8u64 && start <= end - 8u64 {
         true ->
             match a[start] == b[start] && a[start + 1u64] == b[start + 1u64] && a[start + 2u64] == b[start + 2u64] && a[start + 3u64] == b[start + 3u64]
@@ -150,8 +147,7 @@ machine verify_stack_switch_loop(
     requires planned.length >= 4u64
     requires state.cursor <= planned.length
     requires index <= fixup_fields.length
-    terminates by fixup_fields.length - index
-{
+    terminates by fixup_fields.length - index {
     match !state.ok || index >= fixup_fields.length {
         true -> state,
         false -> {

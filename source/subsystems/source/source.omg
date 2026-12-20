@@ -119,8 +119,7 @@ public machine append_bytes(
     source: @[u8]
 ) -> u64
     requires cursor <= output.length
-    ensures result <= output.length
-{
+    ensures result <= output.length {
     |text_helpers|::append_bytes(output, cursor, source)
 }
 
@@ -130,8 +129,7 @@ public machine append_u64_decimal(
     value: u64
 ) -> u64
     requires cursor <= output.length
-    ensures result <= output.length
-{
+    ensures result <= output.length {
     |text_helpers|::append_u64_decimal(output, cursor, value)
 }
 
@@ -140,8 +138,7 @@ public machine format_parse_diagnostic(
     outcome: EncodingError,
     output: @mutable [u8]
 ) -> u64
-    ensures result <= output.length
-{
+    ensures result <= output.length {
     format_at(file_path, outcome.line, outcome.column, outcome.span_start, outcome.span_end, "invalid UTF-8", output)
 }
 
@@ -153,8 +150,7 @@ public machine format_source_diagnostic(
     message: @[u8],
     output: @mutable [u8]
 ) -> u64
-    ensures result <= output.length
-{
+    ensures result <= output.length {
     let position: |utf8|::SourcePosition = |utf8|::line_column_at_offset(bytes, start);
     format_at(file_path, position.line, position.column, start, end, message, output)
 }
@@ -166,8 +162,7 @@ public machine format_source_position(
     start: u64,
     output: @mutable [u8]
 ) -> u64
-    ensures result <= output.length
-{
+    ensures result <= output.length {
     let position: |utf8|::SourcePosition = |utf8|::line_column_at_offset(bytes, start);
     write_position("", position.line, position.column, output)
 }
@@ -178,8 +173,7 @@ machine write_position(
     column: u64,
     output: @mutable [u8]
 ) -> u64
-    ensures result <= output.length
-{
+    ensures result <= output.length {
     let colon: [u8; 1] = ":";
     let cursor_after_path: u64 = append_bytes(output, 0u64, file_path);
     let cursor_after_first_colon: u64 = append_bytes(output, cursor_after_path, @colon[..]);
@@ -198,8 +192,7 @@ machine format_at(
     message: @[u8],
     output: @mutable [u8]
 ) -> u64
-    ensures result <= output.length
-{
+    ensures result <= output.length {
     let colon_space: [u8; 2] = ": ";
     let bytes_prefix: [u8; 8] = " (bytes ";
     let range_dots: [u8; 2] = "..";
@@ -250,8 +243,7 @@ public data RewriteRosterResult [copy] {
 public machine write_rewrite_rule_roster(
     output: @mutable [u8]
 ) -> RewriteRosterResult
-    ensures result.written_length <= output.length
-{
+    ensures result.written_length <= output.length {
     let written: |rewrite_rules|::RuleWriteResult = |rewrite_rules|::write_rewrite_rule_roster_help(output);
     RewriteRosterResult { ok: written.ok, written_length: written.written_length }
 }
@@ -262,8 +254,7 @@ public machine write_rewrite_rule_label(
     offset: u64
 ) -> |rewrite_rules|::RuleWriteResult
     requires offset <= output.length
-    ensures result.written_length <= output.length
-{
+    ensures result.written_length <= output.length {
     |rewrite_rules|::write_rewrite_rule_name(rule, output, offset)
 }
 
@@ -460,8 +451,7 @@ public machine update_complexity_view_length(
     fuel: |complexity_work|::FuelState
 ) -> |complexity_summaries|::LengthsMutOutcome
     requires entry_count <= entries.length
-    ensures result.count <= entries.length
-{
+    ensures result.count <= entries.length {
     |complexity_summaries|::lengths_set(entries, entry_count, slot_id, has_length, length, fuel)
 }
 
@@ -472,8 +462,7 @@ public machine check_complexity_header_lengths(
     header_count: u64
 ) -> u8
     requires current_count <= current_entries.length
-    requires header_count <= header_entries.length
-{
+    requires header_count <= header_entries.length {
     |complexity_summaries|::lengths_check_header(current_entries, current_count, header_entries, header_count)
 }
 
@@ -488,8 +477,7 @@ public machine cache_complexity_summary(
     traversed: bool
 ) -> bool
     requires arg_count <= args.length
-    requires length_count <= lengths.length
-{
+    requires length_count <= lengths.length {
     |complexity_summaries|::summary_remember(summary_table, context, args, arg_count, lengths, length_count, channels, traversed)
 }
 
@@ -502,8 +490,7 @@ public machine lookup_complexity_summary(
     length_count: u64
 ) -> |complexity_summaries|::SummaryLookup
     requires arg_count <= args.length
-    requires length_count <= lengths.length
-{
+    requires length_count <= lengths.length {
     |complexity_summaries|::summary_get(summary_table, context, args, arg_count, lengths, length_count)
 }
 
@@ -513,8 +500,7 @@ public machine extract_complexity_maximum(
     target_id: u64,
     fuel: |complexity_work|::FuelState
 ) -> |complexity_estimate|::MaximumOutcome
-    requires clause_count <= clauses.length
-{
+    requires clause_count <= clauses.length {
     |complexity_estimate|::maximum_from_clauses(clauses, clause_count, target_id, fuel)
 }
 
@@ -528,8 +514,7 @@ public machine recognize_complexity_traversal(
     serial: u64
 ) -> |complexity_estimate|::TraversalSpec
     requires param_count <= params.length
-    requires operation_count <= operations.length
-{
+    requires operation_count <= operations.length {
     |complexity_estimate|::recognize_traversal(params, param_count, operations, operation_count, condition_id, facts, serial)
 }
 
@@ -539,8 +524,7 @@ public machine verify_complexity_transfer(
     param_count: u64,
     facts: @[|complexity_estimate|::NumberFact]
 ) -> u8
-    requires param_count <= params.length
-{
+    requires param_count <= params.length {
     |complexity_estimate|::check_traversal_transfer(traversal, params, param_count, facts)
 }
 
@@ -557,8 +541,7 @@ public machine estimate_complexity_nested_triangular(
     requires jump_operation_count <= jump_operations.length
     requires param_count <= jump_args.length
     requires param_count <= destination_params.length
-    requires guard_operation_count <= guard_operations.length
-{
+    requires guard_operation_count <= guard_operations.length {
     |complexity_estimate|::estimate_nested_triangular(
         jump_operations,
         jump_operation_count,
@@ -597,8 +580,7 @@ public machine analyze_complexity_paths(
     requires initial_arg_count <= initial_args.length
     requires initial_arg_count <= 8u64
     requires initial_length_count <= initial_lengths.length
-    requires initial_length_count <= 8u64
-{
+    requires initial_length_count <= 8u64 {
     transition config.depth_limit == 0u64 || config.depth_limit > |complexity_work|::MAX_DEPTH || config.max_steps == 0u64 {
         true ->
             |complexity_paths|::WalkOutcome {
@@ -643,8 +625,7 @@ public machine select_complexity_helper(
 ) -> |complexity_report|::HelperSelection
     requires machine_count <= machine_ids.length
     requires machine_count <= name_starts.length
-    requires machine_count <= name_lengths.length
-{
+    requires machine_count <= name_lengths.length {
     |complexity_report|::select_helper_machine(name_bytes, machine_ids, name_starts, name_lengths, machine_count, target_name)
 }
 
@@ -660,8 +641,7 @@ public machine detect_complexity_control_cycle(
     blocks.length
     requires blocks_count <=
     blocks.length - blocks_start
-    requires out_start <= out_cycle_blocks.length
-{
+    requires out_start <= out_cycle_blocks.length {
     |complexity_report|::detect_machine_control_cycle(blocks, blocks_start, blocks_count, edges, out_cycle_blocks, out_start)
 }
 
@@ -688,8 +668,7 @@ public machine analyze_complexity_report(
     summary_table: @mutable [|complexity_summaries|::SummaryRecord],
     partial_helpers_out: @mutable [|complexity_report|::PartialHelperEntry]
 ) -> |complexity_report|::ComplexityReport
-    requires machine_count <= machines.length
-{
+    requires machine_count <= machines.length {
     |complexity_report|::analyze_complexity_program(
         machines,
         machine_count,
@@ -730,8 +709,7 @@ public machine render_complexity_report_text(
     partial_helpers: @[|complexity_report|::PartialHelperEntry],
     out: @mutable [u8]
 ) -> |complexity_report|::RenderOutcome
-    ensures result.written_length <= out.length
-{
+    ensures result.written_length <= out.length {
     |complexity_report|::render_complexity_report(report, name_bytes, name_starts, name_lengths, partial_helpers, out)
 }
 
@@ -739,8 +717,7 @@ public machine render_complexity_review_line(
     review_code: u8,
     out: @mutable [u8]
 ) -> |complexity_report|::RenderOutcome
-    ensures result.written_length <= out.length
-{
+    ensures result.written_length <= out.length {
     |complexity_report|::render_complexity_review_line(review_code, out)
 }
 
@@ -805,8 +782,7 @@ public machine analyze_module_padding(
     requires declaration_count <= visited_scratch.length
     requires identity_count <= constrained_scratch.length
     requires unique_path_count <= unique_source_paths.length
-    requires machine_meta_count <= machine_metas.length
-{
+    requires machine_meta_count <= machine_metas.length {
     |analysis_driver|::analyze_padding_module(
         target_family,
         target_name,
@@ -881,8 +857,7 @@ public machine collect_module_sparse_findings(
     requires param_forward_count <= param_forwards.length
     requires cycle_id_count <= sorted_cycle_block_ids.length
     requires declaration_count <= declarations.length
-    requires record_count <= records.length
-{
+    requires record_count <= records.length {
     |analysis_access|::collect_sparse_findings(
         machine_id,
         machine_name,
@@ -947,8 +922,7 @@ public machine collect_module_allocation_findings(
     requires literal_count <= literals.length
     requires lifetime_block_count <= lifetime_blocks.length
     requires cycle_count <= sorted_cycle_blocks.length
-    requires claim_count <= claims.length
-{
+    requires claim_count <= claims.length {
     |analysis_allocation|::collect_allocation_findings(
         machine_id,
         machine_name,
@@ -1012,8 +986,7 @@ public machine decode_analysis_wire_report(
     padding_orders_out: @mutable [u32],
     sparse_fields_out: @mutable [|analysis_model|::TextSlice]
 ) -> |analysis_wire_decode|::DecodeOutcome
-    requires input_length <= input.length
-{
+    requires input_length <= input.length {
     |analysis_wire_decode|::decode_report(
         input,
         input_length,
@@ -1047,8 +1020,7 @@ machine scan_tokens_for_rewrite_candidates(
 ) -> bool
     requires token_count <= tokens.length
     requires cursor <= token_count
-    terminates by token_count - cursor
-{
+    terminates by token_count - cursor {
     transition cursor == token_count {
         true -> false,
         false -> {

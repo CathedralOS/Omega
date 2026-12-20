@@ -11,8 +11,7 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    reaches none
-{
+    reaches none {
     match cond {
         true -> {},
         false -> {
@@ -23,8 +22,7 @@ machine require_true(
 
 public machine test_identity_ordering_and_post_check_planning()
     satisfies StaticOperandBindingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let trait_args: [u64; 4] = [10u64, 20u64, 10u64, 25u64];
     let id_type: |sob|::IdentityKey = |sob|::IdentityKey {
         kind: |sob|::IDENTITY_TYPE,
@@ -161,8 +159,7 @@ public machine test_identity_ordering_and_post_check_planning()
 
 public machine test_bounds_nominal_lifetimes_and_requirement_prep()
     satisfies StaticOperandBindingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Multiplicity bounds: Affine admits any; Unrestricted/Linear require exact match.
     let mult_aff: u8 = |sob|::type_argument_meets_bounds(|sob|::MULT_AFFINE, |sob|::MULT_LINEAR);
     let mult_copy_ok: u8 = |sob|::type_argument_meets_bounds(|sob|::MULT_UNRESTRICTED, |sob|::MULT_UNRESTRICTED);
@@ -310,8 +307,7 @@ public machine test_bounds_nominal_lifetimes_and_requirement_prep()
 
 public machine test_owner_lifetime_match_and_fast_paths()
     satisfies StaticOperandBindingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bound_req: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     mutable bound_act: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
 

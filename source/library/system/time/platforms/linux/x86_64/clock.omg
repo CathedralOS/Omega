@@ -11,8 +11,7 @@ public LinuxX8664Clock satisfies |clock|::Clock {
         milliseconds: u32
     )
         reaches |clock|::Clock
-        blocks?
-    {
+        blocks? {
         transition milliseconds > 2147483647 {
             true -> blocks? in_parts(milliseconds),
             _ -> blocks? at_once(milliseconds)
@@ -21,16 +20,14 @@ public LinuxX8664Clock satisfies |clock|::Clock {
         machine at_once(
             milliseconds: u32
         )
-            blocks?
-        {
+            blocks? {
             blocks? |wait|::LinuxClockWait::poll(0, 0, |numeric|::narrow_u32_to_i32_wrapping(milliseconds));
         }
 
         machine in_parts(
             milliseconds: u32
         )
-            blocks?
-        {
+            blocks? {
             let third: i32 = |numeric|::narrow_u32_to_i32_wrapping(milliseconds / 3);
             blocks? |wait|::LinuxClockWait::poll(0, 0, third);
             blocks? |wait|::LinuxClockWait::poll(0, 0, third);

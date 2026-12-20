@@ -112,8 +112,7 @@ machine find_sorted_u32_slot(
 ) -> u64
     requires upper_bound <= buf.length && low_index <= upper_bound && remaining_span <= upper_bound - low_index
     ensures result <= upper_bound
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> low_index,
         false -> {
@@ -145,8 +144,7 @@ machine is_strictly_sorted_u32(
     idx: u64
 ) -> bool
     requires count <= buf.length && idx >= 1u64 && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> true,
         true ->
@@ -163,8 +161,7 @@ machine is_non_decreasing_u32(
     idx: u64
 ) -> bool
     requires count <= buf.length && idx >= 1u64 && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> true,
         true ->
@@ -181,8 +178,7 @@ machine sift_down_u32(
     root_index: u64
 )
     requires heap_size <= values.length && root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -218,8 +214,7 @@ machine heapify_u32(
     remaining_roots: u64
 )
     requires value_count <= values.length && remaining_roots <= value_count
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     transition remaining_roots > 0u64 {
         false -> {},
         true -> {
@@ -235,8 +230,7 @@ machine extract_u32(
     heap_size: u64
 )
     requires heap_size <= values.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     transition heap_size > 1u64 {
         false -> {},
         true -> {
@@ -258,8 +252,7 @@ machine dedup_sorted_u32(
 ) -> u64
     requires count <= buf.length && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= count
     ensures result <= count && result <= buf.length
-    terminates by count - read_idx
-{
+    terminates by count - read_idx {
     transition read_idx < count {
         false -> write_idx,
         true -> {
@@ -280,8 +273,7 @@ machine compact_sorted_unique_u32(
     count: u64
 ) -> u64
     requires count <= buf.length
-    ensures result <= buf.length
-{
+    ensures result <= buf.length {
     transition count <= 1u64 {
         true -> count,
         false ->
@@ -307,8 +299,7 @@ machine push_buffered_u32(
     val: u32
 ) -> IndependentPackagesOutcome
     requires len <= buf.length
-    ensures result.count <= buf.length
-{
+    ensures result.count <= buf.length {
     match len > 0u64 && buf[len - 1u64] == val {
         true -> IndependentPackagesOutcome { status: PUB_OK, count: len },
         false ->
@@ -347,8 +338,7 @@ machine collect_independent_iter(
 ) -> IndependentPackagesOutcome
     requires start <= providers.length && len <= providers.length - start && off <= len && written <= out_packages.length
     ensures result.count <= out_packages.length
-    terminates by len - off
-{
+    terminates by len - off {
     transition (off >= len) {
         true -> IndependentPackagesOutcome {
                 status: PUB_OK,

@@ -236,8 +236,7 @@ public machine retain_import_locator_by_digest(
     ) -> u64
         requires low_index <= high_index && high_index <= slots.length
         ensures result <= high_index
-        terminates by high_index - low_index
-    {
+        terminates by high_index - low_index {
         transition low_index < high_index {
             false -> low_index,
             _ -> {
@@ -270,8 +269,7 @@ public machine retain_import_locator_by_digest(
         slot_index: u64
     ) -> u8
         requires n <= retained.length && n <= slots.length && slot_index <= n
-        terminates by n - slot_index
-    {
+        terminates by n - slot_index {
         transition slot_index < n {
             false -> 0u8,
             _ -> {
@@ -302,8 +300,7 @@ public machine retain_import_locator_by_digest(
         stop: u64
     )
         requires stop <= slot_index && slot_index < slots.length
-        terminates by slot_index - stop
-    {
+        terminates by slot_index - stop {
         transition slot_index > stop {
             false -> {},
             _ -> {
@@ -539,8 +536,7 @@ public machine compute_may_suspend_slice(
         idx: u64
     )
         requires limit <= buf.length && idx <= limit
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         transition idx < limit {
             true -> {
                 buf[idx] = 0u64;
@@ -557,8 +553,7 @@ public machine compute_may_suspend_slice(
         idx: u64
     ) -> bool
         requires node_count <= degrees.length && idx <= edges.length
-        terminates by edges.length - idx
-    {
+        terminates by edges.length - idx {
         transition idx < edges.length {
             true -> {
                 let e: CallEdge = edges[idx];
@@ -589,8 +584,7 @@ public machine compute_may_suspend_slice(
         edge_count: u64
     ) -> bool
         requires node_count < offsets.length && node_count <= cursors.length && idx <= node_count && running <= edge_count
-        terminates by node_count - idx
-    {
+        terminates by node_count - idx {
         transition idx < node_count {
             true -> {
                 let deg: u64 = cursors[idx];
@@ -618,8 +612,7 @@ public machine compute_may_suspend_slice(
         idx: u64
     ) -> bool
         requires node_count <= cursors.length && edges.length <= rev_callers.length && idx <= edges.length
-        terminates by edges.length - idx
-    {
+        terminates by edges.length - idx {
         transition idx < edges.length {
             true -> {
                 let e: CallEdge = edges[idx];
@@ -653,8 +646,7 @@ public machine compute_may_suspend_slice(
         requires node_count <= initial_suspend.length && node_count <= out_may_suspend.length && node_count <= queue.length
         requires idx <= node_count && q_tail <= idx
         ensures result <= node_count
-        terminates by node_count - idx
-    {
+        terminates by node_count - idx {
         transition idx < node_count {
             true -> {
                 let s: bool = initial_suspend[idx];
@@ -683,8 +675,7 @@ public machine compute_may_suspend_slice(
         requires node_count <= out_may_suspend.length && node_count <= queue.length
         requires end <= rev_callers.length && cursor <= end && q_tail <= node_count
         ensures result >= q_tail && result <= node_count
-        terminates by end - cursor
-    {
+        terminates by end - cursor {
         transition cursor < end {
             true -> {
                 let caller: u64 = rev_callers[cursor];
@@ -713,8 +704,7 @@ public machine compute_may_suspend_slice(
     )
         requires node_count < offsets.length && node_count <= out_may_suspend.length && node_count <= queue.length
         requires q_head <= q_tail && q_tail <= node_count
-        terminates by node_count - q_head
-    {
+        terminates by node_count - q_head {
         transition q_head < q_tail {
             true -> {
                 let v: u64 = queue[q_head];
@@ -749,8 +739,7 @@ public machine compute_may_suspend(
         i: u64
     ) -> u64
         requires i <= edges.length
-        terminates by edges.length - i
-    {
+        terminates by edges.length - i {
         transition i < edges.length {
             true -> {
                 let e: CallEdge = edges[i];
@@ -773,8 +762,7 @@ public machine compute_may_suspend(
         edges: @[CallEdge],
         rem: u64
     ) -> u64
-        terminates by rem
-    {
+        terminates by rem {
         transition rem > 0u64 {
             true -> {
                 let updated: u64 = scan_edges(mask, edges, 0u64);
@@ -832,8 +820,7 @@ machine handler_lower_bound_slice(
 ) -> u64
     requires lo <= hi && hi <= rows.length
     ensures result <= hi
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     transition lo < hi {
         false -> lo,
         true -> {
@@ -904,8 +891,7 @@ public machine insert_handler_measurement_slice(
         pos: u64
     )
         requires slot <= pos && pos < rows.length
-        terminates by pos - slot
-    {
+        terminates by pos - slot {
         transition pos > slot {
             true -> {
                 rows[pos] = rows[pos - 1u64];

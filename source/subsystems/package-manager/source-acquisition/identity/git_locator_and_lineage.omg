@@ -162,8 +162,7 @@ machine copy_span_to_str64_loop(
     requires len <= src.length - start
     requires len <= 64u64
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx < len) {
         true -> {
             dst.bytes[idx] = maybe_lower(src[start + idx], lowercase);
@@ -198,8 +197,7 @@ machine bytes_eq_slice_loop(
 ) -> bool
     requires a.length == b.length
     requires idx <= a.length
-    terminates by a.length - idx
-{
+    terminates by a.length - idx {
     transition (idx < a.length) {
         true -> {
             transition (a[idx] == b[idx]) {
@@ -231,8 +229,7 @@ machine span_eq_loop(
     requires start <= src.length
     requires expected.length <= src.length - start
     requires idx <= expected.length
-    terminates by expected.length - idx
-{
+    terminates by expected.length - idx {
     transition (idx < expected.length) {
         true -> {
             let actual: u8 = maybe_lower(src[start + idx], lowercase_src);
@@ -276,8 +273,7 @@ machine has_query_or_fragment_slice_loop(
     idx: u64
 ) -> bool
     requires idx <= src.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     transition (idx < src.length) {
         true -> {
             let b: u8 = src[idx];
@@ -298,8 +294,7 @@ machine find_byte_slice_loop(
 ) -> u64
     requires end <= src.length
     requires idx <= end
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition (idx < end) {
         true -> {
             transition (src[idx] == needle) {
@@ -319,8 +314,7 @@ machine rfind_byte_slice_loop(
 ) -> u64
     requires idx <= src.length
     requires start <= idx
-    terminates by idx - start
-{
+    terminates by idx - start {
     transition (idx > start) {
         true -> {
             let pos: u64 = idx - 1u64;
@@ -338,8 +332,7 @@ machine find_scheme_sep_slice_loop(
     idx: u64
 ) -> u64
     requires idx <= src.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     transition (idx < src.length) {
         false -> POS_NOT_FOUND,
         true -> {
@@ -416,8 +409,7 @@ machine validate_ssh_user_slice_loop(
 ) -> bool
     requires end <= src.length
     requires idx <= end
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition (idx < end) {
         true -> {
             transition (is_ssh_user_byte(src[idx])) {
@@ -449,8 +441,7 @@ machine validate_host_slice_loop(
 ) -> bool
     requires end <= src.length
     requires idx <= end
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition (idx >= end) {
         true -> {
             label_len > 0u64 && !prev_dash
@@ -509,8 +500,7 @@ machine parse_port_slice_loop(
 ) -> u64
     requires end <= src.length
     requires idx <= end
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition (idx >= end) {
         true -> {
             transition (acc > 0u64 && acc <= 65535u64) {
@@ -555,8 +545,7 @@ machine validate_repo_path_slice_loop(
     requires idx <= end
     requires seg_len <= idx
     requires seg_dots <= seg_len
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition (idx >= end) {
         true -> {
             seg_len > 0u64 && !(seg_len == seg_dots && seg_len <= 2u64)
@@ -928,8 +917,7 @@ machine is_github_owner_slice_loop(
 ) -> bool
     requires end <= src.length
     requires idx <= end
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition (idx < end) {
         true -> {
             let b: u8 = src[idx];
@@ -962,8 +950,7 @@ machine is_github_repo_slice_loop(
 ) -> bool
     requires end <= src.length
     requires idx <= end
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition (idx < end) {
         true -> {
             transition (is_repo_path_byte(src[idx])) {

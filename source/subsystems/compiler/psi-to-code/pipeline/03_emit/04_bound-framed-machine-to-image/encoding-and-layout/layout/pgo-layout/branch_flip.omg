@@ -324,8 +324,7 @@ public machine sort_control_overrides(
     overrides: @mutable [ControlOverrideEntry],
     override_count: u64
 )
-    requires override_count <= overrides.length
-{
+    requires override_count <= overrides.length {
     match override_count > 1u64 {
         true ->
             match is_overrides_sorted(overrides, override_count, 1u64) {
@@ -344,8 +343,7 @@ public machine sort_control_overrides(
         index: u64
     ) -> bool
         requires count <= entries.length && index <= count
-        terminates by count - index
-    {
+        terminates by count - index {
         transition index < count {
             true -> {
                 transition index > 0u64 {
@@ -368,8 +366,7 @@ public machine sort_control_overrides(
         heap_len: u64
     )
         requires heap_len <= entries.length && root_index < heap_len
-        terminates by heap_len - root_index
-    {
+        terminates by heap_len - root_index {
         let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
         transition root_index < remaining_after_root {
             true -> {
@@ -405,8 +402,7 @@ public machine sort_control_overrides(
         remaining: u64
     )
         requires count <= entries.length && remaining <= count
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             true -> {
                 let idx: u64 = remaining - 1u64;
@@ -422,8 +418,7 @@ public machine sort_control_overrides(
         end: u64
     )
         requires end <= entries.length
-        terminates by end
-    {
+        terminates by end {
         transition end > 1u64 {
             true -> {
                 let last: u64 = end - 1u64;
@@ -445,8 +440,7 @@ machine binary_search_overrides(
     target_id: u32
 ) -> OptControlAlternatives
     requires low_index <= entries.length && span <= entries.length - low_index
-    terminates by span
-{
+    terminates by span {
     transition span > 0u64 {
         true -> {
             let half: u64 = span / 2u64;
@@ -489,8 +483,7 @@ public machine resolved_controls_get(
     override_count: u64,
     instruction_id: u32
 ) -> OptControlAlternatives
-    requires base_count <= base_entries.length && override_count <= sorted_overrides.length
-{
+    requires base_count <= base_entries.length && override_count <= sorted_overrides.length {
     transition override_count > 0u64 {
         true -> {
             let override_hit: OptControlAlternatives = binary_search_overrides(sorted_overrides, 0u64, override_count, instruction_id);
@@ -509,8 +502,7 @@ public machine resolved_controls_get(
         entry_index: u64
     ) -> OptControlAlternatives
         requires count <= entries.length && entry_index <= count
-        terminates by count - entry_index
-    {
+        terminates by count - entry_index {
         transition entry_index < count {
             true -> {
                 let entry: ControlOverrideEntry = entries[entry_index];
@@ -533,8 +525,7 @@ public machine resolved_controls_get_sorted(
     override_count: u64,
     instruction_id: u32
 ) -> OptControlAlternatives
-    requires base_count <= sorted_base_entries.length && override_count <= sorted_overrides.length
-{
+    requires base_count <= sorted_base_entries.length && override_count <= sorted_overrides.length {
     transition override_count > 0u64 {
         true -> {
             let override_hit: OptControlAlternatives = binary_search_overrides(sorted_overrides, 0u64, override_count, instruction_id);
@@ -556,8 +547,7 @@ public machine extend_backedge_overrides(
     backedges: @[ControlOverrideEntry],
     backedge_count: u64
 ) -> OptOverrideCount
-    requires override_count <= overrides.length && backedge_count <= backedges.length
-{
+    requires override_count <= overrides.length && backedge_count <= backedges.length {
     transition backedge_count == 0u64 {
         true -> OptOverrideCount { ok: true, count: override_count },
         false -> {
@@ -585,8 +575,7 @@ public machine extend_backedge_overrides(
         index: u64
     )
         requires dst_offset <= dst.length && count <= dst.length - dst_offset && count <= src.length && index <= count
-        terminates by count - index
-    {
+        terminates by count - index {
         transition index < count {
             true -> {
                 dst[dst_offset + index] = src[index];
@@ -602,8 +591,7 @@ public machine extend_backedge_overrides(
         index: u64
     ) -> bool
         requires count <= entries.length && index <= count
-        terminates by count - index
-    {
+        terminates by count - index {
         transition index < count {
             true -> {
                 transition index > 0u64 {
@@ -631,8 +619,7 @@ machine lower_bound_guard_u32(
 ) -> u64
     requires low_index <= guards.length && span <= guards.length - low_index
     ensures result <= guards.length
-    terminates by span
-{
+    terminates by span {
     transition span > 0u64 {
         true -> {
             let half: u64 = span / 2u64;
@@ -671,8 +658,7 @@ public machine record_fallthrough_guard_sorted(
     guard_count: u64,
     instruction_id: u32
 ) -> OptOverrideCount
-    requires guard_count <= guards.length
-{
+    requires guard_count <= guards.length {
     transition guard_count == 0u64 {
         true -> {
             transition guards.length > 0u64 {
@@ -722,8 +708,7 @@ public machine record_fallthrough_guard_sorted(
         cursor: u64
     )
         requires stop_pos <= cursor && cursor < buf.length
-        terminates by cursor - stop_pos
-    {
+        terminates by cursor - stop_pos {
         transition cursor > stop_pos {
             true -> {
                 let prev: u64 = cursor - 1u64;
@@ -742,8 +727,7 @@ public machine is_fallthrough_guard_sorted(
     guard_count: u64,
     instruction_id: u32
 ) -> bool
-    requires guard_count <= guards.length
-{
+    requires guard_count <= guards.length {
     transition guard_count > 0u64 {
         true -> {
             let pos: u64 = lower_bound_guard_u32(guards, 0u64, guard_count, instruction_id);

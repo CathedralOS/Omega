@@ -66,8 +66,7 @@ machine any_evidence_field_loop(
     requires start <= fields.length
     requires len <= fields.length - start
     requires offset <= len
-    terminates by len - offset
-{
+    terminates by len - offset {
     match offset == len {
         true -> false,
         false -> {
@@ -107,8 +106,7 @@ machine find_evidence_field_loop(
     requires start <= fields.length
     requires len <= fields.length - start
     requires offset <= len
-    terminates by len - offset
-{
+    terminates by len - offset {
     match offset == len {
         true -> EvidenceLookup { found: false, family_record_id: 0u64 },
         false -> {
@@ -145,8 +143,7 @@ machine find_held_loop(
     pos: u64
 ) -> EvidenceLookup
     requires pos <= held.length
-    terminates by held.length - pos
-{
+    terminates by held.length - pos {
     match pos == held.length {
         true -> EvidenceLookup { found: false, family_record_id: 0u64 },
         false ->
@@ -168,8 +165,7 @@ machine find_holder_loop(
     pos: u64
 ) -> FoundHolder
     requires pos <= holders.length
-    terminates by holders.length - pos
-{
+    terminates by holders.length - pos {
     match pos == holders.length {
         true -> FoundHolder { found: false, data_idx: 0u64 },
         false ->
@@ -230,8 +226,7 @@ machine push_args_loop(
     requires offset <= len
     requires tsp <= type_stack.length
     ensures result.new_len <= type_stack.length
-    terminates by len - offset
-{
+    terminates by len - offset {
     match offset == len {
         true -> PushU64Outcome { ok: true, new_len: tsp },
         false ->
@@ -256,8 +251,7 @@ machine walk_const_expr_ops_loop(
     requires esp <= expr_stack.length
     requires op_len <= out_ops.length
     ensures result.op_count <= out_ops.length
-    terminates by steps
-{
+    terminates by steps {
     match esp == 0u64 {
         true -> CollectOpsOutcome { status: OPS_OK, op_count: op_len },
         false ->
@@ -308,8 +302,7 @@ machine collect_ops_type_loop(
     requires tsp <= type_stack.length
     requires op_len <= out_ops.length
     ensures result.op_count <= out_ops.length
-    terminates by steps
-{
+    terminates by steps {
     match tsp == 0u64 {
         true -> CollectOpsOutcome { status: OPS_OK, op_count: op_len },
         false ->

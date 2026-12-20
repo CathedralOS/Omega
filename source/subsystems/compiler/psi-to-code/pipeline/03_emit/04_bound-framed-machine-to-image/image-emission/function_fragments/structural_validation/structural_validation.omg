@@ -218,8 +218,7 @@ machine validate_incoming_homes_loop(
     home_index: u64
 ) -> u32
     requires home_index <= homes.length
-    terminates by homes.length - home_index
-{
+    terminates by homes.length - home_index {
     transition home_index < homes.length {
         true -> {
             let home: IncomingHomeRow = homes[home_index];
@@ -265,8 +264,7 @@ machine walk_call_stacks_loop(
     decomposition_ok: bool
 ) -> CallStackWalkOutcome
     requires calls.length == recorded.length && call_index <= calls.length && alignment > 0u32
-    terminates by calls.length - call_index
-{
+    terminates by calls.length - call_index {
     transition call_index < calls.length {
         true -> {
             let call_edge: CallStackEdgeRow = calls[call_index];
@@ -453,8 +451,7 @@ public machine site_keys_sorted(
     site_kinds: @[u8],
     site_ids: @[u64]
 ) -> bool
-    requires site_kinds.length == site_ids.length
-{
+    requires site_kinds.length == site_ids.length {
     match site_kinds.length <= 1u64 {
         true -> true,
         false -> scan_sorted(site_kinds, site_ids, 1u64)
@@ -466,8 +463,7 @@ public machine site_keys_sorted(
         idx: u64
     ) -> bool
         requires site_kinds.length == site_ids.length && idx >= 1u64 && idx <= site_kinds.length
-        terminates by site_kinds.length - idx
-    {
+        terminates by site_kinds.length - idx {
         transition idx < site_kinds.length {
             false -> true,
             true ->
@@ -490,8 +486,7 @@ public machine find_unique_site_row_soa(
     is_sorted: bool
 ) -> SiteLookupResult
     requires site_kinds.length == site_ids.length
-    ensures result.index <= site_kinds.length
-{
+    ensures result.index <= site_kinds.length {
     match is_sorted {
         true -> {
             let idx: u64 = lower_bound(site_kinds, site_ids, 0u64, site_kinds.length, target_kind, target_id);
@@ -525,8 +520,7 @@ public machine find_unique_site_row_soa(
     ) -> u64
         requires site_kinds.length == site_ids.length && lo <= site_kinds.length && len <= site_kinds.length - lo
         ensures result <= site_kinds.length
-        terminates by len
-    {
+        terminates by len {
         transition len == 0u64 {
             true -> lo,
             false -> {
@@ -556,8 +550,7 @@ public machine find_unique_site_row_soa(
     ) -> SiteLookupResult
         requires site_kinds.length == site_ids.length && idx <= site_kinds.length && found_idx <= site_kinds.length
         ensures result.index <= site_kinds.length
-        terminates by site_kinds.length - idx
-    {
+        terminates by site_kinds.length - idx {
         transition idx < site_kinds.length {
             false ->
                 match found {

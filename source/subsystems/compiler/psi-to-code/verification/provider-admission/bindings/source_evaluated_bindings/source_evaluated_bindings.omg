@@ -120,8 +120,7 @@ machine validate_plan_rows(
     n: u64
 ) -> bool
     requires i <= n && n <= rows.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true ->
             match !is_valid_binding_kind(rows[i].binding_kind) {
@@ -156,8 +155,7 @@ machine u64_slice_is_sorted(
     n: u64
 ) -> bool
     requires i <= n && n <= arr.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true ->
             match i > 0 && arr[i] < arr[i - 1] {
@@ -175,8 +173,7 @@ machine bsearch_u64_slice(
     target: u64
 ) -> bool
     requires lo <= hi && hi <= arr.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     transition lo < hi {
         true -> {
             let mid: u64 = lo + (hi - lo) / 2;
@@ -204,8 +201,7 @@ machine linear_u64_slice(
     target: u64
 ) -> bool
     requires i <= n && n <= arr.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true ->
             match arr[i] == target {
@@ -222,8 +218,7 @@ public machine demanded_contains(
     is_sorted: bool,
     target: u64
 ) -> bool
-    requires n <= demanded.length
-{
+    requires n <= demanded.length {
     transition is_sorted {
         true -> bsearch_u64_slice(demanded, 0, n, target),
         _ -> linear_u64_slice(demanded, 0, n, target)
@@ -236,8 +231,7 @@ machine clear_bool_slice(
     n: u64
 )
     requires i <= n && n <= arr.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             arr[i] = false;
@@ -257,8 +251,7 @@ machine exact_is_sorted(
     n: u64
 ) -> bool
     requires i <= n && n <= arr.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true ->
             match i > 0 && arr[i].requirement_id < arr[i - 1].requirement_id {
@@ -275,8 +268,7 @@ machine sift_down_exact(
     root_index: u64
 )
     requires heap_len <= arr.length && root_index < heap_len
-    terminates by heap_len - root_index
-{
+    terminates by heap_len - root_index {
     let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
     transition root_index < remaining_after_root {
         true -> {
@@ -312,8 +304,7 @@ machine build_exact_heap(
     remaining: u64
 )
     requires n <= arr.length && remaining <= n
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
@@ -329,8 +320,7 @@ machine extract_exact_heap(
     heap_len: u64
 )
     requires heap_len <= arr.length
-    terminates by heap_len
-{
+    terminates by heap_len {
     transition heap_len > 1u64 {
         true -> {
             let last_index: u64 = heap_len - 1u64;
@@ -348,8 +338,7 @@ machine sort_exact_heapsort(
     arr: @mutable [ExactPlanEntry],
     n: u64
 )
-    requires n <= arr.length
-{
+    requires n <= arr.length {
     match n <= 1u64 {
         true -> {},
         false -> {
@@ -365,8 +354,7 @@ machine exact_has_dup(
     n: u64
 ) -> bool
     requires i <= n && n <= arr.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true ->
             match i > 0 && arr[i].requirement_id == arr[i - 1].requirement_id {
@@ -385,8 +373,7 @@ machine bsearch_exact(
 ) -> u64
     requires lo <= hi && hi <= arr.length
     ensures result <= arr.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     transition lo < hi {
         true -> {
             let mid: u64 = lo + (hi - lo) / 2;
@@ -422,8 +409,7 @@ machine collect_demanded_imports(
     exact_len: @mutable u64
 ) -> u64
     requires i <= rows_n && rows_n <= plan_rows.length && dem_n <= demanded.length
-    terminates by rows_n - i
-{
+    terminates by rows_n - i {
     transition i < rows_n {
         true -> {
             let row: PlanRow = plan_rows[i];
@@ -467,8 +453,7 @@ machine mint_imports_loop(
     out_count: @mutable u64
 ) -> u64
     requires i <= exact_n && exact_n <= exact.length && rows_n <= plan_rows.length && id_n <= identities.length
-    terminates by exact_n - i
-{
+    terminates by exact_n - i {
     transition i < exact_n {
         true -> {
             let entry: ExactPlanEntry = exact[i];
@@ -526,8 +511,7 @@ machine rejoin_supplied_loop(
     out_count: @mutable u64
 ) -> u64
     requires i <= sup_n && sup_n <= supplied.length && exact_n <= exact.length && exact_n <= seen.length
-    terminates by sup_n - i
-{
+    terminates by sup_n - i {
     transition i < sup_n {
         true -> {
             let sup: SuppliedSettlement = supplied[i];
@@ -583,8 +567,7 @@ machine plan_rows_req_sorted(
     n: u64
 ) -> bool
     requires i <= n && n <= rows.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true ->
             match i > 0 && rows[i].requirement_id < rows[i - 1].requirement_id {
@@ -603,8 +586,7 @@ machine count_rows_for_req(
     acc: u64
 ) -> u64
     requires i <= n && n <= rows.length && acc <= i
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true ->
             match rows[i].requirement_id == req_id {
@@ -627,8 +609,7 @@ machine prepare_syscalls_loop(
     out_count: @mutable u64
 ) -> u64
     requires i <= rows_n && rows_n <= plan_rows.length && dem_n <= demanded.length
-    terminates by rows_n - i
-{
+    terminates by rows_n - i {
     transition i < rows_n {
         true -> {
             let row: PlanRow = plan_rows[i];
@@ -840,8 +821,7 @@ machine rejoin_supplied_inline_loop(
     out_count: @mutable u64
 ) -> u64
     requires i <= sup_n && sup_n <= supplied.length && exact_n <= exact.length && exact_n <= 64
-    terminates by sup_n - i
-{
+    terminates by sup_n - i {
     transition i < sup_n {
         true -> {
             let sup: SuppliedSettlement = supplied[i];
@@ -905,8 +885,7 @@ machine sift_down_u64(
     root_index: u64
 )
     requires heap_len <= arr.length && root_index < heap_len
-    terminates by heap_len - root_index
-{
+    terminates by heap_len - root_index {
     let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
     transition root_index < remaining_after_root {
         true -> {
@@ -942,8 +921,7 @@ machine build_u64_heap(
     remaining: u64
 )
     requires n <= arr.length && remaining <= n
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
@@ -959,8 +937,7 @@ machine extract_u64_heap(
     heap_len: u64
 )
     requires heap_len <= arr.length
-    terminates by heap_len
-{
+    terminates by heap_len {
     transition heap_len > 1u64 {
         true -> {
             let last_index: u64 = heap_len - 1u64;
@@ -978,8 +955,7 @@ machine sort_u64_heapsort(
     arr: @mutable [u64],
     n: u64
 )
-    requires n <= arr.length
-{
+    requires n <= arr.length {
     match n <= 1u64 {
         true -> {},
         false -> {
@@ -997,8 +973,7 @@ machine lower_bound_u64(
 ) -> u64
     requires lo <= hi && hi <= arr.length
     ensures result <= hi && result <= arr.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     transition lo < hi {
         true -> {
             let mid: u64 = lo + (hi - lo) / 2;
@@ -1024,8 +999,7 @@ machine has_demanded_syscall(
     dem_sorted: bool
 ) -> bool
     requires i <= rows_n && rows_n <= plan_rows.length && dem_n <= demanded.length
-    terminates by rows_n - i
-{
+    terminates by rows_n - i {
     transition i < rows_n {
         true ->
             match plan_rows[i].binding_kind == BIND_SYSCALL && demanded_contains(demanded, dem_n, dem_sorted, plan_rows[i].requirement_id) {
@@ -1043,8 +1017,7 @@ machine collect_plan_row_reqs(
     n: u64
 )
     requires i <= n && n <= plan_rows.length && n <= dst.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             dst[i] = plan_rows[i].requirement_id;
@@ -1059,8 +1032,7 @@ machine req_unique_in_sorted_u64(
     n: u64,
     req_id: u64
 ) -> bool
-    requires n <= sorted_reqs.length
-{
+    requires n <= sorted_reqs.length {
     let idx: u64 = lower_bound_u64(sorted_reqs, 0, n, req_id);
     idx < n && sorted_reqs[idx] == req_id && (idx + 1 >= n || sorted_reqs[idx + 1] != req_id)
 }
@@ -1077,8 +1049,7 @@ machine prepare_syscalls_indexed_loop(
     out_count: @mutable u64
 ) -> u64
     requires i <= rows_n && rows_n <= plan_rows.length && rows_n <= sorted_row_reqs.length && dem_n <= demanded.length
-    terminates by rows_n - i
-{
+    terminates by rows_n - i {
     transition i < rows_n {
         true -> {
             let row: PlanRow = plan_rows[i];

@@ -14,8 +14,7 @@ machine finish_parse(
     request: |request|::Invocation
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments
-    terminates?
-{
+    terminates? {
     mutable extra: [u8; 9];
     let next: |argv|::ArgumentRead = |cursor|::next_argument(args, @mutable extra[..], literal);
     match next {
@@ -30,8 +29,7 @@ machine parse_file(
     literal: bool
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments
-    terminates?
-{
+    terminates? {
     let first: |argv|::ArgumentRead = |cursor|::next_argument(args, output, literal);
     transition first {
         |argv|::ArgumentRead::End -> |request|::Invocation::ParseUsage,
@@ -59,8 +57,7 @@ machine finish_format_help(
     args: @mutable |cursor|::Arguments
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments
-    terminates?
-{
+    terminates? {
     mutable extra: [u8; 9];
     match |cursor|::next_argument(args, @mutable extra[..], false) {
         |argv|::ArgumentRead::End -> |request|::Invocation::FormatHelp,
@@ -77,8 +74,7 @@ machine parse_format_files(
     has_path: bool
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments
-    terminates?
-{
+    terminates? {
     let next: |argv|::ArgumentRead = match literal {
         true -> |cursor|::next_value(args, output),
         false -> |cursor|::next_argument(args, output, false)
@@ -124,8 +120,7 @@ public machine source_command(
     output: @mutable [u8]
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments
-    terminates?
-{
+    terminates? {
     let action: |argv|::ArgumentRead = |cursor|::next_argument(args, output, false);
     transition action {
         |argv|::ArgumentRead::End -> |request|::Invocation::MissingSource,

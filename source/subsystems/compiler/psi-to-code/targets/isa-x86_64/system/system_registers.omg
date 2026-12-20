@@ -104,8 +104,7 @@ machine p1(
     b0: u8
 ) -> |sfe|::AppendResult
     requires pos <= out.length
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     match pos < out.length {
         true -> {
             out[pos] = b0;
@@ -122,8 +121,7 @@ machine p2(
     b1: u8
 ) -> |sfe|::AppendResult
     requires pos <= out.length
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     match out.length >= 2u64 && pos <= out.length - 2u64 {
         true -> {
             out[pos] = b0;
@@ -142,8 +140,7 @@ machine p3(
     b2: u8
 ) -> |sfe|::AppendResult
     requires pos <= out.length
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     match out.length >= 3u64 && pos <= out.length - 3u64 {
         true -> {
             out[pos] = b0;
@@ -164,8 +161,7 @@ machine p4(
     b3: u8
 ) -> |sfe|::AppendResult
     requires pos <= out.length
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     match out.length >= 4u64 && pos <= out.length - 4u64 {
         true -> {
             out[pos] = b0;
@@ -188,8 +184,7 @@ machine p5(
     b4: u8
 ) -> |sfe|::AppendResult
     requires pos <= out.length
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     match out.length >= 5u64 && pos <= out.length - 5u64 {
         true -> {
             out[pos] = b0;
@@ -209,8 +204,7 @@ machine p_u32(
     v: u32
 ) -> |sfe|::AppendResult
     requires pos <= out.length
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let b: [u8; 4] = |cb|::u32_to_le_bytes(v);
     p4(out, pos, b[0u64], b[1u64], b[2u64], b[3u64])
 }
@@ -221,8 +215,7 @@ machine p_i32(
     v: i32
 ) -> |sfe|::AppendResult
     requires pos <= out.length
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let raw: u32 = match v >= 0i32 {
         true -> v as u32,
         _ -> (4294967296i64 + (v as i64)) as u32
@@ -238,8 +231,7 @@ machine mov_reg(
     wide: bool
 ) -> |sfe|::AppendResult
     requires pos <= out.length && src < 16u8 && dst < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     p3(out, pos, |sfe|::rex(wide, src, 0u8, dst), 137u8, |sfe|::modrm(3u8, src, dst))
 }
 
@@ -249,8 +241,7 @@ machine push_gpr(
     reg: u8
 ) -> |sfe|::AppendResult
     requires pos <= out.length && reg < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     match reg >= 8u8 {
         true -> p2(out, pos, 65u8, 80u8 | (reg & 7u8)),
         _ -> p1(out, pos, 80u8 | (reg & 7u8))
@@ -263,8 +254,7 @@ machine pop_gpr(
     reg: u8
 ) -> |sfe|::AppendResult
     requires pos <= out.length && reg < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     match reg >= 8u8 {
         true -> p2(out, pos, 65u8, 88u8 | (reg & 7u8)),
         _ -> p1(out, pos, 88u8 | (reg & 7u8))
@@ -278,8 +268,7 @@ machine bswap_reg(
     wide: bool
 ) -> |sfe|::AppendResult
     requires pos <= out.length && reg < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let prefix: u8 = |sfe|::rex(wide, 0u8, 0u8, reg);
     match prefix != 64u8 {
         true -> p3(out, pos, prefix, 15u8, 200u8 | (reg & 7u8)),
@@ -294,8 +283,7 @@ machine load_slot_from_rax(
     slot: u8
 ) -> |sfe|::AppendResult
     requires pos <= out.length && dst < 16u8 && slot <= 15u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     p4(out, pos, |sfe|::rex(true, dst, 0u8, 0u8), 139u8, |sfe|::modrm(1u8, dst, 0u8), slot * 8u8)
 }
 
@@ -344,8 +332,7 @@ machine bytes_eq_loop(
     idx: u64
 ) -> bool
     requires a.length == b.length && idx <= a.length
-    terminates by a.length - idx
-{
+    terminates by a.length - idx {
     transition idx == a.length {
         true -> true,
         _ -> {
@@ -405,8 +392,7 @@ machine dstep_lbl(
 machine desc_step_len(
     s: DescStep
 ) -> u64
-    ensures result <= 11u64
-{
+    ensures result <= 11u64 {
     let k: u8 = s.kind;
     transition {
         k == DSTEP_END -> 0u64,
@@ -465,8 +451,7 @@ machine collect_desc_labels(
 ) -> u64
     requires idx <= count && count <= 128u64 && count <= steps.length && byte_off <= idx * 11u64 && lbl_offs.length >= 6u64
     ensures result <= count * 11u64
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> byte_off,
         _ -> {
@@ -491,8 +476,7 @@ machine emit_desc_step(
     lbl_offs: @[u64]
 ) -> |sfe|::AppendResult
     requires pos <= out.length && next_byte_off <= 2048u64 && lbl_offs.length >= 6u64
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let k: u8 = st.kind;
     transition {
         k == DSTEP_END -> |sfe|::AppendResult { ok: true, next_len: pos },
@@ -671,8 +655,7 @@ machine emit_desc_loop(
         && byte_off <= 1408u64
         && lbl_offs.length >= 6u64
     ensures result.next_len <= out.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> |sfe|::AppendResult { ok: true, next_len: pos },
         _ -> {
@@ -693,8 +676,7 @@ machine assemble_desc_stream(
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
     requires count <= 128u64 && count <= steps.length
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     mutable lbl_offs: [u64; 6];
     _ = collect_desc_labels(steps, 0u64, count, 0u64, @mutable lbl_offs[..]);
     emit_desc_loop(out, 0u64, steps, 0u64, count, 0u64, @lbl_offs[..])
@@ -706,8 +688,7 @@ machine push_step(
     st: DescStep
 ) -> u64
     requires len < buf.length
-    ensures result == len + 1u64
-{
+    ensures result == len + 1u64 {
     buf[len] = st;
     len + 1u64
 }
@@ -723,8 +704,7 @@ machine append_tss_base_check(
     fail_lbl: u8
 ) -> u64
     requires buf.length >= 25u64 && len <= buf.length - 25u64
-    ensures result <= len + 25u64
-{
+    ensures result <= len + 25u64 {
     let fail: DescStep = dstep(DSTEP_BR, 133u8, fail_lbl, 0u8, 0u8, 0u32);
     let n0: u64 = push_step(buf, len, dstep(DSTEP_LOAD, 8u8, 9u8, 5u8, 0u8, 0u32));
     let n1: u64 = match has_access_mask {
@@ -767,8 +747,7 @@ machine append_preflight(
     fail_lbl: u8
 ) -> u64
     requires buf.length >= 34u64 && len <= buf.length - 34u64
-    ensures result <= len + 34u64
-{
+    ensures result <= len + 34u64 {
     let fail: DescStep = dstep(DSTEP_BR, 133u8, fail_lbl, 0u8, 0u8, 0u32);
     let n0: u64 = push_step(buf, len, dstep(DSTEP_CS, 0u8, 0u8, 0u8, 0u8, 0u32));
     let n1: u64 = push_step(buf, n0, dstep(DSTEP_IMM_OP, 4u8, 0u8, 0u8, 0u8, 3u32));
@@ -821,8 +800,7 @@ machine append_activation_steps(
     done_lbl: u8
 ) -> u64
     requires buf.length >= 64u64 && len <= buf.length - 64u64
-    ensures result <= len + 64u64
-{
+    ensures result <= len + 64u64 {
     let n0: u64 = append_preflight(buf, len, 16u32, false, false, fail_lbl);
     let n1: u64 = append_tss_base_check(buf, n0, true, 159u32, 137u32, true, 239u32, fail_lbl);
     let n2: u64 = push_step(buf, n1, dstep(DSTEP_LTR, 0u8, 0u8, 0u8, 0u8, 0u32));
@@ -838,8 +816,7 @@ machine append_cpu_state_prefix(
     preserve_sel: bool
 ) -> u64
     requires buf.length >= 56u64 && gdt_bytes >= 8u32 && gdt_bytes <= 65536u32
-    ensures result <= 56u64
-{
+    ensures result <= 56u64 {
     let fail: DescStep = dstep(DSTEP_BR, 133u8, LBL_REFUSED, 0u8, 0u8, 0u32);
     let n0: u64 = push_step(buf, 0u64, dstep(DSTEP_CS, 0u8, 0u8, 0u8, 0u8, 0u32));
     let n1: u64 = push_step(buf, n0, dstep(DSTEP_IMM_OP, 4u8, 0u8, 0u8, 0u8, 3u32));
@@ -879,8 +856,7 @@ machine encode_segment_reload(
     is_code: bool,
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     mutable buf: [DescStep; 128];
     let n0: u64 = append_preflight(@mutable buf[..], 0u64, 8u32, true, is_code, LBL_REFUSED);
     let m5: u32 = match is_code {
@@ -958,8 +934,7 @@ public machine encode_installed_cpu_state_check(
     gdt_bytes: u32,
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     transition gdt_bytes >= 8u32 && gdt_bytes <= 65536u32 && (gdt_bytes & 7u32) == 0u32 {
         true -> {
             mutable buf: [DescStep; 128];
@@ -978,8 +953,7 @@ public machine encode_installed_task_commit(
     gdt_bytes: u32,
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     transition gdt_bytes >= 8u32 && gdt_bytes <= 65536u32 && (gdt_bytes & 7u32) == 0u32 {
         true -> {
             mutable buf: [DescStep; 128];
@@ -1002,8 +976,7 @@ public machine encode_installed_table_publication(
     table_bytes: u32,
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     transition table_bytes >= 16u32 && table_bytes <= 4096u32 && (table_bytes & 15u32) == 0u32 {
         true -> {
             mutable buf: [DescStep; 128];
@@ -1029,8 +1002,7 @@ machine emit_slot_loads_loop(
 ) -> |sfe|::AppendResult
     requires pos <= out.length && idx <= count && count <= regs.length && count <= slots.length
     ensures result.next_len <= out.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> |sfe|::AppendResult { ok: true, next_len: pos },
         _ -> {
@@ -1059,8 +1031,7 @@ machine emit_push_list_loop(
 ) -> |sfe|::AppendResult
     requires pos <= out.length && idx <= count && count <= regs.length
     ensures result.next_len <= out.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> |sfe|::AppendResult { ok: true, next_len: pos },
         _ -> {
@@ -1086,8 +1057,7 @@ machine encode_port_or_msr(
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
     requires first < 16u8 && second < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let produces: bool = op == REGOP_PORT_READ8 || op == REGOP_PORT_READ16 || op == REGOP_PORT_READ32 || op == REGOP_RDMSR;
     transition produces && second == 4u8 {
         true -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
@@ -1275,8 +1245,7 @@ machine encode_sysretq_moves(
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
     requires rip < 16u8 && rflags < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     transition rflags == 1u8 && rip != 1u8 {
         true -> {
             transition rip == 11u8 {
@@ -1326,8 +1295,7 @@ public machine encode_register_access(
     regs: @[u8],
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     transition {
         op == REGOP_GDT_LOAD || op == REGOP_GDT_STORE -> {
             transition regs.length == 1u64 {

@@ -10,8 +10,7 @@ public trait RepresentationAndTerminalChecksTests {
 machine require_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition condition {
         true -> pass(),
         _ -> fail()
@@ -21,16 +20,14 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_representation_target_profiles_and_host_geometry()
     satisfies RepresentationAndTerminalChecksTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let linux_target: |checks|::RepresentationTarget = |checks|::RepresentationTarget {
         profile: |checks|::PROFILE_LINUX_X86_64,
         architecture: |checks|::ARCH_X86_64,
@@ -99,8 +96,7 @@ public machine test_representation_target_profiles_and_host_geometry()
 
 public machine test_representation_policy_availability_selections_and_demands()
     satisfies RepresentationAndTerminalChecksTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let target: |checks|::RepresentationTarget = |checks|::RepresentationTarget {
         profile: |checks|::PROFILE_MACOS_AARCH64,
         architecture: |checks|::ARCH_AARCH64,
@@ -191,8 +187,7 @@ public machine test_representation_policy_availability_selections_and_demands()
 
 public machine test_terminal_service_permissions_and_opaque_occurrence_order()
     satisfies RepresentationAndTerminalChecksTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // >16 sorted method requirements take the binary-search path.
     let sorted_methods: [u64; 18] = [
         10u64,

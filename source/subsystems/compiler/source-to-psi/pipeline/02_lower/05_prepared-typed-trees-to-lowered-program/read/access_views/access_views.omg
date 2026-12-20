@@ -87,8 +87,7 @@ public machine find_access_view_loop(
 ) -> u64
     requires idx <= views.length
     terminates by views.length - idx
-    ensures result <= views.length
-{
+    ensures result <= views.length {
     match idx >= views.length {
         true -> views.length,
         false ->
@@ -106,8 +105,7 @@ public machine find_accessor_leaf_loop(
 ) -> u64
     requires idx <= accessors.length
     terminates by accessors.length - idx
-    ensures result <= accessors.length
-{
+    ensures result <= accessors.length {
     match idx >= accessors.length {
         true -> accessors.length,
         false ->
@@ -124,8 +122,7 @@ public machine is_access_projection_loop(
     record: u64,
     steps: u64
 ) -> bool
-    terminates by steps
-{
+    terminates by steps {
     match steps == 0u64 {
         true -> false,
         false ->
@@ -174,8 +171,7 @@ public machine accessor_array_matches_loop(
     decl_rec: u64,
     steps: u64
 ) -> bool
-    terminates by steps
-{
+    terminates by steps {
     match steps == 0u64 || acc_rec >= records.length || decl_rec >= records.length {
         true -> false,
         false -> {
@@ -339,8 +335,7 @@ public machine is_observation_domain_loop(
     idx: u64
 ) -> bool
     requires idx <= infos.length
-    terminates by infos.length - idx
-{
+    terminates by infos.length - idx {
     match idx >= infos.length {
         true -> false,
         false ->
@@ -361,8 +356,7 @@ public machine select_observation_policy_loop(
 ) -> PolicySelectResult
     requires domains.len <= 4u64
     requires idx <= domains.len
-    terminates by domains.len - idx
-{
+    terminates by domains.len - idx {
     match idx >= domains.len {
         true -> PolicySelectResult {
                 status: AV_OK,
@@ -432,8 +426,7 @@ public machine unwrap_access_field_shape_loop(
     elem_count: u64,
     steps: u64
 ) -> UnwrapShapeResult
-    terminates by steps
-{
+    terminates by steps {
     match steps == 0u64 {
         true -> UnwrapShapeResult {
                 status: AV_UNSUPPORTED,
@@ -539,8 +532,7 @@ public machine allowed_contains_caller_loop(
 ) -> bool
     requires cur <= end
     requires end <= allowed_pool.length
-    terminates by end - cur
-{
+    terminates by end - cur {
     match cur >= end {
         true -> false,
         false -> {
@@ -565,8 +557,7 @@ public machine check_caller_rules_loop(
     idx: u64
 ) -> u64
     requires idx <= rules.length
-    terminates by rules.length - idx
-{
+    terminates by rules.length - idx {
     match idx >= rules.length {
         true -> AV_OK,
         false -> {
@@ -758,8 +749,7 @@ machine find_layout_field_offset_loop(
 ) -> u64
     requires entry_index <= entries.length
     terminates by entries.length - entry_index
-    ensures result <= entries.length
-{
+    ensures result <= entries.length {
     match entry_index >= entries.length {
         true -> entries.length,
         false ->
@@ -777,8 +767,7 @@ public machine find_layout_field_offset(
     entries: @[LayoutFieldOffsetRow],
     field_id: u64
 ) -> u64
-    ensures result <= entries.length
-{
+    ensures result <= entries.length {
     find_layout_field_offset_loop(entries, field_id, 0u64)
 }
 

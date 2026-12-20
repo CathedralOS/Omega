@@ -86,8 +86,7 @@ machine acquire_guest_descriptor_scan(
     requires scan_index <= table_state.active_length
     ensures result.table_state.active_length <= slots.length
     ensures result.table_state.first_free_slot <= result.table_state.active_length
-    terminates by table_state.active_length - scan_index
-{
+    terminates by table_state.active_length - scan_index {
     match scan_index < table_state.active_length {
         true ->
             match slots[scan_index].state == DESCRIPTOR_SLOT_EMPTY {
@@ -147,8 +146,7 @@ public machine acquire_guest_descriptor(
     requires table_state.active_length <= slots.length
     requires table_state.first_free_slot <= table_state.active_length
     ensures result.table_state.active_length <= slots.length
-    ensures result.table_state.first_free_slot <= result.table_state.active_length
-{
+    ensures result.table_state.first_free_slot <= result.table_state.active_length {
     acquire_guest_descriptor_scan(slots, table_state, native_descriptor, table_state.first_free_slot)
 }
 
@@ -160,8 +158,7 @@ public machine close_guest_descriptor_succeeded(
     requires table_state.active_length <= slots.length
     requires table_state.first_free_slot <= table_state.active_length
     ensures result.active_length <= slots.length
-    ensures result.first_free_slot <= result.active_length
-{
+    ensures result.first_free_slot <= result.active_length {
     match guest_descriptor >= FIRST_GUEST_DESCRIPTOR {
         true -> {
             let slot_index: u64 = (guest_descriptor - FIRST_GUEST_DESCRIPTOR) as u64;
@@ -188,8 +185,7 @@ public machine mark_guest_descriptor_uncertain(
     active_length: u64,
     guest_descriptor: i64
 )
-    requires active_length <= slots.length
-{
+    requires active_length <= slots.length {
     match guest_descriptor >= FIRST_GUEST_DESCRIPTOR {
         true -> {
             let slot_index: u64 = (guest_descriptor - FIRST_GUEST_DESCRIPTOR) as u64;
@@ -214,8 +210,7 @@ public machine resolve_guest_descriptor_argument(
     guest_descriptor: i64,
     allows_current_directory: bool
 ) -> GuestDescriptorResolveResult
-    requires active_length <= slots.length
-{
+    requires active_length <= slots.length {
     match guest_descriptor >= 0i64 && guest_descriptor <= 2i64 {
         true -> GuestDescriptorResolveResult {
                 status: DESCRIPTOR_RESOLVE_STANDARD_STREAM_FORBIDDEN,
@@ -286,8 +281,7 @@ machine scan_for_nul_byte_loop(
     byte_index: u64
 ) -> bool
     requires byte_index <= captured_bytes.length
-    terminates by captured_bytes.length - byte_index
-{
+    terminates by captured_bytes.length - byte_index {
     match byte_index < captured_bytes.length {
         true ->
             match captured_bytes[byte_index] == 0u8 {
@@ -494,8 +488,7 @@ machine stdio_bytes_eq_loop(
 ) -> bool
     requires left.length == right.length
     requires idx <= left.length
-    terminates by left.length - idx
-{
+    terminates by left.length - idx {
     match idx >= left.length {
         true -> true,
         false ->
@@ -674,8 +667,7 @@ public machine encode_windows_staged_u32_le(
     value: u32,
     out_bytes: @mutable [u8]
 )
-    requires out_bytes.length >= 4u64
-{
+    requires out_bytes.length >= 4u64 {
     out_bytes[0u64] = (value & 255u32) as u8;
     out_bytes[1u64] = ((value >> 8u32) & 255u32) as u8;
     out_bytes[2u64] = ((value >> 16u32) & 255u32) as u8;

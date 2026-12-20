@@ -10,8 +10,7 @@ machine require_true(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         _ -> {
@@ -22,8 +21,7 @@ machine require_true(
 
 public machine test_semantic_order_restoration_and_validation()
     satisfies CompileTimeFixedLayoutsTaggedTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Common fields given out of declaration_position order (keys 20 and 10).
     let common: [|ft|::SchemaFieldSpec; 2] = [
         |ft|::schema_field_spec(20u64, 1u64, 2u64, 2u64),
@@ -98,8 +96,7 @@ public machine test_semantic_order_restoration_and_validation()
 
 public machine test_key_errors_and_tag_validation()
     satisfies CompileTimeFixedLayoutsTaggedTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_fields: [|ft|::SchemaFieldSpec; 0] = [];
     let cases: [|ft|::SchemaCaseSpec; 2] = [
         |ft|::schema_case_spec(1u64, 0u64, 0u64, 1u64),
@@ -250,8 +247,7 @@ public machine test_key_errors_and_tag_validation()
 
 public machine test_geometry_overlap_and_duplicate_tag_values()
     satisfies CompileTimeFixedLayoutsTaggedTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_fields: [|ft|::SchemaFieldSpec; 0] = [];
     let cases: [|ft|::SchemaCaseSpec; 2] = [
         |ft|::schema_case_spec(1u64, 0u64, 0u64, 1u64),
@@ -301,8 +297,7 @@ public machine test_geometry_overlap_and_duplicate_tag_values()
 
 public machine test_unbounded_tagged_sum_layout_slices()
     satisfies CompileTimeFixedLayoutsTaggedTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 68 common fields (> MAX_SCHEMA_FIELDS = 64), 40 cases (> MAX_SCHEMA_CASES = 32),
     // 160 payload fields (> MAX_CASE_PAYLOAD_FIELDS = 128), 268 plan entries (> MAX_PLAN_ENTRIES = 64).
     mutable common68: [|ft|::SchemaFieldSpec; 68];
@@ -430,8 +425,7 @@ public machine test_unbounded_tagged_sum_layout_slices()
         idx: u64
     )
         requires dst.length == 68u64 && idx <= 68u64
-        terminates by 68u64 - idx
-    {
+        terminates by 68u64 - idx {
         match idx == 68u64 {
             true -> {},
             false -> {
@@ -447,8 +441,7 @@ public machine test_unbounded_tagged_sum_layout_slices()
         idx: u64
     )
         requires dst.length == 40u64 && idx <= 40u64
-        terminates by 40u64 - idx
-    {
+        terminates by 40u64 - idx {
         match idx == 40u64 {
             true -> {},
             false -> {
@@ -464,8 +457,7 @@ public machine test_unbounded_tagged_sum_layout_slices()
         idx: u64
     )
         requires dst.length == 160u64 && idx <= 160u64
-        terminates by 160u64 - idx
-    {
+        terminates by 160u64 - idx {
         match idx == 160u64 {
             true -> {},
             false -> {
@@ -483,8 +475,7 @@ public machine test_unbounded_tagged_sum_layout_slices()
         idx: u64
     )
         requires dst.length == 268u64 && idx <= 268u64
-        terminates by 268u64 - idx
-    {
+        terminates by 268u64 - idx {
         match idx == 268u64 {
             true -> {},
             false -> {
@@ -516,8 +507,7 @@ public machine test_unbounded_tagged_sum_layout_slices()
         idx: u64
     )
         requires idx <= dst.length
-        terminates by dst.length - idx
-    {
+        terminates by dst.length - idx {
         match idx == dst.length {
             true -> {},
             false -> {

@@ -17,8 +17,7 @@ machine assert_true(
     cond: bool
 )
     ensures cond
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -29,8 +28,7 @@ machine assert_true(
 
 public machine test_invalid_indexed_view_handles()
     satisfies StorageViewsAndStructureTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     check_absent(|vc|::OP_OTHER, 1, 2, 3, 4);
     check_absent(|vc|::OP_BYTE_SEQ_READ, 0, 2, 3, 0);
     check_absent(|vc|::OP_ELEM_VIEW_READ, 1, 0, 3, 0);
@@ -45,8 +43,7 @@ public machine test_invalid_indexed_view_handles()
         obligation: u64,
         value: u64
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         let access: |vc|::ViewAccess = |vc|::indexed_view_access(|vc|::IndexedViewOperation {
             kind: kind,
             source_place: source,
@@ -64,8 +61,7 @@ public machine test_invalid_indexed_view_handles()
 
 public machine test_indexed_view_access_and_captured_array_cells()
     satisfies StorageViewsAndStructureTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let wide_read: |vc|::ViewAccess = |vc|::indexed_view_access(|vc|::IndexedViewOperation {
         kind: |vc|::OP_BYTE_SEQ_READ,
         source_place: 10,
@@ -149,8 +145,7 @@ public machine test_indexed_view_access_and_captured_array_cells()
 
 public machine test_incoming_view_needs_one_exact_backing()
     satisfies StorageViewsAndStructureTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(incoming(|vc|::SRC_ORIGIN_INCOMING_SLOT, true, false, 42, 42));
     assert_true(!incoming(|vc|::SRC_ORIGIN_INCOMING_SLOT, true, true, 0, 0));
     assert_true(!incoming(|vc|::SRC_ORIGIN_INCOMING_SLOT, true, true, 42, 0));
@@ -185,8 +180,7 @@ public machine test_incoming_view_needs_one_exact_backing()
 
 public machine test_byte_predicate_stability_and_elementwise_bounds_match_rust()
     satisfies StorageViewsAndStructureTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|vc|::stable_byte_predicate_eligible(|vc|::BytePredicateSubject {
         is_boolean_literal: true,
         is_byte_seq_predicate: false,
@@ -241,8 +235,7 @@ public machine test_byte_predicate_stability_and_elementwise_bounds_match_rust()
 
 public machine test_fx_state_alignment_goal_and_call_alignment_cap_checks()
     satisfies StorageViewsAndStructureTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let proven32: |aa|::FxStateAlignmentGoal = |aa|::resolve_fx_state_alignment_goal(|aa|::FxStateAlignmentInput {
         has_single_backed_place: true,
         has_canonical_static_path: true,
@@ -330,8 +323,7 @@ public machine test_fx_state_alignment_goal_and_call_alignment_cap_checks()
 
 public machine test_view_element_arrival_dfs_and_field_shape_classification()
     satisfies StorageViewsAndStructureTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Node 0: BlockParam (local element 20) with incoming edges [1 (back-edge via subslice), 2 (entry target element 10)].
     // Node 1: OpResult(Subslice, elem 20) -> source node 0 (loop back-edge).
     // Node 2: target element 10!
@@ -485,8 +477,7 @@ public machine test_view_element_arrival_dfs_and_field_shape_classification()
 
 public machine test_view_arrives_with_element_fails_closed_on_overflow_and_oob_edge()
     satisfies StorageViewsAndStructureTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Node 0: BlockParam with 2 incoming edges [1 (target 10), 2 (non-target 30)].
     // Node 3: BlockParam with 2 incoming edges [1 (target 10), 99 (out-of-bounds)].
     let nodes: [|aa|::ArrivalPlaceNode; 4] = [
@@ -562,8 +553,7 @@ public machine test_view_arrives_with_element_fails_closed_on_overflow_and_oob_e
 
 public machine test_wired_all_views_entrypoints()
     satisfies StorageViewsAndStructureTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|entry|::views_is_borrowed_arrival_param(true, true, |vc|::ACCESS_SHARED_BORROW, false));
 
     let no_segs: [|bw|::BackingSegment; 0] = [];
@@ -584,8 +574,7 @@ public machine test_wired_all_views_entrypoints()
 
 public machine test_wired_unbounded_byte_view_slice_entrypoints()
     satisfies StorageViewsAndStructureTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Pool layout: [0..3] = "abc" (ASCII), [3..5] = UTF-8 "é" (0xC3, 0xA9), [5] = NUL (0x00), [6] = invalid UTF-8 (0xFF).
     let pool: [u8; 7] = [97u8, 98u8, 99u8, 195u8, 169u8, 0u8, 255u8];
 

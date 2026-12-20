@@ -37,8 +37,7 @@ machine policies(
     rows: @|catalog|::QualificationRows,
     left: u64
 ) -> bool
-    terminates by left
-{
+    terminates by left {
     transition {
         left == 0 -> true,
         left > rows.domains.length -> false,
@@ -77,8 +76,7 @@ public machine admits(
         ty: |places|::ScalarTypeWire,
         left: u64
     ) -> bool
-        terminates by left
-    {
+        terminates by left {
         transition {
             left == 0 || left > rows.sets.length -> false,
             rows.sets[left - 1].id == set -> carrier(rows, rows.sets[left - 1].domain, ty, rows.domain_count),
@@ -92,8 +90,7 @@ public machine admits(
         ty: |places|::ScalarTypeWire,
         left: u64
     ) -> bool
-        terminates by left
-    {
+        terminates by left {
         transition {
             left == 0 || left > rows.domains.length -> false,
             rows.domains[left - 1].id != domain -> carrier(rows, domain, ty, left - 1),
@@ -112,8 +109,7 @@ machine changes(
     bindings: @mutable Bindings,
     left: u64
 ) -> bool
-    terminates by left
-{
+    terminates by left {
     transition {
         reader.offset == bytes.length -> true,
         left == 0 -> false,
@@ -138,12 +134,12 @@ public machine complete(
     bindings: @Bindings
 ) -> bool {
     consumed(bindings, bindings.total)
+
     machine consumed(
         bindings: @Bindings,
         left: u64
     ) -> bool
-        terminates by left
-    {
+        terminates by left {
         transition {
             left == 0 -> true,
             left > bindings.changes.length || bindings.changes[left - 1].owner != 0 -> false,
@@ -178,8 +174,7 @@ public machine transfer(
         destination: u64,
         left: u64
     ) -> bool
-        terminates by left
-    {
+        terminates by left {
         transition {
             left == 0 || left > changes.length -> false,
             _ -> {
@@ -202,8 +197,7 @@ machine valid_fields(
     rows: @|catalog|::QualificationRows,
     left: u64
 ) -> bool
-    terminates by left
-{
+    terminates by left {
     transition {
         left == 0 -> true,
         left > rows.fields.length -> false,

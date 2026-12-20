@@ -8,8 +8,7 @@ public trait CompileReportingAndMetricsTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -20,8 +19,7 @@ machine assert_true(
 
 public machine test_proc_status_and_stat_parsers()
     satisfies CompileReportingAndMetricsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // "Name:\tx\nVmHWM:\t 45678 kB\n" (25 bytes)
     let status: [u8; 25] = [
         78u8,
@@ -107,8 +105,7 @@ public machine test_proc_status_and_stat_parsers()
 
 public machine test_rate_tiers_flows_and_saved_program_policy()
     satisfies CompileReportingAndMetricsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     match |crm|::classify_rate_tier(250000000u64) {
         |crm|::RateDisplayTier::MillionsNoDecimal -> {},
         _ -> {
@@ -170,8 +167,7 @@ public machine test_rate_tiers_flows_and_saved_program_policy()
 
 public machine test_reporting_metrics_rate_and_outcome_twins()
     satisfies CompileReportingAndMetricsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Positive twins: exact throughput rates, tier classification, and saved-program exit codes.
     assert_true(|crm|::compute_units_per_second(5000u64, 1000u64) == 5000000u64);
     assert_true(|crm|::compute_units_per_second(250u64, 500000u64) == 500u64);

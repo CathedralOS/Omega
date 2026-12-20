@@ -83,8 +83,7 @@ public trait TargetProvidersTests {
 public data TargetProvidersTestFn = machine(bufs: @mutable TargetProvidersTestBufs) crashes? Trap;
 
 public machine with_target_providers_bufs<const Test: TargetProvidersTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: TargetProvidersTestBufs;
     Test(@mutable bufs);
 }
@@ -92,8 +91,7 @@ public machine with_target_providers_bufs<const Test: TargetProvidersTestFn>()
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         _ -> {
@@ -183,8 +181,7 @@ public machine test_headers_and_invocation_rows(
     bufs: @mutable TargetProvidersTestBufs
 )
     satisfies TargetProvidersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let receivers: [|si|::ReceiverApplicationSpec; 2] = [
         |si|::ReceiverApplicationSpec {
             application_id: ID_CHILD,
@@ -444,8 +441,7 @@ public machine test_roster_specializations_and_inherited_receiver(
     bufs: @mutable TargetProvidersTestBufs
 )
     satisfies TargetProvidersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let receivers: [|si|::ReceiverApplicationSpec; 2] = [
         |si|::ReceiverApplicationSpec {
             application_id: ID_CHILD,
@@ -658,8 +654,7 @@ public machine test_composition_cycles_and_independent_providers(
     bufs: @mutable TargetProvidersTestBufs
 )
     satisfies TargetProvidersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let receivers: [|si|::ReceiverApplicationSpec; 2] = [
         |si|::ReceiverApplicationSpec {
             application_id: ID_SERVICE_A,
@@ -1203,8 +1198,7 @@ public machine test_entry_ceilings_sibling_isolation_and_native_leaf_cycles(
     bufs: @mutable TargetProvidersTestBufs
 )
     satisfies TargetProvidersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let receivers: [|si|::ReceiverApplicationSpec; 2] = [
         |si|::ReceiverApplicationSpec {
             application_id: ID_SERVICE_A,
@@ -1598,8 +1592,7 @@ public machine test_folded_constants_schemas_and_admission(
     bufs: @mutable TargetProvidersTestBufs
 )
     satisfies TargetProvidersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let receivers: [|si|::ReceiverApplicationSpec; 1] = [|si|::ReceiverApplicationSpec { application_id: ID_SERVICE_A, trait_name_id: ID_SERVICE_A, has_trait_package: false, trait_package_key: |si|::digest_zero(), arg_count: 0u64, lifetime_arg_count: 0u64, req_start: 0u64, req_len: 1u64 }];
     let receiver_reqs: [u64; 1] = [ID_SERVICE_A_RUN];
     let methods: [|si|::ServiceMethodSpec; 1] = [|si|::ServiceMethodSpec { name_id: ID_RUN, requirement_owner_id: ID_SERVICE_A, requirement_identity: ID_SERVICE_A_RUN, parameter_count: 0u64, invocations_start: 0u64, invocations_len: 0u64 }];
@@ -1821,8 +1814,7 @@ public machine test_target_providers_fail_closed_guards(
     bufs: @mutable TargetProvidersTestBufs
 )
     satisfies TargetProvidersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_groups: [|sel|::ProviderInstanceRequirementGroup; 0] = [];
     let empty_insts: [|sel|::RequiredProviderInstance; 0] = [];
     let empty_reqs: [u64; 0] = [];
@@ -2185,8 +2177,7 @@ machine fill_u64_val(
     val: u64
 )
     requires idx <= arr.length
-    terminates by arr.length - idx
-{
+    terminates by arr.length - idx {
     transition idx < arr.length {
         true -> {
             arr[idx] = val;
@@ -2200,8 +2191,7 @@ public machine test_wired_target_providers_entrypoints(
     bufs: @mutable TargetProvidersTestBufs
 )
     satisfies TargetProvidersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let cok: |comp|::CompositionResult = |tp|::target_providers_comp_ok();
     require_true(cok.status == |comp|::COMP_OK);
 
@@ -2226,8 +2216,7 @@ machine fill_rev_dup_installations(
     idx: u64
 )
     requires arr.length == 48u64 && idx <= 48u64
-    terminates by 48u64 - idx
-{
+    terminates by 48u64 - idx {
     transition idx < 48u64 {
         true -> {
             let key: u64 = 24u64 - (idx % 24u64);
@@ -2249,8 +2238,7 @@ machine verify_sorted_installations_24(
 )
     requires arr.length >= 24u64 && idx <= 24u64
     terminates by 24u64 - idx
-    crashes? Trap
-{
+    crashes? Trap {
     transition idx < 24u64 {
         true -> {
             let expected_key: u64 = idx + 1u64;
@@ -2269,8 +2257,7 @@ machine fill_rev_dup_boundaries(
     idx: u64
 )
     requires decls.length == 48u64 && calls.length == 96u64 && services.length == 48u64 && svc_calls.length == 96u64 && idx <= 48u64
-    terminates by 48u64 - idx
-{
+    terminates by 48u64 - idx {
     transition idx < 48u64 {
         true -> {
             let bid: u64 = idx + 1u64;
@@ -2300,8 +2287,7 @@ machine verify_sorted_inv_48(
 )
     requires slots.length >= 48u64 && entries.length >= 48u64 && idx <= 48u64
     terminates by 48u64 - idx
-    crashes? Trap
-{
+    crashes? Trap {
     transition idx < 48u64 {
         true -> {
             require_true(slots[idx] == 501u64 + idx);
@@ -2319,8 +2305,7 @@ machine fill_folded_16_plans_and_32_deps(
     idx: u64
 )
     requires plans.length == 16u64 && rows.length == 16u64 && deps.length == 32u64 && idx <= 16u64
-    terminates by 16u64 - idx
-{
+    terminates by 16u64 - idx {
     transition idx < 16u64 {
         true -> {
             let rev: u64 = 16u64 - idx;
@@ -2387,8 +2372,7 @@ machine verify_sorted_preimages_16(
 )
     requires arr.length >= 16u64 && idx <= 16u64
     terminates by 16u64 - idx
-    crashes? Trap
-{
+    crashes? Trap {
     transition idx < 16u64 {
         true -> {
             require_true(arr[idx].w0 == 1001u64 + idx);
@@ -2402,8 +2386,7 @@ public machine test_heapsort_and_buffered_compaction_48(
     bufs: @mutable TargetProvidersTestBufs
 )
     satisfies TargetProvidersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Heapsort + dedup 48 reversed/duplicated installations -> 24 strictly sorted unique entries.
     mutable installs_48: [|sel|::ProviderInstallationSelection; 48];
     fill_rev_dup_installations(@mutable installs_48[..], 0u64);
@@ -2487,8 +2470,7 @@ machine fill_unbounded_sync_fixture(
     requires plans.length >= 80u64 && receivers.length >= 80u64 && methods.length >= 320u64
     requires rows.length >= 320u64 && checked_row_facts.length >= 320u64 && checked_targets.length >= 80u64
     requires plan_index <= 80u64
-    terminates by 80u64 - plan_index
-{
+    terminates by 80u64 - plan_index {
     transition plan_index < 80u64 {
         false -> {},
         true -> {
@@ -2577,8 +2559,7 @@ machine fill_unbounded_sync_fixture(
     )
         requires plan_index < 80u64 && row_base <= 316u64 && methods.length >= 320u64 && rows.length >= 320u64 && checked_row_facts.length >= 320u64
         requires slot_offset <= 4u64
-        terminates by 4u64 - slot_offset
-    {
+        terminates by 4u64 - slot_offset {
         transition slot_offset < 4u64 {
             false -> {},
             true -> {
@@ -2618,8 +2599,7 @@ public machine test_unbounded_synchronous_composition_slices(
     bufs: @mutable TargetProvidersTestBufs
 )
     satisfies TargetProvidersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(bufs.preimages.length == 16u64);
 
     // 80 plans (> 64 legacy SyncScratch cap) and 320 row nodes (> 256 legacy SyncScratch cap).
@@ -2779,8 +2759,7 @@ machine fill_unbounded_inventory_chain(
     requires boundaries.length >= 80u64 && boundary_calls.length >= 80u64
     requires services.length >= 80u64 && sync_service_calls.length >= 80u64
     requires machine_index <= 160u64
-    terminates by 160u64 - machine_index
-{
+    terminates by 160u64 - machine_index {
     transition machine_index < 160u64 {
         false -> {},
         true -> {
@@ -2842,8 +2821,7 @@ machine verify_unbounded_inventory_80(
 )
     requires slots.length >= 80u64 && entries.length >= 80u64 && slot_index <= 80u64
     terminates by 80u64 - slot_index
-    crashes? Trap
-{
+    crashes? Trap {
     transition slot_index < 80u64 {
         false -> {},
         true -> {
@@ -2864,8 +2842,7 @@ machine fill_unbounded_selection_rows(
 )
     requires rows.length >= 140u64 && receiver_reqs.length >= 140u64 && candidates.length >= 140u64 && callables.length >= 140u64 && headers.length >= 140u64
     requires row_index <= 140u64
-    terminates by 140u64 - row_index
-{
+    terminates by 140u64 - row_index {
     transition row_index < 140u64 {
         false -> {},
         true -> {
@@ -2921,8 +2898,7 @@ public machine test_unbounded_target_providers_selections_and_inventory_slices(
     bufs: @mutable TargetProvidersTestBufs
 )
     satisfies TargetProvidersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(bufs.preimages.length == 16u64);
 
     // 1. Inventory DFS over 160 machines (> 128 legacy cap) collecting 80 unique boundary slots & services (> 64 legacy cap).
@@ -3094,8 +3070,7 @@ public machine test_wired_unbounded_composition_and_admission_slices(
     bufs: @mutable TargetProvidersTestBufs
 )
     satisfies TargetProvidersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(bufs.preimages.length == 16u64);
     let receivers: [|si|::ReceiverApplicationSpec; 1] = [|si|::ReceiverApplicationSpec { application_id: ID_SERVICE_A, trait_name_id: ID_SERVICE_A, has_trait_package: false, trait_package_key: |si|::digest_zero(), arg_count: 0u64, lifetime_arg_count: 0u64, req_start: 0u64, req_len: 1u64 }];
     let receiver_reqs: [u64; 1] = [ID_SERVICE_A_RUN];

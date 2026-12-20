@@ -471,8 +471,7 @@ public machine atomic_event_modifies_resident(
 public machine atomic_event_expected_operands(
     ev: u8
 ) -> u8
-    ensures result <= 2u8
-{
+    ensures result <= 2u8 {
     match ev == ATOMIC_EV_LOAD {
         true -> 0u8,
         false ->
@@ -657,8 +656,7 @@ machine resolve_scalar_loop(
 ) -> MemResolvedScalar
     requires limit <= defs.length
     requires idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     match idx < limit {
         false -> MemResolvedScalar { found: false, vreg: 0u32, scalar_type: 0u8 },
         true -> {
@@ -695,8 +693,7 @@ machine resolve_wide_loop(
 ) -> MemResolvedWide
     requires limit <= wdefs.length
     requires idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     match idx < limit {
         false -> MemResolvedWide { found: false, slot_index: 0u32, scalar_type: 0u8 },
         true -> {
@@ -2183,8 +2180,7 @@ machine register_op_constraint_key(
 machine register_op_expected_input_count(
     op_kind: u8
 ) -> u8
-    ensures result <= 2u8
-{
+    ensures result <= 2u8 {
     match op_kind == REG_OP_CONTROL_WRITE || op_kind == REG_OP_SYSTEM_WRITE || op_kind == REG_OP_PORT_READ8 || op_kind == REG_OP_PORT_READ16 || op_kind == REG_OP_PORT_READ32
             || op_kind == REG_OP_MSR_READ {
         true -> 1u8,

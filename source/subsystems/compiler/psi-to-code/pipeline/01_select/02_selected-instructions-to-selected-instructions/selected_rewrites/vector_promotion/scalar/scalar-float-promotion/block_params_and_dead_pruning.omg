@@ -120,8 +120,7 @@ machine inspect_block_incoming_edges(
     all_reg_transport_mask: u64
 ) -> FloatBlockEdgeSummary
     requires edge_index <= edges.length
-    terminates by edges.length - edge_index
-{
+    terminates by edges.length - edge_index {
     transition (edge_index < edges.length) {
         false -> FloatBlockEdgeSummary {
                 valid: has_any_edge,
@@ -168,8 +167,7 @@ machine find_next_candidate_for_block(
     requires candidate_index <= candidates.length
     requires best_index <= candidates.length
     ensures result <= candidates.length
-    terminates by candidates.length - candidate_index
-{
+    terminates by candidates.length - candidate_index {
     transition (candidate_index < candidates.length) {
         false -> best_index,
         true -> {
@@ -213,8 +211,7 @@ machine emit_sorted_block_float_params(
     requires added_for_block <= MAX_FLOAT_PARAMS_PER_BLOCK
     requires out_cursor <= planned_out.length
     ensures result <= planned_out.length
-    terminates by MAX_FLOAT_PARAMS_PER_BLOCK - added_for_block
-{
+    terminates by MAX_FLOAT_PARAMS_PER_BLOCK - added_for_block {
     transition (added_for_block < MAX_FLOAT_PARAMS_PER_BLOCK) {
         false -> out_cursor,
         true -> {
@@ -278,8 +275,7 @@ machine plan_scalar_float_block_params_step(
     requires out_cursor <= planned_out.length
     ensures result <= planned_out.length
     terminates by
-    blocks.length - block_index
-{
+    blocks.length - block_index {
     transition (block_index < blocks.length) {
         false -> out_cursor,
         true -> {
@@ -377,8 +373,7 @@ machine is_active_promoted_param(
     param_index: u64
 ) -> bool
     requires param_index <= promoted.length
-    terminates by promoted.length - param_index
-{
+    terminates by promoted.length - param_index {
     transition (param_index < promoted.length) {
         false -> false,
         true -> {
@@ -397,8 +392,7 @@ machine register_used_by_slice(
     use_index: u64
 ) -> bool
     requires use_index <= used_registers.length
-    terminates by used_registers.length - use_index
-{
+    terminates by used_registers.length - use_index {
     transition (use_index < used_registers.length) {
         false -> false,
         true -> {
@@ -417,8 +411,7 @@ machine register_used_by_non_self_edge(
     binding_index: u64
 ) -> bool
     requires binding_index <= edge_bindings.length
-    terminates by edge_bindings.length - binding_index
-{
+    terminates by edge_bindings.length - binding_index {
     transition (binding_index < edge_bindings.length) {
         false -> false,
         true -> {
@@ -444,8 +437,7 @@ machine mark_dead_edges_for_param(
     marked_count: u32
 ) -> u32
     requires binding_index <= edge_bindings.length
-    terminates by edge_bindings.length - binding_index
-{
+    terminates by edge_bindings.length - binding_index {
     transition (binding_index < edge_bindings.length) {
         false -> marked_count,
         true -> {
@@ -482,8 +474,7 @@ machine collect_dead_flags_round(
     param_index: u64
 )
     requires param_index <= promoted.length
-    terminates by promoted.length - param_index
-{
+    terminates by promoted.length - param_index {
     transition (param_index < promoted.length) {
         false -> {},
         true -> {
@@ -514,8 +505,7 @@ machine apply_dead_flags_round(
     edges_acc: u32
 ) -> PruneRoundResult
     requires param_index <= promoted.length
-    terminates by promoted.length - param_index
-{
+    terminates by promoted.length - param_index {
     transition (param_index < promoted.length) {
         false -> PruneRoundResult { newly_pruned: pruned_acc, newly_marked_edges: edges_acc },
         true -> {
@@ -558,8 +548,7 @@ machine prune_dead_promoted_gpr_params_loop(
     total_marked_edges: u32,
     iterations_done: u32
 ) -> DeadParamPruneSummary
-    terminates by remaining_rounds
-{
+    terminates by remaining_rounds {
     transition (remaining_rounds > 0u64) {
         false -> DeadParamPruneSummary {
                 pruned_param_count: total_pruned,
@@ -616,8 +605,7 @@ public machine build_float_param_csr_offsets(
     offsets_out: @mutable [u64]
 )
     requires block_count <= 4096u64 && block_count + 1u64 <= offsets_out.length
-    requires planned_count <= planned_params.length
-{
+    requires planned_count <= planned_params.length {
     offsets_out[0u64] = 0u64;
     fill_block_offsets(block_count, planned_params, planned_count, offsets_out, 0u64, 0u64);
 
@@ -629,8 +617,7 @@ public machine build_float_param_csr_offsets(
     ) -> u64
         requires planned_count <= planned_params.length && cursor <= planned_count
         ensures result <= planned_count
-        terminates by planned_count - cursor
-    {
+        terminates by planned_count - cursor {
         transition cursor < planned_count {
             false -> cursor,
             true ->
@@ -652,8 +639,7 @@ public machine build_float_param_csr_offsets(
         requires block_count <= 4096u64 && block_count + 1u64 <= offsets_out.length
         requires planned_count <= planned_params.length && cursor <= planned_count
         requires block_index <= block_count
-        terminates by block_count - block_index
-    {
+        terminates by block_count - block_index {
         transition block_index < block_count {
             false -> {},
             true -> {

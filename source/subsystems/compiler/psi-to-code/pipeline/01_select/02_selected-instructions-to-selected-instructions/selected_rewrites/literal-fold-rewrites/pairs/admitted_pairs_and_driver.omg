@@ -118,8 +118,7 @@ machine find_constraint_row_loop(
     idx: u64
 ) -> u64
     requires idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     transition idx < rows.length {
         false -> rows.length,
         true -> {
@@ -142,8 +141,7 @@ machine select_admitted_loop(
     out_count: u64
 ) -> SelectAdmittedPairsResult
     requires idx <= rule_count && rule_count <= rules.length && out_count <= out_pairs.length
-    terminates by rule_count - idx
-{
+    terminates by rule_count - idx {
     transition idx < rule_count {
         false -> SelectAdmittedPairsResult {
                 status: LF_OK,
@@ -281,8 +279,7 @@ machine for_consumer_loop(
     found_idx: u64
 ) -> AdmittedPairLookup
     requires idx <= pair_count && pair_count <= pairs.length
-    terminates by pair_count - idx
-{
+    terminates by pair_count - idx {
     transition idx < pair_count {
         false -> AdmittedPairLookup { found: found_any, index: found_idx },
         true -> {
@@ -328,8 +325,7 @@ machine for_position_loop(
     idx: u64
 ) -> AdmittedPairLookup
     requires idx <= pair_count && pair_count <= pairs.length
-    terminates by pair_count - idx
-{
+    terminates by pair_count - idx {
     transition idx < pair_count {
         false -> AdmittedPairLookup { found: false, index: 0u64 },
         true -> {
@@ -365,8 +361,7 @@ machine for_consumer_row_loop(
     idx: u64
 ) -> AdmittedPairLookup
     requires idx <= pair_count && pair_count <= pairs.length
-    terminates by pair_count - idx
-{
+    terminates by pair_count - idx {
     transition idx < pair_count {
         false -> AdmittedPairLookup { found: false, index: 0u64 },
         true -> {
@@ -446,8 +441,7 @@ machine fixed_point_loop(
     total_usage: WorkUsage
 ) -> SelectedLoweringCustodySummary
     requires idx <= attempt_count && attempt_count <= attempts.length
-    terminates by attempt_count - idx
-{
+    terminates by attempt_count - idx {
     let zero_usage: WorkUsage = WorkUsage { steps: 0u64, candidates: 0u64, commits: 0u64 };
     transition idx >= attempt_count {
         true ->

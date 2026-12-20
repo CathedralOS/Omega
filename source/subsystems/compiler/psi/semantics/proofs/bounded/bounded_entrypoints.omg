@@ -396,8 +396,7 @@ public machine pa_roster_record(
 ) -> u64
     requires indices.length == props.length
     requires count <= indices.length
-    ensures result <= indices.length
-{
+    ensures result <= indices.length {
     |pat|::roster_record(indices, props, count, index, prop_id)
 }
 
@@ -410,8 +409,7 @@ public machine pa_prop_eq_slice(
     rhs_stack: @mutable [u32],
     max_steps: u64
 ) -> bool
-    requires lhs_stack.length == rhs_stack.length
-{
+    requires lhs_stack.length == rhs_stack.length {
     |pat|::prop_eq_slice(props, prop_children, left_id, right_id, lhs_stack, rhs_stack, max_steps)
 }
 
@@ -441,8 +439,7 @@ public machine pa_verify_proof_dag_slice(
 ) -> |pat|::TraversalAcceptance
     requires amb_idx.length == amb_prop.length
     requires ax_idx.length == ax_prop.length
-    requires prop_lhs_stack.length == prop_rhs_stack.length
-{
+    requires prop_lhs_stack.length == prop_rhs_stack.length {
     |pat|::verify_proof_dag_slice(
         props,
         prop_children,

@@ -43,7 +43,6 @@ public machine top_level_template_subjects_insert_slices(
     name_id: u64,
     subject_symbol: u32
 ) -> |dcm|::TemplateSubjectsInsertResult
-    ensures result.state.row_count <= rows.length || !result.ok
-{
+    ensures result.state.row_count <= rows.length || !result.ok {
     |dcm|::template_subjects_insert_slices(state, rows, slots, name_id, subject_symbol)
 }

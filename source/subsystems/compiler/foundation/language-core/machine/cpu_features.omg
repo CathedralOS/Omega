@@ -108,8 +108,7 @@ machine bytes_equal(
     left_bytes: @[u8],
     right_bytes: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition left_bytes.length != right_bytes.length {
         true -> false,
         _ -> compare_from(left_bytes, right_bytes, 0u64)
@@ -122,8 +121,7 @@ machine bytes_equal(
     ) -> bool
         requires left_bytes.length == right_bytes.length, byte_index <= left_bytes.length
         reaches none
-        terminates by left_bytes.length - byte_index
-    {
+        terminates by left_bytes.length - byte_index {
         transition {
             byte_index >= left_bytes.length -> true,
             left_bytes[byte_index] != right_bytes[byte_index] -> false,
@@ -135,8 +133,7 @@ machine bytes_equal(
 machine count_set_bits_u32(
     value: u32
 ) -> u64
-    reaches none
-{
+    reaches none {
     step(value, 0u64, 0u64)
 
     machine step(
@@ -146,8 +143,7 @@ machine count_set_bits_u32(
     ) -> u64
         requires bit_index <= 32u64, total_count <= bit_index
         reaches none
-        terminates by 32u64 - bit_index
-    {
+        terminates by 32u64 - bit_index {
         transition bit_index >= 32u64 {
             true -> total_count,
             _ -> {
@@ -166,8 +162,7 @@ machine count_set_bits_u32(
 public machine x86_feature_source_case(
     feature: u8
 ) -> @[u8]
-    reaches none
-{
+    reaches none {
     match feature {
         0u8 -> "Sse2",
         1u8 -> "Sse3",
@@ -195,8 +190,7 @@ public machine x86_feature_source_case(
 public machine x86_feature_name(
     feature: u8
 ) -> @[u8]
-    reaches none
-{
+    reaches none {
     match feature {
         0u8 -> "sse2",
         1u8 -> "sse3",
@@ -225,8 +219,7 @@ public machine x86_feature_name(
 public machine x86_feature_tag(
     feature: u8
 ) -> u8
-    reaches none
-{
+    reaches none {
     match feature {
         5u8 -> 1u8,
         7u8 -> 2u8,
@@ -254,8 +247,7 @@ public machine x86_feature_tag(
 public machine x86_feature_bit(
     feature: u8
 ) -> u32
-    reaches none
-{
+    reaches none {
     let feature_tag: u8 = x86_feature_tag(feature);
     transition feature_tag >= 1u8 && feature_tag <= 19u8 {
         true -> (1u32 << ((feature_tag - 1u8) as u32)),
@@ -266,8 +258,7 @@ public machine x86_feature_bit(
 public machine x86_feature_from_tag(
     tag: u8
 ) -> CpuFeatureCodeResult
-    reaches none
-{
+    reaches none {
     match tag {
         1u8 -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_AVX },
         2u8 -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_FMA3 },
@@ -295,8 +286,7 @@ public machine x86_feature_from_tag(
 public machine x86_feature_from_source_case(
     source_case_name: @[u8]
 ) -> CpuFeatureCodeResult
-    reaches none
-{
+    reaches none {
     transition {
         bytes_equal(source_case_name, "Sse2") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_SSE2 },
         bytes_equal(source_case_name, "Sse3") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_SSE3 },
@@ -324,8 +314,7 @@ public machine x86_feature_from_source_case(
 public machine x86_feature_from_name(
     feature_name: @[u8]
 ) -> CpuFeatureCodeResult
-    reaches none
-{
+    reaches none {
     transition {
         bytes_equal(feature_name, "sse2") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_SSE2 },
         bytes_equal(feature_name, "sse3") -> CpuFeatureCodeResult { found: true, feature: X86_FEATURE_SSE3 },
@@ -354,31 +343,27 @@ public machine x86_feature_from_name(
 
 public machine x86_feature_set_empty(
 ) -> X86FeatureSet
-    reaches none
-{
+    reaches none {
     X86FeatureSet { bits: 0u32 }
 }
 
 public machine x86_feature_set_baseline_x86_64(
 ) -> X86FeatureSet
-    reaches none
-{
+    reaches none {
     x86_feature_set_from_feature(X86_FEATURE_SSE2)
 }
 
 public machine x86_feature_set_from_feature(
     feature: u8
 ) -> X86FeatureSet
-    reaches none
-{
+    reaches none {
     X86FeatureSet { bits: x86_feature_bit(feature) }
 }
 
 public machine x86_feature_set_from_slice(
     features: @[u8]
 ) -> X86FeatureSet
-    reaches none
-{
+    reaches none {
     collect(features, 0u64, 0u32)
 
     machine collect(
@@ -388,8 +373,7 @@ public machine x86_feature_set_from_slice(
     ) -> X86FeatureSet
         requires feature_index <= features.length
         reaches none
-        terminates by features.length - feature_index
-    {
+        terminates by features.length - feature_index {
         transition feature_index >= features.length {
             true -> X86FeatureSet { bits: accumulated_bits },
             _ -> collect(features, feature_index + 1u64, accumulated_bits | x86_feature_bit(features[feature_index]))
@@ -400,8 +384,7 @@ public machine x86_feature_set_from_slice(
 public machine x86_feature_set_is_empty(
     feature_set: X86FeatureSet
 ) -> bool
-    reaches none
-{
+    reaches none {
     feature_set.bits == 0u32
 }
 
@@ -409,8 +392,7 @@ public machine x86_feature_set_with(
     feature_set: X86FeatureSet,
     feature: u8
 ) -> X86FeatureSet
-    reaches none
-{
+    reaches none {
     X86FeatureSet { bits: feature_set.bits | x86_feature_bit(feature) }
 }
 
@@ -418,8 +400,7 @@ public machine x86_feature_set_without(
     feature_set: X86FeatureSet,
     feature: u8
 ) -> X86FeatureSet
-    reaches none
-{
+    reaches none {
     X86FeatureSet { bits: feature_set.bits & ~x86_feature_bit(feature) }
 }
 
@@ -427,8 +408,7 @@ public machine x86_feature_set_union(
     left_set: X86FeatureSet,
     right_set: X86FeatureSet
 ) -> X86FeatureSet
-    reaches none
-{
+    reaches none {
     X86FeatureSet { bits: left_set.bits | right_set.bits }
 }
 
@@ -436,24 +416,21 @@ public machine x86_feature_set_contains(
     feature_set: X86FeatureSet,
     feature: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     (feature_set.bits & x86_feature_bit(feature)) != 0u32
 }
 
 public machine x86_feature_set_count(
     feature_set: X86FeatureSet
 ) -> u64
-    reaches none
-{
+    reaches none {
     count_set_bits_u32(feature_set.bits)
 }
 
 public machine x86_feature_set_with_implied(
     feature_set: X86FeatureSet
 ) -> X86FeatureSet
-    reaches none
-{
+    reaches none {
     let avx512_extensions: u32 = x86_feature_bit(X86_FEATURE_AVX512BW) | x86_feature_bit(X86_FEATURE_AVX512DQ) | x86_feature_bit(X86_FEATURE_AVX512_VNNI) | x86_feature_bit(X86_FEATURE_AVX512VL);
     let after_avx512f: u32 = match (feature_set.bits & avx512_extensions) != 0u32 {
         true -> feature_set.bits | x86_feature_bit(X86_FEATURE_AVX512F),
@@ -500,8 +477,7 @@ public machine x86_feature_set_satisfies(
     available_features: X86FeatureSet,
     required_features: X86FeatureSet
 ) -> bool
-    reaches none
-{
+    reaches none {
     let available_bits: u32 = x86_feature_set_with_implied(available_features).bits;
     let required_bits: u32 = x86_feature_set_with_implied(required_features).bits;
     (required_bits & ~available_bits) == 0u32
@@ -511,8 +487,7 @@ public machine x86_feature_set_missing_for(
     available_features: X86FeatureSet,
     required_features: X86FeatureSet
 ) -> X86FeatureSet
-    reaches none
-{
+    reaches none {
     let available_bits: u32 = x86_feature_set_with_implied(available_features).bits;
     let required_bits: u32 = x86_feature_set_with_implied(required_features).bits;
     X86FeatureSet { bits: required_bits & ~available_bits }
@@ -523,8 +498,7 @@ public machine x86_feature_set_missing_for(
 public machine aarch64_feature_source_case(
     feature: u8
 ) -> @[u8]
-    reaches none
-{
+    reaches none {
     match feature {
         0u8 -> "Neon",
         1u8 -> "DotProd",
@@ -538,8 +512,7 @@ public machine aarch64_feature_source_case(
 public machine aarch64_feature_name(
     feature: u8
 ) -> @[u8]
-    reaches none
-{
+    reaches none {
     match feature {
         0u8 -> "neon",
         1u8 -> "dotprod",
@@ -553,8 +526,7 @@ public machine aarch64_feature_name(
 public machine aarch64_feature_tag(
     feature: u8
 ) -> u8
-    reaches none
-{
+    reaches none {
     match feature {
         0u8 -> 1u8,
         1u8 -> 2u8,
@@ -568,8 +540,7 @@ public machine aarch64_feature_tag(
 public machine aarch64_feature_bit(
     feature: u8
 ) -> u32
-    reaches none
-{
+    reaches none {
     let feature_tag: u8 = aarch64_feature_tag(feature);
     transition feature_tag >= 1u8 && feature_tag <= 5u8 {
         true -> (1u32 << ((feature_tag - 1u8) as u32)),
@@ -580,8 +551,7 @@ public machine aarch64_feature_bit(
 public machine aarch64_feature_from_tag(
     tag: u8
 ) -> CpuFeatureCodeResult
-    reaches none
-{
+    reaches none {
     match tag {
         1u8 -> CpuFeatureCodeResult { found: true, feature: AARCH64_FEATURE_NEON },
         2u8 -> CpuFeatureCodeResult { found: true, feature: AARCH64_FEATURE_DOT_PROD },
@@ -595,8 +565,7 @@ public machine aarch64_feature_from_tag(
 public machine aarch64_feature_from_source_case(
     source_case_name: @[u8]
 ) -> CpuFeatureCodeResult
-    reaches none
-{
+    reaches none {
     transition {
         bytes_equal(source_case_name, "Neon") -> CpuFeatureCodeResult { found: true, feature: AARCH64_FEATURE_NEON },
         bytes_equal(source_case_name, "DotProd") -> CpuFeatureCodeResult { found: true, feature: AARCH64_FEATURE_DOT_PROD },
@@ -610,8 +579,7 @@ public machine aarch64_feature_from_source_case(
 public machine aarch64_feature_from_name(
     feature_name: @[u8]
 ) -> CpuFeatureCodeResult
-    reaches none
-{
+    reaches none {
     transition {
         bytes_equal(feature_name, "neon") -> CpuFeatureCodeResult { found: true, feature: AARCH64_FEATURE_NEON },
         bytes_equal(feature_name, "dotprod") -> CpuFeatureCodeResult { found: true, feature: AARCH64_FEATURE_DOT_PROD },
@@ -626,22 +594,19 @@ public machine aarch64_feature_from_name(
 
 public machine aarch64_feature_set_empty(
 ) -> Aarch64FeatureSet
-    reaches none
-{
+    reaches none {
     Aarch64FeatureSet { bits: 0u32 }
 }
 
 public machine aarch64_feature_set_baseline_aarch64(
 ) -> Aarch64FeatureSet
-    reaches none
-{
+    reaches none {
     aarch64_feature_set_from_feature(AARCH64_FEATURE_NEON)
 }
 
 public machine aarch64_feature_set_baseline_macos_arm64(
 ) -> Aarch64FeatureSet
-    reaches none
-{
+    reaches none {
     Aarch64FeatureSet {
         bits: aarch64_feature_bit(AARCH64_FEATURE_NEON) | aarch64_feature_bit(AARCH64_FEATURE_DOT_PROD) | aarch64_feature_bit(AARCH64_FEATURE_PMULL) | aarch64_feature_bit(AARCH64_FEATURE_SHA3)
     }
@@ -650,16 +615,14 @@ public machine aarch64_feature_set_baseline_macos_arm64(
 public machine aarch64_feature_set_from_feature(
     feature: u8
 ) -> Aarch64FeatureSet
-    reaches none
-{
+    reaches none {
     Aarch64FeatureSet { bits: aarch64_feature_bit(feature) }
 }
 
 public machine aarch64_feature_set_from_slice(
     features: @[u8]
 ) -> Aarch64FeatureSet
-    reaches none
-{
+    reaches none {
     collect(features, 0u64, 0u32)
 
     machine collect(
@@ -669,8 +632,7 @@ public machine aarch64_feature_set_from_slice(
     ) -> Aarch64FeatureSet
         requires feature_index <= features.length
         reaches none
-        terminates by features.length - feature_index
-    {
+        terminates by features.length - feature_index {
         transition feature_index >= features.length {
             true -> Aarch64FeatureSet { bits: accumulated_bits },
             _ -> collect(features, feature_index + 1u64, accumulated_bits | aarch64_feature_bit(features[feature_index]))
@@ -681,8 +643,7 @@ public machine aarch64_feature_set_from_slice(
 public machine aarch64_feature_set_is_empty(
     feature_set: Aarch64FeatureSet
 ) -> bool
-    reaches none
-{
+    reaches none {
     feature_set.bits == 0u32
 }
 
@@ -690,8 +651,7 @@ public machine aarch64_feature_set_with(
     feature_set: Aarch64FeatureSet,
     feature: u8
 ) -> Aarch64FeatureSet
-    reaches none
-{
+    reaches none {
     Aarch64FeatureSet { bits: feature_set.bits | aarch64_feature_bit(feature) }
 }
 
@@ -699,8 +659,7 @@ public machine aarch64_feature_set_without(
     feature_set: Aarch64FeatureSet,
     feature: u8
 ) -> Aarch64FeatureSet
-    reaches none
-{
+    reaches none {
     Aarch64FeatureSet { bits: feature_set.bits & ~aarch64_feature_bit(feature) }
 }
 
@@ -708,8 +667,7 @@ public machine aarch64_feature_set_union(
     left_set: Aarch64FeatureSet,
     right_set: Aarch64FeatureSet
 ) -> Aarch64FeatureSet
-    reaches none
-{
+    reaches none {
     Aarch64FeatureSet { bits: left_set.bits | right_set.bits }
 }
 
@@ -717,24 +675,21 @@ public machine aarch64_feature_set_contains(
     feature_set: Aarch64FeatureSet,
     feature: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     (feature_set.bits & aarch64_feature_bit(feature)) != 0u32
 }
 
 public machine aarch64_feature_set_count(
     feature_set: Aarch64FeatureSet
 ) -> u64
-    reaches none
-{
+    reaches none {
     count_set_bits_u32(feature_set.bits)
 }
 
 public machine aarch64_feature_set_with_implied(
     feature_set: Aarch64FeatureSet
 ) -> Aarch64FeatureSet
-    reaches none
-{
+    reaches none {
     transition feature_set.bits != 0u32 {
         true -> Aarch64FeatureSet {
                 bits: feature_set.bits | aarch64_feature_bit(AARCH64_FEATURE_NEON)
@@ -747,8 +702,7 @@ public machine aarch64_feature_set_satisfies(
     available_features: Aarch64FeatureSet,
     required_features: Aarch64FeatureSet
 ) -> bool
-    reaches none
-{
+    reaches none {
     let available_bits: u32 = aarch64_feature_set_with_implied(available_features).bits;
     let required_bits: u32 = aarch64_feature_set_with_implied(required_features).bits;
     (required_bits & ~available_bits) == 0u32
@@ -758,8 +712,7 @@ public machine aarch64_feature_set_missing_for(
     available_features: Aarch64FeatureSet,
     required_features: Aarch64FeatureSet
 ) -> Aarch64FeatureSet
-    reaches none
-{
+    reaches none {
     let available_bits: u32 = aarch64_feature_set_with_implied(available_features).bits;
     let required_bits: u32 = aarch64_feature_set_with_implied(required_features).bits;
     Aarch64FeatureSet { bits: required_bits & ~available_bits }
@@ -770,32 +723,28 @@ public machine aarch64_feature_set_missing_for(
 public machine cpu_feature_x86_64(
     feature: u8
 ) -> CpuFeature
-    reaches none
-{
+    reaches none {
     CpuFeature { architecture: CPU_ARCH_X86_64, feature: feature }
 }
 
 public machine cpu_feature_aarch64(
     feature: u8
 ) -> CpuFeature
-    reaches none
-{
+    reaches none {
     CpuFeature { architecture: CPU_ARCH_AARCH64, feature: feature }
 }
 
 public machine cpu_feature_architecture(
     cpu_feature: CpuFeature
 ) -> u8
-    reaches none
-{
+    reaches none {
     cpu_feature.architecture
 }
 
 public machine cpu_feature_tags(
     cpu_feature: CpuFeature
 ) -> CpuFeatureTags
-    reaches none
-{
+    reaches none {
     transition cpu_feature.architecture == CPU_ARCH_X86_64 {
         true -> CpuFeatureTags {
                 architecture_tag: 0u8,
@@ -812,8 +761,7 @@ public machine cpu_feature_from_tags(
     architecture_tag: u8,
     feature_tag: u8
 ) -> CpuFeatureResult
-    reaches none
-{
+    reaches none {
     match architecture_tag {
         0u8 -> {
             let x86_lookup: CpuFeatureCodeResult = x86_feature_from_tag(feature_tag);
@@ -836,8 +784,7 @@ public machine cpu_feature_from_tags(
 public machine cpu_feature_implied(
     cpu_feature: CpuFeature
 ) -> CpuFeatureSet
-    reaches none
-{
+    reaches none {
     transition cpu_feature.architecture == CPU_ARCH_X86_64 {
         true -> CpuFeatureSet {
                 architecture: CPU_ARCH_X86_64,
@@ -855,8 +802,7 @@ public machine cpu_feature_from_source_case(
     architecture: u8,
     source_case_name: @[u8]
 ) -> CpuFeatureResult
-    reaches none
-{
+    reaches none {
     transition {
         architecture == CPU_ARCH_X86_64 -> {
             let x86_lookup: CpuFeatureCodeResult = x86_feature_from_source_case(source_case_name);
@@ -880,8 +826,7 @@ public machine cpu_feature_from_name(
     architecture: u8,
     feature_name: @[u8]
 ) -> CpuFeatureResult
-    reaches none
-{
+    reaches none {
     transition {
         architecture == CPU_ARCH_X86_64 -> {
             let x86_lookup: CpuFeatureCodeResult = x86_feature_from_name(feature_name);
@@ -904,8 +849,7 @@ public machine cpu_feature_from_name(
 public machine cpu_feature_name(
     cpu_feature: CpuFeature
 ) -> @[u8]
-    reaches none
-{
+    reaches none {
     transition cpu_feature.architecture == CPU_ARCH_X86_64 {
         true -> x86_feature_name(cpu_feature.feature),
         _ -> aarch64_feature_name(cpu_feature.feature)
@@ -915,8 +859,7 @@ public machine cpu_feature_name(
 public machine cpu_feature_source_case(
     cpu_feature: CpuFeature
 ) -> @[u8]
-    reaches none
-{
+    reaches none {
     transition cpu_feature.architecture == CPU_ARCH_X86_64 {
         true -> x86_feature_source_case(cpu_feature.feature),
         _ -> aarch64_feature_source_case(cpu_feature.feature)
@@ -926,24 +869,21 @@ public machine cpu_feature_source_case(
 public machine cpu_feature_set_x86_64(
     feature_set: X86FeatureSet
 ) -> CpuFeatureSet
-    reaches none
-{
+    reaches none {
     CpuFeatureSet { architecture: CPU_ARCH_X86_64, bits: feature_set.bits }
 }
 
 public machine cpu_feature_set_aarch64(
     feature_set: Aarch64FeatureSet
 ) -> CpuFeatureSet
-    reaches none
-{
+    reaches none {
     CpuFeatureSet { architecture: CPU_ARCH_AARCH64, bits: feature_set.bits }
 }
 
 public machine cpu_feature_set_architecture(
     feature_set: CpuFeatureSet
 ) -> u8
-    reaches none
-{
+    reaches none {
     feature_set.architecture
 }
 
@@ -951,8 +891,7 @@ public machine cpu_feature_set_supports(
     feature_set: CpuFeatureSet,
     cpu_feature: CpuFeature
 ) -> CpuFeatureSupportResult
-    reaches none
-{
+    reaches none {
     transition {
         feature_set.architecture == CPU_ARCH_X86_64 && cpu_feature.architecture == CPU_ARCH_X86_64 -> {
             let closed: X86FeatureSet = x86_feature_set_with_implied(X86FeatureSet { bits: feature_set.bits });
@@ -976,8 +915,7 @@ public machine target_cpu_policies_x86_64(
     guaranteed: X86FeatureSet,
     disabled: X86FeatureSet
 ) -> TargetCpuFeaturePolicies
-    reaches none
-{
+    reaches none {
     TargetCpuFeaturePolicies {
         architecture: CPU_ARCH_X86_64,
         guaranteed_bits: guaranteed.bits,
@@ -989,8 +927,7 @@ public machine target_cpu_policies_aarch64(
     guaranteed: Aarch64FeatureSet,
     disabled: Aarch64FeatureSet
 ) -> TargetCpuFeaturePolicies
-    reaches none
-{
+    reaches none {
     TargetCpuFeaturePolicies {
         architecture: CPU_ARCH_AARCH64,
         guaranteed_bits: guaranteed.bits,
@@ -1002,8 +939,7 @@ public machine target_cpu_policies_policy(
     policies: TargetCpuFeaturePolicies,
     cpu_feature: CpuFeature
 ) -> CpuFeaturePolicyResult
-    reaches none
-{
+    reaches none {
     transition {
         policies.architecture == CPU_ARCH_X86_64 && cpu_feature.architecture == CPU_ARCH_X86_64 -> {
             let guaranteed_set: X86FeatureSet = X86FeatureSet { bits: policies.guaranteed_bits };
@@ -1037,8 +973,7 @@ public machine target_cpu_policies_supports(
     has_runtime: bool,
     runtime_features: CpuFeatureSet
 ) -> CpuFeatureSupportResult
-    reaches none
-{
+    reaches none {
     let policy_lookup: CpuFeaturePolicyResult = target_cpu_policies_policy(policies, cpu_feature);
     transition !policy_lookup.found {
         true -> CpuFeatureSupportResult { resolved: false, supported: false },
@@ -1062,8 +997,7 @@ public machine target_cpu_policies_supports(
 machine simd_requirement_from_tier(
     tier_code: u8
 ) -> SimdTargetFeatureRequirement
-    reaches none
-{
+    reaches none {
     match tier_code {
         1u8 ->
             SimdTargetFeatureRequirement {
@@ -1130,8 +1064,7 @@ machine simd_requirement_from_tier(
 machine packed_primitive_tier_block_0(
     primitive: u16
 ) -> u8
-    reaches none
-{
+    reaches none {
     match primitive {
         0u16 -> 7u8,
         1u16 -> 7u8,
@@ -1172,8 +1105,7 @@ machine packed_primitive_tier_block_0(
 machine packed_primitive_tier_block_1(
     primitive: u16
 ) -> u8
-    reaches none
-{
+    reaches none {
     match primitive {
         32u16 -> 7u8,
         33u16 -> 9u8,
@@ -1214,8 +1146,7 @@ machine packed_primitive_tier_block_1(
 machine packed_primitive_tier_block_2(
     primitive: u16
 ) -> u8
-    reaches none
-{
+    reaches none {
     match primitive {
         64u16 -> 7u8,
         65u16 -> 7u8,
@@ -1256,8 +1187,7 @@ machine packed_primitive_tier_block_2(
 machine packed_primitive_tier_block_3(
     primitive: u16
 ) -> u8
-    reaches none
-{
+    reaches none {
     match primitive {
         96u16 -> 7u8,
         97u16 -> 7u8,
@@ -1298,8 +1228,7 @@ machine packed_primitive_tier_block_3(
 machine packed_primitive_tier_block_4(
     primitive: u16
 ) -> u8
-    reaches none
-{
+    reaches none {
     match primitive {
         128u16 -> 7u8,
         129u16 -> 7u8,
@@ -1340,8 +1269,7 @@ machine packed_primitive_tier_block_4(
 machine packed_primitive_tier_block_5(
     primitive: u16
 ) -> u8
-    reaches none
-{
+    reaches none {
     match primitive {
         160u16 -> 7u8,
         161u16 -> 7u8,
@@ -1382,8 +1310,7 @@ machine packed_primitive_tier_block_5(
 machine packed_primitive_tier_block_6(
     primitive: u16
 ) -> u8
-    reaches none
-{
+    reaches none {
     match primitive {
         192u16 -> 3u8,
         193u16 -> 3u8,
@@ -1424,8 +1351,7 @@ machine packed_primitive_tier_block_6(
 machine packed_primitive_tier_block_7(
     primitive: u16
 ) -> u8
-    reaches none
-{
+    reaches none {
     match primitive {
         224u16 -> 7u8,
         225u16 -> 7u8,
@@ -1466,8 +1392,7 @@ machine packed_primitive_tier_block_7(
 machine packed_primitive_tier_block_8(
     primitive: u16
 ) -> u8
-    reaches none
-{
+    reaches none {
     match primitive {
         256u16 -> 7u8,
         257u16 -> 7u8,
@@ -1508,8 +1433,7 @@ machine packed_primitive_tier_block_8(
 machine packed_primitive_tier_block_9(
     primitive: u16
 ) -> u8
-    reaches none
-{
+    reaches none {
     match primitive {
         288u16 -> 3u8,
         289u16 -> 3u8,
@@ -1542,8 +1466,7 @@ machine packed_primitive_tier_block_9(
 public machine packed_primitive_features(
     primitive: u16
 ) -> SimdTargetFeatureRequirement
-    reaches none
-{
+    reaches none {
     let tier_code: u8 = match primitive >> 5u16 {
         0u16 -> packed_primitive_tier_block_0(primitive),
         1u16 -> packed_primitive_tier_block_1(primitive),
@@ -1562,7 +1485,6 @@ public machine packed_primitive_features(
 
 public machine packed_primitive_count(
 ) -> u64
-    reaches none
-{
+    reaches none {
     |packed_intrinsics|::PACKED_INTEGER_PRIMITIVE_COUNT
 }

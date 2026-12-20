@@ -107,8 +107,7 @@ public machine proves(
     right: Term,
     strict: bool
 ) -> bool
-    requires num_rels <= 32u64 && num_rels <= relations.length && num_lits <= 32u64 && num_lits <= literals.length
-{
+    requires num_rels <= 32u64 && num_rels <= relations.length && num_lits <= 32u64 && num_lits <= literals.length {
     match is_index_term(left, index_mask) && is_index_term(right, index_mask) {
         false -> false,
         true -> {
@@ -145,8 +144,7 @@ public machine known_unsigned(
     index_mask: u64,
     value_id: u64
 ) -> KnownU64
-    requires num_rels <= 32u64 && num_rels <= relations.length && num_lits <= 32u64 && num_lits <= literals.length
-{
+    requires num_rels <= 32u64 && num_rels <= relations.length && num_lits <= 32u64 && num_lits <= literals.length {
     match (index_mask & bit_u64(value_id)) == 0u64 {
         true -> KnownU64 { known: false, val: 0u64 },
         false -> {
@@ -175,8 +173,7 @@ public machine intersect_storage(
     n_rhs: u64,
     out: @mutable [StorageEntry]
 ) -> u64
-    requires n_lhs <= lhs.length && n_rhs <= rhs.length && n_lhs <= out.length
-{
+    requires n_lhs <= lhs.length && n_rhs <= rhs.length && n_lhs <= out.length {
     step(lhs, n_lhs, rhs, n_rhs, out, 0u64, 0u64)
 
     machine find_place(
@@ -186,8 +183,7 @@ public machine intersect_storage(
         j: u64
     ) -> u64
         requires n_rhs <= rhs.length && j <= n_rhs
-        terminates by n_rhs - j
-    {
+        terminates by n_rhs - j {
         transition j < n_rhs {
             true ->
                 match rhs[j].place_id == place_id {
@@ -208,8 +204,7 @@ public machine intersect_storage(
         k: u64
     ) -> u64
         requires n_lhs <= lhs.length && n_rhs <= rhs.length && n_lhs <= out.length && i <= n_lhs && k <= i
-        terminates by n_lhs - i
-    {
+        terminates by n_lhs - i {
         transition i < n_lhs {
             true -> {
                 let a: StorageEntry = lhs[i];
@@ -245,8 +240,7 @@ public machine validate_edge_bindings(
     source_types: @[EdgeParam],
     n_types: u64
 ) -> bool
-    requires n_params <= params.length && n_bindings <= bindings.length && n_types <= source_types.length
-{
+    requires n_params <= params.length && n_bindings <= bindings.length && n_types <= source_types.length {
     match n_params != n_bindings {
         true -> false,
         _ -> check_params(params, n_params, bindings, n_bindings, source_types, n_types, 0u64)
@@ -260,8 +254,7 @@ public machine validate_edge_bindings(
         i: u64
     ) -> bool
         requires n_types <= source_types.length && i <= n_types
-        terminates by n_types - i
-    {
+        terminates by n_types - i {
         transition i < n_types {
             true ->
                 match source_types[i].param_id == arg_id && source_types[i].scalar_type == scalar_type {
@@ -284,8 +277,7 @@ public machine validate_edge_bindings(
         matched_ok: bool
     ) -> bool
         requires n_bindings <= bindings.length && n_types <= source_types.length && j <= n_bindings
-        terminates by n_bindings - j
-    {
+        terminates by n_bindings - j {
         transition j < n_bindings {
             true -> {
                 let b: EdgeBinding = bindings[j];
@@ -317,8 +309,7 @@ public machine validate_edge_bindings(
         i: u64
     ) -> bool
         requires n_params <= params.length && n_bindings <= bindings.length && n_types <= source_types.length && i <= n_params
-        terminates by n_params - i
-    {
+        terminates by n_params - i {
         transition i < n_params {
             true -> {
                 let p: EdgeParam = params[i];
@@ -344,8 +335,7 @@ machine is_shadowed_by_param(
 ) -> bool
     requires param_count <= params.length
     requires cursor <= param_count
-    terminates by param_count - cursor
-{
+    terminates by param_count - cursor {
     transition cursor >= param_count {
         true -> false,
         false ->
@@ -362,8 +352,7 @@ machine append_relation_unique(
     candidate: Relation
 ) -> u64
     requires out_count <= out_relations.length
-    ensures result <= out_relations.length
-{
+    ensures result <= out_relations.length {
     match relation_present_in_prefix(@out_relations[..], out_count, candidate, 0u64) {
         true -> out_count,
         false ->
@@ -385,8 +374,7 @@ machine relation_present_in_prefix(
 ) -> bool
     requires relation_count <= relations.length
     requires cursor <= relation_count
-    terminates by relation_count - cursor
-{
+    terminates by relation_count - cursor {
     transition cursor >= relation_count {
         true -> false,
         false ->
@@ -411,8 +399,7 @@ machine emit_right_binding_aliases(
     requires binding_cursor <= binding_count
     requires out_count <= out_relations.length
     ensures result <= out_relations.length
-    terminates by binding_count - binding_cursor
-{
+    terminates by binding_count - binding_cursor {
     transition binding_cursor >= binding_count {
         true -> out_count,
         false -> {
@@ -440,8 +427,7 @@ machine emit_right_term_aliases(
     requires param_count <= params.length
     requires binding_count <= bindings.length
     requires out_count <= out_relations.length
-    ensures result <= out_relations.length
-{
+    ensures result <= out_relations.length {
     match orig_right.is_unsigned {
         true -> append_relation_unique(out_relations, out_count, Relation { left: left_term, right: orig_right, strict: strict }),
         false -> {
@@ -471,8 +457,7 @@ machine emit_left_binding_aliases(
     requires binding_cursor <= binding_count
     requires out_count <= out_relations.length
     ensures result <= out_relations.length
-    terminates by binding_count - binding_cursor
-{
+    terminates by binding_count - binding_cursor {
     transition binding_cursor >= binding_count {
         true -> out_count,
         false -> {
@@ -525,8 +510,7 @@ machine project_relations_loop(
     requires binding_count <= bindings.length
     requires out_count <= out_relations.length
     ensures result <= out_relations.length
-    terminates by relation_count - relation_cursor
-{
+    terminates by relation_count - relation_cursor {
     transition relation_cursor >= relation_count {
         true -> out_count,
         false -> {
@@ -579,8 +563,7 @@ public machine project_relations_along_edge(
     requires relation_count <= source_relations.length
     requires param_count <= params.length
     requires binding_count <= bindings.length
-    ensures result <= out_relations.length
-{
+    ensures result <= out_relations.length {
     project_relations_loop(source_relations, relation_count, 0u64, params, param_count, bindings, binding_count, out_relations, 0u64)
 }
 
@@ -597,8 +580,7 @@ public machine intersect_storage_sorted(
     requires right_count <= right.length
     requires left_count <= out.length
     requires left_count <= 1000000000u64 && right_count <= 1000000000u64
-    ensures result <= left_count
-{
+    ensures result <= left_count {
     merge_step(left, left_count, 0u64, right, right_count, 0u64, out, 0u64, left_count + right_count)
 
     machine merge_step(
@@ -619,8 +601,7 @@ public machine intersect_storage_sorted(
         requires right_index <= right_count
         requires out_count <= left_index
         ensures result <= left_count
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         match remaining_steps == 0u64 || left_index >= left_count || right_index >= right_count {
             true -> out_count,
             false -> {
@@ -668,8 +649,7 @@ public machine unique_known_constant_from_bounds(
     min_upper: u64,
     max_lower: u64
 ) -> KnownU64
-    requires candidate_count <= candidates.length
-{
+    requires candidate_count <= candidates.length {
     match max_lower < min_upper {
         true -> KnownU64 { known: false, val: 0u64 },
         false -> {
@@ -693,8 +673,7 @@ public machine unique_known_constant_from_bounds(
         requires low_index <= upper_bound
         requires remaining_span <= upper_bound - low_index
         ensures result >= low_index && result <= upper_bound
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         match remaining_span == 0u64 {
             true -> low_index,
             false -> {
@@ -731,8 +710,7 @@ public machine unique_known_constant_from_bounds(
         requires low_index <= upper_bound
         requires remaining_span <= upper_bound - low_index
         ensures result >= low_index && result <= upper_bound
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         match remaining_span == 0u64 {
             true -> low_index,
             false -> {
@@ -820,8 +798,7 @@ machine inline_terms_contains_loop(
 ) -> bool
     requires count <= inline_terms.length
     requires cursor_index <= count
-    terminates by count - cursor_index
-{
+    terminates by count - cursor_index {
     match cursor_index == count {
         true -> false,
         false ->
@@ -837,8 +814,7 @@ machine clear_visited_term_slots_loop(
     slot_index: u64
 )
     requires slot_index <= open_slots.length
-    terminates by open_slots.length - slot_index
-{
+    terminates by open_slots.length - slot_index {
     match slot_index < open_slots.length {
         false -> {},
         true -> {
@@ -861,8 +837,7 @@ machine probe_visited_term_slot_loop(
     requires open_slots.length > 0u64
     requires start_slot < open_slots.length
     requires probe_step <= open_slots.length
-    terminates by open_slots.length - probe_step
-{
+    terminates by open_slots.length - probe_step {
     match probe_step == open_slots.length {
         true -> VISITED_TERM_FULL,
         false -> {
@@ -897,8 +872,7 @@ machine spill_inline_terms_loop(
     requires count <= inline_terms.length
     requires open_slots.length > 0u64
     requires entry_index <= count
-    terminates by count - entry_index
-{
+    terminates by count - entry_index {
     match entry_index < count {
         false -> true,
         true -> {
@@ -1019,8 +993,7 @@ public machine is_index_term_slice(
         idx: u64
     ) -> bool
         requires idx <= values.length
-        terminates by values.length - idx
-    {
+        terminates by values.length - idx {
         transition idx < values.length {
             false -> false,
             true ->
@@ -1038,8 +1011,7 @@ machine is_u64_sorted_slice(
     idx: u64
 ) -> bool
     requires count <= values.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition count >= 2u64 && idx < count - 1u64 {
         false -> true,
         true ->
@@ -1056,8 +1028,7 @@ machine sift_down_u64_slice(
     root_index: u64
 )
     requires heap_len <= values.length && root_index < heap_len
-    terminates by heap_len - root_index
-{
+    terminates by heap_len - root_index {
     let tail_count: u64 = heap_len - root_index;
     transition tail_count > root_index + 1u64 {
         true -> {
@@ -1093,8 +1064,7 @@ machine build_u64_heap_slice(
     remaining: u64
 )
     requires cnt <= values.length && remaining <= cnt
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         false -> {},
         true -> {
@@ -1110,8 +1080,7 @@ machine extract_u64_heap_slice(
     heap_len: u64
 )
     requires heap_len <= values.length
-    terminates by heap_len
-{
+    terminates by heap_len {
     transition heap_len > 1u64 {
         false -> {},
         true -> {
@@ -1133,8 +1102,7 @@ machine dedup_sorted_u64_loop(
 ) -> u64
     requires cnt <= values.length && read_idx <= cnt && write_idx > 0u64 && write_idx <= read_idx
     ensures result <= cnt
-    terminates by cnt - read_idx
-{
+    terminates by cnt - read_idx {
     transition read_idx < cnt {
         false -> write_idx,
         true -> {
@@ -1155,8 +1123,7 @@ machine sort_dedup_u64_slice(
     cnt: u64
 ) -> u64
     requires cnt <= values.length
-    ensures result <= cnt
-{
+    ensures result <= cnt {
     match cnt <= 1u64 {
         true -> cnt,
         false -> {
@@ -1182,8 +1149,7 @@ machine lower_bound_sorted_u64(
 ) -> u64
     requires count <= values.length && upper_bound <= count && low_index <= upper_bound && remaining_span <= upper_bound - low_index
     ensures result >= low_index && result <= upper_bound
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> low_index,
         false -> {
@@ -1219,8 +1185,7 @@ machine upper_bound_sorted_u64(
 ) -> u64
     requires count <= values.length && upper_bound <= count && low_index <= upper_bound && remaining_span <= upper_bound - low_index
     ensures result >= low_index && result <= upper_bound
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> low_index,
         false -> {
@@ -1252,8 +1217,7 @@ machine append_const_compacting(
     val: u64
 ) -> ConstCollectResult
     requires cnt <= out_consts.length
-    ensures result.count <= out_consts.length
-{
+    ensures result.count <= out_consts.length {
     transition cnt < out_consts.length {
         true -> {
             out_consts[cnt] = val;
@@ -1287,8 +1251,7 @@ machine collect_lit_consts(
 ) -> ConstCollectResult
     requires num_lits <= literals.length && idx <= num_lits && cnt <= out_consts.length
     ensures result.count <= out_consts.length
-    terminates by num_lits - idx
-{
+    terminates by num_lits - idx {
     transition idx < num_lits {
         false -> ConstCollectResult { ok: true, count: cnt },
         true -> {
@@ -1310,8 +1273,7 @@ machine collect_rel_consts(
 ) -> ConstCollectResult
     requires num_rels <= relations.length && idx <= num_rels && cnt <= out_consts.length
     ensures result.count <= out_consts.length
-    terminates by num_rels - idx
-{
+    terminates by num_rels - idx {
     transition idx < num_rels {
         false -> ConstCollectResult { ok: true, count: cnt },
         true -> {
@@ -1345,8 +1307,7 @@ machine collect_sorted_unique_constants(
     out_consts: @mutable [u64]
 ) -> ConstCollectResult
     requires num_rels <= relations.length && num_lits <= literals.length
-    ensures result.count <= out_consts.length
-{
+    ensures result.count <= out_consts.length {
     let r1: ConstCollectResult = collect_lit_consts(literals, num_lits, 0u64, out_consts, 0u64);
     match r1.ok {
         false -> r1,
@@ -1401,8 +1362,7 @@ machine proves_checked_slice(
     pending_terms: @mutable [Term],
     pending_strict: @mutable [bool]
 ) -> bool
-    requires num_rels <= relations.length && num_lits <= literals.length && pending_terms.length == pending_strict.length
-{
+    requires num_rels <= relations.length && num_lits <= literals.length && pending_terms.length == pending_strict.length {
     let direct_hit: bool = (term_eq(left, right) && !strict) || (left.is_unsigned && right.is_unsigned && ((!strict && left.val <= right.val)
         || (strict && left.val < right.val)));
     match direct_hit {
@@ -1464,8 +1424,7 @@ machine proves_checked_slice(
         top: u64
     ) -> PushStateResult
         requires pending_terms.length == pending_strict.length && top <= pending_terms.length
-        ensures result.top <= pending_terms.length
-    {
+        ensures result.top <= pending_terms.length {
         let reached_exact: bool = term_eq(next_term, right) && (!goal_strict || next_strict);
         let reached_const: bool = next_term.is_unsigned && right.is_unsigned && (next_term.val < right.val || ((!goal_strict || next_strict) && next_term.val <= right.val));
         match reached_exact || reached_const {
@@ -1509,8 +1468,7 @@ machine proves_checked_slice(
     ) -> PushStateResult
         requires num_rels <= relations.length && idx <= num_rels && pending_terms.length == pending_strict.length && top <= pending_terms.length
         ensures result.top <= pending_terms.length
-        terminates by num_rels - idx
-    {
+        terminates by num_rels - idx {
         transition idx < num_rels {
             false -> PushStateResult { status: PUSH_OK, top: top },
             true -> {
@@ -1591,8 +1549,7 @@ machine proves_checked_slice(
     ) -> PushStateResult
         requires num_lits <= literals.length && idx <= num_lits && pending_terms.length == pending_strict.length && top <= pending_terms.length
         ensures result.top <= pending_terms.length
-        terminates by num_lits - idx
-    {
+        terminates by num_lits - idx {
         transition idx < num_lits {
             false -> PushStateResult { status: PUSH_OK, top: top },
             true -> {
@@ -1686,8 +1643,7 @@ machine proves_checked_slice(
             && num_consts <= constants.length
             && pending_terms.length == pending_strict.length
             && top <= pending_terms.length
-        terminates by steps_remaining
-    {
+        terminates by steps_remaining {
         transition top > 0u64 && steps_remaining > 0u64 {
             false -> false,
             true -> {
@@ -1815,8 +1771,7 @@ public machine proves_slice(
     pending_terms: @mutable [Term],
     pending_strict: @mutable [bool]
 ) -> bool
-    requires num_rels <= relations.length && num_lits <= literals.length && pending_terms.length == pending_strict.length
-{
+    requires num_rels <= relations.length && num_lits <= literals.length && pending_terms.length == pending_strict.length {
     match is_index_term_slice(left, index_values) && is_index_term_slice(right, index_values) {
         false -> false,
         true ->
@@ -1850,8 +1805,7 @@ machine known_unsigned_checked_slice(
     open_slots: @mutable [VisitedTermSlot],
     pending_terms: @mutable [Term]
 ) -> KnownU64
-    requires num_rels <= relations.length && num_lits <= literals.length
-{
+    requires num_rels <= relations.length && num_lits <= literals.length {
     match pending_terms.length == 0u64 {
         true -> KnownU64 { known: false, val: 0u64 },
         false -> {
@@ -1935,8 +1889,7 @@ machine known_unsigned_checked_slice(
         top: u64
     ) -> PushStateResult
         requires top <= pending_terms.length
-        ensures result.top <= pending_terms.length
-    {
+        ensures result.top <= pending_terms.length {
         let ins: u8 = visited_term_set_insert(visited, open_slots, next_term);
         match ins == VISITED_TERM_DUPLICATE {
             true -> PushStateResult { status: PUSH_OK, top: top },
@@ -1964,8 +1917,7 @@ machine known_unsigned_checked_slice(
     ) -> PushStateResult
         requires num_rels <= relations.length && idx <= num_rels && top <= pending_terms.length
         ensures result.top <= pending_terms.length
-        terminates by num_rels - idx
-    {
+        terminates by num_rels - idx {
         transition idx < num_rels {
             false -> PushStateResult { status: PUSH_OK, top: top },
             true -> {
@@ -2004,8 +1956,7 @@ machine known_unsigned_checked_slice(
     ) -> PushStateResult
         requires num_lits <= literals.length && idx <= num_lits && top <= pending_terms.length
         ensures result.top <= pending_terms.length
-        terminates by num_lits - idx
-    {
+        terminates by num_lits - idx {
         transition idx < num_lits {
             false -> PushStateResult { status: PUSH_OK, top: top },
             true -> {
@@ -2049,8 +2000,7 @@ machine known_unsigned_checked_slice(
         steps_remaining: u64
     ) -> BoundWalkResult
         requires num_rels <= relations.length && num_lits <= literals.length && num_consts <= constants.length && top <= pending_terms.length
-        terminates by steps_remaining
-    {
+        terminates by steps_remaining {
         transition top > 0u64 {
             false -> BoundWalkResult { ok: true, has_bound: has_bound, bound: cur_bound },
             true ->
@@ -2165,8 +2115,7 @@ public machine known_unsigned_slice(
     open_slots: @mutable [VisitedTermSlot],
     pending_terms: @mutable [Term]
 ) -> KnownU64
-    requires num_rels <= relations.length && num_lits <= literals.length
-{
+    requires num_rels <= relations.length && num_lits <= literals.length {
     match is_index_term_slice(term_value(value_id), index_values) {
         false -> KnownU64 { known: false, val: 0u64 },
         true -> known_unsigned_checked_slice(relations, num_rels, literals, num_lits, value_id, constants_scratch, open_slots, pending_terms)

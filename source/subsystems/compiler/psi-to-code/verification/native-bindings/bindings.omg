@@ -123,8 +123,7 @@ public machine identity_digest(
         i: u64
     ) -> bool
         requires i <= ss.length
-        terminates by ss.length - i
-    {
+        terminates by ss.length - i {
         transition i < ss.length {
             true -> {
                 let k: u8 = ss[i].kind;
@@ -143,8 +142,7 @@ public machine identity_digest(
         i: u64
     )
         requires i <= rs.length
-        terminates by rs.length - i
-    {
+        terminates by rs.length - i {
         transition i < rs.length {
             true -> {
                 let r: RetainedBindingDigestRow = rs[i];
@@ -163,8 +161,7 @@ public machine identity_digest(
         i: u64
     )
         requires i <= ss.length
-        terminates by ss.length - i
-    {
+        terminates by ss.length - i {
         transition i < ss.length {
             true -> {
                 let s: EntryTableSupplier = ss[i];
@@ -198,8 +195,7 @@ machine u64_slice_is_strictly_ascending(
     boundary_index: u64
 ) -> bool
     requires ids.length >= 1u64 && boundary_index >= 1u64 && boundary_index <= ids.length
-    terminates by ids.length - boundary_index
-{
+    terminates by ids.length - boundary_index {
     transition boundary_index < ids.length {
         true ->
             match ids[boundary_index - 1u64] < ids[boundary_index] {
@@ -215,8 +211,7 @@ machine u64_slice_unique_linear(
     outer_index: u64
 ) -> bool
     requires outer_index <= ids.length
-    terminates by ids.length - outer_index
-{
+    terminates by ids.length - outer_index {
     transition outer_index < ids.length {
         true ->
             match has_dup(ids, ids[outer_index], outer_index + 1u64) {
@@ -232,8 +227,7 @@ machine u64_slice_unique_linear(
         scan_index: u64
     ) -> bool
         requires scan_index <= xs.length
-        terminates by xs.length - scan_index
-    {
+        terminates by xs.length - scan_index {
         transition scan_index < xs.length {
             true ->
                 match xs[scan_index] == val {
@@ -252,8 +246,7 @@ machine copy_u64_prefix(
     n: u64
 )
     requires i <= n && n <= src.length && n <= dst.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             dst[i] = src[i];
@@ -267,8 +260,7 @@ machine sort_u64_heapsort(
     xs: @mutable [u64],
     n: u64
 )
-    requires n <= xs.length
-{
+    requires n <= xs.length {
     match n <= 1u64 {
         true -> {},
         _ -> {
@@ -283,8 +275,7 @@ machine sort_u64_heapsort(
         heap_size: u64
     )
         requires root_index < heap_size && heap_size <= arr.length
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         transition root_index < remaining_after_root {
             true -> {
@@ -320,8 +311,7 @@ machine sort_u64_heapsort(
         remaining: u64
     )
         requires heap_size <= arr.length && remaining <= heap_size
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             true -> {
                 let root_index: u64 = remaining - 1u64;
@@ -337,8 +327,7 @@ machine sort_u64_heapsort(
         heap_size: u64
     )
         requires heap_size <= arr.length
-        terminates by heap_size
-    {
+        terminates by heap_size {
         transition heap_size > 1u64 {
             true -> {
                 let last_index: u64 = heap_size - 1u64;
@@ -359,8 +348,7 @@ machine u64_sorted_has_dup(
     n: u64
 ) -> bool
     requires i >= 1u64 && i <= n && n <= xs.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true ->
             match xs[i - 1u64] == xs[i] {
@@ -585,8 +573,7 @@ public machine validate_native_calling_gates(
         i: u64
     ) -> bool
         requires i <= apps.length
-        terminates by apps.length - i
-    {
+        terminates by apps.length - i {
         transition i < apps.length {
             true -> {
                 let r: RetainedCallingAppEntry = apps[i];
@@ -688,8 +675,7 @@ machine opaque_rows_equal_and_strictly_sorted(
     i: u64
 ) -> bool
     requires expected.length == actual.length && i <= actual.length
-    terminates by actual.length - i
-{
+    terminates by actual.length - i {
     transition i < actual.length {
         true ->
             match opaque_row_eq(expected[i], actual[i]) && (i == 0u64 || opaque_row_lt(actual[i - 1u64], actual[i])) {
@@ -705,8 +691,7 @@ machine opaque_rows_nondecreasing(
     i: u64
 ) -> bool
     requires xs.length >= 1u64 && i >= 1u64 && i <= xs.length
-    terminates by xs.length - i
-{
+    terminates by xs.length - i {
     transition i < xs.length {
         true ->
             match !opaque_row_lt(xs[i], xs[i - 1u64]) {
@@ -723,8 +708,7 @@ machine opaque_rows_sorted_has_dup(
     n: u64
 ) -> bool
     requires i >= 1u64 && i <= n && n <= xs.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true ->
             match opaque_row_eq(xs[i - 1u64], xs[i]) {
@@ -742,8 +726,7 @@ machine copy_opaque_rows(
     n: u64
 )
     requires i <= n && n <= src.length && n <= dst.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             dst[i] = src[i];
@@ -757,8 +740,7 @@ machine sort_opaque_rows_heapsort(
     xs: @mutable [OpaqueCustodyRow],
     n: u64
 )
-    requires n <= xs.length
-{
+    requires n <= xs.length {
     match n <= 1u64 {
         true -> {},
         _ -> {
@@ -773,8 +755,7 @@ machine sort_opaque_rows_heapsort(
         heap_size: u64
     )
         requires root_index < heap_size && heap_size <= arr.length
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         transition root_index < remaining_after_root {
             true -> {
@@ -810,8 +791,7 @@ machine sort_opaque_rows_heapsort(
         remaining: u64
     )
         requires heap_size <= arr.length && remaining <= heap_size
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             true -> {
                 let root_index: u64 = remaining - 1u64;
@@ -827,8 +807,7 @@ machine sort_opaque_rows_heapsort(
         heap_size: u64
     )
         requires heap_size <= arr.length
-        terminates by heap_size
-    {
+        terminates by heap_size {
         transition heap_size > 1u64 {
             true -> {
                 let last_index: u64 = heap_size - 1u64;
@@ -849,8 +828,7 @@ machine bsearch_opaque_row(
     target: OpaqueCustodyRow
 ) -> u64
     requires n <= sorted.length
-    ensures result <= n
-{
+    ensures result <= n {
     search(sorted, n, target, 0u64, n)
 
     machine search(
@@ -862,8 +840,7 @@ machine bsearch_opaque_row(
     ) -> u64
         requires limit <= xs.length && lo <= limit && span <= limit - lo
         ensures result <= limit
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
@@ -894,8 +871,7 @@ machine clear_bool_prefix(
     n: u64
 )
     requires i <= n && n <= xs.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             xs[i] = false;
@@ -910,8 +886,7 @@ machine validate_opaque_against_sorted_actual_inline(
     sorted_actual: @[OpaqueCustodyRow],
     n: u64
 ) -> u8
-    requires expected.length == n && n <= sorted_actual.length && n <= 64u64
-{
+    requires expected.length == n && n <= sorted_actual.length && n <= 64u64 {
     let res: u8 = scan(expected, sorted_actual, n, 0u64, 0u64, false);
     match res != OPAQUE_OK {
         true -> res,
@@ -931,8 +906,7 @@ machine validate_opaque_against_sorted_actual_inline(
         saw_dup: bool
     ) -> u8
         requires exp.length == len && len <= act.length && len <= 64u64 && i <= len
-        terminates by len - i
-    {
+        terminates by len - i {
         transition i < len {
             true -> {
                 let idx: u64 = bsearch_opaque_row(act, len, exp[i]);
@@ -960,8 +934,7 @@ machine validate_opaque_against_sorted_actual_buf(
     n: u64,
     seen_scratch: @mutable [bool]
 ) -> u8
-    requires expected.length == n && n <= sorted_actual.length && n <= seen_scratch.length
-{
+    requires expected.length == n && n <= sorted_actual.length && n <= seen_scratch.length {
     clear_bool_prefix(seen_scratch, 0u64, n);
     let res: u8 = scan(expected, sorted_actual, n, seen_scratch, 0u64, false);
     match res != OPAQUE_OK {
@@ -982,8 +955,7 @@ machine validate_opaque_against_sorted_actual_buf(
         saw_dup: bool
     ) -> u8
         requires exp.length == len && len <= act.length && len <= seen.length && i <= len
-        terminates by len - i
-    {
+        terminates by len - i {
         transition i < len {
             true -> {
                 let idx: u64 = bsearch_opaque_row(act, len, exp[i]);
@@ -1011,8 +983,7 @@ machine opaque_contains_row(
     i: u64
 ) -> bool
     requires i <= xs.length
-    terminates by xs.length - i
-{
+    terminates by xs.length - i {
     transition i < xs.length {
         true ->
             match opaque_row_eq(xs[i], target) {
@@ -1029,8 +1000,7 @@ machine opaque_all_expected_present(
     i: u64
 ) -> bool
     requires i <= expected.length
-    terminates by expected.length - i
-{
+    terminates by expected.length - i {
     transition i < expected.length {
         true ->
             match opaque_contains_row(actual, expected[i], 0u64) {
@@ -1047,8 +1017,7 @@ machine opaque_all_actual_unique_and_matched(
     i: u64
 ) -> bool
     requires i <= actual.length
-    terminates by actual.length - i
-{
+    terminates by actual.length - i {
     transition i < actual.length {
         true -> {
             let row: OpaqueCustodyRow = actual[i];
@@ -1202,8 +1171,7 @@ public machine entry_table_supplier_equal(
 public machine sort_and_dedup_entry_table_suppliers(
     suppliers: @mutable [EntryTableSupplier]
 ) -> u64
-    ensures result <= suppliers.length
-{
+    ensures result <= suppliers.length {
     match suppliers.length <= 1u64 {
         true -> suppliers.length,
         _ ->
@@ -1228,8 +1196,7 @@ public machine sort_and_dedup_entry_table_suppliers(
         supplier_index: u64
     ) -> bool
         requires xs.length >= 1u64 && supplier_index >= 1u64 && supplier_index <= xs.length
-        terminates by xs.length - supplier_index
-    {
+        terminates by xs.length - supplier_index {
         transition supplier_index < xs.length {
             true ->
                 match entry_table_supplier_less(xs[supplier_index - 1u64], xs[supplier_index]) {
@@ -1245,8 +1212,7 @@ public machine sort_and_dedup_entry_table_suppliers(
         supplier_index: u64
     ) -> bool
         requires xs.length >= 1u64 && supplier_index >= 1u64 && supplier_index <= xs.length
-        terminates by xs.length - supplier_index
-    {
+        terminates by xs.length - supplier_index {
         transition supplier_index < xs.length {
             true ->
                 match !entry_table_supplier_less(xs[supplier_index], xs[supplier_index - 1u64]) {
@@ -1263,8 +1229,7 @@ public machine sort_and_dedup_entry_table_suppliers(
         heap_size: u64
     )
         requires root_index < heap_size && heap_size <= xs.length
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         transition root_index < remaining_after_root {
             true -> {
@@ -1300,8 +1265,7 @@ public machine sort_and_dedup_entry_table_suppliers(
         remaining: u64
     )
         requires heap_size <= xs.length && remaining <= heap_size
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             true -> {
                 let root_index: u64 = remaining - 1u64;
@@ -1317,8 +1281,7 @@ public machine sort_and_dedup_entry_table_suppliers(
         heap_size: u64
     )
         requires heap_size <= xs.length
-        terminates by heap_size
-    {
+        terminates by heap_size {
         transition heap_size > 1u64 {
             true -> {
                 let last_index: u64 = heap_size - 1u64;
@@ -1339,8 +1302,7 @@ public machine sort_and_dedup_entry_table_suppliers(
     ) -> u64
         requires xs.length >= 1u64 && write_count >= 1u64 && write_count <= read_index && read_index <= xs.length
         ensures result <= xs.length
-        terminates by xs.length - read_index
-    {
+        terminates by xs.length - read_index {
         transition read_index < xs.length {
             true -> {
                 let current: EntryTableSupplier = xs[read_index];

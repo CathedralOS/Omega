@@ -10,8 +10,7 @@ public trait EncodedScalarPlanTests {
 public data EncodedScalarPlanTestFn = machine() crashes? Trap;
 
 public machine run_encoded_scalar_plan_test<const Test: EncodedScalarPlanTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
@@ -19,8 +18,7 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    reaches none
-{
+    reaches none {
     transition cond {
         true -> {},
         _ -> {
@@ -31,8 +29,7 @@ machine require_true(
 
 public machine test_load_and_store_plan_structure()
     satisfies EncodedScalarPlanTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable regs: [u8; 6];
     regs[0] = 0u8;
     regs[1] = 1u8;
@@ -52,8 +49,7 @@ public machine test_load_and_store_plan_structure()
 
 public machine test_step_program_roundtrips_signed_and_unsigned_scalars()
     satisfies EncodedScalarPlanTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable reg_ids: [u8; 6];
     reg_ids[0] = 0u8;
     reg_ids[1] = 1u8;
@@ -102,8 +98,7 @@ public machine test_step_program_roundtrips_signed_and_unsigned_scalars()
 
 public machine test_fail_closed_unknown_opcode_branch_target_and_codec_word()
     satisfies EncodedScalarPlanTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable regs: [u64; 6];
     mutable mem: [u8; 8];
 

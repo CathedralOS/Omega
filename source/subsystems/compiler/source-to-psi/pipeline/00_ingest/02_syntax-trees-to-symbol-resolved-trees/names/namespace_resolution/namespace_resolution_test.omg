@@ -12,8 +12,7 @@ machine assert_equal_u32(
     actual: u32,
     expected: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition actual == expected {
         true -> {},
         false -> {
@@ -25,8 +24,7 @@ machine assert_equal_u32(
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         false -> {
@@ -38,8 +36,7 @@ machine assert_true(
 // 1. Scoped path head preserves ambiguity on segment 0, extends nested Data heads, and resolves fallback children.
 public machine test_scoped_path_head_nested_data_and_ambiguity_preservation()
     satisfies Stage02NamespaceResolutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Nested Data: Command (symbol 10) -> Command::Operation (symbol 11) -> case GetUser (symbol 12).
     mutable nested_probes: [|path_and_constructor_lookup|::PrefixLookupProbe; 2];
     nested_probes[0u64] = |path_and_constructor_lookup|::PrefixLookupProbe {
@@ -111,8 +108,7 @@ public machine test_scoped_path_head_nested_data_and_ambiguity_preservation()
 // 2. Constructor disambiguation, two-slot membership domain lookup, and transparent alias expansion.
 public machine test_constructor_membership_and_alias_case_selection()
     satisfies Stage02NamespaceResolutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Competing unique record (30) and unique case (31) must report ambiguity.
     let conflict: |path_and_constructor_lookup|::ConstructorSelectionResult = |path_and_constructor_lookup|::select_constructor_type(
         |path_and_constructor_lookup|::LOOKUP_STATUS_UNIQUE,
@@ -192,8 +188,7 @@ public machine test_constructor_membership_and_alias_case_selection()
 // 3. Trait lexical requirement closure deduplicates diamonds and prefers own requirements over inherited ones.
 public machine test_trait_lexical_requirement_closure_and_shadowing()
     satisfies Stage02NamespaceResolutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Trait 0 -> parents 1, 2; both 1 and 2 -> parent 3. Requirements: 10, 11, 12, 13 (13 shared via diamond).
     mutable traits: [|declaration_and_trait_scopes|::LexicalTraitNode; 4];
     traits[0u64] = |declaration_and_trait_scopes|::LexicalTraitNode {
@@ -341,8 +336,7 @@ public machine test_trait_lexical_requirement_closure_and_shadowing()
 // 4. Declaration type scope merging, first-visible attached call selection, and self-chain field walking.
 public machine test_declaration_type_scope_attached_call_and_self_chain()
     satisfies Stage02NamespaceResolutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable local_parameters: [|declaration_and_trait_scopes|::ScopedTypeParameterRow; 1];
     local_parameters[0u64] = |declaration_and_trait_scopes|::ScopedTypeParameterRow { symbol: 1u32, name_hash: 111u64 };
     mutable owner_parameters: [|declaration_and_trait_scopes|::ScopedTypeParameterRow; 2];
@@ -392,8 +386,7 @@ public machine test_declaration_type_scope_attached_call_and_self_chain()
 // 5. Binder role classification and binary-searched declaration role lookup (State->Machine vs State->Trait).
 public machine test_binder_role_classification_and_table_lookup()
     satisfies Stage02NamespaceResolutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_equal_u32(|brl|::classify_binder_role(|brl|::PARAM_KIND_CONST, true) as u32, |brl|::BINDER_ROLE_IMPLEMENTATION as u32);
     assert_equal_u32(|brl|::classify_binder_role(|brl|::PARAM_KIND_CONST, false) as u32, |brl|::BINDER_ROLE_VALUE as u32);
     assert_equal_u32(|brl|::classify_binder_role(|brl|::PARAM_KIND_PROOF, false) as u32, |brl|::BINDER_ROLE_CALLABLE as u32);
@@ -428,8 +421,7 @@ public machine test_binder_role_classification_and_table_lookup()
 // 6. Single-pass lexical requirement lookup: own shadows inherited, duplicate own short-circuits Ambiguous.
 public machine test_single_pass_lexical_requirement_lookup()
     satisfies Stage02NamespaceResolutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable rows: [|brl|::LexicalReqRow; 4];
     rows[0u64] = |brl|::LexicalReqRow {
         member_symbol: 10u32,
@@ -474,8 +466,7 @@ public machine test_single_pass_lexical_requirement_lookup()
 // 7. In-place declaration scope extension and owned conformance realization validation.
 public machine test_in_place_scope_extension_and_realization_validation()
     satisfies Stage02NamespaceResolutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buf: [|brl|::ScopeBinderRow; 4];
     buf[0u64] = |brl|::ScopeBinderRow { symbol: 1u32, name_hash: 100u64 };
     mutable inherited: [|brl|::ScopeBinderRow; 3];
@@ -503,8 +494,7 @@ public machine test_in_place_scope_extension_and_realization_validation()
 
 public machine test_wired_all_namespace_resolution_entrypoints()
     satisfies Stage02NamespaceResolutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ok: |brl|::RealizationCheckResult = |entry|::namespace_resolution_validate_owned_conformance_realization(true, true, true, 50u32, 50u32, true);
     assert_equal_u32(ok.status as u32, |brl|::REALIZATION_OK as u32);
 
@@ -522,8 +512,7 @@ public machine test_wired_all_namespace_resolution_entrypoints()
 // 8. Indexed O(L + O) scope merge, O(1) attached target lookup, and O(H) self-chain walk with prime 100%-load dirty scratch and fail-closed twins.
 public machine test_indexed_scope_merge_attached_targets_and_self_chain_scaling()
     satisfies Stage02NamespaceResolutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Scope merge: 61 local type params + 61 owner params (31 shadowed, 30 unshadowed = 91 total), prime 61-slot dirty hash table (100% load).
     mutable locals: [|declaration_and_trait_scopes|::ScopedTypeParameterRow; 61];
     mutable owners: [|declaration_and_trait_scopes|::ScopedTypeParameterRow; 61];
@@ -601,8 +590,7 @@ public machine test_indexed_scope_merge_attached_targets_and_self_chain_scaling(
         idx: u64
     )
         requires idx <= buf.length
-        terminates by buf.length - idx
-    {
+        terminates by buf.length - idx {
         transition idx < buf.length {
             false -> {},
             true -> {
@@ -618,8 +606,7 @@ public machine test_indexed_scope_merge_attached_targets_and_self_chain_scaling(
         idx: u64
     )
         requires locs.length == 61u64 && owns.length == 61u64 && idx <= 61u64
-        terminates by 61u64 - idx
-    {
+        terminates by 61u64 - idx {
         transition idx < 61u64 {
             false -> {},
             true -> {
@@ -642,8 +629,7 @@ public machine test_indexed_scope_merge_attached_targets_and_self_chain_scaling(
     )
         crashes? Trap
         requires a.length == 91u64 && b.length == 91u64 && idx <= 91u64
-        terminates by 91u64 - idx
-    {
+        terminates by 91u64 - idx {
         transition idx < 91u64 {
             false -> {},
             true -> {
@@ -659,8 +645,7 @@ public machine test_indexed_scope_merge_attached_targets_and_self_chain_scaling(
         idx: u64
     )
         requires cands.length == 122u64 && idx <= 61u64
-        terminates by 61u64 - idx
-    {
+        terminates by 61u64 - idx {
         transition idx < 61u64 {
             false -> {},
             true -> {
@@ -692,8 +677,7 @@ public machine test_indexed_scope_merge_attached_targets_and_self_chain_scaling(
     )
         crashes? Trap
         requires idx <= 61u64
-        terminates by 61u64 - idx
-    {
+        terminates by 61u64 - idx {
         transition idx < 61u64 {
             false -> {},
             true -> {
@@ -714,8 +698,7 @@ public machine test_indexed_scope_merge_attached_targets_and_self_chain_scaling(
         idx: u64
     )
         requires fields.length == 61u64 && hops.length == 61u64 && idx <= 61u64
-        terminates by 61u64 - idx
-    {
+        terminates by 61u64 - idx {
         transition idx < 61u64 {
             false -> {},
             true -> {

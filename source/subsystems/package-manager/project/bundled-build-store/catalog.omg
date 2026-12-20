@@ -23,8 +23,7 @@ public machine index_catalog(
         count: u64
     ) -> u64
         requires start <= bytes.length, count <= entries.length
-        terminates by entries.length - count
-    {
+        terminates by entries.length - count {
         transition {
             start == bytes.length -> count,
             count >= entries.length -> 0,
@@ -71,8 +70,7 @@ public machine index_catalog(
         wanted: u8
     ) -> u64
         requires cursor <= bytes.length
-        terminates by bytes.length - cursor
-    {
+        terminates by bytes.length - cursor {
         transition {
             cursor == bytes.length || bytes[cursor] == wanted || bytes[cursor] == 10u8 -> cursor,
             _ -> delimiter(bytes, cursor + 1, wanted)
@@ -87,8 +85,7 @@ public machine index_catalog(
         index: u64
     ) -> bool
         requires index <= entries.length
-        terminates by entries.length - index
-    {
+        terminates by entries.length - index {
         transition {
             index == entries.length -> true,
             |views|::view_bytes_equal(bytes, entries[index].name, name) || |views|::view_bytes_equal(bytes, entries[index].directory, directory) -> false,
@@ -111,8 +108,7 @@ public machine directory_for(
         index: u64
     ) -> |views|::FieldSpan
         requires index <= entries.length
-        terminates by entries.length - index
-    {
+        terminates by entries.length - index {
         transition {
             index == entries.length -> |views|::FieldSpan { .. },
             |views|::view_bytes_equal(bytes, entries[index].name, name) -> entries[index].directory,

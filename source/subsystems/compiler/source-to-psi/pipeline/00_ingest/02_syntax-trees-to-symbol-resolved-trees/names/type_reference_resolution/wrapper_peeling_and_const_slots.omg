@@ -49,8 +49,7 @@ machine peel_wrappers_loop(
     written: u32,
     remaining: u64
 ) -> PeelSummary
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> PeelSummary { peeled_count: written, inner_node: current },
         false -> {
@@ -139,8 +138,7 @@ machine match_pending_for_origin(
     written: u32
 ) -> u32
     requires sel_idx <= pending_origins.length
-    terminates by pending_origins.length - sel_idx
-{
+    terminates by pending_origins.length - sel_idx {
     match sel_idx < pending_origins.length {
         false -> written,
         true ->
@@ -175,8 +173,7 @@ machine match_origins_for_arg(
     requires origin_start <= 4294967295u64 && origin_count <= 4294967295u64
     requires origin_offset <= origin_count
     requires selection_start <= pending_origins.length
-    terminates by origin_count - origin_offset
-{
+    terminates by origin_count - origin_offset {
     match origin_offset < origin_count {
         false -> written,
         true -> {
@@ -213,8 +210,7 @@ machine retain_slots_arg_loop(
     requires arg_origin_starts.length == arg_origin_counts.length
     requires arg_idx <= arg_origin_starts.length
     requires selection_start <= pending_origins.length
-    terminates by arg_origin_starts.length - arg_idx
-{
+    terminates by arg_origin_starts.length - arg_idx {
     match arg_idx < arg_origin_starts.length {
         false -> written,
         true -> {
@@ -256,8 +252,7 @@ public machine retain_const_argument_slot_matches(
     selection_start: u64,
     out_matches: @mutable [ConstSlotMatch]
 ) -> u32
-    requires arg_origin_starts.length == arg_origin_counts.length
-{
+    requires arg_origin_starts.length == arg_origin_counts.length {
     match selection_start >= pending_origins.length {
         true -> 0u32,
         false -> retain_slots_arg_loop(arg_origin_starts, arg_origin_counts, norm_origins, pending_origins, selection_start, 0u64, out_matches, 0u32)

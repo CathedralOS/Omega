@@ -23,8 +23,7 @@ public machine identifier_end(
 ) -> u64
     requires pos <= src.length
     ensures result >= pos, result <= src.length
-    terminates by src.length - pos
-{
+    terminates by src.length - pos {
     transition pos < src.length && is_ident_cont(src[pos]) {
         true -> identifier_end(src, pos + 1),
         false -> pos

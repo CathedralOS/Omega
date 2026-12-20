@@ -12,8 +12,7 @@ machine require_true(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         false -> {
@@ -24,8 +23,7 @@ machine require_true(
 
 public machine test_lexical_lookup_and_top_level_precedence()
     satisfies LookupAndSourceQueriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Tree:
     // 0: Root
     // 1: outer Machine (parent 0)
@@ -153,8 +151,7 @@ public machine test_lexical_lookup_and_top_level_precedence()
 
 public machine test_provenance_custody_and_product_selection()
     satisfies LookupAndSourceQueriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let rows: [|scq|::ProvenanceSymbolRow; 5] = [
         // 0: User package 7 authored root symbol
         |scq|::ProvenanceSymbolRow {
@@ -303,8 +300,7 @@ public machine test_provenance_custody_and_product_selection()
 
 public machine test_symbol_table_mutation_invariants()
     satisfies LookupAndSourceQueriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // record_declaration_owner: invalid kind/handle rejected; identical owner skips CoW write; conflicting owner rejected.
     let bad_kind: |stm|::OwnerRecordDecision = |stm|::validate_record_declaration_owner(
         true,
@@ -416,8 +412,7 @@ public machine test_symbol_table_mutation_invariants()
 
 public machine test_wired_lookup_and_source_queries_entrypoints()
     satisfies LookupAndSourceQueriesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let bit: u32 = |lex|::symbol_kind_bit(1u8);
     require_true(|entrypoints|::symbol_kind_in_mask(1u8, bit));
     require_true(!|entrypoints|::symbol_kind_in_mask(2u8, bit));

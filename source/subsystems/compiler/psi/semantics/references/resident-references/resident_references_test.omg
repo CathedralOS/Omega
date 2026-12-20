@@ -10,8 +10,7 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     match condition {
         true -> {},
         _ -> {
@@ -22,8 +21,7 @@ machine require_true(
 
 public machine test_resident_owner_fields_validation()
     satisfies PsiSemanticsResidentReferencesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let owner: |references|::ResidentOwner = |references|::ResidentOwner { id: 1u64, is_record: true, owns_linear_claim: true };
     let non_record: |references|::ResidentOwner = |references|::ResidentOwner { id: 1u64, is_record: false, owns_linear_claim: true };
     let non_linear: |references|::ResidentOwner = |references|::ResidentOwner { id: 1u64, is_record: true, owns_linear_claim: false };
@@ -61,8 +59,7 @@ public machine test_resident_owner_fields_validation()
 
 public machine test_resident_access_requires_reading_borrows()
     satisfies PsiSemanticsResidentReferencesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let shared: |caps|::StructuralAccess = |caps|::StructuralAccess::SharedBorrow;
     let exclusive: |caps|::StructuralAccess = |caps|::StructuralAccess::MutableBorrow;
     require_true(|references|::resident_access_admitted(exclusive, shared));
@@ -84,16 +81,14 @@ machine check_plan(
     expected_status: u8,
     expected_handle: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let outcome: |references|::ResidentPlanValidationOutcome = |references|::resident_reference_plan(owner, fields, result, access, roles, domains, plans);
     require_true(outcome.status == expected_status && outcome.plan_handle == expected_handle);
 }
 
 public machine test_resident_reference_plan()
     satisfies PsiSemanticsResidentReferencesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Each pair differs only above bit 31, as in the Rust fixture.
     let owner: |references|::ResidentOwner = |references|::ResidentOwner { id: 1u64, is_record: true, owns_linear_claim: true };
     let missing: |references|::ResidentOwner = |references|::ResidentOwner { id: 0u64, is_record: true, owns_linear_claim: true };

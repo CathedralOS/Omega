@@ -12,8 +12,7 @@ public trait PsiSemanticsDescriptorDefinitionsTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         false -> {
@@ -24,8 +23,7 @@ machine assert_true(
 
 public machine dense_and_sparse_definition_rows_test()
     satisfies PsiSemanticsDescriptorDefinitionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let dense_ids: [u64; 4] = [10u64, 11u64, 12u64, 13u64];
     let dinfo: |defs|::DenseInfo = |defs|::detect_dense_start(@dense_ids[..]);
     assert_true(dinfo.is_dense && dinfo.start == 10u64);
@@ -46,8 +44,7 @@ public machine dense_and_sparse_definition_rows_test()
 
 public machine place_needs_and_resolution_test()
     satisfies PsiSemanticsDescriptorDefinitionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let kinds: [u8; 3] = [
         |defs|::PLACE_PARAM,
         |defs|::PLACE_OP_RESULT,
@@ -158,8 +155,7 @@ public machine place_needs_and_resolution_test()
 
 public machine order_discreteness_and_translation_test()
     satisfies PsiSemanticsDescriptorDefinitionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|ord|::can_apply_discreteness(|ord|::PROP_LESS_OR_EQUAL, |ord|::PROP_LESS_THAN));
     assert_true(|ord|::can_apply_discreteness(|ord|::PROP_LESS_THAN, |ord|::PROP_LESS_OR_EQUAL));
     assert_true(!|ord|::can_apply_discreteness(|ord|::PROP_LESS_THAN, |ord|::PROP_LESS_THAN));
@@ -176,8 +172,7 @@ public machine order_discreteness_and_translation_test()
 
 public machine test_wired_all_descriptor_definitions_entrypoints()
     satisfies PsiSemanticsDescriptorDefinitionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // definitions.omg through facade
     let ids: [u64; 3] = [10u64, 11u64, 12u64];
     let dense: |defs|::DenseInfo = |ep|::detect_dense_start(@ids[..]);

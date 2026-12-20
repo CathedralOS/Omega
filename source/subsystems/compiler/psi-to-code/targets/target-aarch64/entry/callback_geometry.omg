@@ -24,8 +24,7 @@ public machine callback_field_bytes(
         total: u16
     ) -> OptU16
         requires placement_index <= placements.length
-        terminates by placements.length - placement_index
-    {
+        terminates by placements.length - placement_index {
         transition placement_index < placements.length {
             true -> {
                 let res: |sf|::PrivateAddressResult = |sf|::private_address_fragment(placements[placement_index], 18446744073709551615u64);
@@ -90,8 +89,7 @@ public machine callback_field_bytes(
         store: u32
     ) -> u32
         requires load <= 20u32 && store <= 20u32
-        ensures result <= 168u32
-    {
+        ensures result <= 168u32 {
         let words: u32 = match whole {
             true -> {
                 1u32 + store

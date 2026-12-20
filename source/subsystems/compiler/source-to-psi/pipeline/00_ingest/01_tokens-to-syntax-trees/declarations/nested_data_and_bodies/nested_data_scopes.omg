@@ -34,8 +34,7 @@ public machine count_shadowed_binders(
         shadowed: u64
     ) -> u64
         requires index <= binders.length, shadowed <= index
-        terminates by binders.length - index
-    {
+        terminates by binders.length - index {
         transition index < binders.length {
             false -> shadowed,
             true -> {
@@ -54,8 +53,7 @@ public machine count_shadowed_binders(
         index: u64
     ) -> bool
         requires index <= prefix.length
-        terminates by prefix.length - index
-    {
+        terminates by prefix.length - index {
         transition index < prefix.length {
             false -> false,
             true -> {
@@ -88,8 +86,7 @@ public machine count_matching_nested_type_references(
         matched: u64
     ) -> u64
         requires index <= candidates.length, matched <= index
-        terminates by candidates.length - index
-    {
+        terminates by candidates.length - index {
         transition index < candidates.length {
             false -> matched,
             true -> {

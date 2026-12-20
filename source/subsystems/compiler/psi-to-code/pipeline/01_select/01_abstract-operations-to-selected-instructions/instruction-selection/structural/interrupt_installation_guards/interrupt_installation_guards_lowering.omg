@@ -1194,8 +1194,7 @@ machine table_match_entries_loop(
 ) -> IgRegResult
     requires count <= entries.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> IgRegResult { status: IgStatus::Ok, reg: selected_reg },
         false -> {
@@ -1236,8 +1235,7 @@ machine table_verify_entries_loop(
 ) -> IgStatus
     requires count <= entries.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> IgStatus::Ok,
         false -> {
@@ -1496,8 +1494,7 @@ public machine emit_validate_table(
     entries: @[IgGuardEntrySpec],
     entry_count: u64
 ) -> IgStatus
-    requires entry_count <= entries.length
-{
+    requires entry_count <= entries.length {
     let cnt_r: IgRegResult = emit_constant(st, insts, checks, (table_bytes / 16u32) as u64);
     match ig_status_is_ok(cnt_r.status) {
         false -> cnt_r.status,
@@ -2065,6 +2062,7 @@ machine emit_acknowledgement_stack_guard(
         }
     }
 }
+
 public machine emit_validate_stacks(
     st: @mutable IgState,
     insts: @mutable [IgInst],
@@ -2494,8 +2492,7 @@ machine find_unique_entry_by_placement_loop(
 ) -> |ig|::CounterpartResult
     requires count <= entries.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> |ig|::CounterpartResult { found: found_count == 1u64, entry_index: found_idx },
         false ->
@@ -2802,8 +2799,7 @@ machine slice_strictly_increasing_loop(
     requires start <= end
     requires idx >= start
     requires idx <= end
-    terminates by end - idx
-{
+    terminates by end - idx {
     match end == 0u64 {
         true -> true,
         false ->
@@ -2829,8 +2825,7 @@ machine slice_contains_sorted_loop(
     requires start <= end
     requires idx >= start
     requires idx <= end
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx >= end {
         true -> false,
         false ->
@@ -2868,8 +2863,7 @@ machine validate_pairs_inner_loop(
     requires sim_start <= sim_end
     requires sim_idx >= sim_start
     requires sim_idx <= sim_end
-    terminates by sim_end - sim_idx
-{
+    terminates by sim_end - sim_idx {
     match sim_idx >= sim_end {
         true -> IgStatus::Ok,
         false -> {
@@ -3078,8 +3072,7 @@ machine validate_pairs_outer_loop(
 ) -> IgStatus
     requires entry_count <= entries.length
     requires idx <= entry_count
-    terminates by entry_count - idx
-{
+    terminates by entry_count - idx {
     match idx >= entry_count {
         true -> IgStatus::Ok,
         false -> {
@@ -3186,8 +3179,7 @@ public machine emit_validate_simultaneous_pairs(
     stack_length_reg: u32,
     layout: IgLayout
 ) -> IgStatus
-    requires entry_count <= entries.length
-{
+    requires entry_count <= entries.length {
     validate_pairs_outer_loop(
         st,
         insts,
@@ -3224,8 +3216,7 @@ machine validate_entries_preconditions_loop(
 ) -> IgStatus
     requires count <= entries.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> IgStatus::Ok,
         false -> {
@@ -3274,8 +3265,7 @@ machine scan_root_interval_loop(
 ) -> RootRosterCheck
     requires count <= entries.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true ->
             match saw_arrival && saw_no_arrival {
@@ -3308,8 +3298,7 @@ public machine emit_root_interval(
     entries: @[IgGuardEntrySpec],
     entry_count: u64
 ) -> IgRootIntervalResult
-    requires entry_count <= entries.length
-{
+    requires entry_count <= entries.length {
     let rc: RootRosterCheck = scan_root_interval_loop(entries, entry_count, 0u64, false, false, 0u32);
     match !rc.valid {
         true -> IgRootIntervalResult {
@@ -3441,8 +3430,7 @@ machine per_entry_guards_loop(
 ) -> IgStatus
     requires count <= entries.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> IgStatus::Ok,
         false -> {
@@ -3546,8 +3534,7 @@ public machine emit_with_validated(
     entry_count: u64,
     simultaneous_pool: @[u64]
 ) -> IgValidatedInstallation
-    requires entry_count <= entries.length
-{
+    requires entry_count <= entries.length {
     let fail_res: IgValidatedInstallation = IgValidatedInstallation {
         status: IgStatus::Custody,
         table_reg: 0u32,

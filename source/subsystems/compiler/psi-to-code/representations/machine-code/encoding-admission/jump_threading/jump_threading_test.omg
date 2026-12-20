@@ -8,16 +8,14 @@ public trait JumpThreadingTests {
 public data JumpThreadingTestFn = machine() crashes? Trap;
 
 public machine run_jump_threading_test<const Test: JumpThreadingTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -28,8 +26,7 @@ machine assert_true(
 
 public machine test_trampoline_chain_compression_and_cycle_rejection()
     satisfies JumpThreadingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Blocks:
     //   b10 (off 0) -> trampoline to b20
     //   b20 (off 5) -> trampoline to b30
@@ -159,8 +156,7 @@ public machine test_trampoline_chain_compression_and_cycle_rejection()
 
 public machine test_zero_trampoline_fast_path_and_mismatch_refusal()
     satisfies JumpThreadingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let blocks: [|jt|::BlockTrampolineRow; 2] = [
         |jt|::BlockTrampolineRow {
             block_id: 1u32,
@@ -247,8 +243,7 @@ public machine test_zero_trampoline_fast_path_and_mismatch_refusal()
 
 public machine test_elided_fallthrough_jump_into_relay()
     satisfies JumpThreadingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Entry block 0 falls straight into relay block 10 (at offset 0), which jumps to terminal block 30 (at offset 16).
     let blocks: [|jt|::BlockTrampolineRow; 3] = [
         |jt|::BlockTrampolineRow {
@@ -367,8 +362,7 @@ public machine test_elided_fallthrough_jump_into_relay()
 
 public machine test_sorted_binary_lookup_and_unsorted_fallback()
     satisfies JumpThreadingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Sparse strictly-increasing block IDs where direct hint misses on every lookup:
     //   100 -> 300 -> 500 -> 700 (terminal @ 64)
     //   200 -> 600 -> 200 (cycle)

@@ -189,8 +189,7 @@ public machine before_edge(
         offset: u64
     ) -> BoolConds
         requires offset <= len
-        terminates by len - offset
-    {
+        terminates by len - offset {
         transition offset < len {
             false -> acc,
             true ->
@@ -269,8 +268,7 @@ machine clear_u64_prefix(
     idx: u64
 )
     requires count <= buf.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -286,8 +284,7 @@ machine clear_bool_prefix(
     idx: u64
 )
     requires count <= buf.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -363,8 +360,7 @@ public machine predecessors_backward_slices(
         idx: u64
     ) -> bool
         requires idx <= edges.length
-        terminates by edges.length - idx
-    {
+        terminates by edges.length - idx {
         transition idx < edges.length {
             false -> true,
             true -> {
@@ -382,8 +378,7 @@ public machine predecessors_backward_slices(
         idx: u64
     ) -> bool
         requires idx <= edges.length
-        terminates by edges.length - idx
-    {
+        terminates by edges.length - idx {
         transition idx < edges.length {
             false -> false,
             true ->
@@ -406,8 +401,7 @@ public machine predecessors_backward_slices(
     ) -> u64
         requires tail <= queue.length && idx <= edges.length
         ensures result <= queue.length
-        terminates by edges.length - idx
-    {
+        terminates by edges.length - idx {
         transition idx < edges.length {
             false -> tail,
             true -> {
@@ -439,8 +433,7 @@ public machine predecessors_backward_slices(
         tail: u64
     ) -> bool
         requires head <= tail && tail <= queue.length
-        terminates by queue.length - head
-    {
+        terminates by queue.length - head {
         transition head < tail {
             false -> true,
             true -> {
@@ -463,8 +456,7 @@ public machine predecessors_backward_slices(
         node: u64
     ) -> u64
         requires n > 0u64 && n <= 100000000u64 && n <= in_queue.length && n <= queue.length && head < n && count <= n && node < n
-        ensures result <= n
-    {
+        ensures result <= n {
         match !in_queue[node] && count < n {
             false -> count,
             _ -> {
@@ -507,8 +499,7 @@ public machine predecessors_backward_slices(
             && count <= positions.length
             && idx <= edges.length
         ensures result <= positions.length
-        terminates by edges.length - idx
-    {
+        terminates by edges.length - idx {
         transition idx < edges.length {
             false -> count,
             true -> {
@@ -610,8 +601,7 @@ public machine predecessors_backward_slices(
             && positions.length <= queue.length
             && head < positions.length
             && count <= positions.length
-        terminates by rem_pops
-    {
+        terminates by rem_pops {
         transition count > 0u64 {
             false -> true,
             true ->
@@ -740,8 +730,7 @@ public machine compatible_frontier_slices(
         idx: u64
     ) -> bool
         requires idx <= edges.length
-        terminates by edges.length - idx
-    {
+        terminates by edges.length - idx {
         transition idx < edges.length {
             false -> true,
             true -> {
@@ -760,8 +749,7 @@ public machine compatible_frontier_slices(
         word_idx: u64
     ) -> bool
         requires word_idx <= words.length
-        terminates by words.length - word_idx
-    {
+        terminates by words.length - word_idx {
         transition word_idx < words.length {
             false -> false,
             true -> {
@@ -792,8 +780,7 @@ public machine compatible_frontier_slices(
         idx: u64
     ) -> bool
         requires idx <= edges.length
-        terminates by edges.length - idx
-    {
+        terminates by edges.length - idx {
         transition idx < edges.length {
             false -> true,
             true -> {
@@ -819,8 +806,7 @@ public machine compatible_frontier_slices(
         idx: u64
     )
         requires idx <= edges.length
-        terminates by edges.length - idx
-    {
+        terminates by edges.length - idx {
         transition idx < edges.length {
             false -> {},
             true -> {

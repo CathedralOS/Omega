@@ -244,8 +244,7 @@ machine resolve_observation_key_step(
     requires count <= segments.length
     requires count <= out_coords.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> count,
         true -> {
@@ -282,8 +281,7 @@ machine captured_read_selector_step(
     idx: u64
 ) -> u64
     requires idx <= candidates.length
-    terminates by candidates.length - idx
-{
+    terminates by candidates.length - idx {
     match idx < candidates.length {
         false -> NO_ID,
         true -> {

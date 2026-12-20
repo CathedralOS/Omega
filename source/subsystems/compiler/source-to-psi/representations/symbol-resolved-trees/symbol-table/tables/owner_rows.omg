@@ -64,8 +64,7 @@ machine osr_slice_upper_bound(
     requires lo <= rows.length
     requires span <= rows.length - lo
     ensures result <= rows.length
-    terminates by span
-{
+    terminates by span {
     transition span == 0u64 {
         true -> lo,
         _ -> {
@@ -101,8 +100,7 @@ machine osr_slice_lower_bound(
     requires lo <= rows.length
     requires span <= rows.length - lo
     ensures result <= rows.length
-    terminates by span
-{
+    terminates by span {
     transition span == 0u64 {
         true -> lo,
         _ -> {
@@ -135,8 +133,7 @@ machine osr_slice_shift_right(
     cur: u64
 )
     requires pos <= cur && cur < rows.length
-    terminates by cur - pos
-{
+    terminates by cur - pos {
     transition cur > pos {
         true -> {
             rows[cur] = rows[cur - 1u64];
@@ -241,8 +238,7 @@ public machine osr_is_sorted_valid_slice(
         lim: u64
     ) -> bool
         requires i >= 1u64 && i <= lim && lim <= r.length
-        terminates by lim - i
-    {
+        terminates by lim - i {
         transition i < lim {
             true -> {
                 transition owner_key_le(r[i - 1u64].owner, r[i].owner) {

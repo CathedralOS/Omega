@@ -58,8 +58,7 @@ machine init_tarjan_arrays(
     requires count <= on_stack.length
     requires count <= scc_of.length
     requires i <= count
-    terminates by count - i
-{
+    terminates by count - i {
     transition i == count {
         true -> count,
         false -> {
@@ -92,8 +91,7 @@ machine pop_scc_members(
     requires count <= scc_of.length
     requires tarjan_len <= tarjan_stack.length
     ensures result <= tarjan_stack.length
-    terminates by tarjan_len
-{
+    terminates by tarjan_len {
     transition tarjan_len == 0u64 {
         true -> 0u64,
         false -> {
@@ -141,8 +139,7 @@ machine tarjan_dfs_loop(
     requires st.tarjan_len <= tarjan_stack.length
     requires st.call_len <= call_node.length
     requires st.call_len <= call_pos.length
-    terminates by budget
-{
+    terminates by budget {
     transition st.call_len == 0u64 || budget == 0u64 {
         true -> st,
         false -> {
@@ -374,8 +371,7 @@ machine tarjan_outer_step(
     requires st.call_len <= call_node.length
     requires st.call_len <= call_pos.length
     requires start <= count
-    terminates by count - start
-{
+    terminates by count - start {
     transition start == count {
         true -> st,
         false ->
@@ -481,8 +477,7 @@ machine init_wave_depths(
 ) -> u64
     requires scc_count <= scc_wave.length
     requires i <= scc_count
-    terminates by scc_count - i
-{
+    terminates by scc_count - i {
     transition i == scc_count {
         true -> scc_count,
         false -> {
@@ -508,8 +503,7 @@ machine relax_node_edges(
     requires count <= scc_of.length
     requires scc_count <= scc_wave.length
     requires src_scc < scc_count
-    terminates by e_end - e_idx
-{
+    terminates by e_end - e_idx {
     transition e_idx == e_end {
         true -> changed,
         false -> {
@@ -555,8 +549,7 @@ machine relax_all_nodes(
     requires count <= scc_of.length
     requires scc_count <= scc_wave.length
     requires node <= count
-    terminates by count - node
-{
+    terminates by count - node {
     transition node == count {
         true -> changed,
         false -> {
@@ -585,8 +578,7 @@ machine relax_waves_loop(
     requires count <= edge_offsets.length - 1u64
     requires count <= scc_of.length
     requires scc_count <= scc_wave.length
-    terminates by budget
-{
+    terminates by budget {
     transition budget == 0u64 {
         true -> 0u64,
         false -> {
@@ -607,8 +599,7 @@ machine find_max_wave(
 ) -> u64
     requires scc_count <= scc_wave.length
     requires idx <= scc_count
-    terminates by scc_count - idx
-{
+    terminates by scc_count - idx {
     transition idx == scc_count {
         true -> cur_max,
         false -> {
@@ -638,8 +629,7 @@ machine collect_wave_members(
     requires scc_count <= scc_wave.length
     requires node <= count
     requires write_pos <= out_wave_nodes.length
-    terminates by count - node
-{
+    terminates by count - node {
     transition node == count {
         true -> write_pos,
         false ->
@@ -682,8 +672,7 @@ machine emit_nonempty_waves(
     requires scc_count <= scc_wave.length
     requires st.written_nodes <= out_wave_nodes.length
     requires depth <= depth_limit
-    terminates by depth_limit - depth
-{
+    terminates by depth_limit - depth {
     transition depth == depth_limit {
         true -> {
             let _: u64 = match st.wave_count < out_wave_offsets.length && st.written_nodes <= 4294967295u64 {
@@ -776,8 +765,7 @@ public machine compute_scc_waves(
     requires count <= scc_wave.length
     requires out_wave_offsets.length > 0u64
     requires count <= out_wave_offsets.length - 1u64
-    requires count <= out_wave_nodes.length
-{
+    requires count <= out_wave_nodes.length {
     _ = init_tarjan_arrays(count, 0u64, index_of, lowlink, on_stack, scc_of);
     match count == 0u64 {
         true -> {

@@ -19,8 +19,7 @@ machine machine_position(
     identity: u64
 ) -> u64
     requires identity > 0u64
-    ensures result <= identities.length
-{
+    ensures result <= identities.length {
     let probe: u64 = identity - 1u64;
     transition probe < identities.length && identities[probe] == identity {
         true -> probe,
@@ -66,8 +65,7 @@ public machine machine_table_insert(
     requires count <= identities.length
     requires count <= values.length
     ensures result.length <= identities.length
-    ensures result.length <= values.length
-{
+    ensures result.length <= values.length {
     let unchanged: MachineTableUpdate = MachineTableUpdate { ok: false, length: count };
     transition identity > 0u64 && identities.length == values.length {
         false -> unchanged,
@@ -167,8 +165,7 @@ machine same_content_paths(
     index: u64
 ) -> bool
     requires index <= declared.length
-    terminates by declared.length - index
-{
+    terminates by declared.length - index {
     match index < declared.length {
         false -> index == incoming.length,
         true ->
@@ -189,8 +186,7 @@ machine join_realizations(
     index: u64
 ) -> JoinedEffectState
     requires index <= realizations.length
-    terminates by realizations.length - index
-{
+    terminates by realizations.length - index {
     transition index < realizations.length {
         false -> joined,
         true -> {
@@ -240,8 +236,7 @@ machine clear_callee_links(
     index: u64
 ) -> u64
     requires index <= links.length
-    terminates by links.length - index
-{
+    terminates by links.length - index {
     transition index < links.length {
         false -> index,
         true -> {
@@ -260,8 +255,7 @@ machine schedule_callees(
     head: u64
 ) -> u64
     requires index <= callees.length
-    terminates by callees.length - index
-{
+    terminates by callees.length - index {
     transition index < callees.length {
         false -> head,
         true -> {
@@ -291,8 +285,7 @@ machine check_interface_bodies(
     remaining: u64
 ) -> bool
     requires bodies.length == links.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 && current > 0u64 && current <= bodies.length {
         false -> false,
         true -> {
@@ -351,8 +344,7 @@ public machine push_requested_frame(
 ) -> RequestedFrameStackMeta
     requires meta.frame_depth < frame_starts.length
     ensures result.frame_depth == meta.frame_depth + 1u64
-    ensures result.machine_count == meta.machine_count
-{
+    ensures result.machine_count == meta.machine_count {
     frame_starts[meta.frame_depth] = meta.machine_count;
     RequestedFrameStackMeta {
         frame_depth: meta.frame_depth + 1u64,
@@ -370,8 +362,7 @@ public machine record_requested_machine(
     requires meta.frame_depth == 0u64 || meta.machine_count < requested_machines.length
     ensures result.machine_count <= requested_machines.length
     ensures result.frame_depth == meta.frame_depth
-    ensures meta.frame_depth == 0u64 || result.machine_count == meta.machine_count + 1u64
-{
+    ensures meta.frame_depth == 0u64 || result.machine_count == meta.machine_count + 1u64 {
     transition meta.frame_depth == 0u64 {
         true -> meta,
         false -> {
@@ -393,8 +384,7 @@ public machine compact_requested_frame(
 ) -> RequestedFrameSpan
     requires meta.frame_depth <= frame_starts.length
     requires meta.machine_count <= requested_machines.length
-    ensures result.start_index <= result.end_index && result.end_index <= meta.machine_count
-{
+    ensures result.start_index <= result.end_index && result.end_index <= meta.machine_count {
     transition meta.frame_depth == 0u64 {
         true -> RequestedFrameSpan { start_index: 0u64, end_index: 0u64 },
         false -> {
@@ -419,8 +409,7 @@ public machine compact_requested_frame(
     ) -> u64
         requires retained <= index && index <= requests.length
         ensures result <= requests.length
-        terminates by requests.length - index
-    {
+        terminates by requests.length - index {
         transition index == requests.length || retained == requests.length {
             true -> retained,
             false -> {
@@ -444,8 +433,7 @@ public machine pop_requested_frame(
     meta: RequestedFrameStackMeta
 ) -> RequestedFrameStackMeta
     ensures result.frame_depth <= meta.frame_depth
-    ensures result.machine_count <= meta.machine_count
-{
+    ensures result.machine_count <= meta.machine_count {
     match meta.frame_depth > 0u64 && meta.frame_depth <= frame_starts.length {
         true -> {
             let start_index: u64 = frame_starts[meta.frame_depth - 1u64];
@@ -518,8 +506,7 @@ machine pruned_edge_find_inline(
     position: u64
 ) -> u64
     requires position <= entry_count && entry_count <= entries.length
-    terminates by entry_count - position
-{
+    terminates by entry_count - position {
     transition position == entry_count {
         true -> PRUNED_EDGE_MAX_ENTRIES,
         false ->
@@ -538,8 +525,7 @@ machine pruned_edge_probe_slot(
     remaining_probes: u64
 ) -> u64
     requires slot_position < PRUNED_EDGE_SLOT_COUNT && slots.length == PRUNED_EDGE_SLOT_COUNT
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     transition remaining_probes == 0u64 {
         true -> PRUNED_EDGE_SLOT_COUNT,
         false -> {
@@ -565,8 +551,7 @@ machine pruned_edge_place_slot(
     remaining_probes: u64
 )
     requires entry_index < PRUNED_EDGE_MAX_ENTRIES && slot_position < PRUNED_EDGE_SLOT_COUNT && slots.length == PRUNED_EDGE_SLOT_COUNT
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     transition remaining_probes == 0u64 {
         true -> {},
         false ->
@@ -584,8 +569,7 @@ machine pruned_edge_promote_loop(
     entry_index: u64
 )
     requires entry_index <= table.entry_count && table.entry_count <= PRUNED_EDGE_MAX_ENTRIES
-    terminates by table.entry_count - entry_index
-{
+    terminates by table.entry_count - entry_index {
     transition entry_index == table.entry_count {
         true -> {},
         false -> {

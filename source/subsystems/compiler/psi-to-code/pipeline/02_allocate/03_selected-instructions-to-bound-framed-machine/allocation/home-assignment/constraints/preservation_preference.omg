@@ -223,8 +223,7 @@ machine count_preserving_convs_loop(
 ) -> u64
     requires ci <= conv_masks.length && acc <= ci
     ensures result <= conv_masks.length
-    terminates by conv_masks.length - ci
-{
+    terminates by conv_masks.length - ci {
     transition ci < conv_masks.length {
         true -> {
             let overlaps: bool = (unit_mask & conv_masks[ci]) != 0u64;
@@ -254,8 +253,7 @@ machine classify_views_loop(
     everywhere: u64
 ) -> PreservedMasks
     requires idx <= view_count && view_count <= view_unit_masks.length && view_count <= 64u64
-    terminates by view_count - idx
-{
+    terminates by view_count - idx {
     transition idx < view_count {
         true -> {
             let preserving: u64 = count_preserving_convs_loop(view_unit_masks[idx], conv_masks, 0u64, 0u64);
@@ -287,8 +285,7 @@ machine compute_aliases_for_view_loop(
     acc: u64
 ) -> u64
     requires other <= view_count && view_count <= view_unit_masks.length && view_count <= 64u64
-    terminates by view_count - other
-{
+    terminates by view_count - other {
     transition other < view_count {
         true -> {
             let obit: u64 = BIT64[other];
@@ -312,8 +309,7 @@ machine fill_preserved_aliases_loop(
     out_aliases: @mutable [u64]
 )
     requires idx <= view_count && view_count <= view_unit_masks.length && view_count <= out_aliases.length && view_count <= 64u64
-    terminates by view_count - idx
-{
+    terminates by view_count - idx {
     transition idx < view_count {
         true -> {
             let aliases: u64 = match preserved_somewhere_mask == 0u64 {
@@ -333,8 +329,7 @@ public machine build_preservation_preference(
     avoid_mask: u64,
     out_aliases: @mutable [u64]
 ) -> PreservationModel
-    requires view_unit_masks.length <= 64u64 && view_unit_masks.length <= out_aliases.length
-{
+    requires view_unit_masks.length <= 64u64 && view_unit_masks.length <= out_aliases.length {
     let vc: u64 = view_unit_masks.length;
     let pm: PreservedMasks = classify_views_loop(view_unit_masks, conv_callee_saved_masks, vc, 0u64, 0u64, 0u64);
     fill_preserved_aliases_loop(view_unit_masks, pm.somewhere, vc, 0u64, out_aliases);
@@ -449,8 +444,7 @@ machine mark_used_loop(
     used: @mutable [bool]
 )
     requires bit <= 64u64
-    terminates by 64u64 - bit
-{
+    terminates by 64u64 - bit {
     transition bit < 64u64 {
         true -> {
             match (alias_mask & BIT64[bit]) != 0u64 && bit < used.length {

@@ -13,16 +13,14 @@ public trait CallInliningTests {
 public data CallInliningTestFn = machine() crashes? Trap;
 
 public machine run_call_inlining_test<const Test: CallInliningTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -32,16 +30,14 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_inline_budgets_and_small_leaf()
     satisfies CallInliningTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Small leaf callee (100 insts, 4 blocks, 0 calls) is admitted even into a
     // 25000-inst caller that already crossed the 24576 general limit.
     let small: |ip|::BudgetDecision = |ip|::evaluate_inline_budget(25000u64, 100u64, 4u64, 0u64, 4096u64, 1024u64);
@@ -58,8 +54,7 @@ public machine test_inline_budgets_and_small_leaf()
 
 public machine test_callee_cycles_and_parallel_copy_hazards()
     satisfies CallInliningTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // CFG:
     //   B0 -> B1 (acyclic entry)
     //   B1 -> B2, B3 (loop header)
@@ -107,8 +102,7 @@ public machine test_callee_cycles_and_parallel_copy_hazards()
 
 public machine test_machine_index_and_bottom_up_tarjan_order()
     satisfies CallInliningTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Call graph (unsorted machine IDs):
     //   fn 0 (machine 30) -> calls machine 10 (fn 2) and machine 20 (fn 1)
     //   fn 1 (machine 20) -> calls machine 10 (fn 2) and machine 40 (fn 3)
@@ -269,8 +263,7 @@ public machine test_machine_index_and_bottom_up_tarjan_order()
         i: u64
     )
         requires i <= rows.length && rows.length <= 20u64
-        terminates by rows.length - i
-    {
+        terminates by rows.length - i {
         transition i < rows.length {
             false -> {},
             true -> {
@@ -290,8 +283,7 @@ public machine test_machine_index_and_bottom_up_tarjan_order()
 
 public machine test_baseline_simd_candidate_and_gate()
     satisfies CallInliningTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable caller: |bsp|::BaselineSimdFunctionProfile;
     caller.has_packed_op = true;
 
@@ -336,8 +328,7 @@ public machine test_baseline_simd_candidate_and_gate()
 
 public machine test_split_call_site_provenance()
     satisfies CallInliningTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // TailCall with return edge 99 + entry edge 42, work on both return edge and op 7.
     mutable tail_in: |bsp|::CallSiteProvenanceInput;
     tail_in.call_operation_id = 7;
@@ -539,8 +530,7 @@ public machine test_split_call_site_provenance()
 
 public machine test_cfg_cleanup_edge_transfer_and_threading()
     satisfies CallInliningTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Edge-transfer bypass vs fold-into-A classification.
     mutable cand: |cfg|::EdgeTransferCandidate;
     cand.a_index = 0;
@@ -633,8 +623,7 @@ public machine test_cfg_cleanup_edge_transfer_and_threading()
 
 public machine test_cfg_cleanup_merge_minmax_and_roundtrips()
     satisfies CallInliningTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Single-predecessor block merge admission & fallthrough cycle refusal.
     mutable merge: |cfg|::SinglePredMergeCandidate;
     merge.same_source_only = false;
@@ -787,8 +776,7 @@ public machine test_cfg_cleanup_merge_minmax_and_roundtrips()
 
 public machine test_eligibility_incoming_slots_and_byte_literal_budget()
     satisfies CallInliningTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Incoming stack-argument slot matching.
     mutable slots: [|elig|::OutgoingArgumentSlotRow; 16];
     slots[0] = |elig|::OutgoingArgumentSlotRow {
@@ -872,8 +860,7 @@ public machine test_eligibility_incoming_slots_and_byte_literal_budget()
 
 public machine test_eligibility_joins_demotion_and_safety()
     satisfies CallInliningTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Multi-predecessor join strategies.
     mutable join_in: |elig|::MultiPredJoinInput;
     join_in.pred_count = 2;
@@ -955,8 +942,7 @@ public machine test_eligibility_joins_demotion_and_safety()
 
 public machine test_callee_cycles_csr_and_sparse_block_params()
     satisfies CallInliningTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Single-block acyclic callee: pred_counts = [0], cycle_mask = 0.
     let single_offsets: [u64; 2] = [0u64, 0u64];
     let single_targets: [u64; 0] = [];
@@ -1009,8 +995,7 @@ public machine test_callee_cycles_csr_and_sparse_block_params()
 
 public machine test_slices_above_caps_dirty_scratch_and_fail_closed()
     satisfies CallInliningTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Incoming stack-argument slot matching beyond the old 16-slot fixed array.
     mutable wide_slots: [|elig|::OutgoingArgumentSlotRow; 20];
     init_wide_slots(@mutable wide_slots[..], 0u64);
@@ -1067,8 +1052,7 @@ public machine test_slices_above_caps_dirty_scratch_and_fail_closed()
         i: u64
     )
         requires slots.length == 20u64 && i <= 20u64
-        terminates by 20u64 - i
-    {
+        terminates by 20u64 - i {
         transition i < 20u64 {
             true -> {
                 slots[i] = |elig|::OutgoingArgumentSlotRow {
@@ -1090,8 +1074,7 @@ public machine test_slices_above_caps_dirty_scratch_and_fail_closed()
     )
         requires
         blocks.length == 20u64 && i <= 20u64
-        terminates by 20u64 - i
-    {
+        terminates by 20u64 - i {
         transition i < 20u64 {
             true -> {
                 let next: u64 = match i == 19u64 {
@@ -1113,8 +1096,7 @@ public machine test_slices_above_caps_dirty_scratch_and_fail_closed()
         i: u64
     )
         requires preds.length == 20u64 && in_cycle.length == 20u64 && visited.length == 20u64 && queue.length == 20u64 && i <= 20u64
-        terminates by 20u64 - i
-    {
+        terminates by 20u64 - i {
         transition i < 20u64 {
             true -> {
                 preds[i] = 99u64;
@@ -1130,8 +1112,7 @@ public machine test_slices_above_caps_dirty_scratch_and_fail_closed()
 
 public machine test_cfg_cleanup_float_settlements_flags_provenance_and_spills()
     satisfies CallInliningTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Float minmax diamond: positive twin matches, each #19213 hazard refuses.
     mutable base_diamond: |cfg|::FloatMinMaxDiamondInput;
     base_diamond.is_x86_64 = true;
@@ -1227,8 +1208,7 @@ public machine test_cfg_cleanup_float_settlements_flags_provenance_and_spills()
 
 public machine test_compute_flags_live_on_entry_csr_propagation_and_barriers()
     satisfies CallInliningTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Block flag-effect classification: use-before-def, def-before-use, and transparent.
     let use_first: [|cfg|::FlagInstEffect; 2] = [
         |cfg|::FlagInstEffect { reads_flags: true, writes_or_clobbers_flags: false },
@@ -1338,8 +1318,7 @@ public machine test_compute_flags_live_on_entry_csr_propagation_and_barriers()
 
 public machine test_copied_calls_inventory_chains_and_demotion()
     satisfies CallInliningTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Call inventory & tail exit provenance.
     let inv_ok: |cca|::CallInventoryCheck = |cca|::CallInventoryCheck {
         outer_is_operation: true,
@@ -1450,8 +1429,7 @@ public machine test_copied_calls_inventory_chains_and_demotion()
 
 public machine test_copied_calls_parameters_and_private_stack_audit()
     satisfies CallInliningTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Parameter transfer plan: 1 direct copy + 1 two-step binary64 float bit transfer = 3 transfers.
     let formals: [|cca|::FormalParamAuditRow; 2] = [
         |cca|::FormalParamAuditRow {
@@ -1581,8 +1559,7 @@ public machine test_copied_calls_parameters_and_private_stack_audit()
 
 public machine test_wired_all_call_inlining_entrypoints()
     satisfies CallInliningTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. baseline_simd_and_provenance
     let empty_idx: |bsp|::MachineIndex;
     require_true(|cie|::ci_lookup_machine_function(@empty_idx, 7u64) == 0u64);
@@ -1617,8 +1594,7 @@ public machine test_wired_all_call_inlining_entrypoints()
 
 public machine test_return_copy_ranges_pool_and_fail_closed()
     satisfies CallInliningTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable ranges: [|elig|::ReturnCopyRange; 4] = zero_value::<[|elig|::ReturnCopyRange; 4]>();
     mutable pool: [|elig|::ReturnCopyPair; 3] = zero_value::<[|elig|::ReturnCopyPair; 3]>();
 
@@ -1670,8 +1646,7 @@ public machine test_return_copy_ranges_pool_and_fail_closed()
 
 public machine test_unbounded_eligibility_and_cfg_cleanup_slices()
     satisfies CallInliningTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Caller-site outgoing aliasing with 20 slots (> legacy MAX_OUTGOING_SLOTS = 16)
     let site_hdr: |elig|::CallerSiteEligibilityHeader = |elig|::CallerSiteEligibilityHeader {
         caller_block_is_edge_or_case: false,
@@ -1866,8 +1841,7 @@ public machine test_unbounded_eligibility_and_cfg_cleanup_slices()
         idx: u64
     )
         requires slots.length == 20u64 && idx <= slots.length
-        terminates by slots.length - idx
-    {
+        terminates by slots.length - idx {
         transition idx < slots.length {
             false -> {},
             true -> {
@@ -1889,8 +1863,7 @@ public machine test_unbounded_eligibility_and_cfg_cleanup_slices()
         idx: u64
     )
         requires matches.length == keys.length && idx <= matches.length
-        terminates by matches.length - idx
-    {
+        terminates by matches.length - idx {
         transition idx < matches.length {
             false -> {},
             true -> {
@@ -1908,8 +1881,7 @@ public machine test_unbounded_eligibility_and_cfg_cleanup_slices()
         cursor: u64
     )
         requires offsets.length == 73u64 && targets.length == 74u64 && blk <= 72u64 && cursor <= 74u64
-        terminates by 72u64 - blk
-    {
+        terminates by 72u64 - blk {
         transition blk < 72u64 {
             false -> {
                 offsets[72] = cursor;
@@ -1964,8 +1936,7 @@ public machine test_unbounded_eligibility_and_cfg_cleanup_slices()
     )
         requires
         blocks.length == 72u64 && idx <= 72u64
-        terminates by 72u64 - idx
-    {
+        terminates by 72u64 - idx {
         transition idx < 72u64 {
             false -> {},
             true -> {
@@ -1999,8 +1970,7 @@ public machine test_unbounded_eligibility_and_cfg_cleanup_slices()
 
 public machine test_unbounded_bottom_up_order_and_baseline_simd()
     satisfies CallInliningTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Flat call-graph bottom-up Tarjan order on 20 functions (> MAX_FUNCTIONS=16)
     // where function 0 makes 12 body calls (to 1..12, > MAX_CALLS_PER_FUNCTION=8),
     // and functions 18 <-> 19 form a mutual recursion cycle.
@@ -2145,8 +2115,7 @@ public machine test_unbounded_bottom_up_order_and_baseline_simd()
         idx: u64
     )
         requires funcs.length == 20u64 && idx <= 20u64
-        terminates by 20u64 - idx
-    {
+        terminates by 20u64 - idx {
         transition idx < 20u64 {
             false -> {},
             true -> {
@@ -2189,8 +2158,7 @@ public machine test_unbounded_bottom_up_order_and_baseline_simd()
     ) -> u64
         requires idx <= order.length
         ensures result <= order.length
-        terminates by order.length - idx
-    {
+        terminates by order.length - idx {
         transition idx < order.length {
             false -> order.length,
             true ->

@@ -18,8 +18,7 @@ public machine wholly_anonymous_into(
     stack: @mutable [u64],
     visited: @mutable [u64]
 ) -> |lit|::AnonWalkOut
-    requires node_count <= nodes.length
-{
+    requires node_count <= nodes.length {
     |lit|::wholly_anonymous_into(nodes, node_count, root, stack, visited)
 }
 
@@ -29,8 +28,7 @@ public machine wholly_anonymous(
     root: u64,
     stack: @mutable [u64]
 ) -> |lit|::AnonWalkOut
-    requires node_count <= nodes.length
-{
+    requires node_count <= nodes.length {
     |lit|::wholly_anonymous(nodes, node_count, root, stack)
 }
 
@@ -105,8 +103,7 @@ public machine lookup_static_truth(
     count: u64,
     symbol_id: u64
 ) -> u8
-    requires count <= bindings.length
-{
+    requires count <= bindings.length {
     |tt|::lookup_static_truth(bindings, count, symbol_id)
 }
 
@@ -120,8 +117,7 @@ public machine eval_type_truth_dag(
 )
     requires node_count <= nodes.length
     requires binding_count <= bindings.length
-    requires node_count <= results.length
-{
+    requires node_count <= results.length {
     |tt|::eval_type_truth_dag(nodes, node_count, reading, bindings, binding_count, results);
 }
 
@@ -133,7 +129,6 @@ public machine compute_guarded_false_dag(
 )
     requires node_count <= nodes.length
     requires node_count <= clause_truths.length
-    requires node_count <= out_guarded.length
-{
+    requires node_count <= out_guarded.length {
     |tt|::compute_guarded_false_dag(nodes, clause_truths, node_count, out_guarded);
 }

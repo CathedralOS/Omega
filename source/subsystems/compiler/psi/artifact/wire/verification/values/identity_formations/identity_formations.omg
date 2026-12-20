@@ -208,8 +208,7 @@ machine check_subject_origins(
     i: u64
 ) -> bool
     requires n <= origins.length && i <= n
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true ->
             match origins[i].start > origins[i].end {
@@ -226,8 +225,7 @@ machine check_subject_carriers_present(
     i: u64
 ) -> bool
     requires n <= carriers.length && i <= n
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true ->
             match carriers[i] == 0u64 {
@@ -247,8 +245,7 @@ machine peel_lambda_binders(
 ) -> u64
     requires term_count <= terms.length && remaining <= MAX_SUBJECTS
     ensures result <= terms.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         true ->
             match body_term < term_count {
@@ -277,8 +274,7 @@ machine receive_catalog_rows_loop_slice(
     idx: u64
 ) -> u64
     requires idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     transition idx < rows.length {
         true -> {
             let row: IdentityFormationRow = rows[idx];
@@ -417,8 +413,7 @@ machine hash_prefix_signature(
     acc: u64
 ) -> u64
     requires prefix <= sig.length && idx <= prefix
-    terminates by prefix - idx
-{
+    terminates by prefix - idx {
     transition idx < prefix {
         true -> hash_prefix_signature(sig, prefix, idx + 1u64, acc ^ sig[idx].decl_hash),
         _ -> acc
@@ -432,8 +427,7 @@ machine subjects_match_expected(
     i: u64
 ) -> bool
     requires n <= MAX_SUBJECTS && i <= n
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true ->
             match row.subject_carriers[i] != exp.subject_carriers[i] || row.subject_origins[i].start != exp.subject_origins[i].start || row.subject_origins[i].end != exp.subject_origins[i].end {
@@ -460,8 +454,7 @@ machine peel_lambda_pi_telescope(
     ctx_hash: u64
 ) -> TelescopeResult
     requires term_count <= terms.length && remaining <= MAX_SUBJECTS
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         true ->
             match term_id >= term_count || ty_id >= term_count {
@@ -544,8 +537,7 @@ machine verify_rows_against_expected_slice(
     requires prefix <= signature.length
     requires rows.length == signature.length - prefix
     requires pos <= rows.length
-    terminates by rows.length - pos
-{
+    terminates by rows.length - pos {
     transition pos < rows.length {
         true -> {
             let row: IdentityFormationRow = rows[pos];
@@ -677,8 +669,7 @@ machine carriers_are_sorted(
         i: u64
     ) -> bool
         requires i >= 1u64 && i <= carriers.length
-        terminates by carriers.length - i
-    {
+        terminates by carriers.length - i {
         transition i < carriers.length {
             true ->
                 match carriers[i - 1u64].type_identity <= carriers[i].type_identity {
@@ -714,8 +705,7 @@ machine find_carrier_key_fast(
     ) -> u64
         requires hi <= carriers.length && lo <= hi
         ensures result <= hi
-        terminates by hi - lo
-    {
+        terminates by hi - lo {
         transition lo < hi {
             true -> {
                 let mid: u64 = lo + (hi - lo) / 2u64;
@@ -740,8 +730,7 @@ machine find_carrier_key(
     idx: u64
 ) -> u64
     requires count <= carriers.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true ->
             match carriers[idx].type_identity == type_id {
@@ -761,8 +750,7 @@ machine scope_matches_scalar(
     found: bool
 ) -> bool
     requires count <= params.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true ->
             match params[idx].value_id == value_id {
@@ -850,8 +838,7 @@ machine prepare_args_loop_slice(
     result_term: u64
 ) -> u64
     requires idx <= args.length
-    terminates by args.length - idx
-{
+    terminates by args.length - idx {
     transition idx < args.length {
         true -> {
             let arg: MathArg = args[idx];
@@ -1002,8 +989,7 @@ machine peel_lambda_binders_unbounded(
     remaining: u64
 ) -> u64
     ensures result <= terms.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         true ->
             match body_term < terms.length {
@@ -1031,8 +1017,7 @@ machine peel_lambda_pi_telescope_unbounded(
     remaining: u64,
     ctx_hash: u64
 ) -> TelescopeResult
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         true ->
             match term_id >= terms.length || ty_id >= terms.length {
@@ -1109,8 +1094,7 @@ machine check_flat_subject_origins(
     i: u64
 ) -> bool
     requires base <= origins.length && n <= origins.length - base && i <= n
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true ->
             match origins[base + i].start > origins[base + i].end {
@@ -1128,8 +1112,7 @@ machine check_flat_subject_carriers(
     i: u64
 ) -> bool
     requires base <= carriers.length && n <= carriers.length - base && i <= n
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true ->
             match carriers[base + i] == 0u64 {
@@ -1150,8 +1133,7 @@ machine receive_catalog_rows_flat(
     idx: u64
 ) -> u64
     requires idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     transition idx < rows.length {
         true -> {
             let row: FlatIdentityFormationRow = rows[idx];
@@ -1287,8 +1269,7 @@ machine flat_subjects_match(
     requires e_base <= expected_carriers.length && n <= expected_carriers.length - e_base
     requires e_base <= expected_origins.length && n <= expected_origins.length - e_base
     requires i <= n
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             let ao: SubjectOrigin = actual_origins[a_obase + i];
@@ -1318,8 +1299,7 @@ machine verify_rows_against_expected_flat(
     requires prefix <= signature.length
     requires rows.length == signature.length - prefix
     requires pos <= rows.length
-    terminates by rows.length - pos
-{
+    terminates by rows.length - pos {
     transition pos < rows.length {
         true -> {
             let row: FlatIdentityFormationRow = rows[pos];

@@ -15,8 +15,7 @@ machine require_true(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         _ -> {
@@ -27,8 +26,7 @@ machine require_true(
 
 public machine test_call_results_peel_receiver_probe_and_build_selections()
     satisfies Stage03SelectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Parent-span fast-path lookup for declared call return type.
     let syms: [|crb|::SymRow; 4] = [
         |crb|::SymRow { kind: |crb|::SYM_KIND_MACHINE, parent: 0u32 },
@@ -122,8 +120,7 @@ public machine test_call_results_peel_receiver_probe_and_build_selections()
 
 public machine test_qualification_casts_and_domain_selection_finalization()
     satisfies Stage03SelectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable sels: [|cds|::SelectionRow; 4] = [
         |cds|::SelectionRow {
             kind: |cds|::SEL_KIND_OTHER,
@@ -198,8 +195,7 @@ public machine test_qualification_casts_and_domain_selection_finalization()
 
 public machine test_equality_conformance_visibility_and_strategy()
     satisfies Stage03SelectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let family: [|eqp|::EqualitySelectionRow; 4] = [
         // Identity 100: one public imported conformance + one private foreign conformance (ignored).
         |eqp|::EqualitySelectionRow {
@@ -297,8 +293,7 @@ public machine test_equality_conformance_visibility_and_strategy()
 
 public machine test_equality_synthesis_validation_and_finalization()
     satisfies Stage03SelectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let visiting: [u64; 1] = [500u64];
     let fields_ok: [|eqp|::SynthesizedFieldRow; 3] = [
         |eqp|::SynthesizedFieldRow {
@@ -360,8 +355,7 @@ public machine test_equality_synthesis_validation_and_finalization()
 
 public machine test_operator_shift_narrowing_and_selection_precedence()
     satisfies Stage03SelectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Inline shift candidate narrowing succeeds only when exactly one candidate matches known carrier.
     let carriers_unique: [u32; 3] = [8u32, 32u32, 64u32];
     let n_ok: |opc|::ShiftNarrowResult = |opc|::narrow_shift_candidates_inline(@carriers_unique[..], 32u32);
@@ -405,8 +399,7 @@ public machine test_operator_shift_narrowing_and_selection_precedence()
 
 public machine test_operator_occurrence_selection_and_core_binary_routing()
     satisfies Stage03SelectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let rows: [|opc|::OperatorOccurrenceRow; 3] = [
         |opc|::OperatorOccurrenceRow {
             is_operator_kind: false,
@@ -470,8 +463,7 @@ public machine test_operator_occurrence_selection_and_core_binary_routing()
 
 public machine test_equality_cohort_owner_fusion_and_consistency()
     satisfies Stage03SelectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Single plain-builtin owner without synthesis skips immediately.
     let single_builtin: [|elf|::OwnerSiteObservation; 1] = [|elf|::OwnerSiteObservation { has_left: true, left_identity: 10u64, left_is_plain_builtin: true, has_right: true, right_identity: 10u64, right_is_plain_builtin: true, has_own_synthesis: false, own_synthesis_identity: 0u64 }];
     let skip_res: |elf|::CohortSiteCheck = |elf|::evaluate_cohort_equality_owners(@single_builtin[..]);
@@ -522,8 +514,7 @@ public machine test_equality_cohort_owner_fusion_and_consistency()
 
 public machine test_equality_hoisted_variant_prefilter_and_direct_fold()
     satisfies Stage03SelectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let variants: [|elf|::VariantCompareRow; 3] = [
         |elf|::VariantCompareRow { variant_symbol: 1u32, non_erased_payload_count: 0u32 },
         |elf|::VariantCompareRow { variant_symbol: 2u32, non_erased_payload_count: 2u32 },
@@ -545,8 +536,7 @@ public machine test_equality_hoisted_variant_prefilter_and_direct_fold()
 
 public machine test_prelude_replacement_and_indexed_attached_machine_lookup()
     satisfies Stage03SelectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let machines: [|crb|::AttachedMachineRow; 3] = [
         |crb|::AttachedMachineRow { machine_symbol: 1u32, attached_data_symbol: 10u32 },
         |crb|::AttachedMachineRow { machine_symbol: 2u32, attached_data_symbol: 20u32 },
@@ -583,8 +573,7 @@ public machine test_prelude_replacement_and_indexed_attached_machine_lookup()
 
 public machine test_late_selected_receiver_equations_and_product_query_fast_path()
     satisfies Stage03SelectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let machines: [|crb|::MachineEquationRow; 3] = [
         |crb|::MachineEquationRow { machine_symbol: 1u32, has_structural_type_equations: true },
         |crb|::MachineEquationRow { machine_symbol: 2u32, has_structural_type_equations: false },
@@ -618,8 +607,7 @@ public machine test_late_selected_receiver_equations_and_product_query_fast_path
 
 public machine test_equality_operand_same_handle_fast_path()
     satisfies Stage03SelectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Same handle, non-data -> skip on same-handle fast path.
     let same_prim: |eqp|::EqualityOperandPairOutcome = |eqp|::classify_equality_operand_pair(7u32, 7u32, false, false, false, true);
     require_true(same_prim.action == |eqp|::EQ_OPERAND_PAIR_SKIP && same_prim.used_same_handle_fast_path);
@@ -643,8 +631,7 @@ public machine test_equality_operand_same_handle_fast_path()
 
 public machine test_wired_all_stage03_selections_entrypoints()
     satisfies Stage03SelectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. call_results_and_build_selections
     let empty_types: [|crb|::PeelTypeNode; 0] = [];
     require_true(|sel_ep|::sel_peel_type_reference(@empty_types[..], 3u32) == 3u32);
@@ -682,8 +669,7 @@ machine init_observations_4200(
     idx: u64
 )
     requires obs.length == 4200u64 && idx <= 4200u64
-    terminates by 4200u64 - idx
-{
+    terminates by 4200u64 - idx {
     transition idx < 4200u64 {
         false -> {},
         true -> {
@@ -707,8 +693,7 @@ machine init_variants_4200(
     idx: u64
 )
     requires rows.length == 4200u64 && idx <= 4200u64
-    terminates by 4200u64 - idx
-{
+    terminates by 4200u64 - idx {
     transition idx < 4200u64 {
         false -> {},
         true -> {
@@ -728,8 +713,7 @@ machine init_variants_4200(
 
 public machine test_equality_lowering_and_folding_above_4096()
     satisfies Stage03SelectionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. `evaluate_cohort_equality_owners` beyond old 4,096 cap (consistent + 3 negative twins).
     mutable obs: [|elf|::OwnerSiteObservation; 4200];
     init_observations_4200(@mutable obs[..], 0u64);

@@ -291,8 +291,7 @@ machine foreign_call_custody_step(
     byte_pool: @[u8]
 )
     requires idx <= calls.length
-    terminates by calls.length - idx
-{
+    terminates by calls.length - idx {
     match idx < calls.length {
         false -> {},
         true -> {
@@ -415,8 +414,7 @@ machine encode_span_list_step(
 )
     requires end <= spans.length
     requires idx <= end
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx < end {
         false -> {},
         true -> {
@@ -434,8 +432,7 @@ machine encode_scopes_step(
 )
     requires end <= scopes.length
     requires idx <= end
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx < end {
         false -> {},
         true -> {
@@ -510,8 +507,7 @@ machine encode_assumptions_step(
     byte_pool: @[u8]
 )
     requires idx <= assumptions.length
-    terminates by assumptions.length - idx
-{
+    terminates by assumptions.length - idx {
     match idx < assumptions.length {
         false -> {},
         true -> {
@@ -546,8 +542,7 @@ machine encode_ext_apps_step(
 )
     requires end <= apps.length
     requires idx <= end
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx < end {
         false -> {},
         true -> {
@@ -570,8 +565,7 @@ machine encode_plans_step(
     byte_pool: @[u8]
 )
     requires idx <= plans.length
-    terminates by plans.length - idx
-{
+    terminates by plans.length - idx {
     match idx < plans.length {
         false -> {},
         true -> {
@@ -604,8 +598,7 @@ machine encode_provider_execs_step(
     byte_pool: @[u8]
 )
     requires idx <= execs.length
-    terminates by execs.length - idx
-{
+    terminates by execs.length - idx {
     match idx < execs.length {
         false -> {},
         true -> {

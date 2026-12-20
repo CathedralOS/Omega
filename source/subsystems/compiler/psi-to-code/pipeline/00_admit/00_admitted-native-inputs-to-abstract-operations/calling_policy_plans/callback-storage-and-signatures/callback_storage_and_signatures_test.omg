@@ -8,16 +8,14 @@ public trait AdmitCallbackStorageAndSignaturesTests {
 public data AdmitCallbackStorageAndSignaturesTestFn = machine() crashes? Trap;
 
 public machine run_admit_callback_storage_and_signatures_test<const Test: AdmitCallbackStorageAndSignaturesTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition condition {
         true -> {},
         false -> {
@@ -28,8 +26,7 @@ machine assert_true(
 
 public machine test_repeated_storage_overlap_and_bounds()
     satisfies AdmitCallbackStorageAndSignaturesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Matches `repeated_storage_preserves_padding_and_half_open_edges`:
     // 3 elements of 4 bits at stride 16 starting at bit 8 -> [8..12), [24..28), [40..44).
     let repeated: |callback_storage_and_signatures|::OccupiedBitRegion = |callback_storage_and_signatures|::OccupiedBitRegion {
@@ -81,8 +78,7 @@ public machine test_repeated_storage_overlap_and_bounds()
 
 public machine test_callback_private_slot_validation()
     satisfies AdmitCallbackStorageAndSignaturesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let occupied: [|callback_storage_and_signatures|::OccupiedBitRegion; 1] = [|callback_storage_and_signatures|::OccupiedBitRegion { region_kind: |callback_storage_and_signatures|::OCCUPIED_CONTIGUOUS, start_bit: 0u64, end_or_element_bits: 64u64, element_count: 0u64, stride_bits: 0u64 }];
     let disjoint_slots: [|callback_storage_and_signatures|::CallbackSlotSpec; 2] = [
         |callback_storage_and_signatures|::CallbackSlotSpec {
@@ -211,8 +207,7 @@ public machine test_callback_private_slot_validation()
 
 public machine test_terminal_calling_signature_invariants()
     satisfies AdmitCallbackStorageAndSignaturesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let valid_formals: [|callback_storage_and_signatures|::NativeFormalIdentity; 2] = [
         |callback_storage_and_signatures|::NativeFormalIdentity { parameter_identifier: 1u64, native_ordinal: 0u64 },
         |callback_storage_and_signatures|::NativeFormalIdentity { parameter_identifier: 2u64, native_ordinal: 1u64 }
@@ -256,8 +251,7 @@ public machine test_terminal_calling_signature_invariants()
 
 public machine test_sorted_disjoint_bit_range_overlap_checks()
     satisfies AdmitCallbackStorageAndSignaturesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_range: |callback_storage_and_signatures|::SortedBitRange = |callback_storage_and_signatures|::SortedBitRange { start_bit: 0u64, end_bit: 0u64 };
     mutable ranges: [|callback_storage_and_signatures|::SortedBitRange; 6] = [
         empty_range,

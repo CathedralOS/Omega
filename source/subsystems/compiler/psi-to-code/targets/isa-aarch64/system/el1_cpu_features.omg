@@ -16,8 +16,7 @@ machine write_instruction_word(
     byte_offset: u64,
     instruction_word: u32
 )
-    requires output.length >= 4u64 && byte_offset <= output.length - 4u64
-{
+    requires output.length >= 4u64 && byte_offset <= output.length - 4u64 {
     let encoded: [u8; 4] = |codec|::u32_to_le_bytes(instruction_word);
     output[byte_offset] = encoded[0u64];
     output[byte_offset + 1u64] = encoded[1u64];
@@ -33,8 +32,7 @@ public machine encode_el1_cpu_feature(
     destination: u8,
     output: @mutable [u8]
 ) -> |immediate_offset|::AppendBytesResult
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     let valid_feature: bool = feature == |aarch64_features|::AARCH64_FEAT_NEON || feature == |aarch64_features|::AARCH64_FEAT_DOT_PROD || feature == |aarch64_features|::AARCH64_FEAT_PMULL
         || feature == |aarch64_features|::AARCH64_FEAT_SHA3 || feature == |aarch64_features|::AARCH64_FEAT_SVE;
     transition destination > 30u8 || !valid_feature {

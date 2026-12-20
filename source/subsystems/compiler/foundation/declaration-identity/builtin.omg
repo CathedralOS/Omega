@@ -20,30 +20,26 @@ public data ParseFixedInt [copy] {
 public machine fixed_int_signed(
     width: u16
 ) -> FixedInteger
-    reaches none
-{
+    reaches none {
     FixedInteger { width: width, signed: true }
 }
 
 public machine fixed_int_unsigned(
     width: u16
 ) -> FixedInteger
-    reaches none
-{
+    reaches none {
     FixedInteger { width: width, signed: false }
 }
 
 public machine fixed_int_u8(
 ) -> FixedInteger
-    reaches none
-{
+    reaches none {
     FixedInteger { width: 8u16, signed: false }
 }
 
 public machine fixed_int_u64(
 ) -> FixedInteger
-    reaches none
-{
+    reaches none {
     FixedInteger { width: 64u16, signed: false }
 }
 
@@ -51,8 +47,7 @@ public machine fixed_int_u64(
 public machine fixed_int_native_scalar_bytes(
     carrier: FixedInteger
 ) -> u64
-    reaches none
-{
+    reaches none {
     match carrier.width {
         8u16 -> 1u64,
         16u16 -> 2u64,
@@ -65,8 +60,7 @@ public machine fixed_int_native_scalar_bytes(
 public machine fixed_int_from_decimal_spelling(
     name: @[u8]
 ) -> ParseFixedInt
-    reaches none
-{
+    reaches none {
     let invalid: ParseFixedInt = ParseFixedInt {
         found: false,
         carrier: FixedInteger { width: 0u16, signed: false }
@@ -82,8 +76,7 @@ public machine fixed_int_from_decimal_spelling(
         invalid: ParseFixedInt
     ) -> ParseFixedInt
         requires name.length >= 2u64, name.length <= 6u64
-        reaches none
-    {
+        reaches none {
         let d0: u8 = name[1];
         transition d0 >= 49u8 && d0 <= 57u8 {
             true -> {
@@ -122,8 +115,7 @@ public machine fixed_int_from_decimal_spelling(
     ) -> ParseFixedInt
         requires byte_index >= 2u64, byte_index <= name.length, name.length <= 6u64
         reaches none
-        terminates by name.length - byte_index
-    {
+        terminates by name.length - byte_index {
         transition byte_index < name.length {
             true -> {
                 let c: u8 = name[byte_index];
@@ -147,8 +139,7 @@ public machine fixed_int_from_decimal_spelling(
         acc: u64,
         invalid: ParseFixedInt
     ) -> ParseFixedInt
-        reaches none
-    {
+        reaches none {
         transition acc >= 1u64 && acc <= 65535u64 {
             true -> ParseFixedInt {
                     found: true,
@@ -163,19 +154,18 @@ public machine fixed_int_format_spelling(
     carrier: FixedInteger,
     out: @mutable [u8]
 ) -> u64
-    reaches none
-{
+    reaches none {
     transition out.length >= 6u64 {
         true -> do_fmt(carrier, out),
         _ -> 0u64
     }
+
     machine do_fmt(
         carrier: FixedInteger,
         out: @mutable [u8]
     ) -> u64
         requires out.length >= 6u64
-        reaches none
-    {
+        reaches none {
         out[0] = match carrier.signed {
             true -> 105u8,
             _ -> 117u8
@@ -202,6 +192,7 @@ public machine fixed_int_format_spelling(
             }
         }
     }
+
     machine loop_d(
         v: u64,
         digits: @mutable [u8],
@@ -210,8 +201,7 @@ public machine fixed_int_format_spelling(
         requires digit_count <= digits.length
         ensures result <= digits.length
         reaches none
-        terminates by digits.length - digit_count
-    {
+        terminates by digits.length - digit_count {
         transition v > 0u64 && digit_count < digits.length {
             true -> {
                 digits[digit_count] = (48u64 + (v % 10u64)) as u8;
@@ -220,6 +210,7 @@ public machine fixed_int_format_spelling(
             _ -> digit_count
         }
     }
+
     machine copy_rev(
         digits: @[u8],
         rem: u64,
@@ -228,8 +219,7 @@ public machine fixed_int_format_spelling(
     ) -> u64
         requires rem <= digits.length, pos <= 6u64, out.length >= 6u64
         reaches none
-        terminates by rem
-    {
+        terminates by rem {
         transition rem > 0u64 && pos < 6u64 {
             true -> {
                 let digit_index: u64 = rem - 1u64;
@@ -285,16 +275,14 @@ public data AtomResult [copy] {
 public machine atom_simple(
     tag: u8
 ) -> BuiltinTypeAtom
-    reaches none
-{
+    reaches none {
     BuiltinTypeAtom { tag: tag, int_width: 0u16, int_signed: false }
 }
 
 public machine atom_integer(
     carrier: FixedInteger
 ) -> BuiltinTypeAtom
-    reaches none
-{
+    reaches none {
     BuiltinTypeAtom {
         tag: ATOM_INTEGER,
         int_width: carrier.width,
@@ -305,8 +293,7 @@ public machine atom_integer(
 public machine atom_unbounded_integer(
     signed: bool
 ) -> BuiltinTypeAtom
-    reaches none
-{
+    reaches none {
     BuiltinTypeAtom {
         tag: ATOM_UNBOUNDED_INTEGER,
         int_width: 0u16,
@@ -316,15 +303,13 @@ public machine atom_unbounded_integer(
 
 public machine atom_u8(
 ) -> BuiltinTypeAtom
-    reaches none
-{
+    reaches none {
     BuiltinTypeAtom { tag: ATOM_INTEGER, int_width: 8u16, int_signed: false }
 }
 
 public machine atom_u64(
 ) -> BuiltinTypeAtom
-    reaches none
-{
+    reaches none {
     BuiltinTypeAtom { tag: ATOM_INTEGER, int_width: 64u16, int_signed: false }
 }
 
@@ -332,8 +317,7 @@ public machine atom_same(
     a: BuiltinTypeAtom,
     b: BuiltinTypeAtom
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition {
         a.tag != b.tag -> false,
         a.tag == ATOM_INTEGER -> (a.int_width == b.int_width && a.int_signed == b.int_signed),
@@ -346,8 +330,7 @@ public machine atom_same(
 public machine atom_roster_ordinal(
     atom: BuiltinTypeAtom
 ) -> OrdinalResult
-    reaches none
-{
+    reaches none {
     match atom.tag {
         0u8 -> OrdinalResult { found: true, ordinal: 0u64 },
         1u8 -> {
@@ -375,8 +358,7 @@ public machine atom_roster_ordinal(
 public machine atom_from_ordinal(
     ordinal: u64
 ) -> AtomResult
-    reaches none
-{
+    reaches none {
     match ordinal {
         0u64 -> AtomResult { found: true, atom: atom_simple(ATOM_BOOL) },
         1u64 -> AtomResult { found: true, atom: atom_integer(fixed_int_signed(8u16)) },
@@ -413,16 +395,14 @@ public machine atom_from_ordinal(
 public machine atom_is_fixed_integer(
     atom: BuiltinTypeAtom
 ) -> bool
-    reaches none
-{
+    reaches none {
     atom.tag == ATOM_INTEGER
 }
 
 public machine atom_fixed_integer(
     atom: BuiltinTypeAtom
 ) -> ParseFixedInt
-    reaches none
-{
+    reaches none {
     transition atom.tag == ATOM_INTEGER {
         true -> ParseFixedInt {
                 found: true,
@@ -438,16 +418,14 @@ public machine atom_fixed_integer(
 public machine atom_is_atomic(
     atom: BuiltinTypeAtom
 ) -> bool
-    reaches none
-{
+    reaches none {
     (atom.tag >= ATOM_ATOMIC_BOOL && atom.tag <= ATOM_ATOMIC) || atom.tag == ATOM_ATOMIC_U128
 }
 
 public machine atom_atomic_shorthand_resident(
     atom: BuiltinTypeAtom
 ) -> AtomResult
-    reaches none
-{
+    reaches none {
     match atom.tag {
         10u8 -> AtomResult { found: true, atom: atom_simple(ATOM_BOOL) },
         11u8 -> AtomResult { found: true, atom: atom_integer(fixed_int_signed(8u16)) },
@@ -466,8 +444,7 @@ public machine atom_atomic_shorthand_resident(
 public machine atom_is_canonical_const_scalar(
     atom: BuiltinTypeAtom
 ) -> bool
-    reaches none
-{
+    reaches none {
     atom.tag == ATOM_BOOL || atom.tag == ATOM_ADDRESS || atom.tag == ATOM_UNBOUNDED_INTEGER || atom.tag == ATOM_INTEGER
 }
 
@@ -475,12 +452,12 @@ machine str_eq(
     a: @[u8],
     b: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition a.length == b.length {
         true -> walk(a, b, 0u64),
         _ -> false
     }
+
     machine walk(
         a: @[u8],
         b: @[u8],
@@ -488,8 +465,7 @@ machine str_eq(
     ) -> bool
         requires a.length == b.length, byte_index <= a.length
         reaches none
-        terminates by a.length - byte_index
-    {
+        terminates by a.length - byte_index {
         transition byte_index < a.length {
             true -> {
                 transition a[byte_index] == b[byte_index] {
@@ -506,8 +482,7 @@ machine copy_lit(
     lit: @[u8],
     out: @mutable [u8]
 ) -> u64
-    reaches none
-{
+    reaches none {
     transition lit.length <= out.length {
         true -> {
             walk(lit, out, 0u64);
@@ -515,6 +490,7 @@ machine copy_lit(
         },
         _ -> 0u64
     }
+
     machine walk(
         lit: @[u8],
         out: @mutable [u8],
@@ -522,8 +498,7 @@ machine copy_lit(
     )
         requires lit.length <= out.length, byte_index <= lit.length
         reaches none
-        terminates by lit.length - byte_index
-    {
+        terminates by lit.length - byte_index {
         transition byte_index < lit.length {
             true -> {
                 out[byte_index] = lit[byte_index];
@@ -540,8 +515,7 @@ machine all_ascii_digits(
 ) -> bool
     requires byte_index <= s.length
     reaches none
-    terminates by s.length - byte_index
-{
+    terminates by s.length - byte_index {
     transition byte_index < s.length {
         true -> {
             transition s[byte_index] >= 48u8 && s[byte_index] <= 57u8 {
@@ -557,18 +531,17 @@ machine all_ascii_digits(
 public machine atom_is_builtin_type_spelling(
     name: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition name.length == 0u64 {
         true -> false,
         _ -> check_nonempty(name)
     }
+
     machine check_nonempty(
         name: @[u8]
     ) -> bool
         requires name.length > 0u64
-        reaches none
-    {
+        reaches none {
         let b0: u8 = name[0];
         let is_int_fam: bool = (b0 == 105u8 || b0 == 117u8) && all_ascii_digits(name, 1u64);
         transition is_int_fam {
@@ -607,8 +580,7 @@ public machine atom_identity(
     atom: BuiltinTypeAtom,
     out: @mutable [u8]
 ) -> u64
-    reaches none
-{
+    reaches none {
     match atom.tag {
         0u8 -> copy_lit("bool", out),
         1u8 -> fixed_int_format_spelling(FixedInteger { width: atom.int_width, signed: atom.int_signed }, out),
@@ -644,8 +616,7 @@ public machine atom_symbol_name(
     atom: BuiltinTypeAtom,
     out: @mutable [u8]
 ) -> u64
-    reaches none
-{
+    reaches none {
     match atom.tag {
         0u8 -> copy_lit("bool", out),
         1u8 -> fixed_int_format_spelling(FixedInteger { width: atom.int_width, signed: atom.int_signed }, out),
@@ -686,8 +657,7 @@ public const BUILTIN_TYPE_INT: u8 = 2u8;
 public machine builtin_type_from_name(
     name: @[u8]
 ) -> u8
-    reaches none
-{
+    reaches none {
     match name.length {
         3u64 ->
             match str_eq(name, "Int") {
@@ -706,8 +676,7 @@ public machine builtin_type_from_name(
 public machine builtin_type_name(
     kind: u8
 ) -> @[u8]
-    reaches none
-{
+    reaches none {
     match kind {
         1u8 -> "UInt",
         2u8 -> "Int",
@@ -718,8 +687,7 @@ public machine builtin_type_name(
 public machine builtin_type_ordinal(
     kind: u8
 ) -> OrdinalResult
-    reaches none
-{
+    reaches none {
     match kind {
         1u8 -> OrdinalResult { found: true, ordinal: 15u64 },
         2u8 -> OrdinalResult { found: true, ordinal: 16u64 },
@@ -741,8 +709,7 @@ public const CORE_BOX: u8 = 5u8;
 public machine core_decl_identity(
     decl: u8
 ) -> @[u8]
-    reaches none
-{
+    reaches none {
     match decl {
         0u8 -> "proof-level",
         1u8 -> "proof-type",
@@ -757,8 +724,7 @@ public machine core_decl_identity(
 public machine core_decl_name(
     decl: u8
 ) -> @[u8]
-    reaches none
-{
+    reaches none {
     match decl {
         0u8 -> "core::Level",
         1u8 -> "core::Type",
@@ -773,8 +739,7 @@ public machine core_decl_name(
 public machine core_decl_ordinal(
     decl: u8
 ) -> OrdinalResult
-    reaches none
-{
+    reaches none {
     transition decl < 6u8 {
         true -> OrdinalResult { found: true, ordinal: decl as u64 },
         _ -> OrdinalResult { found: false, ordinal: 0u64 }
@@ -784,8 +749,7 @@ public machine core_decl_ordinal(
 public machine core_decl_from_ordinal(
     ordinal: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     transition ordinal < CORE_DECL_COUNT {
         true -> ordinal as u8,
         _ -> CORE_DECL_NONE
@@ -795,8 +759,7 @@ public machine core_decl_from_ordinal(
 public machine core_decl_from_foundation_member(
     member: @[u8]
 ) -> u8
-    reaches none
-{
+    reaches none {
     match member.length {
         3u64 ->
             match str_eq(member, "Box") {
@@ -838,8 +801,7 @@ public const MEMBER_ADDRESS_BOUND: u8 = 0u8;
 public machine builtin_member_owner(
     member: u8
 ) -> BuiltinTypeAtom
-    reaches none
-{
+    reaches none {
     match member {
         _ -> atom_simple(ATOM_ADDRESS)
     }
@@ -848,8 +810,7 @@ public machine builtin_member_owner(
 public machine builtin_member_ordinal(
     member: u8
 ) -> u64
-    reaches none
-{
+    reaches none {
     match member {
         _ -> 0u64
     }

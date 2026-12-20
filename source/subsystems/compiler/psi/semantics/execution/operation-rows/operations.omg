@@ -65,8 +65,7 @@ machine exact_row_scan_step(
 ) -> OperationRowLookup
     requires idx <= len
     requires len <= rows.length
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx == len {
         true -> {
             transition found_count == 1u64 && first_idx < len {
@@ -94,7 +93,6 @@ public machine exact_operation_semantic_row_in(
     rows: @[OperationSemanticRow],
     len: u64
 ) -> OperationRowLookup
-    requires len <= rows.length
-{
+    requires len <= rows.length {
     exact_row_scan_step(rows, 0u64, len, tag, 0u64, 0u64)
 }

@@ -264,8 +264,7 @@ machine check_nested_non_resident(
     count: u64
 ) -> u64
     requires idx <= MAX_REF_NODES
-    terminates by MAX_REF_NODES - idx
-{
+    terminates by MAX_REF_NODES - idx {
     transition (idx >= count || idx >= MAX_REF_NODES) {
         true -> EST_OK,
         false -> {
@@ -424,8 +423,7 @@ machine check_nested_non_resident_slice(
 ) -> u64
     requires node_count <= nodes.length
     requires node_index <= node_count
-    terminates by node_count - node_index
-{
+    terminates by node_count - node_index {
     transition (node_index >= node_count) {
         true -> EST_OK,
         false -> {

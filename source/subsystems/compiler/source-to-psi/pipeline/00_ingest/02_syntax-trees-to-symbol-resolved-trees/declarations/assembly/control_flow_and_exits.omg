@@ -99,8 +99,7 @@ machine has_duplicate_prior_label(
     parent_index: u32
 ) -> bool
     requires prior_idx <= limit
-    terminates by limit - prior_idx
-{
+    terminates by limit - prior_idx {
     match prior_idx < limit && prior_idx < blocks.length {
         false -> false,
         true -> {
@@ -122,8 +121,7 @@ machine has_declared_label(
     requires idx <=
     blocks.length
     terminates by
-    blocks.length - idx
-{
+    blocks.length - idx {
     match idx < blocks.length {
         false -> false,
         true ->
@@ -141,8 +139,7 @@ machine validate_blocks_loop(
     requires index <=
     blocks.length
     terminates by
-    blocks.length - index
-{
+    blocks.length - index {
     match index < blocks.length {
         false -> ASM_CFG_OK,
         true -> {
@@ -183,8 +180,7 @@ const ASM_PAIR_FULL: u8 = 2u8;
 machine asm_hash_label(
     label_id: u32
 ) -> u64
-    reaches none
-{
+    reaches none {
     let mixed: u64 = (label_id as u64) * 2654435761u64;
     mixed ^ (mixed >> 16u64)
 }
@@ -193,8 +189,7 @@ machine asm_hash_label_parent(
     label_id: u32,
     parent_index: u32
 ) -> u64
-    reaches none
-{
+    reaches none {
     let mixed: u64 = ((label_id as u64) * 2654435761u64) ^ ((parent_index as u64) * 2246822519u64);
     mixed ^ (mixed >> 16u64) ^ (mixed >> 32u64)
 }
@@ -205,8 +200,7 @@ machine asm_clear_u64_slots(
 )
     requires idx <= slots.length
     reaches none
-    terminates by slots.length - idx
-{
+    terminates by slots.length - idx {
     transition idx < slots.length {
         true -> {
             slots[idx] = 0u64;
@@ -222,8 +216,7 @@ machine asm_next_slot(
 ) -> u64
     requires cap > 0u64 && slot_idx < cap
     ensures result < cap
-    reaches none
-{
+    reaches none {
     match slot_idx + 1u64 < cap {
         true -> slot_idx + 1u64,
         false -> 0u64
@@ -242,8 +235,7 @@ machine asm_insert_label_probe(
     blocks.length && label_slots.length > 0u64
     requires slot_idx < label_slots.length && probes <= label_slots.length
     reaches none
-    terminates by label_slots.length - probes
-{
+    terminates by label_slots.length - probes {
     transition probes == label_slots.length {
         true -> false,
         false -> {
@@ -274,8 +266,7 @@ machine asm_populate_label_index(
     blocks.length
     reaches none
     terminates by
-    blocks.length - idx
-{
+    blocks.length - idx {
     transition idx < blocks.length {
         false -> true,
         true -> {
@@ -298,8 +289,7 @@ machine asm_contains_label_probe(
 ) -> bool
     requires label_slots.length > 0u64 && slot_idx < label_slots.length && probes <= label_slots.length
     reaches none
-    terminates by label_slots.length - probes
-{
+    terminates by label_slots.length - probes {
     transition probes == label_slots.length {
         true -> false,
         false -> {
@@ -331,8 +321,7 @@ machine asm_insert_unique_pair_probe(
     blocks.length && pair_slots.length > 0u64
     requires slot_idx < pair_slots.length && probes <= pair_slots.length
     reaches none
-    terminates by pair_slots.length - probes
-{
+    terminates by pair_slots.length - probes {
     transition probes == pair_slots.length {
         true -> ASM_PAIR_FULL,
         false -> {
@@ -373,8 +362,7 @@ machine validate_blocks_indexed_loop(
     blocks.length
     reaches none
     terminates by
-    blocks.length - index
-{
+    blocks.length - index {
     transition index < blocks.length {
         false -> AsmBlockValidationIndexedResult { served: true, status: ASM_CFG_OK },
         true -> {
@@ -422,8 +410,7 @@ public machine validate_asm_block_labels_and_jumps_indexed(
     label_slots: @mutable [u64],
     pair_slots: @mutable [u64]
 ) -> AsmBlockValidationIndexedResult
-    reaches none
-{
+    reaches none {
     match blocks.length == 0u64 {
         true -> AsmBlockValidationIndexedResult { served: true, status: ASM_CFG_OK },
         false ->

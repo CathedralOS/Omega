@@ -649,8 +649,7 @@ public machine affine_equality_for(
         idx: u64
     ) -> AffineEqualityMatch
         requires idx <= defs.length
-        terminates by defs.length - idx
-    {
+        terminates by defs.length - idx {
         transition idx < defs.length {
             true -> {
                 let e: AffineEqualityEntry = defs[idx];
@@ -769,8 +768,7 @@ public machine data_tables_find_declaration(
         idx: u64
     ) -> LookupIndexResult
         requires limit <= decls.length && idx <= limit
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         transition idx < limit {
             true ->
                 match decls[idx].structural_type == structural_type {
@@ -799,8 +797,7 @@ public machine data_tables_find_subject(
         idx: u64
     ) -> LookupIndexResult
         requires limit <= subjects.length && idx <= limit
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         transition idx < limit {
             true ->
                 match subjects[idx].place_id == place_id {
@@ -970,8 +967,7 @@ public machine data_case_position(
         idx: u64
     ) -> LookupIndexResult
         requires idx <= case_ids.length
-        terminates by case_ids.length - idx
-    {
+        terminates by case_ids.length - idx {
         transition idx < case_ids.length {
             true ->
                 match case_ids[idx] == target_case {
@@ -1050,8 +1046,7 @@ public machine data_validate_case_exhaustion(
         idx: u64
     )
         requires len <= buf.length && idx <= len
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx < len {
             true -> {
                 buf[idx] = sentinel;
@@ -1068,8 +1063,7 @@ public machine data_validate_case_exhaustion(
         idx: u64
     ) -> u8
         requires len <= buf.length && idx <= len
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx < len {
             true ->
                 match buf[idx] == sentinel {
@@ -1088,8 +1082,7 @@ public machine data_validate_case_exhaustion(
         disjunct_idx: u64
     ) -> u8
         requires declared_cases.length <= buf.length && disjunct_idx <= tested_cases.length
-        terminates by tested_cases.length - disjunct_idx
-    {
+        terminates by tested_cases.length - disjunct_idx {
         transition disjunct_idx < tested_cases.length {
             true -> {
                 let pos: LookupIndexResult = data_case_position(declared_cases, tested_cases[disjunct_idx]);
@@ -1133,8 +1126,7 @@ public machine data_validate_payload_read(
     ) -> LookupIndexResult
         requires field_ids.length == field_shapes.length && field_ids.length == field_carriers.length
         requires idx <= field_ids.length
-        terminates by field_ids.length - idx
-    {
+        terminates by field_ids.length - idx {
         transition idx < field_ids.length {
             true ->
                 match field_ids[idx] == target_field {
@@ -1249,8 +1241,7 @@ public machine validate_theorem_subjects_unique(
         idx: u64
     ) -> bool
         requires idx >= 1u64 && idx <= ids.length
-        terminates by ids.length - idx
-    {
+        terminates by ids.length - idx {
         transition idx < ids.length {
             true ->
                 match ids[idx - 1u64] < ids[idx] {
@@ -1267,8 +1258,7 @@ public machine validate_theorem_subjects_unique(
         j: u64
     ) -> bool
         requires j <= ids.length
-        terminates by ids.length - j
-    {
+        terminates by ids.length - j {
         transition j < ids.length {
             true ->
                 match ids[j] == target {
@@ -1284,8 +1274,7 @@ public machine validate_theorem_subjects_unique(
         i: u64
     ) -> DuplicateCheckResult
         requires i <= ids.length
-        terminates by ids.length - i
-    {
+        terminates by ids.length - i {
         transition i < ids.length {
             true ->
                 match scan_inner(ids, ids[i], i + 1u64) {

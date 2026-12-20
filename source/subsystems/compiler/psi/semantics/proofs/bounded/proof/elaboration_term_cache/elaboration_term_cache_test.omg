@@ -17,8 +17,7 @@ public trait ElaborationTermCacheTests {
 public data ElaborationCacheTestFunction = machine(workspace: @mutable ElaborationCacheWorkspace) crashes? Trap;
 
 public machine with_elaboration_cache_workspace<const Test: ElaborationCacheTestFunction>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: ElaborationCacheWorkspace;
     Test(@mutable workspace);
 }
@@ -26,8 +25,7 @@ public machine with_elaboration_cache_workspace<const Test: ElaborationCacheTest
 machine require_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         _ -> {
@@ -40,8 +38,7 @@ public machine test_scoped_exact_and_ambient_depth_shift_reuse(
     workspace: @mutable ElaborationCacheWorkspace
 )
     satisfies ElaborationTermCacheTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_scoped: u64 = |term_cache|::elaboration_cache_clear_buckets(@mutable workspace.scoped_buckets[..]);
     let empty_ambient: u64 = |term_cache|::elaboration_cache_clear_buckets(@mutable workspace.ambient_buckets[..]);
 
@@ -220,8 +217,7 @@ machine insert_prime_ambient_batch(
     requires i <= count && count <= 1000u64 && scoped_count <= scoped_entries.length && ambient_count <= ambient_entries.length
     ensures result.scoped_entry_count <= scoped_entries.length && result.ambient_entry_count <= ambient_entries.length
     crashes? Trap
-    terminates by count - i
-{
+    terminates by count - i {
     transition i < count {
         false -> |term_cache|::CacheRecordOutcome {
                 recorded: true,
@@ -269,8 +265,7 @@ machine verify_prime_ambient_batch(
 )
     requires i <= count && count <= 1000u64 && scoped_count <= scoped_entries.length && ambient_count <= ambient_entries.length
     crashes? Trap
-    terminates by count - i
-{
+    terminates by count - i {
     transition i < count {
         false -> {},
         true -> {
@@ -307,8 +302,7 @@ public machine test_arbitrary_prime_bucket_capacities_wraparound_and_fail_closed
     _workspace: @mutable ElaborationCacheWorkspace
 )
     satisfies ElaborationTermCacheTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Non-power-of-two prime capacities: 29 scoped buckets, 19 ambient buckets.
     mutable scoped_entries: [|term_cache|::ScopedTermEntry; 19];
     mutable scoped_buckets: [u32; 29];

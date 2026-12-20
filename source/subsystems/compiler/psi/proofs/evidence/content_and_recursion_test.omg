@@ -9,8 +9,7 @@ machine require_true(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         _ -> {
@@ -21,8 +20,7 @@ machine require_true(
 
 public machine test_content_map_places_and_canonical_sort()
     satisfies ContentAndRecursionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable st: |cr|::ContentTransformationState;
     st.conservation = |cr|::ContentConservationPair {
         algebra: 1u64,
@@ -84,8 +82,7 @@ public machine test_content_map_places_and_canonical_sort()
 
 public machine test_recursion_crash_contracts_and_theorems()
     satisfies ContentAndRecursionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let cc: |cr|::OperationCrashContractHeader = |cr|::OperationCrashContractHeader {
         machine_id: 1u64,
         operation_id: 2u64,
@@ -157,8 +154,7 @@ machine fill_content_slices_48(
 )
     requires inputs.length == 48u64 && outputs.length == 48u64 && addrs.length == 48u64 && keys.length == 48u64 && vals.length == 48u64 && idx <= 48u64
     reaches none
-    terminates by 48u64 - idx
-{
+    terminates by 48u64 - idx {
     match idx < 48u64 {
         true -> {
             let root_id: u64 = idx + 1u64;
@@ -197,8 +193,7 @@ machine verify_sorted_content_slices_48(
 ) -> bool
     requires inputs.length == 48u64 && outputs.length == 48u64 && addrs.length == 48u64 && idx <= 48u64
     reaches none
-    terminates by 48u64 - idx
-{
+    terminates by 48u64 - idx {
     match idx < 48u64 {
         false -> true,
         true -> {
@@ -214,8 +209,7 @@ machine verify_sorted_content_slices_48(
 
 public machine test_content_derivation_map_places_unbounded_slices()
     satisfies ContentAndRecursionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 48 inputs, 48 outputs, 48 boundary addresses (> legacy 16-item cap).
     mutable conservation: |cr|::ContentConservationPair = |cr|::ContentConservationPair {
         algebra: 7u64,

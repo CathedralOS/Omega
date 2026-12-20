@@ -39,8 +39,7 @@ public machine afs_reaching_event_multi_block(
     requires succ_starts.length == cone.length
     requires succ_starts.length == block_has_write.length
     requires succ_starts.length == block_write_pos.length
-    requires succ_starts.length == entry_events.length
-{
+    requires succ_starts.length == entry_events.length {
     |cs|::reaching_event_multi_block(entry_block, target_block, succ_starts, succ_lens, succs, cone, block_has_write, block_write_pos, entry_events)
 }
 
@@ -64,8 +63,7 @@ public machine afs_reaching_event_multi_block_worklist(
     requires succ_starts.length == block_write_pos.length
     requires succ_starts.length == entry_events.length
     requires worklist.length >= succ_starts.length
-    requires in_worklist.length >= succ_starts.length
-{
+    requires in_worklist.length >= succ_starts.length {
     |cs|::reaching_event_multi_block_worklist(
         entry_block,
         target_block,

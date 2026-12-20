@@ -113,8 +113,7 @@ machine params_equal_loop(
     requires idx <= machine_params.length
     requires start <= block_params.length
     requires machine_params.length <= block_params.length - start
-    terminates by machine_params.length - idx
-{
+    terminates by machine_params.length - idx {
     transition (idx == machine_params.length) {
         true -> true,
         false -> {
@@ -155,8 +154,7 @@ machine collect_machine_params(
     requires idx <= params.length
     requires count <= out.length
     ensures result.count <= out.length
-    terminates by params.length - idx
-{
+    terminates by params.length - idx {
     transition (idx == params.length) {
         true -> BuildSourcesResult { error: ERR_OK, count: count, sorted_fast_path: false },
         false -> {
@@ -198,8 +196,7 @@ machine collect_block_params(
     requires end <= params.length
     requires count <= out.length
     ensures result.count <= out.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition (idx == end) {
         true -> BuildSourcesResult { error: ERR_OK, count: count, sorted_fast_path: false },
         false -> {
@@ -249,8 +246,7 @@ machine collect_block_ops(
     requires end <= ops.length
     requires count <= out.length
     ensures result.count <= out.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition (idx == end) {
         true -> BuildSourcesResult { error: ERR_OK, count: count, sorted_fast_path: false },
         false -> {
@@ -297,8 +293,7 @@ machine collect_block_params_if_needed(
     count: u64
 ) -> BuildSourcesResult
     requires count <= out.length
-    ensures result.count <= out.length
-{
+    ensures result.count <= out.length {
     transition (entry_hdr) {
         true -> BuildSourcesResult { error: ERR_OK, count: count, sorted_fast_path: false },
         false -> {
@@ -326,8 +321,7 @@ machine collect_blocks_loop(
     requires count <= out.length
     ensures result.count <= out.length
     terminates by
-    blocks.length - idx
-{
+    blocks.length - idx {
     transition (idx == blocks.length) {
         true -> BuildSourcesResult { error: ERR_OK, count: count, sorted_fast_path: false },
         false -> {
@@ -372,8 +366,7 @@ machine is_strictly_sorted_loop(
 ) -> bool
     requires count <= entries.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (count <= 1u64 || idx >= count - 1u64) {
         true -> true,
         false -> {
@@ -391,8 +384,7 @@ machine sift_down_float_sources(
     root_index: u64
 )
     requires heap_len <= entries.length && root_index < heap_len
-    terminates by heap_len - root_index
-{
+    terminates by heap_len - root_index {
     let tail_count: u64 = heap_len - root_index;
     transition tail_count > root_index + 1u64 {
         true -> {
@@ -428,8 +420,7 @@ machine build_float_sources_heap(
     remaining: u64
 )
     requires count <= entries.length && remaining <= count
-    terminates by remaining
-{
+    terminates by remaining {
     transition (remaining > 0u64) {
         true -> {
             let node_index: u64 = remaining - 1u64;
@@ -445,8 +436,7 @@ machine extract_float_sources_heap(
     heap_len: u64
 )
     requires heap_len <= entries.length
-    terminates by heap_len
-{
+    terminates by heap_len {
     transition (heap_len > 1u64) {
         true -> {
             let last_index: u64 = heap_len - 1u64;
@@ -464,8 +454,7 @@ machine sort_float_sources_heapsort(
     entries: @mutable [FloatSourceEntry],
     count: u64
 )
-    requires count <= entries.length
-{
+    requires count <= entries.length {
     transition (count <= 1u64) {
         true -> {},
         false -> {
@@ -482,8 +471,7 @@ machine has_duplicate_loop(
 ) -> bool
     requires count <= entries.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (count <= 1u64 || idx >= count - 1u64) {
         true -> false,
         false -> {
@@ -500,8 +488,7 @@ machine finalize_sorted_sources(
     count: u64
 ) -> BuildSourcesResult
     requires count <= out.length
-    ensures result.count <= out.length
-{
+    ensures result.count <= out.length {
     transition (count <= 1u64) {
         true -> BuildSourcesResult { error: ERR_OK, count: count, sorted_fast_path: true },
         false -> {
@@ -532,8 +519,7 @@ public machine build_float_sources(
     ops: @[OperationDecl],
     out: @mutable [FloatSourceEntry]
 ) -> BuildSourcesResult
-    ensures result.count <= out.length
-{
+    ensures result.count <= out.length {
     let after_machine: BuildSourcesResult = collect_machine_params(owner_id, machine_params, 0u64, out, 0u64);
     transition (after_machine.error != ERR_OK) {
         true -> after_machine,
@@ -564,8 +550,7 @@ machine binary_search_value(
     target: u64
 ) -> u64
     ensures result <= entries.length
-    terminates by span
-{
+    terminates by span {
     transition (span == 0u64) {
         true -> entries.length,
         false -> {
@@ -607,8 +592,7 @@ public machine lookup_value_source(
     value_id: u64,
     format: u8
 ) -> SourceLookupResult
-    requires count <= entries.length
-{
+    requires count <= entries.length {
     let pos: u64 = binary_search_value(entries, 0u64, count, value_id);
     transition (pos >= count) {
         true -> SourceLookupResult { error: ERR_NO_PRODUCER, source: empty_source() },
@@ -627,8 +611,7 @@ public machine resolve_term_source(
     count: u64,
     term: ScalarTermSpec
 ) -> SourceLookupResult
-    requires count <= entries.length
-{
+    requires count <= entries.length {
     transition (term.kind == TERM_LIT_BINARY32) {
         true ->
             SourceLookupResult {
@@ -680,8 +663,7 @@ public machine validate_term_source(
     term: ScalarTermSpec,
     claimed: FloatSourceEntry
 ) -> u8
-    requires count <= entries.length
-{
+    requires count <= entries.length {
     let resolved: SourceLookupResult = resolve_term_source(entries, count, term);
     transition (resolved.error != ERR_OK) {
         true -> resolved.error,

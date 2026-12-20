@@ -52,8 +52,7 @@ machine find_ref_loop(
     idx: u64
 ) -> u64
     requires idx <= 8u64
-    terminates by 8u64 - idx
-{
+    terminates by 8u64 - idx {
     match (idx < tbl.len) && (idx < 8u64) {
         false -> 8u64,
         true ->
@@ -75,8 +74,7 @@ machine peel_carrier_loop(
     cur_ref: u64,
     steps_left: u64
 ) -> u64
-    terminates by steps_left
-{
+    terminates by steps_left {
     match (cur_ref == 0u64) || (steps_left == 0u64) {
         true -> 0u64,
         false -> {

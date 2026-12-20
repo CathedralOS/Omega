@@ -228,8 +228,7 @@ public machine literals_into(
         top: u64,
         fuel: u64
     ) -> bool
-        terminates by fuel
-    {
+        terminates by fuel {
         transition {
             top == 0u64 -> true,
             top > pending.length || fuel == 0u64 -> false,

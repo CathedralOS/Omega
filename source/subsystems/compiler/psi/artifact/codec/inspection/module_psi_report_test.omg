@@ -51,8 +51,7 @@ public data ModuleReportTestBufs {
 public data ModuleReportTestFn = machine(bufs: @mutable ModuleReportTestBufs) crashes? Trap;
 
 public machine with_module_report_bufs<const Test: ModuleReportTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: ModuleReportTestBufs;
     Test(@mutable bufs);
 }
@@ -68,8 +67,7 @@ machine require_ok(
     cond: bool
 )
     ensures cond
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -122,8 +120,7 @@ machine put_u8(
     target: @mutable [u8],
     value: u8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     require_ok(|wire|::write_u8(writer, target, value) == |codec|::CODEC_OK);
 }
 
@@ -132,8 +129,7 @@ machine put_bool(
     target: @mutable [u8],
     value: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     require_ok(|wire|::write_bool(writer, target, value) == |codec|::CODEC_OK);
 }
 
@@ -142,8 +138,7 @@ machine put_u16(
     target: @mutable [u8],
     value: u16
 )
-    crashes? Trap
-{
+    crashes? Trap {
     require_ok(|wire|::write_u16(writer, target, value) == |codec|::CODEC_OK);
 }
 
@@ -152,8 +147,7 @@ machine put_u32(
     target: @mutable [u8],
     value: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     require_ok(|wire|::write_u32(writer, target, value) == |codec|::CODEC_OK);
 }
 
@@ -162,8 +156,7 @@ machine put_u64(
     target: @mutable [u8],
     value: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     require_ok(|wire|::write_u64(writer, target, value) == |codec|::CODEC_OK);
 }
 
@@ -172,8 +165,7 @@ machine put_id(
     target: @mutable [u8],
     value: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     require_ok(|wire|::write_id(writer, target, value) == |codec|::CODEC_OK);
 }
 
@@ -182,8 +174,7 @@ machine put_bytes(
     target: @mutable [u8],
     raw: @[u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     require_ok(|wire|::write_bytes(writer, target, raw) == |codec|::CODEC_OK);
 }
 
@@ -192,8 +183,7 @@ machine put_string(
     target: @mutable [u8],
     text: @[u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     require_ok(|wire|::write_string(writer, target, text) == |codec|::CODEC_OK);
 }
 
@@ -203,8 +193,7 @@ machine put_zero_u32_list(
     remaining_lists: u64
 )
     terminates by remaining_lists
-    crashes? Trap
-{
+    crashes? Trap {
     transition remaining_lists == 0u64 {
         true -> {},
         false -> {
@@ -220,8 +209,7 @@ machine put_domain(
     id: u64,
     identity: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     put_id(writer, target, id);
     put_id(writer, target, id);
     put_bool(writer, target, false);
@@ -239,8 +227,7 @@ machine put_minimal_machine_contract(
     with_declaration: bool,
     with_shift_value: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     put_id(writer, target, contract_id);
     put_bool(writer, target, with_declaration);
     match with_declaration {
@@ -299,8 +286,7 @@ machine put_safety_op(
     result_value_id: u64,
     obligation_id: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     put_id(writer, target, op_id);
     put_u8(writer, target, 0u8);
     put_u8(writer, target, 0u8);
@@ -320,8 +306,7 @@ machine put_domain_interval_projection(
     id: u64,
     identity: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     put_id(writer, target, id);
     put_id(writer, target, id);
     put_bool(writer, target, false); // required_memberships
@@ -364,8 +349,7 @@ machine put_domain_counted_projection(
     id: u64,
     identity: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     put_id(writer, target, id);
     put_id(writer, target, id);
     put_bool(writer, target, false); // required_memberships
@@ -404,8 +388,7 @@ machine put_call_op(
     result_value_id: u64,
     callee_id: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     put_id(writer, target, op_id);
     put_u8(writer, target, 0u8); // static_reach_binding = None
     put_u8(writer, target, 0u8); // required_contract = None
@@ -423,8 +406,7 @@ machine put_crash_terminator(
     target: @mutable [u8],
     cause: u8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     put_u8(writer, target, 4u8);
     put_id(writer, target, 1u64);
     put_u8(writer, target, cause);
@@ -466,8 +448,7 @@ machine put_machine_body(
     machine_id: u64,
     fixture: ReportFixture
 )
-    crashes? Trap
-{
+    crashes? Trap {
     put_id(writer, target, machine_id);
     put_bytes(
         writer,
@@ -568,8 +549,7 @@ machine put_report_declarations(
     writer: @mutable |wire|::WireWriter,
     target: @mutable [u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // Stage 3: structural_types (record + primitive_scalar Address(64) + shared borrow ref)
     put_u32(writer, target, 3u32);
     put_bytes(
@@ -635,8 +615,7 @@ machine put_publication_schema(
     writer: @mutable |wire|::WireWriter,
     target: @mutable [u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // Stage 8: provider_and_schema (1 service_schema + 1 program_entry_contract + 7 empty lists)
     put_u32(writer, target, 1u32);
     put_u32(writer, target, 5u32);
@@ -667,8 +646,7 @@ machine build_report_semantic(
     fixture: ReportFixture
 ) -> u64
     ensures result <= 4096u64
-    crashes? Trap
-{
+    crashes? Trap {
     let identity_text: @[u8] = "mainServiceAAddressBorrowEntryDeclEntryApp";
     mutable live_identities: [|prefix|::IdentitySlot; 6];
     live_identities[0u64] = |prefix|::IdentitySlot { start: 0u64, end: 4u64 }; // 1: "main"
@@ -759,8 +737,7 @@ machine build_publication_metadata(
     bufs: @mutable ModuleReportTestBufs
 ) -> u64
     ensures result <= 1024u64
-    crashes? Trap
-{
+    crashes? Trap {
     |publication|::pub_init(@mutable bufs.metadata, false);
     let zero_span: |st|::SourceSpan = |st|::SourceSpan {
         source_id: |st|::source_id_new(0u64),
@@ -793,8 +770,7 @@ machine build_evidence_section(
     with_seal: bool
 ) -> u64
     ensures result <= 512u64
-    crashes? Trap
-{
+    crashes? Trap {
     require_ok(|bytes|::write_bytes(@mutable bufs.evidence_buf[..], 0u64, "PSIOEVD\0\x01\0\x8f\0").ok);
     require_ok(|bytes|::write_bytes(@mutable bufs.evidence_buf[..], 12u64, @fp[..]).ok);
     match with_seal {
@@ -825,8 +801,7 @@ machine wrap_v4_artifact(
 ) -> u64
     requires sem_len <= 4096u64
     ensures result <= 8192u64
-    crashes? Trap
-{
+    crashes? Trap {
     |de|::dde_init(@mutable bufs.enc, "psi-terminal-semantic-fingerprint\0");
     |de|::dde_bytes(@mutable bufs.enc, @bufs.semantic[0u64..sem_len]);
     let fp: [u8; 32] = |de|::dde_finish(@bufs.enc);
@@ -890,8 +865,7 @@ machine slices_equal(
         idx: u64
     ) -> bool
         requires a.length == b.length && idx <= a.length
-        terminates by a.length - idx
-    {
+        terminates by a.length - idx {
         transition {
             idx == a.length -> true,
             a[idx] != b[idx] -> false,
@@ -905,8 +879,7 @@ machine expect_segment(
     pos: @mutable u64,
     expected: @[u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let start: u64 = $pos;
     match start <= actual.length && expected.length <= actual.length - start {
         false -> {
@@ -927,8 +900,7 @@ machine verify_populated_report_with_header(
     artifact: bool,
     fixture: ReportFixture
 )
-    crashes? Trap
-{
+    crashes? Trap {
     mutable pos: u64 = 0u64;
     match artifact {
         true -> expect_segment(actual, @mutable pos, "psi selected_machine=artifact entry=Some(Machine(MachineId(1)))\n"),
@@ -1047,8 +1019,7 @@ machine verify_populated_report(
     actual: @[u8],
     fingerprint: @[u8; 32]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     verify_populated_report_with_header(actual, fingerprint, false, ReportFixture::Populated);
 }
 
@@ -1057,8 +1028,7 @@ machine check_operation_report(
     fixture: ReportFixture,
     valid: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let sem_len: u64 = build_report_semantic(@mutable bufs.semantic[..], fixture);
     let art_len: u64 = wrap_v4_artifact(bufs, sem_len, false);
     let artifact: @[u8] = @bufs.artifact[0..art_len];
@@ -1095,8 +1065,7 @@ public machine test_module_report_structural_case_membership(
     bufs: @mutable ModuleReportTestBufs
 )
     satisfies ModuleReportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     check_operation_report(bufs, ReportFixture::Membership { variant: 5 }, true);
     check_operation_report(bufs, ReportFixture::Membership { variant: 0 }, false);
 }
@@ -1105,8 +1074,7 @@ public machine test_module_report_trapping_arithmetic(
     bufs: @mutable ModuleReportTestBufs
 )
     satisfies ModuleReportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     check_operation_report(bufs, ReportFixture::Trapping { primitive: 1u8 }, true);
     check_operation_report(bufs, ReportFixture::Trapping { primitive: 2u8 }, true);
     check_operation_report(bufs, ReportFixture::Trapping { primitive: 3u8 }, true);
@@ -1118,8 +1086,7 @@ public machine test_module_report_trapping_shifts_and_conversion(
     bufs: @mutable ModuleReportTestBufs
 )
     satisfies ModuleReportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     check_operation_report(bufs, ReportFixture::Trapping { primitive: 6u8 }, true);
     check_operation_report(bufs, ReportFixture::Trapping { primitive: 7u8 }, true);
     check_operation_report(bufs, ReportFixture::Trapping { primitive: 8u8 }, true);
@@ -1132,8 +1099,7 @@ public machine test_control_conditional_cleanup(
     bufs: @mutable ModuleReportTestBufs
 )
     satisfies ModuleReportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable branch: [u8; 18];
     mutable unknown: [u8; 8];
     check_branch(bufs, false, @mutable branch[..], "/1,l,l,q:11:2:12:3");
@@ -1145,8 +1111,7 @@ public machine test_control_conditional_cleanup(
         out: @mutable [u8],
         expected: @[u8]
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         mutable writer: |wire|::WireWriter = |wire|::writer_new();
         put_machine_body(@mutable writer, @mutable b.semantic[..], 1u64, ReportFixture::Conditional { nested: nested });
         mutable state: |body|::MachineSyncScanState = |body|::zero_machine_sync_scan_state();
@@ -1161,8 +1126,7 @@ public machine test_module_report_crash_terminators(
     bufs: @mutable ModuleReportTestBufs
 )
     satisfies ModuleReportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     check_operation_report(bufs, ReportFixture::Crash { cause: |tags|::CRASH_CAUSE_TRAP }, true);
     check_operation_report(bufs, ReportFixture::Crash { cause: |tags|::CRASH_CAUSE_ABORT }, true);
     check_operation_report(bufs, ReportFixture::Crash { cause: 0u8 }, false);
@@ -1172,8 +1136,7 @@ public machine test_module_report_refuses_machine_only_contracts(
     bufs: @mutable ModuleReportTestBufs
 )
     satisfies ModuleReportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let sem_len: u64 = build_report_semantic(@mutable bufs.semantic[..], ReportFixture::Machines);
     let art_len: u64 = wrap_v4_artifact(bufs, sem_len, false);
     let artifact: @[u8] = @bufs.artifact[0..art_len];
@@ -1194,8 +1157,7 @@ public machine test_module_report_populated_and_fail_closed(
     bufs: @mutable ModuleReportTestBufs
 )
     satisfies ModuleReportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let sem_len: u64 = build_report_semantic(@mutable bufs.semantic[..], ReportFixture::Populated);
     let art_len: u64 = wrap_v4_artifact(bufs, sem_len, false);
     let inspected: |report|::ReportWriteResult = |report|::inspect_non_scalar(@bufs.artifact[0..art_len], |cm|::default_load_limits(), @mutable bufs.report[..]);
@@ -1396,8 +1358,7 @@ public machine test_module_report_proof_sealed(
     bufs: @mutable ModuleReportTestBufs
 )
     satisfies ModuleReportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let sem_len: u64 = build_report_semantic(@mutable bufs.semantic[..], ReportFixture::Sealed);
     let art_len: u64 = wrap_v4_artifact(bufs, sem_len, true);
     // Positive twin: intact proof-sealed artifact is admitted by `inspect_non_scalar`.
@@ -1513,8 +1474,7 @@ machine put_boundary_machine_with_details(
     writer: @mutable |wire|::WireWriter,
     target: @mutable [u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     put_id(writer, target, 10u64);
     put_bool(writer, target, false); // has_declaration
     put_bool(writer, target, false); // has_numeric_intrinsic
@@ -1553,8 +1513,7 @@ machine put_rich_machine_contract(
     contract_id: u64,
     with_declaration: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. contract_id
     put_id(writer, target, contract_id);
     // 2. declaration
@@ -1653,8 +1612,7 @@ machine verify_boundary_and_contract_report(
     actual: @[u8],
     fingerprint: @[u8; 32]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     mutable pos: u64 = 0u64;
     expect_segment(actual, @mutable pos, "psi selected_machine=None entry=Some(Machine(MachineId(1)))\n");
     expect_segment(actual, @mutable pos, "type id=type:1 identity=ServiceA shape=record(fields=0) copyable=true\n");
@@ -1718,8 +1676,7 @@ public machine test_module_report_boundary_and_contract_details(
     bufs: @mutable ModuleReportTestBufs
 )
     satisfies ModuleReportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let sem_len: u64 = build_report_semantic(@mutable bufs.semantic[..], ReportFixture::Boundary);
     let art_len: u64 = wrap_v4_artifact(bufs, sem_len, false);
     match |mi|::read(
@@ -1859,8 +1816,7 @@ machine verify_content_projection_and_sync_report(
     actual: @[u8],
     fingerprint: @[u8; 32]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     mutable pos: u64 = 0u64;
     expect_segment(actual, @mutable pos, "psi selected_machine=artifact entry=Some(Machine(MachineId(1)))\n");
     expect_segment(actual, @mutable pos, "type id=type:1 identity=ServiceA shape=record(fields=0) copyable=true\n");
@@ -1917,8 +1873,7 @@ public machine test_module_report_content_projection_and_sync_layout(
     bufs: @mutable ModuleReportTestBufs
 )
     satisfies ModuleReportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let sem_len: u64 = build_report_semantic(@mutable bufs.semantic[..], ReportFixture::ContentAndCalls);
     let art_len: u64 = wrap_v4_artifact(bufs, sem_len, false);
 
@@ -2002,8 +1957,7 @@ machine put_sequence_op_header(
     id: u64,
     tag: u8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     put_id(writer, target, id);
     put_bool(writer, target, false);
     put_bool(writer, target, false);
@@ -2016,8 +1970,7 @@ machine put_sequence_argument(
     target: @mutable [u8],
     access: u8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     put_id(writer, target, 4u64);
     put_u8(writer, target, access);
     put_u32(writer, target, 0u32);
@@ -2027,8 +1980,7 @@ machine put_machine_bodies_m1(
     writer: @mutable |wire|::WireWriter,
     target: @mutable [u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // Fields 1..3: id=1, assembly_target=Any, attachment=None
     put_id(writer, target, 1u64);
     put_u8(writer, target, 0u8);
@@ -2351,8 +2303,7 @@ machine put_machine_bodies_m2(
     writer: @mutable |wire|::WireWriter,
     target: @mutable [u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // Fields 1..3: id=2, assembly_target=Any, attachment=Some(type:1 "ServiceA")
     put_id(writer, target, 2u64);
     put_u8(writer, target, 0u8);
@@ -2378,8 +2329,7 @@ machine verify_machine_bodies_report(
     actual: @[u8],
     fingerprint: @[u8; 32]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     mutable pos: u64 = 0u64;
     expect_segment(actual, @mutable pos, "psi selected_machine=None entry=Some(Machine(MachineId(1)))\n");
     expect_segment(actual, @mutable pos, "type id=type:1 identity=ServiceA shape=record(fields=0) copyable=true\n");
@@ -2558,8 +2508,7 @@ public machine test_module_report_machine_bodies_and_control_cycle(
     bufs: @mutable ModuleReportTestBufs
 )
     satisfies ModuleReportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let sem_len: u64 = build_report_semantic(@mutable bufs.semantic[..], ReportFixture::MachineBodies);
     let art_len: u64 = wrap_v4_artifact(bufs, sem_len, false);
 
@@ -2681,8 +2630,7 @@ public machine test_local_descriptor_and_boundary_calls(
     bufs: @mutable ModuleReportTestBufs
 )
     satisfies ModuleReportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     put_call(@mutable writer, @mutable bufs.semantic[..], 1, true);
     let split: u64 = writer.offset;
@@ -2714,14 +2662,14 @@ public machine test_local_descriptor_and_boundary_calls(
             require_ok(!|report|::matches_execution_calls(bytes, @summary, @bufs.tables, 2));
         }
     }
+
     machine put_call(
         writer: @mutable |wire|::WireWriter,
         out: @mutable [u8],
         id: u64,
         local: bool
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         put_id(writer, out, id);
         put_u8(writer, out, 0);
         put_bool(writer, out, false);

@@ -107,8 +107,7 @@ machine read_u32_win(
     w: @[u8]
 ) -> u32
     requires w.length >= 4u64
-    reaches none
-{
+    reaches none {
     |cb|::u32_from_le_bytes(w[0u64], w[1u64], w[2u64], w[3u64])
 }
 
@@ -116,8 +115,7 @@ machine read_u64_win(
     w: @[u8]
 ) -> u64
     requires w.length >= 8u64
-    reaches none
-{
+    reaches none {
     |cb|::u64_from_le_bytes(w[0u64], w[1u64], w[2u64], w[3u64], w[4u64], w[5u64], w[6u64], w[7u64])
 }
 
@@ -126,8 +124,7 @@ machine write_u32_win(
     v: u32
 )
     requires w.length >= 4u64
-    reaches none
-{
+    reaches none {
     w[0u64] = (v & 255u32) as u8;
     w[1u64] = ((v >> 8u32) & 255u32) as u8;
     w[2u64] = ((v >> 16u32) & 255u32) as u8;
@@ -139,8 +136,7 @@ machine write_u64_win(
     v: u64
 )
     requires w.length >= 8u64
-    reaches none
-{
+    reaches none {
     w[0u64] = (v & 255u64) as u8;
     w[1u64] = ((v >> 8u64) & 255u64) as u8;
     w[2u64] = ((v >> 16u64) & 255u64) as u8;
@@ -169,8 +165,7 @@ machine write_evidence_owner_win(
     owner: EvidenceCallableOwner
 )
     requires win.length >= 9u64
-    reaches none
-{
+    reaches none {
     win[0u64] = owner.tag;
     write_u64_win(@mutable win[1u64..9u64], owner.id);
 }
@@ -181,8 +176,7 @@ machine read_evidence_owner_win(
     next_off: u64
 ) -> DecodeEvidenceOwnerResult
     requires win.length >= 9u64
-    reaches none
-{
+    reaches none {
     let empty: EvidenceCallableOwner = EvidenceCallableOwner { tag: 0u8, id: 0u64 };
     let t: u8 = win[0u64];
     match t != EVIDENCE_OWNER_MACHINE && t != EVIDENCE_OWNER_RUNTIME {
@@ -214,8 +208,7 @@ public machine encode_evidence_owner(
     offset: u64,
     owner: EvidenceCallableOwner
 ) -> |md|::EncodeResult
-    reaches none
-{
+    reaches none {
     match owner.tag != EVIDENCE_OWNER_MACHINE && owner.tag != EVIDENCE_OWNER_RUNTIME {
         true -> |md|::EncodeResult { status: |md|::CALLABLE_ERR_INVALID_TAG, next_offset: offset },
         false ->
@@ -243,8 +236,7 @@ public machine decode_evidence_owner(
     buf: @[u8],
     offset: u64
 ) -> DecodeEvidenceOwnerResult
-    reaches none
-{
+    reaches none {
     let empty: EvidenceCallableOwner = EvidenceCallableOwner { tag: 0u8, id: 0u64 };
     match offset <= buf.length && 9u64 <= buf.length - offset {
         false -> DecodeEvidenceOwnerResult {
@@ -276,8 +268,7 @@ machine write_ref_origin_win(
     hdr: ReferenceOriginHeader
 )
     requires win.length >= 11u64
-    reaches none
-{
+    reaches none {
     win[0u64] = hdr.kind;
     write_u64_win(@mutable win[1u64..9u64], hdr.id);
     win[9u64] = hdr.access;
@@ -290,8 +281,7 @@ machine read_ref_origin_win(
     next_off: u64
 ) -> DecodeRefOriginResult
     requires win.length >= 11u64
-    reaches none
-{
+    reaches none {
     let empty: ReferenceOriginHeader = ReferenceOriginHeader { kind: 0u8, id: 0u64, access: 0u8, extent: 0u8 };
     let k: u8 = win[0u64];
     let id: u64 = read_u64_win(@win[1u64..9u64]);
@@ -338,8 +328,7 @@ public machine encode_reference_origin_header(
     offset: u64,
     hdr: ReferenceOriginHeader
 ) -> |md|::EncodeResult
-    reaches none
-{
+    reaches none {
     let kind_ok: bool = hdr.kind >= REF_ORIGIN_PARAMETER && hdr.kind <= REF_ORIGIN_UPGRADED_PARAMETER;
     let access_ok: bool = hdr.access >= ACCESS_OWNED && hdr.access <= ACCESS_WRITE_ONLY_BORROW;
     let extent_ok: bool = hdr.extent == REF_EXTENT_PROJECTED || hdr.extent == REF_EXTENT_WITHIN_REGION;
@@ -374,8 +363,7 @@ public machine decode_reference_origin_header(
     buf: @[u8],
     offset: u64
 ) -> DecodeRefOriginResult
-    reaches none
-{
+    reaches none {
     let empty: ReferenceOriginHeader = ReferenceOriginHeader { kind: 0u8, id: 0u64, access: 0u8, extent: 0u8 };
     match offset <= buf.length && 11u64 <= buf.length - offset {
         false -> DecodeRefOriginResult {
@@ -406,8 +394,7 @@ machine write_lifetime_dep_win(
     dep: LifetimeDependencyHeader
 )
     requires win.length >= 6u64
-    reaches none
-{
+    reaches none {
     win[0u64] = dep.kind;
     write_u32_win(@mutable win[1u64..5u64], dep.argument_index);
     win[5u64] = dep.access;
@@ -419,8 +406,7 @@ machine read_lifetime_dep_win(
     next_off: u64
 ) -> DecodeLifetimeDepResult
     requires win.length >= 6u64
-    reaches none
-{
+    reaches none {
     let empty: LifetimeDependencyHeader = LifetimeDependencyHeader { kind: 0u8, argument_index: 0u32, access: 0u8 };
     let k: u8 = win[0u64];
     let arg_idx: u32 = read_u32_win(@win[1u64..5u64]);
@@ -447,8 +433,7 @@ public machine encode_lifetime_dependency_header(
     offset: u64,
     dep: LifetimeDependencyHeader
 ) -> |md|::EncodeResult
-    reaches none
-{
+    reaches none {
     let kind_ok: bool = dep.kind == LIFETIME_DEP_REFERENT || dep.kind == LIFETIME_DEP_STORED;
     let access_ok: bool = dep.access >= ACCESS_OWNED && dep.access <= ACCESS_WRITE_ONLY_BORROW;
     match !kind_ok || !access_ok {
@@ -471,8 +456,7 @@ public machine decode_lifetime_dependency_header(
     buf: @[u8],
     offset: u64
 ) -> DecodeLifetimeDepResult
-    reaches none
-{
+    reaches none {
     let empty: LifetimeDependencyHeader = LifetimeDependencyHeader { kind: 0u8, argument_index: 0u32, access: 0u8 };
     match offset <= buf.length && 6u64 <= buf.length - offset {
         false -> DecodeLifetimeDepResult {
@@ -504,8 +488,7 @@ public machine decode_scalar_predicate_prefix(
     buf: @[u8],
     offset: u64
 ) -> DecodeScalarPredicatePrefixResult
-    reaches none
-{
+    reaches none {
     let empty: ScalarPredicatePrefix = ScalarPredicatePrefix {
         has_erased_telescope: false,
         type_param_count: 0u32,
@@ -595,8 +578,7 @@ public machine decode_scalar_predicate_prefix(
 public machine is_valid_primitive_judgment_tag(
     tag: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     tag <= PRIM_JUDGMENT_CLOSED_FLOAT_INT_REL
 }
 
@@ -606,8 +588,7 @@ public machine is_valid_primitive_judgment_tag(
 public machine proof_rule_layout(
     tag: u8
 ) -> ProofRuleLayout
-    reaches none
-{
+    reaches none {
     match {
         tag == 0 || tag == RULE_DISJUNCTION_ELIMINATION -> layout(PAYLOAD_CHILD_COUNT, 1),
         tag == 1 || tag == RULE_IMPLICATION_INTRODUCTION || tag == RULE_EQUALITY_SYMMETRY || tag == RULE_ORDER_WEAKENING || tag == 14 || tag == 28 ->
@@ -641,8 +622,7 @@ public machine proof_rule_layout(
 public machine validate_reach_parameter_kinds(
     kinds: @[u8]
 ) -> u8
-    reaches none
-{
+    reaches none {
     scan(kinds, 0u64)
 
     machine scan(
@@ -650,8 +630,7 @@ public machine validate_reach_parameter_kinds(
         i: u64
     ) -> u8
         requires i <= s.length
-        terminates by s.length - i
-    {
+        terminates by s.length - i {
         match i == s.length {
             true -> |md|::CALLABLE_OK,
             false ->

@@ -17,8 +17,7 @@ machine check(
     expected_lo: i128,
     expected_hi: i128
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let op: |scalar|::ScalarOperation = |scalar|::ScalarOperation {
         kind: kind,
         result: |scalar|::ScalarValue { id: 3, scalar_type: ty },
@@ -37,8 +36,7 @@ machine check(
 
 public machine test_bitwise_prefixes()
     satisfies ScalarIntervalTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let u: |scalar|::ScalarType = |scalar|::unsigned_type(64);
     check(|scalar|::INTEGER_BITWISE_OR, u, 16, 31, 32, 32, 48, 63);
     check(|scalar|::INTEGER_BITWISE_XOR, u, 48, 63, 32, 32, 16, 31);
@@ -52,8 +50,7 @@ public machine test_bitwise_prefixes()
 
 public machine test_bitwise_signed_order()
     satisfies ScalarIntervalTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let i: |scalar|::ScalarType = |scalar|::signed_type(8);
     check(|scalar|::INTEGER_BITWISE_OR, i, 0, 15, -128, -128, -128, -113);
     check(|scalar|::INTEGER_BITWISE_XOR, i, -16, -1, -128, -128, 112, 127);
@@ -74,8 +71,7 @@ public machine test_bitwise_signed_order()
 
 public machine test_signed_shift_ranges()
     satisfies ScalarIntervalTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let i: |scalar|::ScalarType = |scalar|::signed_type(8);
     check(|scalar|::WRAPPING_INTEGER_SHIFT_LEFT, i, 25, 25, 2, 2, 100, 100);
     check(|scalar|::WRAPPING_INTEGER_SHIFT_LEFT, i, -32, -3, 1, 2, -128, -6);
@@ -89,8 +85,7 @@ public machine test_signed_shift_ranges()
 
 public machine test_divisibility_survives_exact_arithmetic_and_joins()
     satisfies ScalarIntervalTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ty: |scalar|::ScalarType = |scalar|::unsigned_type(32);
     let small: |scalar|::ScalarType = |scalar|::unsigned_type(16);
     let input: |ranges|::ScalarInterval = |ranges|::ScalarInterval { valid: true, lo: 1, hi: 4095, ty: ty, .. };
@@ -112,8 +107,7 @@ public machine test_divisibility_survives_exact_arithmetic_and_joins()
 
 public machine test_boolean_intervals_preserve_truth_and_carrier()
     satisfies ScalarIntervalTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let flag: |scalar|::ScalarType = |scalar|::boolean_type();
     check(|scalar|::BOOLEAN_NOT, flag, 0, 0, 0, 0, 1, 1);
     check(|scalar|::BOOLEAN_NOT, flag, 1, 1, 0, 0, 0, 0);
@@ -133,8 +127,7 @@ public machine test_boolean_intervals_preserve_truth_and_carrier()
 
 public machine test_additive_ranges_apply_the_carrier_policy_after_arithmetic()
     satisfies ScalarIntervalTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ty: |scalar|::ScalarType = |scalar|::signed_type(8);
     check(|scalar|::WRAPPING_INTEGER_ADD, ty, 120, 125, 4, 6, -128, 127);
     check(|scalar|::SATURATING_INTEGER_ADD, ty, 120, 125, 4, 6, 124, 127);

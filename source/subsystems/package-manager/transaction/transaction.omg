@@ -157,8 +157,7 @@ public machine tx_format_review_document_name(
     target_name: @[u8],
     output: @mutable [u8]
 ) -> |tx_cdr|::FormatPathOutcome
-    ensures result.written <= output.length
-{
+    ensures result.written <= output.length {
     |tx_cdr|::format_review_document_name(target_name, output)
 }
 
@@ -167,8 +166,7 @@ public machine tx_format_state_document_path(
     document_name: @[u8],
     output: @mutable [u8]
 ) -> |tx_cdr|::FormatPathOutcome
-    ensures result.written <= output.length
-{
+    ensures result.written <= output.length {
     |tx_cdr|::format_state_document_path(project_root, document_name, output)
 }
 
@@ -204,8 +202,7 @@ public machine tx_resolve_command_targets(
     host_target: u64,
     output: @mutable [u64]
 ) -> |tx_life|::TargetResolveOutcome
-    ensures result.count <= output.length
-{
+    ensures result.count <= output.length {
     |tx_life|::resolve_command_targets(requested, accepted, has_host_target, host_target, output)
 }
 
@@ -222,8 +219,7 @@ public machine tx_format_published_footer(
     target_count: u64,
     output: @mutable [u8]
 ) -> |tx_life|::FooterWriteOutcome
-    ensures result.written <= output.length
-{
+    ensures result.written <= output.length {
     |tx_life|::format_published_footer(package_count, target_count, output)
 }
 

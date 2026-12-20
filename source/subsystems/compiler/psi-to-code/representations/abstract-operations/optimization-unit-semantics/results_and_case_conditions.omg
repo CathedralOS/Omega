@@ -35,8 +35,7 @@ machine derive_loop(
     incomplete: bool
 ) -> DeriveOutcome
     requires i <= end && end <= alts.length
-    terminates by end - i
-{
+    terminates by end - i {
     transition i < end {
         true -> {
             let item: OptU64 = alts[i];
@@ -77,8 +76,7 @@ machine agree_loop(
     sel: u64
 ) -> OptU64
     requires i <= alts.length
-    terminates by alts.length - i
-{
+    terminates by alts.length - i {
     transition i < alts.length {
         true -> {
             let item: OptU64 = alts[i];
@@ -137,8 +135,7 @@ machine find_unique_slot_loop(
     found_idx: u64
 ) -> DeriveOutcome
     requires i <= slots.length
-    terminates by slots.length - i
-{
+    terminates by slots.length - i {
     transition i < slots.length {
         true ->
             match slots[i].path_hash == path_hash {
@@ -248,8 +245,7 @@ machine visited_contains_slice_loop(
     node_idx: u64
 ) -> bool
     requires len <= visited.length && i <= len
-    terminates by len - i
-{
+    terminates by len - i {
     transition i < len {
         true -> {
             let f: CaseWorkItem = visited[i];
@@ -270,8 +266,7 @@ machine interval_unchanged_loop(
     i: u64
 ) -> bool
     requires i <= mutating.length
-    terminates by mutating.length - i
-{
+    terminates by mutating.length - i {
     transition i < mutating.length {
         true -> {
             let m: CaseMutatingNode = mutating[i];
@@ -291,8 +286,7 @@ machine find_value_def_loop(
 ) -> u64
     requires i <= defs.length
     ensures result <= defs.length
-    terminates by defs.length - i
-{
+    terminates by defs.length - i {
     transition i < defs.length {
         true ->
             match defs[i].value_id == value_id {
@@ -315,8 +309,7 @@ machine push_incoming_edges_slice_loop(
 ) -> PushEdgesResult
     requires e_idx <= edges.length && sp <= worklist.length
     ensures result.new_sp <= worklist.length
-    terminates by edges.length - e_idx
-{
+    terminates by edges.length - e_idx {
     transition e_idx < edges.length {
         true -> {
             let edge: CaseIncomingEdge = edges[e_idx];
@@ -358,8 +351,7 @@ machine trace_worklist_slice_loop(
     visited: @mutable [CaseWorkItem]
 ) -> CapturedCaseTest
     requires sp <= worklist.length && vlen <= visited.length
-    terminates by rem
-{
+    terminates by rem {
     transition sp > 0u64 && rem > 0u64 {
         true -> {
             let item: CaseWorkItem = worklist[sp - 1u64];
@@ -666,8 +658,7 @@ machine kv_slices_copy(
     i: u64
 )
     requires len <= src.length && len <= dst.length && i <= len
-    terminates by len - i
-{
+    terminates by len - i {
     transition i < len {
         true -> {
             dst[i] = src[i];
@@ -683,8 +674,7 @@ machine kv_is_strictly_ascending(
     i: u64
 ) -> bool
     requires len <= rows.length && i <= len
-    terminates by len - i
-{
+    terminates by len - i {
     transition i < len {
         true -> {
             let next: u64 = i + 1u64;
@@ -707,8 +697,7 @@ machine kv_is_non_decreasing(
     i: u64
 ) -> bool
     requires len <= rows.length && i <= len
-    terminates by len - i
-{
+    terminates by len - i {
     transition i < len {
         true -> {
             let next: u64 = i + 1u64;
@@ -737,8 +726,7 @@ machine merge_two_kv_runs(
 )
     requires left_i <= left_end && left_end <= right_i && right_i <= right_end
     requires right_end <= src.length && right_end <= dst.length && out_i <= right_end
-    terminates by rem
-{
+    terminates by rem {
     transition rem > 0u64 && out_i < right_end {
         true ->
             match left_i < left_end && right_i < right_end {
@@ -782,8 +770,7 @@ machine add_clamped_kv(
     limit: u64
 ) -> u64
     requires base <= limit
-    ensures result >= base && result <= limit
-{
+    ensures result >= base && result <= limit {
     match delta <= limit - base {
         true -> base + delta,
         _ -> limit
@@ -799,8 +786,7 @@ machine merge_pass_kv(
     rem: u64
 )
     requires len <= 1000000u64 && len <= src.length && len <= dst.length && width >= 1u64 && width <= 1000000u64 && start <= len
-    terminates by rem
-{
+    terminates by rem {
     transition start < len && rem > 0u64 {
         true -> {
             let mid: u64 = add_clamped_kv(start, width, len);
@@ -820,8 +806,7 @@ machine stable_mergesort_kv_loop(
     rem: u64
 )
     requires len <= 1000000u64 && len <= out.length && len <= scratch.length && width >= 1u64 && width <= 1000000u64
-    terminates by rem
-{
+    terminates by rem {
     transition width < len && rem > 0u64 {
         true -> {
             merge_pass_kv(@out[..], scratch, len, width, 0u64, len);
@@ -845,8 +830,7 @@ machine compact_kv_slices_loop(
 ) -> u64
     requires len <= out.length && read_i <= len && write_i <= read_i
     ensures result <= len
-    terminates by len - read_i
-{
+    terminates by len - read_i {
     transition read_i < len {
         true -> {
             let cur: KvPair = out[read_i];
@@ -878,8 +862,7 @@ public machine build_kv_slices(
     out: @mutable [KvPair],
     scratch: @mutable [KvPair]
 ) -> KvBuildResult
-    ensures result.count <= out.length
-{
+    ensures result.count <= out.length {
     let n: u64 = src.length;
     match n <= 1000000u64 && n <= out.length && n <= scratch.length {
         true -> {
@@ -910,8 +893,7 @@ machine lookup_kv_slices_binary(
     rem: u64
 ) -> OptU64
     requires lo <= hi && hi <= rows.length
-    terminates by rem
-{
+    terminates by rem {
     transition lo < hi && rem > 0u64 {
         true -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
@@ -936,8 +918,7 @@ public machine lookup_kv_slices(
     count: u64,
     key: u64
 ) -> OptU64
-    requires count <= rows.length
-{
+    requires count <= rows.length {
     match key > 0u64 && key - 1u64 < count && rows[key - 1u64].key == key {
         true -> OptU64 { some: true, value: rows[key - 1u64].value },
         _ -> lookup_kv_slices_binary(rows, key, 0u64, count, 64u64)

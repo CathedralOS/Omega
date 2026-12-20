@@ -65,8 +65,7 @@ public machine be_evaluate_closed_proposition_with_scratch(
     returned_aggregate: |bp|::ReturnedAggregateObservation
 ) -> u8
     requires node_index < nodes.length
-    requires bound_count <= bound_entries.length
-{
+    requires bound_count <= bound_entries.length {
     |bp|::evaluate_closed_proposition_with_scratch(nodes, node_index, remaining_depth, truth_table, bound_entries, bound_count, returned_aggregate)
 }
 
@@ -84,8 +83,7 @@ public machine be_validate_input_requirements_with_scratch(
 ) -> u8
     requires requirement_count <= requirement_roots.length
     requires parameter_count <= parameter_type_tags.length
-    requires argument_count <= arguments.length
-{
+    requires argument_count <= arguments.length {
     |bp|::validate_input_requirements_with_scratch(
         requirement_roots,
         requirement_count,
@@ -138,8 +136,7 @@ public machine be_validate_output_guarantees_with_scratch(
 ) -> u8
     requires guarantee_count <= guarantee_roots.length
     requires parameter_count <= parameter_type_tags.length
-    requires argument_count <= arguments.length
-{
+    requires argument_count <= arguments.length {
     |bp|::validate_output_guarantees_with_scratch(
         guarantee_roots,
         guarantee_count,
@@ -170,8 +167,7 @@ public machine be_compare_path_slices(
     requires first_start <= first_pool.length
     requires first_len <= first_pool.length - first_start
     requires second_start <= second_pool.length
-    requires second_len <= second_pool.length - second_start
-{
+    requires second_len <= second_pool.length - second_start {
     |os|::compare_path_slices(first_pool, first_start, first_len, second_pool, second_start, second_len)
 }
 
@@ -183,8 +179,7 @@ public machine be_processor_state_header_write_system_register_slice(
     invalidates_cpu_features_cr0_or_cr4: bool,
     value: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     |pss|::processor_state_header_write_system_register_slice(
         hdr,
         system_registers,
@@ -201,8 +196,7 @@ public machine be_processor_state_header_with_msr_slice(
     index: u32,
     value: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     |pss|::processor_state_header_with_msr_slice(hdr, msrs, index, value)
 }
 
@@ -211,8 +205,7 @@ public machine be_processor_state_header_msr_slice(
     msrs: @[|pss|::SortedRegisterEntry],
     index: u32
 ) -> |pss|::SortedRegisterLookup
-    reaches none
-{
+    reaches none {
     |pss|::processor_state_header_msr_slice(hdr, msrs, index)
 }
 
@@ -222,8 +215,7 @@ public machine be_processor_state_header_write_msr_slice(
     index: u32,
     value: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     |pss|::processor_state_header_write_msr_slice(hdr, msrs, index, value)
 }
 
@@ -233,8 +225,7 @@ public machine be_processor_state_header_with_port_input_slice(
     port: u16,
     value: u8
 ) -> u8
-    reaches none
-{
+    reaches none {
     |pss|::processor_state_header_with_port_input_slice(hdr, port_inputs, port, value)
 }
 
@@ -243,7 +234,6 @@ public machine be_processor_state_header_read_port_input_slice(
     port_inputs: @[|pss|::SortedRegisterEntry],
     port: u16
 ) -> |pss|::PortInputLookup
-    reaches none
-{
+    reaches none {
     |pss|::processor_state_header_read_port_input_slice(hdr, port_inputs, port)
 }

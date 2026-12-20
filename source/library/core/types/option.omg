@@ -3,12 +3,10 @@
 // zero-initialized storage represents `None`.
 
 public data Optional<T> {
-    #0 case None;
-    #1 case Some(value: T);
+    # 0 case None;
+    # 1 case Some(value: T);
 }
 
 machine zero_is_none<T>()
-ensures
-    zero_value::<Optional<T>>() in Optional::None
-{
+    ensures zero_value::<Optional<T>>() in Optional::None {
 }

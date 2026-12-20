@@ -81,8 +81,7 @@ machine slice_text_span(
     length: u64
 ) -> @[u8]
     requires offset <= pool.length
-    requires length <= pool.length - offset
-{
+    requires length <= pool.length - offset {
     let tail: @[u8] = @pool[offset..pool.length];
     @tail[0u64..length]
 }
@@ -96,8 +95,7 @@ machine copy_bytes_into_loop(
     requires dst_offset <= dst.length
     requires src.length <= dst.length - dst_offset
     requires byte_index <= src.length
-    terminates by src.length - byte_index
-{
+    terminates by src.length - byte_index {
     transition byte_index < src.length {
         false -> {},
         true -> {
@@ -113,8 +111,7 @@ machine append_bytes(
     bytes: @[u8]
 ) -> WriteStep
     requires cursor <= output.length
-    ensures result.written <= output.length
-{
+    ensures result.written <= output.length {
     transition bytes.length <= output.length - cursor {
         false -> WriteStep { ok: false, written: cursor },
         true -> {
@@ -140,8 +137,7 @@ machine encode_identity_prefix_loop(
     byte_index: u64
 )
     requires byte_index <= 6u64
-    terminates by 6u64 - byte_index
-{
+    terminates by 6u64 - byte_index {
     transition byte_index < 6u64 {
         false -> {},
         true -> {
@@ -170,8 +166,7 @@ machine format_u64_digits_loop(
 ) -> u64
     requires pos <= 20u64
     terminates by pos
-    ensures result <= 20u64
-{
+    ensures result <= 20u64 {
     transition remaining == 0u64 || pos == 0u64 {
         true -> pos,
         false -> {
@@ -185,8 +180,7 @@ machine format_u64_digits_loop(
 machine format_u64_decimal(
     value: u64
 ) -> DecimalDigits
-    ensures result.start <= 20u64
-{
+    ensures result.start <= 20u64 {
     mutable digits: [u8; 20];
     transition value == 0u64 {
         true -> {
@@ -205,8 +199,7 @@ public machine format_review_document_name(
     target_name: @[u8],
     output: @mutable [u8]
 ) -> FormatPathOutcome
-    ensures result.written <= output.length
-{
+    ensures result.written <= output.length {
     transition target_name.length == 0u64 {
         true -> FormatPathOutcome { ok: false, written: 0u64 },
         false -> {
@@ -237,8 +230,7 @@ public machine format_state_document_path(
     document_name: @[u8],
     output: @mutable [u8]
 ) -> FormatPathOutcome
-    ensures result.written <= output.length
-{
+    ensures result.written <= output.length {
     transition document_name.length == 0u64 {
         true -> FormatPathOutcome { ok: false, written: 0u64 },
         false -> {
@@ -302,8 +294,7 @@ machine audits_valid_loop(
     audit_index: u64
 ) -> bool
     requires audit_index <= audits.length
-    terminates by audits.length - audit_index
-{
+    terminates by audits.length - audit_index {
     transition audit_index < audits.length {
         false -> true,
         true -> {
@@ -323,8 +314,7 @@ machine targets_valid_loop(
     target_index: u64
 ) -> bool
     requires target_index <= targets.length
-    terminates by targets.length - target_index
-{
+    terminates by targets.length - target_index {
     transition target_index < targets.length {
         false -> true,
         true -> {
@@ -351,8 +341,7 @@ machine fail_with_error(
     message: @[u8]
 ) -> ChangeDecisionsReportOutcome
     ensures result.report_written == 0u64
-    ensures result.error_written <= error_out.length
-{
+    ensures result.error_written <= error_out.length {
     let step: WriteStep = append_bytes(error_out, 0u64, message);
     transition step.ok {
         false ->
@@ -387,8 +376,7 @@ machine fail_missing_doc(
     error_out: @mutable [u8]
 ) -> ChangeDecisionsReportOutcome
     ensures result.report_written == 0u64
-    ensures result.error_written <= error_out.length
-{
+    ensures result.error_written <= error_out.length {
     let s1: WriteStep = append_bytes(error_out, 0u64, "missing review document review-");
     transition s1.ok {
         false ->
@@ -454,8 +442,7 @@ machine fail_corrupt_doc(
     error_out: @mutable [u8]
 ) -> ChangeDecisionsReportOutcome
     ensures result.report_written == 0u64
-    ensures result.error_written <= error_out.length
-{
+    ensures result.error_written <= error_out.length {
     let s1: WriteStep = append_bytes(error_out, 0u64, "cannot resume review-");
     transition s1.ok {
         false ->
@@ -553,8 +540,7 @@ machine append_audit_recommendations_loop(
     requires audit_index <= audit_limit
     requires rep_cursor <= report_out.length
     terminates by audit_limit - audit_index
-    ensures result.written <= report_out.length
-{
+    ensures result.written <= report_out.length {
     transition audit_index < audit_limit {
         false -> WriteStep { ok: true, written: rep_cursor },
         true -> {
@@ -627,8 +613,7 @@ machine append_rejection_line(
     target_name: @[u8]
 ) -> WriteStep
     requires rep_cursor <= report_out.length
-    ensures result.written <= report_out.length
-{
+    ensures result.written <= report_out.length {
     transition is_rejected {
         false -> WriteStep { ok: true, written: rep_cursor },
         true -> {
@@ -655,8 +640,7 @@ machine append_target_report_lines(
     requires rep_cursor <= report_out.length
     requires audit_start <= audits.length
     requires audit_count <= audits.length - audit_start
-    ensures result.written <= report_out.length
-{
+    ensures result.written <= report_out.length {
     let after_rej: WriteStep = append_rejection_line(report_out, rep_cursor, is_rejected, target_name);
     transition after_rej.ok {
         false -> after_rej,
@@ -696,8 +680,7 @@ machine append_target_report_lines(
 machine capacity_outcome(
 ) -> ChangeDecisionsReportOutcome
     ensures result.report_written == 0u64
-    ensures result.error_written == 0u64
-{
+    ensures result.error_written == 0u64 {
     ChangeDecisionsReportOutcome {
         status: CD_ERR_CAPACITY,
         blocked: false,
@@ -712,8 +695,7 @@ machine capacity_outcome(
 machine invalid_input_outcome(
 ) -> ChangeDecisionsReportOutcome
     ensures result.report_written == 0u64
-    ensures result.error_written == 0u64
-{
+    ensures result.error_written == 0u64 {
     ChangeDecisionsReportOutcome {
         status: CD_ERR_INVALID_INPUT,
         blocked: false,
@@ -747,8 +729,7 @@ machine assemble_targets_loop(
     requires rep_cursor <= report_out.length
     terminates by targets.length - target_index
     ensures result.report_written <= report_out.length
-    ensures result.error_written <= error_out.length
-{
+    ensures result.error_written <= error_out.length {
     transition target_index < targets.length {
         false ->
             ChangeDecisionsReportOutcome {
@@ -877,8 +858,7 @@ public machine assemble_change_decisions_report(
     error_out: @mutable [u8]
 ) -> ChangeDecisionsReportOutcome
     ensures result.report_written <= report_out.length
-    ensures result.error_written <= error_out.length
-{
+    ensures result.error_written <= error_out.length {
     let valid_inputs: bool = audits_valid_loop(audits, text_pool.length, 0u64) && targets_valid_loop(targets, text_pool.length, audits.length, 0u64);
     transition valid_inputs {
         false -> invalid_input_outcome(),

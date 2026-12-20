@@ -31,7 +31,7 @@ public data Inventory {
 
 public machine profile_name<'invocation>(
     inventory: @'invocation Inventory
-) -> @'invocation[u8] {
+) -> @'invocation [u8] {
     let length: u64 = inventory.profile.length;
     match length <= inventory.profile.bytes.length {
         true -> @inventory.profile.bytes[..length],
@@ -122,8 +122,7 @@ machine less(
     index: u64
 ) -> bool
     requires index <= left.length
-    terminates by left.length - index
-{
+    terminates by left.length - index {
     transition {
         index >= right.length -> false,
         index >= left.length -> true,
@@ -152,8 +151,7 @@ public machine report(
     inventory: @Inventory,
     issue: Issue
 )
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     match issue {
         Issue::Missing { optional } -> {
             |err|::ErrorConsole::write(
@@ -187,8 +185,7 @@ machine write_path(
     pool: @[u8],
     span: |selection|::PathSpan
 )
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     |err|::ErrorConsole::write("[");
     match span.start <= pool.length && span.len <= pool.length - span.start {
         true -> write_bytes(@pool[span.start..span.start + span.len], 0),
@@ -202,8 +199,7 @@ machine write_path(
     )
         reaches |process|::StandardError
         requires index <= path.length
-        terminates by path.length - index
-    {
+        terminates by path.length - index {
         transition index < path.length {
             false -> {},
             true -> {

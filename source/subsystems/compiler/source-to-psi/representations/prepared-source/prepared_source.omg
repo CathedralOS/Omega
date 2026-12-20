@@ -136,8 +136,7 @@ public machine prepared_new_into(
         entry_index: u64
     )
         requires source_entries.length <= out_entries.length && entry_index <= source_entries.length
-        terminates by source_entries.length - entry_index
-    {
+        terminates by source_entries.length - entry_index {
         transition entry_index < source_entries.length {
             true -> {
                 out_entries[entry_index] = source_entries[entry_index];
@@ -153,8 +152,7 @@ public machine prepared_new_into(
         schema_index: u64
     )
         requires source_schemas.length <= out_domain_schemas.length && schema_index <= source_schemas.length
-        terminates by source_schemas.length - schema_index
-    {
+        terminates by source_schemas.length - schema_index {
         transition schema_index < source_schemas.length {
             true -> {
                 out_domain_schemas[schema_index] = source_schemas[schema_index];
@@ -223,8 +221,7 @@ public machine prepared_entry_for_application_slice(
         application: EntryApplication
     ) -> OptSymbolKey
         requires entry_count <= entries.length && entry_index <= entry_count
-        terminates by entry_count - entry_index
-    {
+        terminates by entry_count - entry_index {
         transition entry_index < entry_count {
             true ->
                 match entry_application_eq(entries[entry_index].application, application) {

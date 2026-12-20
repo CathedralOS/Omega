@@ -181,8 +181,7 @@ public machine process_prefix_stmts_loop(
     bound_written: @mutable u64
 ) -> u64
     requires index <= stmts.length
-    terminates by stmts.length - index
-{
+    terminates by stmts.length - index {
     match index >= count || index >= stmts.length {
         true -> 0u64,
         false -> {
@@ -270,8 +269,7 @@ public machine find_existing_law_loop(
     statement_term: u64
 ) -> u64
     requires index <= laws.length
-    terminates by laws.length - index
-{
+    terminates by laws.length - index {
     match index >= count || index >= laws.length {
         true -> laws.length,
         false -> {
@@ -325,8 +323,7 @@ public machine u64_in_slice_loop(
     target: u64
 ) -> bool
     requires index <= items.length
-    terminates by items.length - index
-{
+    terminates by items.length - index {
     match index >= count || index >= items.length {
         true -> false,
         false ->
@@ -353,8 +350,7 @@ public machine check_owed_premises_loop(
     proofs: @mutable u64
 ) -> bool
     requires index <= goals.length
-    terminates by goals.length - index
-{
+    terminates by goals.length - index {
     match index >= goal_count || index >= goals.length {
         true -> true,
         false -> {

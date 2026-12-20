@@ -33,8 +33,7 @@ machine fill_u8_loop(
 ) -> u64
     requires count <= buf.length
     requires pos <= count
-    terminates by count - pos
-{
+    terminates by count - pos {
     match pos >= count {
         true -> count,
         false -> {
@@ -52,8 +51,7 @@ machine fill_u64_loop(
 ) -> u64
     requires count <= buf.length
     requires pos <= count
-    terminates by count - pos
-{
+    terminates by count - pos {
     match pos >= count {
         true -> count,
         false -> {
@@ -70,8 +68,7 @@ machine any_nonzero_u8_loop(
 ) -> bool
     requires count <= buf.length
     requires pos <= count
-    terminates by count - pos
-{
+    terminates by count - pos {
     match pos >= count {
         true -> false,
         false ->
@@ -90,8 +87,7 @@ machine component_start(
 ) -> u64
     requires end <= stack.length
     ensures result <= end
-    terminates by end
-{
+    terminates by end {
     transition end > 0u64 {
         false -> 0u64,
         true -> {
@@ -111,8 +107,7 @@ machine reaches_settled_target(
     out_reaches: @[u8]
 ) -> bool
     requires edge <= end && end <= targets.length
-    terminates by end - edge
-{
+    terminates by end - edge {
     transition edge < end {
         false -> false,
         true -> {
@@ -136,8 +131,7 @@ machine member_reaches_cycle(
     out_reaches: @[u8]
 ) -> bool
     requires member < n && n <= is_unranked.length && n <= has_self_loop.length
-    requires n < offsets.length && n <= out_reaches.length
-{
+    requires n < offsets.length && n <= out_reaches.length {
     let start: u64 = offsets[member];
     let end: u64 = offsets[member + 1u64];
     out_reaches[member] != 0u8 || (is_unranked[member] != 0u8 && (is_cycle || has_self_loop[member] != 0u8)) || (start <= end && end <= targets.length
@@ -160,8 +154,7 @@ machine component_reaches_cycle(
     requires position <= members.length
     requires n <= is_unranked.length && n <= has_self_loop.length
     requires n < offsets.length
-    terminates by members.length - position
-{
+    terminates by members.length - position {
     transition position < members.length {
         false -> false,
         true -> {
@@ -185,8 +178,7 @@ machine settle_member(
     lowlink: @mutable [u64],
     out_reaches: @mutable [u8]
 )
-    requires member < n && n <= lowlink.length && n <= out_reaches.length
-{
+    requires member < n && n <= lowlink.length && n <= out_reaches.length {
     lowlink[member] = 0u64;
     out_reaches[member] = result_flag;
 }
@@ -202,8 +194,7 @@ machine settle_component(
     requires n <= out_reaches.length
     requires position <= members.length
     requires n <= lowlink.length
-    terminates by members.length - position
-{
+    terminates by members.length - position {
     transition position < members.length {
         false -> {},
         true -> {
@@ -237,8 +228,7 @@ machine discover(
     requires n <= dfs_node.length && n <= dfs_edge.length
     requires state.dfs_len <= n && state.stack_len <= n
     ensures result.dfs_len <= n && result.stack_len <= n
-    ensures result.remaining <= state.remaining
-{
+    ensures result.remaining <= state.remaining {
     match state.stack_len < n && state.dfs_len < n && state.visited < n {
         false -> state,
         true -> {
@@ -275,8 +265,7 @@ machine visit_edge(
     requires n <= dfs_node.length && n <= dfs_edge.length
     requires state.dfs_len <= n && state.stack_len <= n
     ensures result.dfs_len <= n && result.stack_len <= n
-    ensures result.remaining <= state.remaining
-{
+    ensures result.remaining <= state.remaining {
     match discovery[target] == 0u64 {
         true -> discover(target, n, offsets, discovery, lowlink, stack, dfs_node, dfs_edge, state),
         false -> {
@@ -313,8 +302,7 @@ machine visit_component(
     requires n <= out_reaches.length
     requires state.dfs_len <= n && state.stack_len <= n
     ensures result.dfs_len <= n && result.stack_len <= n
-    terminates by state.remaining
-{
+    terminates by state.remaining {
     transition state.dfs_len > 0u64 && state.remaining > 0u64 {
         false -> state,
         true -> {
@@ -411,8 +399,7 @@ machine visit_roots(
     requires n <= dfs_node.length && n <= dfs_edge.length
     requires n <= out_reaches.length
     requires root <= n && state.dfs_len <= n && state.stack_len <= n
-    terminates by n - root
-{
+    terminates by n - root {
     transition root < n {
         false -> {},
         true -> {
@@ -447,8 +434,7 @@ public machine compute_reaches_unranked_cycle(
     requires n <= discovery.length && n <= lowlink.length && n <= stack.length
     requires n <= dfs_node.length && n <= dfs_edge.length
     requires n <= out_reaches.length
-    requires targets.length <= 18446744073709551615u64 - n
-{
+    requires targets.length <= 18446744073709551615u64 - n {
     _ = fill_u8_loop(out_reaches, n, 0u8, 0u64);
     settle_open_progress(n, is_unranked, has_self_loop, offsets, targets, discovery, lowlink, stack, dfs_node, dfs_edge, out_reaches)
 }
@@ -473,8 +459,7 @@ public machine settle_open_progress(
     requires n <= discovery.length && n <= lowlink.length && n <= stack.length
     requires n <= dfs_node.length && n <= dfs_edge.length
     requires n <= out_reaches.length
-    requires targets.length <= 18446744073709551615u64 - n
-{
+    requires targets.length <= 18446744073709551615u64 - n {
     match any_nonzero_u8_loop(is_unranked, n, 0u64) || any_nonzero_u8_loop(out_reaches, n, 0u64) {
         false -> {},
         true -> {
@@ -500,8 +485,7 @@ machine enqueue_downgrade(
 ) -> u64
     requires n <= downgraded.length && n <= pending.length
     requires tail <= n
-    ensures result <= n
-{
+    ensures result <= n {
     match caller < n && tail < n && downgraded[caller] == 0u8 {
         false -> tail,
         true -> {
@@ -532,8 +516,7 @@ machine index_callback_edges(
     requires position <= edges.length && edges.length <= previous.length
     requires tail <= n
     ensures result <= n
-    terminates by edges.length - position
-{
+    terminates by edges.length - position {
     transition position < edges.length {
         false -> tail,
         true -> {
@@ -575,8 +558,7 @@ machine enqueue_callers(
     requires n <= downgraded.length && n <= pending.length
     requires tail <= n
     ensures result <= n
-    terminates by link
-{
+    terminates by link {
     transition link > 0u64 && link <= edges.length {
         false -> tail,
         true -> {
@@ -604,8 +586,7 @@ machine propagate_downgrades(
     requires edges.length <= previous.length
     requires n <= first_edge.length && n <= downgraded.length && n <= pending.length
     requires head <= n && tail <= n
-    terminates by n - head
-{
+    terminates by n - head {
     transition head < tail {
         false -> {},
         true -> {
@@ -634,8 +615,7 @@ public machine compute_callback_downgrades(
 )
     requires n <= has_binder_instance.length && n <= authored_terminates.length
     requires edge_count <= edges.length && edge_count <= previous.length
-    requires n <= first_edge.length && n <= pending.length && n <= downgraded.length
-{
+    requires n <= first_edge.length && n <= pending.length && n <= downgraded.length {
     _ = fill_u8_loop(downgraded, n, 0u8, 0u64);
     match any_nonzero_u8_loop(has_binder_instance, n, 0u64) {
         false -> {},
@@ -693,8 +673,7 @@ machine seed_binder_depends_worklist_step(
     requires machine_index <= machine_count
     requires worklist_length <= worklist.length
     ensures result.len <= worklist.length
-    terminates by machine_count - machine_index
-{
+    terminates by machine_count - machine_index {
     transition machine_index == machine_count {
         true -> WorklistPushResult { ok: true, len: worklist_length },
         false ->
@@ -735,8 +714,7 @@ machine propagate_binder_edges_step(
     requires machine_count <= in_worklist.length
     requires worklist_length <= worklist.length
     ensures result.len <= worklist.length
-    terminates by edge_end - edge_index
-{
+    terminates by edge_end - edge_index {
     transition edge_index == edge_end {
         true -> WorklistPushResult { ok: true, len: worklist_length },
         false -> {
@@ -850,8 +828,7 @@ machine binder_depends_worklist_loop(
     requires machine_count <= depends.length
     requires machine_count <= in_worklist.length
     requires worklist_length <= worklist.length
-    terminates by budget
-{
+    terminates by budget {
     transition budget == 0u64 || worklist_length == 0u64 {
         true -> worklist_length,
         false -> {
@@ -920,8 +897,7 @@ public machine propagate_binder_depends_worklist(
     requires machine_count <= allowed_masks.length
     requires machine_count <= depends.length
     requires machine_count <= in_worklist.length
-    requires machine_count <= worklist.length
-{
+    requires machine_count <= worklist.length {
     let seeded: WorklistPushResult = seed_binder_depends_worklist_step(0u64, machine_count, depends, in_worklist, worklist, 0u64);
     let budget: u64 = (machine_count * 257u64) + 1u64;
     match seeded.ok && seeded.len <= worklist.length {
@@ -973,8 +949,7 @@ machine propagate_envelope_callers_step(
     requires machine_count <= in_worklist.length
     requires worklist_length <= worklist.length
     ensures result.len <= worklist.length
-    terminates by edge_end - edge_index
-{
+    terminates by edge_end - edge_index {
     transition edge_index == edge_end {
         true -> WorklistPushResult { ok: true, len: worklist_length },
         false -> {
@@ -1069,8 +1044,7 @@ machine seed_all_machines_worklist_step(
     requires machine_index <= machine_count
     requires worklist_length <= worklist.length
     ensures result.len <= worklist.length
-    terminates by machine_count - machine_index
-{
+    terminates by machine_count - machine_index {
     transition machine_index == machine_count {
         true -> WorklistPushResult { ok: true, len: worklist_length },
         false ->
@@ -1102,8 +1076,7 @@ machine service_envelopes_worklist_loop(
     requires machine_count <= rows.length
     requires machine_count <= in_worklist.length
     requires worklist_length <= worklist.length
-    terminates by budget
-{
+    terminates by budget {
     transition budget == 0u64 || worklist_length == 0u64 {
         true -> worklist_length,
         false -> {
@@ -1172,8 +1145,7 @@ public machine propagate_service_envelopes_worklist(
     requires machine_count <= policies.length
     requires machine_count <= rows.length
     requires machine_count <= in_worklist.length
-    requires machine_count <= worklist.length
-{
+    requires machine_count <= worklist.length {
     let seeded: WorklistPushResult = seed_all_machines_worklist_step(0u64, machine_count, in_worklist, worklist, 0u64);
     let budget: u64 = (machine_count * 69u64) + 1u64;
     match seeded.ok && seeded.len <= worklist.length {

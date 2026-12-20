@@ -9,8 +9,7 @@ public trait SourceAcquisitionLocalTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -103,8 +102,7 @@ machine path_from8(
 
 public machine test_source_relative_path_single_pass_validation()
     satisfies SourceAcquisitionLocalTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // "pkg/core" (8 bytes) -> valid
     let ok_p: |loc|::Path64 = path_from8(112u8, 107u8, 103u8, 47u8, 99u8, 111u8, 114u8, 101u8, 8u64);
     assert_true(|loc|::parse_source_relative_path(ok_p) == |loc|::LOCAL_OK);
@@ -128,8 +126,7 @@ public machine test_source_relative_path_single_pass_validation()
 
 public machine test_external_canonical_path_precheck_and_workspace_recursion()
     satisfies SourceAcquisitionLocalTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Relative path "rel/pkg" fails pre-check with 0 norm_allocs!
     let rel: |loc|::Path64 = path_from8(114u8, 101u8, 108u8, 47u8, 112u8, 107u8, 103u8, 0u8, 7u64);
     let r_rel: |loc|::CanonicalPathResult = |loc|::validate_external_canonical_path(rel);
@@ -166,8 +163,7 @@ public machine test_external_canonical_path_precheck_and_workspace_recursion()
 
 public machine test_domain_digest_stack_hex_roundtrip()
     satisfies SourceAcquisitionLocalTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let mixed_hex: [u8; 64] = [
         48u8,
         49u8,
@@ -256,8 +252,7 @@ public machine test_domain_digest_stack_hex_roundtrip()
 
 public machine test_wired_local_acquisition_subpackages()
     satisfies SourceAcquisitionLocalTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. capture-policy-and-identity
     assert_true(|le|::local_is_root_control_file("omega.lock"));
     assert_true(!|le|::local_is_root_control_file("build.omg"));
@@ -285,8 +280,7 @@ public machine test_wired_local_acquisition_subpackages()
 
 public machine test_unbounded_slice_canonical_path_and_digest_codec()
     satisfies SourceAcquisitionLocalTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 80-byte canonical external path (> legacy 64-byte Path64 cap)
     let long_ok: [u8; 80] = "/var/cache/omega/packages/subsystems/source-acquisition/local/workspace/main.omg";
     let ok_res: |loc|::CanonicalPathResult = |le|::local_validate_external_canonical_path_slice(@long_ok[..]);

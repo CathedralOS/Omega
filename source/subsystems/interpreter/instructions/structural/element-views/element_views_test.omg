@@ -16,8 +16,7 @@ public trait InterpreterElementViewsTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -28,8 +27,7 @@ machine assert_true(
 
 public machine test_immutable_sequence_and_typed_selection()
     satisfies InterpreterElementViewsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let v0: |im|::StructuralValueSummary = |im|::StructuralValueSummary {
         opaque_identity: 10u64,
         structural_type: 1u64,
@@ -92,8 +90,7 @@ public machine test_immutable_sequence_and_typed_selection()
 
 public machine test_representation_views_windows_and_leaves()
     satisfies InterpreterElementViewsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let l0: |rv|::RepLeaf = |rv|::RepLeaf {
         path_tag: 1u64,
         scalar_type_tag: 32u64,
@@ -136,8 +133,7 @@ public machine test_representation_views_windows_and_leaves()
 
 public machine test_element_view_subslice_custody_and_relocation()
     satisfies InterpreterElementViewsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let base: |ev|::ElementViewMeta = |ev|::ElementViewMeta {
         backing_kind: |ev|::BACKING_STRUCTURAL,
         collection_identity: 42u64,
@@ -196,8 +192,7 @@ public machine test_element_view_subslice_custody_and_relocation()
 
 public machine test_provider_window_scales_only_element_indices()
     satisfies InterpreterElementViewsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let leaf: |rv|::RepLeaf = |rv|::RepLeaf {
         path_tag: 1u64,
         scalar_type_tag: 32u64,
@@ -222,8 +217,7 @@ public machine test_provider_window_scales_only_element_indices()
 
 public machine test_provider_window_rejects_invalid_extents()
     satisfies InterpreterElementViewsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let el: |rv|::RepLeaf = |rv|::empty_rep_leaf();
     mutable rep: |rv|::RepresentationViewMeta = |rv|::of_provider_bytes(9u64, |rv|::U64_MAX_REP - 4u64, 8u64, 4u64, [el, el, el, el, el, el, el, el], 0u64);
     assert_true(|rv|::provider_byte_window(rep, 0u64, 1u64).ok);
@@ -256,8 +250,7 @@ machine packed_provider_view(
 
 public machine test_provider_scalar_rejects_conflicting_width()
     satisfies InterpreterElementViewsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let rep: |rv|::RepresentationViewMeta = packed_provider_view();
     let field: |rv|::ScalarPositionResult = |rv|::rep_scalar_position(rep, 1u64, 3u64, 0u64, 7u64, 42u64, |rv|::CLOSED_SCALAR_INT, 16u64, false);
     assert_true(field.ok && field.byte_position == 5u64 && field.width == 2u64);
@@ -266,8 +259,7 @@ public machine test_provider_scalar_rejects_conflicting_width()
 
 public machine test_provider_scalar_rejects_overlong_window()
     satisfies InterpreterElementViewsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let rep: |rv|::RepresentationViewMeta = packed_provider_view();
     assert_true(!|rv|::provider_byte_window(rep, 1u64, 4u64).ok);
     assert_true(!|rv|::rep_scalar_position(rep, 1u64, 4u64, 0u64, 7u64, 42u64, |rv|::CLOSED_SCALAR_INT, 16u64, false).ok);
@@ -286,8 +278,7 @@ machine provider_elements(
 
 public machine test_packed_provider_read_and_write()
     satisfies InterpreterElementViewsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let rep: |rv|::RepresentationViewMeta = packed_provider_view();
     let view: |ev|::ElementViewMeta = provider_elements(|ev|::ACCESS_MUTABLE_BORROW);
     mutable bytes: [u8; 16];
@@ -311,8 +302,7 @@ public machine test_packed_provider_read_and_write()
 
 public machine test_provider_element_preserves_float_bits()
     satisfies InterpreterElementViewsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable rep: |rv|::RepresentationViewMeta = packed_provider_view();
     rep.storage_offset = 24u64;
     rep.stride = 8u64;
@@ -335,8 +325,7 @@ public machine test_provider_element_preserves_float_bits()
 
 public machine test_provider_element_rejects_invalid_access()
     satisfies InterpreterElementViewsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let rep: |rv|::RepresentationViewMeta = packed_provider_view();
     let view: |ev|::ElementViewMeta = provider_elements(|ev|::ACCESS_MUTABLE_BORROW);
     let shared: |ev|::ElementViewMeta = provider_elements(|ev|::ACCESS_SHARED_BORROW);
@@ -366,8 +355,7 @@ public machine test_provider_element_rejects_invalid_access()
 
 public machine test_provider_element_checks_both_storage_extents()
     satisfies InterpreterElementViewsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable rep: |rv|::RepresentationViewMeta = packed_provider_view();
     let view: |ev|::ElementViewMeta = provider_elements(|ev|::ACCESS_MUTABLE_BORROW);
     let allocation: |rv|::ProviderAllocation = |rv|::ProviderAllocation { allocation_id: 3u64, live: true };
@@ -389,8 +377,7 @@ public machine test_provider_element_checks_both_storage_extents()
 
 public machine test_provider_element_width_and_backing_checks()
     satisfies InterpreterElementViewsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable rep: |rv|::RepresentationViewMeta = packed_provider_view();
     mutable view: |ev|::ElementViewMeta = provider_elements(|ev|::ACCESS_MUTABLE_BORROW);
     let allocation: |rv|::ProviderAllocation = |rv|::ProviderAllocation { allocation_id: 3u64, live: true };
@@ -417,8 +404,7 @@ public machine test_provider_element_width_and_backing_checks()
 
 public machine test_unified_element_views_entrypoints()
     satisfies InterpreterElementViewsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // element_views: access referent admission positive + fail-closed invalid access.
     assert_true(|entry|::access_admits_referent(|ev|::ACCESS_SHARED_BORROW, |ev|::ACCESS_MUTABLE_BORROW));
     assert_true(!|entry|::access_admits_referent(|ev|::ACCESS_MUTABLE_BORROW, |ev|::ACCESS_SHARED_BORROW));
@@ -449,8 +435,7 @@ machine populate_seq_values_12(
     requires element_index <= element_count
     requires element_count == 12u64
     requires values.length >= 12u64
-    terminates by element_count - element_index
-{
+    terminates by element_count - element_index {
     transition element_index < element_count {
         false -> {},
         true -> {
@@ -478,8 +463,7 @@ machine populate_typed_leaves_12(
     requires leaf_count == 12u64
     requires source_leaves.length >= 12u64
     requires target_leaves.length >= 12u64
-    terminates by leaf_count - leaf_index
-{
+    terminates by leaf_count - leaf_index {
     transition leaf_index < leaf_count {
         false -> {},
         true -> {
@@ -510,8 +494,7 @@ machine populate_rep_leaves_12(
     requires leaf_index <= leaf_count
     requires leaf_count == 12u64
     requires leaves.length >= 12u64
-    terminates by leaf_count - leaf_index
-{
+    terminates by leaf_count - leaf_index {
     transition leaf_index < leaf_count {
         false -> {},
         true -> {
@@ -530,8 +513,7 @@ machine populate_rep_leaves_12(
 
 public machine test_element_views_unbounded_slices()
     satisfies InterpreterElementViewsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Immutable sequence with 12 elements (> legacy MAX_SEQ_LEN = 8).
     mutable seq_in_12: [|im|::StructuralValueSummary; 12];
     mutable seq_out_12: [|im|::StructuralValueSummary; 12];

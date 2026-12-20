@@ -14,8 +14,7 @@ public trait SubpackageEntrypointsTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -26,8 +25,7 @@ machine require_true(
 
 public machine test_source_to_psi_subpackage_entrypoints()
     satisfies SubpackageEntrypointsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|s01_asm|::classify_assembly_clause_word("requires") == |s01_asm|::ASSEMBLY_CLAUSE_REQUIRES);
     require_true(|s01_asm|::classify_assembly_clause_word("unknown") == |s01_asm|::ASSEMBLY_CLAUSE_OTHER);
     let empty_kinds: [u8; 2] = [0u8, 0u8];

@@ -9,8 +9,7 @@ machine require_true(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         _ -> {
@@ -21,8 +20,7 @@ machine require_true(
 
 public machine test_identity_graph_and_balanced_chain()
     satisfies PropositionsEqualityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable a: |pe|::EqArena;
     |pe|::eq_arena_init(@mutable a);
 
@@ -127,8 +125,7 @@ public machine test_identity_graph_and_balanced_chain()
 
 public machine test_order_rules_and_closed_inhabitants()
     satisfies PropositionsEqualityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable a: |pe|::EqArena;
     |pe|::eq_arena_init(@mutable a);
 
@@ -194,8 +191,7 @@ public machine test_order_rules_and_closed_inhabitants()
 
 public machine test_oriented_coercion_and_memo()
     satisfies PropositionsEqualityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable a: |pe|::EqArena;
     |pe|::eq_arena_init(@mutable a);
 
@@ -237,8 +233,7 @@ machine fill_arena_to_limit(
     atom_tag: u32,
     rem: u32
 )
-    terminates by rem
-{
+    terminates by rem {
     match rem == 0u32 || a.count >= limit {
         true -> {},
         false -> {
@@ -250,8 +245,7 @@ machine fill_arena_to_limit(
 
 public machine test_arena_exhaustion_fails_closed_without_invalid_children()
     satisfies PropositionsEqualityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable a: |pe|::EqArena;
     |pe|::eq_arena_init(@mutable a);
 
@@ -298,8 +292,7 @@ machine build_identity_chain_loop(
     hops: u64
 )
     requires hops <= 100000u64 && hops <= id_types.length && hops <= id_evs.length && hops < atoms.length && idx <= hops
-    terminates by hops - idx
-{
+    terminates by hops - idx {
     match idx >= hops {
         true -> {},
         false -> {
@@ -327,8 +320,7 @@ machine build_nested_sigma_loop(
     tag_offset: u32,
     depth: u32
 ) -> u32
-    requires tag_offset <= 1000000u32 && depth <= 1000000u32
-{
+    requires tag_offset <= 1000000u32 && depth <= 1000000u32 {
     build_step(header, terms, base_type, tag_offset, depth, 1u32)
 
     machine build_step(
@@ -340,8 +332,7 @@ machine build_nested_sigma_loop(
         step_index: u32
     ) -> u32
         requires tag_offset <= 1000000u32 && depth <= 1000000u32 && step_index >= 1u32 && step_index <= depth + 1u32
-        terminates by depth + 1u32 - step_index
-    {
+        terminates by depth + 1u32 - step_index {
         match step_index > depth {
             true -> current_type,
             false -> {
@@ -361,8 +352,7 @@ machine build_nested_sigma_atoms_loop(
     atom_base: u32,
     depth: u32
 ) -> u32
-    requires atom_base <= 1000000u32 && depth <= 1000000u32
-{
+    requires atom_base <= 1000000u32 && depth <= 1000000u32 {
     build_step(header, terms, base_type, atom_base, depth, 1u32)
 
     machine build_step(
@@ -374,8 +364,7 @@ machine build_nested_sigma_atoms_loop(
         step_index: u32
     ) -> u32
         requires atom_base <= 1000000u32 && depth <= 1000000u32 && step_index >= 1u32 && step_index <= depth + 1u32
-        terminates by depth + 1u32 - step_index
-    {
+        terminates by depth + 1u32 - step_index {
         match step_index > depth {
             true -> current_type,
             false -> {
@@ -394,8 +383,7 @@ machine build_left_nested_sigma_atoms_loop(
     atom_base: u32,
     depth: u32
 ) -> u32
-    requires atom_base <= 1000000u32 && depth <= 1000000u32
-{
+    requires atom_base <= 1000000u32 && depth <= 1000000u32 {
     build_step(header, terms, base_type, atom_base, depth, 1u32)
 
     machine build_step(
@@ -407,8 +395,7 @@ machine build_left_nested_sigma_atoms_loop(
         step_index: u32
     ) -> u32
         requires atom_base <= 1000000u32 && depth <= 1000000u32 && step_index >= 1u32 && step_index <= depth + 1u32
-        terminates by depth + 1u32 - step_index
-    {
+        terminates by depth + 1u32 - step_index {
         match step_index > depth {
             true -> current_type,
             false -> {
@@ -426,8 +413,7 @@ machine dirty_u32_loop(
     idx: u64
 )
     requires idx <= arr.length
-    terminates by arr.length - idx
-{
+    terminates by arr.length - idx {
     match idx >= arr.length {
         true -> {},
         false -> {
@@ -443,8 +429,7 @@ machine dirty_u8_loop(
     idx: u64
 )
     requires idx <= arr.length
-    terminates by arr.length - idx
-{
+    terminates by arr.length - idx {
     match idx >= arr.length {
         true -> {},
         false -> {
@@ -460,8 +445,7 @@ machine dirty_bool_loop(
     idx: u64
 )
     requires idx <= arr.length
-    terminates by arr.length - idx
-{
+    terminates by arr.length - idx {
     match idx >= arr.length {
         true -> {},
         false -> {
@@ -473,8 +457,7 @@ machine dirty_bool_loop(
 
 public machine test_propositions_equality_unbounded_slices()
     satisfies PropositionsEqualityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Fail-closed header init on undersized term slice (< 5 builtins).
     mutable tiny_h: |pe|::EqArenaHeader;
     mutable tiny_terms: [|pe|::EqTerm; 4];

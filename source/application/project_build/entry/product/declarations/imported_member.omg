@@ -88,8 +88,7 @@ machine prepare(
     i: u64
 ) -> u8
     requires i <= roots.count
-    terminates by roots.count - i
-{
+    terminates by roots.count - i {
     let start: u64 = i *| 2;
     transition {
         i == roots.count -> |bindings|::ROOT_BIND_OK,

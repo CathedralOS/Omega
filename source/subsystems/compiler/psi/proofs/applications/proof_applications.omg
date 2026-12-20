@@ -20,8 +20,7 @@ public data SymSpan [copy] {
 
 public machine span_empty(
 ) -> SymSpan
-    reaches none
-{
+    reaches none {
     SymSpan { start: 0u32, len: 0u32 }
 }
 
@@ -94,8 +93,7 @@ public machine plan_push_symbols_slice(
         element_index: u64
     )
         requires start <= symbols.length && items.length <= symbols.length - start && element_index <= items.length
-        terminates by items.length - element_index
-    {
+        terminates by items.length - element_index {
         transition element_index < items.length {
             true -> {
                 symbols[start + element_index] = items[element_index];
@@ -201,8 +199,7 @@ machine sym_span_contains(
         element_index: u64
     ) -> bool
         requires start <= symbols.length && span_length <= symbols.length - start && element_index <= span_length
-        terminates by span_length - element_index
-    {
+        terminates by span_length - element_index {
         transition element_index < span_length {
             true ->
                 match symbols[start + element_index] == target {
@@ -234,8 +231,7 @@ public machine plan_machines_sorted_by_id_slice(
         machine_index: u64
     ) -> bool
         requires count <= machines.length && machine_index >= 1u64 && machine_index <= count
-        terminates by count - machine_index
-    {
+        terminates by count - machine_index {
         transition machine_index < count {
             true ->
                 match machines[machine_index - 1u64].machine_id <= machines[machine_index].machine_id {
@@ -259,8 +255,7 @@ machine lower_bound_plan_machine(
     symbol: u32
 ) -> u64
     requires row_count <= rows.length
-    ensures result <= row_count
-{
+    ensures result <= row_count {
     match row_count == 0u64 {
         true -> 0u64,
         _ ->
@@ -289,8 +284,7 @@ machine lower_bound_plan_machine(
     ) -> u64
         requires row_count <= rows.length && low_index <= row_count && remaining_span <= row_count - low_index
         ensures result <= row_count
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
@@ -320,8 +314,7 @@ machine plan_called_machine_idx_slice_with_order(
     machines_sorted: bool
 ) -> u64
     requires machine_count <= machines.length && symbol_count <= symbols.length
-    ensures result <= machine_count
-{
+    ensures result <= machine_count {
     let direct: u64 = match machines_sorted {
         true -> {
             let start_index: u64 = lower_bound_plan_machine(machines, machine_count, symbol);
@@ -342,8 +335,7 @@ machine plan_called_machine_idx_slice_with_order(
     ) -> u64
         requires count <= machines.length && machine_index <= count
         ensures result <= count
-        terminates by count - machine_index
-    {
+        terminates by count - machine_index {
         transition machine_index < count {
             true -> {
                 let row: ProofApplicationMachine = machines[machine_index];
@@ -368,8 +360,7 @@ machine plan_called_machine_idx_slice_with_order(
     ) -> u64
         requires count <= machines.length && machine_index <= count
         ensures result <= count
-        terminates by count - machine_index
-    {
+        terminates by count - machine_index {
         transition machine_index < count {
             true -> {
                 let row: ProofApplicationMachine = machines[machine_index];
@@ -391,8 +382,7 @@ machine plan_called_machine_idx_slice_with_order(
     ) -> u64
         requires count <= machines.length && machine_index <= count
         ensures result <= count
-        terminates by count - machine_index
-    {
+        terminates by count - machine_index {
         transition machine_index < count {
             true -> {
                 let row: ProofApplicationMachine = machines[machine_index];
@@ -414,8 +404,7 @@ public machine plan_called_machine_idx_slice(
     symbol: u32
 ) -> u64
     requires machine_count <= machines.length && symbol_count <= symbols.length
-    ensures result <= machine_count
-{
+    ensures result <= machine_count {
     plan_called_machine_idx_slice_with_order(machines, machine_count, symbols, symbol_count, symbol, false)
 }
 
@@ -492,8 +481,7 @@ machine slice_contains_u32(
         element_index: u64
     ) -> bool
         requires item_count <= items.length && element_index <= item_count
-        terminates by item_count - element_index
-    {
+        terminates by item_count - element_index {
         transition element_index < item_count {
             true ->
                 match items[element_index] == target {
@@ -525,8 +513,7 @@ public machine decl_deps_sorted_by_declaration_slice(
         row_index: u64
     ) -> bool
         requires row_count <= decl_deps.length && row_index >= 1u64 && row_index <= row_count
-        terminates by row_count - row_index
-    {
+        terminates by row_count - row_index {
         transition row_index < row_count {
             true ->
                 match decl_deps[row_index - 1u64].declaration <= decl_deps[row_index].declaration {
@@ -551,8 +538,7 @@ machine lower_bound_decl_dep_row(
     declaration: u32
 ) -> u64
     requires row_count <= rows.length
-    ensures result <= row_count
-{
+    ensures result <= row_count {
     match row_count == 0u64 {
         true -> 0u64,
         _ ->
@@ -581,8 +567,7 @@ machine lower_bound_decl_dep_row(
     ) -> u64
         requires row_count <= rows.length && low_index <= row_count && remaining_span <= row_count - low_index
         ensures result <= row_count
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
@@ -611,8 +596,7 @@ public machine plan_declaration_dependencies_slice(
     seeds: @[u32],
     out: @mutable [u32]
 ) -> u64
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     let seeded_count: u64 = seed_loop(seeds, out, 0u64, 0u64);
     match decl_dep_count == 0u64 || seeded_count == 0u64 || decl_dep_count > decl_deps.length || symbol_count > symbols.length {
         true -> seeded_count,
@@ -631,8 +615,7 @@ public machine plan_declaration_dependencies_slice(
     ) -> u64
         requires seed_index <= seeds.length && written_count <= out.length
         ensures result <= out.length
-        terminates by seeds.length - seed_index
-    {
+        terminates by seeds.length - seed_index {
         transition seed_index < seeds.length {
             true ->
                 match written_count < out.length {
@@ -653,8 +636,7 @@ public machine plan_declaration_dependencies_slice(
         written_count: u64
     ) -> u64
         requires written_count <= out.length
-        ensures result <= out.length
-    {
+        ensures result <= out.length {
         let start: u64 = dependency_span.start as u64;
         let span_length: u64 = dependency_span.len as u64;
         match start <= active_symbols.length && span_length <= active_symbols.length - start {
@@ -675,8 +657,7 @@ public machine plan_declaration_dependencies_slice(
                 && element_index <= span_length
                 && written_count <= out.length
             ensures result <= out.length
-            terminates by span_length - element_index
-        {
+            terminates by span_length - element_index {
             transition element_index < span_length {
                 true -> {
                     let dependency: u32 = active_symbols[start + element_index];
@@ -704,8 +685,7 @@ public machine plan_declaration_dependencies_slice(
     ) -> u64
         requires row_count <= decl_deps.length && row_index <= row_count && written_count <= out.length
         ensures result <= out.length
-        terminates by row_count - row_index
-    {
+        terminates by row_count - row_index {
         transition row_index < row_count {
             true -> {
                 let row: ProofDeclarationDependencies = decl_deps[row_index];
@@ -732,8 +712,7 @@ public machine plan_declaration_dependencies_slice(
     ) -> u64
         requires row_count <= decl_deps.length && row_index <= row_count && written_count <= out.length
         ensures result <= out.length
-        terminates by row_count - row_index
-    {
+        terminates by row_count - row_index {
         transition row_index < row_count {
             true -> {
                 let row: ProofDeclarationDependencies = decl_deps[row_index];
@@ -758,8 +737,7 @@ public machine plan_declaration_dependencies_slice(
     ) -> u64
         requires row_count <= decl_deps.length && next_index <= written_count && written_count <= out.length
         ensures result <= out.length
-        terminates by out.length - next_index
-    {
+        terminates by out.length - next_index {
         transition next_index < written_count {
             true -> {
                 let owner: u32 = out[next_index];
@@ -785,8 +763,7 @@ public machine plan_declaration_dependencies(
     seeds: @[u32],
     out: @mutable [u32]
 ) -> u64
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     plan_declaration_dependencies_slice(@plan.decl_deps[..], plan.decl_dep_count, @plan.symbols[..], plan.symbol_count, seeds, out)
 }
 
@@ -799,8 +776,7 @@ machine retain_signatures_slice(
     initial_count: u64
 ) -> u64
     requires initial_count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     match decl_dep_count == 0u64 || initial_count == 0u64 || decl_dep_count > decl_deps.length || symbol_count > symbols.length {
         true -> initial_count,
         _ -> row_loop(decl_deps, @symbols[0u64..symbol_count], out, decl_dep_count, 0u64, initial_count)
@@ -813,8 +789,7 @@ machine retain_signatures_slice(
         written_count: u64
     ) -> u64
         requires written_count <= out.length
-        ensures result <= out.length
-    {
+        ensures result <= out.length {
         let start: u64 = signature_span.start as u64;
         let span_length: u64 = signature_span.len as u64;
         match start <= active_symbols.length && span_length <= active_symbols.length - start {
@@ -835,8 +810,7 @@ machine retain_signatures_slice(
                 && element_index <= span_length
                 && written_count <= out.length
             ensures result <= out.length
-            terminates by span_length - element_index
-        {
+            terminates by span_length - element_index {
             transition element_index < span_length {
                 true ->
                     match written_count < out.length {
@@ -861,8 +835,7 @@ machine retain_signatures_slice(
     ) -> u64
         requires row_count <= decl_deps.length && row_index <= row_count && written_count <= out.length
         ensures result <= out.length
-        terminates by row_count - row_index
-    {
+        terminates by row_count - row_index {
         transition row_index < row_count {
             true -> {
                 let row: ProofDeclarationDependencies = decl_deps[row_index];
@@ -885,8 +858,7 @@ public machine plan_declaration_closure_slice(
     seeds: @[u32],
     out: @mutable [u32]
 ) -> u64
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     let dependency_count: u64 = plan_declaration_dependencies_slice(decl_deps, decl_dep_count, symbols, symbol_count, seeds, out);
     retain_signatures_slice(decl_deps, decl_dep_count, symbols, symbol_count, out, dependency_count)
 }
@@ -896,8 +868,7 @@ public machine plan_declaration_closure(
     seeds: @[u32],
     out: @mutable [u32]
 ) -> u64
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     plan_declaration_closure_slice(@plan.decl_deps[..], plan.decl_dep_count, @plan.symbols[..], plan.symbol_count, seeds, out)
 }
 
@@ -909,8 +880,7 @@ public machine plan_declaration_membership_slice(
     machines: @[u32],
     out: @mutable [u32]
 ) -> u64
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     let dependency_count: u64 = plan_declaration_dependencies_slice(decl_deps, decl_dep_count, symbols, symbol_count, machines, out);
     let kept_count: u64 = filter_out_machines(machines, out, dependency_count, 0u64, 0u64);
     retain_signatures_slice(decl_deps, decl_dep_count, symbols, symbol_count, out, kept_count)
@@ -924,8 +894,7 @@ public machine plan_declaration_membership_slice(
     ) -> u64
         requires total_count <= out.length && read_index <= total_count && write_index <= read_index
         ensures result <= out.length
-        terminates by total_count - read_index
-    {
+        terminates by total_count - read_index {
         transition read_index < total_count {
             true -> {
                 let declaration: u32 = out[read_index];
@@ -947,8 +916,7 @@ public machine plan_declaration_membership(
     machines: @[u32],
     out: @mutable [u32]
 ) -> u64
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     plan_declaration_membership_slice(@plan.decl_deps[..], plan.decl_dep_count, @plan.symbols[..], plan.symbol_count, machines, out)
 }
 
@@ -1016,8 +984,7 @@ public machine graph_push_bindings_slice(
         binding_index: u64
     )
         requires start <= bindings.length && items.length <= bindings.length - start && binding_index <= items.length
-        terminates by items.length - binding_index
-    {
+        terminates by items.length - binding_index {
         transition binding_index < items.length {
             true -> {
                 bindings[start + binding_index] = items[binding_index];
@@ -1057,8 +1024,7 @@ public machine graph_push_calls_slice(
         call_index: u64
     )
         requires start <= calls.length && items.length <= calls.length - start && call_index <= items.length
-        terminates by items.length - call_index
-    {
+        terminates by items.length - call_index {
         transition call_index < items.length {
             true -> {
                 calls[start + call_index] = items[call_index];
@@ -1098,8 +1064,7 @@ public machine graph_push_cleanup_slice(
         cleanup_index: u64
     )
         requires start <= cleanup.length && items.length <= cleanup.length - start && cleanup_index <= items.length
-        terminates by items.length - cleanup_index
-    {
+        terminates by items.length - cleanup_index {
         transition cleanup_index < items.length {
             true -> {
                 cleanup[start + cleanup_index] = items[cleanup_index];
@@ -1160,8 +1125,7 @@ public machine graph_machines_sorted_by_id_slice(
         machine_index: u64
     ) -> bool
         requires count <= machines.length && machine_index >= 1u64 && machine_index <= count
-        terminates by count - machine_index
-    {
+        terminates by count - machine_index {
         transition machine_index < count {
             true ->
                 match machines[machine_index - 1u64].machine_id <= machines[machine_index].machine_id {
@@ -1185,8 +1149,7 @@ machine lower_bound_graph_machine(
     machine_id: u32
 ) -> u64
     requires row_count <= rows.length
-    ensures result <= row_count
-{
+    ensures result <= row_count {
     match row_count == 0u64 {
         true -> 0u64,
         _ ->
@@ -1215,8 +1178,7 @@ machine lower_bound_graph_machine(
     ) -> u64
         requires row_count <= rows.length && low_index <= row_count && remaining_span <= row_count - low_index
         ensures result <= row_count
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
@@ -1244,8 +1206,7 @@ machine graph_find_machine_slice_with_order(
     machines_sorted: bool
 ) -> u64
     requires machine_count <= machines.length
-    ensures result <= machine_count
-{
+    ensures result <= machine_count {
     match machines_sorted {
         true -> {
             let start_index: u64 = lower_bound_graph_machine(machines, machine_count, machine_id);
@@ -1265,8 +1226,7 @@ machine graph_find_machine_slice_with_order(
     ) -> u64
         requires count <= machines.length && machine_index <= count
         ensures result <= count
-        terminates by count - machine_index
-    {
+        terminates by count - machine_index {
         transition machine_index < count {
             true ->
                 match machines[machine_index].machine_id == machine_id {
@@ -1339,8 +1299,7 @@ machine clear_u8_slice(
     dst: @mutable [u8],
     count: u64
 )
-    requires count <= dst.length
-{
+    requires count <= dst.length {
     loop_clear(dst, count, 0u64)
 
     machine loop_clear(
@@ -1349,8 +1308,7 @@ machine clear_u8_slice(
         idx: u64
     )
         requires count <= dst.length && idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             true -> {
                 dst[idx] = 0u8;
@@ -1365,8 +1323,7 @@ machine clear_seen_machine_flags(
     visited_flags: @mutable [u8],
     count: u64
 )
-    requires count <= visited_flags.length
-{
+    requires count <= visited_flags.length {
     loop_clear(visited_flags, count, 0u64)
 
     machine loop_clear(
@@ -1375,8 +1332,7 @@ machine clear_seen_machine_flags(
         idx: u64
     )
         requires count <= visited_flags.length && idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             true -> {
                 visited_flags[idx] = visited_flags[idx] & FLAG_VISITED_EMPTY;
@@ -1391,8 +1347,7 @@ machine fill_bound_heads_slice(
     visited_bound_head: @mutable [u32],
     count: u64
 )
-    requires count <= visited_bound_head.length
-{
+    requires count <= visited_bound_head.length {
     loop_fill(visited_bound_head, count, 0u64)
 
     machine loop_fill(
@@ -1401,8 +1356,7 @@ machine fill_bound_heads_slice(
         idx: u64
     )
         requires count <= visited_bound_head.length && idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             true -> {
                 visited_bound_head[idx] = NO_VISITED_NODE;
@@ -1491,8 +1445,7 @@ machine bindings_equal_slice(
             && stack_left.length == stack_right.length
             && stack_len <= stack_left.length
         ensures result.stack_len <= stack_left.length
-        terminates by span_length - element_index
-    {
+        terminates by span_length - element_index {
         transition element_index < span_length {
             true -> {
                 let left_binding: RuntimeBinding = rt_bindings[left_start + element_index];
@@ -1535,8 +1488,7 @@ machine bindings_equal_slice(
         remaining_steps: u64
     ) -> bool
         requires stack_left.length == stack_right.length && stack_len <= stack_left.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition stack_len > 0u64 && remaining_steps > 0u64 {
             true -> {
                 let top_index: u64 = stack_len - 1u64;
@@ -1589,8 +1541,7 @@ machine app_visited_for_slot_slice(
     requires machine_index < visited_flags.length
         && machine_index < visited_bound_head.length
         && visited_len <= visited.length
-        && visited.length <= visited_next.length
-{
+        && visited.length <= visited_next.length {
     match app.bindings.len == 0u32 {
         true -> (visited_flags[machine_index] & FLAG_VISITED_EMPTY) != 0u8,
         false -> scan_bucket(rt_bindings, visited, visited_len, visited_next, app, visited_bound_head[machine_index], visited_len)
@@ -1606,8 +1557,7 @@ machine app_visited_for_slot_slice(
         remaining_steps: u64
     ) -> bool
         requires visited_len <= visited.length && visited.length <= visited_next.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition node == NO_VISITED_NODE || remaining_steps == 0u64 {
             true -> false,
             false -> {
@@ -1632,8 +1582,7 @@ machine find_binding_in_span_slice(
     binding_span: SymSpan,
     parameter: u32
 ) -> u64
-    ensures result <= rt_bindings.length
-{
+    ensures result <= rt_bindings.length {
     match binding_span.len == 0u32 {
         true -> rt_bindings.length,
         _ -> {
@@ -1655,8 +1604,7 @@ machine find_binding_in_span_slice(
     ) -> u64
         requires start <= rt_bindings.length && span_length <= rt_bindings.length - start && element_index <= span_length
         ensures result <= rt_bindings.length
-        terminates by span_length - element_index
-    {
+        terminates by span_length - element_index {
         transition element_index < span_length {
             true ->
                 match rt_bindings[start + element_index].parameter == parameter {
@@ -1745,8 +1693,7 @@ machine resolve_static_bindings_slice(
             && work_slot.length == work_args.length
             && work_len <= work_slot.length
         ensures result <= work_slot.length
-        terminates by arg_length - element_index
-    {
+        terminates by arg_length - element_index {
         transition element_index < arg_length {
             true -> {
                 let static_binding: ProofStaticBinding = active_graph_bindings[arg_start + element_index];
@@ -1854,8 +1801,7 @@ machine resolve_static_bindings_slice(
             && work_len <= work_slot.length
             && rt_bindings.length <= MAX_WALK_MEASURE_CAPACITY
             && remaining_capacity <= rt_bindings.length
-        terminates by measure
-    {
+        terminates by measure {
         transition work_len > 0u64 {
             true -> {
                 let top_index: u64 = work_len - 1u64;
@@ -2031,8 +1977,7 @@ public machine providers_sorted_by_requirement(
         edge_index: u64
     ) -> bool
         requires edge_index >= 1u64 && edge_index <= provider_edges.length
-        terminates by provider_edges.length - edge_index
-    {
+        terminates by provider_edges.length - edge_index {
         transition edge_index < provider_edges.length {
             true ->
                 match provider_edges[edge_index - 1u64].requirement <= provider_edges[edge_index].requirement {
@@ -2048,8 +1993,7 @@ machine lower_bound_provider_requirement(
     provider_edges: @[ProviderEdge],
     requirement: u32
 ) -> u64
-    ensures result <= provider_edges.length
-{
+    ensures result <= provider_edges.length {
     match provider_edges.length == 0u64 {
         true -> 0u64,
         _ ->
@@ -2077,8 +2021,7 @@ machine lower_bound_provider_requirement(
     ) -> u64
         requires low_index <= provider_edges.length && remaining_span <= provider_edges.length - low_index
         ensures result <= provider_edges.length
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
@@ -2189,8 +2132,7 @@ public machine walk_applications_with_mode_slice(
         symbol: u32,
         plan_machines_sorted: bool
     ) -> OptDecl
-        requires plan_machine_count <= plan_machines.length
-    {
+        requires plan_machine_count <= plan_machines.length {
         let machine_index: u64 = plan_called_machine_idx_slice_with_order(
             plan_machines,
             plan_machine_count,
@@ -2259,8 +2201,7 @@ public machine walk_applications_with_mode_slice(
             edge_index: u64
         )
             requires edge_index <= provider_edges.length
-            terminates by provider_edges.length - edge_index
-        {
+            terminates by provider_edges.length - edge_index {
             transition edge_index < provider_edges.length {
                 true -> {
                     let edge: ProviderEdge = provider_edges[edge_index];
@@ -2293,8 +2234,7 @@ public machine walk_applications_with_mode_slice(
         plan_machines_sorted: bool,
         collect_details: bool
     )
-        requires plan_machine_count <= plan_machines.length
-    {
+        requires plan_machine_count <= plan_machines.length {
         match provider_edges.length > 0u64 {
             true -> {
                 let requirement_machine: OptDecl = callable_with_order(plan_machines, plan_machine_count, active_plan_symbols, callee, plan_machines_sorted);
@@ -2381,8 +2321,7 @@ public machine walk_applications_with_mode_slice(
             edge_index: u64
         )
             requires edge_index <= provider_edges.length
-            terminates by provider_edges.length - edge_index
-        {
+            terminates by provider_edges.length - edge_index {
             transition edge_index < provider_edges.length {
                 true -> {
                     let edge: ProviderEdge = provider_edges[edge_index];
@@ -2436,8 +2375,7 @@ public machine walk_applications_with_mode_slice(
             && call_count <= active_graph_calls.length - call_start
             && call_count <= 4294967295u64
             && call_index <= call_count
-        terminates by call_count - call_index
-    {
+        terminates by call_count - call_index {
         transition call_index < call_count {
             true -> {
                 let call: ProofApplicationCall = active_graph_calls[call_start + call_index];
@@ -2533,8 +2471,7 @@ public machine walk_applications_with_mode_slice(
         cleanup_index: u64
     )
         requires cleanup_start <= active_graph_cleanup.length && cleanup_count <= active_graph_cleanup.length - cleanup_start && cleanup_index <= cleanup_count
-        terminates by cleanup_count - cleanup_index
-    {
+        terminates by cleanup_count - cleanup_index {
         transition cleanup_index < cleanup_count {
             true -> {
                 let target: Application = Application {
@@ -2586,8 +2523,7 @@ public machine walk_applications_with_mode_slice(
         dynamic_index: u64
     )
         requires dynamic_start <= active_plan_symbols.length && dynamic_count <= active_plan_symbols.length - dynamic_start && dynamic_index <= dynamic_count
-        terminates by dynamic_count - dynamic_index
-    {
+        terminates by dynamic_count - dynamic_index {
         transition dynamic_index < dynamic_count {
             true -> {
                 let target: Application = Application {
@@ -2654,8 +2590,7 @@ public machine walk_applications_with_mode_slice(
             && pending.length <= MAX_WALK_MEASURE_CAPACITY
             && remaining_visits <= visited.length
             && pending_len <= pending.length
-        terminates by measure
-    {
+        terminates by measure {
         transition pending_len > 0u64 {
             true -> {
                 let pending_stride: u64 = pending.length + 1u64;
@@ -2966,8 +2901,7 @@ public machine walk_applications_with_mode_slice(
         out_invocations: @mutable [ProofInvocationEdge],
         plan_machines_sorted: bool
     )
-        requires plan_machine_count <= plan_machines.length
-    {
+        requires plan_machine_count <= plan_machines.length {
         let edge_count: u64 = header.invocation_len;
         match edge_count <= out_invocations.length {
             true -> normalize_loop(plan_machines, plan_machine_count, active_plan_symbols, out_invocations, plan_machines_sorted, edge_count, 0u64),
@@ -2984,8 +2918,7 @@ public machine walk_applications_with_mode_slice(
             edge_index: u64
         )
             requires plan_machine_count <= plan_machines.length && edge_count <= out_invocations.length && edge_index <= edge_count
-            terminates by edge_count - edge_index
-        {
+            terminates by edge_count - edge_index {
             transition edge_index < edge_count {
                 true -> {
                     let target_id: u32 = out_invocations[edge_index].target.machine_id;
@@ -3071,8 +3004,7 @@ machine push_roots_slice(
         root_index: u64
     )
         requires root_index <= roots.length
-        terminates by roots.length - root_index
-    {
+        terminates by roots.length - root_index {
         transition root_index < roots.length {
             true -> {
                 push_pending_slice(header, pending, Application { machine_id: roots[root_index], bindings: span_empty() });
@@ -3155,8 +3087,7 @@ public machine reachability_run_slice(
         machine_index: u64
     )
         requires count <= plan_machines.length && machine_index <= count
-        terminates by count - machine_index
-    {
+        terminates by count - machine_index {
         transition machine_index < count {
             true -> {
                 let row: ProofApplicationMachine = plan_machines[machine_index];
@@ -3293,8 +3224,7 @@ machine unpack_visited_empty_mask(
     mask: u64,
     visited_flags: @mutable [u8]
 )
-    requires visited_flags.length == MAX_MACHINES
-{
+    requires visited_flags.length == MAX_MACHINES {
     loop_unpack(mask, visited_flags, 0u64)
 
     machine loop_unpack(
@@ -3303,8 +3233,7 @@ machine unpack_visited_empty_mask(
         idx: u64
     )
         requires visited_flags.length == MAX_MACHINES && idx <= MAX_MACHINES
-        terminates by MAX_MACHINES - idx
-    {
+        terminates by MAX_MACHINES - idx {
         transition idx < MAX_MACHINES {
             true -> {
                 visited_flags[idx] = match (mask & (1u64 << idx)) != 0u64 {
@@ -3321,8 +3250,7 @@ machine unpack_visited_empty_mask(
 machine pack_visited_empty_mask(
     visited_flags: @[u8]
 ) -> u64
-    requires visited_flags.length == MAX_MACHINES
-{
+    requires visited_flags.length == MAX_MACHINES {
     loop_pack(visited_flags, 0u64, 0u64)
 
     machine loop_pack(
@@ -3331,8 +3259,7 @@ machine pack_visited_empty_mask(
         acc: u64
     ) -> u64
         requires visited_flags.length == MAX_MACHINES && idx <= MAX_MACHINES
-        terminates by MAX_MACHINES - idx
-    {
+        terminates by MAX_MACHINES - idx {
         transition idx < MAX_MACHINES {
             true -> {
                 let next_acc: u64 = match (visited_flags[idx] & FLAG_VISITED_EMPTY) != 0u8 {

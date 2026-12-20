@@ -32,8 +32,7 @@ public machine so_proof_provider_edges(
     providers: @[|conds|::ProviderPair],
     out: @mutable [|conds|::ProofEdge]
 ) -> |conds|::EdgeBuildResult
-    ensures result.count <= out.length
-{
+    ensures result.count <= out.length {
     |conds|::proof_provider_edges(bindings, providers, out)
 }
 
@@ -51,7 +50,6 @@ public machine so_unchanged_scalar_identity(
     completed: @mutable [|unchanged|::CompletedEntry],
     fuel: u64
 ) -> |unchanged|::IdentityResult
-    ensures result.completed_count <= completed.length
-{
+    ensures result.completed_count <= completed.length {
     |unchanged|::unchanged_scalar_identity(nodes, incoming, root_value, stack, completed, fuel)
 }

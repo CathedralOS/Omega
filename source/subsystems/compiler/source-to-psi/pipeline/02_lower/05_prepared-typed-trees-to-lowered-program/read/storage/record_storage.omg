@@ -192,8 +192,7 @@ public machine explicit_bounds(
         budget: u64,
         missing: u64
     ) -> bool
-        terminates by budget
-    {
+        terminates by budget {
         transition {
             slot_one_based == 0u64 || budget == 0u64 -> missing == 0,
             slot_one_based > program.field_bounds.length -> false,
@@ -218,8 +217,7 @@ public machine explicit_bounds(
         remaining: u64,
         missing: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 -> missing == 0,
             remaining > program.field_bounds.length -> false,
@@ -285,8 +283,7 @@ machine zero_satisfies_bounds(
         found_active: bool
     ) -> bool
         requires index <= end && end <= program.field_bounds.length
-        terminates by end - index
-    {
+        terminates by end - index {
         transition index < end {
             false -> found_active,
             true -> {
@@ -312,8 +309,7 @@ machine zero_satisfies_bounds(
         end: u64
     ) -> bool
         requires index <= end && end <= program.field_bounds.length
-        terminates by end - index
-    {
+        terminates by end - index {
         transition index < end {
             false -> true,
             true -> {
@@ -345,8 +341,7 @@ machine empty_product(
     index: u64,
     left: u64
 ) -> bool
-    terminates by left
-{
+    terminates by left {
     transition {
         left == 0 || index >= program.field_count || index >= program.fields.length -> false,
         _ -> {
@@ -369,8 +364,7 @@ machine empty_cases(
     index: u64,
     left: u64
 ) -> bool
-    terminates by left
-{
+    terminates by left {
     transition {
         left == 0 -> true,
         index >= program.case_count || index >= program.cases.length -> false,
@@ -404,8 +398,7 @@ public machine close_records(
         count: u64
     )
         requires count <= |ir|::MAX_RECORD_SYMBOLS
-        terminates by count
-    {
+        terminates by count {
         let remaining: u64 = sweep(typed, program, count, 0, 0);
         transition remaining > 0 && remaining < count {
             true -> close(typed, program, remaining),
@@ -421,8 +414,7 @@ public machine close_records(
         waiting: u64
     ) -> u64
         requires waiting <= index && index <= count && count <= |ir|::MAX_RECORD_SYMBOLS
-        terminates by count - index
-    {
+        terminates by count - index {
         transition index < count {
             false -> waiting,
             true -> {
@@ -463,8 +455,7 @@ public machine close_records(
         index: u64,
         left: u64
     ) -> bool
-        terminates by left
-    {
+        terminates by left {
         transition {
             left == 0 -> true,
             index >= program.field_count || index >= program.fields.length || program.fields[index].erased -> false,
@@ -535,8 +526,7 @@ public machine plain_storage(
         count: u64,
         defaulting: bool
     ) -> bool
-        terminates by count
-    {
+        terminates by count {
         transition {
             count == 0 -> true,
             first == 0 || first > tables.payload_field_count || first > tables.payload_fields.length -> false,
@@ -556,8 +546,7 @@ public machine plain_storage(
         defaulting: bool
     ) -> bool
         requires slot <= end && end <= tables.data_members.length
-        terminates by end - slot
-    {
+        terminates by end - slot {
         transition slot < end {
             false -> true,
             true -> {
@@ -796,8 +785,7 @@ machine cases(
     program: @mutable |ir|::LoweredProgram
 )
     requires offset <= count && base <= tables.data_members.length && count <= tables.data_members.length - base
-    terminates by count - offset
-{
+    terminates by count - offset {
     let slot: u64 = program.case_count;
     transition {
         offset == count || !|ir|::is_ok(program) -> {},
@@ -886,8 +874,7 @@ machine fields(
     output: @mutable [|ir|::SourceField]
 ) -> bool
     requires offset <= output.length
-    terminates by output.length - offset
-{
+    terminates by output.length - offset {
     let at: u64 = base +| offset;
     transition {
         offset == output.length -> true,

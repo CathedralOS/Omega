@@ -22,6 +22,7 @@ boundary trait WindowsFilesystemFileControlIo {
         requires information_class == 6 && size == 8
         reaches |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation
         blocks?;
+
     machine basic(
         handle: i64,
         information_class: u32,
@@ -31,6 +32,7 @@ boundary trait WindowsFilesystemFileControlIo {
         requires information_class == 0 && size == 40
         reaches |authority|::FilesystemMetadataMutation
         blocks?;
+
     machine open_attributes(
         path: @[u16; 32768] in |win_io|::WindowsNativePath,
         desired_access: u32,

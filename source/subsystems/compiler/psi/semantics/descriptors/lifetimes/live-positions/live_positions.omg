@@ -36,8 +36,7 @@ public machine pack_occurrence_key(
     position_index: u32,
     location_index: u32
 ) -> u64
-    reaches none
-{
+    reaches none {
     ((location_index as u64) << 32u64) | (position_index as u64)
 }
 
@@ -45,8 +44,7 @@ public machine hash_occurrence_key(
     packed_key: u64,
     bucket_mask: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     let mixed: u64 = packed_key *% 11400714819323198485u64;
     (mixed ^ (mixed >> 32u64)) & bucket_mask
 }
@@ -64,8 +62,7 @@ public machine intern_occurrence(
     requires occurrence_keys.length == occurrence_values.length
     requires occurrence_keys.length > 0u64
     requires occurrence_count <= occurrence_keys.length
-    ensures result.next_occurrence_count <= occurrence_keys.length
-{
+    ensures result.next_occurrence_count <= occurrence_keys.length {
     let table_capacity: u64 = occurrence_keys.length;
     let packed_key: u64 = pack_occurrence_key(position_index, location_index);
     let bucket_mask: u64 = table_capacity - 1u64;
@@ -91,8 +88,7 @@ public machine intern_occurrence(
         requires occurrence_count <= occurrence_keys.length
         requires remaining_probes <= occurrence_keys.length
         ensures result.next_occurrence_count <= occurrence_keys.length
-        terminates by remaining_probes
-    {
+        terminates by remaining_probes {
         transition remaining_probes > 0u64 {
             false -> OccurrenceInternOutcome {
                     found_or_inserted: false,
@@ -169,8 +165,7 @@ public machine intern_occurrence_indexed(
     requires occurrence_count <= occurrence_positions.length
     requires occurrence_count <= occurrence_keys.length
     ensures result.next_occurrence_count <= occurrence_positions.length
-    ensures result.next_occurrence_count <= occurrence_keys.length
-{
+    ensures result.next_occurrence_count <= occurrence_keys.length {
     let position_slot: u64 = position_index as u64;
     match position_slot < first_occurrence.length {
         false ->
@@ -248,8 +243,7 @@ public machine intern_occurrence_indexed(
         requires occurrence_count <= occurrence_positions.length
         requires occurrence_count <= occurrence_keys.length
         ensures result.next_occurrence_count <= occurrence_positions.length
-        ensures result.next_occurrence_count <= occurrence_keys.length
-    {
+        ensures result.next_occurrence_count <= occurrence_keys.length {
         match occurrence_count < occurrence_positions.length && occurrence_count < occurrence_keys.length {
             false -> {
                 let probe_only: OccurrenceInternOutcome = intern_occurrence(
@@ -311,8 +305,7 @@ public machine mark_live_stamped(
 ) -> StampOutcome
     reaches none
     requires touched_count <= touched_live_positions.length
-    ensures result.next_touched_count <= touched_live_positions.length
-{
+    ensures result.next_touched_count <= touched_live_positions.length {
     let position_slot: u64 = position_index as u64;
     match position_slot < live_position_stamp.length {
         false -> StampOutcome { newly_marked: false, next_touched_count: touched_count },
@@ -344,8 +337,7 @@ public machine dead_tail_stops_after(
 ) -> bool
     reaches none
     requires stop_present.length == stop_blocks.length
-    requires stop_present.length == stop_ordinals.length
-{
+    requires stop_present.length == stop_ordinals.length {
     match place_id == 0u32 {
         true -> false,
         _ -> {
@@ -379,8 +371,7 @@ public machine propagate_observations_backward(
     requires predecessor_source.length == predecessor_next.length
     requires initial_worklist_count <= observation_worklist.length
     requires initial_touched_count <= touched_live_positions.length
-    ensures result <= touched_live_positions.length
-{
+    ensures result <= touched_live_positions.length {
     match initial_worklist_count == 0u64 {
         true -> initial_touched_count,
         _ -> {
@@ -420,8 +411,7 @@ public machine propagate_observations_backward(
         requires worklist_count <= observation_worklist.length
         requires remaining_edges <= predecessor_source.length
         ensures result <= observation_worklist.length
-        terminates by remaining_edges
-    {
+        terminates by remaining_edges {
         transition remaining_edges > 0u64 && edge_cursor != EMPTY_PREDECESSOR_EDGE {
             false -> worklist_count,
             true -> {
@@ -479,8 +469,7 @@ public machine propagate_observations_backward(
         requires worklist_count <= observation_worklist.length
         requires touched_count <= touched_live_positions.length
         ensures result <= touched_live_positions.length
-        terminates by remaining_pops
-    {
+        terminates by remaining_pops {
         transition remaining_pops > 0u64 && worklist_count > 0u64 {
             false -> touched_count,
             true -> {
@@ -579,8 +568,7 @@ public machine propagate_escapes_forward(
     requires successor_starts.length == successor_counts.length
     requires successor_starts.length == escaped_position_stamp.length
     requires initial_escaped_count <= escaped_worklist.length
-    requires initial_touched_count <= touched_live_positions.length
-{
+    requires initial_touched_count <= touched_live_positions.length {
     match initial_escaped_count == 0u64 {
         true -> EscapePropagationOutcome {
                 has_escape: false,
@@ -625,8 +613,7 @@ public machine propagate_escapes_forward(
         requires offset_index <= range_count
         requires worklist_count <= escaped_worklist.length
         ensures result <= escaped_worklist.length
-        terminates by range_count - offset_index
-    {
+        terminates by range_count - offset_index {
         transition offset_index < range_count {
             false -> worklist_count,
             true -> {
@@ -673,8 +660,7 @@ public machine propagate_escapes_forward(
         requires worklist_count <= escaped_worklist.length
         requires touched_count <= touched_live_positions.length
         ensures result <= touched_live_positions.length
-        terminates by remaining_pops
-    {
+        terminates by remaining_pops {
         transition remaining_pops > 0u64 && worklist_count > 0u64 {
             false -> touched_count,
             true -> {

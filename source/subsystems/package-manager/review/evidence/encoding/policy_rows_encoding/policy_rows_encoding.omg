@@ -222,8 +222,7 @@ machine checked_mul_loop(
     b: u64,
     acc: u64
 ) -> CountResult
-    terminates by b
-{
+    terminates by b {
     transition b == 0u64 {
         true -> CountResult { ok: true, total: acc },
         false -> {
@@ -268,8 +267,7 @@ public machine row_slice_builder_init(
     rows_capacity: u64,
     out: @mutable RowSliceBuilder
 ) -> u8
-    ensures out.row_count == 0u64
-{
+    ensures out.row_count == 0u64 {
     out.limits = RowLimits {
         maximum_rows: 0u64,
         maximum_owned_bytes: 0u64,
@@ -309,8 +307,7 @@ public machine builder_init(
     acceptance_only: bool,
     out: @mutable RowBuilder
 ) -> u8
-    ensures out.row_count <= MAX_ROWS
-{
+    ensures out.row_count <= MAX_ROWS {
     let zero: ProjectedRow = empty_row();
     out.rows = [
         zero,
@@ -374,8 +371,7 @@ public machine row_slice_builder_push(
     elements_used: u64
 ) -> u8
     requires b.row_count <= rows.length
-    ensures b.row_count <= rows.length
-{
+    ensures b.row_count <= rows.length {
     match !is_valid_row_kind(kind) {
         true -> ERR_UNKNOWN_KIND,
         false ->
@@ -444,8 +440,7 @@ public machine builder_push(
     elements_used: u64
 ) -> u8
     requires b.row_count <= MAX_ROWS
-    ensures b.row_count <= MAX_ROWS
-{
+    ensures b.row_count <= MAX_ROWS {
     mutable sb: RowSliceBuilder = RowSliceBuilder {
         limits: b.limits,
         expected_count: b.expected_count,
@@ -493,8 +488,7 @@ machine is_strictly_sorted_slice_loop(
     index: u64
 ) -> bool
     requires index >= 1u64 && index <= rows.length
-    terminates by rows.length - index
-{
+    terminates by rows.length - index {
     transition index < rows.length {
         false -> true,
         true ->
@@ -511,8 +505,7 @@ machine sift_down_row_slice(
     heap_size: u64
 )
     requires heap_size <= rows.length && root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -548,8 +541,7 @@ machine build_heap_rows_slice(
     remaining: u64
 )
     requires len <= rows.length && remaining <= len
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         false -> {},
         true -> {
@@ -565,8 +557,7 @@ machine drain_heap_rows_slice(
     heap_size: u64
 )
     requires heap_size <= rows.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     transition heap_size > 1u64 {
         false -> {},
         true -> {
@@ -584,8 +575,7 @@ machine heapsort_rows_slice(
     rows: @mutable [ProjectedRow],
     len: u64
 )
-    requires len <= rows.length
-{
+    requires len <= rows.length {
     match len <= 1u64 {
         true -> {},
         false -> {
@@ -600,8 +590,7 @@ machine has_duplicate_coord_slice_loop(
     index: u64
 ) -> bool
     requires index >= 1u64 && index <= rows.length
-    terminates by rows.length - index
-{
+    terminates by rows.length - index {
     transition index < rows.length {
         false -> false,
         true ->
@@ -617,8 +606,7 @@ machine validate_rows_slice_loop(
     index: u64
 ) -> u8
     requires index <= rows.length
-    terminates by rows.length - index
-{
+    terminates by rows.length - index {
     transition index < rows.length {
         false -> ERR_OK,
         true -> {
@@ -642,8 +630,7 @@ public machine row_slice_builder_finish(
     rows: @mutable [ProjectedRow]
 ) -> u8
     requires b.row_count <= rows.length
-    ensures b.row_count <= rows.length
-{
+    ensures b.row_count <= rows.length {
     let count: u64 = b.row_count;
     match count != b.expected_count {
         true -> ERR_PROJECTION_COUNT_MISMATCH,
@@ -678,8 +665,7 @@ public machine builder_finish(
     b: @mutable RowBuilder
 ) -> u8
     requires b.row_count <= MAX_ROWS
-    ensures b.row_count <= MAX_ROWS
-{
+    ensures b.row_count <= MAX_ROWS {
     mutable sb: RowSliceBuilder = RowSliceBuilder {
         limits: b.limits,
         expected_count: b.expected_count,

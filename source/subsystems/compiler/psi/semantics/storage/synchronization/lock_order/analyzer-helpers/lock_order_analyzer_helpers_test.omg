@@ -8,8 +8,7 @@ public trait LockOrderAnalyzerHelpersTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         false -> {
@@ -20,8 +19,7 @@ machine assert_true(
 
 public machine test_zero_scalar_and_write_effects()
     satisfies LockOrderAnalyzerHelpersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|loah|::is_zero_scalar(|loah|::SCALAR_KIND_UINT, 0u64, true));
     assert_true(!|loah|::is_zero_scalar(|loah|::SCALAR_KIND_UINT, 1u64, false));
     assert_true(|loah|::is_zero_scalar(|loah|::SCALAR_KIND_SINT, 0u64, true));
@@ -56,8 +54,7 @@ public machine test_zero_scalar_and_write_effects()
 
 public machine test_resource_and_async_backed_intersection()
     satisfies LockOrderAnalyzerHelpersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let existing: [u64; 8] = [10u64, 20u64, 30u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     let same_inc: [u64; 8] = [30u64, 10u64, 20u64, 40u64, 0u64, 0u64, 0u64, 0u64];
     let smaller_inc: [u64; 8] = [20u64, 99u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
@@ -90,8 +87,7 @@ public machine test_resource_and_async_backed_intersection()
 
 public machine test_insert_async_backed_and_cycle_wait_propagation()
     satisfies LockOrderAnalyzerHelpersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ins_union: |loah|::AsyncBackedMerge = |loah|::insert_async_backed_blocked(true, 1u64, true, 4u64);
     assert_true(ins_union.has_blocked && ins_union.changed && ins_union.blocked_mask == 5u64);
 
@@ -118,8 +114,7 @@ public machine test_insert_async_backed_and_cycle_wait_propagation()
 
 public machine test_fail_closed_write_effects_and_resource_intersection()
     satisfies LockOrderAnalyzerHelpersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Unknown WriteEffectEntry.kind >= 3 and mismatched resources downgrade to canonical WRITE_EFFECT_ANY(0).
     let unk_a: |loah|::WriteEffectEntry = |loah|::WriteEffectEntry { resource: 1u64, kind: 9u64, bits: 7u64 };
     let or_r1: |loah|::WriteEffectEntry = |loah|::WriteEffectEntry {
@@ -163,8 +158,7 @@ public machine test_fail_closed_write_effects_and_resource_intersection()
 
 public machine test_unbounded_slice_and_sorted_linear_intersections()
     satisfies LockOrderAnalyzerHelpersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Unbounded slice intersection works cleanly past the legacy 8-element cap (16 elements).
     let wide_existing: [u64; 16] = [
         10u64,

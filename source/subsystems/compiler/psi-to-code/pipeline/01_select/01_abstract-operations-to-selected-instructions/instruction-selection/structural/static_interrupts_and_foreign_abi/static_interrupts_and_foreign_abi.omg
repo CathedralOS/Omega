@@ -202,8 +202,7 @@ machine advance_private_to_at_least(
 ) -> u64
     requires priv_idx <= private_ordinals.length
     ensures result <= private_ordinals.length
-    terminates by private_ordinals.length - priv_idx
-{
+    terminates by private_ordinals.length - priv_idx {
     match priv_idx < private_ordinals.length {
         false -> priv_idx,
         true ->
@@ -220,8 +219,7 @@ machine strictly_ascending_bounded_loop(
     limit: u64
 ) -> bool
     requires idx <= xs.length
-    terminates by xs.length - idx
-{
+    terminates by xs.length - idx {
     match idx >= xs.length {
         true -> true,
         false -> {
@@ -247,8 +245,7 @@ machine validate_scalar_order_loop(
 ) -> bool
     requires idx <= scalar_indices.length
     requires priv_idx <= private_ordinals.length
-    terminates by scalar_indices.length - idx
-{
+    terminates by scalar_indices.length - idx {
     match idx >= scalar_indices.length {
         true -> true,
         false -> {

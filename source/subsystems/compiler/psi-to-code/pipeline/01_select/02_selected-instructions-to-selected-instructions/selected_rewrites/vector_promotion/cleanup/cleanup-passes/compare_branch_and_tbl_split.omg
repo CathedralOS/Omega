@@ -237,8 +237,7 @@ machine clear_bool_prefix(
     count: u64
 )
     requires count <= buf.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -254,8 +253,7 @@ machine clear_u64_prefix(
     count: u64
 )
     requires count <= buf.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -271,8 +269,7 @@ machine clear_const_gprs_prefix(
     count: u64
 )
     requires count <= buf.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -288,8 +285,7 @@ machine clear_def_sites_prefix(
     count: u64
 )
     requires count <= buf.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -319,8 +315,7 @@ machine record_def_site(
     block_index: u64,
     insert_position: u64
 )
-    requires vregs.length <= def_sites.length
-{
+    requires vregs.length <= def_sites.length {
     match dv < vregs.length && !vregs[dv].is_multi_def {
         true -> {
             match !def_sites[dv].found && !def_sites[dv].ambiguous {
@@ -379,8 +374,7 @@ machine collect_tbl_uses_inst_slice(
 ) -> bool
     requires inst_start <= insts.length && inst_count <= insts.length - inst_start && inst_index <= inst_count
     requires vregs.length <= tbl_index_used.length
-    terminates by inst_count - inst_index
-{
+    terminates by inst_count - inst_index {
     transition inst_index < inst_count {
         true -> {
             let inst: TblInstruction = insts[inst_start + inst_index];
@@ -414,8 +408,7 @@ machine collect_tbl_uses_blocks_loop(
     blocks.length
     requires vregs.length <= tbl_index_used.length
     terminates by
-    blocks.length - block_index
-{
+    blocks.length - block_index {
     transition block_index < blocks.length {
         true -> {
             let raw_len: u64 = blocks[block_index].instruction_count;
@@ -440,8 +433,7 @@ machine collect_block_def_sites_inst_slice(
 )
     requires inst_start <= insts.length && inst_count <= insts.length - inst_start && inst_index <= inst_count && inst_count < 18446744073709551615u64
     requires vregs.length <= def_sites.length
-    terminates by inst_count - inst_index
-{
+    terminates by inst_count - inst_index {
     transition inst_index < inst_count {
         true -> {
             let inst: TblInstruction = insts[inst_start + inst_index];
@@ -474,8 +466,7 @@ machine collect_block_def_sites_blocks_loop(
     blocks.length
     requires vregs.length <= def_sites.length
     terminates by
-    blocks.length - block_index
-{
+    blocks.length - block_index {
     transition block_index < blocks.length {
         true -> {
             let raw_len: u64 = blocks[block_index].instruction_count;
@@ -500,8 +491,7 @@ machine collect_const_gprs_inst_slice(
 )
     requires inst_start <= insts.length && inst_count <= insts.length - inst_start && inst_index <= inst_count
     requires vregs.length <= def_sites.length && vregs.length <= const_gprs.length
-    terminates by inst_count - inst_index
-{
+    terminates by inst_count - inst_index {
     transition inst_index < inst_count {
         true -> {
             let inst: TblInstruction = insts[inst_start + inst_index];
@@ -534,8 +524,7 @@ machine collect_const_gprs_blocks_loop(
     blocks.length
     requires vregs.length <= def_sites.length && vregs.length <= const_gprs.length
     terminates by
-    blocks.length - block_index
-{
+    blocks.length - block_index {
     transition block_index < blocks.length {
         true -> {
             let raw_len: u64 = blocks[block_index].instruction_count;
@@ -557,8 +546,7 @@ machine seed_param_def_sites_loop(
     def_sites: @mutable [DefSiteInfo]
 )
     requires vreg_index <= vregs.length && vregs.length <= def_sites.length
-    terminates by vregs.length - vreg_index
-{
+    terminates by vregs.length - vreg_index {
     transition vreg_index < vregs.length {
         true -> {
             let meta: TblVregMeta = vregs[vreg_index];
@@ -612,8 +600,7 @@ machine seed_block_sanitized_inst_slice(
     requires inst_start <= insts.length && inst_count <= insts.length - inst_start && inst_index <= inst_count
     requires vregs.length <= const_gprs.length && vregs.length <= def_sites.length
     requires vregs.length <= already_sanitized.length && vregs.length <= low_nibbles.length && vregs.length <= widening_masks.length
-    terminates by inst_count - inst_index
-{
+    terminates by inst_count - inst_index {
     transition inst_index < inst_count {
         true -> {
             let inst: TblInstruction = insts[inst_start + inst_index];
@@ -728,8 +715,7 @@ machine seed_all_blocks_sanitized_loop(
     requires vregs.length <= const_gprs.length && vregs.length <= def_sites.length
     requires vregs.length <= already_sanitized.length && vregs.length <= low_nibbles.length && vregs.length <= widening_masks.length
     terminates by
-    blocks.length - block_index
-{
+    blocks.length - block_index {
     transition block_index < blocks.length {
         true -> {
             let raw_len: u64 = blocks[block_index].instruction_count;
@@ -792,8 +778,7 @@ machine propagate_block_sanitize_inst_slice(
 ) -> bool
     requires inst_start <= insts.length && inst_count <= insts.length - inst_start && inst_index <= inst_count
     requires vregs.length <= def_sites.length && vregs.length <= already_sanitized.length && vregs.length <= low_nibbles.length
-    terminates by inst_count - inst_index
-{
+    terminates by inst_count - inst_index {
     transition inst_index < inst_count {
         true -> {
             let inst: TblInstruction = insts[inst_start + inst_index];
@@ -882,8 +867,7 @@ machine propagate_all_blocks_once(
     blocks.length
     requires vregs.length <= def_sites.length && vregs.length <= already_sanitized.length && vregs.length <= low_nibbles.length
     terminates by
-    blocks.length - block_index
-{
+    blocks.length - block_index {
     transition block_index < blocks.length {
         true -> {
             let raw_len: u64 = blocks[block_index].instruction_count;
@@ -928,8 +912,7 @@ machine propagate_sanitize_fixpoint(
     low_nibbles: @mutable [bool]
 )
     requires vregs.length <= def_sites.length && vregs.length <= already_sanitized.length && vregs.length <= low_nibbles.length
-    terminates by remaining_rounds
-{
+    terminates by remaining_rounds {
     transition remaining_rounds > 0u64 {
         true -> {
             let changed: bool = propagate_all_blocks_once(blocks, 0u64, vregs, def_sites, already_sanitized, low_nibbles, false);
@@ -971,8 +954,7 @@ machine plan_sanitizers_loop(
     requires
     blocks.length <= planned_per_block.length && insertion_count <= insertions.length
     ensures result.insertion_count <= insertions.length
-    terminates by vregs.length - vreg_index
-{
+    terminates by vregs.length - vreg_index {
     transition vreg_index < vregs.length {
         true -> {
             match !tbl_index_used[vreg_index] || !is_single_def_vreg(vregs, def_sites, vreg_index) {
@@ -1119,8 +1101,7 @@ machine sift_down_insertions(
     end: u64
 )
     requires end <= insertions.length && root < end
-    terminates by end - root
-{
+    terminates by end - root {
     let tail_count: u64 = end - root;
     transition tail_count > root + 1u64 {
         false -> {},
@@ -1156,8 +1137,7 @@ machine heapify_insertions(
     rem: u64
 )
     requires count <= insertions.length && rem <= count
-    terminates by rem
-{
+    terminates by rem {
     transition rem > 0u64 {
         false -> {},
         true -> {
@@ -1173,8 +1153,7 @@ machine extract_sorted_insertions(
     end: u64
 )
     requires end <= insertions.length
-    terminates by end
-{
+    terminates by end {
     transition end > 1u64 {
         false -> {},
         true -> {
@@ -1192,8 +1171,7 @@ machine sort_insertions_heapsort(
     insertions: @mutable [InsertionItem],
     count: u64
 )
-    requires count <= insertions.length
-{
+    requires count <= insertions.length {
     match count > 1u64 {
         false -> {},
         true -> {
@@ -1210,8 +1188,7 @@ machine all_blocks_within_cap(
     requires block_index <=
     blocks.length
     terminates by
-    blocks.length - block_index
-{
+    blocks.length - block_index {
     transition block_index < blocks.length {
         true ->
             match blocks[block_index].instruction_count <= MAX_BLOCK_INSTS {
@@ -1241,8 +1218,7 @@ machine rewrite_block_tbl_inst_slice(
 ) -> RewriteTblOutcome
     requires inst_start <= insts.length && inst_count <= insts.length - inst_start && inst_index <= inst_count
     requires vreg_count <= sanitized_map_valid.length && vreg_count <= sanitized_map_vreg.length && vreg_count <= widening_masks.length
-    terminates by inst_count - inst_index
-{
+    terminates by inst_count - inst_index {
     transition inst_index < inst_count {
         true -> {
             let abs_idx: u64 = inst_start + inst_index;
@@ -1311,8 +1287,7 @@ machine rewrite_all_blocks_tbl_loop(
     requires block_index <=
     blocks.length && vreg_count <= sanitized_map_valid.length && vreg_count <= sanitized_map_vreg.length && vreg_count <= widening_masks.length
     terminates by
-    blocks.length - block_index
-{
+    blocks.length - block_index {
     transition block_index < blocks.length {
         true -> {
             let raw_len: u64 = blocks[block_index].instruction_count;
@@ -1353,8 +1328,7 @@ machine shift_tbl_insts_right(
     cursor: u64
 )
     requires insert_pos <= cursor && cursor < insts.length
-    terminates by cursor - insert_pos
-{
+    terminates by cursor - insert_pos {
     transition cursor > insert_pos {
         true -> {
             let prev: u64 = cursor - 1u64;
@@ -1387,8 +1361,7 @@ machine apply_insertions_rev_loop(
     remaining: u64
 )
     requires remaining <= insertions.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         true -> {
             let slot: u64 = remaining - 1u64;
@@ -1606,8 +1579,7 @@ machine all_csr_blocks_valid(
     requires block_index <=
     blocks.length
     terminates by
-    blocks.length - block_index
-{
+    blocks.length - block_index {
     transition block_index < blocks.length {
         false -> true,
         true -> {
@@ -1632,8 +1604,7 @@ machine collect_tbl_uses_csr_blocks_loop(
     blocks.length
     requires vregs.length <= tbl_index_used.length
     terminates by
-    blocks.length - block_index
-{
+    blocks.length - block_index {
     transition block_index < blocks.length {
         false -> has_tbl,
         true -> {
@@ -1658,8 +1629,7 @@ machine collect_def_sites_csr_blocks_loop(
     blocks.length
     requires vregs.length <= def_sites.length
     terminates by
-    blocks.length - block_index
-{
+    blocks.length - block_index {
     transition block_index < blocks.length {
         false -> {},
         true -> {
@@ -1685,8 +1655,7 @@ machine collect_const_gprs_csr_blocks_loop(
     blocks.length
     requires vregs.length <= def_sites.length && vregs.length <= const_gprs.length
     terminates by
-    blocks.length - block_index
-{
+    blocks.length - block_index {
     transition block_index < blocks.length {
         false -> {},
         true -> {
@@ -1717,8 +1686,7 @@ machine seed_all_csr_blocks_sanitized_loop(
     requires vregs.length <= const_gprs.length && vregs.length <= def_sites.length
     requires vregs.length <= already_sanitized.length && vregs.length <= low_nibbles.length && vregs.length <= widening_masks.length
     terminates by
-    blocks.length - block_index
-{
+    blocks.length - block_index {
     transition block_index < blocks.length {
         false -> any_seeded,
         true -> {
@@ -1770,8 +1738,7 @@ machine propagate_all_csr_blocks_once(
     blocks.length
     requires vregs.length <= def_sites.length && vregs.length <= already_sanitized.length && vregs.length <= low_nibbles.length
     terminates by
-    blocks.length - block_index
-{
+    blocks.length - block_index {
     transition block_index < blocks.length {
         false -> changed,
         true -> {
@@ -1795,8 +1762,7 @@ machine propagate_sanitize_csr_fixpoint(
     low_nibbles: @mutable [bool]
 )
     requires vregs.length <= def_sites.length && vregs.length <= already_sanitized.length && vregs.length <= low_nibbles.length
-    terminates by remaining_rounds
-{
+    terminates by remaining_rounds {
     transition remaining_rounds > 0u64 {
         true -> {
             let changed: bool = propagate_all_csr_blocks_once(blocks, insts, 0u64, vregs, def_sites, already_sanitized, low_nibbles, false);
@@ -1831,8 +1797,7 @@ machine plan_sanitizers_csr_loop(
     requires
     blocks.length <= planned_per_block.length && insertion_count <= insertions.length
     ensures result.insertion_count <= insertions.length
-    terminates by vregs.length - vreg_index
-{
+    terminates by vregs.length - vreg_index {
     transition vreg_index < vregs.length {
         true -> {
             match !tbl_index_used[vreg_index] || !is_single_def_vreg(vregs, def_sites, vreg_index) {
@@ -1972,8 +1937,7 @@ machine rewrite_all_csr_blocks_tbl_loop(
     requires block_index <=
     blocks.length && vreg_count <= sanitized_map_valid.length && vreg_count <= sanitized_map_vreg.length && vreg_count <= widening_masks.length
     terminates by
-    blocks.length - block_index
-{
+    blocks.length - block_index {
     transition block_index < blocks.length {
         false -> RewriteTblOutcome { changed: changed, widens_rewritten: widens_rewritten },
         true -> {
@@ -2036,8 +2000,7 @@ machine apply_csr_insertions_rev_loop(
     remaining: u64
 )
     requires remaining <= insertions.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         true -> {
             let slot: u64 = remaining - 1u64;

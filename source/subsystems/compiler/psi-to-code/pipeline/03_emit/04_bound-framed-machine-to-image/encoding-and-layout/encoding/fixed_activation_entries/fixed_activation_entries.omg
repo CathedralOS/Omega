@@ -59,8 +59,7 @@ public data ActivationHeader [copy] {
 
 public machine empty_code_buf(
 ) -> CodeBuf
-    ensures result.len <= MAX_BUF
-{
+    ensures result.len <= MAX_BUF {
     mutable b: [u8; 128];
     CodeBuf { bytes: b, len: 0u64, ok: true }
 }
@@ -70,8 +69,7 @@ public machine push_byte(
     v: u8
 )
     requires buf.len <= MAX_BUF
-    ensures buf.len <= MAX_BUF
-{
+    ensures buf.len <= MAX_BUF {
     match buf.ok && buf.len < MAX_BUF {
         true -> {
             let pos: u64 = buf.len;
@@ -89,8 +87,7 @@ public machine push_u32_le(
     v: u32
 )
     requires buf.len <= MAX_BUF
-    ensures buf.len <= MAX_BUF
-{
+    ensures buf.len <= MAX_BUF {
     push_byte(buf, (v & 0xffu32) as u8);
     push_byte(buf, ((v >> 8u32) & 0xffu32) as u8);
     push_byte(buf, ((v >> 16u32) & 0xffu32) as u8);
@@ -118,8 +115,7 @@ public machine write_u32_le(
     offset: u64,
     v: u32
 )
-    requires offset <= MAX_BUF - 4u64
-{
+    requires offset <= MAX_BUF - 4u64 {
     buf.bytes[offset] = (v & 0xffu32) as u8;
     buf.bytes[offset + 1u64] = ((v >> 8u32) & 0xffu32) as u8;
     buf.bytes[offset + 2u64] = ((v >> 16u32) & 0xffu32) as u8;
@@ -141,8 +137,7 @@ public machine patch_x86_forward(
     destination: u64
 ) -> bool
     requires buf.len <= MAX_BUF
-    ensures buf.len <= MAX_BUF
-{
+    ensures buf.len <= MAX_BUF {
     match offset > MAX_BUF - 4u64 {
         true -> false,
         false ->
@@ -174,8 +169,7 @@ public machine emit_x86_expect_phase(
     phase: u8
 )
     requires buf.len <= MAX_BUF
-    ensures buf.len <= MAX_BUF
-{
+    ensures buf.len <= MAX_BUF {
     let modrm: u8 = match win64 {
         true -> 0xb9u8,
         false -> 0xbfu8
@@ -197,8 +191,7 @@ public machine emit_x86_set_phase(
     phase: u8
 )
     requires buf.len <= MAX_BUF
-    ensures buf.len <= MAX_BUF
-{
+    ensures buf.len <= MAX_BUF {
     let modrm: u8 = match win64 {
         true -> 0x81u8,
         false -> 0x87u8
@@ -214,8 +207,7 @@ public machine emit_win64_copy_bytes(
     buf: @mutable CodeBuf
 )
     requires buf.len <= MAX_BUF
-    ensures buf.len <= MAX_BUF
-{
+    ensures buf.len <= MAX_BUF {
     push_byte(buf, 0x4du8);
     push_byte(buf, 0x85u8);
     push_byte(buf, 0xc9u8);
@@ -251,8 +243,7 @@ machine emit_aarch64_mov_hw(
     requires buf.len <= MAX_BUF
     requires rd < 32u32
     requires hw < 4u32
-    ensures buf.len <= MAX_BUF
-{
+    ensures buf.len <= MAX_BUF {
     let shift: u64 = (hw as u64) * 16u64;
     let chunk: u32 = ((imm >> shift) & 0xffffu64) as u32;
     let should_emit: bool = chunk != 0u32 || (hw == 3u32 && !emitted);
@@ -277,8 +268,7 @@ public machine emit_aarch64_mov_imm64(
 )
     requires buf.len <= MAX_BUF
     requires rd < 32u32
-    ensures buf.len <= MAX_BUF
-{
+    ensures buf.len <= MAX_BUF {
     let e0: bool = emit_aarch64_mov_hw(buf, rd, imm, 0u32, false);
     let e1: bool = emit_aarch64_mov_hw(buf, rd, imm, 1u32, e0);
     let e2: bool = emit_aarch64_mov_hw(buf, rd, imm, 2u32, e1);
@@ -297,8 +287,7 @@ public machine emit_aarch64_mem_u64(
     requires buf.len <= MAX_BUF
     requires rt < 32u32
     requires rn < 32u32
-    ensures buf.len <= MAX_BUF
-{
+    ensures buf.len <= MAX_BUF {
     match (offset & 7u32) != 0u32 {
         true -> false,
         false -> {
@@ -335,8 +324,7 @@ public machine emit_aarch64_expect_phase(
 ) -> bool
     requires buf.len <= MAX_BUF
     requires owner_reg < 32u32
-    ensures buf.len <= MAX_BUF
-{
+    ensures buf.len <= MAX_BUF {
     match phase_offset >= 4096u32 {
         true -> false,
         false -> {
@@ -356,8 +344,7 @@ public machine patch_aarch64_branch19(
     destination: u64
 ) -> bool
     requires buf.len <= MAX_BUF
-    ensures buf.len <= MAX_BUF
-{
+    ensures buf.len <= MAX_BUF {
     match offset > MAX_BUF - 4u64 || (offset & 3u64) != 0u64 || (destination & 3u64) != 0u64 {
         true -> false,
         false ->
@@ -400,8 +387,7 @@ public machine patch_aarch64_branch26(
     destination: u64
 ) -> bool
     requires buf.len <= MAX_BUF
-    ensures buf.len <= MAX_BUF
-{
+    ensures buf.len <= MAX_BUF {
     match offset > MAX_BUF - 4u64 || (offset & 3u64) != 0u64 || (destination & 3u64) != 0u64 {
         true -> false,
         false ->
@@ -633,8 +619,7 @@ machine slice_write_u32_le(
     offset: u64,
     v: u32
 )
-    requires out.length >= 4u64 && offset <= out.length - 4u64
-{
+    requires out.length >= 4u64 && offset <= out.length - 4u64 {
     out[offset] = (v & 255u32) as u8;
     out[offset + 1u64] = ((v >> 8u32) & 255u32) as u8;
     out[offset + 2u64] = ((v >> 16u32) & 255u32) as u8;
@@ -711,8 +696,7 @@ machine slice_mov_imm64_hw(
     emitted: bool
 ) -> SliceEmitResult
     requires hw <= 4u32
-    terminates by 4u32 - hw
-{
+    terminates by 4u32 - hw {
     transition hw < 4u32 {
         false -> cur,
         true -> {
@@ -1142,8 +1126,7 @@ machine context_gprs_loop(
     idx: u32
 ) -> SliceEmitResult
     requires idx <= 12u32
-    terminates by 12u32 - idx
-{
+    terminates by 12u32 - idx {
     transition idx < 12u32 {
         false -> cur,
         true -> {
@@ -1173,8 +1156,7 @@ machine context_dregs_loop(
     idx: u32
 ) -> SliceEmitResult
     requires idx <= 8u32
-    terminates by 8u32 - idx
-{
+    terminates by 8u32 - idx {
     transition idx < 8u32 {
         false -> cur,
         true -> {
@@ -1323,8 +1305,7 @@ machine split_switch_word_copies_loop(
     off: u32
 ) -> SliceEmitResult
     requires off <= copy_bytes
-    terminates by copy_bytes - off
-{
+    terminates by copy_bytes - off {
     transition copy_bytes - off >= 8u32 {
         false -> split_switch_byte_copies_loop(out, cur, copy_bytes, off),
         true -> {
@@ -1342,8 +1323,7 @@ machine split_switch_byte_copies_loop(
     off: u32
 ) -> SliceEmitResult
     requires off <= copy_bytes
-    terminates by copy_bytes - off
-{
+    terminates by copy_bytes - off {
     transition off < copy_bytes {
         false -> cur,
         true -> {
@@ -1448,8 +1428,7 @@ machine slice_push_bytes_loop(
     idx: u64
 ) -> SliceEmitResult
     requires idx <= src.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     transition idx < src.length {
         false -> cur,
         true -> {
@@ -1914,8 +1893,7 @@ machine x86_split_switch_word_copies_loop(
     off: u32
 ) -> SliceEmitResult
     requires off <= copy_bytes && shadow <= 32u32 && copy_bytes <= 0x7fffff00u32
-    terminates by copy_bytes - off
-{
+    terminates by copy_bytes - off {
     transition copy_bytes - off >= 8u32 {
         false -> x86_split_switch_byte_copies_loop(out, cur, shadow, copy_bytes, off),
         true -> {
@@ -1940,8 +1918,7 @@ machine x86_split_switch_byte_copies_loop(
     off: u32
 ) -> SliceEmitResult
     requires off <= copy_bytes && shadow <= 32u32 && copy_bytes <= 0x7fffff00u32
-    terminates by copy_bytes - off
-{
+    terminates by copy_bytes - off {
     transition off < copy_bytes {
         false -> cur,
         true -> {
@@ -2183,8 +2160,7 @@ machine win64_context_xmms_loop(
     idx: u32
 ) -> SliceEmitResult
     requires idx <= 10u32 && vec_base <= 0x7ffff000u32
-    terminates by 10u32 - idx
-{
+    terminates by 10u32 - idx {
     transition idx < 10u32 {
         false -> cur,
         true -> {

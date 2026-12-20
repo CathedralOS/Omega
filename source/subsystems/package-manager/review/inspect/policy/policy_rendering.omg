@@ -80,8 +80,7 @@ machine push_comma_spans(
     idx: u64
 ) -> u8
     requires idx <= items.length
-    terminates by items.length - idx
-{
+    terminates by items.length - idx {
     transition idx < items.length {
         true -> {
             let comma: [u8; 2] = ", ";
@@ -370,8 +369,7 @@ public machine render_domain_uses_and_findings(
         saw_bs: bool
     ) -> u8
         requires idx <= us.length
-        terminates by us.length - idx
-    {
+        terminates by us.length - idx {
         transition idx < us.length {
             true -> {
                 let u: DomainUseSiteRow = us[idx];
@@ -517,8 +515,7 @@ public machine render_invocations_line(
         idx: u64
     ) -> u8
         requires idx <= invs.length
-        terminates by invs.length - idx
-    {
+        terminates by invs.length - idx {
         transition idx < invs.length {
             true -> {
                 let comma: [u8; 2] = ", ";

@@ -38,8 +38,7 @@ machine find_refinement_row(
 ) -> u64
     requires cursor <= rows.length
     ensures result <= rows.length
-    terminates by rows.length - cursor
-{
+    terminates by rows.length - cursor {
     transition cursor == rows.length {
         true -> rows.length,
         false -> {
@@ -59,8 +58,7 @@ machine symbol_already_in_chain(
 ) -> bool
     requires cursor <= count
     requires count <= out.length
-    terminates by count - cursor
-{
+    terminates by count - cursor {
     transition cursor == count {
         true -> false,
         false -> {
@@ -80,8 +78,7 @@ machine step_refinement_chain(
 ) -> u64
     requires out_count <= out_chain.length
     ensures result <= out_chain.length
-    terminates by out_chain.length - out_count
-{
+    terminates by out_chain.length - out_count {
     transition (out_count == out_chain.length) || (current_symbol == QUAL_ABSENT) {
         true -> out_count,
         false -> {
@@ -122,8 +119,7 @@ machine policy_slice_contains(
     cursor: u64
 ) -> bool
     requires cursor <= policies.length
-    terminates by policies.length - cursor
-{
+    terminates by policies.length - cursor {
     transition cursor == policies.length {
         true -> false,
         false -> {
@@ -143,8 +139,7 @@ machine scan_qualified_domains(
     cursor: u64
 ) -> bool
     requires cursor <= available.length
-    terminates by available.length - cursor
-{
+    terminates by available.length - cursor {
     transition cursor == available.length {
         true -> false,
         false -> {
@@ -181,8 +176,7 @@ machine compact_possible_candidates(
     requires write_cursor <= read_cursor
     requires read_cursor <= candidates.length
     ensures result <= candidates.length
-    terminates by candidates.length - read_cursor
-{
+    terminates by candidates.length - read_cursor {
     transition read_cursor == candidates.length {
         true -> write_cursor,
         false -> {
@@ -223,8 +217,7 @@ public machine retain_possible_domain_candidates_in_place(
     available_policies: @[u8],
     available_domains: @[QualifiedDomainEntry]
 ) -> u64
-    requires candidates.length <= 1048576u64
-{
+    requires candidates.length <= 1048576u64 {
     compact_possible_candidates(candidates, available_policies, available_domains, 0u64, 0u64)
 }
 

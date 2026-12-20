@@ -295,6 +295,7 @@ public machine names_requirement(
         },
         _ -> false
     }
+
     machine scan_operator_family(
         coordinates: @[SymbolIdentity],
         family_start: u64,
@@ -303,8 +304,7 @@ public machine names_requirement(
         target_requirement: ReachedBoundaryRequirement
     ) -> bool
         requires family_start <= coordinates.length && family_count <= coordinates.length - family_start && offset <= family_count
-        terminates by family_count - offset
-    {
+        terminates by family_count - offset {
         transition offset >= family_count {
             true -> false,
             false -> {
@@ -336,6 +336,7 @@ machine binary_search_selection_key(
         false -> sorted_keys.length
     };
     search_range(sorted_keys, needle, 0u64, upper_bound, upper_bound)
+
     machine search_range(
         keys: @[SelectionDeclarationKey],
         target_key: SelectionDeclarationKey,
@@ -346,8 +347,7 @@ machine binary_search_selection_key(
         requires upper_bound <= keys.length
         requires low_index <= upper_bound
         requires remaining_span <= upper_bound - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span == 0u64 {
             true -> false,
             false -> {
@@ -391,14 +391,14 @@ machine sort_selection_keys_in_place(
         },
         false -> {}
     }
+
     machine is_sorted(
         buffer: @[SelectionDeclarationKey],
         count: u64,
         idx: u64
     ) -> bool
         requires count <= buffer.length && idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx >= count {
             true -> true,
             false ->
@@ -408,14 +408,14 @@ machine sort_selection_keys_in_place(
                 }
         }
     }
+
     machine sift_down(
         buffer: @mutable [SelectionDeclarationKey],
         root: u64,
         heap_len: u64
     )
         requires heap_len <= buffer.length && root < heap_len
-        terminates by heap_len - root
-    {
+        terminates by heap_len - root {
         let remaining_after_root: u64 = (heap_len - root) - 1u64;
         transition root < remaining_after_root {
             true -> {
@@ -448,14 +448,14 @@ machine sort_selection_keys_in_place(
             false -> {}
         }
     }
+
     machine heapify(
         buffer: @mutable [SelectionDeclarationKey],
         idx: u64,
         count: u64
     )
         requires count <= buffer.length && idx <= count
-        terminates by idx
-    {
+        terminates by idx {
         transition idx > 0u64 {
             true -> {
                 let parent: u64 = idx - 1u64;
@@ -465,13 +465,13 @@ machine sort_selection_keys_in_place(
             false -> {}
         }
     }
+
     machine extract(
         buffer: @mutable [SelectionDeclarationKey],
         end: u64
     )
         requires end <= buffer.length
-        terminates by end
-    {
+        terminates by end {
         transition end > 1u64 {
             true -> {
                 let last: u64 = end - 1u64;
@@ -498,6 +498,7 @@ machine dedup_sorted_selection_keys(
         true -> bounded_count,
         false -> compact_keys(keys, bounded_count, 1u64, 1u64)
     }
+
     machine compact_keys(
         buffer: @mutable [SelectionDeclarationKey],
         count: u64,
@@ -505,8 +506,7 @@ machine dedup_sorted_selection_keys(
         write_index: u64
     ) -> u64
         requires read_index <= buffer.length && write_index >= 1u64 && write_index <= read_index
-        terminates by buffer.length - read_index
-    {
+        terminates by buffer.length - read_index {
         transition read_index >= count || read_index >= buffer.length {
             true -> write_index,
             false -> {
@@ -546,14 +546,14 @@ public machine sort_and_dedup_u32_in_place(
             compact_u32(values, bounded_count, 1u64, 1u64)
         }
     }
+
     machine is_sorted(
         buffer: @[u32],
         count: u64,
         idx: u64
     ) -> bool
         requires count <= buffer.length && idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx >= count {
             true -> true,
             false ->
@@ -563,14 +563,14 @@ public machine sort_and_dedup_u32_in_place(
                 }
         }
     }
+
     machine sift_down(
         buffer: @mutable [u32],
         root: u64,
         heap_len: u64
     )
         requires heap_len <= buffer.length && root < heap_len
-        terminates by heap_len - root
-    {
+        terminates by heap_len - root {
         let remaining_after_root: u64 = (heap_len - root) - 1u64;
         transition root < remaining_after_root {
             true -> {
@@ -603,14 +603,14 @@ public machine sort_and_dedup_u32_in_place(
             false -> {}
         }
     }
+
     machine heapify(
         buffer: @mutable [u32],
         idx: u64,
         count: u64
     )
         requires count <= buffer.length && idx <= count
-        terminates by idx
-    {
+        terminates by idx {
         transition idx > 0u64 {
             true -> {
                 let parent: u64 = idx - 1u64;
@@ -620,13 +620,13 @@ public machine sort_and_dedup_u32_in_place(
             false -> {}
         }
     }
+
     machine extract(
         buffer: @mutable [u32],
         end: u64
     )
         requires end <= buffer.length
-        terminates by end
-    {
+        terminates by end {
         transition end > 1u64 {
             true -> {
                 let last: u64 = end - 1u64;
@@ -639,6 +639,7 @@ public machine sort_and_dedup_u32_in_place(
             false -> {}
         }
     }
+
     machine compact_u32(
         buffer: @mutable [u32],
         count: u64,
@@ -646,8 +647,7 @@ public machine sort_and_dedup_u32_in_place(
         write_index: u64
     ) -> u64
         requires read_index <= buffer.length && write_index >= 1u64 && write_index <= read_index
-        terminates by buffer.length - read_index
-    {
+        terminates by buffer.length - read_index {
         transition read_index >= count || read_index >= buffer.length {
             true -> write_index,
             false -> {
@@ -676,6 +676,7 @@ public machine binary_search_u32(
         false -> sorted_values.length
     };
     search_u32_range(sorted_values, needle, 0u64, upper_bound, upper_bound)
+
     machine search_u32_range(
         values: @[u32],
         target_value: u32,
@@ -686,8 +687,7 @@ public machine binary_search_u32(
         requires upper_bound <= values.length
         requires low_index <= upper_bound
         requires remaining_span <= upper_bound - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span == 0u64 {
             true -> false,
             false -> {
@@ -736,6 +736,7 @@ public machine explicit_build_requirements(
     let unique_key_count: u64 = dedup_sorted_selection_keys(scratch_keys, collected_key_count);
     let matched_count: u64 = collect_matching_boundaries(declared_requirements, scratch_keys, unique_key_count, 0u64, out_boundary_ids, 0u64);
     sort_and_dedup_u32_in_place(out_boundary_ids, matched_count)
+
     machine collect_selection_keys(
         selections: @[ProviderSelectionRow],
         coordinates: @[SymbolIdentity],
@@ -745,8 +746,7 @@ public machine explicit_build_requirements(
         written_count: u64
     ) -> u64
         requires selection_index <= selections.length
-        terminates by selections.length - selection_index
-    {
+        terminates by selections.length - selection_index {
         transition selection_index >= selections.length {
             true -> written_count,
             false -> {
@@ -761,6 +761,7 @@ public machine explicit_build_requirements(
             }
         }
     }
+
     machine append_subject_keys(
         selection: ProviderSelectionRow,
         coordinates: @[SymbolIdentity],
@@ -795,6 +796,7 @@ public machine explicit_build_requirements(
             _ -> written_count
         }
     }
+
     machine append_family_keys(
         coordinates: @[SymbolIdentity],
         family_start: u64,
@@ -804,8 +806,7 @@ public machine explicit_build_requirements(
         written_count: u64
     ) -> u64
         requires family_start <= coordinates.length && family_count <= coordinates.length - family_start && offset <= family_count
-        terminates by family_count - offset
-    {
+        terminates by family_count - offset {
         transition offset >= family_count || written_count >= keys_buffer.length {
             true -> written_count,
             false -> {
@@ -815,6 +816,7 @@ public machine explicit_build_requirements(
             }
         }
     }
+
     machine collect_matching_boundaries(
         requirements: @[ReachedBoundaryRequirement],
         sorted_keys: @[SelectionDeclarationKey],
@@ -824,8 +826,7 @@ public machine explicit_build_requirements(
         written_count: u64
     ) -> u64
         requires requirement_index <= requirements.length
-        terminates by requirements.length - requirement_index
-    {
+        terminates by requirements.length - requirement_index {
         transition requirement_index >= requirements.length || written_count >= out_buffer.length {
             true -> written_count,
             false -> {
@@ -841,6 +842,7 @@ public machine explicit_build_requirements(
             }
         }
     }
+
     machine requirement_in_sorted_keys(
         requirement: ReachedBoundaryRequirement,
         sorted_keys: @[SelectionDeclarationKey],
@@ -900,13 +902,13 @@ public machine unplanned_demands_mask(
         false -> UNPLANNED_NONE
     };
     instance_flag | applied_flag | callback_flag | activation_flag
+
     machine any_unplanned_callback(
         rows: @[CallbackApplicationRow],
         callback_index: u64
     ) -> bool
         requires callback_index <= rows.length
-        terminates by rows.length - callback_index
-    {
+        terminates by rows.length - callback_index {
         transition callback_index >= rows.length {
             true -> false,
             false -> {
@@ -918,13 +920,13 @@ public machine unplanned_demands_mask(
             }
         }
     }
+
     machine any_runtime_task_activation(
         origins: @[u8],
         origin_index: u64
     ) -> bool
         requires origin_index <= origins.length
-        terminates by origins.length - origin_index
-    {
+        terminates by origins.length - origin_index {
         transition origin_index >= origins.length {
             true -> false,
             false -> {
@@ -977,13 +979,13 @@ public machine build_generated_accessor_bitmap(
 ) {
     clear_bitmap(out_bitmap, 0u64);
     mark_boundaries(access_view_operation_boundaries, 0u64, out_bitmap)
+
     machine clear_bitmap(
         bitmap: @mutable [bool],
         slot_index: u64
     )
         requires slot_index <= bitmap.length
-        terminates by bitmap.length - slot_index
-    {
+        terminates by bitmap.length - slot_index {
         transition slot_index >= bitmap.length {
             true -> {},
             false -> {
@@ -992,14 +994,14 @@ public machine build_generated_accessor_bitmap(
             }
         }
     }
+
     machine mark_boundaries(
         boundaries: @[u32],
         operation_index: u64,
         bitmap: @mutable [bool]
     )
         requires operation_index <= boundaries.length
-        terminates by boundaries.length - operation_index
-    {
+        terminates by boundaries.length - operation_index {
         transition operation_index >= boundaries.length {
             true -> {},
             false -> {
@@ -1063,6 +1065,7 @@ public machine check_numeric_support(
                     }
             }
     }
+
     machine lookup_capability(
         entries: @[NumericSupportEntry],
         entry_index: u64,
@@ -1070,8 +1073,7 @@ public machine check_numeric_support(
         empty_symbol: SymbolIdentity
     ) -> NumericCheckResult
         requires entry_index <= entries.length
-        terminates by entries.length - entry_index
-    {
+        terminates by entries.length - entry_index {
         transition entry_index >= entries.length {
             true -> NumericCheckResult {
                     status: NUMERIC_CHECK_MISSING_ENTRY,

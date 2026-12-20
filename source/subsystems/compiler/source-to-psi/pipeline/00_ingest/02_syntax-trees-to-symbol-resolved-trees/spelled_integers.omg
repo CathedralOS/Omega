@@ -58,8 +58,7 @@ machine names(
     resolved: @mutable |side|::ResolvedSyntaxSideTable
 )
     requires index <= path.length
-    terminates by path.length - index
-{
+    terminates by path.length - index {
     transition index < path.length && |side|::is_ok(resolved) {
         true -> {
             let id: |ids|::Identifier = path[index];
@@ -119,8 +118,7 @@ public machine install(
         resolved: @mutable |side|::ResolvedSyntaxSideTable
     )
         requires index <= table.nodes.length
-        terminates by table.nodes.length - index
-    {
+        terminates by table.nodes.length - index {
         transition index < table.count && index < table.nodes.length && |side|::is_ok(resolved) {
             true -> {
                 let node: |values|::ExpressionNode = table.nodes[index];
@@ -149,8 +147,7 @@ public machine install(
         resolved: @mutable |side|::ResolvedSyntaxSideTable
     )
         requires index <= table.static_arguments.length
-        terminates by table.static_arguments.length - index
-    {
+        terminates by table.static_arguments.length - index {
         transition index < (table.static_count as u64) && index < table.static_arguments.length && |side|::is_ok(resolved) {
             true -> {
                 let argument: |values|::StaticMachineArgument = table.static_arguments[index];

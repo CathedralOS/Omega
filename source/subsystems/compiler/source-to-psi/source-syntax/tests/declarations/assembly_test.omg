@@ -11,8 +11,7 @@ public trait AssemblyTests {
 machine check(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -23,8 +22,7 @@ machine check(
 
 public machine test_assembly_ranges_and_shared_operands()
     satisfies AssemblyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "asm machine f(x: u64) { mov rax, x; add rax, x + 1; } asm machine g() { ret }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -43,8 +41,7 @@ public machine test_assembly_ranges_and_shared_operands()
 
 public machine test_labels_and_block_contracts()
     satisfies AssemblyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "asm machine f(x: u64) registers eax = 1 requires x == 3 ensures x == 3 { b.eq done; asm machine done requires x == 3 ensures x == 3 { ret } }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -58,8 +55,7 @@ public machine test_labels_and_block_contracts()
 
 public machine test_invalid_assembly_rewinds_file_pages()
     satisfies AssemblyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine f() { asm {} }", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("machine f() { asm clobbers { nop } }", @mutable file) in |syntax|::ParseResult::Parse);
@@ -75,8 +71,7 @@ public machine test_invalid_assembly_rewinds_file_pages()
 
 public machine test_nested_assembly_blocks_keep_lexical_parents_and_edges()
     satisfies AssemblyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "asm machine f() { transition -> outer; asm machine outer requires eax > 0 terminates by eax -> |nat|::Nat::Descending { sub eax, 1; transition -> inner; asm machine inner { nop } } asm machine sibling { ret } }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -94,8 +89,7 @@ public machine test_nested_assembly_blocks_keep_lexical_parents_and_edges()
 
 public machine test_assembly_rank_and_nested_block_refusals()
     satisfies AssemblyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("asm machine f() registers eax = 1 terminates by x -> Nat::Descending { nop }", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("asm machine f() { nop; asm machine a terminates by x -> Nat::Other {} }", @mutable file) in |syntax|::ParseResult::Parse);
@@ -107,8 +101,7 @@ public machine test_assembly_rank_and_nested_block_refusals()
 
 public machine test_assembly_machine_retains_its_header_and_body_span()
     satisfies AssemblyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "public asm machine f(x: u64) -> u64 requires x > 0 { mov rax, x; ret }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -137,8 +130,7 @@ public machine test_assembly_machine_retains_its_header_and_body_span()
 
 public machine test_assembly_machines_share_the_statement_page()
     satisfies AssemblyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "asm machine first() { nop } public asm machine f(x: u64) requires x != 0 { transition -> done; asm machine done { ret } } machine last() {}";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -156,8 +148,7 @@ public machine test_assembly_machines_share_the_statement_page()
 
 public machine test_assembly_machine_refuses_inline_labels_and_rewinds()
     satisfies AssemblyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("asm machine f();", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("asm machine f(native callback x from F) {}", @mutable file) in |syntax|::ParseResult::Parse);
@@ -172,8 +163,7 @@ public machine test_assembly_machine_refuses_inline_labels_and_rewinds()
 
 public machine test_assembly_entry_register_ranges_share_expressions()
     satisfies AssemblyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "public asm machine f(x: u64) requires x > 0 registers eax = x, ecx = x + 1; requires x > 1 { ret } asm machine g() registers rax = 3 { nop } asm machine plain() { ret }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -195,8 +185,7 @@ public machine test_assembly_entry_register_ranges_share_expressions()
 
 public machine test_assembly_register_refusals_rewind_the_file()
     satisfies AssemblyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine f() { asm registers eax = 0 { ret } }", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("asm machine f() { asm machine next registers eax = 0 { ret } }", @mutable file) in |syntax|::ParseResult::Parse);
@@ -212,8 +201,7 @@ public machine test_assembly_register_refusals_rewind_the_file()
 
 public machine test_assembly_helpers_have_lexical_scope_and_private_blocks()
     satisfies AssemblyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("Barrier satisfies Ordering { asm machine fence() { lfence; ret; } }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.statements.assembly.graphs[0].blocks.count > 0u32);

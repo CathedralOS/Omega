@@ -10,8 +10,7 @@ public trait Stage03AppliedCallableSignaturesTests {
 machine assert_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -22,8 +21,7 @@ machine assert_true(
 
 public machine test_refinement_invocation_skip_and_lazy_retention()
     satisfies Stage03AppliedCallableSignaturesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let unrefined_bounds: [|acs|::ConformanceBoundDescriptor; 2] = [
         |acs|::ConformanceBoundDescriptor { trait_arena_index: 1u32, has_refinement_clauses: false },
         |acs|::ConformanceBoundDescriptor { trait_arena_index: 2u32, has_refinement_clauses: false }
@@ -116,8 +114,7 @@ public machine test_refinement_invocation_skip_and_lazy_retention()
 
 public machine test_refinement_invocation_refusal_paths()
     satisfies Stage03AppliedCallableSignaturesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let refined_bounds: [|acs|::ConformanceBoundDescriptor; 1] = [|acs|::ConformanceBoundDescriptor { trait_arena_index: 5u32, has_refinement_clauses: true }];
     let empty_arg: |acs|::InvocationArgumentBinding = |acs|::InvocationArgumentBinding { parameter_arena_index: 0u32, type_reference_id: 0u32 };
     mutable output_arguments: [|acs|::InvocationArgumentBinding; 2] = [empty_arg, empty_arg];
@@ -141,8 +138,7 @@ public machine test_refinement_invocation_refusal_paths()
 
 public machine test_program_refinement_clause_and_empty_roots_gating()
     satisfies Stage03AppliedCallableSignaturesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let no_refinements: [u64; 3] = [0u64, 0u64, 0u64];
     let with_refinements: [u64; 3] = [0u64, 2u64, 0u64];
 
@@ -160,8 +156,7 @@ public machine test_program_refinement_clause_and_empty_roots_gating()
 machine make_test_scope_coordinate(
     ordinal: u32
 ) -> |acs|::ScopeCoordinateKey
-    requires ordinal <= 1000u32
-{
+    requires ordinal <= 1000u32 {
     |acs|::ScopeCoordinateKey {
         kind: 2u8,
         owner_index: 1u32,
@@ -184,8 +179,7 @@ machine insert_reverse_scope_coords_step(
 ) -> bool
     requires base_ordinal <= 500u32
     requires remaining <= 100u32
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u32 {
         true -> true,
         false -> {
@@ -209,8 +203,7 @@ machine verify_scope_coords_step(
 ) -> bool
     requires ordinal <= limit
     requires limit <= 500u32
-    terminates by limit - ordinal
-{
+    terminates by limit - ordinal {
     transition ordinal == limit {
         true -> true,
         false -> {
@@ -226,8 +219,7 @@ machine verify_scope_coords_step(
 
 public machine test_call_scope_bucket_inline_and_open_spill()
     satisfies Stage03AppliedCallableSignaturesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let zero_entry: |acs|::ScopeBucketEntry = |acs|::ScopeBucketEntry { coordinate: make_test_scope_coordinate(0u32), scope_id: 0u64 };
     mutable entries: [|acs|::ScopeBucketEntry; 24] = [
         zero_entry,

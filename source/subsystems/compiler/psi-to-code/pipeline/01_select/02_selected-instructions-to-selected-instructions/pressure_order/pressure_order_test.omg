@@ -16,16 +16,14 @@ public trait PressureOrderTests {
 public data PressureOrderTestFn = machine() crashes? Trap;
 
 public machine run_pressure_order_test<const Test: PressureOrderTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -58,8 +56,7 @@ machine build_four_call_xor_example(
     o3: u32,
     out_rows: @mutable [|po|::SelectedRow]
 )
-    requires out_rows.length >= 11u64
-{
+    requires out_rows.length >= 11u64 {
     // 4 pairs of (CallScalar -> r{2k}, CopyI64 r{2k} -> r{2k+1})
     out_rows[0u64] = |po|::SelectedRow {
         instruction_id: 0u32,
@@ -187,8 +184,7 @@ machine build_four_call_xor_example(
 
 public machine test_expression_order_and_issue_order_independence()
     satisfies PressureOrderTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable sequential: [|po|::SelectedRow; 11] = [
         empty_row(),
         empty_row(),
@@ -286,8 +282,7 @@ public machine test_expression_order_and_issue_order_independence()
 
 public machine test_reject_changed_transcript_missing_leaves_and_hazards()
     satisfies PressureOrderTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable delayed: [|po|::SelectedRow; 11] = [
         empty_row(),
         empty_row(),
@@ -379,8 +374,7 @@ public machine test_reject_changed_transcript_missing_leaves_and_hazards()
 
 public machine test_experiment_budget_gating()
     satisfies PressureOrderTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable delayed: [|po|::SelectedRow; 11] = [
         empty_row(),
         empty_row(),
@@ -521,8 +515,7 @@ public machine test_experiment_budget_gating()
 
 public machine test_wrapping_subtract_preserves_positive_first_term()
     satisfies PressureOrderTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 4-call + 4-copy + 3-sub chain: ((r5 - r7) - r1) - r3.
     // Producer order of copies: r1@1, r3@3, r5@5, r7@7.
     // Positive term r5 MUST stay as operand 0 of the first subtraction; subtrahends
@@ -551,8 +544,7 @@ public machine test_wrapping_subtract_preserves_positive_first_term()
 
 public machine test_pairwise_interaction_screening()
     satisfies PressureOrderTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable comparisons: [|inter|::InteractionRecord; 28];
 
     // 1. Enabling pair: baseline=12, single0=12, single1=12, both=8 -> winner=3, bonus=+4, requires_both=true.
@@ -598,8 +590,7 @@ public machine test_pairwise_interaction_screening()
 
 public machine test_predicate_trace_schedule_and_optimality()
     satisfies PressureOrderTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Trace: [Boolean@0, Word@1, Call@2, Boolean@3] with tests [0, 1, 3].
     //    Before scheduling: Call@2 sees 2 live predicates (0 and 1).
     //    After scheduling: tests 0 and 1 are consumed before Call@2 -> 1 live predicate (2 - (2-1) = 1), optimal!
@@ -733,8 +724,7 @@ public machine test_predicate_trace_schedule_and_optimality()
 
 public machine test_discovery_reduction_census()
     satisfies PressureOrderTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Connected 3-XOR chain reports depth=3, shared=false, constrained=false.
     mutable rows: [|po|::SelectedRow; 12] = [
         empty_row(),
@@ -871,8 +861,7 @@ machine fill_large_chain_rows(
     count: u64
 )
     requires count <= out_rows.length && idx <= count && count <= 1024u64
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> {},
         false -> {
@@ -916,8 +905,7 @@ machine fill_multi_block_chains(
 )
     requires block_count <= out_blocks.length && blk <= block_count && block_count <= 64u64
     requires block_count * 2u64 <= out_rows.length
-    terminates by block_count - blk
-{
+    terminates by block_count - blk {
     match blk >= block_count {
         true -> {},
         false -> {
@@ -966,8 +954,7 @@ machine fill_multi_block_chains(
 
 public machine test_discovery_unbounded_slices_above_caps()
     satisfies PressureOrderTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 80-register / 80-row single-block chain (> MAX_DISCOVERY_REGS=64, > MAX_DISCOVERY_ROWS=64).
     mutable rows80: [|po|::SelectedRow; 80];
     fill_large_chain_rows(@mutable rows80[..], 0u64, 80u64);
@@ -1045,8 +1032,7 @@ public machine test_discovery_unbounded_slices_above_caps()
 
 public machine test_feedback_xor_exchange()
     satisfies PressureOrderTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Extent budget admission and refusal.
     let ext_ok: |fb|::FeedbackExtentResult = |fb|::feedback_extent(|fb|::FeedbackExtentInput {
         block_count: 3u64,
@@ -1262,8 +1248,7 @@ public machine test_feedback_xor_exchange()
 machine build_latency_arithmetic_window(
     out_rows: @mutable [|lat|::LatencyRow]
 )
-    requires out_rows.length >= 5u64
-{
+    requires out_rows.length >= 5u64 {
     // 5-instruction arithmetic window mirroring Rust `latency::tests::arithmetic`:
     //   0: r2 = mul(r0, r1)  (lat 3)
     //   1: r3 = add(r2, r1)  (lat 1, depends on 0)
@@ -1344,8 +1329,7 @@ machine build_latency_arithmetic_window(
 
 public machine test_latency_list_scheduling_and_validation()
     satisfies PressureOrderTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable rows: [|lat|::LatencyRow; 5] = [
         |lat|::empty_latency_row(),
         |lat|::empty_latency_row(),
@@ -1392,8 +1376,7 @@ public machine test_latency_list_scheduling_and_validation()
 
 public machine test_latency_prefix_and_budgeted_apply()
     satisfies PressureOrderTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Preserve last writer across flag-neutral adds (mirrors Rust `preserves_the_last_writer_across_flag_neutral_adds`).
     mutable rows: [|lat|::LatencyRow; 5] = [
         |lat|::empty_latency_row(),
@@ -1483,8 +1466,7 @@ public machine test_latency_prefix_and_budgeted_apply()
 
 public machine test_wired_all_pressure_order_entrypoints()
     satisfies PressureOrderTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. discovery
     let empty_blks: [|disc|::DiscoveryBlockSpan; 0] = [];
     let empty_rows: [|po|::SelectedRow; 0] = [];
@@ -1528,8 +1510,7 @@ machine fill_unbounded_call_xor_chain(
     idx: u64
 )
     requires call_count >= 2u64 && call_count <= 256u64 && total_rows == call_count * 2u64 - 1u64 && total_rows <= out_rows.length && idx <= total_rows
-    terminates by total_rows - idx
-{
+    terminates by total_rows - idx {
     transition idx < total_rows {
         false -> {},
         true -> {
@@ -1596,8 +1577,7 @@ machine dirty_po_scratch(
         && leaves_a.length == 257u64
         && leaves_b.length == 257u64
         && idx <= 257u64
-    terminates by 257u64 - idx
-{
+    terminates by 257u64 - idx {
     transition idx < 257u64 {
         false -> {},
         true -> {
@@ -1613,8 +1593,7 @@ machine dirty_po_scratch(
 
 public machine test_pressure_order_unbounded_slices()
     satisfies PressureOrderTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 80 calls + 79 reverse-ordered XOR reductions = 159 rows, 159 registers (> 2.4x legacy MAX_ROWS=64 / MAX_REGISTERS=64).
     mutable before: [|po|::SelectedRow; 257];
     mutable scheduled_out: [|po|::SelectedRow; 257];
@@ -1771,8 +1750,7 @@ public machine test_pressure_order_unbounded_slices()
 
 public machine test_latency_and_feedback_unbounded_slices()
     satisfies PressureOrderTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Latency scheduling on a 1032-row block (> LATENCY_MAX_BLOCK_ROWS = 1024) using in-place cycle permutation.
     mutable block: [|lat|::LatencyRow; 1032];
     fill_copy_prefix(@mutable block[..], 0u64, 1026u64);
@@ -1970,8 +1948,7 @@ public machine test_latency_and_feedback_unbounded_slices()
         count: u64
     )
         requires count <= dst.length && idx <= count && count <= 2048u64
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             false -> {},
             true -> {
@@ -1990,8 +1967,7 @@ public machine test_latency_and_feedback_unbounded_slices()
         count: u64
     )
         requires count <= dst.length && idx <= count && count <= 40u64
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             false -> {},
             true -> {
@@ -2015,8 +1991,7 @@ public machine test_latency_and_feedback_unbounded_slices()
         count: u64
     )
         requires count <= dst.length && idx <= count && count <= 64u64
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             false -> {},
             true -> {
@@ -2042,8 +2017,7 @@ public machine test_latency_and_feedback_unbounded_slices()
         count: u64
     )
         requires count <= dst.length && idx <= count && count <= 64u64
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             false -> {},
             true -> {
@@ -2056,8 +2030,7 @@ public machine test_latency_and_feedback_unbounded_slices()
 
 public machine test_interactions_and_predicates_unbounded_slices()
     satisfies PressureOrderTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Dense rule interaction screening over 12 rules (> legacy MAX_INTERACTION_RULES = 8, 66 pairs > 28).
     mutable single_costs: [u64; 12];
     fill_u64_const(@mutable single_costs[..], 0u64, 12u64, 105u64);
@@ -2162,8 +2135,7 @@ public machine test_interactions_and_predicates_unbounded_slices()
         value: u64
     )
         requires count <= dst.length && index <= count
-        terminates by count - index
-    {
+        terminates by count - index {
         transition index < count {
             false -> {},
             true -> {
@@ -2179,8 +2151,7 @@ public machine test_interactions_and_predicates_unbounded_slices()
         count: u64
     )
         requires count <= dst.length && index <= count
-        terminates by count - index
-    {
+        terminates by count - index {
         transition index < count {
             false -> {},
             true -> {
@@ -2203,8 +2174,7 @@ public machine test_interactions_and_predicates_unbounded_slices()
         count: u64
     )
         requires count <= dst.length && index <= count
-        terminates by count - index
-    {
+        terminates by count - index {
         transition index < count {
             false -> {},
             true -> {

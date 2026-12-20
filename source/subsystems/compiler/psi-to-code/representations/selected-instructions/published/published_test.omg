@@ -14,8 +14,7 @@ public trait SelectedBodyTests {
 public data SelectedBodyTestFn = machine(bufs: @mutable SelectedBodyTestBufs) crashes? Trap;
 
 public machine with_selected_body_bufs<const Test: SelectedBodyTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: SelectedBodyTestBufs;
     Test(@mutable bufs);
 }
@@ -23,8 +22,7 @@ public machine with_selected_body_bufs<const Test: SelectedBodyTestFn>()
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         _ -> {
@@ -37,8 +35,7 @@ public machine test_selected_body_handoff(
     bufs: @mutable SelectedBodyTestBufs
 )
     satisfies SelectedBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.scratch[0u64] = 0u64;
     let facts: |pb|::SelectedFactsSummary = |pb|::SelectedFactsSummary {
         selected_plan_digest: 100u64,
@@ -60,8 +57,7 @@ public machine test_wired_published_facts_receipt(
     bufs: @mutable SelectedBodyTestBufs
 )
     satisfies SelectedBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.scratch[0u64] = 0u64;
     let facts: |pb|::SelectedFactsSummary = |pb|::SelectedFactsSummary {
         selected_plan_digest: 100u64,

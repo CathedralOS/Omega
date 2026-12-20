@@ -186,8 +186,7 @@ public machine encode_structural_domain_minimal(
         route_index: u64
     ) -> u8
         requires route_index <= routes.length
-        terminates by routes.length - route_index
-    {
+        terminates by routes.length - route_index {
         match route_index == routes.length {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -265,8 +264,7 @@ machine decode_domain_rows(
     row_count: u64
 ) -> u8
     requires row_index <= row_count && row_count <= out_rows.length
-    terminates by row_count - row_index
-{
+    terminates by row_count - row_index {
     match row_index == row_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -285,8 +283,7 @@ machine check_strictly_increasing_ids(
     row_count: u64
 ) -> u8
     requires row_count <= rows.length && previous_index <= row_count
-    terminates by row_count - previous_index
-{
+    terminates by row_count - previous_index {
     transition {
         row_count <= 1u64 -> |codec|::CODEC_OK,
         previous_index >= row_count - 1u64 -> |codec|::CODEC_OK,
@@ -471,8 +468,7 @@ machine skip_nonzero_ids(
     bytes: @[u8],
     remaining_ids: u64
 ) -> u8
-    terminates by remaining_ids
-{
+    terminates by remaining_ids {
     match remaining_ids == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -613,8 +609,7 @@ machine decode_interval_pairs(
     bytes: @[u8],
     remaining_intervals: u64
 ) -> u8
-    terminates by remaining_intervals
-{
+    terminates by remaining_intervals {
     match remaining_intervals == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -671,8 +666,7 @@ machine decode_route_list(
     bytes: @[u8],
     remaining_routes: u64
 ) -> u8
-    terminates by remaining_routes
-{
+    terminates by remaining_routes {
     match remaining_routes == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -798,8 +792,7 @@ machine decode_callers(
     bytes: @[u8],
     remaining_callers: u64
 ) -> u8
-    terminates by remaining_callers
-{
+    terminates by remaining_callers {
     match remaining_callers == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -857,8 +850,7 @@ machine decode_region_caller_entries(
     bytes: @[u8],
     remaining_rules: u64
 ) -> u8
-    terminates by remaining_rules
-{
+    terminates by remaining_rules {
     match remaining_rules == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -893,8 +885,7 @@ machine decode_region_observation_entries(
     bytes: @[u8],
     remaining_observations: u64
 ) -> u8
-    terminates by remaining_observations
-{
+    terminates by remaining_observations {
     match remaining_observations == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -947,8 +938,7 @@ machine decode_operand_structural_path(
         remaining_segments: u64,
         saw_forbidden_segment: bool
     ) -> u8
-        terminates by remaining_segments
-    {
+        terminates by remaining_segments {
         match remaining_segments == 0u64 {
             true ->
                 match saw_forbidden_segment {
@@ -1049,8 +1039,7 @@ machine read_atomic_permissions_any(
     remaining_flags: u64,
     any_flag_set: bool
 ) -> |wire|::ReadBoolResult
-    terminates by remaining_flags
-{
+    terminates by remaining_flags {
     match remaining_flags == 0u64 {
         true -> |wire|::ReadBoolResult { status: |codec|::CODEC_OK, value: any_flag_set },
         false -> {

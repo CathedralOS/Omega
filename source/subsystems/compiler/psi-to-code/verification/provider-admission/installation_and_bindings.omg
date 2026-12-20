@@ -61,8 +61,7 @@ machine group_end(
 ) -> u64
     requires i <= candidates.length
     ensures result >= i && result <= candidates.length
-    terminates by candidates.length - i
-{
+    terminates by candidates.length - i {
     transition i < candidates.length {
         false -> i,
         _ ->
@@ -80,8 +79,7 @@ machine all_same_req(
     end: u64
 ) -> bool
     requires start <= end && end <= candidates.length
-    terminates by end - start
-{
+    terminates by end - start {
     transition start < end {
         false -> true,
         _ ->
@@ -98,8 +96,7 @@ machine has_selected_for_req(
     i: u64
 ) -> bool
     requires i <= selected.length
-    terminates by selected.length - i
-{
+    terminates by selected.length - i {
     transition i < selected.length {
         false -> false,
         _ ->
@@ -116,8 +113,7 @@ machine candidate_matches_selected(
     i: u64
 ) -> bool
     requires i <= selected.length
-    terminates by selected.length - i
-{
+    terminates by selected.length - i {
     transition i < selected.length {
         false -> false,
         _ -> {
@@ -155,8 +151,7 @@ machine selected_is_nondecreasing(
     i: u64
 ) -> bool
     requires i >= 1u64 && i <= selected.length
-    terminates by selected.length - i
-{
+    terminates by selected.length - i {
     transition i < selected.length {
         false -> true,
         true ->
@@ -172,8 +167,7 @@ machine boundaries_are_nondecreasing(
     i: u64
 ) -> bool
     requires i >= 1u64 && i <= candidates.length
-    terminates by candidates.length - i
-{
+    terminates by candidates.length - i {
     transition i < candidates.length {
         false -> true,
         true ->
@@ -191,8 +185,7 @@ machine binary_search_selected_req(
     len: u64
 ) -> bool
     requires lo <= selected.length && len <= selected.length - lo
-    terminates by len
-{
+    terminates by len {
     transition len > 0u64 {
         false -> false,
         true -> {
@@ -222,8 +215,7 @@ machine binary_search_selected_exact(
     len: u64
 ) -> bool
     requires lo <= selected.length && len <= selected.length - lo
-    terminates by len
-{
+    terminates by len {
     transition len > 0u64 {
         false -> false,
         true -> {
@@ -263,8 +255,7 @@ machine count_group_matches(
 ) -> MatchSummary
     requires i <= end && end <= candidates.length
     requires count <= 2u64
-    terminates by end - i
-{
+    terminates by end - i {
     transition i < end {
         false -> MatchSummary { match_count: count, machine_id: matched_machine },
         _ -> {
@@ -290,8 +281,7 @@ machine has_boundary_from(
     i: u64
 ) -> bool
     requires i <= candidates.length
-    terminates by candidates.length - i
-{
+    terminates by candidates.length - i {
     transition i < candidates.length {
         false -> false,
         _ ->
@@ -312,8 +302,7 @@ machine select_candidates_loop(
     out_len: u64
 ) -> SelectResult
     requires i <= candidates.length && out_len <= out_machines.length
-    terminates by candidates.length - i
-{
+    terminates by candidates.length - i {
     transition i < candidates.length {
         false -> SelectResult { code: INST_OK, count: out_len },
         _ -> {
@@ -395,8 +384,7 @@ machine has_supplied_req_from(
     req_id: u64
 ) -> bool
     requires i <= supplied.length
-    terminates by supplied.length - i
-{
+    terminates by supplied.length - i {
     transition i < supplied.length {
         false -> false,
         _ ->
@@ -414,8 +402,7 @@ machine find_exact_plan(
 ) -> u64
     requires i <= exact_plans.length
     ensures result <= exact_plans.length
-    terminates by exact_plans.length - i
-{
+    terminates by exact_plans.length - i {
     transition i < exact_plans.length {
         false -> exact_plans.length,
         _ ->
@@ -431,8 +418,7 @@ machine has_dup_exact_plan(
     i: u64
 ) -> bool
     requires i <= exact_plans.length
-    terminates by exact_plans.length - i
-{
+    terminates by exact_plans.length - i {
     transition i < exact_plans.length {
         false -> false,
         _ ->
@@ -449,8 +435,7 @@ machine rejoin_imports_loop(
     i: u64
 ) -> u8
     requires i <= supplied.length
-    terminates by supplied.length - i
-{
+    terminates by supplied.length - i {
     transition i < supplied.length {
         false ->
             match supplied.length < exact_plans.length {
@@ -540,8 +525,7 @@ public machine admit_binding_and_installation_settlement(
     lifecycle_plan: @|i_life|::AccessLifecyclePlanRow,
     boundary_decl: @|i_call|::BoundaryDecl
 ) -> BindingInstallationAdmissionVerdict
-    requires schema_count <= |i_life|::MAX_SCHEMAS && schema_count <= schemas.length
-{
+    requires schema_count <= |i_life|::MAX_SCHEMAS && schema_count <= schemas.length {
     let policy_status: u64 = |b_pol|::validate_explicit_policy_row(
         req.policy_mech_kind,
         req.impl_contract_nonzero,

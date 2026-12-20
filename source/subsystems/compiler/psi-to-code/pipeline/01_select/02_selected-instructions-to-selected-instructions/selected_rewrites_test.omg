@@ -33,16 +33,14 @@ public trait SelectedRewritesTests {
 public data SelectedRewritesTestFn = machine() crashes? Trap;
 
 public machine run_selected_rewrites_test<const Test: SelectedRewritesTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_ok(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -52,15 +50,13 @@ machine require_ok(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_selection_uses_exact_operation_bounds()
-    crashes? Trap
-{
+    crashes? Trap {
     let minimum: |evidence|::I128 = |evidence|::i128_from_i64(-7i64);
     let maximum: |evidence|::I128 = |evidence|::i128_from_i64(12i64);
     let bounds: |ranges|::AeRange = |ranges|::ae_range_from_vr(|evidence|::value_range_new(minimum, maximum));
@@ -71,8 +67,7 @@ public machine test_selection_uses_exact_operation_bounds()
 }
 
 public machine test_window_hazards_and_place_storage()
-    crashes? Trap
-{
+    crashes? Trap {
     // Window hazards classification.
     require_ok(|wh|::unrostered_reach(|wh|::InstructionHazardSummary {
         is_private_spill_or_boundary_store: true,
@@ -147,8 +142,7 @@ public machine test_window_hazards_and_place_storage()
 }
 
 public machine test_condition_state_and_progress_measure()
-    crashes? Trap
-{
+    crashes? Trap {
     require_ok(|cs|::resolution_matches_compare_kind(|cs|::RES_TWO_REG, |cs|::CMP_I64));
     require_ok(!|cs|::resolution_matches_compare_kind(|cs|::RES_TWO_REG, |cs|::CMP_I64_ZERO));
 
@@ -270,8 +264,7 @@ public machine test_condition_state_and_progress_measure()
 }
 
 public machine test_stage02_rewrite_envelope()
-    crashes? Trap
-{
+    crashes? Trap {
     let flag_defs: [u64; 1] = [1u64];
     let flag_clobbers: [u64; 1] = [2u64];
     let dom_bits: [u64; 2] = [1u64, 3u64];
@@ -323,8 +316,7 @@ public machine test_stage02_rewrite_envelope()
 }
 
 public machine test_stage02_rewrite_closure_phases()
-    crashes? Trap
-{
+    crashes? Trap {
     // Positive path: all 5 phases pass (31 subpackage checks).
     let ok_closure: |sr|::Stage02RewriteClosureResult = |sr|::admit_stage02_rewrite_closure(0u8, 0u64, 4u8, 1u32, 1024u64, 3u64);
     require_ok(ok_closure.status == |sr|::STAGE02_OK && ok_closure.checked_subpackages == 31u64);
@@ -357,8 +349,7 @@ public data Stage02RewriteTestBufs {
 public data Stage02RewriteTestFn = machine(bufs: @mutable Stage02RewriteTestBufs) crashes? Trap;
 
 public machine with_stage02_rewrite_bufs<const Test: Stage02RewriteTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: Stage02RewriteTestBufs;
     Test(@mutable bufs);
 }
@@ -374,8 +365,7 @@ public machine test_wired_stage02_rewrite_pipeline_positive_and_fail_closed(
     bufs: @mutable Stage02RewriteTestBufs
 )
     satisfies Stage02RewritePipelineBridgeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Positive rewrite pass through the parent Stage 02 facade:
     // copy-propagates into call arguments while preserving live 9th argument.
     bufs.selected_program.admitted = true;
@@ -479,8 +469,7 @@ public machine test_wired_stage02_rewrite_pipeline_positive_and_fail_closed(
 }
 
 public machine test_wired_stage02_aegraph_dp_extract_facade()
-    crashes? Trap
-{
+    crashes? Trap {
     // Positive twins across wired DP-extract facade entrypoints.
     require_ok(|sr|::stage02_dp_x86_mov_imm64_bytes(42u64) == 5u32);
     require_ok(|sr|::stage02_dp_x86_mov_imm64_bytes(0x0123456789ABCDEFu64) == 10u32);
@@ -532,8 +521,7 @@ public machine test_wired_stage02_aegraph_dp_extract_facade()
 }
 
 public machine test_wired_stage02_aegraph_bridge_facade()
-    crashes? Trap
-{
+    crashes? Trap {
     // Positive twins across wired aegraph/bridge facade entrypoints.
     require_ok(|sr|::stage02_ab_slot_mask_is_empty(|sr|::stage02_ab_slot_mask_zero()));
     require_ok(!|sr|::stage02_ab_slot_mask_is_empty(|sr|::stage02_ab_slot_mask_bit(3u64)));
@@ -564,8 +552,7 @@ public machine test_wired_stage02_aegraph_bridge_facade()
 }
 
 public machine test_wired_stage02_structural_progress_and_call_inlining_facades()
-    crashes? Trap
-{
+    crashes? Trap {
     // structural-and-progress facade positive + negative twins
     require_ok(|sr|::stage02_sp_policy_contains(|sp_pad|::PAD_POLICY_ALL, |sp_pad|::PAD_POLICY_SAME_BLOCK_COPY_I64));
     require_ok(!|sr|::stage02_sp_policy_contains(0u16, |sp_pad|::PAD_POLICY_SAME_BLOCK_COPY_I64));
@@ -606,8 +593,7 @@ public machine test_wired_stage02_structural_progress_and_call_inlining_facades(
 }
 
 public machine test_wired_stage02_direct_modules()
-    crashes? Trap
-{
+    crashes? Trap {
     let r: |ranges|::AeRange = |sr|::stage02_ae_range_new(1i64, 10i64);
     require_ok(r.valid && r.min == 1i64 && r.max == 10i64);
     let empty_b: [|pm|::BlockMeasureSpan; 0] = [];
@@ -640,8 +626,7 @@ public machine test_wired_stage02_direct_modules()
 }
 
 public machine test_stage02_wired_vector_promotion_facade()
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. vzeroupper_and_movemask via vector_promotion_entrypoints
     require_ok(|sr|::stage02_vp_needs_vzeroupper_before_inst(|vp_vz|::INST_NORMALIZED_FOREIGN_CALL, |vp_vz|::CALL_TARGET_NONE));
     require_ok(!|sr|::stage02_vp_needs_vzeroupper_before_inst(|vp_vz|::INST_CALL_SCALAR, |vp_vz|::CALL_TARGET_DIRECT_MACHINE));
@@ -778,8 +763,7 @@ public machine test_stage02_wired_vector_promotion_facade()
 // Compile the group once. Each case still starts with fresh local storage.
 public machine test_selected_rewrites_cases()
     satisfies SelectedRewritesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     test_selection_uses_exact_operation_bounds();
     test_window_hazards_and_place_storage();
     test_condition_state_and_progress_measure();

@@ -9,8 +9,7 @@ machine require_true(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         _ -> {
@@ -21,8 +20,7 @@ machine require_true(
 
 public machine test_multi_target_agreement_and_dedup()
     satisfies CompileTimeConstantsProvidersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let id_a: |cp|::ProviderIdentity = |cp|::provider_identity(10u64, 1u64, 100u64, 1000u64);
     let id_b: |cp|::ProviderIdentity = |cp|::provider_identity(20u64, 1u64, 200u64, 2000u64);
 
@@ -61,8 +59,7 @@ public machine test_multi_target_agreement_and_dedup()
 
 public machine test_refusals_independent_disagreement_and_missing()
     satisfies CompileTimeConstantsProvidersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let id_a: |cp|::ProviderIdentity = |cp|::provider_identity(10u64, 1u64, 100u64, 1000u64);
     let id_b: |cp|::ProviderIdentity = |cp|::provider_identity(11u64, 1u64, 100u64, 1000u64);
     mutable out_sel: [|cp|::ProviderSelectionRow; 8];
@@ -102,8 +99,7 @@ machine fill_many_targets_reqs(
     idx: u64
 )
     requires reqs.length == 360u64 && idx <= 360u64
-    terminates by 360u64 - idx
-{
+    terminates by 360u64 - idx {
     transition idx == 360u64 {
         true -> {},
         false -> {
@@ -122,8 +118,7 @@ machine fill_many_boundaries_reqs(
     b: u64
 )
     requires reqs.length == 280u64 && b <= 140u64
-    terminates by 140u64 - b
-{
+    terminates by 140u64 - b {
     transition b == 140u64 {
         true -> {},
         false -> {
@@ -138,8 +133,7 @@ machine fill_many_boundaries_reqs(
 
 public machine test_unbounded_provider_choices_and_merge_slices()
     satisfies CompileTimeConstantsProvidersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Part 1: 20 targets (> MAX_TARGETS=16) x 18 boundaries = 360 requirements (> MAX_REQUIREMENTS=256).
     mutable many_t_reqs: [|cp|::TargetRequirementRow; 360];
     fill_many_targets_reqs(@mutable many_t_reqs[..], 0u64);

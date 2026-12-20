@@ -15,8 +15,7 @@ public trait FrameAdmissionTests {
 public data FrameAdmissionTestFn = machine() crashes? Trap;
 
 public machine run_frame_admission_test<const Test: FrameAdmissionTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
@@ -24,8 +23,7 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    reaches none
-{
+    reaches none {
     transition cond {
         true -> {},
         _ -> {
@@ -45,8 +43,7 @@ machine check_target_pin(
     expected_codec: u8,
     wrong_abi: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     let pol: |fl|::FrameUnwindPolicyResult = |fl|::frame_unwind_policy(target);
     let gran: u64 = |fp|::stack_commit_granule_bytes(target);
     let codec: u8 = |fp|::frame_protocol_codec(target);
@@ -60,8 +57,7 @@ machine check_target_pin(
 // 1:1 port of `all_six_hosted_targets_and_uefi_pin_exact_frame_abi_and_granule`.
 public machine test_all_hosted_targets_and_uefi_pin_exact_abi_and_granule()
     satisfies FrameAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let t1: bool = check_target_pin(
         |fp|::target_linux_x64(),
         |fp|::ABI_SYSTEM_V_AMD64,
@@ -146,8 +142,7 @@ public machine test_all_hosted_targets_and_uefi_pin_exact_abi_and_granule()
 // 1:1 port of `wasm_and_mismatched_target_pairs_fail_closed`.
 public machine test_wasm_and_mismatched_target_pairs_fail_closed()
     satisfies FrameAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let w32: |fp|::NativeTargetSpec = |fp|::target_wasm32_wasi();
     let w64: |fp|::NativeTargetSpec = |fp|::target_wasm64_wasi();
     let x64_wasm: |fp|::NativeTargetSpec = |fp|::NativeTargetSpec {
@@ -171,8 +166,7 @@ public machine test_wasm_and_mismatched_target_pairs_fail_closed()
 
 public machine test_minimal_aligned_extent_disjoint_and_stack_probe()
     satisfies FrameAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Used=16, align=16, residue=8 -> minimal extent is 24 (padding=8 < 16, 24 % 16 == 8).
     // Extent 40 has padding=24 >= 16 -> non-minimal!
     let ext_ok: bool = |fl|::minimal_aligned_extent(16u64, 24u64, 16u64, 8u64);
@@ -196,8 +190,7 @@ public machine test_minimal_aligned_extent_disjoint_and_stack_probe()
 
 public machine test_committed_extent_red_zone_and_unwind_restores()
     satisfies FrameAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Leaf spill-only SysV frame of 64 bytes resident in 128-byte red zone -> committed = 0.
     let rz_leaf: |fl|::CommittedExtentResult = |fl|::committed_extent(64u64, 64u64, false, 0u64, true);
     let rz_valid: bool = |fl|::validate_red_zone(|fp|::ABI_SYSTEM_V_AMD64, false, 0u64, 64u64, 64u64, 128u64);
@@ -248,8 +241,7 @@ public machine test_committed_extent_red_zone_and_unwind_restores()
 
 public machine test_above_and_below_locals_frame_geometry_and_storage_usage()
     satisfies FrameAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Windows ARM64 BelowLocals frame with a call, 16-byte callee-save area, saved link at 16..24,
     // and 32 bytes of locals at 24..56 -> minimal 16-byte aligned frame = 64 bytes.
     let win_arm_ret: |fl|::ReturnAddressSpec = |fl|::ReturnAddressSpec {
@@ -360,8 +352,7 @@ public machine test_above_and_below_locals_frame_geometry_and_storage_usage()
 
 public machine test_callee_save_storage_reconstruction_and_alignment()
     satisfies FrameAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let groups: [|fa|::StorageGroupSpec; 3] = [
         |fa|::StorageGroupSpec {
             group_id: 10u16,
@@ -453,8 +444,7 @@ public machine test_callee_save_storage_reconstruction_and_alignment()
 
 public machine test_unwind_restore_ordering_with_saved_link()
     satisfies FrameAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let cs: [|fa|::FrameCalleeSaveRow; 2] = [
         |fa|::FrameCalleeSaveRow {
             storage_view: 10u16,
@@ -494,8 +484,7 @@ public machine test_unwind_restore_ordering_with_saved_link()
 
 public machine test_committed_extent_and_red_zone_rules()
     satisfies FrameAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let spills_only: [u8; 2] = [|fa|::LOCAL_SLOT_SPILL, |fa|::LOCAL_SLOT_SPILL];
     let with_struct: [u8; 2] = [|fa|::LOCAL_SLOT_SPILL, |fa|::LOCAL_SLOT_STRUCTURAL];
     let normal: |fa|::CommittedExtentResult = |fa|::committed_extent(48u64, 0u64, true, 2u64, @with_struct[..], 2u64);
@@ -508,8 +497,7 @@ public machine test_committed_extent_and_red_zone_rules()
 // 1:1 port of oversized-frame diagnostic attribution from `frame-admission/src/frame_layout.rs`.
 public machine test_oversized_frame_diagnostic_reports_machine_outgoing_and_largest_local()
     satisfies FrameAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_slots: [|fl|::LocalStorageFrameSlotSpec; 0] = [];
     let empty_diag: |fl|::OversizedFrameDiagnostic = |fl|::oversized_frame_diagnostic(281u64, 2869402232u64, 64u64, @empty_slots[..]);
     let empty_ok: bool = empty_diag.has_diagnostic && empty_diag.machine_id == 281u64 && empty_diag.frame_size_bytes == 2869402232u64 && empty_diag.outgoing_bytes == 64u64
@@ -562,8 +550,7 @@ public machine test_oversized_frame_diagnostic_reports_machine_outgoing_and_larg
 
 public machine test_outgoing_argument_disjointness_and_sorted_loan_membership()
     satisfies FrameAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Disjoint across same site (10: [0,8) & [8,16)) and overlapping bytes on different site (20: [0,8)) -> valid!
     mutable ok_spans: [|fl|::OutgoingArgumentSpan; 3] = [
         |fl|::OutgoingArgumentSpan {
@@ -642,8 +629,7 @@ public machine test_outgoing_argument_disjointness_and_sorted_loan_membership()
 
 public machine test_frame_admission_sentinel_and_count_fail_closed()
     satisfies FrameAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let groups: [|fa|::StorageGroupSpec; 1] = [|fa|::StorageGroupSpec { group_id: 0u16, storage_view: 19u16, size_bytes: 8u64, alignment_bytes: 8u64, preserved_units_mask: |fa|::unit_bit(1u16) }];
     mutable slots_out: [|fa|::CalleeSaveSlotOut; 2];
 
@@ -671,8 +657,7 @@ public machine test_frame_admission_sentinel_and_count_fail_closed()
 
 public machine test_local_frame_padding_reuse()
     satisfies FrameAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_pad: |fl|::LocalFramePadding = |fl|::local_frame_padding_empty();
     let pad: |fl|::LocalFramePadding = |fl|::local_frame_padding_record(empty_pad, 8u64, 16u64);
     require_true(pad.start == 8u64 && pad.end == 16u64);
@@ -696,8 +681,7 @@ public machine test_local_frame_padding_reuse()
 
 public machine test_wired_all_frame_admission_entrypoints()
     satisfies FrameAdmissionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. frame_admission.omg (positive bit vs fail-closed out-of-range unit)
     require_true(|fa|::unit_bit(0u16) == 1u64);
     require_true(|fa|::unit_bit(64u16) == 0u64);

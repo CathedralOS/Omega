@@ -168,8 +168,7 @@ machine skip_text_entries(
     bytes: @[u8],
     remaining_entries: u64
 ) -> u8
-    terminates by remaining_entries
-{
+    terminates by remaining_entries {
     match remaining_entries == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -224,8 +223,7 @@ machine decode_entry_claims(
     bytes: @[u8],
     remaining_claims: u64
 ) -> u8
-    terminates by remaining_claims
-{
+    terminates by remaining_claims {
     match remaining_claims == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -279,8 +277,7 @@ machine decode_result_claims(
     bytes: @[u8],
     remaining_claims: u64
 ) -> u8
-    terminates by remaining_claims
-{
+    terminates by remaining_claims {
     match remaining_claims == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -313,8 +310,7 @@ machine decode_domain_memberships(
     bytes: @[u8],
     remaining_memberships: u64
 ) -> u8
-    terminates by remaining_memberships
-{
+    terminates by remaining_memberships {
     match remaining_memberships == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -365,8 +361,7 @@ machine decode_membership_projections(
     bytes: @[u8],
     remaining_steps: u64
 ) -> u8
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     match remaining_steps == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -407,8 +402,7 @@ machine decode_synchronous_invocations(
     bytes: @[u8],
     remaining_invocations: u64
 ) -> u8
-    terminates by remaining_invocations
-{
+    terminates by remaining_invocations {
     match remaining_invocations == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -457,8 +451,7 @@ machine decode_invocation_path_segments(
     bytes: @[u8],
     remaining_segments: u64
 ) -> u8
-    terminates by remaining_segments
-{
+    terminates by remaining_segments {
     match remaining_segments == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -503,8 +496,7 @@ machine decode_progress_premises(
     bytes: @[u8],
     remaining_premises: u64
 ) -> u8
-    terminates by remaining_premises
-{
+    terminates by remaining_premises {
     match remaining_premises == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -552,8 +544,7 @@ machine decode_progress_routes(
     bytes: @[u8],
     remaining_routes: u64
 ) -> u8
-    terminates by remaining_routes
-{
+    terminates by remaining_routes {
     match remaining_routes == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {

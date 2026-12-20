@@ -27,8 +27,7 @@ public machine trace(
     slot: u64,
     path: @mutable Projection
 ) -> bool
-    terminates by slot
-{
+    terminates by slot {
     transition {
         slot >= program.insts.length || slot >= (program.inst_count as u64) -> false,
         _ -> {
@@ -170,8 +169,7 @@ public machine append_path(
     remaining: u64,
     omit_leaf: bool
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     let at: u64 = input.path_seg_count;
     transition {
         remaining == 0 || (remaining == 1 && omit_leaf) -> true,
@@ -323,8 +321,7 @@ public machine lend(
     slot: u64,
     input: @mutable |codec|::CanonicalPublishInput
 ) -> Place
-    requires slot < program.insts.length
-{
+    requires slot < program.insts.length {
     let invalid: Place = Place { .. };
     let loan: |ir|::LoweredInst = program.insts[slot];
     let source: u64 = loan.arg_a as u64;
@@ -396,6 +393,7 @@ public machine lend(
             }
         }
     }
+
     machine permits_loan(
         typed: @|types|::TypedSyntaxSideTable,
         local: |ir|::LoweredLocal,

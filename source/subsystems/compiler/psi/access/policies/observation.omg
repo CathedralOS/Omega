@@ -34,8 +34,7 @@ public machine demand_stable(
     write: bool,
     swap: bool
 ) -> ObservationDemand
-    reaches none
-{
+    reaches none {
     ObservationDemand {
         kind: DEMAND_STABLE,
         stable_read: read,
@@ -52,8 +51,7 @@ public machine demand_external(
     read: u8,
     write: bool
 ) -> ObservationDemand
-    reaches none
-{
+    reaches none {
     ObservationDemand {
         kind: DEMAND_EXTERNAL,
         stable_read: false,
@@ -69,8 +67,7 @@ public machine demand_external(
 public machine demand_atomic(
     ops: |fld|::AtomicPermissions
 ) -> ObservationDemand
-    reaches none
-{
+    reaches none {
     ObservationDemand {
         kind: DEMAND_ATOMIC,
         stable_read: false,
@@ -87,8 +84,7 @@ public machine demand_same(
     a: ObservationDemand,
     b: ObservationDemand
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition a.kind != b.kind {
         true -> false,
         _ -> {
@@ -105,8 +101,7 @@ public machine demand_same(
 public machine demand_any(
     d: ObservationDemand
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition {
         d.kind == DEMAND_STABLE -> (d.stable_read || d.stable_take || d.stable_write || d.stable_swap),
         d.kind == DEMAND_EXTERNAL -> (d.ext_read != |fld|::EXT_READ_NONE || d.ext_write),
@@ -117,8 +112,7 @@ public machine demand_any(
 public machine demand_stored_permissions(
     d: ObservationDemand
 ) -> StoredObservationPermissions
-    reaches none
-{
+    reaches none {
     transition {
         d.kind == DEMAND_STABLE -> {
             let tag: u8 = match d.stable_swap {
@@ -165,8 +159,7 @@ public machine demand_from_stored_permissions(
     tag: u8,
     flags: |fld|::AccessPermissions
 ) -> ObservationDemandResult
-    reaches none
-{
+    reaches none {
     let has_atomic: bool = |fld|::atomic_perms_any(flags.atomic);
     transition {
         flags.swap -> ObservationDemandResult {
@@ -203,8 +196,7 @@ public machine demand_cmp(
     a: ObservationDemand,
     b: ObservationDemand
 ) -> u8
-    reaches none
-{
+    reaches none {
     let sa: StoredObservationPermissions = demand_stored_permissions(a);
     let sb: StoredObservationPermissions = demand_stored_permissions(b);
     transition {

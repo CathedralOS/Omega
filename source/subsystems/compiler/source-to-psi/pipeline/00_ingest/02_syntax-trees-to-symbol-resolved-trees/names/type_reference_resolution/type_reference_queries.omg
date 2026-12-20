@@ -29,8 +29,7 @@ public machine unwrap_type_reference_carrier_symbol(
     root_node: u32,
     remaining_steps: u32
 ) -> u32
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition remaining_steps == 0u32 || (root_node as u64) >= nodes.length {
         true -> QUERY_ABSENT,
         false -> {
@@ -96,8 +95,7 @@ public machine lookup_cleanup_machine(
         selected: |symbols|::SymbolHandle,
         parent: |symbols|::SymbolHandle
     ) -> |symbols|::SymbolHandle
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 || index == 0 || (index as u64) > table.rows.length || index > selected.arena_index -> selected,
             table.rows[(index - 1u32) as u64].kind == |kinds|::KIND_STATE ->

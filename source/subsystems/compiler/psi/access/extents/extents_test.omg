@@ -27,8 +27,7 @@ public trait PsiAccessExtentsTests {
 public data ExtentsTestFn = machine(bufs: @mutable ExtentsTestBufs) crashes? Trap;
 
 public machine with_extents_bufs<const Test: ExtentsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: ExtentsTestBufs;
     Test(@mutable bufs);
 }
@@ -36,17 +35,17 @@ public machine with_extents_bufs<const Test: ExtentsTestFn>()
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
     }
+
     machine ok() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -94,8 +93,7 @@ public machine test_normalized_identities_and_interpretation_wire(
     bufs: @mutable ExtentsTestBufs
 )
     satisfies PsiAccessExtentsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Reserved zero identity and out-of-range tags are refused.
     require_true(|ex|::extent_identity_new(|ex|::EXT_ID_ADDRESS_SPACE, 0u64).err == |ex|::EXT_ERR_ZERO_IDENTITY);
     require_true(|ex|::extent_identity_new(0u8, 42u64).err == |ex|::EXT_ERR_UNKNOWN_TAG);
@@ -149,8 +147,7 @@ public machine test_extent_rights_sorted_set_operations(
     bufs: @mutable ExtentsTestBufs
 )
     satisfies PsiAccessExtentsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |ex|::extent_rights_init(@mutable bufs.rights_a);
     |ex|::extent_rights_init(@mutable bufs.rights_b);
 
@@ -186,8 +183,7 @@ public machine test_fail_closed_wire_atomicity_and_noncanonical_rights(
     bufs: @mutable ExtentsTestBufs
 )
     satisfies PsiAccessExtentsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Unknown tag outranks zero identity in extent_identity_write.
     let bad_tag: |ex|::NormalizedExtentIdentity = |ex|::NormalizedExtentIdentity { tag: 0u8, identity: 0u64 };
     |rw|::rw_init(@mutable bufs.writer, |lim|::record_limits_default());

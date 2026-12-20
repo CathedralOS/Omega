@@ -101,8 +101,7 @@ machine mark_graph_flags_loop(
     has_direct_caller: @mutable [bool]
 )
     requires idx <= edges.length && node_count <= has_self_loop.length && node_count <= has_direct_caller.length
-    terminates by edges.length - idx
-{
+    terminates by edges.length - idx {
     transition idx < edges.length {
         true -> {
             let e: CallEdge = edges[idx];
@@ -139,8 +138,7 @@ machine find_next_edge(
 ) -> u64
     requires scan <= edges.length
     ensures result <= edges.length
-    terminates by edges.length - scan
-{
+    terminates by edges.length - scan {
     transition scan < edges.length {
         true -> {
             let e: CallEdge = edges[scan];
@@ -163,8 +161,7 @@ machine pop_scc_loop(
 ) -> u64
     requires tarjan_len <= tarjan_stack.length && scc_len <= scc_buf.length
     ensures result <= tarjan_len
-    terminates by tarjan_len
-{
+    terminates by tarjan_len {
     transition tarjan_len > 0u64 {
         true -> {
             let next_len: u64 = tarjan_len - 1u64;
@@ -201,8 +198,7 @@ machine sift_down_u32_slice(
     heap_count: u64
 )
     requires heap_count <= values.length && root_index < heap_count
-    terminates by heap_count - root_index
-{
+    terminates by heap_count - root_index {
     let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -238,8 +234,7 @@ machine build_u32_slice_heap(
     value_count: u64
 )
     requires value_count <= values.length && remaining_roots <= value_count
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -255,8 +250,7 @@ machine drain_u32_slice_heap(
     heap_count: u64
 )
     requires heap_count <= values.length
-    terminates by heap_count
-{
+    terminates by heap_count {
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -274,8 +268,7 @@ machine sort_u32_slice_heapsort(
     values: @mutable [u32],
     value_count: u64
 )
-    requires value_count <= values.length
-{
+    requires value_count <= values.length {
     match value_count <= 1u64 {
         true -> {},
         false -> {
@@ -294,8 +287,7 @@ machine emit_cycle_scc_loop(
 ) -> u64
     requires scc_len <= scc_buf.length && idx <= scc_len && out_len <= out.length
     ensures result <= out.length
-    terminates by scc_len - idx
-{
+    terminates by scc_len - idx {
     transition idx < scc_len {
         true -> {
             match out_len < out.length {
@@ -343,8 +335,7 @@ machine tarjan_dfs_loop(
         && call_len <= call_stack.length
         && out_len <= out.length
     ensures result <= out.length
-    terminates by budget
-{
+    terminates by budget {
     transition budget > 0u64 && call_len > 0u64 {
         true -> {
             let top_idx: u64 = call_len - 1u64;
@@ -596,8 +587,7 @@ machine tarjan_roots_loop(
         && node_count <= on_stack.length
         && out_len <= out.length
     ensures result <= out.length
-    terminates by node_count - start
-{
+    terminates by node_count - start {
     transition start < node_count {
         true -> {
             let ni: u32 = $next_index;
@@ -680,8 +670,7 @@ machine init_bool_false(
     idx: u64
 )
     requires len <= buf.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         true -> {
             buf[idx] = false;
@@ -697,8 +686,7 @@ machine init_u32_unvisited(
     idx: u64
 )
     requires len <= buf.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         true -> {
             buf[idx] = UNVISITED;
@@ -720,8 +708,7 @@ machine call_edges_in_bounds(
     idx: u64
 ) -> bool
     requires idx <= edges.length
-    terminates by edges.length - idx
-{
+    terminates by edges.length - idx {
     transition idx < edges.length {
         true -> {
             let e: CallEdge = edges[idx];
@@ -750,8 +737,7 @@ public machine compute_call_graph_order_into(
     call_stack_scratch: @mutable [TarjanFrame],
     scc_buf_scratch: @mutable [u32]
 ) -> u64
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     match node_count > 1048576u64 || node_count > functions.length || out.length < node_count || edges.length > 1048576u64 || has_self_loop_scratch.length < node_count
             || has_direct_caller_scratch.length < node_count || indices_scratch.length < node_count || lowlink_scratch.length < node_count || on_stack_scratch.length < node_count
             || tarjan_stack_scratch.length < node_count || call_stack_scratch.length < node_count || scc_buf_scratch.length < node_count || !call_edges_in_bounds(
@@ -800,8 +786,7 @@ public machine compute_call_graph_order(
     out: @mutable [CallGraphOrderEntry]
 ) -> u64
     requires node_count <= 128u64 && node_count <= functions.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     mutable has_self_loop: [bool; 128];
     mutable has_direct_caller: [bool; 128];
     mutable indices: [u32; 128];
@@ -849,8 +834,7 @@ machine lookup_callee_clobbers(
 ) -> u64
     requires idx <= table.length
     ensures result <= table.length
-    terminates by table.length - idx
-{
+    terminates by table.length - idx {
     transition idx < table.length {
         true -> {
             match table[idx].callee_id == callee_id {
@@ -870,8 +854,7 @@ machine accumulate_inst_clobbers_loop(
     acc: UnitMask128
 ) -> UnitMask128
     requires idx <= insts.length
-    terminates by insts.length - idx
-{
+    terminates by insts.length - idx {
     transition idx < insts.length {
         true -> {
             let inst: InstClobberDesc = insts[idx];
@@ -956,8 +939,7 @@ machine filter_views_loop(
 ) -> FilterViewsResult
     requires idx <= base_views.length && written <= out.length
     ensures result.count <= out.length
-    terminates by base_views.length - idx
-{
+    terminates by base_views.length - idx {
     transition idx < base_views.length {
         true -> {
             let v: ViewUnitDesc = base_views[idx];
@@ -987,8 +969,7 @@ machine copy_u16_slice_loop(
 ) -> u64
     requires idx <= src.length && src.length <= out.length
     ensures result <= out.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     transition idx < src.length {
         true -> {
             out[idx] = src[idx];
@@ -1008,8 +989,7 @@ public machine refine_span_candidates(
     original_candidates: @[u16],
     out: @mutable [u16]
 ) -> u64
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     let filtered: FilterViewsResult = filter_views_loop(base_views, blocked, is_write, 0u64, out, 0u64);
     match filtered.ok && filtered.count > 0u64 {
         true -> filtered.count,
@@ -1037,8 +1017,7 @@ public machine build_call_graph_csr(
         && node_count < adj_offsets.length
         && node_count <= cursors.length
         && edges.length <= adj_targets.length
-        && edges.length <= 1048576u64
-{
+        && edges.length <= 1048576u64 {
     match call_edges_in_bounds(node_count, edges, 0u64) {
         false -> {
             zero_offsets(node_count, adj_offsets, 0u64);
@@ -1059,8 +1038,7 @@ public machine build_call_graph_csr(
         node_index: u64
     )
         requires node_count < adj_offsets.length && node_index <= node_count + 1u64
-        terminates by node_count + 1u64 - node_index
-    {
+        terminates by node_count + 1u64 - node_index {
         transition node_index <= node_count {
             false -> {},
             true -> {
@@ -1076,8 +1054,7 @@ public machine build_call_graph_csr(
         node_index: u64
     )
         requires node_count <= cursors.length && node_index <= node_count
-        terminates by node_count - node_index
-    {
+        terminates by node_count - node_index {
         transition node_index < node_count {
             false -> {},
             true -> {
@@ -1095,8 +1072,7 @@ public machine build_call_graph_csr(
         total_edges: u64
     ) -> u64
         requires node_count <= counts.length && edge_index <= edges.length && edges.length <= 1048576u64 && total_edges <= edge_index
-        terminates by edges.length - edge_index
-    {
+        terminates by edges.length - edge_index {
         transition edge_index < edges.length {
             false -> total_edges,
             true -> {
@@ -1127,8 +1103,7 @@ public machine build_call_graph_csr(
         running_offset: u64
     )
         requires node_count < adj_offsets.length && node_count <= cursors.length && node_index <= node_count && running_offset <= 1048576u64
-        terminates by node_count - node_index
-    {
+        terminates by node_count - node_index {
         transition node_index < node_count {
             false -> {
                 adj_offsets[node_count] = running_offset;
@@ -1154,8 +1129,7 @@ public machine build_call_graph_csr(
         edge_index: u64
     )
         requires node_count <= cursors.length && edge_index <= edges.length
-        terminates by edges.length - edge_index
-    {
+        terminates by edges.length - edge_index {
         transition edge_index < edges.length {
             false -> {},
             true -> {
@@ -1197,8 +1171,7 @@ public machine compute_csr_sccs_with_scratch(
     tarjan_stack: @mutable [u32],
     frames: @mutable [TarjanFrame]
 ) -> bool
-    requires node_count < adj_offsets.length && node_count <= component_root.length && node_count <= component_size.length
-{
+    requires node_count < adj_offsets.length && node_count <= component_root.length && node_count <= component_size.length {
     zero_outputs(node_count, component_root, component_size, 0u64);
     let scratch_ok: bool = node_count <= 4294967294u64 && node_count <= indices.length && node_count <= lowlink.length && node_count <= on_stack.length
         && node_count <= tarjan_stack.length && node_count <= frames.length && adj_targets.length <= 18446744073709551614u64 - node_count * 2u64;
@@ -1249,8 +1222,7 @@ public machine compute_csr_sccs_with_scratch(
         idx: u64
     ) -> bool
         requires count < offsets.length && idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             false -> offsets[count] <= target_len,
             true ->
@@ -1267,8 +1239,7 @@ public machine compute_csr_sccs_with_scratch(
         idx: u64
     ) -> bool
         requires idx <= targets.length
-        terminates by targets.length - idx
-    {
+        terminates by targets.length - idx {
         transition idx < targets.length {
             false -> true,
             true ->
@@ -1286,8 +1257,7 @@ public machine compute_csr_sccs_with_scratch(
         idx: u64
     )
         requires count <= roots.length && count <= sizes.length && idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             true -> {
                 roots[idx] = 0u32;
@@ -1314,8 +1284,7 @@ public machine compute_csr_sccs_with_scratch(
             && node_idx < adj_offsets.length
             && node_idx < indices.length
             && node_idx < lowlink.length
-            && node_idx < on_stack.length
-    {
+            && node_idx < on_stack.length {
         let top: u64 = $tarjan_len;
         let ftop: u64 = $frame_len;
         let stamp: u32 = $next_index;
@@ -1346,8 +1315,7 @@ public machine compute_csr_sccs_with_scratch(
         remaining: u64
     ) -> bool
         requires node_count <= on_stack.length && node_count <= component_root.length && node_count <= component_size.length
-        terminates by remaining
-    {
+        terminates by remaining {
         let depth: u64 = $tarjan_len;
         transition remaining > 0u64 && depth > 0u64 && depth <= tarjan_stack.length {
             true -> {
@@ -1403,8 +1371,7 @@ public machine compute_csr_sccs_with_scratch(
             && node_count <= on_stack.length
             && node_count <= tarjan_stack.length
             && node_count <= frames.length
-        terminates by remaining
-    {
+        terminates by remaining {
         let fcount: u64 = $frame_len;
         transition {
             fcount == 0u64 -> true,
@@ -1539,8 +1506,7 @@ public machine compute_csr_sccs_with_scratch(
             && node_count <= on_stack.length
             && node_count <= tarjan_stack.length
             && node_count <= frames.length
-        terminates by node_count - root_idx
-    {
+        terminates by node_count - root_idx {
         transition root_idx < node_count {
             true -> {
                 let root_ok: bool = match indices[root_idx] == UNVISITED {
@@ -1604,8 +1570,7 @@ public machine compute_csr_sccs(
     component_root: @mutable [u32],
     component_size: @mutable [u32]
 ) -> bool
-    requires node_count <= 512u64 && node_count < adj_offsets.length && node_count <= component_root.length && node_count <= component_size.length
-{
+    requires node_count <= 512u64 && node_count < adj_offsets.length && node_count <= component_root.length && node_count <= component_size.length {
     mutable indices: [u32; 512];
     mutable lowlink: [u32; 512];
     mutable on_stack: [bool; 512];

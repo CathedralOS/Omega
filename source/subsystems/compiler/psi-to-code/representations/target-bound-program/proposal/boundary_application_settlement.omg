@@ -52,8 +52,7 @@ machine find_native_candidate_loop(
     found_idx: u64
 ) -> u64
     requires binding_count <= bindings.length && binding_count <= 1000000u64 && idx <= binding_count && found_count <= idx && found_idx <= binding_count
-    terminates by binding_count - idx
-{
+    terminates by binding_count - idx {
     transition (idx >= binding_count) {
         true -> {
             transition (found_count == 0u64) {
@@ -85,8 +84,7 @@ machine count_calling_by_abi_loop(
     acc: u64
 ) -> u64
     requires calling_count <= calling.length && idx <= calling_count && acc <= idx
-    terminates by calling_count - idx
-{
+    terminates by calling_count - idx {
     transition (idx >= calling_count) {
         true -> acc,
         false -> {
@@ -118,8 +116,7 @@ machine validate_demand_kinds_loop(
     idx: u64
 ) -> bool
     requires demand_count <= demands.length && idx <= demand_count
-    terminates by demand_count - idx
-{
+    terminates by demand_count - idx {
     transition (idx >= demand_count) {
         true -> true,
         false -> {
@@ -138,8 +135,7 @@ machine project_opaque_loop(
     acc: u64
 ) -> OpaqueProjectionResult
     requires calling_count <= calling.length && idx <= calling_count
-    terminates by calling_count - idx
-{
+    terminates by calling_count - idx {
     transition (idx >= calling_count) {
         true -> OpaqueProjectionResult { status: BAS_OK, count: acc },
         false -> {
@@ -165,8 +161,7 @@ machine copy_all_provider_demands_loop(
     provider_ops: @mutable [u64]
 )
     requires demand_count <= demands.length && demand_count <= provider_ops.length && idx <= demand_count
-    terminates by demand_count - idx
-{
+    terminates by demand_count - idx {
     transition (idx >= demand_count) {
         true -> {},
         false -> {
@@ -198,8 +193,7 @@ machine split_demands_loop(
         && idx <= demand_count
         && native_len <= native_ops.length
         && provider_len <= provider_ops.length
-    terminates by demand_count - idx
-{
+    terminates by demand_count - idx {
     transition (idx >= demand_count) {
         true -> {
             let opaque_res: OpaqueProjectionResult = project_opaque_loop(calling, calling_count, 0u64, 0u64);
@@ -373,8 +367,7 @@ public machine settle_boundary_applications(
         && demand_count <= out_provider_ops.length
         && binding_count <= bindings.length
         && binding_count <= 1000000u64
-        && calling_count <= calling.length
-{
+        && calling_count <= calling.length {
     transition (demands_terminal_psi != artifact_semantic_psi) {
         true ->
             BoundarySettlementOutcome {

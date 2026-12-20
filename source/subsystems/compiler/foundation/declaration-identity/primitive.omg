@@ -25,16 +25,14 @@ public data PrimResult [copy] {
 public machine prim_simple(
     tag: u8
 ) -> PrimitiveType
-    reaches none
-{
+    reaches none {
     PrimitiveType { tag: tag, int_width: 0u16, int_signed: false }
 }
 
 public machine prim_integer(
     carrier: |bi|::FixedInteger
 ) -> PrimitiveType
-    reaches none
-{
+    reaches none {
     PrimitiveType {
         tag: PRIM_INTEGER,
         int_width: carrier.width,
@@ -45,8 +43,7 @@ public machine prim_integer(
 public machine prim_unbounded_integer(
     signed: bool
 ) -> PrimitiveType
-    reaches none
-{
+    reaches none {
     PrimitiveType {
         tag: PRIM_UNBOUNDED_INTEGER,
         int_width: 0u16,
@@ -56,23 +53,20 @@ public machine prim_unbounded_integer(
 
 public machine prim_u8(
 ) -> PrimitiveType
-    reaches none
-{
+    reaches none {
     PrimitiveType { tag: PRIM_INTEGER, int_width: 8u16, int_signed: false }
 }
 
 public machine prim_u64(
 ) -> PrimitiveType
-    reaches none
-{
+    reaches none {
     PrimitiveType { tag: PRIM_INTEGER, int_width: 64u16, int_signed: false }
 }
 
 public machine prim_from_builtin_atom(
     atom: |bi|::BuiltinTypeAtom
 ) -> PrimResult
-    reaches none
-{
+    reaches none {
     match atom.tag {
         0u8 -> PrimResult { found: true, prim: prim_simple(PRIM_BOOL) },
         1u8 -> PrimResult {
@@ -94,8 +88,7 @@ public machine prim_from_builtin_atom(
 public machine prim_fixed_integer(
     ty: PrimitiveType
 ) -> |bi|::ParseFixedInt
-    reaches none
-{
+    reaches none {
     transition ty.tag == PRIM_INTEGER {
         true -> |bi|::ParseFixedInt {
                 found: true,
@@ -111,64 +104,56 @@ public machine prim_fixed_integer(
 public machine prim_is_integer(
     ty: PrimitiveType
 ) -> bool
-    reaches none
-{
+    reaches none {
     ty.tag == PRIM_INTEGER || ty.tag == PRIM_UNBOUNDED_INTEGER
 }
 
 public machine prim_is_fixed_integer(
     ty: PrimitiveType
 ) -> bool
-    reaches none
-{
+    reaches none {
     ty.tag == PRIM_INTEGER
 }
 
 public machine prim_is_signed_integer(
     ty: PrimitiveType
 ) -> bool
-    reaches none
-{
+    reaches none {
     (ty.tag == PRIM_INTEGER || ty.tag == PRIM_UNBOUNDED_INTEGER) && ty.int_signed
 }
 
 public machine prim_is_unsigned_integer(
     ty: PrimitiveType
 ) -> bool
-    reaches none
-{
+    reaches none {
     (ty.tag == PRIM_INTEGER || ty.tag == PRIM_UNBOUNDED_INTEGER) && !ty.int_signed
 }
 
 public machine prim_accepts_range_constraint(
     ty: PrimitiveType
 ) -> bool
-    reaches none
-{
+    reaches none {
     ty.tag == PRIM_F32 || ty.tag == PRIM_F64 || ty.tag == PRIM_INTEGER || ty.tag == PRIM_UNBOUNDED_INTEGER || ty.tag == PRIM_ADDR
 }
 
 public machine prim_accepts_finite_constraint(
     ty: PrimitiveType
 ) -> bool
-    reaches none
-{
+    reaches none {
     ty.tag == PRIM_F32 || ty.tag == PRIM_F64
 }
 
 public machine prim_accepts_integer_literal(
     ty: PrimitiveType
 ) -> bool
-    reaches none
-{
+    reaches none {
     prim_accepts_range_constraint(ty) && !prim_accepts_finite_constraint(ty)
 }
 
 public machine prim_accepts_float_literal(
     ty: PrimitiveType
 ) -> bool
-    reaches none
-{
+    reaches none {
     ty.tag == PRIM_F32 || ty.tag == PRIM_F64
 }
 
@@ -176,8 +161,7 @@ public machine prim_accepts_float_literal(
 public machine prim_scalar_byte_size(
     ty: PrimitiveType
 ) -> u64
-    reaches none
-{
+    reaches none {
     match ty.tag {
         0u8 -> 1u64,
         1u8 -> 4u64,
@@ -193,8 +177,7 @@ public machine prim_format_name(
     ty: PrimitiveType,
     out: @mutable [u8]
 ) -> u64
-    reaches none
-{
+    reaches none {
     match ty.tag {
         0u8 -> |bi|::atom_identity(|bi|::atom_simple(|bi|::ATOM_BOOL), out),
         1u8 -> |bi|::atom_identity(|bi|::atom_simple(|bi|::ATOM_F32), out),
@@ -205,22 +188,22 @@ public machine prim_format_name(
         6u8 -> |bi|::atom_identity(|bi|::atom_unbounded_integer(ty.int_signed), out),
         _ -> 0u64
     }
+
     machine copy_sel(
         out: @mutable [u8]
     ) -> u64
-        reaches none
-    {
+        reaches none {
         transition out.length >= 8u64 {
             true -> wr_sel(out),
             _ -> 0u64
         }
     }
+
     machine wr_sel(
         out: @mutable [u8]
     ) -> u64
         requires out.length >= 8u64
-        reaches none
-    {
+        reaches none {
         out[0] = 115u8;
         out[1] = 101u8;
         out[2] = 108u8;

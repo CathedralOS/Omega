@@ -173,8 +173,7 @@ public machine remap_symbol_handle(
         local_handle: u64
     ) -> RemapResult
         requires binding_index <= bindings.length
-        terminates by bindings.length - binding_index
-    {
+        terminates by bindings.length - binding_index {
         transition binding_index < bindings.length {
             false -> RemapResult { status: COMP_ERR_MISSING_SYMBOL_BINDING, linked_handle: 0u64 },
             true -> {
@@ -203,8 +202,7 @@ public machine symbol_bindings_sorted(
         idx: u64
     ) -> bool
         requires idx >= 1u64 && idx <= local_handles.length
-        terminates by local_handles.length - idx
-    {
+        terminates by local_handles.length - idx {
         transition idx < local_handles.length {
             false -> true,
             true ->
@@ -226,8 +224,7 @@ public machine remap_symbol_handle_soa(
     local_handle: u64,
     is_sorted: bool
 ) -> RemapResult
-    requires local_handles.length == linked_handles.length
-{
+    requires local_handles.length == linked_handles.length {
     match local_handle < local_handles.length {
         true ->
             match local_handles[local_handle] == local_handle {
@@ -243,8 +240,7 @@ public machine remap_symbol_handle_soa(
         local_handle: u64,
         is_sorted: bool
     ) -> RemapResult
-        requires local_handles.length == linked_handles.length
-    {
+        requires local_handles.length == linked_handles.length {
         match is_sorted {
             true -> {
                 let idx: u64 = lower_bound(local_handles, 0u64, local_handles.length, local_handle);
@@ -269,8 +265,7 @@ public machine remap_symbol_handle_soa(
     ) -> u64
         requires lo <= local_handles.length && len <= local_handles.length - lo
         ensures result <= local_handles.length
-        terminates by len
-    {
+        terminates by len {
         transition len == 0u64 {
             true -> lo,
             false -> {
@@ -296,8 +291,7 @@ public machine remap_symbol_handle_soa(
         local_handle: u64
     ) -> RemapResult
         requires local_handles.length == linked_handles.length && idx <= local_handles.length
-        terminates by local_handles.length - idx
-    {
+        terminates by local_handles.length - idx {
         transition idx < local_handles.length {
             false -> RemapResult { status: COMP_ERR_MISSING_SYMBOL_BINDING, linked_handle: 0u64 },
             true ->
@@ -322,8 +316,7 @@ public machine require_definitions(
         row_index: u64
     ) -> u32
         requires row_index <= function_symbols.length
-        terminates by function_symbols.length - row_index
-    {
+        terminates by function_symbols.length - row_index {
         transition row_index < function_symbols.length {
             false -> COMP_OK,
             true -> {
@@ -353,8 +346,7 @@ machine demand_list_contains(
     demand_len: u64,
     identity: u64
 ) -> bool
-    requires demand_len <= demands.length
-{
+    requires demand_len <= demands.length {
     scan(demands, 0u64, demand_len, identity)
 
     machine scan(
@@ -364,8 +356,7 @@ machine demand_list_contains(
         identity: u64
     ) -> bool
         requires demand_index <= demand_len && demand_len <= demands.length
-        terminates by demand_len - demand_index
-    {
+        terminates by demand_len - demand_index {
         transition demand_index < demand_len {
             false -> false,
             true -> {
@@ -390,8 +381,7 @@ machine find_private_object_index(
         identity: u64
     ) -> u64
         requires object_index <= private_objects.length
-        terminates by private_objects.length - object_index
-    {
+        terminates by private_objects.length - object_index {
         transition object_index < private_objects.length {
             false -> private_objects.length,
             true -> {
@@ -421,8 +411,7 @@ machine append_unique_demands(
     ref_len: u64
 ) -> AppendDemandsResult
     requires demand_len <= demands.length && ref_len <= refs.length
-    ensures result.demand_len >= demand_len && result.demand_len <= demands.length
-{
+    ensures result.demand_len >= demand_len && result.demand_len <= demands.length {
     append_one(demands, demand_len, refs, 0u64, ref_len)
 
     machine append_one(
@@ -434,8 +423,7 @@ machine append_unique_demands(
     ) -> AppendDemandsResult
         requires demand_len <= demands.length && ref_index <= ref_len && ref_len <= refs.length
         ensures result.demand_len >= demand_len && result.demand_len <= demands.length
-        terminates by ref_len - ref_index
-    {
+        terminates by ref_len - ref_index {
         transition ref_index < ref_len {
             false -> AppendDemandsResult { overflow: false, demand_len: demand_len },
             true -> {
@@ -514,8 +502,7 @@ public machine validate_private_object_composition_with_scratch(
     ) -> ExpandDemandsResult
         requires next_demand <= demand_len && demand_len <= demands.length
         ensures result.demand_len <= demands.length
-        terminates by demands.length - next_demand
-    {
+        terminates by demands.length - next_demand {
         transition next_demand < demand_len {
             false -> ExpandDemandsResult { status: COMP_OK, demand_len: demand_len },
             true -> {
@@ -549,8 +536,7 @@ public machine validate_private_object_composition_with_scratch(
         object_index: u64
     ) -> u32
         requires demand_len <= demands.length && object_index <= private_objects.length
-        terminates by private_objects.length - object_index
-    {
+        terminates by private_objects.length - object_index {
         transition object_index < private_objects.length {
             false -> COMP_OK,
             true -> {
@@ -573,8 +559,7 @@ public machine validate_private_object_composition_with_scratch(
         earlier_index: u64
     ) -> bool
         requires earlier_index <= target_index && target_index < private_objects.length
-        terminates by target_index - earlier_index
-    {
+        terminates by target_index - earlier_index {
         transition earlier_index < target_index {
             false -> false,
             true -> {
@@ -593,8 +578,7 @@ public machine validate_private_object_composition_with_scratch(
         linked_windows_hash: u64
     ) -> u32
         requires object_index <= private_objects.length
-        terminates by private_objects.length - object_index
-    {
+        terminates by private_objects.length - object_index {
         transition object_index < private_objects.length {
             false -> COMP_OK,
             true -> {
@@ -635,8 +619,7 @@ machine find_private_object_index_csr(
         identity: u64
     ) -> u64
         requires object_index <= private_objects.length
-        terminates by private_objects.length - object_index
-    {
+        terminates by private_objects.length - object_index {
         transition object_index < private_objects.length {
             false -> private_objects.length,
             true -> {
@@ -703,8 +686,7 @@ public machine validate_private_object_composition_csr(
     ) -> ExpandDemandsResult
         requires next_demand <= demand_len && demand_len <= demands.length
         ensures result.demand_len <= demands.length
-        terminates by demands.length - next_demand
-    {
+        terminates by demands.length - next_demand {
         transition next_demand < demand_len {
             false -> ExpandDemandsResult { status: COMP_OK, demand_len: demand_len },
             true -> {
@@ -752,8 +734,7 @@ public machine validate_private_object_composition_csr(
         object_index: u64
     ) -> u32
         requires demand_len <= demands.length && object_index <= private_objects.length
-        terminates by private_objects.length - object_index
-    {
+        terminates by private_objects.length - object_index {
         transition object_index < private_objects.length {
             false -> COMP_OK,
             true -> {
@@ -776,8 +757,7 @@ public machine validate_private_object_composition_csr(
         earlier_index: u64
     ) -> bool
         requires earlier_index <= target_index && target_index < private_objects.length
-        terminates by target_index - earlier_index
-    {
+        terminates by target_index - earlier_index {
         transition earlier_index < target_index {
             false -> false,
             true -> {
@@ -796,8 +776,7 @@ public machine validate_private_object_composition_csr(
         linked_windows_hash: u64
     ) -> u32
         requires object_index <= private_objects.length
-        terminates by private_objects.length - object_index
-    {
+        terminates by private_objects.length - object_index {
         transition object_index < private_objects.length {
             false -> COMP_OK,
             true -> {

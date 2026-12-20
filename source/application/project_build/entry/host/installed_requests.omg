@@ -83,8 +83,7 @@ machine same_fingerprint(
     at: u64
 ) -> bool
     requires at <= 32
-    terminates by 32 - at
-{
+    terminates by 32 - at {
     transition {
         at == 32 -> true,
         left[at] != right[at] -> false,
@@ -157,8 +156,7 @@ machine collect(
     index: u64
 ) -> bool
     requires index <= source_calls.length
-    terminates by source_calls.length - index
-{
+    terminates by source_calls.length - index {
     transition {
         index == source_calls.length -> true,
         index >= calls.length -> false,

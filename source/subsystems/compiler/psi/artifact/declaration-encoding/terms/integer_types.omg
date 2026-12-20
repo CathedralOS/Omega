@@ -44,8 +44,7 @@ public data IntegerLookupResult [copy] {
 
 public machine encoded_integer_types_new(
 ) -> EncodedIntegerTypesTable
-    reaches none
-{
+    reaches none {
     mutable tbl: EncodedIntegerTypesTable;
     tbl.len = 0u64;
     tbl
@@ -54,8 +53,7 @@ public machine encoded_integer_types_new(
 machine int_key_pack(
     spec: IntegerTypeSpec
 ) -> u32
-    reaches none
-{
+    reaches none {
     (((spec.sign as u32) <<% 24u32) | ((spec.width_kind as u32) <<% 16u32)) | (spec.bits as u32)
 }
 
@@ -65,8 +63,7 @@ public machine valid_closed_width(
     address: bool,
     bits: u16
 ) -> bool
-    reaches none
-{
+    reaches none {
     match address {
         true -> bits >= 1 && bits <= 128,
         false -> bits >= 1 && bits <= 4096
@@ -76,8 +73,7 @@ public machine valid_closed_width(
 machine int_close(
     spec: IntegerTypeSpec
 ) -> IntegerLookupResult
-    reaches none
-{
+    reaches none {
     let address: bool = spec.width_kind == INT_WIDTH_ADDRESS;
     let valid_kind: bool = match address {
         true -> spec.sign == INT_SIGN_UNSIGNED,
@@ -100,8 +96,7 @@ machine int_lower_bound(
 ) -> u64
     requires entry_count <= entries.length
     ensures result <= entry_count
-    reaches none
-{
+    reaches none {
     match entry_count == 0u64 {
         true -> 0u64,
         _ -> {
@@ -132,8 +127,7 @@ machine int_lower_bound(
         requires entry_count <= entries.length && low_index <= entry_count && remaining_span <= entry_count - low_index
         ensures result <= entry_count
         reaches none
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
@@ -161,8 +155,7 @@ machine int_shift(
 )
     requires insert_index <= slot_index && slot_index < INT_MAX_TYPES
     reaches none
-    terminates by slot_index - insert_index
-{
+    terminates by slot_index - insert_index {
     transition slot_index > insert_index {
         true -> {
             tbl.entries[slot_index] = tbl.entries[slot_index - 1u64];
@@ -176,8 +169,7 @@ public machine encoded_integer_types_record(
     tbl: @mutable EncodedIntegerTypesTable,
     integer: IntegerTypeSpec
 ) -> u8
-    reaches none
-{
+    reaches none {
     transition integer.width_kind == INT_WIDTH_UNBOUNDED {
         true ->
             match integer.bits == 0 && (integer.sign == INT_SIGN_UNSIGNED || integer.sign == INT_SIGN_SIGNED) {
@@ -230,8 +222,7 @@ machine copy_integer_entries(
 )
     requires dst_start <= INT_MAX_TYPES && entry_count <= INT_MAX_TYPES - dst_start && entry_count <= src.length && entry_index <= entry_count
     reaches none
-    terminates by entry_count - entry_index
-{
+    terminates by entry_count - entry_index {
     transition entry_index < entry_count {
         true -> {
             dst.entries[dst_start + entry_index] = src[entry_index];
@@ -259,8 +250,7 @@ machine merge_sorted_entries(
     requires left_count <= INT_MAX_TYPES && left_rem <= left_count && right_count <= INT_MAX_TYPES && right_rem <= right_count && merged_count <= merged.length
     ensures result.merged_count <= merged.length
     reaches none
-    terminates by merged.length - merged_count
-{
+    terminates by merged.length - merged_count {
     let left_index: u64 = left_count - left_rem;
     let right_index: u64 = right_count - right_rem;
     transition left_rem > 0u64 || right_rem > 0u64 {
@@ -339,8 +329,7 @@ public machine encoded_integer_types_merge(
     dst: @mutable EncodedIntegerTypesTable,
     src: @EncodedIntegerTypesTable
 ) -> u8
-    reaches none
-{
+    reaches none {
     let dst_count: u64 = dst.len;
     let src_count: u64 = src.len;
     match dst_count <= INT_MAX_TYPES && src_count <= INT_MAX_TYPES {
@@ -397,8 +386,7 @@ public machine encoded_integer_types_lookup(
     tbl: @EncodedIntegerTypesTable,
     integer: IntegerTypeSpec
 ) -> IntegerLookupResult
-    reaches none
-{
+    reaches none {
     transition integer.width_kind == INT_WIDTH_UNBOUNDED {
         true ->
             IntegerLookupResult {

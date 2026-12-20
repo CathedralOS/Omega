@@ -221,8 +221,7 @@ public machine sort_dedup_atomic_writes(
     count: u64
 ) -> u64
     requires count <= buf.length
-    ensures result <= count && result <= buf.length
-{
+    ensures result <= count && result <= buf.length {
     |ac|::sort_dedup_writes(buf, count)
 }
 
@@ -238,8 +237,7 @@ public machine compute_atomic_reaching_writes_with_scratch(
     pending_block: @mutable [u64],
     reached_out: @mutable [|ac|::ReachingWrite]
 ) -> |ac|::ReachingWritesOutcome
-    ensures result.count <= reached_out.length
-{
+    ensures result.count <= reached_out.length {
     |ac|::compute_reaching_writes_with_scratch(
         blocks,
         operations,
@@ -269,8 +267,7 @@ public machine check_atomic_residency_edge_with_scratch(
     reached_capacity_exceeded: bool,
     covered_scratch: @mutable [u8]
 ) -> u32
-    requires reached_count <= reached.length
-{
+    requires reached_count <= reached.length {
     |ac|::residency_edge_violation_with_scratch(
         is_member,
         reader_block,

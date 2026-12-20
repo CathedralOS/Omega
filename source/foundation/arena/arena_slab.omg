@@ -78,8 +78,7 @@ public machine extent_grant(
         requires ledger.granted_bytes <= U64_MAX - byte_count
         requires ledger.active_bytes <= U64_MAX - byte_count
         requires ledger.active_extents < U64_MAX
-        requires ledger.next_extent_id < U32_MAX
-    {
+        requires ledger.next_extent_id < U32_MAX {
         let extent_id: u32 = ledger.next_extent_id;
         ledger.next_extent_id = extent_id + 1u32;
         ledger.granted_bytes = ledger.granted_bytes + byte_count;
@@ -112,8 +111,7 @@ public machine extent_release(
     ) -> bool
         requires ledger.active_extents > 0u64
         requires ledger.active_bytes >= extent.bytes
-        requires ledger.released_bytes <= U64_MAX - extent.bytes
-    {
+        requires ledger.released_bytes <= U64_MAX - extent.bytes {
         ledger.active_bytes = ledger.active_bytes - extent.bytes;
         ledger.released_bytes = ledger.released_bytes + extent.bytes;
         ledger.active_extents = ledger.active_extents - 1u64;
@@ -143,8 +141,7 @@ public machine extent_grow_2x(
         ledger: @mutable ExtentLedger,
         old_extent: @mutable SlabExtent
     ) -> SlabExtent
-        requires old_extent.bytes <= U64_HALF_MAX
-    {
+        requires old_extent.bytes <= U64_HALF_MAX {
         let new_bytes: u64 = old_extent.bytes * 2u64;
         let next_extent: SlabExtent = extent_grant(ledger, new_bytes);
         transition next_extent.in_use && extent_release(ledger, old_extent) {
@@ -234,8 +231,7 @@ public machine ts_view_push(
         byte_start: u64,
         byte_length: u64
     ) -> bool
-        requires view.count < U64_MAX
-    {
+        requires view.count < U64_MAX {
         let next_index: u64 = view.count + 1u64;
         transition next_index < view.cap && next_index < kinds.length && next_index < starts.length && next_index < lengths.length {
             true -> do_push(view, kinds, starts, lengths, next_index, token_kind, byte_start, byte_length),
@@ -253,8 +249,7 @@ public machine ts_view_push(
         byte_start: u64,
         byte_length: u64
     ) -> bool
-        requires slot_index < kinds.length && slot_index < starts.length && slot_index < lengths.length
-    {
+        requires slot_index < kinds.length && slot_index < starts.length && slot_index < lengths.length {
         kinds[slot_index] = token_kind;
         starts[slot_index] = byte_start;
         lengths[slot_index] = byte_length;
@@ -307,8 +302,7 @@ public machine ts_view_grow_copy(
     ) -> bool
         requires slot_index <= copy_count && copy_count <= src_kinds.length && copy_count <= src_starts.length && copy_count <= src_lengths.length
         requires copy_count <= new_capacity && new_capacity <= dst_kinds.length && new_capacity <= dst_starts.length && new_capacity <= dst_lengths.length
-        terminates by copy_count - slot_index
-    {
+        terminates by copy_count - slot_index {
         transition slot_index < copy_count {
             true -> {
                 dst_kinds[slot_index] = src_kinds[slot_index];
@@ -433,8 +427,7 @@ public machine prog_view_push_decl(
         bucket_cap: u64
     ) -> u32
         requires (decl_id as u64) < decl_kinds.length && (decl_id as u64) < decl_hashes.length
-        requires bucket_cap > 0u64 && bucket_cap <= buckets.length
-    {
+        requires bucket_cap > 0u64 && bucket_cap <= buckets.length {
         let decl_index: u64 = decl_id as u64;
         decl_kinds[decl_index] = decl_kind;
         decl_hashes[decl_index] = name_hash;
@@ -454,8 +447,7 @@ public machine prog_view_push_decl(
         bucket_cap: u64
     ) -> u32
         requires probe_step <= bucket_cap && bucket_cap <= buckets.length
-        terminates by bucket_cap - probe_step
-    {
+        terminates by bucket_cap - probe_step {
         transition probe_step < bucket_cap && slot < bucket_cap {
             true ->
                 match buckets[slot] == 0u32 {
@@ -496,8 +488,7 @@ public machine prog_view_lookup_hash(
         name_hash: u64,
         bucket_cap: u64
     ) -> u32
-        requires bucket_cap > 0u64 && bucket_cap <= buckets.length
-    {
+        requires bucket_cap > 0u64 && bucket_cap <= buckets.length {
         let mask: u64 = bucket_cap - 1u64;
         probe(decl_hashes, buckets, name_hash, name_hash & mask, mask, 0u64, bucket_cap)
     }
@@ -512,8 +503,7 @@ public machine prog_view_lookup_hash(
         bucket_cap: u64
     ) -> u32
         requires probe_step <= bucket_cap && bucket_cap <= buckets.length
-        terminates by bucket_cap - probe_step
-    {
+        terminates by bucket_cap - probe_step {
         transition probe_step < bucket_cap && slot < bucket_cap {
             true -> {
                 let decl_id: u32 = buckets[slot];
@@ -587,8 +577,7 @@ public machine prog_view_grow_copy(
         requires decl_count <= 4294967295u64 && decl_count < src_kinds.length && decl_count < src_hashes.length
         requires decl_count < dst_kinds.length && decl_count < dst_hashes.length
         requires bucket_index <= new_bucket_cap_u64 && new_bucket_cap_u64 > 0u64 && new_bucket_cap_u64 <= dst_buckets.length
-        terminates by new_bucket_cap_u64 - bucket_index
-    {
+        terminates by new_bucket_cap_u64 - bucket_index {
         transition bucket_index < new_bucket_cap_u64 {
             true -> {
                 dst_buckets[bucket_index] = 0u32;
@@ -643,8 +632,7 @@ public machine prog_view_grow_copy(
         requires decl_count < src_kinds.length && decl_count < src_hashes.length
         requires decl_count < dst_kinds.length && decl_count < dst_hashes.length
         requires new_bucket_cap_u64 > 0u64 && new_bucket_cap_u64 <= dst_buckets.length
-        terminates by decl_count + 1u64 - decl_index
-    {
+        terminates by decl_count + 1u64 - decl_index {
         transition decl_index <= decl_count && decl_index <= 4294967295u64 {
             true -> {
                 let hash_val: u64 = src_hashes[decl_index];
@@ -684,8 +672,7 @@ public machine prog_view_grow_copy(
         new_bucket_cap_u64: u64
     ) -> bool
         requires probe_step <= new_bucket_cap_u64 && new_bucket_cap_u64 <= dst_buckets.length
-        terminates by new_bucket_cap_u64 - probe_step
-    {
+        terminates by new_bucket_cap_u64 - probe_step {
         transition probe_step < new_bucket_cap_u64 && slot < new_bucket_cap_u64 {
             true ->
                 match dst_buckets[slot] == 0u32 {
@@ -846,8 +833,7 @@ public machine out_view_push_leb_u64(
         byte_index: u64
     ) -> bool
         requires byte_index <= 10u64
-        terminates by 2u64 * (10u64 - byte_index) + 1u64
-    {
+        terminates by 2u64 * (10u64 - byte_index) + 1u64 {
         let low_bits: u8 = (remaining & 127u64) as u8;
         let next_val: u64 = remaining >> 7u8;
         transition {
@@ -865,8 +851,7 @@ public machine out_view_push_leb_u64(
         low_bits: u8
     ) -> bool
         requires byte_index < 10u64
-        terminates by 2u64 * (10u64 - byte_index)
-    {
+        terminates by 2u64 * (10u64 - byte_index) {
         transition out_view_push_u8(view, bytes, low_bits | 128u8) {
             true -> step(view, bytes, next_val, byte_index + 1u64),
             _ -> false
@@ -896,8 +881,7 @@ public machine out_view_push_sleb_u64(
         byte_index: u64
     ) -> bool
         requires byte_index <= 10u64
-        terminates by 2u64 * (10u64 - byte_index) + 1u64
-    {
+        terminates by 2u64 * (10u64 - byte_index) + 1u64 {
         let low_bits: u8 = (current & 127u64) as u8;
         let sign_bit: bool = (low_bits & 64u8) != 0u8;
         let negative: bool = (current & 9223372036854775808u64) != 0u64;
@@ -921,8 +905,7 @@ public machine out_view_push_sleb_u64(
         low_bits: u8
     ) -> bool
         requires byte_index < 10u64
-        terminates by 2u64 * (10u64 - byte_index)
-    {
+        terminates by 2u64 * (10u64 - byte_index) {
         transition out_view_push_u8(view, bytes, low_bits | 128u8) {
             true -> step(view, bytes, shifted, byte_index + 1u64),
             _ -> false
@@ -1039,8 +1022,7 @@ machine copy_bytes_unrolled(
     src_bytes: @[u8],
     copy_len: u64
 )
-    requires copy_len <= src_bytes.length && copy_len <= dst_window.length
-{
+    requires copy_len <= src_bytes.length && copy_len <= dst_window.length {
     walk(dst_window, src_bytes, copy_len, 0u64)
 
     machine walk(
@@ -1050,8 +1032,7 @@ machine copy_bytes_unrolled(
         byte_index: u64
     )
         requires byte_index <= copy_len && copy_len <= src_bytes.length && copy_len <= dst_window.length
-        terminates by copy_len - byte_index
-    {
+        terminates by copy_len - byte_index {
         transition {
             copy_len >= 8u64 && byte_index <= copy_len - 8u64 -> {
                 dst_window[byte_index] = src_bytes[byte_index];
@@ -1180,8 +1161,7 @@ public machine out_view_grow_fixups(
     ) -> bool
         requires fixup_index <= fixup_count && fixup_count <= src_kinds.length && fixup_count <= src_positions.length && fixup_count <= src_targets.length
         requires fixup_count <= dst_kinds.length && fixup_count <= dst_positions.length && fixup_count <= dst_targets.length
-        terminates by fixup_count - fixup_index
-    {
+        terminates by fixup_count - fixup_index {
         transition fixup_index < fixup_count {
             true -> {
                 dst_kinds[fixup_index] = src_kinds[fixup_index];
@@ -1375,8 +1355,7 @@ public machine img_view_zero_range(
         end_offset: u64
     ) -> bool
         requires byte_index <= end_offset && end_offset <= bytes.length
-        terminates by end_offset - byte_index
-    {
+        terminates by end_offset - byte_index {
         transition {
             end_offset >= 32u64 && byte_index <= end_offset - 32u64 -> {
                 bytes[byte_index] = 0u8;

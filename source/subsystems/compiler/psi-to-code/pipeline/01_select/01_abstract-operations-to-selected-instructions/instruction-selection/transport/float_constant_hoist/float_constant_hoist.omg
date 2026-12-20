@@ -271,8 +271,7 @@ machine min_u64(
     left: u64,
     right: u64
 ) -> u64
-    ensures result <= left && result <= right
-{
+    ensures result <= left && result <= right {
     match left < right {
         true -> left,
         false -> right
@@ -283,8 +282,7 @@ machine max_u64(
     left: u64,
     right: u64
 ) -> u64
-    ensures result >= left && result >= right
-{
+    ensures result >= left && result >= right {
     match left > right {
         true -> left,
         false -> right
@@ -311,8 +309,7 @@ public machine popcount_u64(
         bit_count: u64
     ) -> u64
         requires bit_index <= 64u64 && bit_count <= bit_index
-        terminates by 64u64 - bit_index
-    {
+        terminates by 64u64 - bit_index {
         transition bit_index < 64u64 {
             false -> bit_count,
             true -> {
@@ -385,8 +382,7 @@ machine fill_u64_prefix(
     element_index: u64
 )
     requires limit <= words.length && element_index <= limit
-    terminates by limit - element_index
-{
+    terminates by limit - element_index {
     transition element_index < limit {
         false -> {},
         true -> {
@@ -403,8 +399,7 @@ machine fill_bool_prefix(
     element_index: u64
 )
     requires limit <= flags.length && element_index <= limit
-    terminates by limit - element_index
-{
+    terminates by limit - element_index {
     transition element_index < limit {
         false -> {},
         true -> {
@@ -421,8 +416,7 @@ machine fill_u32_prefix(
     element_index: u64
 )
     requires limit <= values.length && element_index <= limit
-    terminates by limit - element_index
-{
+    terminates by limit - element_index {
     transition element_index < limit {
         false -> {},
         true -> {
@@ -439,8 +433,7 @@ machine copy_u64_prefix(
     element_index: u64
 )
     requires limit <= source_words.length && limit <= destination_words.length && element_index <= limit
-    terminates by limit - element_index
-{
+    terminates by limit - element_index {
     transition element_index < limit {
         false -> {},
         true -> {
@@ -531,8 +524,7 @@ machine has_any_materialize_i64(
     instruction_index: u64
 ) -> bool
     requires instruction_index <= instructions.length
-    terminates by instructions.length - instruction_index
-{
+    terminates by instructions.length - instruction_index {
     transition instruction_index < instructions.length {
         false -> false,
         true -> {
@@ -587,8 +579,7 @@ public machine plan_dead_pure_materialization_deletions(
     requires
     blocks.length == block_instruction_spans.length
     requires merged_terminator_provenance_out.length >=
-    blocks.length
-{
+    blocks.length {
     let deleted_capacity: u64 = deleted_flags_out.length;
     fill_bool_prefix(deleted_flags_out, deleted_capacity, false, 0u64);
     let block_count: u64 = blocks.length;
@@ -621,8 +612,7 @@ public machine plan_dead_pure_materialization_deletions(
     ) -> DeadMaterializeSummary
         requires block_index < merged_terminator_provenance_out.length
         requires instruction_index <= instruction_end && instruction_end <= instructions.length
-        terminates by instruction_end - instruction_index
-    {
+        terminates by instruction_end - instruction_index {
         transition instruction_index < instruction_end {
             false -> summary,
             true -> {
@@ -699,8 +689,7 @@ public machine plan_dead_pure_materialization_deletions(
         requires block_index <=
         blocks.length
         terminates by
-        blocks.length - block_index
-    {
+        blocks.length - block_index {
         transition block_index < blocks.length {
             false -> summary,
             true -> {
@@ -759,8 +748,7 @@ machine sift_down_u64_slice(
     heap_count: u64
 )
     requires heap_count <= values.length && root_index < heap_count
-    terminates by heap_count - root_index
-{
+    terminates by heap_count - root_index {
     let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
     match root_index < remaining_after_root {
         false -> {},
@@ -796,8 +784,7 @@ machine build_u64_slice_heap(
     value_count: u64
 )
     requires value_count <= values.length && remaining_roots <= value_count
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -813,8 +800,7 @@ machine drain_u64_slice_heap(
     heap_count: u64
 )
     requires heap_count <= values.length
-    terminates by heap_count
-{
+    terminates by heap_count {
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -833,8 +819,7 @@ machine sort_u64_range_heapsort(
     range_start: u64,
     range_end: u64
 )
-    requires range_start <= range_end && range_end <= values.length
-{
+    requires range_start <= range_end && range_end <= values.length {
     let range_count: u64 = range_end - range_start;
     match range_count <= 1u64 {
         true -> {},
@@ -861,8 +846,7 @@ machine sift_down_natural_loops(
     heap_count: u64
 )
     requires heap_count <= loops.length && root_index < heap_count
-    terminates by heap_count - root_index
-{
+    terminates by heap_count - root_index {
     let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
     match root_index < remaining_after_root {
         false -> {},
@@ -898,8 +882,7 @@ machine build_natural_loops_heap(
     loop_count: u64
 )
     requires loop_count <= loops.length && remaining_roots <= loop_count
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -915,8 +898,7 @@ machine drain_natural_loops_heap(
     heap_count: u64
 )
     requires heap_count <= loops.length
-    terminates by heap_count
-{
+    terminates by heap_count {
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -934,8 +916,7 @@ machine sort_natural_loops_heapsort(
     loops: @mutable [NaturalLoopRange],
     loop_count: u64
 )
-    requires loop_count <= loops.length
-{
+    requires loop_count <= loops.length {
     match loop_count <= 1u64 {
         true -> {},
         false -> {
@@ -967,8 +948,7 @@ public machine collect_natural_loops(
     blocks.length
     requires worklist_scratch.length >=
     blocks.length
-    requires body_pool_out.length <= 1048576u64
-{
+    requires body_pool_out.length <= 1048576u64 {
     let block_count: u64 = blocks.length;
     fill_bool_prefix(in_body_scratch, block_count, false, 0u64);
     let body_pool_capacity: u64 = body_pool_out.length;
@@ -1018,8 +998,7 @@ public machine collect_natural_loops(
         requires state.worklist_tail <= block_count
         ensures result.body_count <= body_pool_capacity - body_start
         ensures result.worklist_tail <= block_count
-        terminates by edge_end - edge_index
-    {
+        terminates by edge_end - edge_index {
         transition edge_index < edge_end {
             false -> state,
             true -> {
@@ -1122,8 +1101,7 @@ public machine collect_natural_loops(
         requires min_worklist_tail <= state.worklist_tail && state.worklist_tail <= block_count
         ensures result.body_count <= body_pool_capacity - body_start
         ensures result.worklist_tail >= min_worklist_tail && result.worklist_tail <= block_count
-        terminates by edge_end - edge_index
-    {
+        terminates by edge_end - edge_index {
         transition edge_index < edge_end {
             false -> state,
             true -> {
@@ -1198,8 +1176,7 @@ public machine collect_natural_loops(
         blocks.length
         ensures result <= body_pool_capacity - body_start
         terminates by
-        blocks.length - worklist_head
-    {
+        blocks.length - worklist_head {
         transition worklist_head < state.worklist_tail {
             false -> state.body_count,
             true -> {
@@ -1278,8 +1255,7 @@ public machine collect_natural_loops(
         range_end: u64
     )
         requires element_index <= range_end && range_end <= body_pool.length
-        terminates by range_end - element_index
-    {
+        terminates by range_end - element_index {
         transition element_index < range_end {
             false -> {},
             true -> {
@@ -1302,8 +1278,7 @@ public machine collect_natural_loops(
         range_end: u64
     ) -> bool
         requires element_index <= range_end && range_end <= body_pool.length
-        terminates by range_end - element_index
-    {
+        terminates by range_end - element_index {
         transition element_index < range_end {
             false -> false,
             true -> {
@@ -1348,8 +1323,7 @@ public machine collect_natural_loops(
         blocks.length && body_cursor <= body_pool_capacity && loop_count <= loops_capacity
         ensures result <= loops_capacity
         terminates by
-        blocks.length - header_block
-    {
+        blocks.length - header_block {
         transition header_block < blocks.length {
             false -> loop_count,
             true -> {
@@ -1521,8 +1495,7 @@ public machine build_block_parameter_csr(
     requires block_count + 1u64 <= offsets_out.length
     requires block_count <= write_cursors_scratch.length
     requires
-    registers.length <= MAX_HOIST_REGISTERS
-{
+    registers.length <= MAX_HOIST_REGISTERS {
     fill_u64_prefix(offsets_out, block_count + 1u64, 0u64, 0u64);
     let total_params: u64 = count_params(block_count, registers, offsets_out, 0u64, 0u64);
     match total_params == 0u64 {
@@ -1547,8 +1520,7 @@ public machine build_block_parameter_csr(
         registers.length <= MAX_HOIST_REGISTERS && register_index <=
         registers.length && running_total <= register_index
         terminates by
-        registers.length - register_index
-    {
+        registers.length - register_index {
         transition register_index < registers.length {
             false -> running_total,
             true -> {
@@ -1575,8 +1547,7 @@ public machine build_block_parameter_csr(
     )
         requires block_count <= MAX_HOIST_BLOCKS && block_count + 1u64 <= offsets_out.length && block_count <= write_cursors_scratch.length
         requires block_index <= block_count
-        terminates by block_count - block_index
-    {
+        terminates by block_count - block_index {
         transition block_index < block_count {
             false -> {
                 offsets_out[block_count] = running_offset;
@@ -1604,8 +1575,7 @@ public machine build_block_parameter_csr(
         registers.length
         requires param_capacity == param_registers_out.length
         terminates by
-        registers.length - register_index
-    {
+        registers.length - register_index {
         transition register_index < registers.length {
             false -> {},
             true -> {
@@ -1646,8 +1616,7 @@ public machine find_unique_jump_preheader(
     requires
     blocks.length == dominators.length
     requires
-    blocks.length == block_to_loop_position.length
-{
+    blocks.length == block_to_loop_position.length {
     match header_block == entry_block || header_block >= blocks.length {
         true -> NO_BLOCK,
         false -> {
@@ -1691,8 +1660,7 @@ public machine find_unique_jump_preheader(
     ) -> PreheaderScanState
         requires dominators.length == block_to_loop_position.length
         requires edge_index <= edge_end && edge_end <= predecessor_pool.length
-        terminates by edge_end - edge_index
-    {
+        terminates by edge_end - edge_index {
         transition edge_index < edge_end {
             false -> state,
             true -> {
@@ -1745,8 +1713,7 @@ public machine scan_loop_call_barriers(
         seen_machine_call: bool
     ) -> LoopBarrierSummary
         requires instruction_index <= instruction_end && instruction_end <= instructions.length
-        terminates by instruction_end - instruction_index
-    {
+        terminates by instruction_end - instruction_index {
         transition instruction_index < instruction_end {
             false ->
                 LoopBarrierSummary {
@@ -1797,8 +1764,7 @@ public machine scan_loop_call_barriers(
         seen_machine_call: bool
     ) -> LoopBarrierSummary
         requires loop_position <= loop_blocks.length
-        terminates by loop_blocks.length - loop_position
-    {
+        terminates by loop_blocks.length - loop_position {
         transition loop_position < loop_blocks.length {
             false ->
                 LoopBarrierSummary {
@@ -1913,8 +1879,7 @@ machine lookup_local_materialize_reverse(
     requires remaining_count <= local_mat_registers.length
     requires remaining_count <= local_mat_positions.length
     requires remaining_count <= local_mat_bits.length
-    terminates by remaining_count
-{
+    terminates by remaining_count {
     transition remaining_count > 0u64 {
         false -> LocalMaterializeLookup {
                 found: false,
@@ -1951,8 +1916,7 @@ public machine collect_loop_float_constant_candidates(
     requires
     blocks.length == block_instruction_spans.length
     requires local_mat_registers_scratch.length == local_mat_positions_scratch.length
-    requires local_mat_registers_scratch.length == local_mat_bits_scratch.length
-{
+    requires local_mat_registers_scratch.length == local_mat_bits_scratch.length {
     let local_mat_capacity: u64 = local_mat_registers_scratch.length;
     let candidate_capacity: u64 = candidates_out.length;
     scan_loop_blocks_for_candidates(
@@ -1997,8 +1961,7 @@ public machine collect_loop_float_constant_candidates(
         requires local_mat_count <= local_mat_capacity
         requires candidate_capacity == candidates_out.length && candidate_count <= candidate_capacity
         ensures result <= candidate_capacity
-        terminates by instruction_count - position_in_block
-    {
+        terminates by instruction_count - position_in_block {
         transition position_in_block < instruction_count {
             false -> candidate_count,
             true -> {
@@ -2251,8 +2214,7 @@ public machine collect_loop_float_constant_candidates(
         requires candidate_capacity == candidates_out.length && candidate_count <= candidate_capacity
         requires loop_position <= loop_blocks.length
         ensures result <= candidate_capacity
-        terminates by loop_blocks.length - loop_position
-    {
+        terminates by loop_blocks.length - loop_position {
         transition loop_position < loop_blocks.length {
             false -> candidate_count,
             true -> {
@@ -2359,8 +2321,7 @@ machine assign_single_fp_slot(
     requires touched_count <=
     registers.length
     ensures result <=
-    registers.length
-{
+    registers.length {
     let register_index: u64 = virtual_register as u64;
     match register_index < registers.length && fp_register_slot_scratch[register_index] == NO_SLOT && touched_count < registers.length && is_fp_or_wide_vector_register(
             registers,
@@ -2383,8 +2344,7 @@ machine reset_touched_fp_slots(
     entry_index: u64
 )
     requires touched_count <= touched_fp_registers.length && entry_index <= touched_count
-    terminates by touched_count - entry_index
-{
+    terminates by touched_count - entry_index {
     transition entry_index < touched_count {
         false -> {},
         true -> {
@@ -2513,8 +2473,7 @@ public machine compute_loop_fp_liveness_multi_word(
     requires fp_register_slot_scratch.length ==
     registers.length
     requires touched_fp_registers_scratch.length >=
-    registers.length
-{
+    registers.length {
     let touched_count: u64 = assign_loop_fp_slots(
         loop_blocks,
         has_block_params,
@@ -2633,8 +2592,7 @@ public machine compute_loop_fp_liveness_multi_word(
         registers.length
         ensures result <=
         registers.length
-        terminates by entry_end - entry_index
-    {
+        terminates by entry_end - entry_index {
         transition entry_index < entry_end {
             false -> touched_count,
             true -> {
@@ -2681,8 +2639,7 @@ public machine compute_loop_fp_liveness_multi_word(
         registers.length
         ensures result <=
         registers.length
-        terminates by operand_end - operand_index
-    {
+        terminates by operand_end - operand_index {
         transition operand_index < operand_end {
             false -> touched_count,
             true -> {
@@ -2730,8 +2687,7 @@ public machine compute_loop_fp_liveness_multi_word(
         registers.length
         ensures result <=
         registers.length
-        terminates by instruction_end - instruction_index
-    {
+        terminates by instruction_end - instruction_index {
         transition instruction_index < instruction_end {
             false -> touched_count,
             true -> {
@@ -2807,8 +2763,7 @@ public machine compute_loop_fp_liveness_multi_word(
         registers.length
         ensures result <=
         registers.length
-        terminates by loop_blocks.length - loop_position
-    {
+        terminates by loop_blocks.length - loop_position {
         transition loop_position < loop_blocks.length {
             false -> touched_count,
             true -> {
@@ -2919,8 +2874,7 @@ public machine compute_loop_fp_liveness_multi_word(
         requires touched_count <=
         registers.length
         ensures result <=
-        registers.length
-    {
+        registers.length {
         match has_block_params && block_index <= MAX_HOIST_BLOCKS && block_index + 1u64 < block_param_offsets.length {
             false -> touched_count,
             true -> {
@@ -2964,8 +2918,7 @@ public machine compute_loop_fp_liveness_multi_word(
         requires touched_count <=
         registers.length
         ensures result <=
-        registers.length
-    {
+        registers.length {
         match inst_start <= liveness_instructions.length && inst_count <= liveness_instructions.length - inst_start {
             false -> touched_count,
             true ->
@@ -3002,8 +2955,7 @@ public machine compute_loop_fp_liveness_multi_word(
         requires touched_count <=
         registers.length
         ensures result <=
-        registers.length
-    {
+        registers.length {
         match list_start <= register_list.length && list_count <= register_list.length - list_start {
             false -> touched_count,
             true ->
@@ -3031,8 +2983,7 @@ public machine compute_loop_fp_liveness_multi_word(
         block_def_bits: @mutable [u64]
     )
         requires entry_index <= entry_end && entry_end <= block_param_registers.length
-        terminates by entry_end - entry_index
-    {
+        terminates by entry_end - entry_index {
         transition entry_index < entry_end {
             false -> {},
             true -> {
@@ -3135,8 +3086,7 @@ public machine compute_loop_fp_liveness_multi_word(
         block_use_bits: @mutable [u64]
     )
         requires operand_index <= operand_end && operand_end <= operands.length
-        terminates by operand_end - operand_index
-    {
+        terminates by operand_end - operand_index {
         transition operand_index < operand_end {
             false -> {},
             true -> {
@@ -3171,8 +3121,7 @@ public machine compute_loop_fp_liveness_multi_word(
         block_def_bits: @mutable [u64]
     )
         requires operand_index <= operand_end && operand_end <= operands.length
-        terminates by operand_end - operand_index
-    {
+        terminates by operand_end - operand_index {
         transition operand_index < operand_end {
             false -> {},
             true -> {
@@ -3200,8 +3149,7 @@ public machine compute_loop_fp_liveness_multi_word(
         block_def_bits: @mutable [u64]
     )
         requires instruction_index <= instruction_end && instruction_end <= liveness_instructions.length
-        terminates by instruction_end - instruction_index
-    {
+        terminates by instruction_end - instruction_index {
         transition instruction_index < instruction_end {
             false -> {},
             true -> {
@@ -3242,8 +3190,7 @@ public machine compute_loop_fp_liveness_multi_word(
         block_use_bits: @mutable [u64]
     )
         requires entry_index <= entry_end && entry_end <= terminator_uses.length
-        terminates by entry_end - entry_index
-    {
+        terminates by entry_end - entry_index {
         transition entry_index < entry_end {
             false -> {},
             true -> {
@@ -3274,8 +3221,7 @@ public machine compute_loop_fp_liveness_multi_word(
         edge_arg_bits: @mutable [u64]
     )
         requires entry_index <= entry_end && entry_end <= edge_arguments.length
-        terminates by entry_end - entry_index
-    {
+        terminates by entry_end - entry_index {
         transition entry_index < entry_end {
             false -> {},
             true -> {
@@ -3337,8 +3283,7 @@ public machine compute_loop_fp_liveness_multi_word(
         loop_position: u64
     )
         requires loop_position <= loop_blocks.length
-        terminates by loop_blocks.length - loop_position
-    {
+        terminates by loop_blocks.length - loop_position {
         transition loop_position < loop_blocks.length {
             false -> {},
             true -> {
@@ -3458,8 +3403,7 @@ public machine compute_loop_fp_liveness_multi_word(
         accumulated_word: u64
     ) -> u64
         requires edge_index <= edge_end && edge_end <= successor_pool.length
-        terminates by edge_end - edge_index
-    {
+        terminates by edge_end - edge_index {
         transition edge_index < edge_end {
             false -> accumulated_word,
             true -> {
@@ -3517,8 +3461,7 @@ public machine compute_loop_fp_liveness_multi_word(
     ) -> bool
         requires succ_start <= succ_end && succ_end <= successor_pool.length
         requires word_index <= word_count && word_count <= MAX_HOIST_BITSET_WORDS
-        terminates by word_count - word_index
-    {
+        terminates by word_count - word_index {
         transition word_index < word_count {
             false -> any_changed,
             true -> {
@@ -3581,8 +3524,7 @@ public machine compute_loop_fp_liveness_multi_word(
         any_changed: bool
     ) -> bool
         requires word_count <= MAX_HOIST_BITSET_WORDS && remaining_blocks <= loop_blocks.length
-        terminates by remaining_blocks
-    {
+        terminates by remaining_blocks {
         transition remaining_blocks > 0u64 {
             false -> any_changed,
             true -> {
@@ -3676,8 +3618,7 @@ public machine compute_loop_fp_liveness_multi_word(
         remaining_rounds: u64
     )
         requires word_count <= MAX_HOIST_BITSET_WORDS
-        terminates by remaining_rounds
-    {
+        terminates by remaining_rounds {
         transition remaining_rounds > 0u64 {
             false -> {},
             true -> {
@@ -3726,8 +3667,7 @@ public machine compute_loop_fp_liveness_multi_word(
         live_count: u64
     ) -> u64
         requires word_index <= word_count && word_count <= live_words.length && word_count <= MAX_HOIST_BITSET_WORDS
-        terminates by word_count - word_index
-    {
+        terminates by word_count - word_index {
         transition word_index < word_count {
             false -> live_count,
             true -> {
@@ -3749,8 +3689,7 @@ public machine compute_loop_fp_liveness_multi_word(
         live_count: u64
     ) -> u64
         requires entry_index <= entry_end && entry_end <= terminator_uses.length
-        terminates by entry_end - entry_index
-    {
+        terminates by entry_end - entry_index {
         transition entry_index < entry_end {
             false -> live_count,
             true -> {
@@ -3769,8 +3708,7 @@ public machine compute_loop_fp_liveness_multi_word(
         live_count: u64
     ) -> u64
         requires operand_index <= operand_end && operand_end <= operands.length
-        terminates by operand_end - operand_index
-    {
+        terminates by operand_end - operand_index {
         transition operand_index < operand_end {
             false -> live_count,
             true -> {
@@ -3793,8 +3731,7 @@ public machine compute_loop_fp_liveness_multi_word(
         live_count: u64
     ) -> u64
         requires operand_index <= operand_end && operand_end <= operands.length
-        terminates by operand_end - operand_index
-    {
+        terminates by operand_end - operand_index {
         transition operand_index < operand_end {
             false -> live_count,
             true -> {
@@ -3818,8 +3755,7 @@ public machine compute_loop_fp_liveness_multi_word(
         accumulator: PeakScanAccumulator
     ) -> PeakScanAccumulator
         requires inst_start <= liveness_instructions.length && remaining_count <= liveness_instructions.length - inst_start
-        terminates by remaining_count
-    {
+        terminates by remaining_count {
         transition remaining_count > 0u64 {
             false -> accumulator,
             true -> {
@@ -3879,8 +3815,7 @@ public machine compute_loop_fp_liveness_multi_word(
     ) -> MultiWordLivenessPeaks
         requires word_count <= live_words.length && word_count <= MAX_HOIST_BITSET_WORDS
         requires loop_position <= loop_blocks.length
-        terminates by loop_blocks.length - loop_position
-    {
+        terminates by loop_blocks.length - loop_position {
         transition loop_position < loop_blocks.length {
             false -> peaks,
             true -> {
@@ -4015,8 +3950,7 @@ machine sift_down_candidates(
     heap_count: u64
 )
     requires heap_count <= candidates.length && root_index < heap_count
-    terminates by heap_count - root_index
-{
+    terminates by heap_count - root_index {
     let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
     match root_index < remaining_after_root {
         false -> {},
@@ -4052,8 +3986,7 @@ machine build_candidates_heap(
     candidate_count: u64
 )
     requires candidate_count <= candidates.length && remaining_roots <= candidate_count
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -4069,8 +4002,7 @@ machine drain_candidates_heap(
     heap_count: u64
 )
     requires heap_count <= candidates.length
-    terminates by heap_count
-{
+    terminates by heap_count {
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -4088,8 +4020,7 @@ public machine sort_float_constant_candidates(
     candidates: @mutable [FloatConstantCandidate],
     candidate_count: u64
 )
-    requires candidate_count <= candidates.length
-{
+    requires candidate_count <= candidates.length {
     match candidate_count <= 1u64 {
         true -> {},
         false -> {
@@ -4122,8 +4053,7 @@ machine sift_down_removals(
     heap_count: u64
 )
     requires heap_count <= removals.length && root_index < heap_count
-    terminates by heap_count - root_index
-{
+    terminates by heap_count - root_index {
     let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
     match root_index < remaining_after_root {
         false -> {},
@@ -4159,8 +4089,7 @@ machine build_removals_heap(
     removal_count: u64
 )
     requires removal_count <= removals.length && remaining_roots <= removal_count
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -4176,8 +4105,7 @@ machine drain_removals_heap(
     heap_count: u64
 )
     requires heap_count <= removals.length
-    terminates by heap_count
-{
+    terminates by heap_count {
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -4195,8 +4123,7 @@ machine sort_removals_heapsort(
     removals: @mutable [RemovalPosition],
     removal_count: u64
 )
-    requires removal_count <= removals.length
-{
+    requires removal_count <= removals.length {
     match removal_count <= 1u64 {
         true -> {},
         false -> {
@@ -4214,8 +4141,7 @@ machine dedup_sorted_removals(
 ) -> u64
     requires removal_count <= removals.length && read_index <= removal_count && write_index <= read_index
     ensures result <= removal_count
-    terminates by removal_count - read_index
-{
+    terminates by removal_count - read_index {
     transition read_index < removal_count {
         false -> write_index,
         true -> {
@@ -4244,8 +4170,7 @@ public machine plan_float_constant_hoist_rewrites(
     removals_out: @mutable [RemovalPosition],
     substitutions_out: @mutable [RegisterSubstitution]
 ) -> HoistPlanSummary
-    requires candidate_count <= candidates.length
-{
+    requires candidate_count <= candidates.length {
     sort_float_constant_candidates(candidates, candidate_count);
     mutable hoisted_keys: [HoistedConstantKey; 4];
     let capped_budget: u64 = min_u64(budget, 4u64);
@@ -4296,8 +4221,7 @@ public machine plan_float_constant_hoist_rewrites(
         entry_index: u64
     ) -> HoistedKeyLookup
         requires hoisted_count <= hoisted_keys.length && entry_index <= hoisted_count
-        terminates by hoisted_count - entry_index
-    {
+        terminates by hoisted_count - entry_index {
         transition entry_index < hoisted_count {
             false -> HoistedKeyLookup { found: false, destination_register: NO_REGISTER },
             true -> {
@@ -4326,8 +4250,7 @@ public machine plan_float_constant_hoist_rewrites(
         removal_count: u64
     ) -> u64
         requires removals_capacity == removals_out.length && removal_count <= removals_capacity
-        ensures result <= removals_capacity
-    {
+        ensures result <= removals_capacity {
         let after_mat: u64 = match candidate.has_materialize_pair && removal_count < removals_capacity {
             true -> write_removal(removals_out, removal_count, candidate.block_index, candidate.materialize_position),
             false -> removal_count
@@ -4345,8 +4268,7 @@ public machine plan_float_constant_hoist_rewrites(
         instruction_position: u32
     ) -> u64
         requires write_index < removals_out.length
-        ensures result == write_index + 1u64
-    {
+        ensures result == write_index + 1u64 {
         removals_out[write_index] = RemovalPosition {
             block_index: block_index,
             instruction_position: instruction_position
@@ -4375,8 +4297,7 @@ public machine plan_float_constant_hoist_rewrites(
         requires removals_capacity == removals_out.length && summary.removal_count <= removals_capacity
         requires substitutions_capacity == substitutions_out.length && summary.substitution_count <= substitutions_capacity
         ensures result.removal_count <= removals_capacity
-        terminates by candidate_count - candidate_index
-    {
+        terminates by candidate_count - candidate_index {
         transition candidate_index < candidate_count {
             false -> summary,
             true -> {
@@ -4501,8 +4422,7 @@ public machine plan_float_constant_hoist_rewrites(
         reuse_register: u32
     ) -> u64
         requires write_index < actions_out.length
-        ensures result == write_index + 1u64
-    {
+        ensures result == write_index + 1u64 {
         actions_out[write_index] = FloatHoistRewriteAction {
             action_kind: action_kind,
             block_index: candidate.block_index,
@@ -4522,8 +4442,7 @@ public machine plan_float_constant_hoist_rewrites(
         replacement_register: u32
     ) -> u64
         requires write_index < substitutions_out.length
-        ensures result == write_index + 1u64
-    {
+        ensures result == write_index + 1u64 {
         substitutions_out[write_index] = RegisterSubstitution {
             original_register: original_register,
             replacement_register: replacement_register
@@ -4543,8 +4462,7 @@ public machine compact_block_instructions_excluding_removals(
     removal_count: u64
 ) -> u64
     requires instruction_count <= instruction_ids.length
-    requires removal_count <= sorted_removals.length
-{
+    requires removal_count <= sorted_removals.length {
     let group_start: u64 = find_block_removal_start(sorted_removals, removal_count, target_block_index, 0u64);
     let group_end: u64 = find_block_removal_end(sorted_removals, removal_count, target_block_index, group_start);
     compact_loop(instruction_ids, instruction_count, sorted_removals, group_start, group_end, 0u64, 0u64)
@@ -4557,8 +4475,7 @@ public machine compact_block_instructions_excluding_removals(
     ) -> u64
         requires removal_count <= sorted_removals.length && removal_index <= removal_count
         ensures result <= removal_count
-        terminates by removal_count - removal_index
-    {
+        terminates by removal_count - removal_index {
         transition removal_index < removal_count {
             false -> removal_count,
             true ->
@@ -4577,8 +4494,7 @@ public machine compact_block_instructions_excluding_removals(
     ) -> u64
         requires removal_count <= sorted_removals.length && removal_index <= removal_count
         ensures removal_index <= result && result <= removal_count
-        terminates by removal_count - removal_index
-    {
+        terminates by removal_count - removal_index {
         transition removal_index < removal_count {
             false -> removal_index,
             true ->
@@ -4602,8 +4518,7 @@ public machine compact_block_instructions_excluding_removals(
         requires drop_cursor <= group_end && group_end <= sorted_removals.length
         requires read_position <= instruction_count && write_position <= read_position
         ensures result <= instruction_count
-        terminates by instruction_count - read_position
-    {
+        terminates by instruction_count - read_position {
         transition read_position < instruction_count {
             false -> write_position,
             true -> {

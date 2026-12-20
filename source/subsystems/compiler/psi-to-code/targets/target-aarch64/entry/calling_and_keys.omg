@@ -296,8 +296,7 @@ public machine register_call_key_at(
     darwin: bool,
     idx: u64
 ) -> |cc|::RegisterConstraintKey
-    requires idx < REG_CALL_KEY_COUNT
-{
+    requires idx < REG_CALL_KEY_COUNT {
     transition darwin {
         true ->
             match idx < 9u64 {
@@ -329,8 +328,7 @@ public machine register_unit_call_key_at(
     darwin: bool,
     idx: u64
 ) -> |cc|::RegisterConstraintKey
-    requires idx < REG_UNIT_CALL_KEY_COUNT
-{
+    requires idx < REG_UNIT_CALL_KEY_COUNT {
     let base: u32 = match darwin {
         true -> 720u32,
         _ -> 700u32
@@ -342,8 +340,7 @@ public machine register_aggregate_call_key_at(
     darwin: bool,
     idx: u64
 ) -> |cc|::RegisterConstraintKey
-    requires idx < REG_AGG_CALL_KEY_COUNT
-{
+    requires idx < REG_AGG_CALL_KEY_COUNT {
     match idx < 18u64 {
         true -> {
             let base: u32 = match darwin {
@@ -366,8 +363,7 @@ public machine register_aggregate_return_key_at(
     darwin: bool,
     idx: u64
 ) -> |cc|::RegisterConstraintKey
-    requires idx < REG_AGG_RET_KEY_COUNT
-{
+    requires idx < REG_AGG_RET_KEY_COUNT {
     let base: u32 = match darwin {
         true -> 12u32,
         _ -> 10u32
@@ -379,8 +375,7 @@ public machine mixed_unit_call_key_at(
     darwin: bool,
     idx: u64
 ) -> |cc|::RegisterConstraintKey
-    requires idx < MIXED_UNIT_CALL_KEY_COUNT
-{
+    requires idx < MIXED_UNIT_CALL_KEY_COUNT {
     let base: u32 = match darwin {
         true -> 872u32,
         _ -> 800u32
@@ -392,8 +387,7 @@ public machine mixed_aggregate_call_key_at(
     darwin: bool,
     idx: u64
 ) -> |cc|::RegisterConstraintKey
-    requires idx < MIXED_AGG_CALL_KEY_COUNT
-{
+    requires idx < MIXED_AGG_CALL_KEY_COUNT {
     let base: u32 = match darwin {
         true -> 1300u32,
         _ -> 1100u32
@@ -405,8 +399,7 @@ public machine float_scalar_call_key_at(
     darwin: bool,
     idx: u64
 ) -> |cc|::RegisterConstraintKey
-    requires idx < FLOAT_SCALAR_CALL_KEY_COUNT
-{
+    requires idx < FLOAT_SCALAR_CALL_KEY_COUNT {
     let base: u32 = match darwin {
         true -> 1800u32,
         _ -> 1600u32
@@ -427,8 +420,7 @@ public machine indirect_aggregate_call_key_at(
     darwin: bool,
     idx: u64
 ) -> |cc|::RegisterConstraintKey
-    requires idx < INDIRECT_AGG_CALL_KEY_COUNT
-{
+    requires idx < INDIRECT_AGG_CALL_KEY_COUNT {
     let base: u32 = match darwin {
         true -> 2300u32,
         _ -> 2200u32
@@ -439,8 +431,7 @@ public machine indirect_aggregate_call_key_at(
 public machine linux_system_call_key_at(
     idx: u64
 ) -> |cc|::RegisterConstraintKey
-    requires idx < LINUX_SYSCALL_KEY_COUNT
-{
+    requires idx < LINUX_SYSCALL_KEY_COUNT {
     key_syscall(100u32 + (idx as u32))
 }
 
@@ -448,8 +439,7 @@ public machine vector128_unit_call_key_at(
     darwin: bool,
     idx: u64
 ) -> |cc|::RegisterConstraintKey
-    requires idx < VEC128_UNIT_CALL_KEY_COUNT
-{
+    requires idx < VEC128_UNIT_CALL_KEY_COUNT {
     let base: u32 = match darwin {
         true -> 5000u32,
         _ -> 4000u32
@@ -461,8 +451,7 @@ public machine vector128_scalar_call_key_at(
     darwin: bool,
     idx: u64
 ) -> |cc|::RegisterConstraintKey
-    requires idx < VEC128_SCALAR_CALL_KEY_COUNT
-{
+    requires idx < VEC128_SCALAR_CALL_KEY_COUNT {
     let base: u32 = match darwin {
         true -> 5100u32,
         _ -> 4100u32
@@ -474,8 +463,7 @@ public machine vector128_aggregate_call_key_at(
     darwin: bool,
     idx: u64
 ) -> |cc|::RegisterConstraintKey
-    requires idx < VEC128_AGG_CALL_KEY_COUNT
-{
+    requires idx < VEC128_AGG_CALL_KEY_COUNT {
     let base: u32 = match darwin {
         true -> 5300u32,
         _ -> 4300u32
@@ -524,8 +512,7 @@ machine fixed_op(
 machine fail_cur(
     cur: CallRowPoolCursor
 ) -> CallRowPoolCursor
-    ensures result.row_len == cur.row_len && result.op_len == cur.op_len && result.unit_len == cur.unit_len
-{
+    ensures result.row_len == cur.row_len && result.op_len == cur.op_len && result.unit_len == cur.unit_len {
     CallRowPoolCursor {
         ok: false,
         row_len: cur.row_len,
@@ -548,8 +535,7 @@ machine copy_filtered_clobbers(
     drop_hi: u16
 ) -> FilterClobbersResult
     requires src_start <= src_end && src_end <= unit_pool.length && dst_start <= unit_pool.length
-    ensures result.end_pos >= dst_start && result.end_pos <= unit_pool.length
-{
+    ensures result.end_pos >= dst_start && result.end_pos <= unit_pool.length {
     walk(unit_pool, src_start, src_end, dst_start, drop_lo, drop_hi)
 
     machine walk(
@@ -562,8 +548,7 @@ machine copy_filtered_clobbers(
     ) -> FilterClobbersResult
         requires unit_index <= src_end && src_end <= unit_pool.length && out_pos <= unit_pool.length
         ensures result.end_pos >= out_pos && result.end_pos <= unit_pool.length
-        terminates by src_end - unit_index
-    {
+        terminates by src_end - unit_index {
         transition unit_index < src_end {
             true -> {
                 let u: u16 = unit_pool[unit_index];
@@ -597,8 +582,7 @@ machine copy_ops(
         && count <= 1000000u64
         && src_start + count <= op_pool.length
         && dst_start + count <= op_pool.length
-    ensures result == dst_start + count && result <= op_pool.length
-{
+    ensures result == dst_start + count && result <= op_pool.length {
     walk(op_pool, src_start, dst_start, count, 0u64)
 
     machine walk(
@@ -615,8 +599,7 @@ machine copy_ops(
             && dst_start + count <= op_pool.length
             && operand_index <= count
         ensures result == dst_start + count && result <= op_pool.length
-        terminates by count - operand_index
-    {
+        terminates by count - operand_index {
         transition operand_index < count {
             true -> {
                 op_pool[dst_start + operand_index] = op_pool[src_start + operand_index];
@@ -641,8 +624,7 @@ public machine append_bank_unit_call_rows(
     is_vector128: bool
 ) -> CallRowPoolCursor
     requires cur.row_len <= rows.length && cur.op_len <= op_pool.length && cur.unit_len <= unit_cap
-    ensures result.row_len <= rows.length && result.op_len <= op_pool.length && result.unit_len <= unit_cap
-{
+    ensures result.row_len <= rows.length && result.op_len <= op_pool.length && result.unit_len <= unit_cap {
     emit_outer(rows, op_pool, unit_cap, cur, base_row, darwin, is_vector128, 0u64, 0u64)
 
     machine emit_outer(
@@ -658,8 +640,7 @@ public machine append_bank_unit_call_rows(
     ) -> CallRowPoolCursor
         requires cur.row_len <= rows.length && cur.op_len <= op_pool.length && cur.unit_len <= unit_cap && g_count <= 9u64 && ordinal <= 72u64
         ensures result.row_len <= rows.length && result.op_len <= op_pool.length && result.unit_len <= unit_cap
-        terminates by 9u64 - g_count
-    {
+        terminates by 9u64 - g_count {
         transition cur.ok && g_count <= 8u64 && ordinal < 72u64 {
             true -> {
                 let c1: CallRowPoolCursor = emit_inner(rows, op_pool, unit_cap, cur, base_row, darwin, is_vector128, g_count, 1u64, ordinal);
@@ -692,8 +673,7 @@ public machine append_bank_unit_call_rows(
             && v_count <= 9u64
             && ordinal <= 72u64
         ensures result.row_len <= rows.length && result.op_len <= op_pool.length && result.unit_len <= unit_cap
-        terminates by 9u64 - v_count
-    {
+        terminates by 9u64 - v_count {
         transition cur.ok && v_count <= 8u64 && ordinal < 72u64 {
             true -> {
                 let total_ops: u64 = g_count + v_count;
@@ -742,8 +722,7 @@ public machine append_bank_unit_call_rows(
         count: u64
     )
         requires base <= 1000000000u64 && count <= 8u64 && gpr_index <= count && base + count <= op_pool.length
-        terminates by count - gpr_index
-    {
+        terminates by count - gpr_index {
         transition gpr_index < count {
             true -> {
                 op_pool[base + gpr_index] = fixed_op(gpr_index as u16, |cc|::OP_ACCESS_USE, |pm|::CLASS_GPR64, |pm|::view_x(gpr_index as u8));
@@ -762,8 +741,7 @@ public machine append_bank_unit_call_rows(
         is_vector128: bool
     )
         requires base <= 1000000008u64 && op_base <= 8u64 && count <= 8u64 && vec_index <= count && base + count <= op_pool.length
-        terminates by count - vec_index
-    {
+        terminates by count - vec_index {
         transition vec_index < count {
             true -> {
                 let cls: u16 = match is_vector128 {
@@ -799,8 +777,7 @@ public machine derive_call_row_with_extra_ops(
     drop_hi: u16
 ) -> CallRowPoolCursor
     requires cur.row_len <= rows.length && cur.op_len <= op_pool.length && cur.unit_len <= unit_pool.length && extra_count >= 1u8 && extra_count <= 2u8
-    ensures result.row_len <= rows.length && result.op_len <= op_pool.length && result.unit_len <= unit_pool.length
-{
+    ensures result.row_len <= rows.length && result.op_len <= op_pool.length && result.unit_len <= unit_pool.length {
     let os: u64 = src_row.operands.start;
     let oe: u64 = src_row.operands.end;
     let cs: u64 = src_row.clobbers.start;
@@ -936,8 +913,7 @@ public machine derive_call_row_with_extra_ops(
             && cs <= ce
             && ce <= unit_pool.length
             && cur.unit_len <= unit_pool.length
-        ensures result.row_len <= rows.length && result.op_len <= op_cap && result.unit_len <= unit_pool.length
-    {
+        ensures result.row_len <= rows.length && result.op_len <= op_cap && result.unit_len <= unit_pool.length {
         transition strip_clobbers {
             true -> {
                 let filtered: FilterClobbersResult = copy_filtered_clobbers(unit_pool, cur.unit_len, cs, ce, drop_lo, drop_hi);
@@ -995,8 +971,7 @@ public machine append_linux_system_call_rows(
     cur: CallRowPoolCursor
 ) -> CallRowPoolCursor
     requires cur.row_len <= rows.length && cur.op_len <= op_pool.length && cur.unit_len <= unit_pool.length
-    ensures result.row_len <= rows.length && result.op_len <= op_pool.length && result.unit_len <= unit_pool.length
-{
+    ensures result.row_len <= rows.length && result.op_len <= op_pool.length && result.unit_len <= unit_pool.length {
     let pc_start: u64 = cur.unit_len;
     transition cur.ok && pc_start <= 1000000000u64 {
         true -> {
@@ -1055,8 +1030,7 @@ public machine append_linux_system_call_rows(
     ) -> CallRowPoolCursor
         requires cur.row_len <= rows.length && cur.op_len <= op_pool.length && cur.unit_len <= unit_cap && row_offset <= LINUX_SYSCALL_KEY_COUNT
         ensures result.row_len <= rows.length && result.op_len <= op_pool.length && result.unit_len <= unit_cap
-        terminates by LINUX_SYSCALL_KEY_COUNT - row_offset
-    {
+        terminates by LINUX_SYSCALL_KEY_COUNT - row_offset {
         transition cur.ok && row_offset < LINUX_SYSCALL_KEY_COUNT {
             true -> {
                 let op_start: u64 = cur.op_len;
@@ -1145,8 +1119,7 @@ public machine append_linux_system_call_rows(
         argc: u64
     )
         requires base <= 1000000000u64 && argc <= 6u64 && arg_index <= argc && base + argc <= op_pool.length
-        terminates by argc - arg_index
-    {
+        terminates by argc - arg_index {
         transition arg_index < argc {
             true -> {
                 op_pool[base + arg_index] = fixed_op(arg_index as u16, |cc|::OP_ACCESS_USE, |pm|::CLASS_GPR64, |pm|::view_x(arg_index as u8));
@@ -1187,18 +1160,22 @@ public machine unit_range_x0_lo(
 ) -> u16 {
     UNIT_X0
 }
+
 public machine unit_range_x0_hi(
 ) -> u16 {
     UNIT_X0
 }
+
 public machine unit_range_x0_x1_hi(
 ) -> u16 {
     UNIT_X1
 }
+
 public machine unit_range_v0_lo(
 ) -> u16 {
     UNIT_V0_LO
 }
+
 public machine unit_range_v0_hi(
 ) -> u16 {
     UNIT_V0_HI

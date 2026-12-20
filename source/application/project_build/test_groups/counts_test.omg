@@ -7,8 +7,7 @@ public trait GroupCountsTests {
 
 public machine test_only_selected_groups_without_entries_are_reported()
     satisfies GroupCountsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let initial: |counts|::Totals = |counts|::Totals { .. };
     let empty: |counts|::Totals = |counts|::completed(initial, 0, 0, 0);
     let skipped: |counts|::Totals = |counts|::skip(empty);

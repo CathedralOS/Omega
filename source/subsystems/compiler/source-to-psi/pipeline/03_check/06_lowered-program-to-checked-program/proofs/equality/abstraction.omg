@@ -64,8 +64,7 @@ public machine preorder_weight(
 ) -> u64
     requires tree_depth <= MAX_TREE_DEPTH
     ensures result >= 1u64
-    ensures result <= 2147483647u64
-{
+    ensures result <= 2147483647u64 {
     let shift: u64 = MAX_TREE_DEPTH - tree_depth;
     let p: u64 = 1u64 << shift;
     match p >= 1u64 && p <= 1073741824u64 {
@@ -80,8 +79,7 @@ public machine postorder_weight(
 ) -> u64
     requires tree_depth <= MAX_TREE_DEPTH
     ensures result >= 1u64
-    ensures result <= 4294967293u64
-{
+    ensures result <= 4294967293u64 {
     match state == 2u8 {
         true -> 1u64,
         false -> {
@@ -115,8 +113,7 @@ machine clear_visited_flags(
     count: u64
 )
     requires count <= visited.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -132,8 +129,7 @@ public machine spine_head_step(
     cur: u64
 ) -> u64
     requires len <= nodes.length
-    terminates by cur
-{
+    terminates by cur {
     match !(cur < len) {
         true -> cur,
         false -> {
@@ -151,8 +147,7 @@ public machine spine_head(
     len: u64,
     term: u64
 ) -> u64
-    requires len <= nodes.length
-{
+    requires len <= nodes.length {
     spine_head_step(nodes, len, term)
 }
 
@@ -161,8 +156,7 @@ public machine binary_app(
     len: u64,
     term: u64
 ) -> BinaryApp
-    requires len <= nodes.length
-{
+    requires len <= nodes.length {
     match term < len {
         false -> BinaryApp { found: false, op: NO_TERM, first: NO_TERM, second: NO_TERM },
         true -> {
@@ -197,8 +191,7 @@ machine eq_shifted_step(
 ) -> bool
     requires len <= nodes.length
     requires sp <= stack.length
-    terminates by steps_remaining
-{
+    terminates by steps_remaining {
     match sp == 0u64 {
         true -> true,
         false ->
@@ -262,8 +255,7 @@ machine eq_shifted_step(
                                                                         }
                                                                     },
                                                                 false ->
-                                                                    match t.kind == TERM_LAMBDA && top_idx + 1u64 < stack.length
-                                                                            && pair.local_binders < 4611686018427387903u64 {
+                                                                    match t.kind == TERM_LAMBDA && top_idx + 1u64 < stack.length && pair.local_binders < 4611686018427387903u64 {
                                                                         false -> false,
                                                                         true -> {
                                                                             // TERM_LAMBDA: domain at same local_binders, body under +1 local binder
@@ -302,8 +294,7 @@ public machine structurally_equal_shifted_with_scratch(
     depth: u64,
     stack: @mutable [EqPair]
 ) -> bool
-    requires len <= nodes.length
-{
+    requires len <= nodes.length {
     match target < len && focus < len && stack.length >= 1u64 {
         false -> false,
         true -> {
@@ -325,8 +316,7 @@ public machine structurally_equal_shifted(
     focus: u64,
     depth: u64
 ) -> bool
-    requires len <= nodes.length
-{
+    requires len <= nodes.length {
     mutable stack: [EqPair; 64];
     structurally_equal_shifted_with_scratch(nodes, len, target, focus, depth, @mutable stack[..])
 }
@@ -338,8 +328,7 @@ public machine operands_of_with_scratch(
     term: u64,
     eq_stack: @mutable [EqPair]
 ) -> BinaryOperands
-    requires len <= nodes.length
-{
+    requires len <= nodes.length {
     let app: BinaryApp = binary_app(nodes, len, term);
     match app.found && structurally_equal_shifted_with_scratch(nodes, len, app.op, operation, 0u64, eq_stack) {
         true -> BinaryOperands { found: true, first: app.first, second: app.second },
@@ -353,8 +342,7 @@ public machine operands_of(
     operation: u64,
     term: u64
 ) -> BinaryOperands
-    requires len <= nodes.length
-{
+    requires len <= nodes.length {
     mutable eq_stack: [EqPair; 64];
     operands_of_with_scratch(nodes, len, operation, term, @mutable eq_stack[..])
 }
@@ -371,8 +359,7 @@ machine term_size_step(
     requires len <= nodes.length
     requires sp <= stack.length
     requires acc <= 4611686018427387903u64
-    terminates by steps_remaining
-{
+    terminates by steps_remaining {
     match sp == 0u64 || steps_remaining == 0u64 {
         true -> acc,
         false -> {
@@ -406,8 +393,7 @@ public machine term_size_with_scratch(
     root: u64,
     stack: @mutable [DepthNode]
 ) -> u64
-    requires len <= nodes.length
-{
+    requires len <= nodes.length {
     match root < len && stack.length >= 1u64 {
         false -> 0u64,
         true -> {
@@ -422,8 +408,7 @@ public machine term_size(
     len: u64,
     root: u64
 ) -> u64
-    requires len <= nodes.length
-{
+    requires len <= nodes.length {
     mutable stack: [DepthNode; 64];
     term_size_with_scratch(nodes, len, root, @mutable stack[..])
 }
@@ -436,8 +421,7 @@ machine push_unvisited_term_node(
     visited: @mutable [bool]
 ) -> u64
     requires len <= visited.length && sp <= stack.length
-    ensures result <= stack.length
-{
+    ensures result <= stack.length {
     match child < len && !visited[child] && sp < stack.length {
         false -> sp,
         true -> {
@@ -463,8 +447,7 @@ machine mentions_step(
     requires len <= nodes.length
     requires len <= visited.length
     requires sp <= stack.length
-    terminates by steps_remaining
-{
+    terminates by steps_remaining {
     match sp == 0u64 || steps_remaining == 0u64 {
         true -> false,
         false -> {
@@ -501,8 +484,7 @@ public machine mentions_with_scratch(
     eq_stack: @mutable [EqPair],
     visited: @mutable [bool]
 ) -> bool
-    requires len <= nodes.length
-{
+    requires len <= nodes.length {
     match root < len && needle < len && stack.length >= 1u64 && len <= visited.length {
         false -> false,
         true -> {
@@ -520,8 +502,7 @@ public machine mentions(
     needle: u64,
     root: u64
 ) -> bool
-    requires len <= nodes.length
-{
+    requires len <= nodes.length {
     mutable stack: [DepthNode; 64];
     mutable eq_stack: [EqPair; 64];
     mutable visited: [bool; 256];
@@ -545,8 +526,7 @@ machine shift_term_step(
     requires rp <= results.length
     requires delta <= 4611686018427387903u64
     requires cutoff <= 4611686018427387903u64
-    terminates by steps_remaining
-{
+    terminates by steps_remaining {
     match sp == 0u64 {
         true ->
             match rp > 0u64 {
@@ -601,7 +581,17 @@ machine shift_term_step(
                                                         false -> ArenaWriteResult { ok: false, handle: NO_TERM, next_len: len },
                                                         true -> {
                                                             results[rp] = frame.node;
-                                                            shift_term_step(nodes, len, cutoff, delta, stack, top_idx, results, rp + 1u64, steps_remaining - 1u64)
+                                                            shift_term_step(
+                                                                nodes,
+                                                                len,
+                                                                cutoff,
+                                                                delta,
+                                                                stack,
+                                                                top_idx,
+                                                                results,
+                                                                rp + 1u64,
+                                                                steps_remaining - 1u64
+                                                            )
                                                         }
                                                     }
                                             }
@@ -642,7 +632,17 @@ machine shift_term_step(
                                                         false -> ArenaWriteResult { ok: false, handle: NO_TERM, next_len: len },
                                                         true -> {
                                                             results[rp] = frame.node;
-                                                            shift_term_step(nodes, len, cutoff, delta, stack, top_idx, results, rp + 1u64, steps_remaining - 1u64)
+                                                            shift_term_step(
+                                                                nodes,
+                                                                len,
+                                                                cutoff,
+                                                                delta,
+                                                                stack,
+                                                                top_idx,
+                                                                results,
+                                                                rp + 1u64,
+                                                                steps_remaining - 1u64
+                                                            )
                                                         }
                                                     }
                                             }
@@ -740,17 +740,11 @@ public machine shift_term_with_scratch(
 ) -> ArenaWriteResult
     requires len <= nodes.length
     requires delta <= 4611686018427387903u64
-    requires cutoff <= 4611686018427387903u64
-{
+    requires cutoff <= 4611686018427387903u64 {
     match term < len && stack.length >= 1u64 && results.length >= 1u64 {
         false -> ArenaWriteResult { ok: false, handle: NO_TERM, next_len: len },
         true -> {
-            stack[0u64] = WalkFrame {
-                node: term,
-                depth: 0u64,
-                state: 0u8,
-                new_left: NO_TERM
-            };
+            stack[0u64] = WalkFrame { node: term, depth: 0u64, state: 0u8, new_left: NO_TERM };
             shift_term_step(nodes, len, cutoff, delta, stack, 1u64, results, 0u64, compute_term_step_budget(len))
         }
     }
@@ -765,8 +759,7 @@ public machine shift_term(
 ) -> ArenaWriteResult
     requires len <= nodes.length
     requires delta <= 4611686018427387903u64
-    requires cutoff <= 4611686018427387903u64
-{
+    requires cutoff <= 4611686018427387903u64 {
     mutable stack: [WalkFrame; 64];
     mutable results: [u64; 64];
     shift_term_with_scratch(nodes, len, term, cutoff, delta, @mutable stack[..], @mutable results[..])
@@ -789,8 +782,7 @@ machine abstract_subterm_step(
     requires len <= nodes.length
     requires sp <= stack.length
     requires rp <= results.length
-    terminates by steps_remaining
-{
+    terminates by steps_remaining {
     match sp == 0u64 {
         true ->
             match rp > 0u64 {
@@ -986,8 +978,7 @@ public machine abstracted_with_scratch(
     results: @mutable [u64],
     eq_stack: @mutable [EqPair]
 ) -> ArenaWriteResult
-    requires len <= nodes.length
-{
+    requires len <= nodes.length {
     let shifted_term: ArenaWriteResult = shift_term_with_scratch(nodes, len, term, 0u64, 1u64, stack, results);
     match shifted_term.ok && shifted_term.next_len <= nodes.length {
         false -> shifted_term,
@@ -997,7 +988,11 @@ public machine abstracted_with_scratch(
                 false -> shifted_target,
                 true ->
                     match stack.length >= 1u64 && results.length >= 1u64 {
-                        false -> ArenaWriteResult { ok: false, handle: NO_TERM, next_len: shifted_target.next_len },
+                        false -> ArenaWriteResult {
+                                ok: false,
+                                handle: NO_TERM,
+                                next_len: shifted_target.next_len
+                            },
                         true -> {
                             stack[0u64] = WalkFrame {
                                 node: shifted_term.handle,
@@ -1029,8 +1024,7 @@ public machine abstracted(
     term: u64,
     target: u64
 ) -> ArenaWriteResult
-    requires len <= nodes.length
-{
+    requires len <= nodes.length {
     mutable stack: [WalkFrame; 64];
     mutable results: [u64; 64];
     mutable eq_stack: [EqPair; 64];

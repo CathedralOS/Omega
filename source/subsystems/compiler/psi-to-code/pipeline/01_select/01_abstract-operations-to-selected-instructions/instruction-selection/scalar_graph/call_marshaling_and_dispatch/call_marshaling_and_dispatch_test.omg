@@ -12,16 +12,14 @@ public trait CallMarshalingAndDispatchTests {
 public data CallMarshalingAndDispatchTestFn = machine() crashes? Trap;
 
 public machine run_call_marshaling_and_dispatch_test<const Test: CallMarshalingAndDispatchTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -32,8 +30,7 @@ machine assert_true(
 
 public machine test_argument_slots_and_register_ordering()
     satisfies CallMarshalingAndDispatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|cmd|::classify_invocation_argument_slot(|cmd|::SITE_OPERATION) == |cmd|::SLOT_STRUCTURAL_CALL_ARG);
     assert_true(|cmd|::classify_invocation_argument_slot(|cmd|::SITE_INVOKE_NO_NORMAL) == |cmd|::SLOT_INVOCATION_ARG);
     assert_true(|cmd|::classify_invocation_argument_slot(|cmd|::SITE_CLEANUP) == |cmd|::SLOT_NONE);
@@ -62,8 +59,7 @@ public machine test_argument_slots_and_register_ordering()
 
 public machine test_cleanup_scalar_and_unit_call_policies()
     satisfies CallMarshalingAndDispatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|cmd|::validate_cleanup_call(true, 1u64, true, true, false, false, false, false, true));
     assert_true(!|cmd|::validate_cleanup_call(true, 1u64, true, true, false, false, true, false, true));
     assert_true(!|cmd|::validate_cleanup_call(true, 2u64, true, true, false, false, false, false, true));
@@ -91,8 +87,7 @@ public machine test_cleanup_scalar_and_unit_call_policies()
 
 public machine test_scalar_and_structural_call_arguments()
     satisfies CallMarshalingAndDispatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|args|::classify_invocation_provenance(|cmd|::SITE_OPERATION) == |args|::PROVENANCE_OPERATION);
     assert_true(|args|::classify_invocation_provenance(|cmd|::SITE_EXTERNAL_COMPLETION) == |args|::PROVENANCE_EDGE);
     assert_true(|args|::classify_invocation_provenance(|cmd|::SITE_INVOKE_NO_NORMAL) == |args|::PROVENANCE_EDGE);
@@ -341,8 +336,7 @@ public machine test_scalar_and_structural_call_arguments()
 
 public machine test_aggregate_return_routing_and_slot_validation()
     satisfies CallMarshalingAndDispatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|cmd|::check_unit_call_result_length(2u64, 2u64));
     assert_true(!|cmd|::check_unit_call_result_length(2u64, 1u64));
 
@@ -481,8 +475,7 @@ machine inst_kind_eq(
 
 public machine test_cleanup_scalar_unit_and_foreign_call_lowering()
     satisfies CallMarshalingAndDispatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable st: |cl|::CallBuilderState = empty_call_builder_state();
     mutable insts: [|cl|::CallInst; 24];
     mutable vregs: [|cl|::CallVreg; 32];
@@ -843,8 +836,7 @@ public machine test_cleanup_scalar_unit_and_foreign_call_lowering()
 
 public machine test_tail_call_provenance_and_promotion()
     satisfies CallMarshalingAndDispatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Exact Rust test: relocated_operation_work_moves_with_operation_to_preceding_instruction.
     mutable call_prov: |cl|::CallProv = |cl|::empty_call_prov();
     call_prov.op_count = 1u8;
@@ -1117,8 +1109,7 @@ machine count_agg_kind_loop(
 ) -> u64
     requires idx <= end
     requires end <= insts.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx >= end {
         true -> acc,
         false -> {
@@ -1167,8 +1158,7 @@ machine default_agg_caps(
 
 public machine test_aggregate_memory_scalar_stack_and_return_lowering()
     satisfies CallMarshalingAndDispatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable st: |aal|::AggState = |aal|::init_agg_state(default_agg_caps(|aal|::AggArch::X86_64, |aal|::AggCallingPolicy::SystemV));
     mutable insts: [|aal|::AggInst; 64];
     mutable regs: [|aal|::AggRegRecord; 64];
@@ -1431,8 +1421,7 @@ public machine test_aggregate_memory_scalar_stack_and_return_lowering()
 
 public machine test_aggregate_argument_tiered_stack_indirect_and_fragment_lowering()
     satisfies CallMarshalingAndDispatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable st: |aal|::AggState = |aal|::init_agg_state(default_agg_caps(|aal|::AggArch::X86_64, |aal|::AggCallingPolicy::MicrosoftX64));
     mutable insts: [|aal|::AggInst; 96];
     mutable regs: [|aal|::AggRegRecord; 96];
@@ -1789,8 +1778,7 @@ public machine test_aggregate_argument_tiered_stack_indirect_and_fragment_loweri
 
 public machine test_wired_all_call_marshaling_and_dispatch_entrypoints()
     satisfies CallMarshalingAndDispatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. call_marshaling_and_dispatch.omg
     assert_true(|cmde|::cmd_classify_invocation_argument_slot(|cmd|::SITE_OPERATION) == |cmd|::SLOT_STRUCTURAL_CALL_ARG);
     assert_true(|cmde|::cmd_classify_invocation_argument_slot(99u64) == |cmd|::SLOT_NONE);
@@ -1827,8 +1815,7 @@ public machine test_wired_all_call_marshaling_and_dispatch_entrypoints()
 
 public machine test_unbounded_aggregate_argument_planned_scratch_into()
     satisfies CallMarshalingAndDispatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Scalar-only capabilities without CopyBytes or vector128/256 force 8-byte stack copy chunks:
     // a 640-byte indirect aggregate plans 80 PlannedArgFragments (> legacy 64 cap).
     let caps: |aal|::AggCapabilities = |aal|::AggCapabilities {
@@ -1933,8 +1920,7 @@ public machine test_unbounded_aggregate_argument_planned_scratch_into()
 
 public machine test_sort_normalized_foreign_operands_with_scratch_stable_and_fail_closed()
     satisfies CallMarshalingAndDispatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let z: |cl|::ForeignSortedOperand = |cl|::ForeignSortedOperand { is_float_class: false, position: 0u32, vreg: 0u64 };
     mutable ops: [|cl|::ForeignSortedOperand; 8] = [
         |cl|::ForeignSortedOperand { is_float_class: true, position: 2u32, vreg: 101u64 },
@@ -1974,8 +1960,7 @@ machine fill_reverse_stable_foreign_ops(
     requires count <= 128u64
     requires count <= ops_a.length && count <= ops_b.length
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     transition index < count {
         false -> {},
         true -> {
@@ -2009,8 +1994,7 @@ machine verify_foreign_ops_parity_and_order(
     requires count <= regs_a.length && count <= regs_b.length
     requires index <= count
     terminates by count - index
-    crashes? Trap
-{
+    crashes? Trap {
     transition index < count {
         false -> {},
         true -> {
@@ -2043,8 +2027,7 @@ machine verify_foreign_ops_parity_and_order(
 
 public machine test_sort_normalized_foreign_operands_large_stable_parity()
     satisfies CallMarshalingAndDispatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable ops_in_place: [|cl|::ForeignSortedOperand; 64];
     mutable ops_mergesort: [|cl|::ForeignSortedOperand; 64];
     mutable scratch: [|cl|::ForeignSortedOperand; 64];

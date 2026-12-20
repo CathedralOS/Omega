@@ -209,8 +209,7 @@ machine find_unique_place_step(
     matched: bool
 ) -> UniqueMatchHit
     requires idx <= places.length && id_count <= idx
-    terminates by places.length - idx
-{
+    terminates by places.length - idx {
     transition idx < places.length {
         true -> {
             let p: StructuralPlaceRow = places[idx];
@@ -235,8 +234,7 @@ machine find_unique_type_step(
     matched: bool
 ) -> UniqueMatchHit
     requires idx <= types.length && id_count <= idx
-    terminates by types.length - idx
-{
+    terminates by types.length - idx {
     transition idx < types.length {
         true -> {
             let t: StructuralTypeRow = types[idx];
@@ -260,8 +258,7 @@ machine find_unique_local_slot(
     hit: UniqueSlotHit
 ) -> UniqueSlotHit
     requires idx <= slots.length && hit.count <= idx
-    terminates by slots.length - idx
-{
+    terminates by slots.length - idx {
     transition idx < slots.length {
         true -> {
             let s: LocalSlotRow = slots[idx];
@@ -281,8 +278,7 @@ machine find_exact_two_accesses(
     hit: AccessPairHit
 ) -> AccessPairHit
     requires idx <= accesses.length && hit.count <= idx
-    terminates by accesses.length - idx
-{
+    terminates by accesses.length - idx {
     transition idx < accesses.length {
         true -> {
             let a: MemoryAccessRow = accesses[idx];
@@ -320,8 +316,7 @@ machine find_unique_inst_position_step(
     hit: UniqueSlotHit
 ) -> UniqueSlotHit
     requires idx <= block_insts.length && hit.count <= idx
-    terminates by block_insts.length - idx
-{
+    terminates by block_insts.length - idx {
     transition idx < block_insts.length {
         true ->
             match block_insts[idx].instruction_id == inst_id {
@@ -350,8 +345,7 @@ machine find_unique_vreg_index_step(
     hit: UniqueSlotHit
 ) -> UniqueSlotHit
     requires idx <= vregs.length && hit.count <= idx
-    terminates by vregs.length - idx
-{
+    terminates by vregs.length - idx {
     transition idx < vregs.length {
         true ->
             match vregs[idx].vreg_id == vreg_id {
@@ -544,8 +538,7 @@ machine find_unique_frame_slot(
     hit: UniqueSlotHit
 ) -> UniqueSlotHit
     requires idx <= homes.length && hit.count <= idx
-    terminates by homes.length - idx
-{
+    terminates by homes.length - idx {
     transition idx < homes.length {
         true -> {
             let h: FrameSlotRow = homes[idx];
@@ -607,8 +600,7 @@ machine lookup_unique_primitive_scalar(
     tag: u64
 ) -> UniqueScalarHit
     requires idx <= types.length && found_count <= idx
-    terminates by types.length - idx
-{
+    terminates by types.length - idx {
     transition idx < types.length {
         true -> {
             let t: StructuralTypeRow = types[idx];

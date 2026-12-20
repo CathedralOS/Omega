@@ -16,8 +16,7 @@ machine assert_true(
     condition: bool
 )
     ensures condition
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -74,8 +73,7 @@ machine default_clean_gates(
 // 1. diagnostics.rs: obligation/axis refusal kinds, full fall_back_or_defect, Roster::locate, source_of.
 public machine test_diagnostics_refusal_classification_and_roster()
     satisfies ExaminationAndDiagnosticsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|ed|::obligation_refusal_kind(|ed|::OBL_KIND_EXECUTABLE_MEMBERSHIP) == |ed|::CHECK_REFUSAL_UNPROVED_DOMAIN_MEMBERSHIP);
     assert_true(|ed|::obligation_refusal_kind(|ed|::OBL_KIND_IRREFUTABLE_CASE) == |ed|::CHECK_REFUSAL_UNPROVED_DOMAIN_MEMBERSHIP);
     assert_true(|ed|::obligation_refusal_kind(|ed|::OBL_KIND_ASSEMBLY_INSTRUCTION_CONTRACT) == |ed|::CHECK_REFUSAL_UNPROVED_ASSEMBLY_INSTRUCTION_CONTRACT);
@@ -187,8 +185,7 @@ public machine test_diagnostics_refusal_classification_and_roster()
 // 2. diagnostics.rs: unclosed invariant windows, unestablished opening notes, conflict statements, owned locals.
 public machine test_diagnostic_rendering_and_conflict_statements()
     satisfies ExaminationAndDiagnosticsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let direct_unproved: |ed|::DiagnosticPair = |ed|::render_unproved_diagnostics(|ed|::UnprovedDetail {
         machine: 2u64,
         source_kind: |ed|::OBL_SOURCE_LOWERED,
@@ -306,8 +303,7 @@ public machine test_diagnostic_rendering_and_conflict_statements()
 // 3. affine.rs: no_shared_analyses, reference-end edge->op span override, machine-order plans & sorting.
 public machine test_affine_reference_end_location_and_machine_plans()
     satisfies ExaminationAndDiagnosticsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let roster: [|ed|::MachineRosterRow; 2] = [
         |ed|::MachineRosterRow {
             machine: 1u64,
@@ -449,8 +445,7 @@ public machine test_affine_reference_end_location_and_machine_plans()
 // 4. examination.rs: pre-check handoff defects, TargetSum recast violation, discharge refusal folding.
 public machine test_examine_prechecks_and_discharge_refusal_folding()
     satisfies ExaminationAndDiagnosticsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let roster: [|ed|::MachineRosterRow; 1] = [|ed|::MachineRosterRow { machine: 3u64, has_name: true, machine_name_id: 30u64, declared_span: make_span(2u64, 1u64, 10u64) }];
     let origins: [|ed|::ConstructOriginRow; 2] = [
         |ed|::ConstructOriginRow {
@@ -615,8 +610,7 @@ public machine test_examine_prechecks_and_discharge_refusal_folding()
 // 5. examination.rs: conclude_examination window dedup, sync provider boundary, deadlock vs unproved, seal gating.
 public machine test_conclude_examination_precedence_windows_and_sync()
     satisfies ExaminationAndDiagnosticsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let providers: [|ed|::ProviderBindingRow; 3] = [
         |ed|::ProviderBindingRow { boundary_slot: 10u64, candidate_machine: 100u64 },
         |ed|::ProviderBindingRow { boundary_slot: 20u64, candidate_machine: 200u64 },
@@ -805,8 +799,7 @@ public machine test_conclude_examination_precedence_windows_and_sync()
 // 6. accepted.rs: two-entry source arm deduplication and full advisory aggregation.
 public machine test_impossible_authored_arms_and_advisories()
     satisfies ExaminationAndDiagnosticsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let shared_origin: |ed|::SourceOrigin = make_authored_origin(1u64, 4u64, 8u64);
     let branches: [|ed|::AuthoredBranchRow; 2] = [
         |ed|::AuthoredBranchRow {
@@ -889,8 +882,7 @@ public machine test_impossible_authored_arms_and_advisories()
 // 7. accepted.rs: accept_proof_callables validation, local_terminates propagation, and recursive component recording.
 public machine test_accept_proof_callables_and_recursive_components()
     satisfies ExaminationAndDiagnosticsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let bodies: [|ed|::ProofCallableBodyAssoc; 2] = [
         |ed|::ProofCallableBodyAssoc { declaration_id: 1u64, machine_id: 10u64 },
         |ed|::ProofCallableBodyAssoc { declaration_id: 2u64, machine_id: 20u64 }
@@ -971,8 +963,7 @@ public machine test_accept_proof_callables_and_recursive_components()
 // 8. compilation.rs: arrivals verdict, root-callee verification, and whole-compilation verdict ordering.
 public machine test_compilation_judgment_arrivals_and_root_callees()
     satisfies ExaminationAndDiagnosticsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let incomplete_arrivals: [|vd|::UnprovedObligation; 1] = [|vd|::UnprovedObligation { machine: 1u64, kind: |vd|::OBL_OTHER, source_obligation: 1u64, published_target: 0u64, is_incomplete: true }];
     let arrivals_inc: |ed|::ArrivalsCheckResult = |ed|::check_compilation_arrivals_verdict(
         |ed|::ARRIVALS_OK,
@@ -1066,8 +1057,7 @@ public machine test_compilation_judgment_arrivals_and_root_callees()
 // 9. Fail-closed checks: buffer overflow, unknown affine plan status, OOB witness link, and verdict truncation.
 public machine test_verdict_examination_and_assembly_fail_closed_on_overflow()
     satisfies ExaminationAndDiagnosticsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let roster: [|ed|::MachineRosterRow; 1] = [|ed|::MachineRosterRow { machine: 1u64, has_name: true, machine_name_id: 10u64, declared_span: make_span(1u64, 1u64, 10u64) }];
     let origins: [|ed|::ConstructOriginRow; 2] = [
         |ed|::ConstructOriginRow {

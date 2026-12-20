@@ -31,8 +31,7 @@ public data NativeTargetSpec [copy] {
 
 public machine target_linux_x64(
 ) -> NativeTargetSpec
-    reaches none
-{
+    reaches none {
     NativeTargetSpec {
         arch: ARCH_X86_64,
         object_format: FMT_ELF,
@@ -43,8 +42,7 @@ public machine target_linux_x64(
 
 public machine target_linux_arm64(
 ) -> NativeTargetSpec
-    reaches none
-{
+    reaches none {
     NativeTargetSpec {
         arch: ARCH_AARCH64,
         object_format: FMT_ELF,
@@ -55,8 +53,7 @@ public machine target_linux_arm64(
 
 public machine target_macos_arm64(
 ) -> NativeTargetSpec
-    reaches none
-{
+    reaches none {
     NativeTargetSpec {
         arch: ARCH_AARCH64,
         object_format: FMT_MACHO,
@@ -67,8 +64,7 @@ public machine target_macos_arm64(
 
 public machine target_macos_x64(
 ) -> NativeTargetSpec
-    reaches none
-{
+    reaches none {
     NativeTargetSpec {
         arch: ARCH_X86_64,
         object_format: FMT_MACHO,
@@ -79,8 +75,7 @@ public machine target_macos_x64(
 
 public machine target_windows_x64(
 ) -> NativeTargetSpec
-    reaches none
-{
+    reaches none {
     NativeTargetSpec {
         arch: ARCH_X86_64,
         object_format: FMT_COFF,
@@ -91,8 +86,7 @@ public machine target_windows_x64(
 
 public machine target_windows_arm64(
 ) -> NativeTargetSpec
-    reaches none
-{
+    reaches none {
     NativeTargetSpec {
         arch: ARCH_AARCH64,
         object_format: FMT_COFF,
@@ -103,8 +97,7 @@ public machine target_windows_arm64(
 
 public machine target_uefi_x64(
 ) -> NativeTargetSpec
-    reaches none
-{
+    reaches none {
     NativeTargetSpec {
         arch: ARCH_X86_64,
         object_format: FMT_COFF,
@@ -115,8 +108,7 @@ public machine target_uefi_x64(
 
 public machine target_wasm32_wasi(
 ) -> NativeTargetSpec
-    reaches none
-{
+    reaches none {
     NativeTargetSpec {
         arch: ARCH_WASM32,
         object_format: FMT_WASM_MODULE,
@@ -127,8 +119,7 @@ public machine target_wasm32_wasi(
 
 public machine target_wasm64_wasi(
 ) -> NativeTargetSpec
-    reaches none
-{
+    reaches none {
     NativeTargetSpec {
         arch: ARCH_WASM64,
         object_format: FMT_WASM_MODULE,
@@ -140,8 +131,7 @@ public machine target_wasm64_wasi(
 public machine frame_abi_preservation_convention(
     target: NativeTargetSpec
 ) -> u8
-    reaches none
-{
+    reaches none {
     transition {
         target.arch == ARCH_X86_64 && (target.object_format == FMT_ELF || target.object_format == FMT_MACHO) -> ABI_SYSTEM_V_AMD64,
         target.arch == ARCH_X86_64 && target.object_format == FMT_COFF -> ABI_MICROSOFT_X64,
@@ -154,8 +144,7 @@ public machine frame_abi_preservation_convention(
 public machine frame_protocol_codec(
     target: NativeTargetSpec
 ) -> u8
-    reaches none
-{
+    reaches none {
     let abi: u8 = frame_abi_preservation_convention(target);
     transition {
         abi == ABI_SYSTEM_V_AMD64 || abi == ABI_MICROSOFT_X64 -> CODEC_X86_64,
@@ -167,8 +156,7 @@ public machine frame_protocol_codec(
 public machine stack_commit_granule_bytes(
     target: NativeTargetSpec
 ) -> u64
-    reaches none
-{
+    reaches none {
     let abi: u8 = frame_abi_preservation_convention(target);
     transition abi == ABI_NONE {
         true -> 0u64,
@@ -184,8 +172,7 @@ public machine stack_commit_granule_bytes(
 public machine call_entry_stack_residue_bytes(
     target: NativeTargetSpec
 ) -> u64
-    reaches none
-{
+    reaches none {
     transition target.arch == ARCH_X86_64 {
         true -> 8u64,
         _ -> 0u64

@@ -63,8 +63,7 @@ public machine append(
     index: u64
 ) -> bool
     requires index <= rows.count
-    terminates by rows.count - index
-{
+    terminates by rows.count - index {
     let source: u64 = rows.start +| index;
     let declare: bool = match rows.formals {
         Formals::Requirement { first as _, declare as fresh } -> fresh,
@@ -294,8 +293,7 @@ public machine direct(
     moves: @[u32],
     input: @mutable |codec|::CanonicalPublishInput
 ) -> Emitted
-    requires slot < program.insts.length
-{
+    requires slot < program.insts.length {
     let id: u64 = |ir|::find_machine_by_spec(program, inst.arg_a) as u64;
     transition {
         inst.selection != 0 || id == 0 || id >(program.machine_count as u64) || id > program.machines.length -> Emitted { .. },
@@ -346,8 +344,7 @@ public machine bind_requirements(
         index: u64
     ) -> bool
         requires index <= callers.length
-        terminates by callers.length - index
-    {
+        terminates by callers.length - index {
         transition index == callers.length {
             true -> true,
             false -> {
@@ -368,8 +365,7 @@ public machine bind_requirements(
         next: u64
     ) -> bool
         requires slot <= end && end <= input.ops.length
-        terminates by end - slot
-    {
+        terminates by end - slot {
         transition slot == end {
             true -> true,
             false -> {
@@ -401,8 +397,7 @@ public machine bind_requirements(
         next: u64,
         count: u64
     ) -> bool
-        requires slot < input.ops.length, count <= 18446744073709551615u64 - next
-    {
+        requires slot < input.ops.length, count <= 18446744073709551615u64 - next {
         let row: u64 = op.constant;
         let first: u64 = input.struct_id_count;
         transition {
@@ -430,8 +425,7 @@ public machine bind_requirements(
         index: u64
     ) -> bool
         requires index <= output.length
-        terminates by output.length - index
-    {
+        terminates by output.length - index {
         transition {
             index == output.length -> true,
             first == 0 || index > 18446744073709551615u64 - first -> false,

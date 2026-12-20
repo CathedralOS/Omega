@@ -25,8 +25,7 @@ public trait OperationEvidenceTests {
 public data EvidenceTestFn = machine(bufs: @mutable EvidenceTestBufs) crashes? Trap;
 
 public machine with_evidence_bufs<const Test: EvidenceTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: EvidenceTestBufs;
     Test(@mutable bufs);
 }
@@ -34,17 +33,17 @@ public machine with_evidence_bufs<const Test: EvidenceTestFn>()
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -53,8 +52,7 @@ public machine test_provenance_and_completion_claims(
     bufs: @mutable EvidenceTestBufs
 )
     satisfies OperationEvidenceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // FunctionParameter -> 5 bytes [0, pos_le4]; BlockParameter -> 13 bytes [1, blk_le8, pos_le4]; Node -> 13 bytes [2, blk_le8, node_le4].
     let e0: |prov|::EncodedSiteIdentity = |prov|::encode_value_definition_site_identity(|prov|::site_function_parameter(0x0102u32));
     require_true(e0.len == 5u64 && e0.bytes[0] == 0u8 && e0.bytes[1] == 2u8 && e0.bytes[2] == 1u8);
@@ -97,8 +95,7 @@ public machine test_value_range_bit_widths_and_scalar_types(
     bufs: @mutable EvidenceTestBufs
 )
     satisfies OperationEvidenceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let r0: |vr|::OptValueRange = |vr|::value_range_new(|vr|::i128_from_i64(0i64), |vr|::i128_from_i64(0i64));
     require_true(r0.some);
     let u0: |vr|::OptWidth = |vr|::value_range_unsigned_bit_width(r0.value);
@@ -143,8 +140,7 @@ public machine test_proposition_tightening_and_contradiction(
     bufs: @mutable EvidenceTestBufs
 )
     satisfies OperationEvidenceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let full_u64: |vr|::ValueRange = |vr|::value_range_from_scalar_type(|vr|::SCALAR_UINT, 64u8).value;
     let full_i64: |vr|::ValueRange = |vr|::value_range_from_scalar_type(|vr|::SCALAR_SINT, 64u8).value;
 
@@ -226,8 +222,7 @@ public machine test_value_range_comparisons_and_saturating_word_overflow(
     bufs: @mutable EvidenceTestBufs
 )
     satisfies OperationEvidenceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let zero: |vr|::ValueRange = |vr|::value_range_from_signed(0i64);
     let byte_range: |vr|::ValueRange = |vr|::value_range_new(|vr|::i128_from_i64(0i64), |vr|::i128_from_i64(255i64)).value;
     let signed_range: |vr|::ValueRange = |vr|::value_range_new(|vr|::i128_from_i64(-10i64), |vr|::i128_from_i64(255i64)).value;
@@ -273,8 +268,7 @@ public machine test_parameter_orders_extraction_dedup_lookup_and_sealed_integrit
     bufs: @mutable EvidenceTestBufs
 )
     satisfies OperationEvidenceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let full_u64: |vr|::ValueRange = |vr|::value_range_from_scalar_type(|vr|::SCALAR_UINT, 64u8).value;
     let machine_id: u64 = 1u64;
     let length_id: u64 = 1u64;
@@ -541,8 +535,7 @@ public machine test_value_range_refine_word_preserves_wrapped_words(
     _bufs: @mutable EvidenceTestBufs
 )
     satisfies OperationEvidenceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let last: |vr|::I128 = |vr|::i128_from_u64(18446744073709551615u64);
     let last_m1: |vr|::I128 = |vr|::i128_from_u64(18446744073709551614u64);
     let zero: |vr|::I128 = |vr|::i128_from_i64(0i64);
@@ -571,8 +564,7 @@ public machine test_wired_boundary_applications_entrypoints(
     bufs: @mutable EvidenceTestBufs
 )
     satisfies OperationEvidenceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let _p: @mutable |vr|::ProvedValueRanges = @mutable bufs.proved;
     mutable zero_digest: [u8; 32];
     mutable nz_digest: [u8; 32];
@@ -598,8 +590,7 @@ public machine test_wired_all_operation_evidence_direct_modules(
     bufs: @mutable EvidenceTestBufs
 )
     satisfies OperationEvidenceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let _p: @mutable |vr|::ProvedValueRanges = @mutable bufs.proved;
 
     // 1. completion_claims.omg (entry_input wins over content_root; fallback when absent)
@@ -642,8 +633,7 @@ public machine test_value_ranges_heapsort_32_reverse(
     _bufs: @mutable EvidenceTestBufs
 )
     satisfies OperationEvidenceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable m: |vr|::MachineValueRanges;
     |vr|::machine_ranges_init(@mutable m);
     fill_rev_params(@mutable m, 0u64);
@@ -662,8 +652,7 @@ public machine test_value_ranges_heapsort_32_reverse(
         idx: u64
     )
         requires idx <= 32u64
-        terminates by 32u64 - idx
-    {
+        terminates by 32u64 - idx {
         transition idx < 32u64 {
             false -> {},
             true -> {
@@ -682,8 +671,7 @@ public machine test_value_ranges_heapsort_32_reverse(
     )
         requires idx <= 32u64
         terminates by 32u64 - idx
-        crashes? Trap
-    {
+        crashes? Trap {
         transition idx < 32u64 {
             false -> {},
             true -> {
@@ -701,8 +689,7 @@ public machine test_value_ranges_heapsort_32_reverse(
         idx: u64
     )
         requires rows_out.length >= 32u64 && idx <= 32u64
-        terminates by 32u64 - idx
-    {
+        terminates by 32u64 - idx {
         transition idx < 32u64 {
             false -> {},
             true -> {
@@ -718,8 +705,7 @@ public machine test_value_ranges_heapsort_32_reverse(
     )
         requires idx <= 32u64
         terminates by 32u64 - idx
-        crashes? Trap
-    {
+        crashes? Trap {
         transition idx < 32u64 {
             false -> {},
             true -> {

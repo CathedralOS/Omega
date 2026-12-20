@@ -618,8 +618,7 @@ public machine package_manager_targets_already_canonical(
     targets: @[u32],
     len: u64
 ) -> bool
-    requires len <= targets.length
-{
+    requires len <= targets.length {
     |pm_sub_91|::targets_already_canonical(targets, len)
 }
 

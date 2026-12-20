@@ -96,8 +96,7 @@ public data FormationMatchResult [copy] {
 public machine operation_admitted_here(
     operation: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     operation == OP_SERVICE_AUDIT || operation == OP_SERVICE_DESCRIPTION || operation == OP_TEST_GROUP_REGISTRATION
 }
 
@@ -105,8 +104,7 @@ public machine occurrence_key_equal(
     left: DeclarationOccurrenceKey,
     right: DeclarationOccurrenceKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     left.source_id == right.source_id && left.span_start == right.span_start && left.span_end == right.span_end
 }
 
@@ -114,8 +112,7 @@ public machine occurrence_key_less(
     left: DeclarationOccurrenceKey,
     right: DeclarationOccurrenceKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     match left.source_id != right.source_id {
         true -> left.source_id < right.source_id,
         false ->
@@ -131,8 +128,7 @@ public machine check_declaration_request_alignment(
     executed_operations: @[u8],
     formations: @[AuthoredFormationRow]
 ) -> u8
-    reaches none
-{
+    reaches none {
     match has_wire_compatibility(declared_operations, 0u64) || has_wire_compatibility(executed_operations, 0u64) {
         true -> DECL_UNSUPPORTED_OPERATION,
         false -> {
@@ -150,8 +146,7 @@ public machine check_declaration_request_alignment(
     ) -> bool
         reaches none
         requires operation_index <= operations.length
-        terminates by operations.length - operation_index
-    {
+        terminates by operations.length - operation_index {
         match operation_index == operations.length {
             true -> false,
             false ->
@@ -170,8 +165,7 @@ public machine check_declaration_request_alignment(
         reaches none
         requires operation_index <= operations.length
         requires accumulated_count <= operations.length
-        terminates by operations.length - operation_index
-    {
+        terminates by operations.length - operation_index {
         match operation_index == operations.length {
             true -> accumulated_count,
             false -> {
@@ -190,8 +184,7 @@ public machine check_declaration_request_alignment(
     ) -> bool
         reaches none
         requires formation_index <= formations.length
-        terminates by formations.length - formation_index
-    {
+        terminates by formations.length - formation_index {
         match formation_index == formations.length {
             true -> true,
             false ->
@@ -208,8 +201,7 @@ public machine check_declaration_request_alignment(
     ) -> u8
         reaches none
         requires formation_index <= formations.length
-        terminates by formations.length - formation_index
-    {
+        terminates by formations.length - formation_index {
         match formation_index == formations.length {
             true -> DECL_OK,
             false -> {
@@ -232,8 +224,7 @@ machine lower_bound_formation(
     target_occurrence: DeclarationOccurrenceKey
 ) -> u64
     reaches none
-    ensures result <= sorted_formations.length
-{
+    ensures result <= sorted_formations.length {
     walk(sorted_formations, 0u64, sorted_formations.length, target_occurrence)
 
     machine walk(
@@ -246,8 +237,7 @@ machine lower_bound_formation(
         requires high_index <= sorted_formations.length
         requires low_index <= high_index
         ensures result <= sorted_formations.length
-        terminates by high_index - low_index
-    {
+        terminates by high_index - low_index {
         match low_index == high_index {
             true -> low_index,
             false -> {
@@ -272,8 +262,7 @@ public machine find_executed_formation_index(
     sorted_formations: @[AuthoredFormationRow],
     event: ExecutedDeclarationEvent
 ) -> FormationMatchResult
-    reaches none
-{
+    reaches none {
     match !has_valid_build_activation || event.has_target_or_composition {
         true -> FormationMatchResult { status: DECL_ACTIVATION_MISSING, formation_index: 0u64 },
         false ->
@@ -293,8 +282,7 @@ public machine find_executed_formation_index(
     ) -> FormationMatchResult
         reaches none
         requires row_index <= sorted_formations.length
-        terminates by sorted_formations.length - row_index
-    {
+        terminates by sorted_formations.length - row_index {
         match row_index == sorted_formations.length {
             true -> FormationMatchResult { status: DECL_OCCURRENCE_MISSING, formation_index: 0u64 },
             false -> {
@@ -315,8 +303,7 @@ public machine find_executed_formation_index(
 public machine validate_audit_service_formation(
     row: AuthoredFormationRow
 ) -> u8
-    reaches none
-{
+    reaches none {
     match row.shape_valid && row.operand_count == 1u64 && !row.primary_operand_has_application && row.primary_symbol_id != 0 && row.primary_is_boundary
             && row.primary_generic_parameter_count == 0u64 {
         true -> DECL_OK,
@@ -327,8 +314,7 @@ public machine validate_audit_service_formation(
 public machine validate_test_group_formation(
     row: AuthoredFormationRow
 ) -> u8
-    reaches none
-{
+    reaches none {
     let operand_arity_valid: bool = row.operand_count == 1u64 || row.operand_count == 2u64;
     let generic_application_valid: bool = row.primary_operand_has_application || row.primary_generic_parameter_count == 0u64;
     let adapter_valid: bool = match row.operand_count == 2u64 {
@@ -347,8 +333,7 @@ machine contains_sorted_u64(
     target: u64
 ) -> bool
     reaches none
-    requires count <= values.length
-{
+    requires count <= values.length {
     walk(values, 0u64, count, target)
 
     machine walk(
@@ -360,8 +345,7 @@ machine contains_sorted_u64(
         reaches none
         requires lo <= values.length
         requires span <= values.length - lo
-        terminates by span
-    {
+        terminates by span {
         transition span == 0u64 {
             true -> false,
             false -> {
@@ -401,8 +385,7 @@ machine is_sorted_nondecreasing_u64(
     requires count <= values.length
     requires idx >= 1u64
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> true,
         true ->
@@ -421,8 +404,7 @@ machine sift_down_u64(
     reaches none
     requires heap_size <= values.length
     requires root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -460,8 +442,7 @@ machine heapify_u64(
     reaches none
     requires count <= values.length
     requires remaining <= count
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true -> {},
         false -> {
@@ -478,8 +459,7 @@ machine drain_heap_u64(
 )
     reaches none
     requires heap_size <= values.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     transition heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -505,8 +485,7 @@ machine dedup_sorted_u64(
     requires write_len <= read_idx
     requires read_idx <= count
     ensures result <= count
-    terminates by count - read_idx
-{
+    terminates by count - read_idx {
     transition read_idx < count {
         false -> write_len,
         true -> {
@@ -530,8 +509,7 @@ machine sort_and_dedup_u64(
 ) -> u64
     reaches none
     requires count <= values.length
-    ensures result <= values.length
-{
+    ensures result <= values.length {
     transition count <= 1u64 {
         true -> count,
         false -> {
@@ -554,8 +532,7 @@ machine validate_authored(
     index: u64
 ) -> u8
     requires index <= formations.length
-    terminates by formations.length - index
-{
+    terminates by formations.length - index {
     transition index < formations.length {
         false -> DECL_OK,
         true -> {
@@ -580,8 +557,7 @@ machine validate_authored(
 machine refused(
     status: u8
 ) -> DeclarationAdmission
-    ensures result.count == 0
-{
+    ensures result.count == 0 {
     DeclarationAdmission { status: status, count: 0 }
 }
 
@@ -592,8 +568,7 @@ public machine admit_service_audits(
     service_symbol_ids: @mutable [u64]
 ) -> DeclarationAdmission
     reaches none
-    ensures result.count <= service_symbol_ids.length
-{
+    ensures result.count <= service_symbol_ids.length {
     let status: u8 = validate_authored(sorted_formations, OP_SERVICE_AUDIT, 0);
     transition status == DECL_OK {
         false -> refused(status),
@@ -611,8 +586,7 @@ public machine admit_service_audits(
     ) -> DeclarationAdmission
         requires index <= events.length, count <= services.length
         ensures result.count <= services.length
-        terminates by events.length - index
-    {
+        terminates by events.length - index {
         transition {
             index == events.length -> {
                 let final_count: u64 = match sorted_unique {
@@ -679,8 +653,7 @@ public machine expand_deferred_service_identities(
     identities: @mutable [u64]
 ) -> DeferredServiceIdentities
     reaches none
-    ensures result.identity_count <= identities.length
-{
+    ensures result.identity_count <= identities.length {
     let root: u64 = find_reach_node(reach_nodes, service_symbol_id, 0);
     transition {
         service_symbol_id == 0 || authored_path_id == 0 || root >= reach_nodes.length -> failure(DECL_OPERAND_INVALID, authored_path_id),
@@ -697,8 +670,7 @@ public machine expand_deferred_service_identities(
         status: u8,
         path: u64
     ) -> DeferredServiceIdentities
-        ensures result.identity_count == 0
-    {
+        ensures result.identity_count == 0 {
         DeferredServiceIdentities { status: status, authored_path_id: path, identity_count: 0 }
     }
 
@@ -707,8 +679,7 @@ public machine expand_deferred_service_identities(
         remaining: u64
     )
         requires remaining <= seen.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0 {
             false -> {},
             true -> {
@@ -725,8 +696,7 @@ public machine expand_deferred_service_identities(
     ) -> u64
         requires index <= nodes.length
         ensures result <= nodes.length
-        terminates by nodes.length - index
-    {
+        terminates by nodes.length - index {
         transition {
             index == nodes.length -> nodes.length,
             nodes[index].service_symbol_id == symbol -> index,
@@ -744,8 +714,7 @@ public machine expand_deferred_service_identities(
     ) -> ReachQueueUpdate
         requires index <= end, end <= parents.length, count <= queue.length
         ensures result.count <= queue.length
-        terminates by end - index
-    {
+        terminates by end - index {
         transition index < end {
             false -> ReachQueueUpdate { status: DECL_OK, count: count },
             true -> {
@@ -775,8 +744,7 @@ public machine expand_deferred_service_identities(
     ) -> DeferredServiceIdentities
         requires cursor <= count, count <= queue.length
         ensures result.identity_count <= queue.length
-        terminates by queue.length - cursor
-    {
+        terminates by queue.length - cursor {
         transition cursor < count {
             false -> {
                 let unique_count: u64 = sort_and_dedup_u64(queue, cursor);
@@ -818,8 +786,7 @@ public machine deferred_identity_sets_equal(
     left: @[u64],
     right: @[u64]
 ) -> bool
-    reaches none
-{
+    reaches none {
     left.length == right.length && compare_items(left, right, left.length)
 
     machine compare_items(
@@ -828,8 +795,7 @@ public machine deferred_identity_sets_equal(
         remaining: u64
     ) -> bool
         requires remaining <= left.length, remaining <= right.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0 {
             false -> true,
             true ->
@@ -848,8 +814,7 @@ public machine admit_test_groups(
     groups: @mutable [AdmittedTestGroupRow]
 ) -> DeclarationAdmission
     reaches none
-    ensures result.count <= groups.length
-{
+    ensures result.count <= groups.length {
     let status: u8 = validate_authored(sorted_formations, OP_TEST_GROUP_REGISTRATION, 0);
     transition status == DECL_OK {
         false -> refused(status),
@@ -863,8 +828,7 @@ public machine admit_test_groups(
         remaining: u64
     ) -> bool
         requires remaining <= groups.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0 {
             false -> false,
             true -> {
@@ -887,8 +851,7 @@ public machine admit_test_groups(
     ) -> DeclarationAdmission
         requires index <= events.length, count <= groups.length
         ensures result.count <= groups.length
-        terminates by events.length - index
-    {
+        terminates by events.length - index {
         transition {
             index == events.length -> DeclarationAdmission { status: DECL_OK, count: count },
             events[index].operation != OP_TEST_GROUP_REGISTRATION -> walk_executed_groups(valid_activation, formations, events, index + 1, groups, count),

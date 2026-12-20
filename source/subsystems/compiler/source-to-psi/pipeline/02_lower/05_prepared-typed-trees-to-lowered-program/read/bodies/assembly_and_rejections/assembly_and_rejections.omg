@@ -71,8 +71,7 @@ public machine find_first_unranked_cyclic_block_scc_into(
     requires block_count <= dfs_nodes.length
     requires block_count <= dfs_edges.length
     requires block_count <= scc_members.length
-    ensures result <= block_count
-{
+    ensures result <= block_count {
     |asm|::find_first_unranked_cyclic_block_scc_into(
         block_count,
         reachable,
@@ -102,8 +101,7 @@ public machine find_first_unranked_cyclic_block_scc(
     requires block_count <= has_ranking.length
     requires block_count + 1u64 <= succ_offsets.length
     requires succ_targets.length <= 4096u64
-    ensures result <= block_count
-{
+    ensures result <= block_count {
     |asm|::find_first_unranked_cyclic_block_scc(block_count, reachable, has_ranking, succ_offsets, succ_targets)
 }
 
@@ -131,8 +129,7 @@ public machine solve_assembly_must_init_worklist(
     requires block_count <= in_init.length
     requires block_count <= out_init.length
     requires block_count <= in_worklist.length
-    requires block_count <= worklist.length
-{
+    requires block_count <= worklist.length {
     |asm|::solve_assembly_must_init_worklist(
         block_count,
         all_scratch_mask,

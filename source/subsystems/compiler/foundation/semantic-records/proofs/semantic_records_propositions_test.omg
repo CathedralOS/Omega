@@ -45,8 +45,7 @@ public trait SemanticRecordsPropositionsTests {
 public data SemanticRecordsPropositionsTestFn = machine(bufs: @mutable PropositionsTestBufs) crashes? Trap;
 
 public machine with_propositions_test_bufs<const Test: SemanticRecordsPropositionsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: PropositionsTestBufs;
     Test(@mutable bufs);
 }
@@ -54,17 +53,17 @@ public machine with_propositions_test_bufs<const Test: SemanticRecordsPropositio
 machine require_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition condition {
         true -> pass(),
         false -> fail()
     }
+
     machine pass() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -75,19 +74,18 @@ machine require_index(
 ) -> u64
     requires limit > 0u64
     ensures result < limit
-    crashes? Trap
-{
+    crashes? Trap {
     transition index < limit {
         true -> index,
         false -> fail(limit)
     }
+
     machine fail(
         upper: u64
     ) -> u64
         requires upper > 0u64
         ensures result < upper
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -125,8 +123,7 @@ public machine test_scalar_terms_carriers_projections_and_folding(
     bufs: @mutable PropositionsTestBufs
 )
     satisfies SemanticRecordsPropositionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     reset_scalar_arena(@mutable bufs.scalars_a);
     bufs.maths_a.node_len = 0u64;
 
@@ -352,8 +349,7 @@ public machine test_exact_wide_sums_and_differences_compose(
     buffers: @mutable PropositionsTestBufs
 )
     satisfies SemanticRecordsPropositionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     reset_scalar_arena(@mutable buffers.scalars_a);
     let unsigned: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_UNSIGNED, 256u16).value;
     let power: [u64; 4] = [0u64, 0u64, 0u64, 256u64];
@@ -380,8 +376,7 @@ machine push_integer_binary(
     left: u16,
     right: u16
 ) -> u16
-    crashes? Trap
-{
+    crashes? Trap {
     push_typed_binary(buffers, kind, carrier, carrier, left, right)
 }
 
@@ -393,8 +388,7 @@ machine push_typed_binary(
     value: u16,
     count: u16
 ) -> u16
-    crashes? Trap
-{
+    crashes? Trap {
     let result: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_binary(@mutable buffers.scalars_a, kind, value_type, count_type, value, count);
     require_true(result.status == |scalar_terms|::SCALAR_OK);
     result.node_index
@@ -404,8 +398,7 @@ public machine test_exact_wide_carry_borrow_and_compact_overflow(
     buffers: @mutable PropositionsTestBufs
 )
     satisfies SemanticRecordsPropositionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     reset_scalar_arena(@mutable buffers.scalars_a);
     let carrier: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_UNSIGNED, 129u16).value;
     let maximum: u64 = 0xffffffffffffffffu64;
@@ -431,8 +424,7 @@ public machine test_exact_wide_signed_cancellation_and_minimum(
     buffers: @mutable PropositionsTestBufs
 )
     satisfies SemanticRecordsPropositionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     reset_scalar_arena(@mutable buffers.scalars_a);
     let carrier: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_SIGNED, 66u16).value;
     let zero: u16 = push_compact(buffers, carrier, |integer_types|::int_val_s(0i64));
@@ -463,8 +455,7 @@ machine push_compact(
     carrier: |integer_types|::IntegerType,
     value: |integer_types|::IntegerVal
 ) -> u16
-    crashes? Trap
-{
+    crashes? Trap {
     let result: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_integer(@mutable buffers.scalars_a, carrier, value);
     require_true(result.status == |scalar_terms|::SCALAR_OK);
     result.node_index
@@ -475,8 +466,7 @@ machine check_unknown(
     carrier: |integer_types|::IntegerType,
     operand: u16
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let comparison: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_binary(
         @mutable buffers.scalars_a,
         |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL,
@@ -495,8 +485,7 @@ public machine test_wide_integer_conversions_preserve_the_mathematical_value(
     buffers: @mutable PropositionsTestBufs
 )
     satisfies SemanticRecordsPropositionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     reset_scalar_arena(@mutable buffers.scalars_a);
     let unsigned: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_UNSIGNED, 256u16).value;
     let signed: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_SIGNED, 257u16).value;
@@ -529,8 +518,7 @@ machine push_integer_unary(
     target: |integer_types|::IntegerType,
     operand: u16
 ) -> u16
-    crashes? Trap
-{
+    crashes? Trap {
     let result: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_unary(@mutable buffers.scalars_a, kind, source, target, operand);
     require_true(result.status == |scalar_terms|::SCALAR_OK);
     result.node_index
@@ -540,8 +528,7 @@ public machine test_conversions_switch_storage_and_feed_arithmetic(
     buffers: @mutable PropositionsTestBufs
 )
     satisfies SemanticRecordsPropositionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     reset_scalar_arena(@mutable buffers.scalars_a);
     let word: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_UNSIGNED, 64u16).value;
     let wider: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_SIGNED, 65u16).value;
@@ -568,8 +555,7 @@ public machine test_exact_wide_products_accumulate_cross_limb_carries(
     buffers: @mutable PropositionsTestBufs
 )
     satisfies SemanticRecordsPropositionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     reset_scalar_arena(@mutable buffers.scalars_a);
     let carrier: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_UNSIGNED, 256u16).value;
     let maximum: u64 = 0xffffffffffffffffu64;
@@ -595,8 +581,7 @@ public machine test_exact_wide_products_check_signed_range_before_cancellation(
     buffers: @mutable PropositionsTestBufs
 )
     satisfies SemanticRecordsPropositionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     reset_scalar_arena(@mutable buffers.scalars_a);
     let signed: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_SIGNED, 201u16).value;
     let positive: u16 = push_wide(@mutable buffers.scalars_a, signed, false, 1u64 << 36u64, 0u64);
@@ -618,8 +603,7 @@ public machine test_exact_product_requires_space_for_the_final_carry(
     buffers: @mutable PropositionsTestBufs
 )
     satisfies SemanticRecordsPropositionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let maximum: [u64; 2] = [0xffffffffffffffffu64, 0xffffffffffffffffu64];
     let one: [u64; 1] = [1u64];
     let two: [u64; 1] = [2u64];
@@ -655,8 +639,7 @@ public machine test_exact_wide_division_preserves_the_dividend_sign_on_remainder
     buffers: @mutable PropositionsTestBufs
 )
     satisfies SemanticRecordsPropositionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     reset_scalar_arena(@mutable buffers.scalars_a);
     let carrier: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_SIGNED, 256u16).value;
     // (2^132 + 2^64) * (2^69 + 1) + (2^64 + 7).
@@ -688,8 +671,7 @@ public machine test_exact_wide_remainder_requires_a_defined_quotient(
     buffers: @mutable PropositionsTestBufs
 )
     satisfies SemanticRecordsPropositionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     reset_scalar_arena(@mutable buffers.scalars_a);
     let signed: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_SIGNED, 201u16).value;
     let power: [u64; 4] = [0u64, 0u64, 0u64, 256u64];
@@ -719,8 +701,7 @@ public machine test_exact_wide_division_retains_the_shift_carry(
     buffers: @mutable PropositionsTestBufs
 )
     satisfies SemanticRecordsPropositionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     reset_scalar_arena(@mutable buffers.scalars_a);
     let carrier: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_UNSIGNED, 128u16).value;
     // (2^127 + 7) = (2^64 - 2) * (2^63 + 1) + 9. Before the
@@ -744,8 +725,7 @@ public machine test_wide_division_policies_distinguish_the_signed_endpoints(
     buffers: @mutable PropositionsTestBufs
 )
     satisfies SemanticRecordsPropositionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     reset_scalar_arena(@mutable buffers.scalars_a);
     let signed: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_SIGNED, 129u16).value;
     let power: [u64; 3] = [0u64, 0u64, 1u64];
@@ -771,8 +751,7 @@ public machine test_wide_division_policies_keep_truncation_and_reject_zero(
     buffers: @mutable PropositionsTestBufs
 )
     satisfies SemanticRecordsPropositionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     reset_scalar_arena(@mutable buffers.scalars_a);
     let signed: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_SIGNED, 130u16).value;
     let numerator: [u64; 3] = [1u64, 0u64, 1u64];
@@ -795,8 +774,7 @@ public machine test_wide_division_policies_keep_truncation_and_reject_zero(
         zero: u16,
         expected: u16
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         let defined: u16 = push_integer_binary(buffers, kind, carrier, dividend, divisor);
         check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, carrier, defined, expected, true);
         let undefined: u16 = push_integer_binary(buffers, kind, carrier, dividend, zero);
@@ -814,8 +792,7 @@ machine check_arithmetic_policies(
     wrapped: u16,
     saturated: u16
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let modular: u16 = push_integer_binary(buffers, wrapping_kind, carrier, left, right);
     let clamped: u16 = push_integer_binary(buffers, saturating_kind, carrier, left, right);
     check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, carrier, modular, wrapped, true);
@@ -826,8 +803,7 @@ public machine test_wide_arithmetic_policies_respect_a_partial_sign_word(
     buffers: @mutable PropositionsTestBufs
 )
     satisfies SemanticRecordsPropositionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     reset_scalar_arena(@mutable buffers.scalars_a);
     let carrier: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_SIGNED, 129u16).value;
     let power: [u64; 3] = [0u64, 0u64, 1u64];
@@ -902,8 +878,7 @@ public machine test_wide_arithmetic_policies_handle_unsigned_underflow(
     buffers: @mutable PropositionsTestBufs
 )
     satisfies SemanticRecordsPropositionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     reset_scalar_arena(@mutable buffers.scalars_a);
     let carrier: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_UNSIGNED, 128u16).value;
     let maximum: u16 = push_wide(@mutable buffers.scalars_a, carrier, false, 0xffffffffffffffffu64, 0xffffffffffffffffu64);
@@ -948,8 +923,7 @@ public machine test_wide_bitwise_signed_words_extend_through_zero_limbs(
     buffers: @mutable PropositionsTestBufs
 )
     satisfies SemanticRecordsPropositionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     reset_scalar_arena(@mutable buffers.scalars_a);
     let signed: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_SIGNED, 130u16).value;
     let endpoint: [u64; 3] = [0u64, 0u64, 2u64];
@@ -978,8 +952,7 @@ public machine test_wide_bitwise_unsigned_words_ignore_padding_and_require_opera
     buffers: @mutable PropositionsTestBufs
 )
     satisfies SemanticRecordsPropositionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     reset_scalar_arena(@mutable buffers.scalars_a);
     let unsigned: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_UNSIGNED, 97u16).value;
     let zero: u16 = push_compact(buffers, unsigned, |integer_types|::int_val_u(0u64));
@@ -1003,8 +976,7 @@ public machine test_wide_shifts_preserve_signed_rounding_and_check_overflow(
     buffers: @mutable PropositionsTestBufs
 )
     satisfies SemanticRecordsPropositionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     reset_scalar_arena(@mutable buffers.scalars_a);
     let signed: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_SIGNED, 130u16).value;
     let endpoint: [u64; 3] = [0u64, 0u64, 2u64];
@@ -1043,8 +1015,7 @@ public machine test_wide_shift_counts_reduce_before_narrowing(
     buffers: @mutable PropositionsTestBufs
 )
     satisfies SemanticRecordsPropositionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     reset_scalar_arena(@mutable buffers.scalars_a);
     let value_type: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_UNSIGNED, 13u16).value;
     let count_type: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_SIGNED, 130u16).value;
@@ -1078,8 +1049,7 @@ public machine test_wide_scalar_limbs_survive_comparison_and_clone(
     buffers: @mutable PropositionsTestBufs
 )
     satisfies SemanticRecordsPropositionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     reset_scalar_arena(@mutable buffers.scalars_a);
     reset_scalar_arena(@mutable buffers.scalars_b);
     let unsigned: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_UNSIGNED, 256u16).value;
@@ -1121,8 +1091,7 @@ public machine test_wide_scalar_limbs_enforce_canonical_ranges(
     buffers: @mutable PropositionsTestBufs
 )
     satisfies SemanticRecordsPropositionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     reset_scalar_arena(@mutable buffers.scalars_a);
     reset_scalar_arena(@mutable buffers.scalars_b);
     let signed: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_SIGNED, 201u16).value;
@@ -1156,8 +1125,7 @@ public machine test_wide_scalar_arena_holds_two_maximum_width_operands(
     buffers: @mutable PropositionsTestBufs
 )
     satisfies SemanticRecordsPropositionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     reset_scalar_arena(@mutable buffers.scalars_a);
     let unsigned: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_UNSIGNED, 4096u16).value;
     mutable magnitude: [u64; 64];
@@ -1191,8 +1159,7 @@ public machine test_wide_scalar_arena_holds_two_maximum_width_operands(
         position: u64
     )
         requires position <= limbs.length
-        terminates by limbs.length - position
-    {
+        terminates by limbs.length - position {
         match position < limbs.length {
             false -> {},
             true -> {
@@ -1209,8 +1176,7 @@ machine push_limbs(
     negative: bool,
     limbs: @[u64]
 ) -> u16
-    crashes? Trap
-{
+    crashes? Trap {
     let literal: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_wide_integer(arena, carrier, negative, limbs);
     require_true(literal.status == |scalar_terms|::SCALAR_OK);
     literal.node_index
@@ -1220,8 +1186,7 @@ public machine test_wide_integer_comparisons_keep_the_mathematical_order(
     buffers: @mutable PropositionsTestBufs
 )
     satisfies SemanticRecordsPropositionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     reset_scalar_arena(@mutable buffers.scalars_a);
     let signed: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_SIGNED, 128u16).value;
     let unsigned: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_UNSIGNED, 128u16).value;
@@ -1252,8 +1217,7 @@ public machine test_wide_comparisons_check_the_signed_endpoint_and_operand_types
     buffers: @mutable PropositionsTestBufs
 )
     satisfies SemanticRecordsPropositionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     reset_scalar_arena(@mutable buffers.scalars_a);
     let signed: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_SIGNED, 65u16).value;
     let minimum: u16 = push_wide(@mutable buffers.scalars_a, signed, true, 1u64, 0u64);
@@ -1284,8 +1248,7 @@ machine push_wide(
     high: u64,
     low: u64
 ) -> u16
-    crashes? Trap
-{
+    crashes? Trap {
     let limbs: [u64; 2] = [low, high];
     match high == 0u64 {
         true -> push_limbs(arena, carrier, negative, @limbs[0u64..1u64]),
@@ -1301,8 +1264,7 @@ machine check_order(
     right: u16,
     expected: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let comparison: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_binary(@mutable buffers.scalars_a, kind, carrier, carrier, left, right);
     require_true(comparison.status == |scalar_terms|::SCALAR_OK);
     let index: u64 = require_index(comparison.node_index as u64, |scalar_terms|::MAX_FULL_SCALAR_NODES);
@@ -1314,8 +1276,7 @@ public machine test_float_literal_width_is_checked_before_publication(
     buffers: @mutable PropositionsTestBufs
 )
     satisfies SemanticRecordsPropositionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     reset_scalar_arena(@mutable buffers.scalars_a);
     let wide: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_float_literal(
         @mutable buffers.scalars_a,
@@ -1362,8 +1323,7 @@ public machine test_normalization_does_not_erase_a_malformed_float_projection(
     buffers: @mutable PropositionsTestBufs
 )
     satisfies SemanticRecordsPropositionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     reset_scalar_arena(@mutable buffers.scalars_a);
     let source: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_float_literal(
         @mutable buffers.scalars_a,
@@ -1389,8 +1349,7 @@ public machine test_float_bits_evaluate_before_their_integer_users(
     buffers: @mutable PropositionsTestBufs
 )
     satisfies SemanticRecordsPropositionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     check_float_bits_comparison(buffers, |scalars|::IEEE_FMT_BINARY32, 0x80000000u64);
     check_float_bits_comparison(buffers, |scalars|::IEEE_FMT_BINARY64, 0xfff0000000000042u64);
 }
@@ -1400,8 +1359,7 @@ machine check_float_bits_comparison(
     format: u8,
     bits: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     reset_scalar_arena(@mutable buffers.scalars_a);
     let source: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_value(
         @mutable buffers.scalars_a,
@@ -1450,8 +1408,7 @@ public machine test_float_bits_fold_during_value_substitution(
     buffers: @mutable PropositionsTestBufs
 )
     satisfies SemanticRecordsPropositionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     check_projection(buffers, |scalars|::IEEE_FMT_BINARY32, 0x80000000u64);
     check_projection(buffers, |scalars|::IEEE_FMT_BINARY64, 0xfff8000000000042u64);
 }
@@ -1461,8 +1418,7 @@ machine check_projection(
     format: u8,
     bits: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     reset_scalar_arena(@mutable buffers.scalars_a);
     reset_scalar_arena(@mutable buffers.scalars_b);
     let source: |scalar_terms|::ScalarBuildResult = |scalar_terms|::scalar_push_value(
@@ -1522,8 +1478,7 @@ public machine test_expression_ops_ordering_hashing_clone_sub_and_norm(
     bufs: @mutable PropositionsTestBufs
 )
     satisfies SemanticRecordsPropositionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     reset_scalar_arena(@mutable bufs.scalars_a);
     reset_scalar_arena(@mutable bufs.scalars_b);
     bufs.maths_a.node_len = 0u64;
@@ -1647,8 +1602,7 @@ public machine test_expression_ops_ordering_hashing_clone_sub_and_norm(
         remaining: u64
     ) -> u16
         crashes? Trap
-        terminates by remaining
-    {
+        terminates by remaining {
         match remaining == 0u64 {
             true -> current,
             false -> {
@@ -1671,8 +1625,7 @@ public machine test_value_ids_occurrence_order_budget_and_remap(
     bufs: @mutable PropositionsTestBufs
 )
     satisfies SemanticRecordsPropositionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     reset_scalar_arena(@mutable bufs.scalars_a);
     bufs.maths_a.node_len = 0u64;
     reset_prop_arena(@mutable bufs.props_a);
@@ -1858,8 +1811,7 @@ public machine test_value_operations_validation_ord_hash_and_commutative(
     bufs: @mutable PropositionsTestBufs
 )
     satisfies SemanticRecordsPropositionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     reset_scalar_arena(@mutable bufs.scalars_a);
     bufs.maths_a.node_len = 0u64;
     reset_prop_arena(@mutable bufs.props_a);
@@ -2016,8 +1968,7 @@ public machine test_proof_terms_ops_validate_visit_clone_ord_hash(
     bufs: @mutable PropositionsTestBufs
 )
     satisfies SemanticRecordsPropositionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     reset_scalar_arena(@mutable bufs.scalars_a);
     bufs.maths_a.node_len = 0u64;
     reset_prop_arena(@mutable bufs.props_a);
@@ -2284,8 +2235,7 @@ public machine test_propositions_unbounded_slices(
     _bufs: @mutable PropositionsTestBufs
 )
     satisfies SemanticRecordsPropositionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 40-node scalar chain (> 32 MAX_SCALAR_NODES): literal(1u64) + 39 ExactAdd steps => value 40!
     let u64_ty: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_UNSIGNED, 64u16).value;
     let u64_st: |scalars|::ScalarTypeDesc = |props_mod|::scalar_type_from_int(u64_ty);
@@ -2408,8 +2358,7 @@ public machine test_propositions_unbounded_slices(
         i: u64
     )
         requires out.length >= 40u64 && i <= 40u64
-        terminates by 40u64 - i
-    {
+        terminates by 40u64 - i {
         transition i < 40u64 {
             true -> {
                 match i == 0u64 {
@@ -2460,8 +2409,7 @@ public machine test_propositions_unbounded_slices(
     )
         requires i <= 24u64
         crashes? Trap
-        terminates by 24u64 - i
-    {
+        terminates by 24u64 - i {
         transition i < 24u64 {
             true -> {
                 require_true(|fe|::fe_prop_context_insert_value_into(vals, vlen, 100u64 + i, st) == |props_mod|::PROP_OK);
@@ -2478,8 +2426,7 @@ public machine test_propositions_unbounded_slices(
         i: u64
     )
         requires pnodes.length >= 70u64 && pchildren.length >= 210u64 && i <= 70u64
-        terminates by 70u64 - i
-    {
+        terminates by 70u64 - i {
         transition i < 70u64 {
             true -> {
                 pnodes[i] = |props_mod|::PropNode {
@@ -2506,8 +2453,7 @@ public machine test_propositions_unbounded_slices(
         i: u64
     )
         requires src.length >= 71u64 && dst.length >= 71u64 && i <= 71u64
-        terminates by 71u64 - i
-    {
+        terminates by 71u64 - i {
         transition i < 71u64 {
             true -> {
                 dst[i] = src[i];
@@ -2522,8 +2468,7 @@ public machine test_value_ids_unbounded_slices(
     _bufs: @mutable PropositionsTestBufs
 )
     satisfies SemanticRecordsPropositionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 72 FullPropNodes (> 32 MAX_FULL_PROP_NODES), 70-member Conjunction (> 32 MAX_FULL_PROP_CHILDREN),
     //    and 40-input DeclarationIdentity (> 32 MAX_FULL_PROP_SCALAR_REFS) over caller-owned slices:
     mutable pnodes: [|value_ids|::FullPropNode; 72] = zero_value::<[|value_ids|::FullPropNode; 72]>();
@@ -2776,8 +2721,7 @@ public machine test_value_ids_unbounded_slices(
     )
         requires snodes.length >= 70u64 && pnodes.length >= 70u64 && members.length >= 70u64 && i <= 70u64
         crashes? Trap
-        terminates by 70u64 - i
-    {
+        terminates by 70u64 - i {
         transition i < 70u64 {
             true -> {
                 snodes[i].kind = |scalar_terms|::SCALAR_KIND_VALUE;
@@ -2800,8 +2744,7 @@ public machine test_value_ids_unbounded_slices(
         i: u64
     )
         requires mnodes.length >= 40u64 && refs.length >= 40u64 && i <= 40u64
-        terminates by 40u64 - i
-    {
+        terminates by 40u64 - i {
         transition i < 40u64 {
             true -> {
                 mnodes[i].kind = |scalar_terms|::MATH_KIND_VALUE;
@@ -2820,8 +2763,7 @@ public machine test_value_ids_unbounded_slices(
     )
         requires entries.length >= 40u64 && i <= 40u64
         crashes? Trap
-        terminates by 40u64 - i
-    {
+        terminates by 40u64 - i {
         transition i < 40u64 {
             true -> {
                 require_true(|fe|::fe_remap_table_insert_into(entries, rlen, 1000u64 + i, 5000u64 + i));
@@ -2836,8 +2778,7 @@ public machine test_proof_terms_ops_unbounded_slices(
     bufs: @mutable PropositionsTestBufs
 )
     satisfies SemanticRecordsPropositionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     reset_scalar_arena(@mutable bufs.scalars_a);
     let ty_u64: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_UNSIGNED, 64u16).value;
     let st_u64: |scalars|::ScalarTypeDesc = |props_mod|::scalar_type_from_int(ty_u64);
@@ -3186,8 +3127,7 @@ public machine test_proof_terms_ops_unbounded_slices(
         i: u64
     )
         requires out.length >= 100u64 && i <= 100u64
-        terminates by 100u64 - i
-    {
+        terminates by 100u64 - i {
         transition i < 100u64 {
             true -> {
                 out[i] = val;
@@ -3205,8 +3145,7 @@ public machine test_proof_terms_ops_unbounded_slices(
     )
         requires entries.length >= 70u64 && elems.length >= 70u64 && i <= 70u64
         crashes? Trap
-        terminates by 70u64 - i
-    {
+        terminates by 70u64 - i {
         transition i < 70u64 {
             true -> {
                 mutable e: |proof_terms_ops|::ProofTermEntry = |proof_terms_ops|::zero_proof_term_entry();
@@ -3229,8 +3168,7 @@ public machine test_proof_terms_ops_unbounded_slices(
         i: u64
     )
         requires fields.length >= 40u64 && args.length >= 40u64 && proj.length >= 40u64 && i <= 40u64
-        terminates by 40u64 - i
-    {
+        terminates by 40u64 - i {
         transition i < 40u64 {
             true -> {
                 fields[i] = |proof_terms_ops|::ProofTermFieldEntry { field_id: sp, term_index: i as u16 };
@@ -3253,8 +3191,7 @@ public machine test_proof_terms_ops_unbounded_slices(
         i: u64
     )
         requires entries.length >= 70u64 && snodes.length >= 70u64 && i <= 70u64
-        terminates by 70u64 - i
-    {
+        terminates by 70u64 - i {
         transition i < 70u64 {
             true -> {
                 snodes[i].kind = |scalar_terms|::SCALAR_KIND_VALUE;
@@ -3272,8 +3209,7 @@ public machine test_expression_ops_unbounded_slices(
     _bufs: @mutable PropositionsTestBufs
 )
     satisfies SemanticRecordsPropositionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ty_u64: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_UNSIGNED, 64u16).value;
     let st_u64: |scalars|::ScalarTypeDesc = |props_mod|::scalar_type_from_int(ty_u64);
 
@@ -3544,8 +3480,7 @@ public machine test_expression_ops_unbounded_slices(
         i: u64
     )
         requires a.length >= 70u64 && b.length >= 70u64 && args.length >= 70u64 && i <= 70u64
-        terminates by 70u64 - i
-    {
+        terminates by 70u64 - i {
         transition i < 70u64 {
             true -> {
                 a[i].kind = |scalar_terms|::SCALAR_KIND_VALUE;
@@ -3565,8 +3500,7 @@ public machine test_expression_ops_unbounded_slices(
         i: u64
     )
         requires a.length >= 40u64 && b.length >= 40u64 && i <= 40u64
-        terminates by 40u64 - i
-    {
+        terminates by 40u64 - i {
         transition i < 40u64 {
             true -> {
                 a[i] = |scalar_terms|::CanonicalPathSegment { kind: |scalar_terms|::PATH_SEG_FIELD, value: i };
@@ -3584,8 +3518,7 @@ public machine test_expression_ops_unbounded_slices(
         i: u64
     )
         requires a.length >= 72u64 && b.length >= 72u64 && i <= 72u64
-        terminates by 72u64 - i
-    {
+        terminates by 72u64 - i {
         transition i < 72u64 {
             true -> {
                 match i == 0u64 {
@@ -3623,8 +3556,7 @@ public machine test_value_operations_unbounded_slices(
     _bufs: @mutable PropositionsTestBufs
 )
     satisfies SemanticRecordsPropositionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ty_u64: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_UNSIGNED, 64u16).value;
     let st_u64: |scalars|::ScalarTypeDesc = |props_mod|::scalar_type_from_int(ty_u64);
 
@@ -3994,8 +3926,7 @@ public machine test_value_operations_unbounded_slices(
         i: u64
     )
         requires a.length >= 71u64 && b.length >= 71u64 && i <= 71u64
-        terminates by 71u64 - i
-    {
+        terminates by 71u64 - i {
         transition i < 71u64 {
             true -> {
                 a[i].kind = |scalar_terms|::SCALAR_KIND_VALUE;
@@ -4014,8 +3945,7 @@ public machine test_value_operations_unbounded_slices(
         i: u64
     )
         requires nodes.length >= 70u64 && children.length >= 210u64 && i <= 70u64
-        terminates by 70u64 - i
-    {
+        terminates by 70u64 - i {
         transition i < 70u64 {
             true -> {
                 nodes[i].kind = |value_ids|::FULL_PROP_EQUAL;
@@ -4038,8 +3968,7 @@ public machine test_value_operations_unbounded_slices(
         i: u64
     )
         requires refs.length >= 40u64 && i <= 40u64
-        terminates by 40u64 - i
-    {
+        terminates by 40u64 - i {
         transition i < 40u64 {
             true -> {
                 refs[i] = i as u16;
@@ -4055,8 +3984,7 @@ public machine test_value_operations_unbounded_slices(
         lvl: u64
     )
         requires nodes.length >= 38u64 && children.length >= 72u64 && lvl <= 18u64
-        terminates by 18u64 - lvl
-    {
+        terminates by 18u64 - lvl {
         transition lvl < 18u64 {
             true -> {
                 let left_prev: u16 = match lvl == 0u64 {
@@ -4091,8 +4019,7 @@ public machine test_scalar_terms_unbounded_slices(
     _bufs: @mutable PropositionsTestBufs
 )
     satisfies SemanticRecordsPropositionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ty_u64: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_UNSIGNED, 64u16).value;
     let ty_i64: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_SIGNED, 64u16).value;
     let ty_u256: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_UNSIGNED, 256u16).value;
@@ -4427,8 +4354,7 @@ public machine test_scalar_terms_unbounded_slices(
         i: u64
     )
         requires out.length >= 20u64 && base <= 1000u64 && i <= 20u64
-        terminates by 20u64 - i
-    {
+        terminates by 20u64 - i {
         transition i < 20u64 {
             true -> {
                 out[i] = |scalar_terms|::CanonicalPathSegment { kind: |scalar_terms|::PATH_SEG_FIELD, value: base + i };
@@ -4446,8 +4372,7 @@ public machine test_scalar_terms_unbounded_slices(
     )
         requires nodes.length >= 68u64 && i <= 68u64
         crashes? Trap
-        terminates by 68u64 - i
-    {
+        terminates by 68u64 - i {
         transition i < 68u64 {
             true -> {
                 mutable p1: [|scalar_terms|::ScalarReadProjectionEntry; 1] = zero_value::<[|scalar_terms|::ScalarReadProjectionEntry; 1]>();
@@ -4479,8 +4404,7 @@ public machine test_scalar_terms_unbounded_slices(
         i: u64
     )
         requires out.length >= 40u64 && i <= 40u64
-        terminates by 40u64 - i
-    {
+        terminates by 40u64 - i {
         transition i < 40u64 {
             true -> {
                 out[i] = i as u16;
@@ -4495,8 +4419,7 @@ public machine test_scalar_terms_unbounded_slices(
         i: u64
     )
         requires out.length >= 40u64 && i <= 40u64
-        terminates by 40u64 - i
-    {
+        terminates by 40u64 - i {
         transition i < 40u64 {
             true -> {
                 out[i] = |scalar_terms|::ScalarReadProjectionEntry {
@@ -4517,8 +4440,7 @@ public machine test_scalar_terms_unbounded_slices(
     )
         requires nodes.length >= 38u64 && i <= 38u64
         crashes? Trap
-        terminates by 38u64 - i
-    {
+        terminates by 38u64 - i {
         transition i < 38u64 {
             true -> {
                 let r: |scalar_terms|::MathBuildResult = |fe|::fe_math_push_literal_into(nodes, mlen, |integer_types|::int_val_u(i));
@@ -4534,8 +4456,7 @@ public machine test_expression_ops_clone_and_normalize_slices(
     _bufs: @mutable PropositionsTestBufs
 )
     satisfies SemanticRecordsPropositionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ty_u64: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_UNSIGNED, 64u16).value;
     let st_u64: |scalars|::ScalarTypeDesc = |scalar_terms|::scalar_type_integer(ty_u64);
     let st_bool: |scalars|::ScalarTypeDesc = |scalar_terms|::scalar_type_boolean();
@@ -4716,8 +4637,7 @@ public machine test_expression_ops_clone_and_normalize_slices(
         i: u64
     )
         requires nodes.length >= 68u64 && i <= 68u64
-        terminates by 68u64 - i
-    {
+        terminates by 68u64 - i {
         transition i < 68u64 {
             true -> {
                 nodes[i].kind = |scalar_terms|::SCALAR_KIND_INTEGER;
@@ -4734,8 +4654,7 @@ public machine test_expression_ops_clone_and_normalize_slices(
         i: u64
     )
         requires args.length >= 40u64 && i <= 40u64
-        terminates by 40u64 - i
-    {
+        terminates by 40u64 - i {
         transition i < 40u64 {
             true -> {
                 args[i] = i as u16;

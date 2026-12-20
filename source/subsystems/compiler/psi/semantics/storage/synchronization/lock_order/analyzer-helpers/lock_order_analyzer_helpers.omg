@@ -139,8 +139,7 @@ machine contains_u64_slice_loop(
 ) -> bool
     requires count <= items.length
     requires item_cursor <= count
-    terminates by count - item_cursor
-{
+    terminates by count - item_cursor {
     transition item_cursor >= count {
         true -> false,
         false -> {
@@ -162,8 +161,7 @@ machine count_distinct_resources_slice_loop(
     requires item_cursor <= count
     requires distinct_count <= item_cursor
     ensures result <= count
-    terminates by count - item_cursor
-{
+    terminates by count - item_cursor {
     transition item_cursor >= count {
         true -> distinct_count,
         false -> {
@@ -189,8 +187,7 @@ machine count_retained_resources_slice_loop(
     requires existing_cursor <= existing_count
     requires retained_count <= existing_cursor
     ensures result <= existing_count
-    terminates by existing_count - existing_cursor
-{
+    terminates by existing_count - existing_cursor {
     transition existing_cursor >= existing_count {
         true -> retained_count,
         false -> {
@@ -247,8 +244,7 @@ machine advance_sorted_resource_cursor(
 ) -> u64
     requires incoming_count <= incoming.length && incoming_cursor <= incoming_count
     ensures result >= incoming_cursor && result <= incoming_count
-    terminates by incoming_count - incoming_cursor
-{
+    terminates by incoming_count - incoming_cursor {
     transition incoming_cursor < incoming_count {
         false -> incoming_cursor,
         true -> {
@@ -286,8 +282,7 @@ public machine intersect_sorted_resources_in_place(
     ) -> u64
         requires existing_count <= existing.length && read_cursor <= existing_count && write_cursor <= read_cursor
         requires incoming_count <= incoming.length && incoming_cursor <= incoming_count
-        terminates by existing_count - read_cursor
-    {
+        terminates by existing_count - read_cursor {
         transition read_cursor < existing_count {
             false -> write_cursor,
             true -> {
@@ -313,8 +308,7 @@ machine advance_sorted_effect_cursor(
 ) -> u64
     requires incoming_count <= incoming.length && incoming_cursor <= incoming_count
     ensures result >= incoming_cursor && result <= incoming_count
-    terminates by incoming_count - incoming_cursor
-{
+    terminates by incoming_count - incoming_cursor {
     transition incoming_cursor < incoming_count {
         false -> incoming_cursor,
         true -> {
@@ -350,8 +344,7 @@ public machine intersect_sorted_write_effects_in_place(
     ) -> IntersectResult
         requires existing_count <= existing.length && read_cursor <= existing_count && write_cursor <= read_cursor
         requires incoming_count <= incoming.length && incoming_cursor <= incoming_count
-        terminates by existing_count - read_cursor
-    {
+        terminates by existing_count - read_cursor {
         transition read_cursor < existing_count {
             false -> IntersectResult { changed: changed, remaining: write_cursor },
             true -> {

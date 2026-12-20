@@ -11,8 +11,7 @@ machine require_true(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         _ -> {
@@ -49,8 +48,7 @@ machine sym_u8(
 
 public machine test_discreteness_and_power_of_two_rules()
     satisfies IntegerOrderRulesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let x: |dp|::OrderTerm = sym_u8(10u64);
     let five: |dp|::OrderTerm = lit_u8(5i64);
     let four: |dp|::OrderTerm = lit_u8(4i64);
@@ -131,8 +129,7 @@ public machine test_discreteness_and_power_of_two_rules()
 
 public machine test_strict_transitivity_substitution_and_weakening()
     satisfies IntegerOrderRulesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let a: |dp|::OrderTerm = sym_u8(1u64);
     let b: |dp|::OrderTerm = sym_u8(2u64);
     let c: |dp|::OrderTerm = sym_u8(3u64);
@@ -199,8 +196,7 @@ public machine test_strict_transitivity_substitution_and_weakening()
 
 public machine test_integer_order_rules_entrypoints_wiring()
     satisfies IntegerOrderRulesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let t1: |dp|::OrderTerm = |dp|::OrderTerm {
         is_literal: true,
         carrier_id: 1u16,

@@ -14,8 +14,7 @@ public data ActivationTestBufs {
 public data ActivationTestFn = machine(bufs: @mutable ActivationTestBufs) crashes? Trap;
 
 public machine with_activation_bufs<const Test: ActivationTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: ActivationTestBufs;
     Test(@mutable bufs);
 }
@@ -31,8 +30,7 @@ machine require_ok(
     cond: bool
 )
     crashes? Trap
-    ensures cond
-{
+    ensures cond {
     match cond {
         true -> {},
         _ -> {
@@ -45,8 +43,7 @@ public machine test_wasm_activation_establish_split_merge_and_codec(
     bufs: @mutable ActivationTestBufs
 )
     satisfies WasmActivationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Verify canonical encodings for OP_I32_LOAD16_U (0x2F), OP_F32_STORE (0x38), OP_F64_STORE (0x39).
     let e_ld16: |leb|::EncodeResult = |mc|::encode_wasm_op(@mutable bufs.bytes[..], 0u64, |am|::wasm_op_mem(|am|::OP_I32_LOAD16_U, 0u32, 2u64));
     require_ok(e_ld16.status == |leb|::CODEC_OK && e_ld16.next_cursor == 3u64 && bufs.bytes[0u64] == 0x2Fu8 && bufs.bytes[2u64] == 2u8);
@@ -108,8 +105,7 @@ public machine test_wasm_fixed_activation_calls_and_coro_header_helpers(
     bufs: @mutable ActivationTestBufs
 )
     satisfies WasmActivationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.args[0u64] = 9u32;
     bufs.args[1u64] = 10u32;
 

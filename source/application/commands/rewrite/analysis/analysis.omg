@@ -148,8 +148,7 @@ machine crash_bit(
 machine incomplete_scan(
     edge_count: u64
 ) -> EdgeScanResult
-    ensures result.edge_count == edge_count
-{
+    ensures result.edge_count == edge_count {
     EdgeScanResult { edge_count: edge_count, incomplete: true, .. }
 }
 
@@ -166,8 +165,7 @@ machine build_effect_nodes(
     requires machine_count <= nodes.length
     requires edge_count <= edges.length
     ensures result <= edges.length
-    terminates by machine_count - machine_index
-{
+    terminates by machine_count - machine_index {
     transition machine_index == machine_count {
         true -> edge_count,
         false -> {
@@ -201,8 +199,7 @@ machine local_effects(
     instruction: |lowered_ir|::LoweredInst,
     state: EdgeScanResult
 ) -> EdgeScanResult
-    ensures result.edge_count == state.edge_count
-{
+    ensures result.edge_count == state.edge_count {
     let cause: u64 = match |lowered_ir|::is_trapping_arithmetic(instruction) {
         true -> crash_bit(|lowered_ir|::CRASH_TRAP),
         false -> 0
@@ -241,8 +238,7 @@ machine scan_block_instructions(
     requires inst_offset <= inst_count
     requires state.edge_count <= edges.length
     ensures result.edge_count <= edges.length
-    terminates by inst_count - inst_offset
-{
+    terminates by inst_count - inst_offset {
     transition state.incomplete || inst_offset == inst_count {
         true -> state,
         false -> {
@@ -294,8 +290,7 @@ machine scan_machine_blocks(
     requires block_offset <= block_count
     requires state.edge_count <= edges.length
     ensures result.edge_count <= edges.length
-    terminates by block_count - block_offset
-{
+    terminates by block_count - block_offset {
     transition state.incomplete || block_offset == block_count {
         true -> state,
         false -> {
@@ -343,8 +338,7 @@ machine unique_machine_slot(
 ) -> u64
     requires slot <= machine_count
     requires machine_count <= program.machines.length
-    terminates by machine_count - slot
-{
+    terminates by machine_count - slot {
     transition slot == machine_count {
         true ->
             match match_count == 1u64 {
@@ -471,8 +465,7 @@ machine append_clause(
     candidates: @mutable [|rw_plan|::RewriteCandidateRow],
     candidate_count: u64
 ) -> bool
-    requires candidate_count < candidates.length
-{
+    requires candidate_count < candidates.length {
     let keyword: |rw_plan|::ByteSpan = |rw_plan|::ByteSpan {
         start: clause.keyword.span.start,
         end: clause.keyword.span.end
@@ -519,8 +512,7 @@ machine collect_clauses(
     requires offset <= clauses.length
     requires candidate_count <= candidates.length
     ensures result <= candidates.length
-    terminates by clauses.length - offset
-{
+    terminates by clauses.length - offset {
     transition offset == clauses.length || candidate_count == candidates.length {
         true -> candidate_count,
         false -> {
@@ -545,8 +537,7 @@ machine header_at_token(
     cursor: u64
 ) -> EditableHeader
     requires machine_count <= program.machines.length
-    requires cursor < code_tokens.length
-{
+    requires cursor < code_tokens.length {
     let none: EditableHeader = EditableHeader { .. };
     transition {
         code_tokens[cursor].kind != |rw_tokens|::TOK_MACHINE || cursor + 1 >= code_tokens.length -> none,
@@ -589,8 +580,7 @@ machine collect_candidates(
     requires token_cursor <= token_count
     requires candidate_count <= candidates.length
     ensures result <= candidates.length
-    terminates by token_count - token_cursor
-{
+    terminates by token_count - token_cursor {
     transition token_cursor == token_count {
         true -> candidate_count,
         false -> {

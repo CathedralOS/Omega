@@ -89,8 +89,7 @@ machine entry_matches_field(
     field_name_id: u32,
     entry: LayoutPlacementEntry
 ) -> bool
-    reaches none
-{
+    reaches none {
     let same_identity: bool = field.has_identity == entry.has_member_identity && (!field.has_identity || field.identity == entry.member_identity);
     same_identity && (field.has_identity || entry.field_name_id == field_name_id)
 }
@@ -104,8 +103,7 @@ public machine resolve_plan_laid_record_storage(
     field_name_id: u32,
     entries: @[LayoutPlacementEntry]
 ) -> RecordStorageResolution
-    reaches none
-{
+    reaches none {
     scan(field, field_name_id, entries, 0u64, false, 0u64, 0u64)
 
     machine scan(
@@ -119,8 +117,7 @@ public machine resolve_plan_laid_record_storage(
     ) -> RecordStorageResolution
         requires entry_index <= entries.length && fragment_count <= entry_index
         reaches none
-        terminates by entries.length - entry_index
-    {
+        terminates by entries.length - entry_index {
         transition entry_index < entries.length {
             false ->
                 match has_direct {
@@ -188,8 +185,7 @@ public machine resolve_plan_laid_record_storage(
 public machine fixed_storage_plan_require_record(
     plan: FixedStoragePlanHeader
 ) -> u8
-    reaches none
-{
+    reaches none {
     match plan.kind {
         0u8 -> PLAN_RECORD_OK,
         2u8 -> PLAN_RECORD_ERR_OVERLAY,
@@ -202,8 +198,7 @@ public machine fixed_storage_plan_require_record(
 public machine fixed_storage_plan_extent(
     plan: FixedStoragePlanHeader
 ) -> StorageGeometry
-    reaches none
-{
+    reaches none {
     match plan.kind {
         1u8 -> StorageGeometry {
                 known: true,

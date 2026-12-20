@@ -102,8 +102,7 @@ machine contains_digest_step(
 ) -> bool
     requires end <= retained.length
     requires cursor <= end
-    terminates by end - cursor
-{
+    terminates by end - cursor {
     match cursor < end {
         false -> false,
         true -> {
@@ -131,8 +130,7 @@ machine dedup_imports_step(
     requires end <= inputs.length
     requires cursor <= end
     requires written <= out_retained.length
-    terminates by end - cursor
-{
+    terminates by end - cursor {
     match cursor < end {
         false -> DedupImportsResult { status: IMP_STATUS_OK, count: written },
         true -> {

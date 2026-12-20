@@ -14,8 +14,7 @@ public data ControlFlowAndCallsTestFn = machine() crashes? Trap reaches none;
 
 public machine run_control_flow_and_calls_test<const Test: ControlFlowAndCallsTestFn>()
     crashes? Trap
-    reaches none
-{
+    reaches none {
     Test();
 }
 
@@ -23,20 +22,19 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    reaches none
-{
+    reaches none {
     transition cond {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass()
-        reaches none
-    {
+        reaches none {
     }
+
     machine fail()
         crashes? Trap
-        reaches none
-    {
+        reaches none {
         crash Trap;
     }
 }
@@ -44,8 +42,7 @@ machine require_true(
 public machine test_cfg_construction_and_block_params()
     satisfies ControlFlowAndCallsTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     // Diamond CFG: 10 -> {20, 30}, 20 -> 40, 30 -> 40, 40 -> return
     mutable blocks: [|cfc|::BlockTermSpec; 16];
     blocks[0u64].block_id = 10u64;
@@ -279,8 +276,7 @@ public machine test_cfg_construction_and_block_params()
 public machine test_calls_owned_args_and_access_lifecycles()
     satisfies ControlFlowAndCallsTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     // Result qualification matching: empty fast path, sorted-equal fast path,
     // minted union + dedup, duplicate-actual rejection, and >16-element scratch path.
     mutable cq: [u64; 3];
@@ -434,8 +430,7 @@ public machine test_calls_owned_args_and_access_lifecycles()
 
 public machine test_single_pass_topological_and_arrival_relower()
     satisfies ControlFlowAndCallsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Acyclic diamond: 0 -> {1, 2}, 1 -> 3, 2 -> 3, 3 -> return.
     mutable specs: [|cfc|::BlockTermSpec; 4];
     specs[0u64] = |cfc|::BlockTermSpec {
@@ -491,8 +486,7 @@ public machine test_single_pass_topological_and_arrival_relower()
 
 public machine test_terminator_cleanup_return_and_conditional_fast_paths()
     satisfies ControlFlowAndCallsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // RetireHome admits owned root, retired root, disposable view, or retirable reference arrival.
     require_true(|term|::validate_plain_home_cleanup_action(|term|::CleanupActionRequest {
         action_kind: |term|::CLEANUP_RETIRE_HOME,
@@ -589,8 +583,7 @@ public machine test_terminator_cleanup_return_and_conditional_fast_paths()
 
 public machine test_call_contract_opened_args_and_structural_routing()
     satisfies ControlFlowAndCallsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Published scalar result placement: narrow vs wide (indirect or all-register).
     require_true(|cr|::validate_published_scalar_result_placement(|cr|::PublishedScalarPlacementRequest {
         result_byte_size: 8u64,
@@ -711,8 +704,7 @@ public machine test_call_contract_opened_args_and_structural_routing()
 public machine test_roster_structural_argument_and_array_view_loans()
     satisfies ControlFlowAndCallsTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     let ref16: |rbc|::ShapeKey = |rbc|::ShapeKey { is_borrowed_ref: true, byte_size: 16u64, alignment: 8u64 };
     let ref8: |rbc|::ShapeKey = |rbc|::ShapeKey { is_borrowed_ref: true, byte_size: 8u64, alignment: 8u64 };
 
@@ -885,8 +877,7 @@ public machine test_roster_structural_argument_and_array_view_loans()
 public machine test_borrowed_calls_storage_window_views_and_byte_arguments()
     satisfies ControlFlowAndCallsTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     let ref16: |rbc|::ShapeKey = |rbc|::ShapeKey { is_borrowed_ref: true, byte_size: 16u64, alignment: 8u64 };
     let ref8: |rbc|::ShapeKey = |rbc|::ShapeKey { is_borrowed_ref: true, byte_size: 8u64, alignment: 8u64 };
 
@@ -1066,8 +1057,7 @@ public machine test_borrowed_calls_storage_window_views_and_byte_arguments()
 public machine test_wired_all_control_flow_and_calls_entrypoints()
     satisfies ControlFlowAndCallsTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     // 1. call_routing.omg (zeroed placement request fails closed)
     mutable place_req: |cr|::PublishedScalarPlacementRequest;
     let p_ok: bool = |cfce|::cfc_validate_published_scalar_result_placement(place_req);
@@ -1093,8 +1083,7 @@ public machine test_wired_all_control_flow_and_calls_entrypoints()
 public machine test_dom_euler_tour_and_dominating_storage_scope_and_fail_closed()
     satisfies ControlFlowAndCallsTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     // Dominator tree: 0 -> {1, 3}, 1 -> {2}, 4 unreachable.
     let child_offsets: [u32; 6] = [0u32, 2u32, 3u32, 3u32, 3u32, 3u32];
     let child_targets: [u32; 3] = [1u32, 3u32, 2u32];
@@ -1179,8 +1168,7 @@ public machine test_dom_euler_tour_and_dominating_storage_scope_and_fail_closed(
 public machine test_unbounded_cfg_adjacency_csr_and_topological_schedule()
     satisfies ControlFlowAndCallsTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     // 24 blocks (> MAX_BLOCKS = 16):
     //   - block 0 (id 100, entry, TERM_CASE) fans out to 11 unique children (blocks 1..11) + 2 duplicate targets (13 raw targets > MAX_EDGES_PER_BLOCK = 8).
     //   - blocks 1..11 each jump to blocks 12..22.
@@ -1293,8 +1281,7 @@ public machine test_unbounded_cfg_adjacency_csr_and_topological_schedule()
         i: u64
     )
         requires blks.length == 24u64 && tgts.length == 35u64 && i <= 24u64
-        terminates by 24u64 - i
-    {
+        terminates by 24u64 - i {
         transition i < 24u64 {
             false -> {},
             true -> {
@@ -1355,8 +1342,7 @@ public machine test_unbounded_cfg_adjacency_csr_and_topological_schedule()
         k: u64
     )
         requires tgts.length == 35u64 && k <= 11u64
-        terminates by 11u64 - k
-    {
+        terminates by 11u64 - k {
         transition k < 11u64 {
             false -> {},
             true -> {
@@ -1371,8 +1357,7 @@ public machine test_unbounded_cfg_adjacency_csr_and_topological_schedule()
         i: u64
     )
         requires arr.length == 24u64 && i <= 24u64
-        terminates by 24u64 - i
-    {
+        terminates by 24u64 - i {
         transition i < 24u64 {
             false -> {},
             true -> {
@@ -1388,8 +1373,7 @@ public machine test_unbounded_cfg_adjacency_csr_and_topological_schedule()
         i: u64
     )
         requires src.length == 35u64 && dst.length == 36u64 && i <= 35u64
-        terminates by 35u64 - i
-    {
+        terminates by 35u64 - i {
         transition i < 35u64 {
             false -> {},
             true -> {

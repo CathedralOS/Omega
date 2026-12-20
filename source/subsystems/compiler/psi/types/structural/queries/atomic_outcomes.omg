@@ -55,8 +55,7 @@ machine check_three_atomic_cases(
 ) -> bool
     requires c0_idx < cases.length
     requires c1_idx < cases.length
-    requires c2_idx < cases.length
-{
+    requires c2_idx < cases.length {
     let c0: |f|::StructuralCaseDecl = cases[c0_idx];
     let c1: |f|::StructuralCaseDecl = cases[c1_idx];
     let c2: |f|::StructuralCaseDecl = cases[c2_idx];

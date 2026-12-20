@@ -44,8 +44,7 @@ machine unique(
     index: u64
 ) -> bool
     requires index <= previous.length
-    terminates by previous.length - index
-{
+    terminates by previous.length - index {
     transition {
         index == previous.length -> true,
         previous[index].schema_index == row.schema_index && previous[index].target.len == row.target.len && |wire|::spans_equal_loop(text, previous[index].target.start, row.target.start, row.target.len) ->
@@ -63,8 +62,7 @@ public machine write(
     index: u64
 ) -> |bytes|::WriteResult
     requires index <= rows.length && rows.length == keys.length
-    terminates by rows.length - index
-{
+    terminates by rows.length - index {
     transition {
         !cursor.ok || index == rows.length -> cursor,
         _ -> {

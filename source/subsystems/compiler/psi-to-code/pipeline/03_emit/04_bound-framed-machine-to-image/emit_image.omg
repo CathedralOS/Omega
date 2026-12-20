@@ -194,8 +194,7 @@ machine copy_bytes_at(
         byte_index: u64
     )
         requires byte_index <= source_bytes.length && destination_pos <= destination_bytes.length
-        terminates by source_bytes.length - byte_index
-    {
+        terminates by source_bytes.length - byte_index {
         transition byte_index < source_bytes.length && destination_pos < destination_bytes.length {
             false -> {},
             true -> {
@@ -212,8 +211,7 @@ machine copy_frame_slots_loop(
     frame_slots: @mutable [|frame_code|::FrameSlotSpec]
 )
     requires saved_slots.length <= frame_slots.length && slot_index <= saved_slots.length
-    terminates by saved_slots.length - slot_index
-{
+    terminates by saved_slots.length - slot_index {
     transition slot_index < saved_slots.length {
         false -> {},
         true -> {
@@ -233,8 +231,7 @@ machine validate_incoming_homes_loop(
     home_index: u64
 ) -> u32
     requires home_index <= incoming_homes.length
-    terminates by incoming_homes.length - home_index
-{
+    terminates by incoming_homes.length - home_index {
     transition home_index < incoming_homes.length {
         false -> |structural_validation|::STATUS_OK,
         true -> {
@@ -266,8 +263,7 @@ machine encode_body_instructions_into(
     requires prefix_offset <= body_prefix_bytes.length
     requires call_site_count <= call_sites.length
     requires return_instruction_bytes.length >= 4u64
-    terminates by instructions.length - instruction_index
-{
+    terminates by instructions.length - instruction_index {
     transition instruction_index < instructions.length {
         false ->
             BodyEncodeOutcome {
@@ -553,8 +549,7 @@ machine adjust_call_sites_by_prologue(
     index: u64
 ) -> bool
     requires call_site_count <= call_sites.length && index <= call_site_count
-    terminates by call_site_count - index
-{
+    terminates by call_site_count - index {
     transition index < call_site_count {
         false -> true,
         true -> {
@@ -700,8 +695,7 @@ public machine emit_bound_framed_image_with_pe_imports_into(
     ) -> Stage04EmittedImageResult
         requires saved_slots.length <= frame_slots.length
         requires body_instructions.length > 0u64 && body_instructions.length <= frame_rows.length
-        requires body_instructions.length <= frame_widths.length && body_instructions.length <= frame_row_offsets.length
-    {
+        requires body_instructions.length <= frame_widths.length && body_instructions.length <= frame_row_offsets.length {
         let slot_count: u64 = saved_slots.length;
         copy_frame_slots_loop(saved_slots, 0u64, frame_slots);
         let frame_pair: |frame_code|::EncodedFramePair = match request.target_architecture == |target_profile|::ARCH_X86_64 {
@@ -793,8 +787,7 @@ public machine emit_bound_framed_image_with_pe_imports_into(
         output_image: @mutable [u8]
     ) -> Stage04EmittedImageResult
         requires body_instructions.length > 0u64 && body_instructions.length <= frame_rows.length
-        requires body_instructions.length <= frame_widths.length && body_instructions.length <= frame_row_offsets.length
-    {
+        requires body_instructions.length <= frame_widths.length && body_instructions.length <= frame_row_offsets.length {
         mutable return_instruction_bytes: [u8; 16];
         mutable frame_block_offsets: [|frame_app|::BlockOffsetEntry; 2];
         mutable applied_epilogues: [|frame_app|::AppliedEpilogue; 4];
@@ -961,8 +954,7 @@ public machine emit_bound_framed_image_with_pe_imports_into(
         output_image: @mutable [u8]
     ) -> Stage04EmittedImageResult
         requires padded_text_bytes > 0u64 && padded_text_bytes <= assembled_text.length
-        requires pe_call_site_count <= pe_call_sites.length
-    {
+        requires pe_call_site_count <= pe_call_sites.length {
         let scope_valid: bool = |artifact_emission|::is_valid_evidence_scope_tag(request.evidence_scope_tag);
         let empty_targets: [u64; 0] = [];
         let coverage_status: u8 = |artifact_emission|::validate_boundary_application_coverage(

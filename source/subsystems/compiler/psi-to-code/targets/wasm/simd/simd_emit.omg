@@ -534,8 +534,7 @@ public machine simd_scratch_init(
     first_local_index: u32,
     is_memory64: bool
 ) -> SimdScratchState
-    ensures result.allocated_local_count == 0u64
-{
+    ensures result.allocated_local_count == 0u64 {
     SimdScratchState {
         next_local_index: first_local_index,
         allocated_local_count: 0u64,
@@ -547,8 +546,7 @@ public machine simd_scratch_from_result(
     previous_result: SimdEmitResult,
     is_memory64: bool
 ) -> SimdScratchState
-    ensures result.allocated_local_count == previous_result.allocated_local_count
-{
+    ensures result.allocated_local_count == previous_result.allocated_local_count {
     SimdScratchState {
         next_local_index: previous_result.next_local_index,
         allocated_local_count: previous_result.allocated_local_count,
@@ -623,8 +621,7 @@ machine clamp_u8(
     value: u8,
     max_value: u8
 ) -> u8
-    ensures result <= max_value
-{
+    ensures result <= max_value {
     match value <= max_value {
         true -> value,
         _ -> max_value
@@ -636,8 +633,7 @@ machine stream_start(
     out_byte_capacity: u64
 ) -> SimdByteStream
     requires start_cursor <= out_byte_capacity
-    ensures result.cursor <= out_byte_capacity
-{
+    ensures result.cursor <= out_byte_capacity {
     SimdByteStream { status: SIMD_STATUS_OK, cursor: start_cursor }
 }
 
@@ -651,8 +647,7 @@ machine finish_emit(
     requires stream.cursor <= out_byte_capacity
     requires allocated_local_count <= local_capacity
     ensures result.next_cursor <= out_byte_capacity
-    ensures result.allocated_local_count <= local_capacity
-{
+    ensures result.allocated_local_count <= local_capacity {
     SimdEmitResult {
         status: stream.status,
         next_cursor: stream.cursor,
@@ -671,8 +666,7 @@ machine fail_emit(
     requires start_cursor <= out_byte_capacity
     requires scratch.allocated_local_count <= local_capacity
     ensures result.next_cursor <= out_byte_capacity
-    ensures result.allocated_local_count <= local_capacity
-{
+    ensures result.allocated_local_count <= local_capacity {
     SimdEmitResult {
         status: error_status,
         next_cursor: start_cursor,
@@ -688,8 +682,7 @@ machine allocate_scratch_local(
     value_type: u8
 ) -> ScratchAllocOutcome
     requires allocated_local_count <= allocated_local_types.length
-    ensures result.allocated_local_count <= allocated_local_types.length
-{
+    ensures result.allocated_local_count <= allocated_local_types.length {
     match (allocated_local_count < allocated_local_types.length) && (next_local_index < 0xFFFFFFFFu32) {
         false -> ScratchAllocOutcome {
                 ok: false,
@@ -715,8 +708,7 @@ machine allocate_chained_local(
     value_type: u8
 ) -> ScratchAllocOutcome
     requires previous_alloc.allocated_local_count <= allocated_local_types.length
-    ensures result.allocated_local_count <= allocated_local_types.length
-{
+    ensures result.allocated_local_count <= allocated_local_types.length {
     match previous_alloc.ok {
         false -> previous_alloc,
         _ -> allocate_scratch_local(allocated_local_types, previous_alloc.next_local_index, previous_alloc.allocated_local_count, value_type)
@@ -729,8 +721,7 @@ machine emit_byte(
     byte_value: u8
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length
-{
+    ensures result.cursor <= out_bytes.length {
     match stream.status != SIMD_STATUS_OK {
         true -> stream,
         _ ->
@@ -750,8 +741,7 @@ machine emit_uleb_u32(
     value: u32
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length
-{
+    ensures result.cursor <= out_bytes.length {
     match stream.status != SIMD_STATUS_OK {
         true -> stream,
         _ -> {
@@ -770,8 +760,7 @@ machine emit_uleb_u64(
     value: u64
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length
-{
+    ensures result.cursor <= out_bytes.length {
     match stream.status != SIMD_STATUS_OK {
         true -> stream,
         _ -> {
@@ -790,8 +779,7 @@ machine emit_sleb_i32_bits(
     value_bits: u32
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length
-{
+    ensures result.cursor <= out_bytes.length {
     match stream.status != SIMD_STATUS_OK {
         true -> stream,
         _ -> {
@@ -810,8 +798,7 @@ machine emit_sleb_i64_bits(
     value_bits: u64
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length
-{
+    ensures result.cursor <= out_bytes.length {
     match stream.status != SIMD_STATUS_OK {
         true -> stream,
         _ -> {
@@ -830,8 +817,7 @@ machine emit_prefixed(
     prefixed_op: |simd|::WasmPrefixedOp
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length
-{
+    ensures result.cursor <= out_bytes.length {
     match stream.status != SIMD_STATUS_OK {
         true -> stream,
         _ -> {
@@ -850,8 +836,7 @@ machine emit_local_get(
     local_index: u32
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length
-{
+    ensures result.cursor <= out_bytes.length {
     let after_opcode: SimdByteStream = emit_byte(out_bytes, stream, WASM_OPCODE_LOCAL_GET);
     emit_uleb_u32(out_bytes, after_opcode, local_index)
 }
@@ -862,8 +847,7 @@ machine emit_local_set(
     local_index: u32
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length
-{
+    ensures result.cursor <= out_bytes.length {
     let after_opcode: SimdByteStream = emit_byte(out_bytes, stream, WASM_OPCODE_LOCAL_SET);
     emit_uleb_u32(out_bytes, after_opcode, local_index)
 }
@@ -874,8 +858,7 @@ machine emit_local_tee(
     local_index: u32
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length
-{
+    ensures result.cursor <= out_bytes.length {
     let after_opcode: SimdByteStream = emit_byte(out_bytes, stream, WASM_OPCODE_LOCAL_TEE);
     emit_uleb_u32(out_bytes, after_opcode, local_index)
 }
@@ -886,8 +869,7 @@ machine emit_i32_const(
     value_bits: u32
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length
-{
+    ensures result.cursor <= out_bytes.length {
     let after_opcode: SimdByteStream = emit_byte(out_bytes, stream, WASM_OPCODE_I32_CONST);
     emit_sleb_i32_bits(out_bytes, after_opcode, value_bits)
 }
@@ -898,8 +880,7 @@ machine emit_i64_const(
     value_bits: u64
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length
-{
+    ensures result.cursor <= out_bytes.length {
     let after_opcode: SimdByteStream = emit_byte(out_bytes, stream, WASM_OPCODE_I64_CONST);
     emit_sleb_i64_bits(out_bytes, after_opcode, value_bits)
 }
@@ -912,8 +893,7 @@ machine emit_mem_instruction(
     byte_offset: u64
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length
-{
+    ensures result.cursor <= out_bytes.length {
     let after_opcode: SimdByteStream = emit_byte(out_bytes, stream, opcode);
     let after_align: SimdByteStream = emit_uleb_u32(out_bytes, after_opcode, align_log2);
     emit_uleb_u64(out_bytes, after_align, byte_offset)
@@ -924,8 +904,7 @@ machine emit_if_empty(
     stream: SimdByteStream
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length
-{
+    ensures result.cursor <= out_bytes.length {
     let after_opcode: SimdByteStream = emit_byte(out_bytes, stream, WASM_OPCODE_IF);
     emit_byte(out_bytes, after_opcode, |am|::BLOCK_EMPTY)
 }
@@ -935,8 +914,7 @@ machine emit_loop_empty(
     stream: SimdByteStream
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length
-{
+    ensures result.cursor <= out_bytes.length {
     let after_opcode: SimdByteStream = emit_byte(out_bytes, stream, WASM_OPCODE_LOOP);
     emit_byte(out_bytes, after_opcode, |am|::BLOCK_EMPTY)
 }
@@ -947,8 +925,7 @@ machine emit_br_if(
     label_depth: u32
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length
-{
+    ensures result.cursor <= out_bytes.length {
     let after_opcode: SimdByteStream = emit_byte(out_bytes, stream, WASM_OPCODE_BR_IF);
     emit_uleb_u32(out_bytes, after_opcode, label_depth)
 }
@@ -959,8 +936,7 @@ machine emit_simd_op(
     subopcode: u32
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length
-{
+    ensures result.cursor <= out_bytes.length {
     emit_prefixed(out_bytes, stream, |simd|::simd_op(subopcode))
 }
 
@@ -971,8 +947,7 @@ machine emit_simd_lane_op(
     lane_index: u8
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length
-{
+    ensures result.cursor <= out_bytes.length {
     emit_prefixed(out_bytes, stream, |simd|::simd_lane_op(subopcode, lane_index))
 }
 
@@ -982,8 +957,7 @@ machine emit_v128_load(
     byte_offset: u64
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length
-{
+    ensures result.cursor <= out_bytes.length {
     emit_prefixed(out_bytes, stream, |simd|::v128_load(byte_offset))
 }
 
@@ -993,8 +967,7 @@ machine emit_v128_load32_zero(
     byte_offset: u64
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length
-{
+    ensures result.cursor <= out_bytes.length {
     emit_prefixed(out_bytes, stream, |simd|::v128_load32_zero(byte_offset))
 }
 
@@ -1004,8 +977,7 @@ machine emit_v128_load64_zero(
     byte_offset: u64
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length
-{
+    ensures result.cursor <= out_bytes.length {
     emit_prefixed(out_bytes, stream, |simd|::v128_load64_zero(byte_offset))
 }
 
@@ -1015,8 +987,7 @@ machine emit_v128_load32_splat(
     byte_offset: u64
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length
-{
+    ensures result.cursor <= out_bytes.length {
     emit_prefixed(out_bytes, stream, |simd|::v128_load32_splat(byte_offset))
 }
 
@@ -1026,8 +997,7 @@ machine emit_v128_load64_splat(
     byte_offset: u64
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length
-{
+    ensures result.cursor <= out_bytes.length {
     emit_prefixed(out_bytes, stream, |simd|::v128_load64_splat(byte_offset))
 }
 
@@ -1037,8 +1007,7 @@ machine emit_v128_store(
     byte_offset: u64
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length
-{
+    ensures result.cursor <= out_bytes.length {
     emit_prefixed(out_bytes, stream, |simd|::v128_store(byte_offset))
 }
 
@@ -1049,8 +1018,7 @@ machine emit_v128_store32_lane(
     lane_index: u8
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length
-{
+    ensures result.cursor <= out_bytes.length {
     emit_prefixed(out_bytes, stream, |simd|::v128_store32_lane(byte_offset, lane_index))
 }
 
@@ -1061,8 +1029,7 @@ machine emit_v128_store64_lane(
     lane_index: u8
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length
-{
+    ensures result.cursor <= out_bytes.length {
     emit_prefixed(out_bytes, stream, |simd|::v128_store64_lane(byte_offset, lane_index))
 }
 
@@ -1072,8 +1039,7 @@ machine emit_v128_const_splat_byte(
     fill_byte: u8
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length
-{
+    ensures result.cursor <= out_bytes.length {
     let payload: [u8; 16] = [
         fill_byte,
         fill_byte,
@@ -1101,8 +1067,7 @@ machine emit_i8x16_shuffle(
     lane_mask: [u8; 16]
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length
-{
+    ensures result.cursor <= out_bytes.length {
     emit_prefixed(out_bytes, stream, |simd|::i8x16_shuffle(lane_mask))
 }
 
@@ -1119,8 +1084,7 @@ machine emit_simple_binop_stream(
     subopcode: u32
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length
-{
+    ensures result.cursor <= out_bytes.length {
     mutable current_stream: SimdByteStream = stream;
     current_stream = emit_local_get(out_bytes, current_stream, destination_pointer);
     current_stream = emit_local_get(out_bytes, current_stream, left_pointer);
@@ -1144,8 +1108,7 @@ machine emit_chunked_binop_loop(
     requires stream.cursor <= out_bytes.length
     requires chunk_count <= 4u64 && chunk_index <= chunk_count
     ensures result.cursor <= out_bytes.length
-    terminates by chunk_count - chunk_index
-{
+    terminates by chunk_count - chunk_index {
     transition chunk_index < chunk_count {
         false -> stream,
         _ -> {
@@ -1171,8 +1134,7 @@ machine emit_unary_load_op_store_stream(
     subopcode: u32
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length
-{
+    ensures result.cursor <= out_bytes.length {
     mutable current_stream: SimdByteStream = stream;
     current_stream = emit_local_get(out_bytes, current_stream, destination_pointer);
     current_stream = emit_local_get(out_bytes, current_stream, source_pointer);
@@ -1191,8 +1153,7 @@ machine emit_unary_shift_stream(
     byte_offset: u64
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length
-{
+    ensures result.cursor <= out_bytes.length {
     mutable current_stream: SimdByteStream = stream;
     current_stream = emit_local_get(out_bytes, current_stream, destination_pointer);
     current_stream = emit_local_get(out_bytes, current_stream, source_pointer);
@@ -1211,8 +1172,7 @@ machine emit_v128_copy_stream(
     destination_offset: u64
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length
-{
+    ensures result.cursor <= out_bytes.length {
     mutable current_stream: SimdByteStream = stream;
     current_stream = emit_local_get(out_bytes, current_stream, destination_pointer);
     current_stream = emit_local_get(out_bytes, current_stream, source_pointer);
@@ -1231,8 +1191,7 @@ machine emit_float_minmax_pair_stream(
     equal_subopcode: u32
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length
-{
+    ensures result.cursor <= out_bytes.length {
     mutable current_stream: SimdByteStream = stream;
     current_stream = emit_local_get(out_bytes, current_stream, first_local);
     current_stream = emit_local_get(out_bytes, current_stream, second_local);
@@ -1427,8 +1386,7 @@ machine rounding_bias_for_shift_u16(
 machine lane32_base_byte(
     control_bits: u8
 ) -> u8
-    ensures result <= 12u8
-{
+    ensures result <= 12u8 {
     match control_bits & 0x03u8 {
         0u8 -> 0u8,
         1u8 -> 4u8,
@@ -1454,8 +1412,7 @@ public machine emit_shuffle_4x32(
     requires start_cursor <= out_bytes.length
     requires scratch.allocated_local_count <= allocated_local_types.length
     ensures result.next_cursor <= out_bytes.length
-    ensures result.allocated_local_count <= allocated_local_types.length
-{
+    ensures result.allocated_local_count <= allocated_local_types.length {
     let vector_alloc: ScratchAllocOutcome = allocate_scratch_local(
         allocated_local_types,
         scratch.next_local_index,
@@ -1514,8 +1471,7 @@ public machine emit_deinterleave3_u8x16(
     requires start_cursor <= out_bytes.length
     requires scratch.allocated_local_count <= allocated_local_types.length
     ensures result.next_cursor <= out_bytes.length
-    ensures result.allocated_local_count <= allocated_local_types.length
-{
+    ensures result.allocated_local_count <= allocated_local_types.length {
     let chunk_0_alloc: ScratchAllocOutcome = allocate_scratch_local(
         allocated_local_types,
         scratch.next_local_index,
@@ -1585,8 +1541,7 @@ public machine emit_interleave3_u8x16(
     requires start_cursor <= out_bytes.length
     requires scratch.allocated_local_count <= allocated_local_types.length
     ensures result.next_cursor <= out_bytes.length
-    ensures result.allocated_local_count <= allocated_local_types.length
-{
+    ensures result.allocated_local_count <= allocated_local_types.length {
     let red_alloc: ScratchAllocOutcome = allocate_scratch_local(
         allocated_local_types,
         scratch.next_local_index,
@@ -1656,8 +1611,7 @@ machine emit_deinterleave4_channel_loop(
     requires stream.cursor <= out_bytes.length
     requires channel_index <= 4u8
     ensures result.cursor <= out_bytes.length
-    terminates by 4u8 - channel_index
-{
+    terminates by 4u8 - channel_index {
     transition channel_index < 4u8 {
         false -> stream,
         _ -> {
@@ -1735,8 +1689,7 @@ public machine emit_deinterleave4_u8x16(
     requires start_cursor <= out_bytes.length
     requires scratch.allocated_local_count <= allocated_local_types.length
     ensures result.next_cursor <= out_bytes.length
-    ensures result.allocated_local_count <= allocated_local_types.length
-{
+    ensures result.allocated_local_count <= allocated_local_types.length {
     let chunk_0_alloc: ScratchAllocOutcome = allocate_scratch_local(
         allocated_local_types,
         scratch.next_local_index,
@@ -1790,8 +1743,7 @@ public machine emit_interleave4_u8x16(
     requires start_cursor <= out_bytes.length
     requires scratch.allocated_local_count <= allocated_local_types.length
     ensures result.next_cursor <= out_bytes.length
-    ensures result.allocated_local_count <= allocated_local_types.length
-{
+    ensures result.allocated_local_count <= allocated_local_types.length {
     let channel_0_alloc: ScratchAllocOutcome = allocate_scratch_local(
         allocated_local_types,
         scratch.next_local_index,
@@ -1885,8 +1837,7 @@ public machine emit_interleave4_u8x8(
     requires start_cursor <= out_bytes.length
     requires scratch.allocated_local_count <= allocated_local_types.length
     ensures result.next_cursor <= out_bytes.length
-    ensures result.allocated_local_count <= allocated_local_types.length
-{
+    ensures result.allocated_local_count <= allocated_local_types.length {
     let pair_02_alloc: ScratchAllocOutcome = allocate_scratch_local(
         allocated_local_types,
         scratch.next_local_index,
@@ -1943,8 +1894,7 @@ machine emit_clmul_half_stream(
     half_byte_offset: u64
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length
-{
+    ensures result.cursor <= out_bytes.length {
     mutable current_stream: SimdByteStream = stream;
     current_stream = emit_local_get(out_bytes, current_stream, left_pointer);
     current_stream = emit_mem_instruction(out_bytes, current_stream, WASM_OPCODE_I64_LOAD, 0u32, half_byte_offset);
@@ -2017,8 +1967,7 @@ public machine emit_clmul_step_u64x2(
     requires start_cursor <= out_bytes.length
     requires scratch.allocated_local_count <= allocated_local_types.length
     ensures result.next_cursor <= out_bytes.length
-    ensures result.allocated_local_count <= allocated_local_types.length
-{
+    ensures result.allocated_local_count <= allocated_local_types.length {
     let left_lane_alloc: ScratchAllocOutcome = allocate_scratch_local(
         allocated_local_types,
         scratch.next_local_index,
@@ -2088,8 +2037,7 @@ machine emit_shift_lanes_16x8_loop(
     requires stream.cursor <= out_bytes.length
     requires lane_index <= 8u8
     ensures result.cursor <= out_bytes.length
-    terminates by 8u8 - lane_index
-{
+    terminates by 8u8 - lane_index {
     transition lane_index < 8u8 {
         false -> stream,
         _ -> {
@@ -2194,8 +2142,7 @@ public machine emit_shift_lanes_16x8_wasm(
     requires start_cursor <= out_bytes.length
     requires scratch.allocated_local_count <= allocated_local_types.length
     ensures result.next_cursor <= out_bytes.length
-    ensures result.allocated_local_count <= allocated_local_types.length
-{
+    ensures result.allocated_local_count <= allocated_local_types.length {
     let left_vec_alloc: ScratchAllocOutcome = allocate_scratch_local(
         allocated_local_types,
         scratch.next_local_index,
@@ -2247,8 +2194,7 @@ public machine emit_shift_lanes_16x8_wasm(
 machine rotate_shuffle_mask_for_shift(
     byte_shift: u8
 ) -> [u8; 16]
-    requires byte_shift <= 8u8
-{
+    requires byte_shift <= 8u8 {
     [
         (0u8 + byte_shift) & 15u8,
         (1u8 + byte_shift) & 15u8,
@@ -2278,8 +2224,7 @@ machine emit_reduce_int_step_stream(
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
     requires byte_shift <= 8u8
-    ensures result.cursor <= out_bytes.length
-{
+    ensures result.cursor <= out_bytes.length {
     mutable current_stream: SimdByteStream = stream;
     current_stream = emit_local_get(out_bytes, current_stream, vector_local);
     current_stream = emit_local_get(out_bytes, current_stream, vector_local);
@@ -2444,8 +2389,7 @@ public machine emit_reduce_int_wasm(
     requires start_cursor <= out_bytes.length
     requires scratch.allocated_local_count <= allocated_local_types.length
     ensures result.next_cursor <= out_bytes.length
-    ensures result.allocated_local_count <= allocated_local_types.length
-{
+    ensures result.allocated_local_count <= allocated_local_types.length {
     let plan: ReduceIntPlan = plan_reduce_int_operation(operation_kind);
     match plan.valid {
         false -> fail_emit(SIMD_STATUS_UNKNOWN_OPERATION, start_cursor, scratch, out_bytes.length, allocated_local_types.length),
@@ -2507,8 +2451,7 @@ public machine emit_reduce_float_wasm(
     requires start_cursor <= out_bytes.length
     requires scratch.allocated_local_count <= allocated_local_types.length
     ensures result.next_cursor <= out_bytes.length
-    ensures result.allocated_local_count <= allocated_local_types.length
-{
+    ensures result.allocated_local_count <= allocated_local_types.length {
     let is_valid: bool = (operation_kind == OP_FLOAT_UNARY_HSUM_F32X4) || (operation_kind == OP_FLOAT_UNARY_HMIN_F32X4) || (operation_kind == OP_FLOAT_UNARY_HMAX_F32X4)
         || (operation_kind == OP_FLOAT_UNARY_HSUM_F64X2) || (operation_kind == OP_FLOAT_UNARY_HMIN_F64X2) || (operation_kind == OP_FLOAT_UNARY_HMAX_F64X2);
     match is_valid {
@@ -2741,8 +2684,7 @@ machine shift_left_bytes_mask_lane(
     lane_index: u8,
     clamped_shift: u8
 ) -> u8
-    requires lane_index < 16u8 && clamped_shift <= 16u8
-{
+    requires lane_index < 16u8 && clamped_shift <= 16u8 {
     match lane_index >= clamped_shift {
         true -> lane_index - clamped_shift,
         _ -> 16u8
@@ -2753,8 +2695,7 @@ machine shift_right_bytes_mask_lane(
     lane_index: u8,
     clamped_shift: u8
 ) -> u8
-    requires lane_index < 16u8 && clamped_shift <= 16u8
-{
+    requires lane_index < 16u8 && clamped_shift <= 16u8 {
     match lane_index < 16u8 - clamped_shift {
         true -> lane_index + clamped_shift,
         _ -> 16u8
@@ -2774,8 +2715,7 @@ machine emit_int_unary_byte_shift(
     requires start_cursor <= out_bytes.length
     requires scratch.allocated_local_count <= local_capacity
     ensures result.next_cursor <= out_bytes.length
-    ensures result.allocated_local_count <= local_capacity
-{
+    ensures result.allocated_local_count <= local_capacity {
     let clamped_shift: u8 = clamp_u8(shift_count, 16u8);
     let mask: [u8; 16] = match is_left {
         true ->
@@ -2840,8 +2780,7 @@ machine emit_int_unary_narrow_sat(
     requires start_cursor <= out_bytes.length
     requires scratch.allocated_local_count <= allocated_local_types.length
     ensures result.next_cursor <= out_bytes.length
-    ensures result.allocated_local_count <= allocated_local_types.length
-{
+    ensures result.allocated_local_count <= allocated_local_types.length {
     let vector_alloc: ScratchAllocOutcome = allocate_scratch_local(
         allocated_local_types,
         scratch.next_local_index,
@@ -2880,8 +2819,7 @@ machine emit_int_unary_rounding_shr_narrow(
     requires start_cursor <= out_bytes.length
     requires scratch.allocated_local_count <= allocated_local_types.length
     ensures result.next_cursor <= out_bytes.length
-    ensures result.allocated_local_count <= allocated_local_types.length
-{
+    ensures result.allocated_local_count <= allocated_local_types.length {
     match shift_count > 16u8 {
         true -> fail_emit(SIMD_STATUS_INVALID_IMMEDIATE, start_cursor, scratch, out_bytes.length, allocated_local_types.length),
         _ -> {
@@ -2969,8 +2907,7 @@ machine emit_int_unary_special(
     requires start_cursor <= out_bytes.length
     requires scratch.allocated_local_count <= allocated_local_types.length
     ensures result.next_cursor <= out_bytes.length
-    ensures result.allocated_local_count <= allocated_local_types.length
-{
+    ensures result.allocated_local_count <= allocated_local_types.length {
     let kind: u16 = operation.kind;
     match {
         kind == OP_INT_UNARY_WIDEN_U8X8_TO_I16X8 -> {
@@ -3265,8 +3202,7 @@ public machine emit_packed_integer_unary(
     requires start_cursor <= out_bytes.length
     requires scratch.allocated_local_count <= allocated_local_types.length
     ensures result.next_cursor <= out_bytes.length
-    ensures result.allocated_local_count <= allocated_local_types.length
-{
+    ensures result.allocated_local_count <= allocated_local_types.length {
     let kind: u16 = operation.kind;
     let simple_subop: u32 = lookup_int_unary_simple_subop(kind);
     let shift_128_subop: u32 = lookup_int_unary_shift_128_subop(kind);
@@ -3515,8 +3451,7 @@ machine emit_abs_diff_i16x8_chunk(
     byte_offset: u64
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length
-{
+    ensures result.cursor <= out_bytes.length {
     mutable current_stream: SimdByteStream = stream;
     current_stream = emit_local_get(out_bytes, current_stream, left_pointer);
     current_stream = emit_v128_load(out_bytes, current_stream, byte_offset);
@@ -3548,8 +3483,7 @@ machine emit_mul_high_i16x8_chunk(
     byte_offset: u64
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length
-{
+    ensures result.cursor <= out_bytes.length {
     mutable current_stream: SimdByteStream = stream;
     current_stream = emit_local_get(out_bytes, current_stream, left_pointer);
     current_stream = emit_v128_load(out_bytes, current_stream, byte_offset);
@@ -3581,8 +3515,7 @@ machine emit_mul_add_bytes_chunk(
     byte_offset: u64
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length
-{
+    ensures result.cursor <= out_bytes.length {
     mutable current_stream: SimdByteStream = stream;
     current_stream = emit_local_get(out_bytes, current_stream, left_pointer);
     current_stream = emit_v128_load(out_bytes, current_stream, byte_offset);
@@ -3628,8 +3561,7 @@ machine emit_permute_var_i32x8_loop(
     requires stream.cursor <= out_bytes.length
     requires lane_index <= 8u64
     ensures result.cursor <= out_bytes.length
-    terminates by 8u64 - lane_index
-{
+    terminates by 8u64 - lane_index {
     transition lane_index < 8u64 {
         false -> stream,
         _ -> {
@@ -3667,8 +3599,7 @@ machine emit_permute_2x128_select_stream(
     target_local: u32
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length
-{
+    ensures result.cursor <= out_bytes.length {
     mutable current_stream: SimdByteStream = stream;
     current_stream = match (selector_nibble & 8u8) != 0u8 {
         true -> emit_v128_const_splat_byte(out_bytes, current_stream, 0u8),
@@ -3701,8 +3632,7 @@ machine emit_int_binary_special_part_one(
     requires start_cursor <= out_bytes.length
     requires scratch.allocated_local_count <= allocated_local_types.length
     ensures result.next_cursor <= out_bytes.length
-    ensures result.allocated_local_count <= allocated_local_types.length
-{
+    ensures result.allocated_local_count <= allocated_local_types.length {
     let kind: u16 = operation.kind;
     match {
         kind == OP_INT_BINARY_ABS_DIFF_I16X8 -> {
@@ -3960,8 +3890,7 @@ machine emit_int_binary_special_part_two(
     requires start_cursor <= out_bytes.length
     requires scratch.allocated_local_count <= allocated_local_types.length
     ensures result.next_cursor <= out_bytes.length
-    ensures result.allocated_local_count <= allocated_local_types.length
-{
+    ensures result.allocated_local_count <= allocated_local_types.length {
     let kind: u16 = operation.kind;
     match {
         kind == OP_INT_BINARY_PERMUTE_VAR_I32X8 -> {
@@ -4275,8 +4204,7 @@ public machine emit_packed_integer_binary(
     requires start_cursor <= out_bytes.length
     requires scratch.allocated_local_count <= allocated_local_types.length
     ensures result.next_cursor <= out_bytes.length
-    ensures result.allocated_local_count <= allocated_local_types.length
-{
+    ensures result.allocated_local_count <= allocated_local_types.length {
     let kind: u16 = operation.kind;
     let arith_subop: u32 = lookup_int_binary_simple_arith_subop(kind);
     let cmp_subop: u32 = lookup_int_binary_simple_cmp_minmax_subop(kind);
@@ -4428,8 +4356,7 @@ machine emit_dot_add_chunk_loop(
     requires stream.cursor <= out_bytes.length
     requires chunk_count <= 4u64 && chunk_index <= chunk_count
     ensures result.cursor <= out_bytes.length
-    terminates by chunk_count - chunk_index
-{
+    terminates by chunk_count - chunk_index {
     transition chunk_index < chunk_count {
         false -> stream,
         _ -> {
@@ -4527,8 +4454,7 @@ public machine emit_packed_integer_ternary(
     requires start_cursor <= out_bytes.length
     requires scratch.allocated_local_count <= allocated_local_types.length
     ensures result.next_cursor <= out_bytes.length
-    ensures result.allocated_local_count <= allocated_local_types.length
-{
+    ensures result.allocated_local_count <= allocated_local_types.length {
     match {
         operation_kind == OP_INT_TERNARY_TABLE_LOOKUP2_U8X16 -> {
             let index_alloc: ScratchAllocOutcome = allocate_scratch_local(
@@ -4692,8 +4618,7 @@ public machine emit_packed_float_unary(
     requires start_cursor <= out_bytes.length
     requires scratch.allocated_local_count <= allocated_local_types.length
     ensures result.next_cursor <= out_bytes.length
-    ensures result.allocated_local_count <= allocated_local_types.length
-{
+    ensures result.allocated_local_count <= allocated_local_types.length {
     let kind: u16 = operation.kind;
     let simple_subop: u32 = lookup_float_unary_simple_subop(kind);
     match {
@@ -4847,8 +4772,7 @@ machine emit_float_minmax_chunk_stream(
     byte_offset: u64
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length
-{
+    ensures result.cursor <= out_bytes.length {
     mutable current_stream: SimdByteStream = stream;
     current_stream = emit_local_get(out_bytes, current_stream, left_pointer);
     current_stream = emit_v128_load(out_bytes, current_stream, byte_offset);
@@ -4876,8 +4800,7 @@ public machine emit_packed_float_binary(
     requires start_cursor <= out_bytes.length
     requires scratch.allocated_local_count <= allocated_local_types.length
     ensures result.next_cursor <= out_bytes.length
-    ensures result.allocated_local_count <= allocated_local_types.length
-{
+    ensures result.allocated_local_count <= allocated_local_types.length {
     let simple_subop: u32 = lookup_float_binary_simple_subop(operation_kind);
     match {
         simple_subop != SUBOP_NONE -> {
@@ -5010,8 +4933,7 @@ machine emit_fma_f32_wide_loop(
     requires stream.cursor <= out_bytes.length
     requires chunk_count <= 4u64 && chunk_index <= chunk_count
     ensures result.cursor <= out_bytes.length
-    terminates by chunk_count - chunk_index
-{
+    terminates by chunk_count - chunk_index {
     transition chunk_index < chunk_count {
         false -> stream,
         _ -> {
@@ -5057,8 +4979,7 @@ public machine emit_packed_float_ternary(
     requires start_cursor <= out_bytes.length
     requires scratch.allocated_local_count <= allocated_local_types.length
     ensures result.next_cursor <= out_bytes.length
-    ensures result.allocated_local_count <= allocated_local_types.length
-{
+    ensures result.allocated_local_count <= allocated_local_types.length {
     match {
         operation_kind == OP_FLOAT_TERNARY_FMA_F32X4 -> {
             // first * second + third

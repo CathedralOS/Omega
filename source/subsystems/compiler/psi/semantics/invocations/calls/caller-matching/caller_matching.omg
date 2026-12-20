@@ -103,8 +103,7 @@ machine check_telescope_args_loop(
     idx: u64
 ) -> u64
     requires idx <= static_args.length
-    terminates by static_args.length - idx
-{
+    terminates by static_args.length - idx {
     match idx < static_args.length {
         false -> MATCH_TRUE,
         true ->
@@ -198,8 +197,7 @@ machine find_domain_loop(
     idx: u64
 ) -> LookupU64
     requires idx <= domains.length
-    terminates by domains.length - idx
-{
+    terminates by domains.length - idx {
     match idx < domains.length {
         false -> LookupU64 { found: false, value: 0u64 },
         true ->
@@ -217,8 +215,7 @@ machine u64_slice_contains_loop(
     idx: u64
 ) -> bool
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx < len {
         false -> false,
         true ->
@@ -244,8 +241,7 @@ machine push_unique_id(
     id: u64
 ) -> ClosureCollectResult
     requires len <= buf.length
-    ensures result.len <= buf.length
-{
+    ensures result.len <= buf.length {
     match u64_slice_contains_loop(@buf[..], len, id, 0u64) {
         true -> ClosureCollectResult { ok: true, len: len },
         false ->
@@ -269,8 +265,7 @@ machine expand_required_edges_loop(
 ) -> ClosureCollectResult
     requires off <= len && out_len <= out_buf.length
     ensures result.len <= out_buf.length
-    terminates by len - off
-{
+    terminates by len - off {
     match off < len {
         false -> ClosureCollectResult { ok: true, len: out_len },
         true ->
@@ -296,8 +291,7 @@ machine closure_seed_loop(
 ) -> ClosureCollectResult
     requires idx <= seeds.length && out_len <= out_buf.length
     ensures result.len <= out_buf.length
-    terminates by seeds.length - idx
-{
+    terminates by seeds.length - idx {
     match idx < seeds.length {
         false -> ClosureCollectResult { ok: true, len: out_len },
         true -> {
@@ -321,8 +315,7 @@ machine closure_bfs_loop(
 ) -> ClosureCollectResult
     requires scan_idx <= out_buf.length && cur_len <= out_buf.length && steps <= max_steps
     ensures result.len <= out_buf.length
-    terminates by out_buf.length - scan_idx
-{
+    terminates by out_buf.length - scan_idx {
     match scan_idx >= cur_len {
         true -> ClosureCollectResult { ok: true, len: cur_len },
         false ->
@@ -374,8 +367,7 @@ machine check_routed_domains_loop(
     idx: u64
 ) -> LookupU64
     requires idx <= req_len
-    terminates by req_len - idx
-{
+    terminates by req_len - idx {
     match idx < req_len {
         false -> LookupU64 { found: false, value: 0u64 },
         true ->

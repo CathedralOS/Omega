@@ -58,8 +58,7 @@ machine check_pred_scope_loop(
     idx: u64
 ) -> bool
     requires idx <= 8u64
-    terminates by 8u64 - idx
-{
+    terminates by 8u64 - idx {
     match (idx < spec.pred_value_count) && (idx < 8u64) {
         false -> true,
         true -> {
@@ -91,8 +90,7 @@ machine edges_eq_in_order(
     idx: u64
 ) -> bool
     requires idx <= 8u64
-    terminates by 8u64 - idx
-{
+    terminates by 8u64 - idx {
     match (idx < spec.incoming_count) && (idx < 8u64) {
         false -> true,
         true ->
@@ -115,8 +113,7 @@ machine arr_u64_is_sorted(
     requires count <= arr.length
     requires idx >= 1u64
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> true,
         true ->
@@ -133,8 +130,7 @@ machine sift_down_arr_u64(
     root_index: u64
 )
     requires heap_count <= arr.length && root_index < heap_count
-    terminates by heap_count - root_index
-{
+    terminates by heap_count - root_index {
     let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -171,8 +167,7 @@ machine build_arr_u64_heap(
 )
     requires heap_count <= arr.length
     requires remaining <= heap_count
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         false -> {},
         true -> {
@@ -188,8 +183,7 @@ machine drain_arr_u64_heap(
     remaining: u64
 )
     requires remaining <= arr.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 1u64 {
         false -> {},
         true -> {
@@ -232,8 +226,7 @@ machine copy_arrival_edges(
     idx: u64
 ) -> bool
     requires idx <= 8u64 && idx <= out.length
-    terminates by 8u64 - idx
-{
+    terminates by 8u64 - idx {
     match (idx < spec.arrival_count) && (idx < 8u64) && (idx < out.length) {
         false -> true,
         true -> {
@@ -250,8 +243,7 @@ machine partition_point_u64(
     hi: u64
 ) -> u64
     requires lo <= hi && hi <= arr.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     match lo >= hi {
         true -> lo,
         false -> {
@@ -277,8 +269,7 @@ machine verify_incoming_exact_once(
     idx: u64
 ) -> bool
     requires sorted_len <= sorted.length && idx <= 8u64
-    terminates by 8u64 - idx
-{
+    terminates by 8u64 - idx {
     match (idx < spec.incoming_count) && (idx < 8u64) {
         false -> true,
         true -> {
@@ -303,8 +294,7 @@ machine verify_arrival_rows(
     idx: u64
 ) -> bool
     requires idx <= 8u64
-    terminates by 8u64 - idx
-{
+    terminates by 8u64 - idx {
     match (idx < spec.arrival_count) && (idx < 8u64) {
         false -> true,
         true -> {

@@ -569,8 +569,7 @@ public machine adapter_instructions_effects(
         i: u64
     )
         requires i <= ops.length
-        terminates by ops.length - i
-    {
+        terminates by ops.length - i {
         match i < ops.length {
             true -> {
                 adapter_operation_record_effects(ops[i], arch, e);

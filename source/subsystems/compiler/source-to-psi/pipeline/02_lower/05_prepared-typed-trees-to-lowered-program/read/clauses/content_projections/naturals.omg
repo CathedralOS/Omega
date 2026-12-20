@@ -113,8 +113,7 @@ machine peel_embed_member_loop(
     max_steps: u64
 ) -> u64
     requires steps <= max_steps
-    terminates by max_steps - steps
-{
+    terminates by max_steps - steps {
     match steps == max_steps || expr_id >= exprs.length {
         true -> |cp|::CP_ERR_FOREIGN_IDENTITY,
         false -> {
@@ -146,8 +145,7 @@ machine validate_cast_expr_loop(
     remaining_steps: u64
 ) -> u64
     requires pending_len <= pending.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     match remaining_steps == 0u64 || current >= exprs.length {
         true -> |cp|::CP_ERR_FOREIGN_IDENTITY,
         false -> {
@@ -226,8 +224,7 @@ machine peel_peano_nat_loop(
     step_budget: u64
 ) -> ContentNaturalResult
     requires succ_depth <= max_succ_depth
-    terminates by max_succ_depth - succ_depth
-{
+    terminates by max_succ_depth - succ_depth {
     match succ_depth == max_succ_depth || expr_id >= exprs.length {
         true -> ContentNaturalResult {
                 status: |cp|::CP_ERR_FOREIGN_IDENTITY,
@@ -429,8 +426,7 @@ machine find_carrier_field_loop(
     idx: u64
 ) -> u64
     requires idx <= carrier_fields.length
-    terminates by carrier_fields.length - idx
-{
+    terminates by carrier_fields.length - idx {
     match idx < carrier_fields.length {
         false -> carrier_fields.length,
         true -> {
@@ -455,8 +451,7 @@ machine walk_embed_path_loop(
     name_hash: u64
 ) -> NonnegTermResult
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx < len {
         false ->
             match current_is_scalar && current_id == expected_int_carrier {
@@ -539,8 +534,7 @@ machine lower_math_arena_loop(
     requires limit <= terms.length
     requires limit <= results.length
     requires idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     match idx < limit {
         false ->
             match limit > 0u64 {

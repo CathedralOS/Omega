@@ -58,8 +58,7 @@ public machine canonicalize_access_origins(
     expected_carrier: u64
 ) -> CanonicalOriginsResult
     requires len <= rows.length
-    ensures result.unique_count <= len
-{
+    ensures result.unique_count <= len {
     transition len == 0 {
         true -> CanonicalOriginsResult { .. },
         false -> scan(@mutable rows[0..len], expected_carrier, 0, true, false, true, false)
@@ -76,8 +75,7 @@ public machine canonicalize_access_origins(
     ) -> CanonicalOriginsResult
         requires index <= rows.length, rows.length > 0
         ensures result.unique_count <= rows.length
-        terminates by rows.length - index
-    {
+        terminates by rows.length - index {
         transition index < rows.length {
             true -> {
                 let order: i8 = match ordered && index > 0 {
@@ -128,8 +126,7 @@ public machine canonicalize_access_origins(
     ) -> u64
         requires write_index > 0, write_index <= read_index, read_index <= rows.length
         ensures result <= rows.length
-        terminates by rows.length - read_index
-    {
+        terminates by rows.length - read_index {
         transition {
             read_index >= rows.length -> write_index,
             compare_origins(@rows[read_index], @rows[write_index - 1]) == 0i8 -> compact(rows, read_index + 1, write_index),
@@ -148,8 +145,7 @@ public machine canonicalize_access_origins(
         root: u64
     )
         requires root < size, size <= rows.length
-        terminates by size - root
-    {
+        terminates by size - root {
         transition root < size / 2 && root < 18446744073709551615u64 / 2 {
             false -> {},
             true -> {
@@ -186,8 +182,7 @@ public machine canonicalize_access_origins(
         next_root: u64
     )
         requires size <= rows.length, next_root <= size
-        terminates by next_root
-    {
+        terminates by next_root {
         transition next_root > 0 {
             false -> {},
             true -> {
@@ -203,8 +198,7 @@ public machine canonicalize_access_origins(
         size: u64
     )
         requires size <= rows.length
-        terminates by size
-    {
+        terminates by size {
         transition size > 1 {
             false -> {},
             true -> {
@@ -227,8 +221,7 @@ public machine lookup_callee_caller_range(
     target_callee: u64
 ) -> CallerRange
     requires len <= edges.length
-    ensures result.start <= len, result.count <= len - result.start
-{
+    ensures result.start <= len, result.count <= len - result.start {
     transition {
         len == 0 || target_callee == 0 -> CallerRange { .. },
         len > 0 && target_callee < edges[0].callee_id -> CallerRange { .. },
@@ -261,8 +254,7 @@ public machine lookup_callee_caller_range(
     ) -> u64
         requires first <= end && end <= edges.length
         ensures result >= first && result <= end
-        terminates by end - first
-    {
+        terminates by end - first {
         transition first == end {
             true -> first,
             false -> {

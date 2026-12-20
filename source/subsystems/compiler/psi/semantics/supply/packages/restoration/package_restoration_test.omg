@@ -12,8 +12,7 @@ public trait PsiSemanticsPackageRestorationTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         false -> {
@@ -24,8 +23,7 @@ machine assert_true(
 
 public machine restoration_field_homes_and_opened_calls_test()
     satisfies PsiSemanticsPackageRestorationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let sites: [|rest|::EstablishSiteRow; 2] = [
         |rest|::EstablishSiteRow {
             is_establish_record: true,
@@ -81,8 +79,7 @@ public machine restoration_field_homes_and_opened_calls_test()
 
 public machine restoration_call_write_origins_test()
     satisfies PsiSemanticsPackageRestorationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let direct_arg: [|rest|::CallWriteArgRow; 1] = [|rest|::CallWriteArgRow { arg_place: 5u64, arg_access: |rest|::ACCESS_MUTABLE_BORROW, direct_path_covers_package: true, is_mutable_elem_view: false, backing_place: 0u64, backing_path_covers_package: false }];
     assert_true(|rest|::local_call_write_origins_resolved(false, true, true, 5u64, @direct_arg[..], true, false));
     // Runtime index in recovered home rejects.
@@ -96,8 +93,7 @@ public machine restoration_call_write_origins_test()
 
 public machine package_fields_opening_and_access_test()
     satisfies PsiSemanticsPackageRestorationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Copyable non-witness record needs no opening; linear non-reference needs opening;
     // reference needs opening only if it uses a witness.
     let linear_non_ref: |fld|::FieldOpeningInput = |fld|::FieldOpeningInput {
@@ -141,8 +137,7 @@ public machine package_fields_opening_and_access_test()
 
 public machine test_wired_all_package_restoration_entrypoints()
     satisfies PsiSemanticsPackageRestorationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|entrypoints|::package_restoration_enters_package_fast_skip(true, false, false));
     assert_true(!|entrypoints|::package_restoration_enters_package_fast_skip(false, false, true));
 

@@ -91,8 +91,7 @@ machine find_type_step(
     type_id: u32
 ) -> u64
     requires idx <= types.length
-    terminates by types.length - idx
-{
+    terminates by types.length - idx {
     transition idx == types.length {
         true -> types.length,
         false -> {
@@ -112,8 +111,7 @@ machine find_field_by_id_step(
 ) -> u64
     requires idx <= end
     requires end <= fields.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx == end {
         true -> fields.length,
         false -> {
@@ -136,8 +134,7 @@ machine find_unique_field_step(
 ) -> u64
     requires idx <= end
     requires end <= fields.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx == end {
         true -> {
             transition seen == 1u64 {
@@ -168,8 +165,7 @@ machine find_case_by_id_step(
 ) -> u64
     requires idx <= end
     requires end <= cases.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx == end {
         true -> cases.length,
         false -> {
@@ -191,8 +187,7 @@ machine find_unique_case_step(
 ) -> u64
     requires idx <= end
     requires end <= cases.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx == end {
         true -> {
             transition seen == 1u64 {
@@ -234,8 +229,7 @@ machine copy_tail_step(
     requires pos <= len
     requires len <= path.length
     requires len <= out.length
-    terminates by len - pos
-{
+    terminates by len - pos {
     transition pos == len {
         true -> TranslateResult { ok: true, written: len },
         false -> {
@@ -264,8 +258,7 @@ machine walk_step(
     requires pos <= len
     requires len <= path.length
     requires len <= out.length
-    terminates by len - pos
-{
+    terminates by len - pos {
     transition pos == len {
         true -> TranslateResult { ok: true, written: len },
         false -> {
@@ -659,8 +652,7 @@ public machine translate_projection(
     out: @mutable [ProjStep]
 ) -> TranslateResult
     requires len <= path.length
-    requires len <= out.length
-{
+    requires len <= out.length {
     transition len == 0u64 {
         true -> TranslateResult { ok: true, written: 0u64 },
         false -> {

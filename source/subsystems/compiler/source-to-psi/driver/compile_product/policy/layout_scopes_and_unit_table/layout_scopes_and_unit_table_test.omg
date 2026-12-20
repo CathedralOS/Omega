@@ -8,8 +8,7 @@ public trait CompilerDriverLayoutScopesAndUnitTableTests {
 machine require_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -27,8 +26,7 @@ machine provider(
 
 public machine test_layout_target_profile_collection_and_entry_dedup()
     satisfies CompilerDriverLayoutScopesAndUnitTableTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let bindings: [|layout|::RootBinding; 3] = [
         |layout|::RootBinding { target_id: 1, implementation_symbol: 101, schema_symbol: 201 },
         |layout|::RootBinding { target_id: 2, implementation_symbol: 102, schema_symbol: 202 },
@@ -77,8 +75,7 @@ public machine test_layout_target_profile_collection_and_entry_dedup()
 
 public machine test_untargeted_providers_preserve_fallback_and_chosen_default_order()
     satisfies CompilerDriverLayoutScopesAndUnitTableTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let bindings: [|layout|::RootBinding; 0] = [];
     let claimed: [|layout|::NativeBindingSelection; 0] = [];
     let providers: [|layout|::LayoutProvider; 3] = [provider(0, 41), provider(2, 42), provider(0, 41)];

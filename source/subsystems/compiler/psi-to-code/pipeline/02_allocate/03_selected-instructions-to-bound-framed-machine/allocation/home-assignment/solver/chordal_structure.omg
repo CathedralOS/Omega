@@ -58,8 +58,7 @@ machine init_graph_arrays_loop(
     graph: @mutable ChordalGraph
 ) -> u64
     requires vertex_index <= MAX_GRAPH_VERTICES
-    terminates by MAX_GRAPH_VERTICES - vertex_index
-{
+    terminates by MAX_GRAPH_VERTICES - vertex_index {
     match vertex_index < MAX_GRAPH_VERTICES {
         false -> vertex_index,
         true -> {
@@ -80,8 +79,7 @@ machine add_graph_edges_loop(
     graph: @mutable ChordalGraph
 ) -> u64
     requires edge_index <= edges.length
-    terminates by edges.length - edge_index
-{
+    terminates by edges.length - edge_index {
     match edge_index < edges.length {
         false -> edge_index,
         true -> {
@@ -122,8 +120,7 @@ machine has_duplicate_vertex_id_after(
     scan: u64
 ) -> bool
     requires scan <= vertex_ids.length
-    terminates by vertex_ids.length - scan
-{
+    terminates by vertex_ids.length - scan {
     match scan < vertex_ids.length {
         false -> false,
         true ->
@@ -139,8 +136,7 @@ machine vertex_ids_unique_loop(
     idx: u64
 ) -> bool
     requires idx <= vertex_ids.length
-    terminates by vertex_ids.length - idx
-{
+    terminates by vertex_ids.length - idx {
     match idx < vertex_ids.length {
         false -> true,
         true ->
@@ -179,8 +175,7 @@ machine find_vertex_by_id_loop(
     scan_index: u64
 ) -> u64
     requires scan_index <= MAX_GRAPH_VERTICES
-    terminates by MAX_GRAPH_VERTICES - scan_index
-{
+    terminates by MAX_GRAPH_VERTICES - scan_index {
     match scan_index < graph.vertex_count && scan_index < MAX_GRAPH_VERTICES {
         false -> VERTEX_NONE,
         true ->
@@ -208,8 +203,7 @@ machine neighbors_form_clique_loop(
     scan_index: u64
 ) -> bool
     requires scan_index <= MAX_GRAPH_VERTICES
-    terminates by MAX_GRAPH_VERTICES - scan_index
-{
+    terminates by MAX_GRAPH_VERTICES - scan_index {
     match scan_index < graph.vertex_count && scan_index < MAX_GRAPH_VERTICES {
         false -> true,
         true ->
@@ -232,8 +226,7 @@ machine find_simplicial_vertex_loop(
     vertex_index: u64
 ) -> u64
     requires vertex_index <= MAX_GRAPH_VERTICES
-    terminates by MAX_GRAPH_VERTICES - vertex_index
-{
+    terminates by MAX_GRAPH_VERTICES - vertex_index {
     match vertex_index < graph.vertex_count && vertex_index < MAX_GRAPH_VERTICES {
         false -> VERTEX_NONE,
         true ->
@@ -256,8 +249,7 @@ machine fill_u64_slice_loop(
     slot_index: u64
 ) -> u64
     requires slot_index <= buf.length
-    terminates by buf.length - slot_index
-{
+    terminates by buf.length - slot_index {
     match slot_index < buf.length {
         false -> slot_index,
         true -> {
@@ -274,8 +266,7 @@ machine copy_u64_slice_loop(
     slot_index: u64
 ) -> u64
     requires copy_len <= source_buf.length && copy_len <= dest_buf.length && slot_index <= copy_len
-    terminates by copy_len - slot_index
-{
+    terminates by copy_len - slot_index {
     match slot_index < copy_len {
         false -> slot_index,
         true -> {
@@ -293,8 +284,7 @@ machine collect_live_neighbors_loop(
     neighbors_buf: @mutable [u64]
 ) -> u64
     requires vertex_index <= MAX_GRAPH_VERTICES
-    terminates by MAX_GRAPH_VERTICES - vertex_index
-{
+    terminates by MAX_GRAPH_VERTICES - vertex_index {
     match vertex_index < vertex_count && vertex_index < MAX_GRAPH_VERTICES {
         false -> $out_count,
         true -> {
@@ -326,8 +316,7 @@ machine bfs_expand_neighbors_loop(
     workspace: @mutable ChordalWorkspace
 ) -> u64
     requires next_vertex <= MAX_GRAPH_VERTICES
-    terminates by MAX_GRAPH_VERTICES - next_vertex
-{
+    terminates by MAX_GRAPH_VERTICES - next_vertex {
     match next_vertex < graph.vertex_count && next_vertex < MAX_GRAPH_VERTICES {
         false -> next_vertex,
         true -> {
@@ -367,8 +356,7 @@ machine bfs_hole_loop(
     workspace: @mutable ChordalWorkspace
 ) -> u64
     requires queue_head <= MAX_GRAPH_VERTICES
-    terminates by MAX_GRAPH_VERTICES - queue_head
-{
+    terminates by MAX_GRAPH_VERTICES - queue_head {
     match queue_head < $queue_tail && queue_head < MAX_GRAPH_VERTICES {
         false -> queue_head,
         true -> {
@@ -386,8 +374,7 @@ machine reconstruct_cycle_loop(
     cycle_len: @mutable u64,
     workspace: @mutable ChordalWorkspace
 ) -> u64
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     match remaining_steps == 0u64 || current_vertex == start_vertex || current_vertex >= MAX_GRAPH_VERTICES {
         true -> $cycle_len,
         false -> {
@@ -415,8 +402,7 @@ machine check_hole_ends_loop(
     workspace: @mutable ChordalWorkspace
 ) -> u64
     requires end_idx <= offset_index && offset_index <= MAX_GRAPH_VERTICES
-    terminates by offset_index - end_idx
-{
+    terminates by offset_index - end_idx {
     match end_idx < offset_index && $best_len != 4u64 {
         false -> end_idx,
         true -> {
@@ -458,8 +444,7 @@ machine hole_starts_for_pivot_loop(
     workspace: @mutable ChordalWorkspace
 ) -> u64
     requires offset_index <= neighbor_count && neighbor_count <= MAX_GRAPH_VERTICES
-    terminates by neighbor_count - offset_index
-{
+    terminates by neighbor_count - offset_index {
     match offset_index < neighbor_count && $best_len != 4u64 {
         false -> offset_index,
         true -> {
@@ -488,8 +473,7 @@ machine shortest_hole_pivots_loop(
     workspace: @mutable ChordalWorkspace
 ) -> u64
     requires pivot_vertex <= MAX_GRAPH_VERTICES
-    terminates by MAX_GRAPH_VERTICES - pivot_vertex
-{
+    terminates by MAX_GRAPH_VERTICES - pivot_vertex {
     match pivot_vertex < graph.vertex_count && pivot_vertex < MAX_GRAPH_VERTICES && $best_len != 4u64 {
         false -> $best_len,
         true -> {
@@ -518,8 +502,7 @@ machine build_initial_live_mask_loop(
     running_mask: u64
 ) -> u64
     requires vertex_index <= MAX_GRAPH_VERTICES
-    terminates by MAX_GRAPH_VERTICES - vertex_index
-{
+    terminates by MAX_GRAPH_VERTICES - vertex_index {
     match vertex_index < vertex_count && vertex_index < MAX_GRAPH_VERTICES {
         false -> running_mask,
         true -> build_initial_live_mask_loop(vertex_count, vertex_index + 1u64, running_mask | vertex_bit(vertex_index))
@@ -534,8 +517,7 @@ machine eliminate_simplicial_loop(
     cert: @mutable ChordalCertificate,
     workspace: @mutable ChordalWorkspace
 ) -> u64
-    terminates by remaining_vertices
-{
+    terminates by remaining_vertices {
     match remaining_vertices == 0u64 {
         true -> {
             cert.kind = CERT_ORDER;
@@ -593,8 +575,7 @@ machine fill_ranks_and_check_unique_loop(
     rank_table: @mutable [u64]
 ) -> bool
     requires pos_index <= MAX_GRAPH_VERTICES
-    terminates by MAX_GRAPH_VERTICES - pos_index
-{
+    terminates by MAX_GRAPH_VERTICES - pos_index {
     match pos_index < cert.witness_len && pos_index < MAX_GRAPH_VERTICES {
         false -> true,
         true -> {
@@ -621,8 +602,7 @@ machine verify_hole_inner_loop(
     other_index: u64
 ) -> bool
     requires other_index <= offset_index && offset_index < MAX_GRAPH_VERTICES
-    terminates by offset_index - other_index
-{
+    terminates by offset_index - other_index {
     match other_index < offset_index {
         false -> true,
         true -> {
@@ -644,8 +624,7 @@ machine verify_hole_outer_loop(
     offset_index: u64
 ) -> bool
     requires offset_index <= MAX_GRAPH_VERTICES
-    terminates by MAX_GRAPH_VERTICES - offset_index
-{
+    terminates by MAX_GRAPH_VERTICES - offset_index {
     match offset_index < cert.witness_len && offset_index < MAX_GRAPH_VERTICES {
         false -> true,
         true ->
@@ -665,8 +644,7 @@ machine verify_order_later_loop(
     scan_pos: u64
 ) -> bool
     requires scan_pos <= MAX_GRAPH_VERTICES
-    terminates by MAX_GRAPH_VERTICES - scan_pos
-{
+    terminates by MAX_GRAPH_VERTICES - scan_pos {
     match scan_pos < cert.witness_len && scan_pos < MAX_GRAPH_VERTICES {
         false -> true,
         true -> {
@@ -693,8 +671,7 @@ machine verify_order_outer_loop(
     pos_index: u64
 ) -> bool
     requires pos_index <= MAX_GRAPH_VERTICES
-    terminates by MAX_GRAPH_VERTICES - pos_index
-{
+    terminates by MAX_GRAPH_VERTICES - pos_index {
     match pos_index < cert.witness_len && pos_index < MAX_GRAPH_VERTICES {
         false -> true,
         true -> {
@@ -745,8 +722,7 @@ machine loses_chordality_expand_loop(
     pending_mask: @mutable u64
 ) -> bool
     requires next_vertex <= MAX_GRAPH_VERTICES
-    terminates by MAX_GRAPH_VERTICES - next_vertex
-{
+    terminates by MAX_GRAPH_VERTICES - next_vertex {
     match next_vertex < graph.vertex_count && next_vertex < MAX_GRAPH_VERTICES {
         false -> false,
         true -> {
@@ -799,8 +775,7 @@ machine first_set_bit_loop(
     bit_index: u64
 ) -> u64
     requires bit_index <= MAX_GRAPH_VERTICES
-    terminates by MAX_GRAPH_VERTICES - bit_index
-{
+    terminates by MAX_GRAPH_VERTICES - bit_index {
     match bit_index < MAX_GRAPH_VERTICES {
         false -> VERTEX_NONE,
         true ->
@@ -820,8 +795,7 @@ machine loses_chordality_dfs_loop(
     seen_mask: @mutable u64,
     pending_mask: @mutable u64
 ) -> bool
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     match remaining_steps == 0u64 || $pending_mask == 0u64 {
         true -> false,
         false -> {
@@ -857,8 +831,7 @@ machine loses_chordality_starts_loop(
     start_vertex: u64
 ) -> bool
     requires start_vertex <= MAX_GRAPH_VERTICES
-    terminates by MAX_GRAPH_VERTICES - start_vertex
-{
+    terminates by MAX_GRAPH_VERTICES - start_vertex {
     match start_vertex < graph.vertex_count && start_vertex < MAX_GRAPH_VERTICES {
         false -> false,
         true -> {
@@ -913,8 +886,7 @@ machine find_pivot_in_slice_loop(
     scan_index: u64
 ) -> u64
     requires scan_index <= cycle_ids.length
-    terminates by cycle_ids.length - scan_index
-{
+    terminates by cycle_ids.length - scan_index {
     match scan_index < cycle_ids.length {
         false -> VERTEX_NONE,
         true ->
@@ -935,8 +907,7 @@ machine write_rotated_cycle_loop(
     requires cycle_ids.length >= 2u64 && cycle_ids.length <= out_path.length
     requires pivot_index < cycle_ids.length
     requires out_index <= cycle_ids.length
-    terminates by cycle_ids.length - out_index
-{
+    terminates by cycle_ids.length - out_index {
     match out_index < cycle_ids.length {
         false -> out_index,
         true -> {
@@ -962,8 +933,7 @@ machine verify_lifted_path_inner_loop(
     other_index: u64
 ) -> bool
     requires other_index <= offset_index && offset_index < path_ids.length
-    terminates by offset_index - other_index
-{
+    terminates by offset_index - other_index {
     match other_index < offset_index {
         false -> true,
         true -> {
@@ -988,8 +958,7 @@ machine verify_lifted_path_outer_loop(
 ) -> bool
     requires path_len <= path_ids.length
     requires offset_index <= path_len
-    terminates by path_len - offset_index
-{
+    terminates by path_len - offset_index {
     match offset_index < path_len {
         false -> true,
         true ->
@@ -1059,8 +1028,7 @@ public data BitsetClassifyResult [copy] {
 public machine bitset_row_words(
     vertex_count: u64
 ) -> u64
-    requires vertex_count <= MAX_BITSET_VERTICES
-{
+    requires vertex_count <= MAX_BITSET_VERTICES {
     (vertex_count + 63u64) >> 6u64
 }
 
@@ -1073,8 +1041,7 @@ machine bitset_is_linked_checked(
 ) -> bool
     requires vertex_count <= MAX_BITSET_VERTICES && row_words <= MAX_BITSET_ROW_WORDS
     requires row_words > 0u64 && vertex_count <= row_words * 64u64
-    requires left < vertex_count && right < vertex_count
-{
+    requires left < vertex_count && right < vertex_count {
     let word_off: u64 = right >> 6u64;
     let idx: u64 = left * row_words + word_off;
     match idx < link_words.length {
@@ -1106,8 +1073,7 @@ machine zero_u64_prefix_loop(
     idx: u64
 )
     requires limit <= buf.length && idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx < limit {
         true -> {
             buf[idx] = 0u64;
@@ -1124,8 +1090,7 @@ machine fill_u32_prefix_loop(
     idx: u64
 )
     requires limit <= buf.length && idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx < limit {
         true -> {
             buf[idx] = value;
@@ -1142,8 +1107,7 @@ machine copy_u32_prefix_loop(
     idx: u64
 )
     requires len <= src.length && len <= dst.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         true -> {
             dst[idx] = src[idx];
@@ -1158,8 +1122,7 @@ machine bitset_cell_index(
     word_off: u64,
     row_words: u64
 ) -> u64
-    requires row <= MAX_BITSET_VERTICES && row_words <= MAX_BITSET_ROW_WORDS && word_off < MAX_BITSET_ROW_WORDS
-{
+    requires row <= MAX_BITSET_VERTICES && row_words <= MAX_BITSET_ROW_WORDS && word_off < MAX_BITSET_ROW_WORDS {
     row * row_words + word_off
 }
 
@@ -1174,8 +1137,7 @@ machine build_bitset_edges_loop(
     requires vertex_count <= MAX_BITSET_VERTICES && row_words <= MAX_BITSET_ROW_WORDS
     requires row_words > 0u64 && vertex_count <= row_words * 64u64
     requires edge_index <= edges.length && edge_count <= edge_index
-    terminates by edges.length - edge_index
-{
+    terminates by edges.length - edge_index {
     transition edge_index < edges.length {
         false -> BitsetGraphBuildResult { valid: true, edge_count: edge_count },
         true -> {
@@ -1256,8 +1218,7 @@ machine init_live_words_loop(
 )
     requires row_words <= MAX_BITSET_ROW_WORDS && row_words <= live_words.length
     requires word_idx <= row_words
-    terminates by row_words - word_idx
-{
+    terminates by row_words - word_idx {
     transition word_idx < row_words {
         false -> {},
         true -> {
@@ -1300,8 +1261,7 @@ machine fill_live_neighbors_loop(
     requires row_words <= MAX_BITSET_ROW_WORDS && row_base <= 1000000000000000000u64
     requires row_words <= live_words.length && row_words <= live_neighbors.length
     requires w <= row_words
-    terminates by row_words - w
-{
+    terminates by row_words - w {
     transition w < row_words {
         false -> {},
         true -> {
@@ -1327,8 +1287,7 @@ machine neighbor_covers_clique_words_loop(
 ) -> bool
     requires row_words <= MAX_BITSET_ROW_WORDS && nbr_row_base <= 1000000000000000000u64
     requires row_words <= live_neighbors.length && w <= row_words
-    terminates by row_words - w
-{
+    terminates by row_words - w {
     transition w < row_words {
         false -> true,
         true -> {
@@ -1359,8 +1318,7 @@ machine bitset_neighbors_form_clique_loop(
 ) -> bool
     requires vertex_count <= MAX_BITSET_VERTICES && row_words <= MAX_BITSET_ROW_WORDS
     requires row_words <= live_neighbors.length && scan <= vertex_count
-    terminates by vertex_count - scan
-{
+    terminates by vertex_count - scan {
     transition scan < vertex_count {
         false -> true,
         true ->
@@ -1396,8 +1354,7 @@ machine find_simplicial_bitset_loop(
     requires vertex_count <= MAX_BITSET_VERTICES && row_words <= MAX_BITSET_ROW_WORDS
     requires row_words <= live_words.length && row_words <= live_neighbors.length
     requires vertex <= vertex_count
-    terminates by vertex_count - vertex
-{
+    terminates by vertex_count - vertex {
     transition vertex < vertex_count {
         false -> VERTEX_NONE,
         true ->
@@ -1429,8 +1386,7 @@ machine collect_live_neighbors_bitset_loop(
     requires pivot < vertex_count && scan <= vertex_count && count <= scan
     requires vertex_count <= neighbors_buf.length
     ensures result <= vertex_count
-    terminates by vertex_count - scan
-{
+    terminates by vertex_count - scan {
     transition scan < vertex_count {
         false -> count,
         true ->
@@ -1461,8 +1417,7 @@ machine hole_bfs_expand_bitset_loop(
     requires pivot < vertex_count && current < vertex_count && scan <= vertex_count
     requires vertex_count <= previous.length && vertex_count <= bfs_queue.length && tail <= vertex_count
     ensures result <= vertex_count
-    terminates by vertex_count - scan
-{
+    terminates by vertex_count - scan {
     transition scan < vertex_count {
         false -> tail,
         true -> {
@@ -1517,8 +1472,7 @@ machine hole_bfs_bitset_loop(
     requires row_words > 0u64 && vertex_count <= row_words * 64u64
     requires pivot < vertex_count && head <= vertex_count && tail <= vertex_count
     requires vertex_count <= previous.length && vertex_count <= bfs_queue.length
-    terminates by vertex_count - head
-{
+    terminates by vertex_count - head {
     transition head < tail {
         false -> {},
         true -> {
@@ -1543,8 +1497,7 @@ machine reconstruct_cycle_bitset_loop(
     requires vertex_count <= previous.length && vertex_count <= candidate_cycle.length
     requires len <= vertex_count
     ensures result <= vertex_count
-    terminates by vertex_count - len
-{
+    terminates by vertex_count - len {
     transition current != start && len < vertex_count {
         false -> len,
         true ->
@@ -1587,8 +1540,7 @@ machine hole_check_ends_bitset_loop(
     requires vertex_count <= candidate_cycle.length && vertex_count <= out_witness.length
     requires best_len <= vertex_count
     ensures result <= vertex_count
-    terminates by offset - end_idx
-{
+    terminates by offset - end_idx {
     transition end_idx < offset {
         false -> best_len,
         true -> {
@@ -1654,8 +1606,7 @@ machine hole_starts_bitset_loop(
     requires vertex_count <= neighbors_buf.length && vertex_count <= candidate_cycle.length
     requires vertex_count <= out_witness.length && best_len <= vertex_count
     ensures result <= vertex_count
-    terminates by deg - offset
-{
+    terminates by deg - offset {
     transition offset < deg {
         false -> best_len,
         true -> {
@@ -1727,8 +1678,7 @@ machine shortest_hole_pivots_bitset_loop(
     requires vertex_count <= neighbors_buf.length && vertex_count <= candidate_cycle.length
     requires vertex_count <= out_witness.length
     ensures result <= vertex_count
-    terminates by vertex_count - pivot
-{
+    terminates by vertex_count - pivot {
     transition pivot < vertex_count {
         false -> best_len,
         true ->
@@ -1805,8 +1755,7 @@ machine classify_bitset_elim_loop(
     requires vertex_count <= previous.length && vertex_count <= bfs_queue.length
     requires vertex_count <= neighbors_buf.length && vertex_count <= candidate_cycle.length
     requires vertex_count <= out_witness.length && order_len <= vertex_count
-    terminates by vertex_count - order_len
-{
+    terminates by vertex_count - order_len {
     transition order_len < vertex_count {
         false -> BitsetClassifyResult { kind: CERT_ORDER, witness_len: vertex_count },
         true -> {
@@ -1913,8 +1862,7 @@ machine verify_bitset_unique_ranks_loop(
 ) -> bool
     requires vertex_count <= MAX_BITSET_VERTICES && witness_len <= vertex_count && witness_len <= witness.length
     requires vertex_count <= rank_table.length && idx <= witness_len
-    terminates by witness_len - idx
-{
+    terminates by witness_len - idx {
     transition idx < witness_len {
         false -> true,
         true -> {
@@ -1946,8 +1894,7 @@ machine verify_bitset_hole_inner_loop(
     requires vertex_count <= MAX_BITSET_VERTICES && row_words <= MAX_BITSET_ROW_WORDS
     requires row_words > 0u64 && vertex_count <= row_words * 64u64
     requires witness_len <= witness.length && other <= offset && offset < witness_len
-    terminates by offset - other
-{
+    terminates by offset - other {
     transition other < offset {
         false -> true,
         true -> {
@@ -1974,8 +1921,7 @@ machine verify_bitset_hole_outer_loop(
     requires vertex_count <= MAX_BITSET_VERTICES && row_words <= MAX_BITSET_ROW_WORDS
     requires row_words > 0u64 && vertex_count <= row_words * 64u64
     requires witness_len <= witness.length && offset <= witness_len
-    terminates by witness_len - offset
-{
+    terminates by witness_len - offset {
     transition offset < witness_len {
         false -> true,
         true ->
@@ -2000,8 +1946,7 @@ machine verify_bitset_order_later_loop(
     requires vertex_count <= MAX_BITSET_VERTICES && row_words <= MAX_BITSET_ROW_WORDS
     requires row_words > 0u64 && vertex_count <= row_words * 64u64
     requires vertex < vertex_count && witness_len <= witness.length && pos <= witness_len
-    terminates by witness_len - pos
-{
+    terminates by witness_len - pos {
     transition pos < witness_len {
         false -> true,
         true -> {
@@ -2050,8 +1995,7 @@ machine verify_bitset_order_outer_loop(
     requires vertex_count <= MAX_BITSET_VERTICES && row_words <= MAX_BITSET_ROW_WORDS
     requires row_words > 0u64 && vertex_count <= row_words * 64u64
     requires witness_len <= witness.length && pos <= witness_len
-    terminates by witness_len - pos
-{
+    terminates by witness_len - pos {
     transition pos < witness_len {
         false -> true,
         true -> {
@@ -2144,8 +2088,7 @@ machine predict_expand_bitset_loop(
     requires row_words <= seen_words.length && vertex_count <= queue.length
     requires scan <= vertex_count && tail <= vertex_count
     ensures result.next_tail <= vertex_count
-    terminates by vertex_count - scan
-{
+    terminates by vertex_count - scan {
     transition scan < vertex_count {
         false -> PredictExpandResult { found_hole: false, next_tail: tail },
         true -> {
@@ -2237,8 +2180,7 @@ machine predict_bfs_bitset_loop(
     requires left < vertex_count && right < vertex_count && start < vertex_count
     requires row_words <= seen_words.length && vertex_count <= queue.length
     requires head <= vertex_count && tail <= vertex_count
-    terminates by vertex_count - head
-{
+    terminates by vertex_count - head {
     transition head < tail {
         false -> false,
         true -> {
@@ -2284,8 +2226,7 @@ machine predict_starts_bitset_loop(
     requires row_words > 0u64 && vertex_count <= row_words * 64u64
     requires left < vertex_count && right < vertex_count && start <= vertex_count
     requires row_words <= seen_words.length && vertex_count <= queue.length
-    terminates by vertex_count - start
-{
+    terminates by vertex_count - start {
     transition start < vertex_count {
         false -> false,
         true -> {

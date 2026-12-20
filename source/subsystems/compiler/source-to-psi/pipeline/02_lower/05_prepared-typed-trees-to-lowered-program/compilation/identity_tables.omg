@@ -131,6 +131,7 @@ public data LawContractSpec [copy] {
 
 public data InstanceSupplierPair [copy] {
     machine: u64;
+
     supplier: u64;
 }
 
@@ -198,8 +199,7 @@ machine zero_bool_prefix_step(
 )
     requires count <= buf.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx == count {
         true -> {},
         false -> {
@@ -222,8 +222,7 @@ machine push_u64_slice_step(
     requires sp <= dst.length
     ensures result <= dst.length
     ensures result <= 1073741824u64
-    terminates by count - offset
-{
+    terminates by count - offset {
     match offset == count {
         true -> sp,
         false -> {
@@ -251,8 +250,7 @@ machine mentions_value_loop(
     requires sp <= stack.length
     requires sp <= 1073741824u64
     requires rem_unvisited <= 1073741824u64
-    terminates by 1073741825u64 * rem_unvisited + sp
-{
+    terminates by 1073741825u64 * rem_unvisited + sp {
     match sp == 0u64 {
         true -> false,
         false -> {
@@ -365,8 +363,7 @@ machine copy_u64_range_step(
     offset: u64
 ) -> u64
     requires offset <= count
-    terminates by count - offset
-{
+    terminates by count - offset {
     match offset == count {
         true -> count,
         false -> {
@@ -402,8 +399,7 @@ machine lower_scalar_postorder_loop(
     requires frame_node.length <= 1048576u64
     requires sp <= 1048576u64
     requires free_vals <= 1048576u64
-    terminates by 1048577u64 * free_vals + sp
-{
+    terminates by 1048577u64 * free_vals + sp {
     match sp == 0u64 {
         true -> LowerScalarStepOut {
                 ok: has_child_pos,
@@ -647,8 +643,7 @@ machine identity_has_scalar_decl_app_step(
     offset: u64
 ) -> bool
     requires offset <= val_count
-    terminates by val_count - offset
-{
+    terminates by val_count - offset {
     match offset == val_count {
         true -> false,
         false ->
@@ -683,8 +678,7 @@ machine copy_remapped_args_step(
     offset: u64
 ) -> u64
     requires offset <= count
-    terminates by count - offset
-{
+    terminates by count - offset {
     match offset == count {
         true -> count,
         false -> {
@@ -713,8 +707,7 @@ machine slot_on_stack_loop(
 ) -> bool
     requires sp <= frame_slot.length
     requires idx <= sp
-    terminates by sp - idx
-{
+    terminates by sp - idx {
     match idx < sp {
         false -> false,
         true ->
@@ -730,8 +723,7 @@ machine slot_arg_budget(
     span: ClauseIdentitySpan,
     slot: u64
 ) -> u64
-    ensures result <= 1048576u64
-{
+    ensures result <= 1048576u64 {
     match slot < span.value_count && span.value_start <= in_values.length && slot < in_values.length - span.value_start {
         false -> 0u64,
         true -> {
@@ -782,8 +774,7 @@ machine copy_identity_postorder_loop(
     requires sp <= 1048576u64
     requires rem_unstarted <= 1048576u64
     requires rem_stack_args <= 1048576u64
-    terminates by 2097154u64 * rem_unstarted + rem_stack_args + sp
-{
+    terminates by 2097154u64 * rem_unstarted + rem_stack_args + sp {
     match sp == 0u64 {
         true ->
             match root_slot < remap_present.length && root_slot < remap_pos.length && remap_present[root_slot] {
@@ -1524,8 +1515,7 @@ machine contains_u64_step(
     idx: u64
 ) -> bool
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx == count {
         true -> false,
         false ->
@@ -1561,8 +1551,7 @@ machine contains_carrier_step(
     idx: u64
 ) -> bool
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx == count {
         true -> false,
         false ->
@@ -1600,8 +1589,7 @@ machine domains_equal_step(
     offset: u64
 ) -> bool
     requires offset <= count
-    terminates by count - offset
-{
+    terminates by count - offset {
     match offset == count {
         true -> true,
         false ->
@@ -1625,8 +1613,7 @@ machine contains_operation_step(
     idx: u64
 ) -> bool
     requires idx <= op_count
-    terminates by op_count - idx
-{
+    terminates by op_count - idx {
     match idx == op_count {
         true -> false,
         false ->
@@ -1670,8 +1657,7 @@ machine add_domain_carriers_step(
     offset: u64
 ) -> u64
     requires offset <= domain_count
-    terminates by domain_count - offset
-{
+    terminates by domain_count - offset {
     match offset == domain_count {
         true -> carrier_count,
         false -> {
@@ -1693,8 +1679,7 @@ machine copy_domains_step(
     offset: u64
 ) -> u64
     requires offset <= count
-    terminates by count - offset
-{
+    terminates by count - offset {
     match offset == count {
         true -> count,
         false -> {
@@ -1767,8 +1752,7 @@ machine gather_app_domains_step(
     written: u64
 ) -> u64
     requires offset <= arg_count
-    terminates by arg_count - offset
-{
+    terminates by arg_count - offset {
     match offset == arg_count {
         true -> written,
         false -> {
@@ -1812,8 +1796,7 @@ machine add_identity_values_step(
     tmp_domains: @mutable [ClauseCarrier]
 ) -> AddOpOut
     requires offset <= val_count
-    terminates by val_count - offset
-{
+    terminates by val_count - offset {
     match offset == val_count {
         true -> AddOpOut {
                 carrier_count: carrier_count,
@@ -1880,8 +1863,7 @@ machine find_u64_in_slice_step(
     offset: u64
 ) -> u64
     requires offset <= count
-    terminates by count - offset
-{
+    terminates by count - offset {
     match offset == count {
         true -> count,
         false ->
@@ -1904,8 +1886,7 @@ machine collect_mentioned_scalars_step(
     mentioned_flags: @mutable [bool]
 )
     requires offset <= val_count
-    terminates by val_count - offset
-{
+    terminates by val_count - offset {
     match offset == val_count {
         true -> {},
         false -> {
@@ -1954,8 +1935,7 @@ machine compact_named_scalars_flags_step(
 ) -> CompactScalarsOut
     requires offset <= sp_count
     requires written <= offset
-    terminates by sp_count - offset
-{
+    terminates by sp_count - offset {
     match offset == sp_count {
         true -> CompactScalarsOut { ok: true, count: written },
         false ->
@@ -1991,8 +1971,7 @@ machine rewrite_law_values_step(
     offset: u64
 ) -> bool
     requires offset <= val_count
-    terminates by val_count - offset
-{
+    terminates by val_count - offset {
     match offset == val_count {
         true -> true,
         false ->
@@ -2167,8 +2146,7 @@ machine all_present_step(
     idx: u64
 ) -> bool
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx == count {
         true -> true,
         false ->
@@ -2319,8 +2297,7 @@ machine contains_pair_step(
     idx: u64
 ) -> bool
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx == count {
         true -> false,
         false ->
@@ -2340,8 +2317,7 @@ machine insert_pair_sorted_step(
 ) -> u64
     requires pos <= count
     requires count < pairs.length
-    terminates by pos
-{
+    terminates by pos {
     match pos == 0u64 {
         true -> {
             pairs[0u64] = InstanceSupplierPair { machine: machine_id, supplier: supplier };
@@ -2351,9 +2327,11 @@ machine insert_pair_sorted_step(
             let prev_idx: u64 = pos - 1u64;
             let prev: InstanceSupplierPair = pairs[prev_idx];
             let less: bool = machine_id < prev.
+
             machine ||(
                 machine_id == prev.machine && supplier < prev.supplier
             );
+
             match less {
                 true -> {
                     pairs[pos] = prev;
@@ -2406,8 +2384,7 @@ machine process_binding_ops_step(
     domain_count: u64
 ) -> AddOpOut
     requires offset <= count
-    terminates by count - offset
-{
+    terminates by count - offset {
     match offset == count {
         true -> AddOpOut {
                 carrier_count: carrier_count,
@@ -2464,8 +2441,7 @@ machine process_binding_instances_step(
     pair_count: u64
 ) -> u64
     requires offset <= count
-    terminates by count - offset
-{
+    terminates by count - offset {
     match offset == count {
         true -> pair_count,
         false -> {
@@ -2496,8 +2472,7 @@ machine process_bindings_step(
     pair_count: u64
 ) -> BindingsLoopOut
     requires idx <= bindings.length
-    terminates by bindings.length - idx
-{
+    terminates by bindings.length - idx {
     match idx == bindings.length {
         true ->
             BindingsLoopOut {
@@ -2559,8 +2534,7 @@ machine apply_one_forward_step(
     tmp_domains: @mutable [ClauseCarrier]
 ) -> AddOpOut
     requires idx <= base_op_count
-    terminates by base_op_count - idx
-{
+    terminates by base_op_count - idx {
     match idx == base_op_count {
         true -> AddOpOut {
                 carrier_count: carrier_count,
@@ -2636,8 +2610,7 @@ machine process_forwards_step(
     tmp_domains: @mutable [ClauseCarrier]
 ) -> AddOpOut
     requires idx <= forwards.length
-    terminates by forwards.length - idx
-{
+    terminates by forwards.length - idx {
     match idx == forwards.length {
         true -> AddOpOut {
                 carrier_count: carrier_count,
@@ -2680,8 +2653,7 @@ machine find_contract_step(
     idx: u64
 ) -> u64
     requires idx <= contracts.length
-    terminates by contracts.length - idx
-{
+    terminates by contracts.length - idx {
     match idx == contracts.length {
         true -> contracts.length,
         false ->
@@ -2711,8 +2683,7 @@ machine copy_clause_values_step(
     offset: u64
 ) -> u64
     requires offset <= count
-    terminates by count - offset
-{
+    terminates by count - offset {
     match offset == count {
         true -> count,
         false -> {
@@ -2771,8 +2742,7 @@ machine process_contract_ensures_step(
     scratch_values: @mutable [ClauseValue]
 ) -> LawLoopOut
     requires clause_idx <= ensures_count
-    terminates by ensures_count - clause_idx
-{
+    terminates by ensures_count - clause_idx {
     match clause_idx == ensures_count {
         true ->
             LawLoopOut {
@@ -2997,8 +2967,7 @@ machine process_instance_pairs_step(
     scratch_values: @mutable [ClauseValue]
 ) -> LawLoopOut
     requires idx <= pair_count
-    terminates by pair_count - idx
-{
+    terminates by pair_count - idx {
     let unchanged: LawLoopOut = LawLoopOut {
         carrier_count: carrier_count,
         op_count: op_count,
@@ -3412,8 +3381,7 @@ machine clear_template_slots_step(
 ) -> u64
     requires slot_count <= slots.length
     requires slot_index <= slot_count
-    terminates by slot_count - slot_index
-{
+    terminates by slot_count - slot_index {
     transition slot_index == slot_count {
         true -> slot_count,
         false -> {
@@ -3434,8 +3402,7 @@ machine place_template_slot_step(
     requires slot_count <= slots.length
     requires slot_index < slot_count
     requires probe_step <= slot_count
-    terminates by slot_count - probe_step
-{
+    terminates by slot_count - probe_step {
     transition probe_step == slot_count {
         true -> false,
         false ->
@@ -3466,8 +3433,7 @@ machine rebuild_template_slots_step(
     requires slot_count <= slots.length
     requires entry_limit <= entries.length
     requires entry_index <= entry_limit
-    terminates by entry_limit - entry_index
-{
+    terminates by entry_limit - entry_index {
     transition entry_index == entry_limit {
         true -> entry_limit,
         false -> {
@@ -3486,8 +3452,7 @@ machine has_template_inline_step(
 ) -> bool
     requires entry_limit <= entries.length
     requires entry_index <= entry_limit
-    terminates by entry_limit - entry_index
-{
+    terminates by entry_limit - entry_index {
     transition entry_index == entry_limit {
         true -> false,
         false ->
@@ -3512,8 +3477,7 @@ machine insert_template_open_step(
     requires slot_index < slot_count
     requires probe_step <= slot_count
     requires entry_limit <= entries.length
-    terminates by slot_count - probe_step
-{
+    terminates by slot_count - probe_step {
     transition probe_step == slot_count {
         true -> entry_limit,
         false -> {
@@ -3560,8 +3524,7 @@ public machine indexed_template_insert(
     slots: @mutable [u64],
     template_key: IndexedTemplateKey
 ) -> bool
-    requires slots.length > 0u64
-{
+    requires slots.length > 0u64 {
     let entry_limit: u64 = match set.entry_count <= entries.length {
         true -> set.entry_count,
         false -> entries.length

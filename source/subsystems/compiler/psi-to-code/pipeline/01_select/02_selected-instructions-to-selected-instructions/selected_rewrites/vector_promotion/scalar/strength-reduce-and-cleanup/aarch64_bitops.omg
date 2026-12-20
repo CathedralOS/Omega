@@ -146,8 +146,7 @@ public machine fold_packed_bitop(
     generation: u32
 ) -> BitopRewrite
     requires generation != 0u32
-    requires position != NO_TRANSFER
-{
+    requires position != NO_TRANSFER {
     let dst: u64 = row.dst as u64;
     let empty: |cp|::ProducerEntry = |cp|::ProducerEntry {
         stamp: 0u32,

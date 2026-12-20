@@ -87,8 +87,7 @@ machine select_origin_slice_loop(
 ) -> CastOriginSelection
     requires has_ep.length == ep_vals.length
     requires idx <= has_ep.length
-    terminates by has_ep.length - idx
-{
+    terminates by has_ep.length - idx {
     transition idx == has_ep.length {
         true -> CastOriginSelection { found: found, origin_index: best_idx },
         false -> {
@@ -170,8 +169,7 @@ machine select_u64(
 machine ctz_u64(
     v: u64
 ) -> u64
-    ensures result <= 64u64
-{
+    ensures result <= 64u64 {
     match v == 0u64 {
         true -> 64u64,
         false -> {
@@ -231,8 +229,7 @@ machine ctz_u64(
 machine bitlen_u64(
     v: u64
 ) -> u64
-    ensures result <= 64u64
-{
+    ensures result <= 64u64 {
     match v == 0u64 {
         true -> 0u64,
         false -> {

@@ -260,8 +260,7 @@ machine find_block_by_id_loop(
     ensures result <=
     blocks.length
     terminates by
-    blocks.length - scan_index
-{
+    blocks.length - scan_index {
     transition scan_index < blocks.length {
         true ->
             match blocks[scan_index].block_id == target_block_id {
@@ -287,8 +286,7 @@ machine clear_bool_prefix_loop(
     idx: u64
 )
     requires limit <= flags.length && idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx < limit {
         false -> {},
         true -> {
@@ -314,8 +312,7 @@ machine follow_trivial_jump_visited_loop(
     requires hops <=
     blocks.length
     terminates by
-    blocks.length - hops
-{
+    blocks.length - hops {
     transition hops < blocks.length {
         true -> {
             let current_block: TrivialJumpBlockRow = blocks[current_index];
@@ -363,8 +360,7 @@ public machine resolve_trivial_jump_chain_with_visited(
     visited: @mutable [bool]
 ) -> TrivialJumpChainResult
     requires
-    blocks.length <= visited.length
-{
+    blocks.length <= visited.length {
     match start_index < blocks.length {
         false -> TrivialJumpChainResult { resolved: false, target_block_index: start_index, hops: 0u64 },
         true -> {
@@ -397,8 +393,7 @@ machine fallthrough_reaches_loop(
 ) -> bool
     requires fallthrough_next.length == has_fallthrough.length
     requires cursor_index < fallthrough_next.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition remaining_steps > 0u64 {
         true ->
             match cursor_index == forbidden_index {
@@ -501,8 +496,7 @@ machine find_single_diff_binding_loop(
     requires binding_index <= true_args.length
     requires found_count <= binding_index
     requires found_index <= true_args.length
-    terminates by true_args.length - binding_index
-{
+    terminates by true_args.length - binding_index {
     transition binding_index < true_args.length {
         true ->
             match true_args[binding_index] != false_args[binding_index] {
@@ -525,8 +519,7 @@ public machine classify_float_minmax_diamond_slices(
     true_arm_args: @[u64],
     false_arm_args: @[u64]
 ) -> FloatMinMaxMatchResult
-    requires true_arm_args.length == false_arm_args.length
-{
+    requires true_arm_args.length == false_arm_args.length {
     mutable out: FloatMinMaxMatchResult;
     let binding_count: u64 = true_arm_args.length;
     match !header.is_x86_64 || !header.has_float_and_jump_rows || !header.c_is_source_cond_branch || !header.branch_targets_distinct || !header.branch_edges_clean
@@ -661,8 +654,7 @@ machine clear_bool_slice(
     idx: u64
 )
     requires idx <= buf.length
-    terminates by buf.length - idx
-{
+    terminates by buf.length - idx {
     transition idx < buf.length {
         false -> {},
         true -> {
@@ -694,8 +686,7 @@ machine step_roundtrip_alias(
     requires vreg_limit <= has_bits_to_f32.length && vreg_limit <= bits_to_f32_val.length
     requires vreg_limit <= has_f64_to_bits.length && vreg_limit <= f64_to_bits_val.length
     requires vreg_limit <= has_bits_to_f64.length && vreg_limit <= bits_to_f64_val.length
-    requires alias_count <= aliased_dst_vregs.length && alias_count <= aliased_target_vregs.length
-{
+    requires alias_count <= aliased_dst_vregs.length && alias_count <= aliased_target_vregs.length {
     let can_record_alias: bool = alias_count < aliased_dst_vregs.length && alias_count < aliased_target_vregs.length;
     match row.kind == INST_COPY_I64 {
         true -> {
@@ -859,8 +850,7 @@ machine scan_roundtrips_loop(
     requires vreg_limit <= has_bits_to_f64.length && vreg_limit <= bits_to_f64_val.length
     requires alias_count <= inst_index && alias_count <= aliased_dst_vregs.length && alias_count <= aliased_target_vregs.length
     requires deleted_count <= inst_index
-    terminates by insts.length - inst_index
-{
+    terminates by insts.length - inst_index {
     transition inst_index < insts.length {
         true -> {
             let row: RoundtripInstRow = insts[inst_index];
@@ -930,8 +920,7 @@ machine min_u64(
     a: u64,
     b: u64
 ) -> u64
-    ensures result <= a && result <= b
-{
+    ensures result <= a && result <= b {
     match a <= b {
         true -> a,
         false -> b
@@ -1046,8 +1035,7 @@ public machine retain_roundtrip_block_and_decrement_defs(
     ) -> RoundtripRetainOutcome
         requires inst_index <= insts.length
         requires deleted_count <= inst_index
-        terminates by insts.length - inst_index
-    {
+        terminates by insts.length - inst_index {
         match inst_index < insts.length {
             false -> RoundtripRetainOutcome { deleted_count: deleted_count, still_has_xfer: still_has_xfer },
             true -> {
@@ -1103,8 +1091,7 @@ public machine classify_block_flag_effect(
         idx: u64
     ) -> u8
         requires idx <= rows.length
-        terminates by rows.length - idx
-    {
+        terminates by rows.length - idx {
         transition idx < rows.length {
             false -> {
                 match term_eff.reads_flags {
@@ -1157,8 +1144,7 @@ public machine compute_flags_live_on_entry(
     requires slot_count <= transparent.length
     requires slot_count <= pending.length
     requires slot_count <= pred_cursors.length
-    requires slot_count < pred_offsets.length
-{
+    requires slot_count < pred_offsets.length {
     zero_bools(live_in, slot_count, 0u64);
     zero_bools(transparent, slot_count, 0u64);
     zero_u32s(pred_offsets, slot_count + 1u64, 0u64);
@@ -1207,8 +1193,7 @@ public machine compute_flags_live_on_entry(
         idx: u64
     )
         requires limit <= buf.length && idx <= limit
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         transition idx < limit {
             false -> {},
             true -> {
@@ -1224,8 +1209,7 @@ public machine compute_flags_live_on_entry(
         idx: u64
     )
         requires limit <= buf.length && idx <= limit
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         transition idx < limit {
             false -> {},
             true -> {
@@ -1245,8 +1229,7 @@ public machine compute_flags_live_on_entry(
         total_edges: u64
     ) -> FlagSeedResult
         requires start <= succs.length && len <= succs.length - start && i <= len && slots < offsets.length
-        terminates by len - i
-    {
+        terminates by len - i {
         transition i < len {
             false -> FlagSeedResult { ok: true, pending_len: 0u64, total_edges: total_edges },
             true -> {
@@ -1288,8 +1271,7 @@ public machine compute_flags_live_on_entry(
             && slots < offsets.length
             && pend_len <= pend.length
         ensures result.pending_len <= pend.length
-        terminates by blks.length - idx
-    {
+        terminates by blks.length - idx {
         transition idx < blks.length {
             false -> FlagSeedResult { ok: true, pending_len: pend_len, total_edges: total_edges },
             true -> {
@@ -1340,8 +1322,7 @@ public machine compute_flags_live_on_entry(
         running: u64
     ) -> bool
         requires slots < offsets.length && slots <= cursors.length && idx <= slots
-        terminates by slots - idx
-    {
+        terminates by slots - idx {
         transition idx < slots {
             false -> {
                 transition running > 4294967295u64 {
@@ -1377,8 +1358,7 @@ public machine compute_flags_live_on_entry(
         i: u64
     ) -> bool
         requires start <= succs.length && len <= succs.length - start && i <= len && slots <= cursors.length
-        terminates by len - i
-    {
+        terminates by len - i {
         transition i < len {
             false -> true,
             true -> {
@@ -1411,8 +1391,7 @@ public machine compute_flags_live_on_entry(
         idx: u64
     ) -> bool
         requires idx <= blks.length && slots <= cursors.length
-        terminates by blks.length - idx
-    {
+        terminates by blks.length - idx {
         transition idx < blks.length {
             false -> true,
             true -> {
@@ -1445,8 +1424,7 @@ public machine compute_flags_live_on_entry(
     ) -> FlagPopResult
         requires pos <= end && end <= pids.length && slots <= transp.length && slots <= live.length && pend_len <= pend.length
         ensures result.pending_len <= pend.length
-        terminates by end - pos
-    {
+        terminates by end - pos {
         transition pos < end {
             false -> FlagPopResult { ok: true, pending_len: pend_len },
             true -> {
@@ -1480,8 +1458,7 @@ public machine compute_flags_live_on_entry(
         budget: u64
     ) -> bool
         requires slots < offsets.length && slots <= transp.length && slots <= live.length && pend_len <= pend.length
-        terminates by budget
-    {
+        terminates by budget {
         transition pend_len == 0u64 {
             true -> true,
             false -> {

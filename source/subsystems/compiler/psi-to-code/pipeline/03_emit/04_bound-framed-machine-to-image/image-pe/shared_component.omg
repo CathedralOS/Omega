@@ -51,8 +51,7 @@ public machine assign_export_ordinals(
     named_order: @[u64],
     out_ordinals: @mutable [u16]
 ) -> OrdinalAssignResult
-    requires explicit_ordinals.length == out_ordinals.length
-{
+    requires explicit_ordinals.length == out_ordinals.length {
     let fail_res: OrdinalAssignResult = OrdinalAssignResult {
         ok: false,
         ordinal_base: 0u16,
@@ -83,8 +82,7 @@ public machine assign_export_ordinals(
         needle: u16
     ) -> bool
         requires ordinal_index <= limit && limit <= ords.length
-        terminates by limit - ordinal_index
-    {
+        terminates by limit - ordinal_index {
         transition ordinal_index < limit {
             true -> {
                 transition ords[ordinal_index] == needle {
@@ -103,8 +101,7 @@ public machine assign_export_ordinals(
         max_explicit: u16
     ) -> CopyExplicitResult
         requires ordinal_index <= src.length && src.length == dst.length
-        terminates by src.length - ordinal_index
-    {
+        terminates by src.length - ordinal_index {
         transition ordinal_index < src.length {
             true -> {
                 let v: u16 = src[ordinal_index];
@@ -130,8 +127,7 @@ public machine assign_export_ordinals(
         needle: u16
     ) -> bool
         requires ordinal_index <= ords.length
-        terminates by ords.length - ordinal_index
-    {
+        terminates by ords.length - ordinal_index {
         transition ordinal_index < ords.length {
             true -> {
                 transition ords[ordinal_index] == needle {
@@ -147,8 +143,7 @@ public machine assign_export_ordinals(
         ords: @[u16],
         candidate: u16
     ) -> u32
-        terminates by 65535u16 - candidate
-    {
+        terminates by 65535u16 - candidate {
         transition contains_ord(ords, 0u64, candidate) {
             false -> candidate as u32,
             _ -> {
@@ -168,8 +163,7 @@ public machine assign_export_ordinals(
         max_explicit: u16
     ) -> bool
         requires order_index <= named_order.length
-        terminates by named_order.length - order_index
-    {
+        terminates by named_order.length - order_index {
         transition order_index < named_order.length {
             true -> {
                 let target_index: u64 = named_order[order_index];
@@ -210,8 +204,7 @@ public machine assign_export_ordinals(
         max_v: u16
     ) -> OrdinalAssignResult
         requires ordinal_index <= ords.length
-        terminates by ords.length - ordinal_index
-    {
+        terminates by ords.length - ordinal_index {
         transition ordinal_index < ords.length {
             true -> {
                 let v: u16 = ords[ordinal_index];
@@ -293,8 +286,7 @@ public machine plan_export_directory_layout(
         directory_rva: u32,
         fail_res: ExportDirectoryLayout
     ) -> ExportDirectoryLayout
-        requires function_slots <= 1000000u64 && named_count <= 1000000u64
-    {
+        requires function_slots <= 1000000u64 && named_count <= 1000000u64 {
         let functions_at: u64 = EXPORT_DIRECTORY_HEADER_SIZE;
         let eat_bytes: u64 = function_slots + function_slots + function_slots + function_slots;
         let names_at: u64 = functions_at + eat_bytes;
@@ -450,8 +442,7 @@ machine bytes_has_nul(
     i: u64
 ) -> bool
     requires start <= data.length && len <= data.length - start && i <= len
-    terminates by len - i
-{
+    terminates by len - i {
     transition i < len {
         false -> false,
         true -> {
@@ -474,8 +465,7 @@ machine slice_bytes_strictly_lt(
     requires a_off <= pool.length && a_len <= pool.length - a_off
     requires b_off <= pool.length && b_len <= pool.length - b_off
     requires i <= a_len && i <= b_len
-    terminates by a_len - i
-{
+    terminates by a_len - i {
     transition i < a_len && i < b_len {
         false -> a_len < b_len,
         true -> {
@@ -500,8 +490,7 @@ machine zero_buf_range(
     i: u64
 )
     requires end <= buf.length && i <= end
-    terminates by end - i
-{
+    terminates by end - i {
     transition i < end {
         false -> {},
         true -> {
@@ -520,8 +509,7 @@ machine copy_nul_terminated(
     i: u64
 ) -> bool
     requires src_off <= src.length && len <= src.length - src_off && i <= len
-    terminates by len - i
-{
+    terminates by len - i {
     transition i < len {
         false -> {
             transition dst_off < dst.length {
@@ -572,8 +560,7 @@ public machine emit_foreign_export_directory(
 ) -> EmitForeignExportResult
     requires scratch_explicit.length == exports.length
     requires scratch_ordinals.length == exports.length
-    requires scratch_name_offsets.length == named_order.length
-{
+    requires scratch_name_offsets.length == named_order.length {
     let fail_dll: EmitForeignExportResult = make_err(EXPORT_DIR_ERR_DLL_NAME);
     transition dll_name.length == 0u64 || bytes_has_nul(dll_name, 0u64, dll_name.length, 0u64) {
         true -> fail_dll,
@@ -734,8 +721,7 @@ public machine emit_foreign_export_directory(
         named_seen: u64
     ) -> u8
         requires out_exp.length == exps.length && idx <= exps.length && named_seen <= idx
-        terminates by exps.length - idx
-    {
+        terminates by exps.length - idx {
         transition idx < exps.length {
             false -> {
                 match named_seen == expected_named_count {
@@ -783,8 +769,7 @@ public machine emit_foreign_export_directory(
         idx: u64
     ) -> u8
         requires idx <= order.length
-        terminates by order.length - idx
-    {
+        terminates by order.length - idx {
         transition idx < order.length {
             false -> EXPORT_DIR_OK,
             true -> {
@@ -839,8 +824,7 @@ public machine emit_foreign_export_directory(
         idx: u64
     ) -> WriteStringsResult
         requires out_offsets.length == order.length && idx <= order.length
-        terminates by order.length - idx
-    {
+        terminates by order.length - idx {
         transition idx < order.length {
             false -> WriteStringsResult { ok: true, next_pos: pos },
             true -> {
@@ -884,8 +868,7 @@ public machine emit_foreign_export_directory(
         patch_count: u64
     ) -> WriteEatResult
         requires ords.length == exps.length && idx <= exps.length && patch_count <= patches.length
-        terminates by exps.length - idx
-    {
+        terminates by exps.length - idx {
         transition idx < exps.length {
             false -> WriteEatResult { status: EXPORT_DIR_OK, patch_count: patch_count },
             true -> {
@@ -980,8 +963,7 @@ public machine emit_foreign_export_directory(
         idx: u64
     ) -> u8
         requires name_offsets.length == order.length && idx <= order.length
-        terminates by order.length - idx
-    {
+        terminates by order.length - idx {
         transition idx < order.length {
             false -> EXPORT_DIR_OK,
             true -> {
@@ -1084,8 +1066,7 @@ machine commitment_is_zero(
     i: u64
 ) -> bool
     requires i <= 32u64
-    terminates by 32u64 - i
-{
+    terminates by 32u64 - i {
     transition i < 32u64 {
         false -> true,
         true ->
@@ -1102,8 +1083,7 @@ machine commitment_strictly_lt(
     i: u64
 ) -> bool
     requires i <= 32u64
-    terminates by 32u64 - i
-{
+    terminates by 32u64 - i {
     transition i < 32u64 {
         false -> false,
         true -> {
@@ -1127,8 +1107,7 @@ machine commitment_eq(
     i: u64
 ) -> bool
     requires i <= 32u64
-    terminates by 32u64 - i
-{
+    terminates by 32u64 - i {
     transition i < 32u64 {
         false -> true,
         true ->
@@ -1152,8 +1131,7 @@ public machine emit_component_export_directory(
     scratch_order: @mutable [u64],
     out_buf: @mutable [u8]
 ) -> EmitComponentExportResult
-    requires scratch_order.length == exports.length
-{
+    requires scratch_order.length == exports.length {
     transition exports.length == 0u64 {
         true -> make_comp_err(EXPORT_DIR_ERR_EMPTY),
         false -> {
@@ -1275,8 +1253,7 @@ public machine emit_component_export_directory(
         idx: u64
     ) -> u8
         requires idx <= exps.length
-        terminates by exps.length - idx
-    {
+        terminates by exps.length - idx {
         transition idx < exps.length {
             false -> EXPORT_DIR_OK,
             true -> {
@@ -1312,8 +1289,7 @@ public machine emit_component_export_directory(
         idx: u64
     )
         requires idx <= order.length
-        terminates by order.length - idx
-    {
+        terminates by order.length - idx {
         transition idx < order.length {
             false -> {},
             true -> {
@@ -1328,8 +1304,7 @@ public machine emit_component_export_directory(
         idx: u64
     ) -> bool
         requires idx >= 1u64 && idx <= exps.length
-        terminates by exps.length - idx
-    {
+        terminates by exps.length - idx {
         transition idx < exps.length {
             false -> true,
             true ->
@@ -1355,8 +1330,7 @@ public machine emit_component_export_directory(
         exps: @[ComponentExportSpec],
         order: @mutable [u64]
     )
-        requires order.length == exps.length
-    {
+        requires order.length == exps.length {
         let count: u64 = order.length;
         transition count <= 1u64 {
             true -> {},
@@ -1374,8 +1348,7 @@ public machine emit_component_export_directory(
             root_index: u64
         )
             requires heap_size <= heap.length && root_index < heap_size
-            terminates by heap_size - root_index
-        {
+            terminates by heap_size - root_index {
             let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
             match root_index < remaining_after_root {
                 false -> {},
@@ -1412,8 +1385,7 @@ public machine emit_component_export_directory(
             parent_index: u64
         )
             requires heap_size <= heap.length && parent_index < heap_size
-            terminates by parent_index
-        {
+            terminates by parent_index {
             sift_down_commitment(exps, heap, heap_size, parent_index);
             transition parent_index > 0u64 {
                 false -> {},
@@ -1427,8 +1399,7 @@ public machine emit_component_export_directory(
             heap_size: u64
         )
             requires heap_size <= heap.length && heap_size >= 1u64
-            terminates by heap_size
-        {
+            terminates by heap_size {
             transition heap_size > 1u64 {
                 false -> {},
                 true -> {
@@ -1449,8 +1420,7 @@ public machine emit_component_export_directory(
         idx: u64
     ) -> bool
         requires order.length == exps.length && idx >= 1u64 && idx <= order.length
-        terminates by order.length - idx
-    {
+        terminates by order.length - idx {
         transition idx < order.length {
             false -> true,
             true -> {
@@ -1472,8 +1442,7 @@ public machine emit_component_export_directory(
         exps: @[ComponentExportSpec],
         order: @mutable [u64]
     ) -> bool
-        requires order.length == exps.length
-    {
+        requires order.length == exps.length {
         transition exps.length <= 1u64 {
             true -> true,
             false -> {
@@ -1495,8 +1464,7 @@ public machine emit_component_export_directory(
         left_idx: u64,
         right_idx: u64
     ) -> bool
-        requires left_idx < exps.length && right_idx < exps.length
-    {
+        requires left_idx < exps.length && right_idx < exps.length {
         let a: ComponentExportSpec = exps[left_idx];
         let b: ComponentExportSpec = exps[right_idx];
         transition a.name_offset <= pool.length && a.name_len <= pool.length - a.name_offset && b.name_offset <= pool.length && b.name_len <= pool.length - b.name_offset {
@@ -1522,8 +1490,7 @@ public machine emit_component_export_directory(
         exps: @[ComponentExportSpec],
         order: @mutable [u64]
     )
-        requires order.length == exps.length
-    {
+        requires order.length == exps.length {
         let count: u64 = order.length;
         transition count <= 1u64 {
             true -> {},
@@ -1542,8 +1509,7 @@ public machine emit_component_export_directory(
             root_index: u64
         )
             requires heap_size <= heap.length && root_index < heap_size
-            terminates by heap_size - root_index
-        {
+            terminates by heap_size - root_index {
             let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
             match root_index < remaining_after_root {
                 false -> {},
@@ -1581,8 +1547,7 @@ public machine emit_component_export_directory(
             parent_index: u64
         )
             requires heap_size <= heap.length && parent_index < heap_size
-            terminates by parent_index
-        {
+            terminates by parent_index {
             sift_down_name(pool, exps, heap, heap_size, parent_index);
             transition parent_index > 0u64 {
                 false -> {},
@@ -1597,8 +1562,7 @@ public machine emit_component_export_directory(
             heap_size: u64
         )
             requires heap_size <= heap.length && heap_size >= 1u64
-            terminates by heap_size
-        {
+            terminates by heap_size {
             transition heap_size > 1u64 {
                 false -> {},
                 true -> {
@@ -1620,8 +1584,7 @@ public machine emit_component_export_directory(
         idx: u64
     ) -> bool
         requires order.length == exps.length && idx >= 1u64 && idx <= order.length
-        terminates by order.length - idx
-    {
+        terminates by order.length - idx {
         transition idx < order.length {
             false -> true,
             true -> {
@@ -1648,8 +1611,7 @@ public machine emit_component_export_directory(
         sorted_idx: u64
     ) -> ComponentEntriesResult
         requires order.length == exps.length && order.length <= 65535u64 && sorted_idx <= order.length
-        terminates by order.length - sorted_idx
-    {
+        terminates by order.length - sorted_idx {
         transition sorted_idx < order.length {
             false -> ComponentEntriesResult { status: EXPORT_DIR_OK, next_pos: cur_pos },
             true -> {

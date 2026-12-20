@@ -52,8 +52,7 @@ public machine names_pattern_head(
     kinds: @[u8],
     start: u64
 ) -> bool
-    requires start <= kinds.length
-{
+    requires start <= kinds.length {
     match |cm|::code_at(kinds, start) == PUNCT_PIPE {
         false -> scan(kinds, start, true),
         true -> {
@@ -73,8 +72,7 @@ public machine names_pattern_head(
         expect_member: bool
     ) -> bool
         requires index <= kinds.length
-        terminates by kinds.length - index
-    {
+        terminates by kinds.length - index {
         transition index < kinds.length {
             false -> false,
             true -> {
@@ -112,8 +110,7 @@ public machine classify_let_statement_head(
     start: u64,
     end: u64
 ) -> u8
-    requires stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |cm|::COMPACT_MAX_TOKENS
-{
+    requires stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |cm|::COMPACT_MAX_TOKENS {
     let kinds: @[u8] = @stream.kinds[0u64..end];
     let first: u64 = |cm|::next_semantic(kinds, start);
     match |cm|::code_at(kinds, first) == KW_LET {

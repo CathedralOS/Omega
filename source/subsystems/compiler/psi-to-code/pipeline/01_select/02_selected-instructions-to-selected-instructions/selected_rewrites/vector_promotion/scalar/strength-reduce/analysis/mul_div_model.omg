@@ -79,8 +79,7 @@ public machine is_power_of_two_u64(
 public machine trailing_zeros_u64(
     x: u64
 ) -> u8
-    ensures result <= 64u8
-{
+    ensures result <= 64u8 {
     transition x == 0u64 {
         true -> 64u8,
         false -> {
@@ -255,8 +254,7 @@ machine magic_unsigned_loop(
 ) -> MagicUnsigned
     requires p >= 63u8
     requires p <= 128u8
-    terminates by 128u8 - p
-{
+    terminates by 128u8 - p {
     transition p >= 128u8 {
         true -> MagicUnsigned { magic: wrap_add_u64(q2, 1u64), shift: 64u8, add: add },
         false -> {
@@ -280,8 +278,7 @@ machine magic_unsigned_loop(
 public machine magic_unsigned_u64(
     d: u64
 ) -> MagicUnsigned
-    requires d >= 3u64
-{
+    requires d >= 3u64 {
     let rem_neg_d: u64 = wrap_neg_u64(d) % d;
     let nc: u64 = MAX_U64 - rem_neg_d;
     let q1: u64 = TWO63 / nc;
@@ -319,8 +316,7 @@ machine magic_signed_loop(
 ) -> MagicSigned
     requires p >= 63u8
     requires p <= 128u8
-    terminates by 128u8 - p
-{
+    terminates by 128u8 - p {
     transition p >= 128u8 {
         true -> {
             let m: u64 = wrap_add_u64(q2, 1u64);
@@ -347,8 +343,7 @@ public machine magic_signed_i64(
     d: u64
 ) -> MagicSigned
     requires d >= 3u64
-    requires d <= MAX_I64_AS_U64
-{
+    requires d <= MAX_I64_AS_U64 {
     let rem: u64 = TWO63 % d;
     let nc: u64 = (TWO63 - 1u64) - rem;
     transition nc == 0u64 {

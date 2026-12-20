@@ -95,8 +95,7 @@ machine sym_eq(
     a: |order|::SymbolKey,
     b: |order|::SymbolKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     a.arena_index == b.arena_index && a.generation == b.generation
 }
 
@@ -104,8 +103,7 @@ machine sym_lt(
     a: |order|::SymbolKey,
     b: |order|::SymbolKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     match a.arena_index < b.arena_index {
         true -> true,
         false -> a.arena_index == b.arena_index && a.generation < b.generation
@@ -119,8 +117,7 @@ machine is_sorted_syms_loop(
 ) -> bool
     requires len <= arr.length && idx <= len
     reaches none
-    terminates by len - idx
-{
+    terminates by len - idx {
     match len == 0u64 || idx >= len - 1u64 {
         true -> true,
         false ->
@@ -138,8 +135,7 @@ machine sift_down_syms(
 )
     requires heap_size <= symbols.length && root_index < heap_size
     reaches none
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -176,8 +172,7 @@ machine build_syms_heap(
 )
     requires symbol_count <= symbols.length && remaining_roots <= symbol_count
     reaches none
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -194,8 +189,7 @@ machine drain_syms_heap(
 )
     requires heap_size <= symbols.length
     reaches none
-    terminates by heap_size
-{
+    terminates by heap_size {
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -214,8 +208,7 @@ machine sort_syms_heapsort(
     symbol_count: u64
 )
     requires symbol_count <= symbols.length
-    reaches none
-{
+    reaches none {
     match symbol_count <= 1u64 {
         true -> {},
         false -> {
@@ -230,8 +223,7 @@ machine sort_syms_if_needed(
     len: u64
 )
     requires len <= arr.length
-    reaches none
-{
+    reaches none {
     match len > 1u64 && !is_sorted_syms_loop(arr, len, 0u64) {
         true -> {
             sort_syms_heapsort(arr, len);
@@ -249,8 +241,7 @@ machine bsearch_sym_loop(
 ) -> bool
     requires lo <= arr.length && span <= arr.length - lo
     reaches none
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> false,
         false -> {
@@ -283,8 +274,7 @@ machine copy_start_to_pending_loop(
     requires idx <= start.length && start.length <= pending.length
     ensures result == start.length
     reaches none
-    terminates by start.length - idx
-{
+    terminates by start.length - idx {
     match idx == start.length {
         true -> idx,
         false -> {
@@ -326,8 +316,7 @@ machine push_reach_edges_loop(
         && result.next_pending <= 1048576u64
         && result.next_described <= 1048576u64
     reaches none
-    terminates by edge_end - edge_idx
-{
+    terminates by edge_end - edge_idx {
     match edge_idx == edge_end {
         true -> PushEdgesResult {
                 next_pending: pending_len,
@@ -443,8 +432,7 @@ machine visit_one_reach_node(
         && result.next_described <= 1048576u64
         && result.next_src <= src_cap
         && result.next_exec <= exec_cap
-    reaches none
-{
+    reaches none {
     let raw_idx: u64 = raw_sym.arena_index as u64;
     match raw_idx >= rows.length || !rows[raw_idx].valid {
         true ->
@@ -568,8 +556,7 @@ machine computation_reach_loop(
         && exec_len <= exec_cap
     ensures result.source_len <= src_cap && result.executed_len <= exec_cap
     reaches none
-    terminates by 2097153u64 * rem_unvisited + pending_len + described_len
-{
+    terminates by 2097153u64 * rem_unvisited + pending_len + described_len {
     match pending_len > 0u64 {
         true -> {
             let pop_p: u64 = pending_len - 1u64;
@@ -745,8 +732,7 @@ machine zero_visited_bools(
 )
     requires len <= visited.length && idx <= len
     reaches none
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx == len {
         true -> {},
         false -> {
@@ -770,8 +756,7 @@ public machine computation_reach(
     out_executed: @mutable [|order|::SymbolKey]
 ) -> ReachSummary
     ensures result.source_len <= out_source.length && result.executed_len <= out_executed.length
-    reaches none
-{
+    reaches none {
     match rows.length > 1048576u64 || pending.length > 1048576u64 || described.length > 1048576u64 || start.length > pending.length || visited.length < rows.length {
         true -> ReachSummary { source_len: 0u64, executed_len: 0u64, overflow: true },
         false -> {
@@ -818,8 +803,7 @@ machine push_kind_slots_loop(
     requires value_index <= value_count && value_count <= MAX_SETTLE_VALUES && slot_len <= slots.length
     ensures result <= slots.length
     reaches none
-    terminates by value_count - value_index
-{
+    terminates by value_count - value_index {
     match value_index == value_count || slot_len >= slots.length {
         true -> slot_len,
         false -> {
@@ -838,8 +822,7 @@ machine flatten_kinds_loop(
     requires kind_index <= kinds.length && kinds.length <= MAX_SETTLE_KINDS && slot_len <= slots.length
     ensures result <= slots.length
     reaches none
-    terminates by kinds.length - kind_index
-{
+    terminates by kinds.length - kind_index {
     match kind_index == kinds.length {
         true -> slot_len,
         false -> {
@@ -863,8 +846,7 @@ machine total_kind_values_bounded(
 ) -> u64
     requires kind_index <= kinds.length && max_values <= MAX_SETTLE_VALUES && acc <= max_values
     reaches none
-    terminates by kinds.length - kind_index
-{
+    terminates by kinds.length - kind_index {
     match kind_index == kinds.length {
         true -> acc,
         false -> {
@@ -916,8 +898,7 @@ machine build_reach_all_with_scratch(
         && exec_off <= exec_buf.length
     ensures result.total_exec_len <= exec_buf.length
     reaches none
-    terminates by slot_count - slot_index
-{
+    terminates by slot_count - slot_index {
     match slot_index == slot_count {
         true -> BuildReachAllResult {
                 ok: true,
@@ -1000,8 +981,7 @@ machine count_families_loop(
 ) -> u64
     requires item_index <= item_count && item_count <= items.length
     reaches none
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     match item_index == item_count {
         true -> acc,
         false -> {
@@ -1034,8 +1014,7 @@ machine count_planned_calls_loop(
 ) -> u64
     requires item_index <= item_count && item_count <= items.length
     reaches none
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     match item_index == item_count {
         true -> acc,
         false -> {
@@ -1074,8 +1053,7 @@ machine settle_round_items_with_scratch(
     requires item_index <= item_count && item_count <= items.length && settled_len <= out_settled.length
     ensures result.settled_len <= out_settled.length
     reaches none
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     match item_index == item_count {
         true -> SettleRoundItemsResult { ok: true, settled_len: settled_len, served: served },
         false -> {
@@ -1119,8 +1097,7 @@ machine settle_round_items_with_scratch(
 
 machine empty_cycle_summary(
 ) -> CycleSummary
-    reaches none
-{
+    reaches none {
     CycleSummary {
         len: 0u64,
         is_self_cycle: false,
@@ -1140,8 +1117,7 @@ machine describe_cycle(
     circle_items: @[u32],
     circle_len: u64
 ) -> CycleSummary
-    reaches none
-{
+    reaches none {
     match circle_len == 0u64 || circle_len > circle_items.length {
         true -> empty_cycle_summary(),
         false -> {
@@ -1205,8 +1181,7 @@ machine settle_rounds_with_scratch(
         && refresh_count <= MAX_SETTLE_VALUES
         && shared_round_count <= MAX_SETTLE_VALUES
     reaches none
-    terminates by rem_unsettled
-{
+    terminates by rem_unsettled {
     let round_summary: |order|::Round = |order|::demand_order_next_round(
         header,
         need_starts,
@@ -1384,8 +1359,7 @@ public machine settle_in_demand_order(
     walk_scratch: @mutable [u32],
     round_items: @mutable [u32]
 ) -> SettlementOutcome
-    reaches none
-{
+    reaches none {
     let total: u64 = total_kind_values_bounded(kinds, 0u64, 0u64, MAX_SETTLE_VALUES);
     match total == 0u64 {
         true ->

@@ -23,8 +23,7 @@ public machine release(
 )
     reaches |vm|::OsPageMemory
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<|prefix|::IdentitySlot in IndexMemory, |prefix|::IdentitySlot>(move index.storage);
     |vm|::VirtualMemoryHost::deallocate(move retired);
 }
@@ -40,8 +39,7 @@ public machine allocate(
 ) -> Allocation
     reaches |vm|::OsPageMemory
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let stride: u64 = size_of::<|prefix|::IdentitySlot>();
     transition {
         stride == 0 || stride > 16 || needed > 576460752303423487u64 -> Allocation::Failed,
@@ -81,8 +79,7 @@ public machine allocate(
 // initialize_zeroed adopts a single cell. Join adjacent initialized cells
 // in place. The last cell retains page padding for exact deallocation.
 data Builder [linear]
-    requires self.spare.length > 0, self.live.count <= self.live.storage.length, embed(self.live.storage.length) + embed(self.spare.length) <= 18446744073709551615, embed(self.spare.base) == embed(self.live.storage.base) + embed(self.live.storage.length)
-{
+    requires self.spare.length > 0, self.live.count <= self.live.storage.length, embed(self.live.storage.length) + embed(self.spare.length) <= 18446744073709551615, embed(self.spare.base) == embed(self.live.storage.base) + embed(self.live.storage.length) {
     live: |run|::Run<|prefix|::IdentitySlot in IndexMemory, |prefix|::IdentitySlot> in |run|::Run::Live<|prefix|::IdentitySlot in IndexMemory, |prefix|::IdentitySlot>;
     spare: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant;
 }
@@ -93,8 +90,7 @@ machine populate(
 ) -> Index
     requires stride > 0
     crashes? Trap
-    terminates by builder.spare.length
-{
+    terminates by builder.spare.length {
     let { live, spare } = move builder;
     transition spare.length <= stride {
         true -> {

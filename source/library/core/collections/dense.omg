@@ -14,8 +14,7 @@ public machine append<Tag, Value [copy], const Capacity: u64>(
     value: Value
 ) -> Id<Tag>
     reaches none
-    requires table.count < table.rows.length
-{
+    requires table.count < table.rows.length {
     let index: u64 = table.count;
     table.rows[table.count] = value;
     table.count = table.count + 1u64;
@@ -27,8 +26,7 @@ public machine get<Tag, Value [copy], const Capacity: u64>(
     id: Id<Tag>
 ) -> Value
     reaches none
-    requires id.index < table.count, table.count <= table.rows.length
-{
+    requires id.index < table.count, table.count <= table.rows.length {
     table.rows[id.index]
 }
 
@@ -38,7 +36,6 @@ public machine set<Tag, Value [copy], const Capacity: u64>(
     value: Value
 )
     reaches none
-    requires id.index < table.count, table.count <= table.rows.length
-{
+    requires id.index < table.count, table.count <= table.rows.length {
     table.rows[id.index] = value;
 }

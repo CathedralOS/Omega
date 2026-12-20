@@ -337,8 +337,7 @@ machine rd_encode_regions_loop(
     len: u64
 ) -> u8
     requires idx <= len && len <= RD_MAX_REGIONS
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         true -> {
             let st: u8 = encode_reference_region(writer, buf, @list.items[idx]);
@@ -359,8 +358,7 @@ machine rd_decode_regions_loop(
     out: @mutable ReferenceRegionList
 ) -> u8
     requires idx <= count && count <= RD_MAX_REGIONS
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             let st: u8 = decode_reference_region(reader, bytes, @mutable out.items[idx]);
@@ -425,8 +423,7 @@ machine rd_encode_quals_loop(
     len: u64
 ) -> u8
     requires idx <= len && len <= quals.length
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         true -> {
             let st: u8 = |w|::write_id(writer, buf, quals[idx]);
@@ -447,8 +444,7 @@ machine rd_decode_quals_loop(
     out: @mutable [u64]
 ) -> u8
     requires idx <= count && count <= out.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             let rid: |w|::ReadU64Result = |w|::read_id(reader, bytes);
@@ -472,8 +468,7 @@ machine rd_encode_projected_loop(
     len: u64
 ) -> u8
     requires idx <= len && len <= items.length
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         true -> {
             let item: PathQualificationWire = items[idx];
@@ -501,8 +496,7 @@ machine rd_decode_projected_loop(
     out: @mutable [PathQualificationWire]
 ) -> u8
     requires idx <= count && count <= out.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             mutable item: PathQualificationWire = out[idx];

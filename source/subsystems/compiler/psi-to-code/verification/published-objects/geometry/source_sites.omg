@@ -99,8 +99,7 @@ public machine lookup_unique_source_site(
         idx: u64
     ) -> bool
         requires 1u64 <= idx && idx <= ss.length
-        terminates by ss.length - idx
-    {
+        terminates by ss.length - idx {
         transition idx < ss.length {
             false -> true,
             true ->
@@ -119,8 +118,7 @@ public machine lookup_unique_source_site(
         first_idx: u64
     ) -> SiteLookupResult
         requires idx <= ss.length
-        terminates by ss.length - idx
-    {
+        terminates by ss.length - idx {
         transition idx < ss.length {
             false ->
                 match seen {
@@ -147,8 +145,7 @@ public machine lookup_unique_source_site(
     ) -> u64
         requires low_index <= ss.length
         requires remaining_span <= ss.length - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;

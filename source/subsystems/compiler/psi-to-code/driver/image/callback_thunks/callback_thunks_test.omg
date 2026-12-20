@@ -8,16 +8,14 @@ public trait CallbackThunksTests {
 public data CallbackThunksTestFn = machine() crashes? Trap;
 
 public machine run_callback_thunks_test<const Test: CallbackThunksTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -28,8 +26,7 @@ machine assert_true(
 
 public machine test_retain_ack_and_fatal_plans_and_for_body_lookup()
     satisfies CallbackThunksTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let scope: |ct|::InstalledScopeRow = |ct|::InstalledScopeRow {
         machine_id: 10u32,
         operation_id: 20u32,
@@ -105,8 +102,7 @@ public machine test_retain_ack_and_fatal_plans_and_for_body_lookup()
 
 public machine test_incompatible_reentry_duplicate_app_and_drift_refusals()
     satisfies CallbackThunksTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let scope: |ct|::InstalledScopeRow = |ct|::InstalledScopeRow {
         machine_id: 10u32,
         operation_id: 20u32,

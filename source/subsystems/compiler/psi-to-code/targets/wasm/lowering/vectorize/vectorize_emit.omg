@@ -85,8 +85,7 @@ data SetupOutcome [copy] {
 machine fail_stream(
     s: |am|::EmitStreamResult
 ) -> |am|::EmitStreamResult
-    ensures !result.ok && result.count == s.count
-{
+    ensures !result.ok && result.count == s.count {
     |am|::EmitStreamResult { ok: false, count: s.count }
 }
 
@@ -96,8 +95,7 @@ machine push_op(
     op: |am|::WasmOp
 ) -> |am|::EmitStreamResult
     requires s.count <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     transition !s.ok {
         true -> s,
         false -> {
@@ -118,8 +116,7 @@ machine alloc_local(
     val_type: u8
 ) -> AllocOne
     requires al.allocated <= out_local_types.length
-    ensures result.alloc.allocated <= out_local_types.length
-{
+    ensures result.alloc.allocated <= out_local_types.length {
     transition !al.ok {
         true -> AllocOne { alloc: al, local: 0u32 },
         false -> {
@@ -154,8 +151,7 @@ machine emit_uniform_u64(
     u: |vs|::VectorUniform
 ) -> |am|::EmitStreamResult
     requires s.count <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     transition u.kind == |vs|::UNIFORM_CONSTANT {
         true -> push_op(out_ops, s, |am|::wasm_op_i64(|am|::OP_I64_CONST, u.bits as u64)),
         false -> {
@@ -179,8 +175,7 @@ machine emit_uniform_i32(
     u: |vs|::VectorUniform
 ) -> |am|::EmitStreamResult
     requires s.count <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     transition u.kind == |vs|::UNIFORM_CONSTANT {
         true -> push_op(out_ops, s, |am|::wasm_op_u32(|am|::OP_I32_CONST, u.bits)),
         false -> {
@@ -204,8 +199,7 @@ machine emit_uniform_f32(
     u: |vs|::VectorUniform
 ) -> |am|::EmitStreamResult
     requires s.count <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     transition u.kind == |vs|::UNIFORM_F32_CONSTANT {
         true -> push_op(out_ops, s, |am|::wasm_op_u32(|am|::OP_F32_CONST, u.bits)),
         false -> {
@@ -233,8 +227,7 @@ machine emit_address64(
     offset: u64
 ) -> |am|::EmitStreamResult
     requires s.count <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let s1: |am|::EmitStreamResult = push_op(out_ops, s, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, base));
     let s2: |am|::EmitStreamResult = push_op(out_ops, s1, |am|::wasm_op_simple(|am|::OP_I64_EXTEND_I32_U));
     transition offset == 0u64 {
@@ -253,8 +246,7 @@ machine emit_guard_memory(
     memory_bytes: u32
 ) -> |am|::EmitStreamResult
     requires s.count <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let s1: |am|::EmitStreamResult = emit_address64(out_ops, s, arr.base, array_end_safe(arr));
     let s2: |am|::EmitStreamResult = push_op(out_ops, s1, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, memory_bytes));
     let s3: |am|::EmitStreamResult = push_op(out_ops, s2, |am|::wasm_op_simple(|am|::OP_I64_GT_U));
@@ -268,8 +260,7 @@ machine emit_alias_guard(
     output: |vs|::VectorArray
 ) -> |am|::EmitStreamResult
     requires s.count <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let a1: |am|::EmitStreamResult = emit_address64(out_ops, s, arr.base, array_end_safe(arr));
     let a2: |am|::EmitStreamResult = emit_address64(out_ops, a1, output.base, output.offset);
     let a3: |am|::EmitStreamResult = push_op(out_ops, a2, |am|::wasm_op_simple(|am|::OP_I64_GT_U));
@@ -302,8 +293,7 @@ machine emit_rebase_offset(
     rebased_local: u32
 ) -> |am|::EmitStreamResult
     requires s.count <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let o1: |am|::EmitStreamResult = emit_uniform_u64(out_ops, s, offset);
     let o2: |am|::EmitStreamResult = push_op(out_ops, o1, |am|::wasm_op_i64(|am|::OP_I64_CONST, arr.count));
     let o3: |am|::EmitStreamResult = emit_uniform_u64(out_ops, o2, bound);
@@ -339,8 +329,7 @@ machine emit_load_guards_loop(
     requires node_count <= nodes.length && node_count <= load_bases.length && cursor <= node_count
     requires s.count <= out_ops.length && al.allocated <= out_local_types.length
     ensures result.stream.count <= out_ops.length && result.alloc.allocated <= out_local_types.length
-    terminates by node_count - cursor
-{
+    terminates by node_count - cursor {
     transition cursor < node_count {
         false -> StreamAndAlloc { stream: s, alloc: al },
         true -> {
@@ -400,8 +389,7 @@ machine emit_splats_loop(
     requires broadcast_count <= broadcasts.length && broadcast_count <= splat_locals.length && cursor <= broadcast_count
     requires s.count <= out_ops.length && al.allocated <= out_local_types.length
     ensures result.stream.count <= out_ops.length && result.alloc.allocated <= out_local_types.length
-    terminates by broadcast_count - cursor
-{
+    terminates by broadcast_count - cursor {
     transition cursor < broadcast_count {
         false -> StreamAndAlloc { stream: s, alloc: al },
         true -> {
@@ -430,8 +418,7 @@ machine alloc_pair_locals_loop(
     requires node_count <= nodes.length && node_count <= pair_has.length && node_count <= pair_locals.length && cursor <= node_count
     requires al.allocated <= out_local_types.length
     ensures result.allocated <= out_local_types.length
-    terminates by node_count - cursor
-{
+    terminates by node_count - cursor {
     transition cursor < node_count {
         false -> al,
         true -> {
@@ -461,8 +448,7 @@ machine alloc_saved_locals_loop(
     requires node_count <= reused.length && node_count <= saved_has.length && node_count <= saved_locals.length && cursor <= node_count
     requires al.allocated <= out_local_types.length
     ensures result.allocated <= out_local_types.length
-    terminates by node_count - cursor
-{
+    terminates by node_count - cursor {
     transition cursor < node_count {
         false -> al,
         true -> {
@@ -486,8 +472,7 @@ machine emit_byte_offset(
     stride: u64
 ) -> |am|::EmitStreamResult
     requires s.count <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     transition stride == 1u64 {
         true -> push_op(out_ops, s, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, gl.elem_index)),
         false -> {
@@ -527,8 +512,7 @@ machine emit_load_widening_i16_to_i32(
     width: u32
 ) -> |am|::EmitStreamResult
     requires s.count <= out_ops.length && copy <= 4u64
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     transition width > 1u32 && has_pair {
         true -> {
             transition (copy & 1u64) == 0u64 {
@@ -582,8 +566,7 @@ machine emit_load_widening_i8_to_i16(
     width: u32
 ) -> |am|::EmitStreamResult
     requires s.count <= out_ops.length && copy <= 4u64
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     transition width > 1u32 && has_pair {
         true -> {
             transition (copy & 1u64) == 0u64 {
@@ -637,8 +620,7 @@ machine emit_load_widening_i8_to_i32(
     width: u32
 ) -> |am|::EmitStreamResult
     requires s.count <= out_ops.length && copy <= 4u64
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     transition width > 1u32 && has_pair {
         true -> {
             transition (copy & 1u64) == 0u64 {
@@ -702,8 +684,7 @@ machine emit_load_node(
     width: u32
 ) -> |am|::EmitStreamResult
     requires s.count <= out_ops.length && copy <= 4u64 && lanes <= 16u32
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let w: u8 = node.widening;
     transition w == |vs|::WIDENING_NONE {
         true -> {
@@ -775,8 +756,7 @@ machine emit_abs_diff_node(
     signed: bool
 ) -> |am|::EmitStreamResult
     requires s.count <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     transition !gl.has_abs_scratch {
         true -> fail_stream(s),
         false -> {
@@ -846,8 +826,7 @@ machine emit_pairwise_node(
     pk: u8
 ) -> |am|::EmitStreamResult
     requires s.count <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     transition pk == |vs|::PAIRWISE_U8_TO_I32 {
         true -> {
             let s1: |am|::EmitStreamResult = push_op(out_ops, s, |am|::wasm_op_simd_simple(SUBOP_I16X8_EXTADD_PAIRWISE_I8X16_U));
@@ -884,8 +863,7 @@ machine emit_compute_node(
     width: u32
 ) -> |am|::EmitStreamResult
     requires s.count <= out_ops.length && copy <= 4u64 && lanes <= 16u32
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let k: u8 = node.kind;
     transition k == |vs|::NODE_LOAD {
         true -> emit_load_node(out_ops, s, gl, node, base_local, has_pair, pair_local, lanes, copy, width),
@@ -966,8 +944,7 @@ machine emit_expression_loop(
     requires step_count <= steps.length && cursor <= step_count && broadcast_count <= splat_locals.length
     requires s.count <= out_ops.length && copy <= 4u64 && lanes <= 16u32
     ensures result.count <= out_ops.length
-    terminates by step_count - cursor
-{
+    terminates by step_count - cursor {
     transition cursor < step_count {
         false -> s,
         true -> {
@@ -1111,8 +1088,7 @@ machine emit_map_store(
     copy: u64
 ) -> |am|::EmitStreamResult
     requires s.count <= out_ops.length && copy <= 4u64
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     transition gl.has_packed {
         true -> {
             let p1: |am|::EmitStreamResult = push_op(out_ops, s, |am|::wasm_op_u32(|am|::OP_LOCAL_TEE, gl.packed));
@@ -1154,8 +1130,7 @@ machine emit_group_copies_loop(
     requires step_count <= steps.length && broadcast_count <= splat_locals.length
     requires s.count <= out_ops.length && width <= 4u32 && width_u64 == (width as u64) && copy <= width_u64 && lanes <= 16u32
     ensures result.count <= out_ops.length
-    terminates by width_u64 - copy
-{
+    terminates by width_u64 - copy {
     transition copy < width_u64 {
         false -> s,
         true -> {
@@ -1267,8 +1242,7 @@ machine emit_stride_shift_setup(
     dst_local: u32
 ) -> |am|::EmitStreamResult
     requires s.count <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let a1: |am|::EmitStreamResult = push_op(out_ops, s, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, elem_index));
     let a2: |am|::EmitStreamResult = push_op(out_ops, a1, |am|::wasm_op_u32(|am|::OP_I32_CONST, shift_amt));
     let a3: |am|::EmitStreamResult = push_op(out_ops, a2, |am|::wasm_op_simple(|am|::OP_I32_SHL));
@@ -1298,8 +1272,7 @@ machine emit_group(
     requires node_count <= pair_locals.length && node_count <= saved_has.length && node_count <= saved_locals.length
     requires step_count <= steps.length && broadcast_count <= splat_locals.length
     requires s.count <= out_ops.length && width <= 4u32 && lanes <= 16u32
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let step_elems: u32 = width * lanes;
     let s1: |am|::EmitStreamResult = push_op(out_ops, s, |am|::wasm_op_block(|am|::OP_BLOCK, |am|::BLOCK_EMPTY));
     let s2: |am|::EmitStreamResult = push_op(out_ops, s1, |am|::wasm_op_block(|am|::OP_LOOP, |am|::BLOCK_EMPTY));
@@ -1354,8 +1327,7 @@ machine emit_fold_accumulators(
     s: |am|::EmitStreamResult
 ) -> |am|::EmitStreamResult
     requires s.count <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     transition width == 2u32 {
         true -> {
             let s1: |am|::EmitStreamResult = push_op(out_ops, s, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, gl.acc0));
@@ -1388,8 +1360,7 @@ machine emit_horizontal_sum(
     s: |am|::EmitStreamResult
 ) -> |am|::EmitStreamResult
     requires s.count <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let s1: |am|::EmitStreamResult = push_op(out_ops, s, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, acc_v));
     let s2: |am|::EmitStreamResult = push_op(out_ops, s1, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, acc_v));
     let s3: |am|::EmitStreamResult = push_op(out_ops, s2, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, acc_v));
@@ -1413,8 +1384,7 @@ machine emit_acc_zero_if(
     al: LocalAlloc
 ) -> AllocOne
     requires s.count <= out_ops.length && al.allocated <= out_local_types.length
-    ensures result.alloc.allocated <= out_local_types.length
-{
+    ensures result.alloc.allocated <= out_local_types.length {
     transition enabled {
         false -> AllocOne { alloc: al, local: 0u32 },
         true -> alloc_local(out_local_types, al, VALTYPE_V128)
@@ -1428,8 +1398,7 @@ machine emit_acc_zero_op(
     s: |am|::EmitStreamResult
 ) -> |am|::EmitStreamResult
     requires s.count <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     transition enabled {
         false -> s,
         true -> {
@@ -1450,8 +1419,7 @@ machine emit_entry_guards(
     s: |am|::EmitStreamResult
 ) -> |am|::EmitStreamResult
     requires s.count <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let s1: |am|::EmitStreamResult = push_op(out_ops, s, |am|::wasm_op_block(|am|::OP_BLOCK, |am|::BLOCK_EMPTY));
     let s2: |am|::EmitStreamResult = match cfg.bound.kind == |vs|::UNIFORM_LOCAL {
         true -> {
@@ -1510,8 +1478,7 @@ machine setup_prologue_and_locals(
     requires node_count <= saved_has.length && node_count <= saved_locals.length
     requires sched.broadcast_count <= broadcasts.length && sched.broadcast_count <= splat_locals.length
     requires s0.count <= out_ops.length && al0.allocated <= out_local_types.length
-    ensures result.stream.count <= out_ops.length && result.alloc.allocated <= out_local_types.length
-{
+    ensures result.stream.count <= out_ops.length && result.alloc.allocated <= out_local_types.length {
     let a_idx: AllocOne = alloc_local(out_local_types, al0, VALTYPE_I32);
     let a_lim: AllocOne = alloc_local(out_local_types, a_idx.alloc, VALTYPE_I32);
     let narrow: bool = cfg.target.kind == |vs|::TARGET_MAP && cfg.target.output.stride != cfg.lane_bytes;
@@ -1605,8 +1572,7 @@ public machine emit_counted_loop(
     requires node_count <= nodes.length && node_count <= reused.length
     requires sched.step_count <= steps.length && sched.broadcast_count <= broadcasts.length
     requires start_op_cursor <= out_ops.length
-    ensures result.op_count <= out_ops.length && result.allocated_locals <= out_local_types.length
-{
+    ensures result.op_count <= out_ops.length && result.allocated_locals <= out_local_types.length {
     let invalid: VectorEmitResult = VectorEmitResult {
         ok: false,
         op_count: start_op_cursor,

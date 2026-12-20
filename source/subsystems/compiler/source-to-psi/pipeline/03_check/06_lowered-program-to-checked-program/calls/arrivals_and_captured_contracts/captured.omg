@@ -60,8 +60,7 @@ machine any_boundary_established_loop(
     idx: u64
 ) -> bool
     requires idx <= 4u64
-    terminates by 4u64 - idx
-{
+    terminates by 4u64 - idx {
     match (idx < spec.membership_count) && (idx < 4u64) {
         false -> false,
         true ->
@@ -83,8 +82,7 @@ machine count_kept_memberships_loop(
     kept: u64
 ) -> u64
     requires idx <= 4u64
-    terminates by 4u64 - idx
-{
+    terminates by 4u64 - idx {
     match (idx < spec.membership_count) && (idx < 4u64) {
         false -> kept,
         true -> {
@@ -107,8 +105,7 @@ machine verify_selected_tail_loop(
     idx: u64
 ) -> bool
     requires idx <= 4u64
-    terminates by 4u64 - idx
-{
+    terminates by 4u64 - idx {
     match (idx < spec.captured_count) && (idx < 4u64) {
         false -> true,
         true ->
@@ -136,8 +133,7 @@ machine mint_captured_ids_loop(
     out: @mutable [u64]
 ) -> u64
     requires idx <= out.length
-    terminates by out.length - idx
-{
+    terminates by out.length - idx {
     match (idx < captured_count) && (idx < out.length) {
         false -> 0u64,
         true ->

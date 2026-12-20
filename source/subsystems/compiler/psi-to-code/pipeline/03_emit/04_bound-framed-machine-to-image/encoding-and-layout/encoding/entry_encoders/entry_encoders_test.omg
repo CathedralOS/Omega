@@ -8,16 +8,14 @@ public trait EntryEncodersTests {
 public data EntryEncodersTestFn = machine() crashes? Trap;
 
 public machine run_entry_encoders_test<const Test: EntryEncodersTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -28,8 +26,7 @@ machine assert_true(
 
 public machine test_adapter_x86_encoders()
     satisfies EntryEncodersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buf: [u8; 64];
     let r1: |ee|::EncodeResult = |ee|::encode_x86_push_pop(12u8, false, @mutable buf[..], 0u64);
     assert_true(r1.ok && r1.next_pos == 2u64 && buf[0u64] == 0x41u8 && buf[1u64] == 0x54u8);
@@ -68,8 +65,7 @@ public machine test_adapter_x86_encoders()
 
 public machine test_hosted_entry_and_stack_switch_encoders()
     satisfies EntryEncodersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buf: [u8; 64];
     // Hosted x86_64 RIP-relative address into r8 (code=8 -> 0x4c 0x8d 0x05 0 0 0 0).
     let hr: |ee|::EncodeResult = |ee|::encode_hosted_x86_reference(|ee|::HOSTED_REF_ADDRESS, 8u8, @mutable buf[..], 0u64);
@@ -112,8 +108,7 @@ public machine test_hosted_entry_and_stack_switch_encoders()
 
 public machine test_hosted_x86_and_a64_templates()
     satisfies EntryEncodersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buf: [u8; 320];
 
     // x86-64 LinuxArgumentViews (128 bytes).
@@ -165,8 +160,7 @@ public machine test_hosted_x86_and_a64_templates()
 
 public machine test_encode_physical_stack_switch()
     satisfies EntryEncodersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let transfers: [|ee|::StackTransfer; 2] = [
         |ee|::StackTransfer { source: 32u32, destination: 16u32, width: 8u8 },
         |ee|::StackTransfer { source: 40u32, destination: 24u32, width: 4u8 }
@@ -202,8 +196,7 @@ public machine test_encode_physical_stack_switch()
 
 public machine test_x86_adapter_templates()
     satisfies EntryEncodersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buf: [u8; 64];
     let t0: |ee|::EncodeResult = |ee|::encode_x86_adapter_template(|ee|::ADAPTER_TMPL_ALIGN_STACK, @mutable buf[..], 0u64);
     assert_true(t0.ok && t0.next_pos == 4u64 && buf[0u64] == 0x48u8 && buf[3u64] == 0xf0u8);
@@ -225,8 +218,7 @@ public machine test_x86_adapter_templates()
 
 public machine test_encode_hosted_entry_programs()
     satisfies EntryEncodersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let init_pool: [u8; 3] = [72u8, 105u8, 65u8]; // "Hi" (0..2), "A" (2..3).
     let x86_ops: [|ee|::HostedEntryOp; 8] = [
         |ee|::HostedEntryOp {
@@ -472,8 +464,7 @@ public machine test_encode_hosted_entry_programs()
 
 public machine test_linux_initial_and_guarded_stacks()
     satisfies EntryEncodersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buf: [u8; 104];
     buf[0] = 42;
     let initial: |ee|::EncodeResult = |ee|::encode_linux_stack(|ee|::ARCH_X86_64, 0, @mutable buf[..], 0);

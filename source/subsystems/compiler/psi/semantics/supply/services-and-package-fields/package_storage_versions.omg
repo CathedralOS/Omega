@@ -130,8 +130,7 @@ data ScalarLeaf [copy] {
 machine popcount16(
     mask: u64
 ) -> u64
-    ensures result <= 16u64
-{
+    ensures result <= 16u64 {
     let x0: u64 = mask & 65535u64;
     let x1: u64 = (x0 & 21845u64) + ((x0 >> 1u64) & 21845u64);
     let x2: u64 = (x1 & 13107u64) + ((x1 >> 2u64) & 13107u64);
@@ -150,8 +149,7 @@ machine unwrap_fixed_array_scalar(
     unseen: u64
 ) -> ScalarLeaf
     requires unseen <= 16u64
-    terminates by unseen
-{
+    terminates by unseen {
     transition (type_id < 16u64 && type_id < types.length) {
         false -> {
             ScalarLeaf { present: false, scalar_kind: SCALAR_CALLABLE }
@@ -278,8 +276,7 @@ public machine path_has_runtime_index(
     step: u64
 ) -> bool
     requires step <= steps.length
-    terminates by steps.length - step
-{
+    terminates by steps.length - step {
     transition (start > steps.length || len > steps.length - start) {
         true -> true,
         false -> {
@@ -303,8 +300,7 @@ machine path_is_static_only(
     step: u64
 ) -> bool
     requires step <= steps.length
-    terminates by steps.length - step
-{
+    terminates by steps.length - step {
     transition (step < len) {
         false -> {
             true
@@ -347,8 +343,7 @@ machine has_matching_machine_param(
     idx: u64
 ) -> bool
     requires param_len <= params.length && idx <= params.length
-    terminates by params.length - idx
-{
+    terminates by params.length - idx {
     transition (idx < param_len && idx < params.length) {
         false -> {
             false
@@ -449,8 +444,7 @@ machine call_args_preserve_version(
     saw_witness: bool
 ) -> bool
     requires step <= args.length
-    terminates by args.length - step
-{
+    terminates by args.length - step {
     transition (step < arg_len) {
         false -> {
             saw_witness
@@ -551,8 +545,7 @@ machine straight_line_loop(
     idx: u64
 ) -> bool
     requires idx <= between.length
-    terminates by between.length - idx
-{
+    terminates by between.length - idx {
     transition (idx < between_len) {
         false -> {
             true

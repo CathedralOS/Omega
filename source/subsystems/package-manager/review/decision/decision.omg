@@ -59,8 +59,7 @@ public machine dec_render_build_lineage(
     maximum_bytes: u64,
     out_buf: @mutable [u8]
 ) -> |doc_render|::RenderDocumentResult
-    reaches none
-{
+    reaches none {
     |doc_render|::render_build_lineage(pool, lineage, git_fields_mode, maximum_bytes, out_buf)
 }
 
@@ -72,8 +71,7 @@ public machine dec_render_build_request(
     maximum_bytes: u64,
     out_buf: @mutable [u8]
 ) -> |doc_render|::RenderDocumentResult
-    reaches none
-{
+    reaches none {
     |doc_render|::render_build_request(pool, path_spans, grants, request, maximum_bytes, out_buf)
 }
 
@@ -91,8 +89,7 @@ public machine dec_render_package_policy_review(
     maximum_bytes: u64,
     out_buf: @mutable [u8]
 ) -> |doc_render|::RenderDocumentResult
-    reaches none
-{
+    reaches none {
     |doc_render|::render_package_policy_review(
         header,
         pool,
@@ -124,8 +121,7 @@ public machine dec_recover_package_policy_review_from_changes(
     actual_text: @[u8],
     maximum_bytes: u64
 ) -> |doc|::DocumentRecoveryResult
-    reaches none
-{
+    reaches none {
     |doc_render|::recover_package_policy_review_from_changes(
         header,
         pool,
@@ -145,16 +141,14 @@ public machine dec_recover_package_policy_review_from_changes(
 
 public machine dec_default_change_limits(
 ) -> |cmp|::PackagePolicyChangeLimits
-    reaches none
-{
+    reaches none {
     |cmp|::default_change_limits()
 }
 
 public machine dec_new_change_budget(
     limits: |cmp|::PackagePolicyChangeLimits
 ) -> |cmp|::ChangeBudget
-    reaches none
-{
+    reaches none {
     |cmp|::new_change_budget(limits)
 }
 
@@ -162,8 +156,7 @@ public machine dec_budget_charge_context(
     budget: @mutable |cmp|::ChangeBudget,
     amount: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     |cmp|::budget_charge_context(budget, amount)
 }
 
@@ -173,8 +166,7 @@ public machine dec_build_shortest_path_tree(
     edges: @[|pth|::DependencyEdge],
     budget: @mutable |cmp|::ChangeBudget
 ) -> |pth|::ShortestPathTree
-    reaches none
-{
+    reaches none {
     |pth|::build_shortest_path_tree(pkg_count, root_idx, edges, budget)
 }
 
@@ -184,8 +176,7 @@ public machine dec_extract_dependency_path(
     target_idx: u32,
     budget: @mutable |cmp|::ChangeBudget
 ) -> |pth|::ExtractedPathResult
-    reaches none
-{
+    reaches none {
     |pth|::extract_dependency_path(tree, edges, target_idx, budget)
 }
 
@@ -197,8 +188,7 @@ public machine dec_build_shortest_path_tree_into(
     parents: @mutable [|pth|::ParentLink],
     queue_items: @mutable [u32]
 ) -> u8
-    reaches none
-{
+    reaches none {
     |pth|::build_shortest_path_tree_into(pkg_count, root_idx, edges, budget, parents, queue_items)
 }
 
@@ -211,8 +201,7 @@ public machine dec_extract_dependency_path_into(
     budget: @mutable |cmp|::ChangeBudget,
     steps_out: @mutable [|pth|::DependencyPathStep]
 ) -> |pth|::ExtractedPathSliceResult
-    reaches none
-{
+    reaches none {
     |pth|::extract_dependency_path_into(root_idx, pkg_count, parents, edges, target_idx, budget, steps_out)
 }
 
@@ -224,8 +213,7 @@ public machine dec_resolve_package_policy_decisions_into(
     sorted_subjects: @mutable [|dec|::PackagePolicyChangeSubjectSpec],
     out_decisions: @mutable [|dec|::PackagePolicyDecision]
 ) -> |dec|::PackagePolicySliceResolution
-    reaches none
-{
+    reaches none {
     |dec|::resolve_package_policy_decisions_into(changes_fingerprint, subjects_in, comparison, decisions_in, sorted_subjects, out_decisions)
 }
 
@@ -234,8 +222,7 @@ public machine dec_all_decisions_accepted(
     decisions: @[|dec|::PackagePolicyDecision],
     decisions_len: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     |dec|::all_decisions_accepted(error, decisions, decisions_len)
 }
 
@@ -250,8 +237,7 @@ public machine dec_merge_acceptance_rows_into(
     budget: @mutable |cmp|::ChangeBudget,
     out: @mutable [|cmp|::PackagePolicyRowChange]
 ) -> |cmp|::MergeRowsSliceResult
-    reaches none
-{
+    reaches none {
     |cmp|::merge_acceptance_rows_into(
         baseline,
         candidate,
@@ -274,8 +260,7 @@ public machine dec_compare_source_replacements_into(
     budget: @mutable |cmp|::ChangeBudget,
     out: @mutable [|cmp|::SourceReplacement]
 ) -> |cmp|::ReplacementsSliceResult
-    reaches none
-{
+    reaches none {
     |cmp|::compare_source_replacements_into(has_baseline, old_root, new_root, old_bindings, new_bindings, budget, out)
 }
 
@@ -290,8 +275,7 @@ public machine dec_recover_package_policy_review_into(
     sorted_subjects: @mutable [|dec|::PackagePolicyChangeSubjectSpec],
     out_decisions: @mutable [|dec|::PackagePolicyDecision]
 ) -> |doc|::DocumentRecoverySliceResult
-    reaches none
-{
+    reaches none {
     |doc|::recover_package_policy_review_into(
         changes_fingerprint,
         subjects_in,
@@ -309,8 +293,7 @@ public machine dec_begin_streaming_recovery_header(
     actual_text: @[u8],
     maximum_bytes: u64
 ) -> |doc|::StreamingRecoveryVerifierHeader
-    reaches none
-{
+    reaches none {
     |doc|::begin_streaming_recovery_header(actual_text, maximum_bytes)
 }
 
@@ -319,8 +302,7 @@ public machine dec_verify_streaming_line_header(
     actual_text: @[u8],
     expected_line: @[u8]
 )
-    reaches none
-{
+    reaches none {
     |doc|::verify_streaming_line_header(verifier, actual_text, expected_line);
 }
 
@@ -331,8 +313,7 @@ public machine dec_verify_streaming_choice_into(
     choice_prefix: @[u8],
     subject: |dec|::PackagePolicyDecisionSubject
 )
-    reaches none
-{
+    reaches none {
     |doc|::verify_streaming_choice_into(verifier, decisions, actual_text, choice_prefix, subject);
 }
 
@@ -345,7 +326,6 @@ public machine dec_finish_streaming_recovery_into(
     sorted_subjects: @mutable [|dec|::PackagePolicyChangeSubjectSpec],
     out_decisions: @mutable [|dec|::PackagePolicyDecision]
 ) -> |doc|::DocumentRecoverySliceResult
-    reaches none
-{
+    reaches none {
     |doc|::finish_streaming_recovery_into(verifier, decisions, actual_text, changes_fingerprint, subjects_in, sorted_subjects, out_decisions)
 }

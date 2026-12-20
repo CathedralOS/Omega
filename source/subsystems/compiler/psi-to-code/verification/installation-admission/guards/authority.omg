@@ -60,8 +60,7 @@ machine check_uncomposed_iter(
     idx: u64
 ) -> u32
     requires actual.length == expected.length && idx <= actual.length
-    terminates by actual.length - idx
-{
+    terminates by actual.length - idx {
     transition (idx >= actual.length) {
         true -> AUTH_OK,
         false -> {
@@ -88,8 +87,7 @@ machine check_exact_reqs_iter(
     idx: u64
 ) -> bool
     requires actual.length == expected.length && idx <= actual.length
-    terminates by actual.length - idx
-{
+    terminates by actual.length - idx {
     transition (idx >= actual.length) {
         true -> true,
         false -> {

@@ -176,8 +176,7 @@ machine scan_class_inputs_loop(
     op1_class: @mutable u32
 ) -> u8
     requires start <= actions.length && len <= actions.length - start && offset <= len
-    terminates by len - offset
-{
+    terminates by len - offset {
     transition offset >= len {
         true -> CORR_STATUS_OK,
         false -> {
@@ -242,8 +241,7 @@ machine scan_all_classes_inputs_loop(
     op1_class: @mutable u32
 ) -> u8
     requires cursor <= classes.length
-    terminates by classes.length - cursor
-{
+    terminates by classes.length - cursor {
     transition cursor >= classes.length {
         true -> CORR_STATUS_OK,
         false ->
@@ -297,8 +295,7 @@ machine find_literal_entry_loop(
     cursor: u64
 ) -> u64
     requires cursor <= literals.length
-    terminates by literals.length - cursor
-{
+    terminates by literals.length - cursor {
     transition cursor >= literals.length {
         true -> literals.length,
         false ->
@@ -322,8 +319,7 @@ machine check_root_binary_choices_loop(
     found_flag: @mutable bool
 ) -> u8
     requires start <= actions.length && len <= actions.length - start && offset <= len
-    terminates by len - offset
-{
+    terminates by len - offset {
     transition offset >= len {
         true ->
             match $found_flag {
@@ -582,8 +578,7 @@ machine find_unconsumed_fact_loop(
     cursor: u64
 ) -> u64
     requires cursor <= incoming.length
-    terminates by incoming.length - cursor
-{
+    terminates by incoming.length - cursor {
     transition cursor >= incoming.length {
         true -> incoming.length,
         false ->
@@ -605,8 +600,7 @@ machine prepare_fact_roster(
 ) -> bool
     requires incoming.length <= consumed.length
     requires cursor <= incoming.length
-    terminates by incoming.length - cursor
-{
+    terminates by incoming.length - cursor {
     transition cursor < incoming.length {
         true -> {
             let fact: ExactFact = incoming[cursor];
@@ -662,8 +656,7 @@ machine compare_exact_facts_loop(
     commuted: @mutable u64
 ) -> u8
     requires cursor <= retained.length
-    terminates by retained.length - cursor
-{
+    terminates by retained.length - cursor {
     transition cursor >= retained.length {
         true -> CORR_STATUS_OK,
         false -> {
@@ -734,8 +727,7 @@ machine count_discharged(
 ) -> u64
     requires cursor <= incoming.length
     requires count <= cursor
-    terminates by incoming.length - cursor
-{
+    terminates by incoming.length - cursor {
     transition cursor < incoming.length {
         false -> count,
         true ->
@@ -869,8 +861,7 @@ machine count_bound_discharges(
 ) -> u64
     requires cursor <= incoming.length
     requires count <= cursor
-    terminates by incoming.length - cursor
-{
+    terminates by incoming.length - cursor {
     transition cursor < incoming.length {
         false -> count,
         true ->
@@ -897,8 +888,7 @@ machine exact_bindings_match(
 ) -> bool
     requires cursor <= bindings.length
     requires bindings.length == incoming.length
-    terminates by bindings.length - cursor
-{
+    terminates by bindings.length - cursor {
     transition cursor >= bindings.length {
         true -> true,
         false -> {
@@ -1019,8 +1009,7 @@ public data SinglePackedSpec [copy] {
 machine single_packed_spec(
     row: SinglePackedRow
 ) -> SinglePackedSpec
-    ensures result.max_child <= 2u64
-{
+    ensures result.max_child <= 2u64 {
     let same_reads: bool = row.read_count == 2u8 && row.read0 == row.read1;
     match row.op_kind == SPACK_VEC_ZERO && row.read_count == 0u8 {
         true ->
@@ -1181,8 +1170,7 @@ machine all_zero_u64_loop(
     cursor: u64
 ) -> bool
     requires cursor <= buf.length
-    terminates by buf.length - cursor
-{
+    terminates by buf.length - cursor {
     transition cursor >= buf.length {
         true -> true,
         false ->
@@ -1198,8 +1186,7 @@ machine all_zero_u32_loop(
     cursor: u64
 ) -> bool
     requires cursor <= buf.length
-    terminates by buf.length - cursor
-{
+    terminates by buf.length - cursor {
     transition cursor >= buf.length {
         true -> true,
         false ->
@@ -1216,8 +1203,7 @@ machine verify_single_packed_forms_loop(
     cursor: u64
 ) -> u8
     requires cursor <= forms.length
-    terminates by forms.length - cursor
-{
+    terminates by forms.length - cursor {
     transition cursor >= forms.length {
         true -> CORR_STATUS_OK,
         false -> {

@@ -69,8 +69,7 @@ machine clear_preds_loop(
     idx: u64
 )
     requires table_len <= preds.length && idx <= table_len
-    terminates by table_len - idx
-{
+    terminates by table_len - idx {
     transition idx < table_len {
         false -> {},
         true -> {
@@ -86,8 +85,7 @@ machine record_cfg_edge(
     from_block: u32,
     to_block: u32
 )
-    requires table_len <= preds.length
-{
+    requires table_len <= preds.length {
     let dst: u64 = to_block as u64;
     transition dst < table_len {
         false -> {},
@@ -117,8 +115,7 @@ machine record_cfg_edges_loop(
     idx: u64
 )
     requires table_len <= preds.length && idx <= edges.length
-    terminates by edges.length - idx
-{
+    terminates by edges.length - idx {
     transition idx < edges.length {
         false -> {},
         true -> {
@@ -133,8 +130,7 @@ public machine build_loop_cfg_predecessors_into(
     edges: @[CfgEdgeSpec],
     preds_out: @mutable [BlockPredState]
 )
-    requires table_len <= preds_out.length
-{
+    requires table_len <= preds_out.length {
     clear_preds_loop(preds_out, table_len, 0u64);
     record_cfg_edges_loop(edges, preds_out, table_len, 0u64);
 }
@@ -145,8 +141,7 @@ machine init_pointer_origins_loop(
     idx: u64
 )
     requires vreg_inits.length <= origins_out.length && idx <= vreg_inits.length
-    terminates by vreg_inits.length - idx
-{
+    terminates by vreg_inits.length - idx {
     transition idx < vreg_inits.length {
         false -> {},
         true -> {
@@ -176,8 +171,7 @@ machine apply_pointer_def_inst(
     vreg_len: u64,
     origins_out: @mutable [PointerOriginEntry]
 )
-    requires vreg_len <= origins_out.length
-{
+    requires vreg_len <= origins_out.length {
     match !inst.has_def {
         true -> {},
         false -> {
@@ -221,8 +215,7 @@ machine apply_pointer_defs_loop(
     idx: u64
 )
     requires vreg_len <= origins_out.length && idx <= insts.length
-    terminates by insts.length - idx
-{
+    terminates by insts.length - idx {
     transition idx < insts.length {
         false -> {},
         true -> {
@@ -237,8 +230,7 @@ machine mark_single_vreg_unknown(
     vreg_len: u64,
     origins_out: @mutable [PointerOriginEntry]
 )
-    requires vreg_len <= origins_out.length
-{
+    requires vreg_len <= origins_out.length {
     transition dst < vreg_len {
         true -> {
             origins_out[dst] = PointerOriginEntry { kind: ORIGIN_UNKNOWN, place_or_vreg: 0u32, byte_offset: 0u32 };
@@ -254,8 +246,7 @@ machine mark_unknown_vregs_loop(
     idx: u64
 )
     requires vreg_len <= origins_out.length && idx <= edge_bound_vregs.length
-    terminates by edge_bound_vregs.length - idx
-{
+    terminates by edge_bound_vregs.length - idx {
     transition idx < edge_bound_vregs.length {
         false -> {},
         true -> {
@@ -271,8 +262,7 @@ public machine build_pointer_origins_into(
     edge_bound_vregs: @[u32],
     origins_out: @mutable [PointerOriginEntry]
 )
-    requires vreg_inits.length <= origins_out.length
-{
+    requires vreg_inits.length <= origins_out.length {
     init_pointer_origins_loop(vreg_inits, origins_out, 0u64);
     apply_pointer_defs_loop(def_insts, vreg_inits.length, origins_out, 0u64);
     mark_unknown_vregs_loop(edge_bound_vregs, vreg_inits.length, origins_out, 0u64);
@@ -284,8 +274,7 @@ machine projected_parameter_loop(
     byte_offset: u32,
     steps_remaining: u64
 ) -> ProjectedParamResult
-    terminates by steps_remaining
-{
+    terminates by steps_remaining {
     transition steps_remaining == 0u64 {
         true -> ProjectedParamResult { found: false, place_id: 0u32, byte_offset: 0u32 },
         false -> {
@@ -329,8 +318,7 @@ machine clear_access_table_loop(
     idx: u64
 )
     requires table_len <= table.length && idx <= table_len
-    terminates by table_len - idx
-{
+    terminates by table_len - idx {
     transition idx < table_len {
         false -> {},
         true -> {
@@ -346,8 +334,7 @@ machine record_access_row(
     table_len: u64,
     table: @mutable [u32]
 )
-    requires table_len <= table.length
-{
+    requires table_len <= table.length {
     transition slot_idx < table_len && row_idx < 4294967295u64 {
         true ->
             match table[slot_idx] == NO_ACCESS_INDEX {
@@ -367,8 +354,7 @@ machine fill_access_table_loop(
     idx: u64
 )
     requires table_len <= table.length && idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     transition idx < rows.length {
         false -> {},
         true -> {
@@ -383,8 +369,7 @@ public machine build_access_by_inst_into(
     rows: @[AccessRowInstSpec],
     table_out: @mutable [u32]
 )
-    requires table_len <= table_out.length
-{
+    requires table_len <= table_out.length {
     clear_access_table_loop(table_out, table_len, 0u64);
     fill_access_table_loop(rows, table_out, table_len, 0u64);
 }
@@ -395,8 +380,7 @@ machine param_is_view_type_loop(
     idx: u64
 ) -> bool
     requires idx <= params.length
-    terminates by params.length - idx
-{
+    terminates by params.length - idx {
     transition idx < params.length {
         false -> false,
         true ->
@@ -427,8 +411,7 @@ machine find_entry_load0_src_loop(
     root_vreg: u32
 ) -> ProjectedParamResult
     requires remaining <= entry_insts.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true -> ProjectedParamResult { found: false, place_id: 0u32, byte_offset: 0u32 },
         false -> {

@@ -79,8 +79,7 @@ machine run_traversal(
     rem_expansions: u64
 ) -> TraversalResult
     requires work_len <= MAX_WORK_STACK_LEN && rem_expansions <= MAX_TRAVERSAL_EXPANSIONS
-    terminates by 4u64 * rem_expansions + work_len
-{
+    terminates by 4u64 * rem_expansions + work_len {
     match work_len == 0u64 {
         true -> TraversalResult {
                 ok: true,

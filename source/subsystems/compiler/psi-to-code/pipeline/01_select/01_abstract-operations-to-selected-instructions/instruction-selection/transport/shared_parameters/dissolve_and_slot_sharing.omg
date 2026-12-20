@@ -125,8 +125,7 @@ machine mark_slot_promotions(
 ) -> u64
     requires roots.length == slots.length && promoted_out.length == slots.length
     requires slot_index <= slots.length && promoted_count <= slot_index
-    terminates by slots.length - slot_index
-{
+    terminates by slots.length - slot_index {
     transition (slot_index < slots.length) {
         false -> promoted_count,
         true -> {
@@ -219,8 +218,7 @@ machine build_sorted_canonical_invariant_index(
 ) -> u64
     requires roots.length == slots.length && promoted.length == slots.length
     requires slots.length <= canonical_table.length
-    ensures result <= canonical_table.length
-{
+    ensures result <= canonical_table.length {
     let collected: u64 = collect_entries(slots, roots, promoted, canonical_table, 0u64, 0u64);
     transition collected <= 1u64 {
         true -> collected,
@@ -248,8 +246,7 @@ machine build_sorted_canonical_invariant_index(
         requires slots.length <= table.length
         requires slot_index <= slots.length && out_count <= slot_index
         ensures result <= table.length
-        terminates by slots.length - slot_index
-    {
+        terminates by slots.length - slot_index {
         transition slot_index < slots.length {
             false -> out_count,
             true -> {
@@ -279,8 +276,7 @@ machine build_sorted_canonical_invariant_index(
         index: u64
     ) -> bool
         requires count <= table.length && index >= 1u64 && index <= count
-        terminates by count - index
-    {
+        terminates by count - index {
         transition index < count {
             false -> true,
             true ->
@@ -297,8 +293,7 @@ machine build_sorted_canonical_invariant_index(
         root_index: u64
     )
         requires heap_size <= heap.length && root_index < heap_size
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         match root_index < remaining_after_root {
             false -> {},
@@ -334,8 +329,7 @@ machine build_sorted_canonical_invariant_index(
         remaining_roots: u64
     )
         requires heap_size <= heap.length && remaining_roots <= heap_size
-        terminates by remaining_roots
-    {
+        terminates by remaining_roots {
         transition remaining_roots > 0u64 {
             false -> {},
             true -> {
@@ -351,8 +345,7 @@ machine build_sorted_canonical_invariant_index(
         heap_size: u64
     )
         requires heap_size <= heap.length
-        terminates by heap_size
-    {
+        terminates by heap_size {
         transition heap_size > 1u64 {
             false -> {},
             true -> {
@@ -374,8 +367,7 @@ machine build_sorted_canonical_invariant_index(
     ) -> u64
         requires count <= table.length && write_index >= 1u64 && write_index <= read_index && read_index <= count
         ensures result <= table.length
-        terminates by count - read_index
-    {
+        terminates by count - read_index {
         transition read_index < count {
             false -> write_index,
             true -> {
@@ -399,8 +391,7 @@ machine lookup_sorted_canonical_invariant(
     invariant_id: u32,
     slot: SlotLayoutInfo
 ) -> CanonicalLookupResult
-    requires table_count <= table.length
-{
+    requires table_count <= table.length {
     let needle: CanonicalInvariantEntry = CanonicalInvariantEntry {
         invariant_id: invariant_id,
         byte_size: slot.byte_size,
@@ -421,8 +412,7 @@ machine lookup_sorted_canonical_invariant(
         requires count <= table.length
         requires low_index <= count
         requires remaining_span <= count - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span == 0u64 {
             true -> CanonicalLookupResult { found: false, canonical_slot_index: 0u64 },
             false -> {
@@ -466,8 +456,7 @@ machine maybe_append_rename(
     to_slot_id: u32
 ) -> u64
     requires rename_count <= renames_out.length
-    ensures result <= renames_out.length
-{
+    ensures result <= renames_out.length {
     transition should_append && rename_count < renames_out.length {
         true -> {
             renames_out[rename_count] = SlotRenamePair { from_slot_id: from_slot_id, to_slot_id: to_slot_id };
@@ -492,8 +481,7 @@ public machine plan_slot_sharing_and_promotions_euler(
     requires roots.length == slots.length
     requires promoted_out.length == slots.length
     requires slots.length <= canonical_table.length
-    requires dom_tin.length == dom_tout.length
-{
+    requires dom_tin.length == dom_tout.length {
     let promoted_count: u64 = mark_slot_promotions(slots, roots, promoted_out, 0u64, 0u64);
     let canonical_count: u64 = build_sorted_canonical_invariant_index(slots, roots, @promoted_out[..], canonical_table);
     let rename_count: u64 = collect_renames_euler(
@@ -530,8 +518,7 @@ public machine plan_slot_sharing_and_promotions_euler(
         requires canonical_count <= canonical_table.length
         requires rename_count <= renames_out.length
         requires slot_index <= slots.length
-        terminates by slots.length - slot_index
-    {
+        terminates by slots.length - slot_index {
         transition slot_index < slots.length {
             false -> rename_count,
             true -> {
@@ -644,8 +631,7 @@ public machine plan_slot_sharing_and_promotions(
     requires slots.length <= 64u64
     requires roots.length == slots.length
     requires promoted_out.length == slots.length
-    requires reachable_blocks.length == dom_bits.length
-{
+    requires reachable_blocks.length == dom_bits.length {
     let promoted_count: u64 = mark_slot_promotions(slots, roots, promoted_out, 0u64, 0u64);
     mutable canonical_table: [CanonicalInvariantEntry; 64];
     let canonical_count: u64 = build_sorted_canonical_invariant_index(slots, roots, @promoted_out[..], @mutable canonical_table[..]);
@@ -683,8 +669,7 @@ public machine plan_slot_sharing_and_promotions(
         requires canonical_count <= canonical_table.length
         requires rename_count <= renames_out.length
         requires slot_index <= slots.length
-        terminates by slots.length - slot_index
-    {
+        terminates by slots.length - slot_index {
         transition slot_index < slots.length {
             false -> rename_count,
             true -> {
@@ -795,8 +780,7 @@ machine u32_slice_contains(
     value_index: u64
 ) -> bool
     requires value_index <= values.length
-    terminates by values.length - value_index
-{
+    terminates by values.length - value_index {
     transition (value_index < values.length) {
         false -> false,
         true ->
@@ -834,8 +818,7 @@ public machine classify_slot_unwritten(
         access_index: u64
     ) -> bool
         requires access_index <= memory_accesses.length
-        terminates by memory_accesses.length - access_index
-    {
+        terminates by memory_accesses.length - access_index {
         transition (access_index < memory_accesses.length) {
             false -> true,
             true -> {
@@ -873,8 +856,7 @@ machine check_copy_accesses_rows(
     access_index: u64
 ) -> bool
     requires access_index <= memory_accesses.length
-    terminates by memory_accesses.length - access_index
-{
+    terminates by memory_accesses.length - access_index {
     transition (access_index < memory_accesses.length) {
         false -> true,
         true -> {
@@ -912,8 +894,7 @@ machine check_copy_sequence(
     copy_slot_id: u32
 ) -> bool
     requires index <= instructions.length && range_start < range_end
-    terminates by instructions.length - index
-{
+    terminates by instructions.length - index {
     transition index < instructions.length {
         false -> false,
         true -> {
@@ -941,8 +922,7 @@ machine check_copy_sequence(
         range_end: u32
     ) -> bool
         requires index <= instructions.length && expected_id <= range_end
-        terminates by instructions.length - index
-    {
+        terminates by instructions.length - index {
         transition {
             expected_id == range_end -> true,
             index >= instructions.length -> false,

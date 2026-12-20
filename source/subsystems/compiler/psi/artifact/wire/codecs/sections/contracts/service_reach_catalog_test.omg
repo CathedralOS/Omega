@@ -13,8 +13,7 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     match condition {
         true -> {},
         false -> {
@@ -26,8 +25,7 @@ machine require_true(
 machine write_ok(
     status: u8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(status == |codec|::CODEC_OK);
 }
 
@@ -39,8 +37,7 @@ machine write_referent(
     foreign_descriptor: bool,
     abstract_opaque: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     write_ok(|wire|::write_u64(writer, buffer, referent_id));
     write_ok(|wire|::write_u32(writer, buffer, identity));
     write_ok(|wire|::write_bool(writer, buffer, foreign_descriptor));
@@ -53,8 +50,7 @@ machine write_establishment(
     domain_id: u64,
     route_raw: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     write_ok(|wire|::write_u64(writer, buffer, domain_id));
     write_ok(|wire|::write_u64(writer, buffer, route_raw));
 }
@@ -69,8 +65,7 @@ machine write_change_header(
     destination_id: u64,
     establishment_count: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     write_ok(|wire|::write_u64(writer, buffer, machine_id));
     write_ok(|wire|::write_u64(writer, buffer, edge_id));
     write_ok(|wire|::write_u32(writer, buffer, argument_ordinal));
@@ -86,8 +81,7 @@ machine write_service_header(
     identity: u32,
     parent_count: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     write_ok(|wire|::write_u64(writer, buffer, service_id));
     write_ok(|wire|::write_u32(writer, buffer, identity));
     write_ok(|wire|::write_u32(writer, buffer, parent_count));
@@ -95,8 +89,7 @@ machine write_service_header(
 
 public machine test_structural_referents_valid_and_empty()
     satisfies ServiceReachCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable rows: [|catalog|::StructuralReferentRow; 3];
     let empty: |catalog|::StructuralReferentCatalogResult = |catalog|::decode_structural_referents("\0\0\0\0", 0u64, @mutable rows[0..0]);
     require_true(empty.status == |codec|::CODEC_OK && empty.referent_count == 0u64 && empty.next == 4u64);
@@ -135,8 +128,7 @@ public machine test_structural_referents_valid_and_empty()
 
 public machine test_structural_referents_errors()
     satisfies ServiceReachCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable rows: [|catalog|::StructuralReferentRow; 2];
 
     // Duplicate referent_id -> non-canonical order.
@@ -194,8 +186,7 @@ public machine test_structural_referents_errors()
 
 public machine test_qualification_changes_valid_and_empty()
     satisfies ServiceReachCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable changes: [|catalog|::StructuralQualificationChangeRow; 4];
     mutable establishments: [|catalog|::QualificationEstablishmentRow; 5];
 
@@ -287,8 +278,7 @@ machine check_qualification_change_pair_status(
     ordinal_second: u32,
     expected_status: u8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buffer: [u8; 96];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     write_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 5u8));
@@ -318,8 +308,7 @@ machine check_single_qualification_change_error(
     route_second: u64,
     expected_status: u8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buffer: [u8; 96];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     write_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 5u8));
@@ -341,8 +330,7 @@ machine check_single_qualification_change_error(
 
 public machine test_qualification_changes_errors()
     satisfies ServiceReachCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Outer tuple canonical order violations.
     check_qualification_change_pair_status(2u64, 1u64, 0u32, 1u64, 9u64, 9u32, |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
     check_qualification_change_pair_status(1u64, 5u64, 0u32, 1u64, 4u64, 9u32, |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
@@ -366,8 +354,7 @@ public machine test_qualification_changes_errors()
 
 public machine test_services_valid_and_errors()
     satisfies ServiceReachCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable services: [|catalog|::ServiceDeclarationRow; 3];
     mutable parents: [u64; 3];
 
@@ -477,8 +464,7 @@ public machine test_services_valid_and_errors()
 
 public machine test_root_service_reach_valid_and_errors()
     satisfies ServiceReachCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable concrete: [u64; 3];
     mutable dependencies: [|catalog|::ReachDependencyRow; 3];
     mutable upper_bounds: [u64; 3];
@@ -653,8 +639,7 @@ public machine test_root_service_reach_valid_and_errors()
 
 public machine test_post_domain_service_reach_chain()
     satisfies ServiceReachCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buffer: [u8; 160];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     write_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 187u8));
@@ -740,8 +725,7 @@ public machine test_post_domain_service_reach_chain()
 
 public machine test_encode_structural_referent_roundtrip_and_refusals()
     satisfies ServiceReachCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buffer: [u8; 40];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     write_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32));
@@ -768,8 +752,7 @@ public machine test_encode_structural_referent_roundtrip_and_refusals()
 
 public machine test_encode_service_and_root_reach_roundtrip_and_refusals()
     satisfies ServiceReachCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let p_one: [u64; 1] = [2u64];
     let p_two: [u64; 2] = [2u64, 5u64];
     let p_empty: @[u64] = @p_one[0u64..0u64];
@@ -850,8 +833,7 @@ public machine test_encode_service_and_root_reach_roundtrip_and_refusals()
 
 public machine test_encode_reach_dependency_roundtrip_and_refusals()
     satisfies ServiceReachCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let concrete_ids: [u64; 2] = [2u64, 9u64];
     let bound_ids: [u64; 2] = [2u64, 9u64];
     let empty_ids: @[u64] = @bound_ids[0u64..0u64];

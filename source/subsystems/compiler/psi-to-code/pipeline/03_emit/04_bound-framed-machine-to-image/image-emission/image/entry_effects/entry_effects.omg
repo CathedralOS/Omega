@@ -82,8 +82,7 @@ machine find_compiler_region_exact_unique(
     requires region_index <= regions.length
     requires first_index <= regions.length
     ensures result <= regions.length
-    terminates by regions.length - region_index
-{
+    terminates by regions.length - region_index {
     transition region_index < regions.length {
         true -> {
             let region: ExecutableRegionRow = regions[region_index];
@@ -112,8 +111,7 @@ machine find_compiler_region_exact(
     region_index: u64
 ) -> u64
     requires region_index <= regions.length
-    ensures result <= regions.length
-{
+    ensures result <= regions.length {
     find_compiler_region_exact_unique(regions, section_offset, byte_count, region_index, 0u64, regions.length)
 }
 
@@ -127,8 +125,7 @@ machine find_compiler_region_by_offset_unique(
     requires region_index <= regions.length
     requires first_index <= regions.length
     ensures result <= regions.length
-    terminates by regions.length - region_index
-{
+    terminates by regions.length - region_index {
     transition region_index < regions.length {
         true -> {
             let region: ExecutableRegionRow = regions[region_index];
@@ -156,8 +153,7 @@ machine find_compiler_region_by_offset(
     region_index: u64
 ) -> u64
     requires region_index <= regions.length
-    ensures result <= regions.length
-{
+    ensures result <= regions.length {
     find_compiler_region_by_offset_unique(regions, section_offset, region_index, 0u64, regions.length)
 }
 
@@ -165,8 +161,7 @@ machine read_le_u32(
     bytes: @[u8],
     offset: u64
 ) -> u32
-    requires offset <= MAX_U64 - 4u64 && offset + 4u64 <= bytes.length
-{
+    requires offset <= MAX_U64 - 4u64 && offset + 4u64 <= bytes.length {
     let b0: u32 = bytes[offset] as u32;
     let b1: u32 = bytes[offset + 1u64] as u32;
     let b2: u32 = bytes[offset + 2u64] as u32;
@@ -257,8 +252,7 @@ machine prevalidate_private_entries_loop(
     private_index: u64
 ) -> u32
     requires private_index <= privates.length
-    terminates by privates.length - private_index
-{
+    terminates by privates.length - private_index {
     transition private_index < privates.length {
         true -> {
             let entry: PrivateEntryRow = privates[private_index];
@@ -289,8 +283,7 @@ machine attach_private_entries_loop(
     private_index: u64
 ) -> u32
     requires private_index <= privates.length
-    terminates by privates.length - private_index
-{
+    terminates by privates.length - private_index {
     transition private_index < privates.length {
         true -> {
             let entry: PrivateEntryRow = privates[private_index];
@@ -414,8 +407,7 @@ machine validate_private_entries_loop(
     private_index: u64
 ) -> u32
     requires private_index <= privates.length
-    terminates by privates.length - private_index
-{
+    terminates by privates.length - private_index {
     transition private_index < privates.length {
         true -> {
             let entry: PrivateEntryRow = privates[private_index];
@@ -541,8 +533,7 @@ machine compiler_regions_sorted_soa_loop(
     idx: u64
 ) -> bool
     requires idx <= section_offsets.length
-    terminates by section_offsets.length - idx
-{
+    terminates by section_offsets.length - idx {
     match idx >= section_offsets.length {
         true -> true,
         false -> {
@@ -573,8 +564,7 @@ machine bs_compiler_region_offset_soa(
 ) -> u64
     requires lo <= section_offsets.length && span <= section_offsets.length - lo
     ensures result <= section_offsets.length
-    terminates by span
-{
+    terminates by span {
     let half: u64 = span >> 1u64;
     match half < span && half < section_offsets.length - lo {
         false -> lo,
@@ -614,8 +604,7 @@ machine scan_compiler_region_run_soa(
     requires origins.length == section_offsets.length && section_offsets.length == byte_counts.length
     requires idx <= section_offsets.length && first_index <= section_offsets.length && found_count <= 2u64
     ensures result.index <= section_offsets.length
-    terminates by section_offsets.length - idx
-{
+    terminates by section_offsets.length - idx {
     match idx >= section_offsets.length || found_count >= 2u64 {
         true ->
             match found_count == 1u64 {
@@ -668,8 +657,7 @@ public machine find_unique_compiler_region_soa(
     check_size: bool,
     target_size: u64
 ) -> RegionLookupResult
-    ensures result.index <= section_offsets.length
-{
+    ensures result.index <= section_offsets.length {
     let cols_ok: bool = origins.length == section_offsets.length && section_offsets.length == byte_counts.length;
     match !cols_ok || !compiler_regions_sorted_soa(section_offsets) {
         true -> RegionLookupResult { status: REGION_LOOKUP_MISSING, index: 0u64 },

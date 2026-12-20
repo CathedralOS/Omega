@@ -41,8 +41,7 @@ machine clamp_and_merge_sorted_loop(
     requires out_len <= idx
     requires sorted_ranges.length <= out.length
     ensures result <= out.length
-    terminates by sorted_ranges.length - idx
-{
+    terminates by sorted_ranges.length - idx {
     match idx >= sorted_ranges.length {
         true -> out_len,
         false -> {
@@ -90,8 +89,7 @@ machine sorted_ranges_valid_loop(
     idx: u64
 ) -> bool
     requires idx <= sorted_ranges.length
-    terminates by sorted_ranges.length - idx
-{
+    terminates by sorted_ranges.length - idx {
     match idx >= sorted_ranges.length {
         true -> true,
         false -> {
@@ -118,8 +116,7 @@ public machine merge_sorted_covered_ranges(
     out: @mutable [ByteRange]
 ) -> u64
     requires sorted_ranges.length <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     match byte_size == 0u64 || !sorted_ranges_valid_loop(sorted_ranges, 0u64) {
         true -> 0u64,
         false -> clamp_and_merge_sorted_loop(sorted_ranges, 0u64, byte_size, out, 0u64)
@@ -131,8 +128,7 @@ public machine is_whole_shape_covered(
     merged_len: u64,
     byte_size: u64
 ) -> bool
-    requires merged_len <= merged.length
-{
+    requires merged_len <= merged.length {
     match byte_size == 0u64 {
         true -> true,
         false ->
@@ -152,8 +148,7 @@ machine advance_cursor_loop(
     requires merged_len <= merged.length
     requires cursor <= merged_len
     ensures result <= merged_len
-    terminates by merged_len - cursor
-{
+    terminates by merged_len - cursor {
     match cursor >= merged_len {
         true -> cursor,
         false ->
@@ -170,8 +165,7 @@ public machine natural_chunk_width(
 ) -> u64
     requires remaining >= 1u64
     ensures result >= 1u64
-    ensures result <= remaining
-{
+    ensures result <= remaining {
     match remaining >= 8u64 && (offset % 8u64) == 0u64 {
         true -> 8u64,
         false ->
@@ -193,8 +187,7 @@ machine merged_ranges_disjoint_sorted_loop(
 ) -> bool
     requires merged_len <= merged.length
     requires idx <= merged_len
-    terminates by merged_len - idx
-{
+    terminates by merged_len - idx {
     match idx >= merged_len {
         true -> true,
         false -> {
@@ -228,8 +221,7 @@ machine count_uncovered_chunks_loop(
     requires merged_len <= merged.length
     requires cursor <= merged_len
     requires acc <= offset
-    terminates by byte_size - offset
-{
+    terminates by byte_size - offset {
     match offset < byte_size {
         false -> acc,
         true -> {
@@ -267,8 +259,7 @@ public machine count_uncovered_zero_chunks(
     merged_len: u64
 ) -> u64
     requires byte_size <= 65536u64
-    requires merged_len <= merged.length
-{
+    requires merged_len <= merged.length {
     let safe_len: u64 = match merged_ranges_disjoint_sorted_loop(merged, merged_len, 0u64) {
         true -> merged_len,
         false -> 0u64
@@ -296,8 +287,7 @@ public machine fragment_field_fits_single_bucket(
 ) -> bool
     requires offset <= 16u64
     requires field_bytes <= 16u64
-    requires record_bytes <= 16u64
-{
+    requires record_bytes <= 16u64 {
     match field_bytes == 0u64 || offset + field_bytes > record_bytes {
         true -> false,
         false -> {
@@ -326,8 +316,7 @@ machine match_contiguous_reads_loop(
     requires idx <= reads.length
     requires base_offset <= 1073741824u64
     requires reads.length <= 1048576u64
-    terminates by reads.length - idx
-{
+    terminates by reads.length - idx {
     match idx >= reads.length {
         true -> true,
         false ->
@@ -341,8 +330,7 @@ machine match_contiguous_reads_loop(
 public machine match_byte_slice_array_alias(
     reads: @[ReadElementSpec]
 ) -> ByteSliceAliasResult
-    requires reads.length <= 1048576u64
-{
+    requires reads.length <= 1048576u64 {
     match reads.length == 0u64 {
         true -> ByteSliceAliasResult { matched: false, sequence_id: 0u64, base_offset: 0u64 },
         false -> {
@@ -369,8 +357,7 @@ public machine compute_split_run(
     requires cut <= count
     requires count <= 1073741824u64
     requires length <= 1073741824u64
-    requires base <= 1073741824u64
-{
+    requires base <= 1073741824u64 {
     let safe_count: u64 = match count == 0u64 {
         true -> 1u64,
         false -> count
@@ -412,8 +399,7 @@ public machine compute_merge_run(
     requires left_len <= 1073741824u64
     requires right_len <= 1073741824u64
     requires left_count <= 1073741824u64
-    requires right_count <= 1073741824u64
-{
+    requires right_count <= 1073741824u64 {
     let merged_base: u64 = match left_len == 0u64 {
         true -> right_base,
         false -> left_base
@@ -438,8 +424,7 @@ public machine compute_init_byte_run_count(
     elem_size: u64,
     elem_align: u64
 ) -> u64
-    requires elem_align >= 1u64
-{
+    requires elem_align >= 1u64 {
     match has_element_layout {
         false -> length,
         true -> {
@@ -502,8 +487,7 @@ machine scan_outgoing_stack_loop(
     max_alignment: u64
 ) -> OutgoingStackSpan
     requires location_index <= locations.length
-    terminates by locations.length - location_index
-{
+    terminates by locations.length - location_index {
     match location_index == locations.length {
         true ->
             OutgoingStackSpan {

@@ -50,8 +50,7 @@ machine find_app_step(
 ) -> u64
     requires app_index <= len
     requires len <= apps.length
-    terminates by len - app_index
-{
+    terminates by len - app_index {
     transition app_index == len {
         true -> len,
         false -> {
@@ -72,8 +71,7 @@ machine find_target_row_step(
 ) -> u64
     requires row_index <= end_index
     requires end_index <= rows.length
-    terminates by end_index - row_index
-{
+    terminates by end_index - row_index {
     transition row_index == end_index {
         true -> end_index,
         false -> {
@@ -92,8 +90,7 @@ machine lookup_target_realization(
     target_tag: u64
 ) -> ForeignRecordStorageResult
     requires start <= end
-    requires end <= rows.length
-{
+    requires end <= rows.length {
     let ridx: u64 = find_target_row_step(rows, start, end, target_tag);
     transition ridx < end {
         false ->
@@ -129,8 +126,7 @@ public machine resolve_foreign_record_storage(
     authored_or_app_id: u64,
     target_tag: u64
 ) -> ForeignRecordStorageResult
-    requires apps_len <= apps.length
-{
+    requires apps_len <= apps.length {
     transition storage_kind == STORAGE_PACKED {
         true -> ForeignRecordStorageResult {
                 status: RES_OK,
@@ -227,8 +223,7 @@ machine find_field_storage_step(
 ) -> FieldStorageLookup
     requires field_index <= end_index
     requires end_index <= fields.length
-    terminates by end_index - field_index
-{
+    terminates by end_index - field_index {
     transition field_index == end_index {
         true -> FieldStorageLookup {
                 status: RES_ERR_MISSING_FIELD,
@@ -300,8 +295,7 @@ machine find_opaque_step(
 ) -> u64
     requires opaque_index <= len
     requires len <= opaque_ids.length
-    terminates by len - opaque_index
-{
+    terminates by len - opaque_index {
     transition opaque_index == len {
         true -> len,
         false -> {
@@ -320,8 +314,7 @@ public machine resolve_foreign_opaque_carrier(
     decl_id: u64,
     has_quotient_carrier: bool
 ) -> OpaqueCarrierResult
-    requires len <= opaque_ids.length
-{
+    requires len <= opaque_ids.length {
     let idx: u64 = find_opaque_step(opaque_ids, 0u64, len, decl_id);
     transition idx < len {
         true -> OpaqueCarrierResult { status: RES_OK, found: true, index: idx },

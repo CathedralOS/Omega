@@ -103,8 +103,7 @@ public machine bytes32_eq(
     left: [u8; 32],
     right: [u8; 32]
 ) -> bool
-    reaches none
-{
+    reaches none {
     cmp_loop(@left[..], @right[..], 0u64)
 
     machine cmp_loop(
@@ -114,8 +113,7 @@ public machine bytes32_eq(
     ) -> bool
         reaches none
         requires left.length == 32u64 && right.length == 32u64 && byte_index <= 32u64
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             false -> true,
             true ->
@@ -131,8 +129,7 @@ machine read_bytes32(
     bytes: @[u8],
     start: u64
 ) -> [u8; 32]
-    requires bytes.length >= 32u64 && start <= bytes.length - 32u64
-{
+    requires bytes.length >= 32u64 && start <= bytes.length - 32u64 {
     let src: @[u8] = @bytes[start..(start + 32u64)];
     mutable out: [u8; 32] = |imp|::bytes32_zero();
     copy_loop(src, @mutable out, 0u64);
@@ -144,8 +141,7 @@ machine read_bytes32(
         byte_index: u64
     )
         requires src.length == 32u64 && byte_index <= 32u64
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             false -> {},
             true -> {
@@ -161,8 +157,7 @@ machine write_slice(
     dst_start: u64,
     src: @[u8]
 )
-    requires dst_start <= dst.length && src.length <= dst.length - dst_start
-{
+    requires dst_start <= dst.length && src.length <= dst.length - dst_start {
     copy_loop(dst, dst_start, src, 0u64);
 
     machine copy_loop(
@@ -172,8 +167,7 @@ machine write_slice(
         byte_index: u64
     )
         requires dst_start <= dst.length && src.length <= dst.length - dst_start && byte_index <= src.length
-        terminates by src.length - byte_index
-    {
+        terminates by src.length - byte_index {
         transition byte_index < src.length {
             false -> {},
             true -> {
@@ -199,8 +193,7 @@ machine magic_matches(
         byte_index: u64
     ) -> bool
         requires bytes.length >= expected.length && byte_index <= expected.length
-        terminates by expected.length - byte_index
-    {
+        terminates by expected.length - byte_index {
         transition byte_index < expected.length {
             false -> true,
             true ->
@@ -217,8 +210,7 @@ public machine compare_key32(
     left: [u8; 32],
     right: [u8; 32]
 ) -> i8
-    reaches none
-{
+    reaches none {
     cmp_loop(@left[..], @right[..], 0u64)
 
     machine cmp_loop(
@@ -228,8 +220,7 @@ public machine compare_key32(
     ) -> i8
         reaches none
         requires left.length == 32u64 && right.length == 32u64 && byte_index <= 32u64
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             false -> 0i8,
             true -> {
@@ -270,8 +261,7 @@ public machine package_interface_source_key(
         unit_index: u64
     )
         requires unit_index <= units.length
-        terminates by units.length - unit_index
-    {
+        terminates by units.length - unit_index {
         transition unit_index < units.length {
             false -> {},
             true -> {
@@ -308,8 +298,7 @@ public machine encoded_store_envelope_len(
     section6_len: u64,
     aligned_len: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     let fixed_bytes: u64 = STORE_HEADER_BYTES + STORE_TRAILER_BYTES;
     let max_payload: u64 = U64_MAX - fixed_bytes;
     transition {
@@ -330,8 +319,7 @@ public machine encode_store_envelope(
     aligned_bytes: @[u8],
     out: @mutable [u8]
 ) -> StoreEnvelopeEncodeResult
-    ensures result.written_bytes <= out.length
-{
+    ensures result.written_bytes <= out.length {
     let fixed_bytes: u64 = STORE_HEADER_BYTES + STORE_TRAILER_BYTES;
     let psisum_magic: [u8; 8] = PSISUM_MAGIC;
     let psialn_magic: [u8; 8] = PSIALN_MAGIC;
@@ -408,8 +396,7 @@ machine empty_verified_envelope(
     status: u8,
     detail_code: u64
 ) -> VerifiedEnvelopeSlice
-    reaches none
-{
+    reaches none {
     VerifiedEnvelopeSlice {
         status: status,
         detail_code: detail_code,
@@ -551,8 +538,7 @@ public machine verify_machine_summary_parity(
     aligned_machines: @[|imp|::ImportedMachineSummary],
     out_machines: @mutable [|imp|::ImportedMachineSummary]
 ) -> MachineParityResult
-    reaches none
-{
+    reaches none {
     transition {
         summary_machines.length != aligned_machines.length ->
             MachineParityResult {
@@ -573,8 +559,7 @@ public machine verify_machine_summary_parity(
         left: |imp|::ImportedMachineSummary,
         right: |imp|::ImportedMachineSummary
     ) -> bool
-        reaches none
-    {
+        reaches none {
         left.decl_id == right.decl_id && left.reaches_mask == right.reaches_mask && left.write_frame == right.write_frame && left.ret_lo == right.ret_lo
             && left.ret_hi == right.ret_hi && left.abi_hash == right.abi_hash && left.crashes_mask == right.crashes_mask && left.flags == right.flags
             && left.frame_bytes == right.frame_bytes && left.code_offset == right.code_offset && bytes32_eq(left.content_sha256, right.content_sha256)
@@ -588,8 +573,7 @@ public machine verify_machine_summary_parity(
     ) -> MachineParityResult
         reaches none
         requires summary_machines.length == aligned_machines.length && summary_machines.length <= out_machines.length && index <= summary_machines.length
-        terminates by summary_machines.length - index
-    {
+        terminates by summary_machines.length - index {
         transition index < summary_machines.length {
             false -> MachineParityResult {
                     status: STORE_OK,
@@ -624,8 +608,7 @@ public machine lookup_in_process_interface(
 ) -> InProcessLookupResult
     reaches none
     requires active_count <= slots.length
-    ensures result.slot_index <= active_count && (!result.found || result.slot_index < active_count)
-{
+    ensures result.slot_index <= active_count && (!result.found || result.slot_index < active_count) {
     search_loop(slots, package_key, 0u64, active_count)
 
     machine search_loop(
@@ -637,8 +620,7 @@ public machine lookup_in_process_interface(
         reaches none
         requires lower_bound <= upper_bound && upper_bound <= slots.length
         ensures result.slot_index <= upper_bound && (!result.found || result.slot_index < upper_bound)
-        terminates by upper_bound - lower_bound
-    {
+        terminates by upper_bound - lower_bound {
         transition lower_bound < upper_bound {
             false -> InProcessLookupResult { found: false, slot_index: lower_bound },
             true -> {
@@ -666,8 +648,7 @@ public machine insert_in_process_interface_sorted(
 ) -> u64
     reaches none
     requires active_count <= slots.length && slots.length > 0u64
-    ensures result <= slots.length
-{
+    ensures result <= slots.length {
     let probe: InProcessLookupResult = lookup_in_process_interface(@slots[..], active_count, slot.package_key);
     transition {
         probe.found && probe.slot_index < active_count -> {
@@ -697,8 +678,7 @@ public machine insert_in_process_interface_sorted(
     )
         reaches none
         requires position <= end_index && end_index < slots.length
-        terminates by end_index - position
-    {
+        terminates by end_index - position {
         transition position < end_index {
             false -> {},
             true -> {
@@ -715,8 +695,7 @@ public machine insert_in_process_interface_sorted(
     )
         reaches none
         requires cursor <= target_index && target_index < slots.length
-        terminates by target_index - cursor
-    {
+        terminates by target_index - cursor {
         transition cursor < target_index {
             false -> {},
             true -> {

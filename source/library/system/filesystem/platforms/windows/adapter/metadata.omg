@@ -25,6 +25,7 @@ machine windows_filesystem_kind(
         true -> reparse(reparse_tag),
         false -> ordinary(attributes)
     }
+
     machine reparse(
         tag: u32
     ) -> |filesystem|::FileKind {
@@ -33,6 +34,7 @@ machine windows_filesystem_kind(
             false -> |filesystem|::FileKind::Other
         }
     }
+
     machine ordinary(
         attributes: u32
     ) -> |filesystem|::FileKind {
@@ -50,6 +52,7 @@ machine windows_filesystem_metadata_result(
         |win_fs|::WindowsMetadataResult::Error { code } -> (|filesystem|::MetadataResult::Error { kind: |errors|::windows_filesystem_error(code) }),
         |win_fs|::WindowsMetadataResult::Value { metadata } -> value(metadata)
     }
+
     machine value(
         metadata: |win_fs|::WindowsFileMetadata
     ) -> |filesystem|::MetadataResult {
@@ -58,6 +61,7 @@ machine windows_filesystem_metadata_result(
             false -> (|filesystem|::MetadataResult::Error { kind: |filesystem|::ErrorKind::Other })
         }
     }
+
     machine valid(
         metadata: |win_fs|::WindowsFileMetadata
     ) -> |filesystem|::MetadataResult {
@@ -93,17 +97,16 @@ machine windows_filesystem_metadata(
     file: |filesystem|::File
 ) -> |filesystem|::MetadataResult
     reaches |authority|::FilesystemMetadataQuery
-    blocks?
-{
+    blocks? {
     transition file.handle != 0 {
         true -> blocks? query(file),
         false -> (|filesystem|::MetadataResult::Error { kind: |filesystem|::ErrorKind::BadDescriptor })
     }
+
     machine query(
         file: |filesystem|::File
     ) -> |filesystem|::MetadataResult
-        blocks?
-    {
+        blocks? {
         let outcome: |win_fs|::WindowsMetadataResult = blocks? |win_fs|::WindowsFilesystemHost::metadata(file.handle);
         windows_filesystem_metadata_result(outcome)
     }
@@ -114,8 +117,7 @@ machine windows_filesystem_metadata_path(
     no_follow: bool
 ) -> |filesystem|::MetadataResult
     reaches |authority|::FilesystemMetadataQuery
-    blocks?
-{
+    blocks? {
     let outcome: |win_fs|::WindowsMetadataResult = blocks? |win_fs|::WindowsFilesystemHost::read_metadata(path, no_follow);
     windows_filesystem_metadata_result(outcome)
 }
@@ -124,8 +126,7 @@ machine windows_filesystem_exists(
     path: @[u8] in |paths|::Path
 ) -> bool
     reaches |authority|::FilesystemMetadataQuery
-    blocks?
-{
+    blocks? {
     let outcome: |filesystem|::MetadataResult = blocks? windows_filesystem_metadata_path(path, false);
     transition outcome {
         |filesystem|::MetadataResult::Ok { meta } -> true,
@@ -137,13 +138,13 @@ machine windows_filesystem_try_exists(
     path: @[u8] in |paths|::Path
 ) -> |filesystem|::ExistsResult
     reaches |authority|::FilesystemMetadataQuery
-    blocks?
-{
+    blocks? {
     let outcome: |filesystem|::MetadataResult = blocks? windows_filesystem_metadata_path(path, false);
     transition outcome {
         |filesystem|::MetadataResult::Ok { meta } -> |filesystem|::ExistsResult::Yes,
         |filesystem|::MetadataResult::Error { kind } -> failed(kind)
     }
+
     machine failed(
         kind: |filesystem|::ErrorKind
     ) -> |filesystem|::ExistsResult {
@@ -172,6 +173,7 @@ machine windows_filesystem_encode_timestamp(
         true -> (WindowsTimestampEncoding::Error { kind: |filesystem|::ErrorKind::Unsupported }),
         false -> range(seconds)
     }
+
     machine range(
         seconds: i64
     ) -> WindowsTimestampEncoding {
@@ -180,11 +182,11 @@ machine windows_filesystem_encode_timestamp(
             false -> (WindowsTimestampEncoding::Error { kind: |filesystem|::ErrorKind::Unsupported })
         }
     }
+
     machine encode(
         seconds: i64
     ) -> WindowsTimestampEncoding
-        requires seconds > - 11644473600 && seconds <= 1833029933770
-    {
+        requires seconds > - 11644473600 && seconds <= 1833029933770 {
         let shifted: i64 = seconds + 11644473600;
         let ticks: u64 = (shifted as u64) * 10000000;
         WindowsTimestampEncoding::Ticks { value: ticks }
@@ -197,45 +199,44 @@ machine windows_filesystem_set_times(
     modified: i64
 ) -> |filesystem|::UnitResult
     reaches |authority|::FilesystemMetadataMutation
-    blocks?
-{
+    blocks? {
     transition file.handle != 0 {
         true -> blocks? access_time(file, accessed, modified),
         false -> (|filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::BadDescriptor })
     }
+
     machine access_time(
         file: |filesystem|::File,
         accessed: i64,
         modified: i64
     ) -> |filesystem|::UnitResult
-        blocks?
-    {
+        blocks? {
         let encoded: WindowsTimestampEncoding = windows_filesystem_encode_timestamp(accessed);
         transition encoded {
             WindowsTimestampEncoding::Error { kind } -> (|filesystem|::UnitResult::Error { kind: kind }),
             WindowsTimestampEncoding::Ticks { value } -> blocks? write_time(file, value, modified)
         }
     }
+
     machine write_time(
         file: |filesystem|::File,
         accessed: u64,
         modified: i64
     ) -> |filesystem|::UnitResult
-        blocks?
-    {
+        blocks? {
         let encoded: WindowsTimestampEncoding = windows_filesystem_encode_timestamp(modified);
         transition encoded {
             WindowsTimestampEncoding::Error { kind } -> (|filesystem|::UnitResult::Error { kind: kind }),
             WindowsTimestampEncoding::Ticks { value } -> blocks? update(file, accessed, value)
         }
     }
+
     machine update(
         file: |filesystem|::File,
         accessed: u64,
         modified: u64
     ) -> |filesystem|::UnitResult
-        blocks?
-    {
+        blocks? {
         let status: i32 = blocks? |win_fs|::WindowsFilesystemHost::set_file_time(file.handle, accessed, modified);
         |errors|::windows_filesystem_unit(status)
     }
@@ -248,19 +249,18 @@ machine windows_filesystem_set_permissions(
     permissions: |filesystem|::Permissions
 ) -> |filesystem|::UnitResult
     reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation
-    blocks?
-{
+    blocks? {
     transition permissions {
         |filesystem|::Permissions::Default -> blocks? update(path, false),
         |filesystem|::Permissions::Readonly { value } -> blocks? update(path, value),
         |filesystem|::Permissions::Posix { mode } -> (|filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::Unsupported })
     }
+
     machine update(
         path: @[u8] in |paths|::Path,
         readonly: bool
     ) -> |filesystem|::UnitResult
-        blocks?
-    {
+        blocks? {
         let status: i32 = blocks? |win_fs|::WindowsFilesystemHost::set_path_readonly(path, readonly);
         |errors|::windows_filesystem_unit(status)
     }
@@ -271,30 +271,29 @@ machine windows_filesystem_set_file_permissions(
     permissions: |filesystem|::Permissions
 ) -> |filesystem|::UnitResult
     reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation
-    blocks?
-{
+    blocks? {
     transition file.handle != 0 {
         true -> blocks? select(file, permissions),
         false -> (|filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::BadDescriptor })
     }
+
     machine select(
         file: |filesystem|::File,
         permissions: |filesystem|::Permissions
     ) -> |filesystem|::UnitResult
-        blocks?
-    {
+        blocks? {
         transition permissions {
             |filesystem|::Permissions::Default -> blocks? update(file, false),
             |filesystem|::Permissions::Readonly { value } -> blocks? update(file, value),
             |filesystem|::Permissions::Posix { mode } -> (|filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::Unsupported })
         }
     }
+
     machine update(
         file: |filesystem|::File,
         readonly: bool
     ) -> |filesystem|::UnitResult
-        blocks?
-    {
+        blocks? {
         let status: i32 = blocks? |win_fs|::WindowsFilesystemHost::set_handle_readonly(file.handle, readonly);
         |errors|::windows_filesystem_unit(status)
     }

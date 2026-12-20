@@ -9,13 +9,19 @@ public data Provider<R> {
 }
 
 public boundary trait ProviderLoader<R> {
-    machine load_provider(image: @[u8], description: @[u8]) -> Provider<R>
-    reaches none crashes? Trap;
+    machine load_provider(
+        image: @[u8],
+        description: @[u8]
+    ) -> Provider<R>
+        reaches none
+        crashes? Trap;
 }
 
 // Borrows the operation table `@'owner R` from `Provider<R>`. Any callable
 // read from it keeps the `'owner` borrow alive until its last use.
-public machine get<'owner, R>(provider: @'owner Provider<R>) -> @'owner R
-reaches none {
+public machine get<'owner, R>(
+    provider: @'owner Provider<R>
+) -> @'owner R
+    reaches none {
     @provider.operations
 }

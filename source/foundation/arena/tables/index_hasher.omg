@@ -89,8 +89,7 @@ public machine index_hasher_write_bytes(
         byte_position: u64
     ) -> IndexHasher
         requires byte_position <= bytes.length
-        terminates by bytes.length - byte_position
-    {
+        terminates by bytes.length - byte_position {
         let word_option: |cb|::OptU64 = |cb|::u64_at(bytes, byte_position);
         transition word_option.some && bytes.length - byte_position >= 8u64 {
             true -> chunk_loop(index_hasher_add(hasher, word_option.value), bytes, byte_position + 8u64),
@@ -114,8 +113,7 @@ public machine index_hasher_write_bytes(
         tail_index: u64
     )
         requires byte_position <= bytes.length && tail_index <= 8u64
-        terminates by 8u64 - tail_index
-    {
+        terminates by 8u64 - tail_index {
         transition byte_position < bytes.length && tail_index < 8u64 {
             true -> {
                 tail[tail_index] = bytes[byte_position];

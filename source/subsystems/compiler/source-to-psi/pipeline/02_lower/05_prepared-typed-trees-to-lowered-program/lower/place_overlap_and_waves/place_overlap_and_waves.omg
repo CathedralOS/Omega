@@ -67,7 +67,6 @@ public machine lookup_template_commitment(
     arena_index: u32,
     generation: u32
 ) -> u64
-    requires count <= entries.length
-{
+    requires count <= entries.length {
     |sw|::lookup_template_commitment(entries, count, arena_index, generation)
 }

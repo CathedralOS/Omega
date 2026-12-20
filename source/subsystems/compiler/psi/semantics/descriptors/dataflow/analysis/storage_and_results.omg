@@ -28,8 +28,7 @@ public data WriteTargetList [copy] {
 
 public machine write_target_empty(
 ) -> WriteTarget
-    ensures result.len == 0u64
-{
+    ensures result.len == 0u64 {
     WriteTarget {
         root: 0u64,
         len: 0u64,
@@ -73,8 +72,7 @@ machine leading_field_end_slice_loop(
     ensures result >= idx
     ensures result <= end
     ensures result <= kinds.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition (idx < end) {
         false -> idx,
         true -> {
@@ -89,8 +87,7 @@ machine leading_field_end_slice_loop(
 public machine leading_field_count_slice(
     kinds: @[u64]
 ) -> u64
-    ensures result <= kinds.length
-{
+    ensures result <= kinds.length {
     leading_field_end_slice_loop(kinds, 0u64, kinds.length)
 }
 
@@ -98,8 +95,7 @@ public machine truncate_to_field_prefix(
     wt: WriteTarget
 ) -> WriteTarget
     requires wt.len <= 4u64
-    ensures result.len <= 4u64
-{
+    ensures result.len <= 4u64 {
     let n: u64 = leading_field_count_slice(@wt.kinds[0u64..wt.len]);
     WriteTarget { root: wt.root, len: n, kinds: wt.kinds, ids: wt.ids }
 }
@@ -115,8 +111,7 @@ machine wt_prefix_slice_loop(
     requires other_kinds.length == other_ids.length
     requires prior_kinds.length <= other_kinds.length
     requires idx <= prior_kinds.length
-    terminates by prior_kinds.length - idx
-{
+    terminates by prior_kinds.length - idx {
     transition (idx < prior_kinds.length) {
         false -> true,
         true -> {
@@ -154,8 +149,7 @@ public machine write_target_contains(
     other: WriteTarget
 ) -> bool
     requires prior.len <= 4u64
-    requires other.len <= 4u64
-{
+    requires other.len <= 4u64 {
     write_target_contains_slices(
         prior.root,
         @prior.kinds[0u64..prior.len],
@@ -185,8 +179,7 @@ machine normalize_sorted_write_targets_slice_loop(
     requires seg_kinds.length == seg_ids.length
     requires prev_start <= prev_end
     requires prev_end <= seg_kinds.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     transition (idx == src.length) {
         true -> WriteTargetNormResult { ok: true, out_len: out_len },
         false -> {
@@ -279,8 +272,7 @@ machine normalize_dedup_loop(
     requires idx <= src.len
     requires out_len <= idx
     ensures result.len <= 4u64
-    terminates by src.len - idx
-{
+    terminates by src.len - idx {
     transition (idx < src.len) {
         false -> WriteTargetList { len: out_len, items: out_arr },
         true -> {
@@ -320,8 +312,7 @@ public machine normalize_sorted_write_targets(
     src: WriteTargetList
 ) -> WriteTargetList
     requires src.len <= 4u64
-    ensures result.len <= 4u64
-{
+    ensures result.len <= 4u64 {
     transition (src.len == 0u64) {
         true -> src,
         false -> {
@@ -345,8 +336,7 @@ machine local_backing_slice_loop(
     every_return: bool
 ) -> u64
     requires idx <= obs.length
-    terminates by obs.length - idx
-{
+    terminates by obs.length - idx {
     transition (idx < obs.length) {
         false -> {
             transition (every_return) {
@@ -379,8 +369,7 @@ public machine classify_local_return_backing(
     return_count: u64,
     obs: [ReturnSlotObservation; 4]
 ) -> u64
-    requires return_count <= 4u64
-{
+    requires return_count <= 4u64 {
     classify_local_return_backing_slice(@obs[0u64..return_count])
 }
 
@@ -398,8 +387,7 @@ public data PreparedFlowCache [copy] {
 
 public machine flow_cache_empty(
 ) -> PreparedFlowCache
-    ensures result.len == 0u64
-{
+    ensures result.len == 0u64 {
     PreparedFlowCache {
         len: 0u64,
         ids: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
@@ -419,8 +407,7 @@ machine cache_lower_bound_slice(
     requires lo <= limit
     requires span <= limit - lo
     ensures result <= limit
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> lo,
         false -> {
@@ -449,8 +436,7 @@ machine cache_shift_right_slices(
     requires cursor < ids.length
     requires cursor < handles.length
     requires pos <= cursor
-    terminates by cursor - pos
-{
+    terminates by cursor - pos {
     transition (cursor == pos) {
         true -> {},
         false -> {
@@ -550,8 +536,7 @@ public machine install_prepared_flow(
     handle: u64
 ) -> PreparedFlowCache
     requires cache.len <= 8u64
-    ensures result.len <= 8u64
-{
+    ensures result.len <= 8u64 {
     mutable ids: [u64; 8] = cache.ids;
     mutable handles: [u64; 8] = cache.handles;
     let res: PreparedFlowCacheSliceResult = install_prepared_flow_slices(@mutable ids[..], @mutable handles[..], cache.len, id, handle);
@@ -629,8 +614,7 @@ machine flow_table_clear_slots_slices(
     slot_index: u64
 )
     requires slot_index <= slots.length
-    terminates by slots.length - slot_index
-{
+    terminates by slots.length - slot_index {
     transition slot_index == slots.length {
         true -> {},
         false -> {
@@ -649,8 +633,7 @@ machine flow_table_place_slot_slices(
     requires slots.length > 0u64
     requires slot_index < slots.length
     requires probe_step <= slots.length
-    terminates by slots.length - probe_step
-{
+    terminates by slots.length - probe_step {
     transition probe_step == slots.length {
         true -> false,
         false ->
@@ -679,8 +662,7 @@ machine flow_table_rebuild_slots_slices_step(
     requires slots.length > 0u64
     requires row_count <= rows.length
     requires row_position <= row_count
-    terminates by row_count - row_position
-{
+    terminates by row_count - row_position {
     transition row_position == row_count {
         true -> true,
         false -> {
@@ -702,8 +684,7 @@ machine flow_table_find_linear_slices(
     requires row_count <= rows.length
     requires row_position <= row_count
     ensures result <= row_count
-    terminates by row_count - row_position
-{
+    terminates by row_count - row_position {
     transition row_position == row_count {
         true -> row_count,
         false ->
@@ -727,8 +708,7 @@ machine flow_table_find_open_slices(
     requires slot_index < slots.length
     requires probe_step <= slots.length
     ensures result <= row_count
-    terminates by slots.length - probe_step
-{
+    terminates by slots.length - probe_step {
     transition probe_step == slots.length {
         true -> row_count,
         false -> {
@@ -759,8 +739,7 @@ machine flow_table_find_row_slices(
     machine_id: u64
 ) -> u64
     requires row_count <= rows.length
-    ensures result <= row_count
-{
+    ensures result <= row_count {
     match using_open_slots && slots.length > 0u64 {
         true -> {
             let start_slot: u64 = prepared_flow_machine_hash(machine_id) % slots.length;

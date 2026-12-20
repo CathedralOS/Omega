@@ -139,8 +139,7 @@ public machine is_canonical_x86_64_nop_padding(
         padding_offset: u64
     ) -> bool
         requires padding_offset <= padding.length
-        terminates by padding.length - padding_offset
-    {
+        terminates by padding.length - padding_offset {
         let remaining_bytes: u64 = padding.length - padding_offset;
         transition remaining_bytes == 0u64 {
             true -> true,
@@ -253,8 +252,7 @@ machine is_strictly_ascending_u64(
         idx: u64
     ) -> bool
         requires idx >= 1u64 && idx <= xs.length
-        terminates by xs.length - idx
-    {
+        terminates by xs.length - idx {
         transition idx >= xs.length {
             true -> true,
             false ->
@@ -271,8 +269,7 @@ machine is_non_decreasing_u64(
     start: u64,
     end: u64
 ) -> bool
-    requires start <= end && end <= items.length
-{
+    requires start <= end && end <= items.length {
     match end - start <= 1u64 {
         true -> true,
         false -> scan(items, start + 1u64, end)
@@ -284,8 +281,7 @@ machine is_non_decreasing_u64(
         end: u64
     ) -> bool
         requires idx >= 1u64 && idx <= end && end <= xs.length
-        terminates by end - idx
-    {
+        terminates by end - idx {
         transition idx >= end {
             true -> true,
             false ->
@@ -308,8 +304,7 @@ machine u64_slice_all_unique(
         j: u64
     ) -> bool
         requires j <= xs.length
-        terminates by xs.length - j
-    {
+        terminates by xs.length - j {
         transition j >= xs.length {
             true -> true,
             false ->
@@ -325,8 +320,7 @@ machine u64_slice_all_unique(
         i: u64
     ) -> bool
         requires i <= xs.length
-        terminates by xs.length - i
-    {
+        terminates by xs.length - i {
         transition i >= xs.length {
             true -> true,
             false ->
@@ -354,8 +348,7 @@ machine sorted_machines_contains(
         target_machine: u64
     ) -> bool
         requires low_index <= sorted_machines.length && remaining_span <= sorted_machines.length - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span > 0u64 {
             false -> false,
             true -> {
@@ -530,8 +523,7 @@ machine collect_text_relocations_loop(
     span_count: @mutable u64
 )
     requires record_index <= sections.length
-    terminates by sections.length - record_index
-{
+    terminates by sections.length - record_index {
     transition record_index < sections.length && record_index < offsets.length && record_index < widths.length {
         true -> {
             match sections[record_index] == SECTION_TEXT {
@@ -571,8 +563,7 @@ machine relocation_spans_is_sorted_loop(
     idx: u64
 ) -> bool
     requires count <= spans.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx >= count {
         true -> true,
         false ->
@@ -589,8 +580,7 @@ machine relocation_spans_sift_down(
     heap_len: u64
 )
     requires heap_len <= spans.length && root < heap_len
-    terminates by heap_len - root
-{
+    terminates by heap_len - root {
     let remaining_after_root: u64 = (heap_len - root) - 1u64;
     transition root < remaining_after_root {
         true -> {
@@ -630,8 +620,7 @@ machine relocation_spans_heapify_loop(
     count: u64
 )
     requires count <= spans.length && idx <= count
-    terminates by idx
-{
+    terminates by idx {
     transition idx > 0u64 {
         true -> {
             let parent: u64 = idx - 1u64;
@@ -647,8 +636,7 @@ machine relocation_spans_extract_loop(
     end: u64
 )
     requires end <= spans.length
-    terminates by end
-{
+    terminates by end {
     transition end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
@@ -667,8 +655,7 @@ machine sort_relocation_spans_loop(
     span_count: u64,
     _slot_index: u64
 )
-    requires _slot_index <= span_count
-{
+    requires _slot_index <= span_count {
     let count: u64 = match span_count <= spans.length {
         true -> span_count,
         false -> spans.length
@@ -689,8 +676,7 @@ machine accumulate_prefix_max_end_loop(
     running_max: u64
 )
     requires slot_index <= span_count
-    terminates by span_count - slot_index
-{
+    terminates by span_count - slot_index {
     transition slot_index < span_count && slot_index < spans.length {
         true -> {
             let entry: IndexedTextRelocationSpan = spans[slot_index];
@@ -755,8 +741,7 @@ public machine try_build_text_relocation_spans(
         text_count: u64
     ) -> RelocationSpanBuildResult
         requires sections.length == offsets.length && sections.length == widths.length && idx <= sections.length && text_count <= cap
-        terminates by sections.length - idx
-    {
+        terminates by sections.length - idx {
         transition idx < sections.length {
             false -> RelocationSpanBuildResult { ok: true, span_count: text_count },
             true -> {
@@ -789,8 +774,7 @@ machine relocation_spans_are_canonical(
     spans: @[IndexedTextRelocationSpan],
     count: u64
 ) -> bool
-    requires count <= spans.length
-{
+    requires count <= spans.length {
     scan(spans, count, 0u64)
 
     machine scan(
@@ -799,8 +783,7 @@ machine relocation_spans_are_canonical(
         idx: u64
     ) -> bool
         requires idx <= count && count <= xs.length
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             false -> true,
             true -> {
@@ -832,8 +815,7 @@ machine partition_relocation_start_lt_loop(
     steps_left: u64
 ) -> u64
     ensures result <= spans.length
-    terminates by steps_left
-{
+    terminates by steps_left {
     match steps_left > 0u64 && lo < hi && hi <= spans.length {
         false ->
             match lo <= spans.length {
@@ -884,8 +866,7 @@ machine linear_find_machine_loop(
     slot_index: u64
 ) -> u64
     requires slot_index <= function_machines.length
-    terminates by function_machines.length - slot_index
-{
+    terminates by function_machines.length - slot_index {
     match slot_index < function_machines.length {
         false -> function_machines.length,
         true ->
@@ -921,8 +902,7 @@ machine ordinal_lower_bound_loop(
     steps_left: u64
 ) -> u64
     ensures result <= ordinals.length
-    terminates by steps_left
-{
+    terminates by steps_left {
     match steps_left > 0u64 && lo < hi && hi <= ordinals.length {
         false ->
             match lo <= ordinals.length {
@@ -947,8 +927,7 @@ machine ordinal_upper_bound_loop(
     steps_left: u64
 ) -> u64
     ensures result <= ordinals.length
-    terminates by steps_left
-{
+    terminates by steps_left {
     match steps_left > 0u64 && lo < hi && hi <= ordinals.length {
         false ->
             match lo <= ordinals.length {

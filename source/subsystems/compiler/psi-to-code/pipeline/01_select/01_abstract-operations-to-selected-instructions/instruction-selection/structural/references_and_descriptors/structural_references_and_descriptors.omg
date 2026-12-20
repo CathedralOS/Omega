@@ -88,8 +88,7 @@ public machine plan_descriptor_table_op(
     entries: u64,
     has_x86_target: bool
 ) -> DescriptorTablePlan
-    requires entries <= 8192u64
-{
+    requires entries <= 8192u64 {
     match has_x86_target {
         false ->
             DescriptorTablePlan {
@@ -223,8 +222,7 @@ machine validate_pointer_chase_loop(
     leaf_index: u64
 ) -> PointerChaseResult
     requires idx <= slots.length
-    terminates by slots.length - idx
-{
+    terminates by slots.length - idx {
     match idx >= slots.length {
         true -> PointerChaseResult {
                 valid: true,
@@ -278,8 +276,7 @@ public machine plan_descriptor_backing(
     displacement: u64
 ) -> DescriptorBackingPlan
     requires owned_elements_offset <= 65536u64
-    requires displacement <= 65536u64
-{
+    requires displacement <= 65536u64 {
     match path_empty && has_completed_view {
         true -> DescriptorBackingPlan {
                 kind: DescriptorBackingKind::CompletedViewFastPath,
@@ -471,8 +468,7 @@ public machine plan_scaled_stride_action(
         requires shift_count <= 64u64
         requires remaining_steps <= 64u64
         requires shift_count + remaining_steps <= 64u64
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition remaining_steps > 0u64 {
             false -> shift_count,
             true ->

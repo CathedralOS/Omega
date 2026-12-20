@@ -10,8 +10,7 @@ public trait SuspensionLoansTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -21,16 +20,14 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_argument_classification_and_backing_roots()
     satisfies SuspensionLoansTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1) Explicit Referent takes priority -> Carrier at last Referent index (1)
     let ref_path: [|sl|::ArgPathSeg; 3] = [
         |sl|::ArgPathSeg { kind: |sl|::SEG_FIELD, prefix_is_view: false },
@@ -137,8 +134,7 @@ public machine test_argument_classification_and_backing_roots()
 
 public machine test_birth_emission_common_backing_and_joins()
     satisfies SuspensionLoansTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Birth 0: DirectOwner(10)
     // Birth 1: DirectOwner(10) (same owner!)
     // Birth 2: Incoming(20)
@@ -346,8 +342,7 @@ public machine test_birth_emission_common_backing_and_joins()
 
 public machine test_flat_surviving_birth_index_and_transport()
     satisfies SuspensionLoansTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Unsorted entries with duplicates across positions and locations.
     mutable entries: [|sl|::SurvivingEntry; 6] = [
         |sl|::SurvivingEntry { pos: 2u64, loc: 20u64, birth_idx: 3u64 },
@@ -384,8 +379,7 @@ public machine test_flat_surviving_birth_index_and_transport()
 
 public machine test_suspension_loans_entrypoints_wiring()
     satisfies SuspensionLoansTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable entries: [|sl|::SurvivingEntry; 2] = [
         |sl|::SurvivingEntry { pos: 1u64, loc: 10u64, birth_idx: 0u64 },
         |sl|::SurvivingEntry { pos: 1u64, loc: 10u64, birth_idx: 0u64 }
@@ -441,8 +435,7 @@ machine fill_unbounded_births24(
     idx: u64
 )
     requires births.length == 24u64 && surviving.length == 23u64 && idx <= 24u64
-    terminates by 24u64 - idx
-{
+    terminates by 24u64 - idx {
     // 20 direct-owner roots (births 0..19 -> owners 100..119),
     // 1 joined DescriptorTransfer (birth 20, 20 suppliers at pos=1, loc=50 -> exceeds MAX_BIRTHS = 16!),
     // 3 chained reborrows (births 21, 22, 23).
@@ -501,8 +494,7 @@ machine fill_unbounded_births24(
 
 public machine test_unbounded_suspension_loans_past_16_births()
     satisfies SuspensionLoansTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable births24: [|sl|::BirthNode; 24];
     mutable surv23: [|sl|::SurvivingEntry; 23];
     fill_unbounded_births24(@mutable births24[..], @mutable surv23[..], 0u64);

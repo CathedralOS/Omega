@@ -10,15 +10,13 @@ public const PRED_COUNT: u64 = 4u64;
 public machine pred_is_valid_utf8(
     bytes: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     check_at(bytes, 0u64)
 
     machine is_cont(
         b: u8
     ) -> bool
-        reaches none
-    {
+        reaches none {
         (b & 0xC0u8) == 0x80u8
     }
 
@@ -28,8 +26,7 @@ public machine pred_is_valid_utf8(
     ) -> bool
         requires idx <= bytes.length
         reaches none
-        terminates by bytes.length - idx
-    {
+        terminates by bytes.length - idx {
         transition idx >= bytes.length {
             true -> true,
             _ -> {
@@ -113,8 +110,7 @@ public machine pred_is_valid_utf8(
 machine has_no_nul(
     bytes: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     scan(bytes, 0u64)
 
     machine scan(
@@ -123,8 +119,7 @@ machine has_no_nul(
     ) -> bool
         requires idx <= bytes.length
         reaches none
-        terminates by bytes.length - idx
-    {
+        terminates by bytes.length - idx {
         transition {
             idx >= bytes.length -> true,
             bytes[idx] == 0u8 -> false,
@@ -136,8 +131,7 @@ machine has_no_nul(
 machine is_ascii_only(
     bytes: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     scan(bytes, 0u64)
 
     machine scan(
@@ -146,8 +140,7 @@ machine is_ascii_only(
     ) -> bool
         requires idx <= bytes.length
         reaches none
-        terminates by bytes.length - idx
-    {
+        terminates by bytes.length - idx {
         transition {
             idx >= bytes.length -> true,
             bytes[idx] >= 128u8 -> false,
@@ -160,8 +153,7 @@ public machine pred_holds_for(
     predicate: u8,
     bytes: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition {
         predicate == PRED_VALID_UTF8 -> pred_is_valid_utf8(bytes),
         predicate == PRED_NO_NUL -> has_no_nul(bytes),
@@ -174,16 +166,14 @@ public machine pred_holds_for(
 public machine pred_is_concat_preserving(
     predicate: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     predicate <= PRED_NON_EMPTY
 }
 
 public machine pred_is_subslice_preserving(
     predicate: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     predicate == PRED_NO_NUL || predicate == PRED_ASCII_ONLY
 }
 
@@ -191,16 +181,14 @@ public machine pred_implies(
     a: u8,
     b: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     a == b || (a == PRED_ASCII_ONLY && b == PRED_VALID_UTF8)
 }
 
 public machine pred_mask_bit(
     predicate: u8
 ) -> u8
-    reaches none
-{
+    reaches none {
     transition {
         predicate == PRED_VALID_UTF8 -> 1u8,
         predicate == PRED_NO_NUL -> 2u8,
@@ -214,7 +202,6 @@ public machine pred_in_mask(
     mask: u8,
     predicate: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     (mask & pred_mask_bit(predicate)) != 0u8
 }

@@ -82,8 +82,7 @@ machine admit_machine(
     symbol: u32,
     declaration: |machines|::Machine
 ) -> |receiver|::SourceReceiverOutcome
-    requires symbol > 0 && (symbol as u64) <= |symbols|::MAX_SYMBOLS
-{
+    requires symbol > 0 && (symbol as u64) <= |symbols|::MAX_SYMBOLS {
     let slot: u64 = (symbol - 1) as u64;
     let parent: u32 = resolved.symbol_parent[slot];
     let kind: u64 = parent_kind(resolved, parent as u64);

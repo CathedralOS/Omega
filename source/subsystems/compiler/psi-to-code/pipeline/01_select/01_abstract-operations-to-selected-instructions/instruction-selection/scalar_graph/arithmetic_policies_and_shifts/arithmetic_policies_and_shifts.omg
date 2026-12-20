@@ -204,8 +204,7 @@ public machine saturation_maximum(
     signed: bool,
     bits: u64
 ) -> u64
-    requires bits >= 1 && bits <= 63
-{
+    requires bits >= 1 && bits <= 63 {
     let magnitude_bits: u64 = match signed {
         true -> bits - 1,
         false -> bits
@@ -218,8 +217,7 @@ public machine clamp_saturating_word(
     signed: bool,
     bits: u64
 ) -> u64
-    requires bits >= 1u64 && bits <= 63u64
-{
+    requires bits >= 1u64 && bits <= 63u64 {
     let maximum: u64 = saturation_maximum(signed, bits);
     let after_min: u64 = match signed {
         true -> {

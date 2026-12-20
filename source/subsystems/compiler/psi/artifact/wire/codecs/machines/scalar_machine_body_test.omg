@@ -48,8 +48,7 @@ machine require_true(
     value: bool
 )
     ensures value
-    crashes? Trap
-{
+    crashes? Trap {
     match value {
         true -> {},
         _ -> {
@@ -61,8 +60,7 @@ machine require_true(
 machine tick_bytes(
     output: @mutable [u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // Checked declaration.
     require_true(|bytes|::write_bytes(
         output,
@@ -147,8 +145,7 @@ machine decode_row(
 // zero.psi SHA-256 8679843d394ff5d59266f3706820a54b1903d67ef4fc576bb65f6416218d3a2d
 public machine test_rust_machine_selection_and_runtime_calls()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let selected: @[u8] = "\x01\0\0\0\0\0\0\0\0\0\x01\x01\0\0\0\0\0\0\0\x04\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x8a\x01\0\0\0\0\0\0\0\0";
     let invoked: @[u8] = "\x03\0\0\0\0\0\0\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x01\x20\0\0\0\0\0\0\0\0\0\x8b\x01\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
     let unit: @[u8] = "\x02\0\0\0\0\0\0\0\0\0\0\x8b\x01\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
@@ -264,8 +261,7 @@ public machine test_rust_machine_selection_and_runtime_calls()
         expected: @[u8],
         output: @mutable [u8]
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         let written: |bytes|::WriteResult = |body|::write_operation(actuals, output, 0, op);
         require_true(written.ok && written.next_pos == expected.length);
         compare(output, expected, 0)
@@ -278,8 +274,7 @@ public machine test_rust_machine_selection_and_runtime_calls()
     )
         requires index <= expected.length
         terminates by expected.length - index
-        crashes? Trap
-    {
+        crashes? Trap {
         transition {
             index == expected.length -> {},
             index >= actual.length || actual[index] != expected[index] -> {
@@ -292,8 +287,7 @@ public machine test_rust_machine_selection_and_runtime_calls()
 
 public machine test_unit_result_matches_the_terminator()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable scalar_bytes: [u8; 466];
     tick_bytes(@mutable scalar_bytes[..]);
     mutable unit_bytes: [u8; 438];
@@ -319,8 +313,7 @@ public machine test_unit_result_matches_the_terminator()
 // SHA-256 f5c44a240c429df56ab4a4bc471b33b1f955723cdba5129c88ae2ff8ccf3b75b.
 public machine test_invoke_no_normal_keeps_its_edge_and_checks_the_callee()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable wire: [u8; 376];
     require_true(|bytes|::write_bytes(
         @mutable wire[..],
@@ -452,8 +445,7 @@ public machine test_invoke_no_normal_keeps_its_edge_and_checks_the_callee()
 // Checked declaration 56595..56654 and machine 97502..97911.
 public machine test_rust_trapping_shift_preserves_the_primitive()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable encoded: [u8; 468];
     require_true(|bytes|::write_bytes(
         @mutable encoded[..],
@@ -588,8 +580,7 @@ public machine test_rust_trapping_shift_preserves_the_primitive()
 
 public machine test_cleanup_and_arrivals_keep_distinct_place_words()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable locals: |homes|::Locals;
     locals.count = |sets|::CAPACITY;
     locals.slots[0].order = 1;
@@ -624,8 +615,7 @@ public machine test_cleanup_and_arrivals_keep_distinct_place_words()
 
 public machine test_block_parameter_uses_its_declared_position_and_record_layout()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable locals: |homes|::Locals;
     locals.count = 2;
     locals.wire_base = 7;
@@ -666,8 +656,7 @@ public machine test_block_parameter_uses_its_declared_position_and_record_layout
 
 public machine test_sum_parameter_owns_distinct_case_evidence()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable locals: |homes|::Locals;
     locals.count = 2;
     locals.closed = true;
@@ -702,8 +691,7 @@ public machine test_sum_parameter_owns_distinct_case_evidence()
 
 public machine test_case_identity_tracks_the_live_place_across_moves_and_joins()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable locals: |homes|::Locals;
     locals.count = 4;
     locals.case_count = 2;
@@ -746,8 +734,7 @@ public machine test_case_identity_tracks_the_live_place_across_moves_and_joins()
 
 public machine test_sum_payload_needs_one_surviving_case_on_every_incoming_edge()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable locals: |homes|::Locals;
     locals.count = 1;
     locals.copies = |sets|::single(1);
@@ -795,8 +782,7 @@ public machine test_sum_payload_needs_one_surviving_case_on_every_incoming_edge(
 
 public machine test_field_copy_cannot_escape_the_selected_member()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable locals: |homes|::Locals;
     locals.count = 1;
     locals.slots[0] = |homes|::Place {
@@ -854,8 +840,7 @@ public machine test_field_copy_cannot_escape_the_selected_member()
 
 public machine test_structural_case_resolves_named_payloads_and_refines_each_edge()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Empty path and two arms. Edge 4 selects case 9 and forwards its
     // two leaves in reverse declaration order. Edge 5 selects case 7.
     mutable wire: [u8; 106];
@@ -921,8 +906,7 @@ public machine test_structural_case_resolves_named_payloads_and_refines_each_edg
 
 public machine test_copy_retains_the_selected_sum_and_keeps_distinct_case_rows()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable locals: |homes|::Locals;
     locals.count = 3;
     locals.case_count = 6;
@@ -972,8 +956,7 @@ public machine test_copy_retains_the_selected_sum_and_keeps_distinct_case_rows()
 
 public machine test_record_availability_at_sibling_returns_and_joins()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable locals: |homes|::Locals;
     locals.count = 3;
     locals.ordered = true;
@@ -1019,8 +1002,7 @@ public machine test_record_availability_at_sibling_returns_and_joins()
 
 public machine test_block_arrivals_agree_on_the_live_affine_root()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable locals: |homes|::Locals;
     locals.count = 1;
     locals.slots[0] = |homes|::Place {
@@ -1047,8 +1029,7 @@ public machine test_block_arrivals_agree_on_the_live_affine_root()
 
 public machine test_owned_calls_retire_only_the_live_copy_on_their_edge()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable locals: |homes|::Locals;
     locals.count = 2;
     locals.closed = true;
@@ -1091,8 +1072,7 @@ public machine test_owned_calls_retire_only_the_live_copy_on_their_edge()
 
 public machine test_cleanup_tracks_each_owner_and_checks_establishment_order()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable locals: |homes|::Locals;
     locals.count = 64;
     locals.slots[63] = |homes|::Place {
@@ -1152,8 +1132,7 @@ public machine test_cleanup_tracks_each_owner_and_checks_establishment_order()
 
 public machine test_shared_address_demand_reaches_only_the_forwarded_argument()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable links: |inputs|::LoanLinks;
     mutable records: |inputs|::Table;
     let shared: |inputs|::Input = |inputs|::Input {
@@ -1189,8 +1168,7 @@ public machine test_shared_address_demand_reaches_only_the_forwarded_argument()
 
 public machine test_shared_record_signature_retains_the_declared_referent_and_region()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable ids: [|names|::IdentitySlot; 3];
     ids[1] = |names|::IdentitySlot { start: 0, end: 3 };
     ids[2] = |names|::IdentitySlot { start: 3, end: 44 };
@@ -1221,8 +1199,7 @@ public machine test_shared_record_signature_retains_the_declared_referent_and_re
 
 public machine test_forwarded_writes_translate_by_place_and_field()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let loan: u8 = |tags|::ACCESS_MUTABLE_BORROW;
     mutable table: |inputs|::Table;
     mutable parameters: |inputs|::Span;
@@ -1247,8 +1224,7 @@ public machine test_forwarded_writes_translate_by_place_and_field()
 
 public machine test_primitive_homes_use_checked_scalar_slots()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Hosted Psi f046d513e283450911b19702f3d44c7f7c2743af0b2fb7035a52ae7781bf43a3
     // take(flag: @mutable u64) -> u64 { let old: u64 = $flag; $flag = 1u64; old }
     // main establishes a mutable zero and passes it to take. Retain the
@@ -1478,8 +1454,7 @@ public machine test_primitive_homes_use_checked_scalar_slots()
 
 public machine test_mutable_records_require_matching_access_region_and_exclusive_use()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let shared: u8 = |tags|::ACCESS_SHARED_BORROW;
     let exclusive: u8 = |tags|::ACCESS_MUTABLE_BORROW;
     let owned: u8 = |tags|::ACCESS_OWNED;
@@ -1530,8 +1505,7 @@ public machine test_mutable_records_require_matching_access_region_and_exclusive
 
 public machine test_alignment_keeps_the_live_place_and_checks_shared_access()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable source: [u8; 13];
     source[0] = 8;
     source[8] = |tags|::ACCESS_SHARED_BORROW;
@@ -1585,8 +1559,7 @@ public machine test_alignment_keeps_the_live_place_and_checks_shared_access()
 
 public machine test_runtime_projection_keeps_the_value_and_obligation_separate()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable source: [u8; 29];
     source[0] = 1;
     source[8] = 1;
@@ -1619,8 +1592,7 @@ public machine test_runtime_projection_keeps_the_value_and_obligation_separate()
 
 public machine test_shared_byte_read_keeps_the_index_measurement_and_obligation()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bytes: [u8; 37];
     bytes[0] = 1;
     bytes[8] = |tags|::ACCESS_SHARED_BORROW;
@@ -1653,8 +1625,7 @@ public machine test_shared_byte_read_keeps_the_index_measurement_and_obligation(
 
 public machine test_borrowed_byte_measure_uses_the_live_descriptor_count()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable source: [u8; 13];
     source[0] = 1;
     source[8] = |tags|::ACCESS_SHARED_BORROW;
@@ -1685,8 +1656,7 @@ public machine test_borrowed_byte_measure_uses_the_live_descriptor_count()
 
 public machine test_scalar_array_calls_preserve_shared_borrows()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable locals: |homes|::Locals;
     locals.count = 1;
     locals.slots[0] = |homes|::Place {
@@ -1715,8 +1685,7 @@ public machine test_scalar_array_calls_preserve_shared_borrows()
 
 public machine test_length_requires_a_live_array_and_shared_access()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable source: [u8; 13];
     source[0] = 1;
     source[8] = |tags|::ACCESS_SHARED_BORROW;
@@ -1762,8 +1731,7 @@ public machine test_length_requires_a_live_array_and_shared_access()
 
 public machine test_integer_constant_wire_bounds()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable row: [u8; 18];
     let first: |body|::ScalarValue = |body|::ScalarValue { id: 1, scalar_type: |body|::unsigned_type(128) };
     mutable op: |body|::ScalarOperation = |body|::integer_constant(1, first, 0, 2);
@@ -1789,8 +1757,7 @@ public machine test_integer_constant_wire_bounds()
 
 public machine test_operation_preserves_each_proof_bundle_byte()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let digest: [u8; 32] = [
         0,
         1,
@@ -1838,8 +1805,7 @@ public machine test_operation_preserves_each_proof_bundle_byte()
         index: u64
     ) -> bool
         requires index <= 32
-        terminates by 32 - index
-    {
+        terminates by 32 - index {
         transition {
             index == 32 -> true,
             expected[index] != actual[index] -> false,
@@ -1854,8 +1820,7 @@ public machine test_operation_preserves_each_proof_bundle_byte()
 // Checked declaration 56650..56709 and machine 97568..98595.
 public machine test_integer_operations_keep_their_safety_obligations()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable encoded: [u8; 1086];
     require_true(|bytes|::write_bytes(
         @mutable encoded[..],
@@ -1991,8 +1956,7 @@ public machine test_integer_operations_keep_their_safety_obligations()
     )
         requires operations.length >= 14 && index >= 2 && index <= 14
         terminates by 14 - index
-        crashes? Trap
-    {
+        crashes? Trap {
         transition index < 14 {
             true -> {
                 let operation: |body|::ScalarOperation = operations[index];
@@ -2008,8 +1972,7 @@ public machine test_integer_operations_keep_their_safety_obligations()
 
 public machine test_scalar_operand_types()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let word: |body|::ScalarType = |body|::unsigned_type(13);
     let signed: |body|::ScalarType = |body|::signed_type(64);
     let flag: |body|::ScalarType = |body|::boolean_type();
@@ -2049,8 +2012,7 @@ public machine test_scalar_operand_types()
 // The same two slices differ only in the promise and both commitment copies.
 public machine test_rust_termination_opt_out()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable encoded: [u8; 466];
     tick_bytes(@mutable encoded[..]);
     let commitment: [u8; 32] = "\xce\xae\x38\x5e\x80\x4a\xec\x24\xd1\x59\x10\x1f\x23\x54\x42\x56\x22\x14\xd8\xb7\xb9\x56\x70\xc2\x91\xb2\xf1\x40\x90\x63\xc1\xbf";
@@ -2070,8 +2032,7 @@ public machine test_rust_termination_opt_out()
 // Join declaration 1791..1854 and machine 3297..4098 of its semantic section.
 public machine test_rust_folded_self_call()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable encoded: [u8; 862];
     require_true(|bytes|::write_bytes(
         @mutable encoded[..],
@@ -2165,8 +2126,7 @@ public machine test_rust_folded_self_call()
 // bytes and 915 machine bytes from that artifact.
 public machine test_rust_folded_mutual_call()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable encoded: [u8; 978];
     require_true(|bytes|::write_bytes(
         @mutable encoded[..],
@@ -2271,8 +2231,7 @@ public machine test_rust_folded_mutual_call()
 
 public machine test_rust_ensures_result_bound()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Rust PSIART for guard(x: u8) -> u8 ensures result <= 4u8 { 4u8 }.
     // SHA-256 f7f7f170f64844ba67d6570582da56678fcb86d23baaf82e046f2ec32e84da8c.
     // Checked declaration 57675..57738, machine 99509..99918.
@@ -2372,8 +2331,7 @@ public machine test_rust_ensures_result_bound()
 
 public machine test_rust_minimum_result_bound()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Rust PSIART for guard(x: u8) -> u8 ensures result >= 0u8 { x }.
     // SHA-256 b2495fd0c6fba75818ca7eb9593228c2ed26b866edacc0cf531c4847de996c54.
     // Checked declaration 57675..57738, machine 99509..99868.
@@ -2421,8 +2379,7 @@ public machine test_rust_minimum_result_bound()
 
 public machine test_rust_identity_result_bound()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Rust PSIART for guard(x: u8) -> u8 ensures result <= 255u8 { x }.
     // SHA-256 b525c74c02b80dae02cda858f51186f5c25efa2e67393c3bbfb866fb316c9442.
     // Checked declaration 57675..57738, machine 99509..99868.
@@ -2505,8 +2462,7 @@ public machine test_rust_identity_result_bound()
 
 public machine test_checked_rust_machine()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable encoded: [u8; 466];
     tick_bytes(@mutable encoded[..]);
     mutable table: |body|::ScalarBlocks;
@@ -2591,8 +2547,7 @@ public machine test_checked_rust_machine()
 // Checked declaration 56595..56654 followed by machine 97573..98453.
 public machine test_guarded_crash_requires_visible_boolean_values()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable encoded: [u8; 939];
     require_true(|bytes|::write_bytes(
         @mutable encoded[..],
@@ -2736,8 +2691,7 @@ public machine test_guarded_crash_requires_visible_boolean_values()
         table: @mutable |body|::ScalarBlocks
     )
         requires template.length == 939
-        crashes? Trap
-    {
+        crashes? Trap {
         mutable out: [u8; 1200];
         require_true(|bytes|::write_bytes(@mutable out[..], 0, @template[..106]).ok);
         let flag: |body|::ScalarType = |body|::boolean_type();
@@ -2846,8 +2800,7 @@ public machine test_guarded_crash_requires_visible_boolean_values()
         reverse: bool
     ) -> bool
         requires template.length == 939
-        crashes? Trap
-    {
+        crashes? Trap {
         mutable out: [u8; 939];
         require_true(|bytes|::write_bytes(@mutable out[..], 0, @template[..106]).ok);
         let flag: |body|::ScalarType = |body|::boolean_type();
@@ -2954,8 +2907,7 @@ public machine test_guarded_crash_requires_visible_boolean_values()
 // Its sole invariant is Equal(Value(7, Boolean), Boolean(true)).
 public machine test_literal_arrival()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Header 2 binds u64 value 2. Edge 1 must establish value 2 < 4.
     mutable proof: [u8; 87];
     require_true(|bytes|::write_bytes(
@@ -3089,8 +3041,7 @@ public machine test_literal_arrival()
 
 public machine test_dispatch_arrival()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable proof: [u8; 65];
     require_true(|bytes|::write_bytes(
         @mutable proof[..],
@@ -3301,8 +3252,7 @@ public machine test_dispatch_arrival()
 
 public machine test_forwarded_reference_origins_use_checked_argument_order()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let params: |inputs|::Span = |inputs|::Span { count: 2, .. };
     let args: |inputs|::Span = |inputs|::Span { first: 2, count: 2, .. };
     mutable table: |inputs|::Table;
@@ -3338,8 +3288,7 @@ public machine test_forwarded_reference_origins_use_checked_argument_order()
 
 public machine test_write_only_loans_allow_replacement_without_read_access()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let write: u8 = |tags|::ACCESS_WRITE_ONLY_BORROW;
     let shared: u8 = |tags|::ACCESS_SHARED_BORROW;
     let exclusive: u8 = |tags|::ACCESS_MUTABLE_BORROW;
@@ -3425,8 +3374,7 @@ public machine test_write_only_loans_allow_replacement_without_read_access()
 
 public machine test_returned_reference_checks_the_exact_borrow_and_ends_once()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable locals: |homes|::Locals;
     locals.wire_base = 6;
     locals.count = 4;
@@ -3498,8 +3446,7 @@ public machine test_returned_reference_checks_the_exact_borrow_and_ends_once()
 
 public machine test_call_compares_all_structural_result_fields_in_declaration_order()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable blocks: |body|::ScalarBlocks;
     blocks.count = 1;
     blocks.rows[0] = |body|::ScalarBlock { id: 1, op_count: 1, .. };
@@ -3530,8 +3477,7 @@ public machine test_call_compares_all_structural_result_fields_in_declaration_or
 
 public machine test_normal_bound_uses_only_the_guard_reaching_each_return()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let word: |body|::ScalarType = |body|::unsigned_type(32);
     let params: [|body|::ScalarValue; 1] = [|body|::ScalarValue { id: 1, scalar_type: word }];
     let literal: |ranges|::ScalarInterval = |ranges|::ScalarInterval { valid: true, ty: word, lo: 10, hi: 10, .. };
@@ -3608,8 +3554,7 @@ public machine test_normal_bound_uses_only_the_guard_reaching_each_return()
 // are v1 <= 63 and 40 <= v1. The caller has no entry assumptions.
 public machine test_call_uses_only_the_guard_proved_on_this_path()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let requirements: [u8; 94] = "\x01\0\0\0\x06\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x02\x40\0\x01\0\0\0\x03\x02\x40\0\x02\x3f\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x06\x01\0\0\0\x03\x02\x40\0\x02\x28\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x02\x40\0";
     let word: |body|::ScalarType = |body|::unsigned_type(64);
     let flag: |body|::ScalarType = |body|::boolean_type();
@@ -3725,8 +3670,7 @@ public machine test_call_uses_only_the_guard_proved_on_this_path()
 
 public machine test_field_interval_tracks_the_current_scalar_in_this_block()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let word: |body|::ScalarType = |body|::unsigned_type(32);
     mutable table: |body|::ScalarBlocks;
     |body|::reset_blocks(@mutable table);
@@ -3824,8 +3768,7 @@ public machine test_field_interval_tracks_the_current_scalar_in_this_block()
 
 public machine test_return_bound_includes_every_argument_at_the_join_position()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let word: |body|::ScalarType = |body|::unsigned_type(32);
     let params: [|body|::ScalarValue; 1] = [|body|::ScalarValue { id: 1, scalar_type: |body|::boolean_type() }];
     mutable ops: [|body|::ScalarOperation; 2];
@@ -3934,8 +3877,7 @@ public machine test_return_bound_includes_every_argument_at_the_join_position()
 // the body so either list can be changed without changing the expectation.
 public machine test_native_service_reach_matches_both_contract_lists()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable tick: [u8; 466];
     tick_bytes(@mutable tick[..]);
     mutable raw: [u8; 498];
@@ -4032,8 +3974,7 @@ public machine test_native_service_reach_matches_both_contract_lists()
 // parameter but require different result constructors.
 public machine test_rust_case_guarantee_follows_each_return()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable raw: [u8; 137];
     require_true(|bytes|::write_bytes(
         @mutable raw[..],
@@ -4091,8 +4032,7 @@ public machine test_rust_case_guarantee_follows_each_return()
 // carrier to check overflow and operand types in the same term table.
 public machine test_closed_integer_terms_follow_the_declared_carrier()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable wire: [u8; 88];
     require_true(|bytes|::write_bytes(
         @mutable wire[..],
@@ -4141,8 +4081,7 @@ public machine test_closed_integer_terms_follow_the_declared_carrier()
 // payload. Ready carries field 1 with the upper bound 50.
 public machine test_sum_requirement_binds_only_the_selected_payload()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable clauses: [u8; 140];
     require_true(|bytes|::write_bytes(
         @mutable clauses[..],
@@ -4185,8 +4124,7 @@ machine check_payload_store(
     clauses: @[u8],
     word: |body|::ScalarType
 )
-    crashes? Trap
-{
+    crashes? Trap {
     mutable locals: |homes|::Locals;
     locals.count = 1;
     locals.case_count = 2;
@@ -4236,8 +4174,7 @@ machine check_payload_store(
 
 public machine test_payload_bound_includes_every_matching_arm()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let word: |body|::ScalarType = |body|::unsigned_type(64);
     mutable params: [|body|::ScalarValue; 0];
     mutable ops: [|body|::ScalarOperation; 0];
@@ -4304,8 +4241,7 @@ public machine test_payload_bound_includes_every_matching_arm()
 // data_where_standing/predicate_helper/controls/literal.
 public machine test_record_requirements_bind_typed_fields_and_exact_remainders()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable fields: [|predicates|::Field; 1];
     mutable even: [u8; 96];
     require_true(|bytes|::write_bytes(
@@ -4360,8 +4296,7 @@ public machine test_record_requirements_bind_typed_fields_and_exact_remainders()
 // the initializer only after its own contract has been linked.
 public machine test_record_updates_check_the_linked_argument_interval()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bound: [u8; 63];
     require_true(|bytes|::write_bytes(
         @mutable bound[..],
@@ -4436,8 +4371,7 @@ public machine test_record_updates_check_the_linked_argument_interval()
 // residue. The caller must supply the factor before the callee can use it.
 public machine test_rust_remainder_requirement()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable wire: [u8; 80];
     require_true(|bytes|::write_bytes(
         @mutable wire[..],
@@ -4513,8 +4447,7 @@ public machine test_rust_remainder_requirement()
 // Three numbered comparisons constrain field 3 of result place 1.
 public machine test_rust_record_result_clauses()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable clauses: [u8; 205];
     require_true(|bytes|::write_bytes(
         @mutable clauses[..],
@@ -4547,8 +4480,7 @@ public machine test_rust_record_result_clauses()
 
 public machine test_linked_record_facts_follow_the_copy()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable table: |body|::ScalarBlocks;
     |body|::reset_blocks(@mutable table);
     table.count = 1;
@@ -4591,8 +4523,7 @@ public machine test_linked_record_facts_follow_the_copy()
 // 88323..88624. The graph has only a Crash exit and no normal witness.
 public machine test_scalar_crash_checks_the_exit_before_using_false()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable wire: [u8; 360];
     require_true(|bytes|::write_bytes(
         @mutable wire[..],
@@ -4664,8 +4595,7 @@ public machine test_scalar_crash_checks_the_exit_before_using_false()
 
 public machine test_integer_policy_changes_follow_exact_successor_arguments()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // One plain u32 domain (19), singleton set (37), and coercion
     // of argument 2 on machine 5's edge 9 from value 3 to value 7.
     mutable raw: [u8; 143];
@@ -4718,8 +4648,7 @@ public machine test_integer_policy_changes_follow_exact_successor_arguments()
 
 public machine test_calls_preserve_scalar_qualifications_in_both_directions()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable blocks: |body|::ScalarBlocks;
     blocks.count = 1;
     blocks.rows[0] = |body|::ScalarBlock { id: 1, op_count: 1, .. };
@@ -4755,8 +4684,7 @@ public machine test_calls_preserve_scalar_qualifications_in_both_directions()
 // The three declarations share one scalar slot but have distinct field IDs.
 public machine test_field_terms_follow_the_parameter_declaration()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable wire: [u8; 77] = [
         1,
         0,
@@ -4902,8 +4830,7 @@ public machine test_field_terms_follow_the_parameter_declaration()
 // source. Follow the nested initializer, never a sibling or a later write.
 public machine test_field_sources_follow_nested_inputs_at_copy_time()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable table: |body|::ScalarBlocks;
     |body|::reset_blocks(@mutable table);
     table.count = 1;
@@ -4987,8 +4914,7 @@ public machine test_field_sources_follow_nested_inputs_at_copy_time()
 // with the value before a literal, but a literal before a field.
 public machine test_boolean_contracts_keep_the_declared_carrier()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable wire: [u8; 25] = [
         1,
         0,
@@ -5102,8 +5028,7 @@ public machine test_boolean_contracts_keep_the_declared_carrier()
 // condition on the predecessor decides which arm can reach the return.
 public machine test_match_argument_needs_a_proved_boolean_to_exclude_an_arm()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let word: |body|::ScalarType = |body|::signed_type(64);
     let flag: |body|::ScalarType = |body|::boolean_type();
     mutable ops: [|body|::ScalarOperation; 3];
@@ -5209,8 +5134,7 @@ public machine test_match_argument_needs_a_proved_boolean_to_exclude_an_arm()
 // the application from its signature. The only operation calls machine 34.
 public machine test_closed_machine_application_checks_both_sides_of_the_call()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable input: [u8; 391];
     require_true(|bytes|::write_bytes(
         @mutable input[..],
@@ -5255,13 +5179,13 @@ public machine test_closed_machine_application_checks_both_sides_of_the_call()
         offset: u64
     )
         requires offset < 279
-        crashes? Trap
-    {
+        crashes? Trap {
         let saved: u8 = input[112 + offset];
         input[112 + offset] = saved ^ 1;
         require_true(read(@input[..], true, 0, 34).identity == 0);
         input[112 + offset] = saved;
     }
+
     machine read(
         input: @[u8],
         marked: bool,
@@ -5294,8 +5218,7 @@ public machine test_closed_machine_application_checks_both_sides_of_the_call()
 
 public machine test_whole_array_copy_requires_the_same_unrestricted_storage()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: |homes|::Place = |homes|::Place {
         live: true,
         storage: 7,
@@ -5344,8 +5267,7 @@ public machine test_whole_array_copy_requires_the_same_unrestricted_storage()
 // type parameter. The bytes are the authored order, declaration and application.
 public machine test_closed_callbacks_project_the_selected_formal_through_each_call()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable input: [u8; 527];
     require_true(|bytes|::write_bytes(
         @mutable input[..],
@@ -5423,8 +5345,7 @@ public machine test_closed_callbacks_project_the_selected_formal_through_each_ca
 // Rust Psi from remainder_width_index encodes 0 < buckets.length.
 public machine test_view_extent_uses_the_length_of_the_established_view()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable wire: [u8; 50] = [
         1,
         0,
@@ -5521,8 +5442,7 @@ public machine test_view_extent_uses_the_length_of_the_established_view()
 // Rust runtime_count_index compares a u32 formal with a u64 view length.
 public machine test_mathematical_order_preserves_the_index_carrier()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable wire: [u8; 46] = [
         1,
         0,
@@ -5588,6 +5508,7 @@ public machine test_mathematical_order_preserves_the_index_carrier()
     wire[11] = 32;
     wire[44] = 32;
     require_true(read(@wire[..], @locals).relation == 0);
+
     machine read(
         bytes: @[u8],
         locals: @|homes|::Locals
@@ -5599,8 +5520,7 @@ public machine test_mathematical_order_preserves_the_index_carrier()
 
 public machine test_release_of_view_copy_keeps_original_borrow_live()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable locals: |homes|::Locals;
     locals.count = 2;
     let view: |homes|::Place = |homes|::Place {
@@ -5637,8 +5557,7 @@ public machine test_release_of_view_copy_keeps_original_borrow_live()
 
 public machine test_only_shared_view_lengths_survive_unrelated_operations()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable table: |body|::ScalarBlocks;
     mutable caller: |body|::ScalarBodyResult;
     mutable args: [u64; 0];
@@ -5660,8 +5579,7 @@ public machine test_only_shared_view_lengths_survive_unrelated_operations()
 // borrowed parameter holds nine. Both guarantees can use ID one.
 public machine test_current_parameter_value_uses_the_last_store_on_each_exit()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable wire: [u8; 50] = [
         1,
         0,
@@ -5833,6 +5751,7 @@ public machine test_current_parameter_value_uses_the_last_store_on_each_exit()
     table.rows[2].exit = |body|::ScalarExit::Return { edge: 4, value: 2 };
     ops[4].kind = |body|::UNIT_CALL;
     require_true(!proves(@row, @table, @ops[..]));
+
     machine read(
         bytes: @[u8],
         locals: @|homes|::Locals
@@ -5840,6 +5759,7 @@ public machine test_current_parameter_value_uses_the_last_store_on_each_exit()
         mutable pos: |cursor|::Cursor;
         |conditions|::read(bytes, locals, 1, @mutable pos)
     }
+
     machine proves(
         row: @|body|::ScalarBodyResult,
         table: @|body|::ScalarBlocks,
@@ -5856,8 +5776,7 @@ public machine test_current_parameter_value_uses_the_last_store_on_each_exit()
 // must establish the owner's bound on that field before returning.
 public machine test_projected_loan_checks_the_owner_frame_and_restoration()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bound: [u8; 63];
     require_true(|bytes|::write_bytes(
         @mutable bound[..],
@@ -5949,8 +5868,7 @@ public machine test_projected_loan_checks_the_owner_frame_and_restoration()
 
 public machine test_moving_a_returned_loan_keeps_the_call_result_as_its_origin()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable locals: |homes|::Locals;
     locals.count = 4;
     let loan: |homes|::Place = |homes|::Place {
@@ -5984,8 +5902,7 @@ public machine test_moving_a_returned_loan_keeps_the_call_result_as_its_origin()
 
 public machine test_moving_an_open_field_loan_transfers_its_owner_and_release()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable locals: |homes|::Locals;
     locals.count = 3;
     locals.slots[0] = |homes|::Place { live: true, count: 3, .. };
@@ -6025,8 +5942,7 @@ public machine test_moving_an_open_field_loan_transfers_its_owner_and_release()
 
 public machine test_adjacent_stores_restore_equal_fields_only_from_the_same_value()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // One clause, self.field2 == self.field3.
     mutable equal: [u8; 67];
     require_true(|bytes|::write_bytes(
@@ -6084,8 +6000,7 @@ public machine test_adjacent_stores_restore_equal_fields_only_from_the_same_valu
 
 public machine test_nested_requirement_selects_the_complete_field_path()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Owner.left.value and Owner.right.value have the same leaf ID.
     mutable bound: [u8; 72];
     require_true(|bytes|::write_bytes(
@@ -6116,8 +6031,7 @@ public machine test_nested_requirement_selects_the_complete_field_path()
 
 public machine test_store_window_crosses_only_disjoint_shared_reads()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable locals: |homes|::Locals;
     locals.writable_parameters = |sets|::single(1);
     mutable ops: [|body|::ScalarOperation; 2];
@@ -6144,8 +6058,7 @@ public machine test_store_window_crosses_only_disjoint_shared_reads()
 
 public machine test_record_bound_selects_one_fixed_element()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Field 2, element 1 must be at most 60. Wire indices start at zero.
     mutable bound: [u8; 72];
     require_true(|bytes|::write_bytes(
@@ -6175,8 +6088,7 @@ public machine test_record_bound_selects_one_fixed_element()
 
 public machine test_nested_declaration_checks_only_its_own_fields()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bound: [u8; 63];
     require_true(|bytes|::write_bytes(
         @mutable bound[..],
@@ -6226,8 +6138,7 @@ public machine test_nested_declaration_checks_only_its_own_fields()
 
 public machine test_whole_replacement_needs_matching_owned_storage_and_covers_every_leaf()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable locals: |homes|::Locals;
     locals.count = 2;
     locals.slots[0] = |homes|::Place {
@@ -6262,8 +6173,7 @@ public machine test_whole_replacement_needs_matching_owned_storage_and_covers_ev
 
 public machine test_fixed_row_position_checks_every_dimension_before_flattening()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable home: |homes|::Place;
     home.rank = 3;
     home.dimensions[0] = 2;
@@ -6293,8 +6203,7 @@ public machine test_fixed_row_position_checks_every_dimension_before_flattening(
 
 public machine test_runtime_index_needs_a_bound_for_every_possible_element()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Field 2, element 1 must be at most 60. Wire indices start at zero.
     mutable bound: [u8; 72];
     require_true(|bytes|::write_bytes(
@@ -6341,8 +6250,7 @@ public machine test_runtime_index_needs_a_bound_for_every_possible_element()
 
 public machine test_indexed_requirements_follow_only_the_original_span_and_index()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Rust encodes cells[idx] <= 80 with a postfix index, cells[2]
     // with a static projection. The array starts after another scalar.
     mutable runtime: [u8; 78];
@@ -6409,8 +6317,7 @@ public machine test_indexed_requirements_follow_only_the_original_span_and_index
 
 public machine test_write_only_entry_is_proved_before_lending_and_consumed_by_the_call()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let word: |body|::ScalarType = |body|::unsigned_type(32);
     mutable table: |body|::ScalarBlocks;
     |body|::reset_blocks(@mutable table);
@@ -6475,8 +6382,7 @@ public machine test_write_only_entry_is_proved_before_lending_and_consumed_by_th
 
 public machine test_exact_additive_predicates_bind_both_formals_and_reject_overflow()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Rust's canonical 60 == value + left. The two terms refer to
     // scalar IDs 1 and 2. The narrower bound follows from left > 0.
     mutable wire: [u8; 72];
@@ -6592,8 +6498,7 @@ public machine test_exact_additive_predicates_bind_both_formals_and_reject_overf
 
 public machine test_guarded_trap_binds_the_actual_and_requires_exact_exclusion()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Rust's Trap route for formal v1 == 0u64.
     let bytes: [u8; 57] = "\x01\0\0\0\x01\x01\0\0\0\x01\x01\0\0\0\x04\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x02\x40\0\x01\0\0\0\x03\x02\x40\0\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
     mutable pos: |cursor|::Cursor;
@@ -6650,8 +6555,7 @@ public machine test_guarded_trap_binds_the_actual_and_requires_exact_exclusion()
 
 public machine test_guarded_call_needs_the_matching_branch()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bytes: [u8; 0];
     mutable args: [u64; 0];
     let word: |body|::ScalarType = |body|::unsigned_type(64);
@@ -6725,8 +6629,7 @@ public machine test_guarded_call_needs_the_matching_branch()
 
 public machine test_indexed_crash_route_keeps_the_array_and_index_together()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // The Rust envelope for Trap when 0u64 == items[index].
     let bytes: [u8; 79] = "\x01\0\0\0\x01\x01\0\0\0\x01\x01\0\0\0\x04\x01\0\0\0\x03\x02\x40\0\x02\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x02\x40\0\x28\x01\0\0\0\0\0\0\0\x02\x02\x40\0\x01\0\0\0\x04\0\0\0\0";
     let word: |body|::ScalarType = |body|::unsigned_type(64);
@@ -6805,8 +6708,7 @@ public machine test_indexed_crash_route_keeps_the_array_and_index_together()
 
 public machine test_zero_initializers_supply_only_their_live_scalar_slots()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable table: |body|::ScalarBlocks;
     |body|::reset_blocks(@mutable table);
     table.count = 1;
@@ -6847,8 +6749,7 @@ public machine test_zero_initializers_supply_only_their_live_scalar_slots()
 
 public machine test_field_join_skips_only_a_proved_dead_call()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // The false arm skips a call which could replace the field.
     mutable table: |body|::ScalarBlocks;
     |body|::reset_blocks(@mutable table);
@@ -6907,8 +6808,7 @@ public machine test_field_join_skips_only_a_proved_dead_call()
 
 public machine test_only_a_preserving_call_can_forward_a_prior_field()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable table: |body|::ScalarBlocks;
     |body|::reset_blocks(@mutable table);
     table.count = 1;
@@ -6937,8 +6837,7 @@ public machine test_only_a_preserving_call_can_forward_a_prior_field()
 
 public machine test_result_alternatives_reject_holes_and_wider_callees()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let word: |body|::ScalarType = |body|::unsigned_type(64);
     let low: |ranges|::ScalarInterval = |body|::literal_range(4, word);
     let high: |ranges|::ScalarInterval = |body|::literal_range(8, word);
@@ -6999,8 +6898,7 @@ public machine test_result_alternatives_reject_holes_and_wider_callees()
 
 public machine test_mathematical_equation_preserves_both_operand_types()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Rust trapping_probe/result_contracts. One equation, with a
     // MathValue on the left and two MathValues followed by Add.
     mutable wire: [u8; 58];
@@ -7061,8 +6959,7 @@ public machine test_mathematical_equation_preserves_both_operand_types()
 
 public machine test_exact_result_tracks_the_expression_at_each_call()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let word: |body|::ScalarType = |body|::signed_type(32);
     let source: |conditions|::Term = |conditions|::Term::Additive {
         left: |conditions|::Operand::Value { id: 2 },
@@ -7175,8 +7072,7 @@ public machine test_exact_result_tracks_the_expression_at_each_call()
 
 public machine test_exact_equality_needs_one_lossless_source_carrier()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Rust inline_member_helper: (result as i64) == (a as i64) + (b as i64).
     mutable wire: [u8; 97];
     require_true(|bytes|::write_bytes(
@@ -7238,8 +7134,7 @@ public machine test_exact_equality_needs_one_lossless_source_carrier()
 
 public machine test_literal_operand_survives_call_substitution()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Rust callback_result_relation: v2 == v1 + 1. A literal one
     // must remain constant when the call renames formal one.
     let data: [u8; 72] = "\x01\0\0\0\x04\x01\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x02\x40\0\x03\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x02\x40\0\x03\x02\x40\0\x02\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x19\x02\x40\0\0\0\0\0\x01\0\0\0";
@@ -7263,8 +7158,7 @@ public machine test_literal_operand_survives_call_substitution()
 
 public machine test_shared_field_sum_requires_the_declared_sources()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Rust dependency_type_qualified_call. Both fields have the same name
     // and slot, but the shared parameter identities differ.
     let data: [u8; 110] = "\x01\0\0\0\x04\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x02\x02\x40\0\x05\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x72\0\0\0\0\0\0\0\x02\x10\0\x16\x02\x10\0\x02\x40\0\0\0\0\0\x23\x02\0\0\0\0\0\0\0\x01\0\0\0\x01\x72\0\0\0\0\0\0\0\x02\x10\0\x16\x02\x10\0\x02\x40\0\x02\0\0\0\x19\x02\x40\0\x01\0\0\0\x03\0\0\0";
@@ -7376,8 +7270,7 @@ public machine test_shared_field_sum_requires_the_declared_sources()
 
 public machine test_reference_edge_moves_one_local_loan_without_exporting_its_origin()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable locals: |homes|::Locals;
     locals.count = 3;
     locals.closed = true;
@@ -7460,8 +7353,7 @@ public machine test_reference_edge_moves_one_local_loan_without_exporting_its_or
 
 public machine test_mutable_sum_invalidates_only_the_borrowed_case()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable locals: |homes|::Locals;
     locals.count = 2;
     locals.case_count = 4;
@@ -7531,8 +7423,7 @@ public machine test_mutable_sum_invalidates_only_the_borrowed_case()
 
 public machine test_membership_guard_cannot_cross_a_write_to_its_subject()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable records: |inputs|::Table;
     mutable ops: [|body|::ScalarOperation; 2];
     ops[0].kind = |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP;
@@ -7549,8 +7440,7 @@ public machine test_membership_guard_cannot_cross_a_write_to_its_subject()
 
 public machine test_case_requirement_selects_only_a_declared_by_value_parameter()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // One CaseMembership row. The machine's place numbering starts at 6.
     mutable wire: [u8; 25];
     wire[0] = 1;
@@ -7598,8 +7488,7 @@ public machine test_case_requirement_selects_only_a_declared_by_value_parameter(
 
 public machine test_case_proof_tracks_a_copy_before_a_later_argument_writes()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable table: |body|::ScalarBlocks;
     |body|::reset_blocks(@mutable table);
     table.count = 1;
@@ -7644,8 +7533,7 @@ public machine test_case_proof_tracks_a_copy_before_a_later_argument_writes()
 
 public machine test_closed_requirement_keeps_the_call_obligation()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Fixed-width query after specialization. False implies false.
     mutable wire: [u8; 15] = [3, 0, 0, 0, 2, 2, 8, 0, 0, 0, 0, 1, 0, 0, 0];
     mutable pos: |cursor|::Cursor;
@@ -7664,8 +7552,7 @@ public machine test_closed_requirement_keeps_the_call_obligation()
 
 public machine test_safety_id_between_calls_has_its_own_site()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable body: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
         first_call_obligation: 2,
         last_call_obligation: 7,
@@ -7694,8 +7581,7 @@ public machine test_safety_id_between_calls_has_its_own_site()
 
 public machine test_affine_result_needs_the_exact_scale_offset_and_conversion()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Rust integer_multiple_remainder/call_result. The exact u16
     // result is compared in mathematical integers with count * 2 + 0.
     mutable wire: [u8; 109];
@@ -7819,10 +7705,10 @@ public machine test_affine_result_needs_the_exact_scale_offset_and_conversion()
     ops[4].kind = |body|::INTEGER_WIDEN;
     require_true(!|body|::proves_normal_bound("", @row, @table, @params[..], @ops[..], @args[..]));
 }
+
 public machine test_affine_call_keeps_only_factors_proved_before_narrowing()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable table: |body|::ScalarBlocks;
     |body|::reset_blocks(@mutable table);
     mutable caller: |body|::ScalarBodyResult;
@@ -7846,8 +7732,7 @@ public machine test_affine_call_keeps_only_factors_proved_before_narrowing()
 
 public machine test_projected_array_store_decodes_fixed_and_runtime_indices()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Fixed index store: place=1, path_len=1, SEG_FIXED_INDEX(2), index=2, stored_value=11.
     mutable fixed_wire: [u8; 29];
     fixed_wire[0] = 1;
@@ -7934,8 +7819,7 @@ public machine test_projected_array_store_decodes_fixed_and_runtime_indices()
 
 public machine test_projected_array_store_updates_fixed_and_invalidates_dynamic_sources()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable table: |body|::ScalarBlocks;
     |body|::reset_blocks(@mutable table);
     table.count = 1;
@@ -7978,8 +7862,7 @@ public machine test_projected_array_store_updates_fixed_and_invalidates_dynamic_
 
 public machine test_scalar_element_view_read_decodes_and_rejects_mismatches()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable locals: |homes|::Locals;
     locals.count = 1;
     locals.slots[0] = |homes|::Place {
@@ -8044,8 +7927,7 @@ public machine test_scalar_element_view_read_decodes_and_rejects_mismatches()
 
 public machine test_mutable_element_view_write_and_view_call_matching()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable locals: |homes|::Locals;
     locals.count = 1;
     locals.slots[0] = |homes|::Place {
@@ -8169,8 +8051,7 @@ public machine test_mutable_element_view_write_and_view_call_matching()
 
 public machine test_mutable_fixed_array_parameter_and_pass_array()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Wire payload:
     //   [0..4)   primitive scalar u8: tag=SCALAR_INTEGER(2), sub=UNSIGNED(0), width=8u16 LE
     //   [4..21)  fixed array [u8; 3]: element_type=1u64 LE, EXTENT_LITERAL(0), length=3u64 LE
@@ -8285,8 +8166,7 @@ public machine test_mutable_fixed_array_parameter_and_pass_array()
 
 public machine test_affine_mutable_element_view_local_place_lifecycle()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Wire payload:
     //   [0..4)   primitive scalar u8
     //   [4..33)  place declarations: count=1u32, place_id=1u64, PLACE_OPERATION_RESULT(2), producer_op=7u64, storage_type=2u64
@@ -8371,8 +8251,7 @@ public machine test_affine_mutable_element_view_local_place_lifecycle()
 
 public machine test_projected_record_array_and_record_array_element_stores()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Record place 1 with 5 scalar slots: field 10 (u64) at slot 0, embedded array field 20 ([u8; 4]) at slots 1..5.
     mutable locals: |homes|::Locals;
     locals.count = 1;
@@ -8484,8 +8363,7 @@ public machine test_projected_record_array_and_record_array_element_stores()
 
 public machine test_establish_element_view_from_embedded_record_array()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Place 1: record with u64 field 10 at slot 0 and embedded [u8; 4] field 20 at slots 1..5.
     // Place 2: affine mutable element-view descriptor (@mutable [u8], storage=9, element_storage=1).
     mutable locals: |homes|::Locals;
@@ -8599,8 +8477,7 @@ public machine test_establish_element_view_from_embedded_record_array()
 
 public machine test_mutable_element_view_subslice()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable locals: |homes|::Locals;
     locals.count = 2;
     locals.slots[0] = |homes|::Place {
@@ -8684,8 +8561,7 @@ public machine test_mutable_element_view_subslice()
 
 public machine test_zeroed_scalar_array_record_field_initializer()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable locals: |homes|::Locals;
     locals.count = 2;
     locals.slots[0] = |homes|::Place {
@@ -8746,8 +8622,7 @@ public machine test_zeroed_scalar_array_record_field_initializer()
 
 public machine test_replace_record_array_element_and_affine_copy_member()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable locals: |homes|::Locals;
     locals.count = 3;
     // Place 1: [Item; 3] record array (fields_per_element = 2, record_element = 20).
@@ -8823,8 +8698,7 @@ public machine test_replace_record_array_element_and_affine_copy_member()
 
 public machine test_record_view_declarations_read_write_subslice_and_borrow()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Wire payload for packed record Mix { a: u8 (id=1, identity=10), b: u32 (id=2, identity=11), c: u8 (id=3, identity=12) }:
     //   [0..4)     field_count = 3u32 LE
     //   [4..27)    field 1: id=1, identity=10, decl=10, rel=RELEVANT, inline=0, TAG_FIELD_SCALAR, (INT, UNSIGNED, 8)
@@ -9138,8 +9012,7 @@ public machine test_record_view_declarations_read_write_subslice_and_borrow()
 
 public machine test_open_view_record_call_disjoint_args_and_affine_array_field()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Places:
     //   1: owned [u8; 4] backing array (storage 10)
     //   2: open shared byte_view @[u8] borrowing place 1 (origin = 1)
@@ -9357,8 +9230,7 @@ public machine test_open_view_record_call_disjoint_args_and_affine_array_field()
 
 public machine test_concurrent_open_element_views_and_aliasing()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Place 1: src [u8; 4], Place 2: dst [u8; 4],
     // Place 3: shared @[u8] from place 1, Place 4: mutable @mutable [u8] from place 2,
     // Place 5: mutable subslice of place 4, Place 6: conflicting mutable view of place 1,
@@ -9684,8 +9556,7 @@ public machine test_concurrent_open_element_views_and_aliasing()
 
 public machine test_record_view_whole_element_copy()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Place 1: @[Mix] view where Mix { a: u8 (0, 1B), b: u32 (4, 4B), c: u8 (8, 1B) }, stride=12, element_storage=10.
     // Place 2: copyable local Mix { a: u8, b: u32, c: u8 }, storage=10, producer=20.
     let u8_wire: |places|::ScalarTypeWire = |body|::scalar_type_to_wire(|body|::unsigned_type(8));
@@ -9872,8 +9743,7 @@ public machine test_record_view_whole_element_copy()
 
 public machine test_byte_sequence_literal_decode_and_aliasing()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable locals: |homes|::Locals;
     locals.count = 4u64;
     locals.total = 6u64;
@@ -10166,8 +10036,7 @@ public machine test_byte_sequence_literal_decode_and_aliasing()
 
 public machine test_runtime_indexed_record_element_replace()
     satisfies ScalarMachineBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Place 1: @mutable [Mix] view where Mix { a: u8 (0,1B), b: u32 (4,4B), c: u8 (8,1B) }, stride=12, element_storage=10.
     // Place 2: copyable local Mix value (storage=10, fields 0..3).
     // Place 3: copyable local [Mix; 2] fixed array (record_element=10, extent=2, fields_per_element=3, fields 3..9).

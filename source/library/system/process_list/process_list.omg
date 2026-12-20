@@ -33,8 +33,8 @@ public boundary trait ProcessListHost {
 
 public machine name<'names>(
     entry: ProcessEntry,
-    names: @'names[u8]
-) -> @'names[u8] {
+    names: @'names [u8]
+) -> @'names [u8] {
     transition entry.name_start <= entry.name_end && entry.name_end <= names.length {
         true -> (@names[entry.name_start..entry.name_end]),
         false -> (@names[0..0])

@@ -8,16 +8,14 @@ public trait TransportBackingsAndParamsTests {
 public data TransportBackingsAndParamsTestFn = machine() crashes? Trap;
 
 public machine run_transport_backings_and_params_test<const Test: TransportBackingsAndParamsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -28,8 +26,7 @@ machine assert_true(
 
 public machine test_value_transport_and_required_closure()
     satisfies TransportBackingsAndParamsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|tbp|::is_elidable_pure_scalar(false, true, 64u64, |tbp|::SCALAR_OP_COMPARE));
     assert_true(!|tbp|::is_elidable_pure_scalar(true, true, 64u64, |tbp|::SCALAR_OP_COMPARE));
     assert_true(!|tbp|::is_elidable_pure_scalar(false, true, 128u64, |tbp|::SCALAR_OP_WRAPPING_ADD));
@@ -190,8 +187,7 @@ public machine test_value_transport_and_required_closure()
 
 public machine test_referent_use_and_slot_declarations()
     satisfies TransportBackingsAndParamsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let sites: [|tbp|::ReferentUseSite; 3] = [
         |tbp|::ReferentUseSite { slot_a: 1u64, slot_b: 0u64, slot_c: 0u64, slot_count: 1u64 },
         |tbp|::ReferentUseSite { slot_a: 2u64, slot_b: 7u64, slot_c: 0u64, slot_count: 2u64 },
@@ -233,8 +229,7 @@ public machine test_referent_use_and_slot_declarations()
 
 public machine test_foreign_scalar_backing_closure()
     satisfies TransportBackingsAndParamsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let origins: [|tbp|::BackingOriginRule; 2] = [
         |tbp|::BackingOriginRule {
             fn_id: 2u64,

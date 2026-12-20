@@ -144,8 +144,7 @@ machine sift_down_rows_slice(
     end: u64
 )
     requires root < end && end <= rows.length
-    terminates by end - root
-{
+    terminates by end - root {
     let tail_count: u64 = end - root;
     transition tail_count > root + 1u64 {
         true -> {
@@ -181,8 +180,7 @@ machine build_heap_rows_slice(
     pos: u64
 )
     requires n <= rows.length && pos <= n
-    terminates by pos
-{
+    terminates by pos {
     transition (pos > 0u64) {
         true -> {
             sift_down_rows_slice(rows, pos - 1u64, n);
@@ -197,8 +195,7 @@ machine drain_heap_rows_slice(
     end: u64
 )
     requires end <= rows.length
-    terminates by end
-{
+    terminates by end {
     transition (end > 1u64) {
         true -> {
             let last: u64 = end - 1u64;
@@ -216,8 +213,7 @@ machine sort_rows_slice(
     rows: @mutable [AcceptanceRow],
     count: u64
 )
-    requires count <= rows.length
-{
+    requires count <= rows.length {
     transition (count > 1u64) {
         true -> {
             build_heap_rows_slice(rows, count, count / 2u64);
@@ -234,8 +230,7 @@ machine count_runtime_consent_slice_loop(
     acc: u64
 ) -> u64
     requires count <= rows.length && idx <= count && acc <= idx
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx < count) {
         true -> {
             let r: AcceptanceRow = rows[idx];
@@ -304,8 +299,7 @@ machine check_native_bindings_slice_loop(
     expected_pkg: u64
 ) -> u64
     requires offset <= bindings.length && count <= bindings.length - offset && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx < count) {
         true -> {
             let slot: u64 = offset + idx;

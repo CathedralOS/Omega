@@ -6,16 +6,14 @@ use destination_overlap_index.omg as doi;
 
 public machine case_set_empty(
 ) -> |cs|::CaseSet8
-    ensures result.len == 0u64
-{
+    ensures result.len == 0u64 {
     |cs|::case_set_empty()
 }
 
 public machine case_set_singleton(
     id: u64
 ) -> |cs|::CaseSet8
-    ensures result.len == 1u64
-{
+    ensures result.len == 1u64 {
     |cs|::case_set_singleton(id)
 }
 
@@ -23,16 +21,14 @@ public machine case_set_contains(
     set: |cs|::CaseSet8,
     target: u64
 ) -> bool
-    requires set.len <= 8u64
-{
+    requires set.len <= 8u64 {
     |cs|::case_set_contains(set, target)
 }
 
 public machine case_set_unique(
     set: |cs|::CaseSet8
 ) -> |cs|::UniqueCase
-    requires set.len <= 8u64
-{
+    requires set.len <= 8u64 {
     |cs|::case_set_unique(set)
 }
 
@@ -61,8 +57,7 @@ public machine seg_field(
 public machine loc_empty(
     root: u64
 ) -> |doi|::Loc4
-    ensures result.len == 0u64
-{
+    ensures result.len == 0u64 {
     |doi|::loc_empty(root)
 }
 
@@ -70,8 +65,7 @@ public machine loc_1(
     root: u64,
     s0: |doi|::PathSeg
 ) -> |doi|::Loc4
-    ensures result.len == 1u64
-{
+    ensures result.len == 1u64 {
     |doi|::loc_1(root, s0)
 }
 
@@ -80,8 +74,7 @@ public machine loc_equal(
     b: |doi|::Loc4
 ) -> bool
     requires a.len <= 4u64
-    requires b.len <= 4u64
-{
+    requires b.len <= 4u64 {
     |doi|::loc_equal(a, b)
 }
 
@@ -90,8 +83,7 @@ public machine loc_overlaps(
     b: |doi|::Loc4
 ) -> bool
     requires a.len <= 4u64
-    requires b.len <= 4u64
-{
+    requires b.len <= 4u64 {
     |doi|::loc_overlaps(a, b)
 }
 
@@ -100,8 +92,7 @@ public machine case_set_contains_slice(
     len: u64,
     target: u64
 ) -> bool
-    requires len <= items.length
-{
+    requires len <= items.length {
     |cs|::case_set_contains_slice(items, len, target)
 }
 
@@ -109,8 +100,7 @@ public machine case_set_unique_slice(
     items: @[u64],
     len: u64
 ) -> |cs|::UniqueCase
-    requires len <= items.length
-{
+    requires len <= items.length {
     |cs|::case_set_unique_slice(items, len)
 }
 
@@ -123,8 +113,7 @@ public machine case_set_union_slices(
 ) -> |cs|::CaseSetUnionResult
     requires a_len <= a.length
     requires b_len <= b.length
-    ensures result.len <= out.length
-{
+    ensures result.len <= out.length {
     |cs|::case_set_union_slices(a, a_len, b, b_len, out)
 }
 
@@ -134,8 +123,7 @@ public machine membership_feasibility_slice(
     len: u64,
     predicate_case: u64
 ) -> u64
-    requires len <= items.length
-{
+    requires len <= items.length {
     |cs|::membership_feasibility_slice(has_known_cases, items, len, predicate_case)
 }
 
@@ -148,8 +136,7 @@ public machine loc_equal_slices(
     b_len: u64
 ) -> bool
     requires a_len <= a_segs.length
-    requires b_len <= b_segs.length
-{
+    requires b_len <= b_segs.length {
     |doi|::loc_equal_slices(a_root, a_segs, a_len, b_root, b_segs, b_len)
 }
 
@@ -162,8 +149,7 @@ public machine loc_overlaps_slices(
     b_len: u64
 ) -> bool
     requires a_len <= a_segs.length
-    requires b_len <= b_segs.length
-{
+    requires b_len <= b_segs.length {
     |doi|::loc_overlaps_slices(a_root, a_segs, a_len, b_root, b_segs, b_len)
 }
 
@@ -173,8 +159,7 @@ public machine derivation_is_disjoint_slice(
     index: u64
 ) -> bool
     requires len <= pairs.length
-    requires index < len
-{
+    requires index < len {
     |doi|::derivation_is_disjoint_slice(pairs, len, index)
 }
 
@@ -185,7 +170,6 @@ public machine derivation_is_disjoint_csr(
     index: u64
 ) -> bool
     requires len <= pairs.length
-    requires index < len
-{
+    requires index < len {
     |doi|::derivation_is_disjoint_csr(pairs, len, segs, index)
 }

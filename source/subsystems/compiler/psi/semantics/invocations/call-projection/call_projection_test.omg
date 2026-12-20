@@ -10,8 +10,7 @@ public trait PsiSemanticsCallProjectionTests {
 machine expect(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         false -> {
@@ -22,8 +21,7 @@ machine expect(
 
 public machine call_projection_translation_test()
     satisfies PsiSemanticsCallProjectionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Two instantiations of the same record declaration (decl_identity = 10)
     // with distinct field IDs (100 -> 200), holding a shared reference (2 -> 3)
     // to an element view (4 -> 5).
@@ -167,8 +165,7 @@ public machine call_projection_translation_test()
 
 public machine boundary_family_path_and_leaf_coverage_test()
     satisfies PsiSemanticsCallProjectionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Segment buffer:
     // [0..2]: Field(1), AllElements   (declared family pattern)
     // [2..4]: Field(1), FixedIndex(0) (leaf 0)
@@ -205,8 +202,7 @@ public machine boundary_family_path_and_leaf_coverage_test()
 
 public machine boundary_descriptor_access_and_outputs_test()
     satisfies PsiSemanticsCallProjectionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Shared parameter degrades mutable endpoint to shared, rejects write-only.
     expect(|br|::resolve_boundary_descriptor_access(|br|::B_ACCESS_SHARED, |br|::B_ACCESS_MUTABLE) == |br|::B_ACCESS_SHARED);
     expect(|br|::resolve_boundary_descriptor_access(|br|::B_ACCESS_SHARED, |br|::B_ACCESS_WRITE_ONLY) == |br|::B_ACCESS_NONE);
@@ -339,8 +335,7 @@ public machine boundary_descriptor_access_and_outputs_test()
 
 public machine test_wired_call_projection_entrypoints()
     satisfies PsiSemanticsCallProjectionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     expect(|ep|::call_projection_resolve_boundary_descriptor_access(|br|::B_ACCESS_SHARED, |br|::B_ACCESS_SHARED) == |br|::B_ACCESS_SHARED);
     expect(|ep|::call_projection_resolve_boundary_descriptor_access(|br|::B_ACCESS_NONE, |br|::B_ACCESS_SHARED) == |br|::B_ACCESS_NONE);
     expect(|ep|::call_projection_access_compatible(|cp|::ACCESS_SHARED, |cp|::ACCESS_MUTABLE));

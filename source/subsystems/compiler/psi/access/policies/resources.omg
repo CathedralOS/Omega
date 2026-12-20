@@ -13,8 +13,7 @@ public data NonZeroIdentity [copy] {
 public machine boundary_service_reach_id_new(
     id: u64
 ) -> NonZeroIdentity
-    reaches none
-{
+    reaches none {
     transition id == 0u64 {
         true -> NonZeroIdentity { valid: false, id: 0u64 },
         _ -> NonZeroIdentity { valid: true, id: id }
@@ -24,8 +23,7 @@ public machine boundary_service_reach_id_new(
 public machine resource_profile_receipt_id_new(
     id: u64
 ) -> NonZeroIdentity
-    reaches none
-{
+    reaches none {
     transition id == 0u64 {
         true -> NonZeroIdentity { valid: false, id: 0u64 },
         _ -> NonZeroIdentity { valid: true, id: id }
@@ -38,8 +36,7 @@ public machine reach_contains(
     sorted_services: @[u64],
     service: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     match sorted_services.length == 0u64 {
         true -> false,
         false -> {
@@ -85,8 +82,7 @@ public machine reach_contains(
     ) -> bool
         requires lo <= s.length && span <= s.length - lo
         reaches none
-        terminates by span
-    {
+        terminates by span {
         match span == 0u64 {
             true -> false,
             false -> {
@@ -116,8 +112,7 @@ public machine reach_contains_all(
     granted: @[u64],
     required: @[u64]
 ) -> bool
-    reaches none
-{
+    reaches none {
     match required.length == 0u64 {
         true -> true,
         false ->
@@ -142,8 +137,7 @@ public machine reach_contains_all(
         requires gi <= granted.length
         ensures result <= granted.length
         reaches none
-        terminates by granted.length - gi
-    {
+        terminates by granted.length - gi {
         transition {
             gi >= granted.length -> gi,
             granted[gi] < needed -> advance_granted(granted, needed, gi + 1u64),
@@ -159,8 +153,7 @@ public machine reach_contains_all(
     ) -> bool
         requires gi <= granted.length && ri <= required.length
         reaches none
-        terminates by required.length - ri
-    {
+        terminates by required.length - ri {
         match ri == required.length {
             true -> true,
             false -> {
@@ -191,8 +184,7 @@ public machine reach_intersect(
     b: @[u64],
     out: @mutable [u64]
 ) -> u64
-    reaches none
-{
+    reaches none {
     match a.length == 0u64 || b.length == 0u64 {
         true -> 0u64,
         false ->
@@ -209,8 +201,7 @@ public machine reach_intersect(
     ) -> u64
         requires ib <= b.length
         reaches none
-        terminates by b.length - ib
-    {
+        terminates by b.length - ib {
         transition {
             ib >= b.length -> ib,
             b[ib] < target -> advance_b(b, target, ib + 1u64),
@@ -228,8 +219,7 @@ public machine reach_intersect(
     ) -> u64
         requires ia <= a.length, ib <= b.length, written <= out.length
         reaches none
-        terminates by a.length - ia
-    {
+        terminates by a.length - ia {
         transition ia < a.length && ib < b.length && written < out.length {
             true -> {
                 let target: u64 = a[ia];
@@ -260,16 +250,14 @@ public machine stable_cap_permits(
     read: bool,
     write: bool
 ) -> bool
-    reaches none
-{
+    reaches none {
     (!read || cap == STABLE_CAP_READ || cap == STABLE_CAP_READ_WRITE) && (!write || cap == STABLE_CAP_WRITE || cap == STABLE_CAP_READ_WRITE)
 }
 
 public machine stable_cap_any(
     cap: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     cap != STABLE_CAP_NONE
 }
 

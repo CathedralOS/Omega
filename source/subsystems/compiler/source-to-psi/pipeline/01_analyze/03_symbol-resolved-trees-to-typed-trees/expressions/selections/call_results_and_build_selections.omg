@@ -56,8 +56,7 @@ machine scan_state_span(
 ) -> u64
     requires start <= 4294967295u64 && len <= 4294967295u64 && idx <= len
     ensures result <= rows.length
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         true -> {
             let pos: u64 = start + idx;
@@ -143,8 +142,7 @@ public machine peel_type_reference(
         steps: u64
     ) -> u32
         requires steps <= types.length
-        terminates by types.length - steps
-    {
+        terminates by types.length - steps {
         transition steps < types.length {
             true -> {
                 let idx: u64 = cur as u64;
@@ -191,8 +189,7 @@ public machine probe_computed_receiver_chain(
         steps: u64
     ) -> ReceiverProbeResult
         requires steps <= exprs.length
-        terminates by exprs.length - steps
-    {
+        terminates by exprs.length - steps {
         transition steps < exprs.length {
             true -> {
                 let idx: u64 = cur as u64;
@@ -358,8 +355,7 @@ machine fallback_find_attached_machine(
 ) -> AttachedMachineLookup
     requires machines.length <= 4294967295u64
     requires machine_cursor <= machines.length
-    terminates by machines.length - machine_cursor
-{
+    terminates by machines.length - machine_cursor {
     transition machine_cursor < machines.length {
         true -> {
             let machine_row: AttachedMachineRow = machines[machine_cursor];
@@ -388,8 +384,7 @@ public machine lookup_attached_method_machine_indexed(
     target_machine_symbol: u32,
     owner_data_symbol: u32
 ) -> AttachedMachineLookup
-    requires machines.length <= 4294967295u64
-{
+    requires machines.length <= 4294967295u64 {
     let symbol_slot: u64 = target_machine_symbol as u64;
     match symbol_slot < symbol_positions.length {
         true -> {
@@ -452,8 +447,7 @@ machine fallback_check_machine_equations(
     machine_cursor: u64
 ) -> MachineEquationCheck
     requires machine_cursor <= machines.length
-    terminates by machines.length - machine_cursor
-{
+    terminates by machines.length - machine_cursor {
     transition machine_cursor < machines.length {
         true -> {
             let machine_row: MachineEquationRow = machines[machine_cursor];

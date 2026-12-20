@@ -65,8 +65,7 @@ public data RecordWriter {
 public machine rw_header_of(
     w: @RecordWriter
 ) -> RecordWriterHeader
-    reaches none
-{
+    reaches none {
     RecordWriterHeader {
         limits: w.limits,
         pos: w.pos,
@@ -87,8 +86,7 @@ machine rw_header_write(
     w: @mutable RecordWriter,
     h: RecordWriterHeader
 )
-    reaches none
-{
+    reaches none {
     w.limits = h.limits;
     w.pos = h.pos;
     w.remaining_elements = h.remaining_elements;
@@ -107,8 +105,7 @@ public machine rw_init_header(
     h: @mutable RecordWriterHeader,
     limits: |lim|::RecordLimits
 )
-    reaches none
-{
+    reaches none {
     h.limits = limits;
     h.pos = 0u64;
     h.remaining_elements = limits.elements;
@@ -127,8 +124,7 @@ public machine rw_init(
     w: @mutable RecordWriter,
     limits: |lim|::RecordLimits
 )
-    reaches none
-{
+    reaches none {
     mutable h: RecordWriterHeader = rw_header_of(w);
     rw_init_header(@mutable h, limits);
     rw_header_write(w, h);
@@ -142,8 +138,7 @@ public machine rw_init_beside_slice(
     external_type_tag: u64,
     external_ptr_id: u64
 ) -> |lim|::RecordStatus
-    reaches none
-{
+    reaches none {
     rw_init_header(h, limits);
     match shared_keys.length > 0u64 {
         true -> {
@@ -170,8 +165,7 @@ public machine rw_init_beside(
     external_type_tag: u64,
     external_ptr_id: u64
 )
-    reaches none
-{
+    reaches none {
     mutable h: RecordWriterHeader = rw_header_of(w);
     _ = rw_init_beside_slice(@mutable h, @mutable w.shared_keys[..], limits, external_type_tag, external_ptr_id);
     rw_header_write(w, h);
@@ -184,8 +178,7 @@ public machine rw_install_renumbering_slice(
     owner: u64,
     numbers: @[u32]
 ) -> |lim|::RecordStatus
-    reaches none
-{
+    reaches none {
     match numbers.length <= renumber_numbers.length {
         true -> {
             copy_numbers_slice(renumber_numbers, numbers, 0u64);
@@ -205,8 +198,7 @@ public machine rw_install_renumbering_slice(
     )
         requires numbers.length <= dst.length && slot_index <= numbers.length
         reaches none
-        terminates by numbers.length - slot_index
-    {
+        terminates by numbers.length - slot_index {
         transition slot_index < numbers.length {
             true -> {
                 dst[slot_index] = numbers[slot_index];
@@ -223,8 +215,7 @@ public machine rw_install_renumbering(
     owner: u64,
     numbers: @[u32]
 ) -> |lim|::RecordStatus
-    reaches none
-{
+    reaches none {
     mutable h: RecordWriterHeader = rw_header_of(w);
     let st: |lim|::RecordStatus = rw_install_renumbering_slice(@mutable h, @mutable w.renumber_numbers[..], type_tag, owner, numbers);
     rw_header_write(w, h);
@@ -237,8 +228,7 @@ public machine rw_renumbered_slice(
     type_tag: u64,
     slot: u64
 ) -> RenumberResult
-    reaches none
-{
+    reaches none {
     match h.has_renumber && h.renumber_type_tag == type_tag {
         true ->
             match slot < h.renumber_len && slot < renumber_numbers.length {
@@ -260,8 +250,7 @@ public machine rw_renumbered(
     type_tag: u64,
     slot: u64
 ) -> RenumberResult
-    reaches none
-{
+    reaches none {
     let h: RecordWriterHeader = rw_header_of(w);
     rw_renumbered_slice(@h, @w.renumber_numbers[..], type_tag, slot)
 }
@@ -563,8 +552,7 @@ public machine rw_shared_identity_slice(
     ptr_id: u64,
     len: u64
 ) -> SharedIdentityResult
-    reaches none
-{
+    reaches none {
     match h.shared_count <= shared_keys.length {
         false -> SharedIdentityResult {
                 status: |lim|::status_err(|lim|::REC_ERR_BUFFER_CAP, h.pos),
@@ -585,8 +573,7 @@ public machine rw_shared_identity_slice(
     ) -> SharedIdentityResult
         requires count <= keys.length && entry_index <= count
         reaches none
-        terminates by count - entry_index
-    {
+        terminates by count - entry_index {
         transition entry_index < count {
             true -> {
                 let entry: SharedKeyEntry = keys[entry_index];
@@ -612,8 +599,7 @@ public machine rw_shared_identity_slice(
         count: u64
     ) -> SharedIdentityResult
         requires count <= keys.length
-        reaches none
-    {
+        reaches none {
         match header.has_external && header.external_type_tag == type_tag {
             true -> SharedIdentityResult {
                     status: |lim|::status_err(|lim|::REC_ERR_EXTERNAL_SECOND, header.pos),
@@ -663,8 +649,7 @@ public machine rw_shared_identity(
     ptr_id: u64,
     len: u64
 ) -> SharedIdentityResult
-    reaches none
-{
+    reaches none {
     mutable h: RecordWriterHeader = rw_header_of(w);
     let res: SharedIdentityResult = rw_shared_identity_slice(@mutable h, @mutable w.shared_keys[..], type_tag, ptr_id, len);
     rw_header_write(w, h);
@@ -682,8 +667,7 @@ machine shared_key_mix_word(
     acc: u64,
     word: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     let rot: u64 = ((acc & 576460752303423487u64) << 5u64) | (acc >> 59u64);
     let xored: u64 = rot ^ word;
     let xw: u64 in |numeric_policy|::Wrapping = xored as + |numeric_policy|::Wrapping;
@@ -697,8 +681,7 @@ machine hash_shared_key(
     ptr_id: u64,
     len: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     let h1: u64 = shared_key_mix_word(0u64, type_tag);
     let h2: u64 = shared_key_mix_word(h1, ptr_id);
     shared_key_mix_word(h2, len)
@@ -707,8 +690,7 @@ machine hash_shared_key(
 machine is_pow2_slots(
     slot_cap: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     slot_cap >= 2u64 && (slot_cap & (slot_cap - 1u64)) == 0u64
 }
 
@@ -718,8 +700,7 @@ public machine rw_shared_table_needs_grow(
     count: u64,
     slot_cap: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition !is_pow2_slots(slot_cap) || count >= slot_cap {
         true -> true,
         false -> {
@@ -737,8 +718,7 @@ public machine rw_shared_table_clear(
     h: @mutable RecordWriterHeader,
     slots: @mutable [SharedKeyEntry]
 )
-    reaches none
-{
+    reaches none {
     clear_loop(slots, 0u64);
     h.shared_count = 0u64;
 
@@ -748,8 +728,7 @@ public machine rw_shared_table_clear(
     )
         requires idx <= slots.length
         reaches none
-        terminates by slots.length - idx
-    {
+        terminates by slots.length - idx {
         transition idx < slots.length {
             false -> {},
             true -> {
@@ -769,8 +748,7 @@ machine insert_rehashed_entry(
 ) -> bool
     requires dst.length >= 2u64 && mask == dst.length - 1u64 && slot_idx < dst.length && probes <= dst.length
     reaches none
-    terminates by dst.length - probes
-{
+    terminates by dst.length - probes {
     transition probes < dst.length {
         false -> false,
         true -> {
@@ -797,8 +775,7 @@ public machine rw_shared_table_rehash(
     old_slots: @[SharedKeyEntry],
     new_slots: @mutable [SharedKeyEntry]
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition new_slots.length < 2u64 || !is_pow2_slots(new_slots.length) {
         true -> false,
         false -> {
@@ -814,8 +791,7 @@ public machine rw_shared_table_rehash(
     )
         requires idx <= slots.length
         reaches none
-        terminates by slots.length - idx
-    {
+        terminates by slots.length - idx {
         transition idx < slots.length {
             false -> {},
             true -> {
@@ -833,8 +809,7 @@ public machine rw_shared_table_rehash(
     ) -> bool
         requires new_slots.length >= 2u64 && mask == new_slots.length - 1u64 && idx <= old_slots.length
         reaches none
-        terminates by old_slots.length - idx
-    {
+        terminates by old_slots.length - idx {
         transition idx < old_slots.length {
             false -> true,
             true -> {
@@ -869,8 +844,7 @@ public machine rw_shared_identity_table(
     ptr_id: u64,
     len: u64
 ) -> SharedIdentityResult
-    reaches none
-{
+    reaches none {
     transition slots.length < 2u64 || !is_pow2_slots(slots.length) {
         true -> SharedIdentityResult {
                 status: |lim|::status_err(|lim|::REC_ERR_BUFFER_CAP, h.pos),
@@ -903,8 +877,7 @@ public machine rw_shared_identity_table(
     ) -> SharedIdentityResult
         requires slots.length >= 2u64 && mask == slots.length - 1u64 && slot_idx < slots.length && probes <= slots.length
         reaches none
-        terminates by slots.length - probes
-    {
+        terminates by slots.length - probes {
         transition probes < slots.length {
             false -> SharedIdentityResult {
                     status: |lim|::status_err(|lim|::REC_ERR_BUFFER_CAP, header.pos),
@@ -950,8 +923,7 @@ public machine rw_shared_identity_table(
         len: u64
     ) -> SharedIdentityResult
         requires slot_idx < slots.length
-        reaches none
-    {
+        reaches none {
         match header.has_external && header.external_type_tag == type_tag {
             true -> SharedIdentityResult {
                     status: |lim|::status_err(|lim|::REC_ERR_EXTERNAL_SECOND, header.pos),

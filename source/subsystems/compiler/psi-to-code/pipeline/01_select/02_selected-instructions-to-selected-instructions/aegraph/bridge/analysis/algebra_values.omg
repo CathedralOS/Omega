@@ -429,8 +429,7 @@ public machine interval128_product(
 public machine trailing_zeros_u64(
     value: u64
 ) -> u64
-    ensures result <= 64u64
-{
+    ensures result <= 64u64 {
     match value == 0u64 {
         true -> 64u64,
         false -> {
@@ -471,16 +470,14 @@ public machine trailing_zeros_u64(
 public machine trailing_ones_u64(
     value: u64
 ) -> u64
-    ensures result <= 64u64
-{
+    ensures result <= 64u64 {
     trailing_zeros_u64(value ^ 0xFFFFFFFFFFFFFFFFu64)
 }
 
 public machine leading_zeros_u64(
     value: u64
 ) -> u64
-    ensures result <= 64u64
-{
+    ensures result <= 64u64 {
     match value == 0u64 {
         true -> 64u64,
         false -> {
@@ -609,8 +606,7 @@ machine algebra_sym_slice_cmp_loop(
     requires len_left <= syms_left.length - start_left
     requires start_right <= syms_right.length
     requires len_right <= syms_right.length - start_right
-    terminates by steps_left
-{
+    terminates by steps_left {
     transition steps_left == 0u64 || offset >= len_left || offset >= len_right {
         true ->
             match len_left < len_right {
@@ -699,8 +695,7 @@ machine algebra_value_cmp_loop(
     requires len_left <= ALG_MAX_TERMS - start_left
     requires start_right <= ALG_MAX_TERMS
     requires len_right <= ALG_MAX_TERMS - start_right
-    terminates by steps_left
-{
+    terminates by steps_left {
     transition steps_left == 0u64 || offset >= len_left || offset >= len_right {
         true ->
             match len_left < len_right {
@@ -803,8 +798,7 @@ machine copy_u32_range(
     offset: u64
 )
     requires offset <= count
-    terminates by count - offset
-{
+    terminates by count - offset {
     transition offset < count {
         true -> {
             let s_idx: u64 = src_start +% offset;
@@ -829,8 +823,7 @@ machine sort_u32_inner(
     key: u32
 )
     requires start <= pos
-    terminates by pos - start
-{
+    terminates by pos - start {
     transition pos > start {
         true -> {
             let prev: u64 = pos - 1u64;
@@ -868,8 +861,7 @@ machine sort_u32_outer(
 )
     requires start <= cursor
     requires cursor <= end
-    terminates by end - cursor
-{
+    terminates by end - cursor {
     transition cursor < end {
         true -> {
             match cursor < buf.length {
@@ -892,8 +884,7 @@ machine is_scratch_terms_sorted_loop(
     idx: u64
 ) -> bool
     requires count <= terms.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> true,
         true ->
@@ -915,8 +906,7 @@ machine sift_down_scratch_terms(
     heap_size: u64
 )
     requires heap_size <= terms.length && root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -953,8 +943,7 @@ machine heapify_scratch_terms(
     remaining: u64
 )
     requires count <= terms.length && remaining <= count
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         false -> {},
         true -> {
@@ -971,8 +960,7 @@ machine extract_scratch_terms(
     heap_size: u64
 )
     requires heap_size <= terms.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     transition heap_size > 1u64 {
         false -> {},
         true -> {
@@ -992,8 +980,7 @@ machine sort_scratch_terms(
     syms: @[u32],
     count: u64
 )
-    requires count <= terms.length
-{
+    requires count <= terms.length {
     match count > 1u64 {
         false -> {},
         true ->
@@ -1016,8 +1003,7 @@ machine commit_reduced_scratch_loop(
     ok_flag: @mutable bool
 )
     requires src_idx <= src_count
-    terminates by src_count - src_idx
-{
+    terminates by src_count - src_idx {
     transition src_idx < src_count && $ok_flag {
         true -> {
             match src_idx >= ALG_MAX_SCRATCH_TERMS {
@@ -1111,8 +1097,7 @@ machine compact_nonzero_terms_loop(
     write_off: @mutable u64
 )
     requires read_off <= total
-    terminates by total - read_off
-{
+    terminates by total - read_off {
     transition read_off < total {
         true -> {
             let r_idx: u64 = start +% read_off;
@@ -1181,8 +1166,7 @@ machine append_value_to_scratch_loop(
     ok_flag: @mutable bool
 )
     requires offset <= terms_len
-    terminates by terms_len - offset
-{
+    terminates by terms_len - offset {
     transition offset < terms_len && $ok_flag {
         true -> {
             let t_idx: u64 = terms_start +% offset;
@@ -1252,8 +1236,7 @@ machine product_inner_loop(
     status_out: @mutable u8
 )
     requires right_off <= right_len
-    terminates by right_len - right_off
-{
+    terminates by right_len - right_off {
     transition right_off < right_len && $status_out == ALG_STATUS_OK {
         true -> {
             let r_idx: u64 = right_start +% right_off;
@@ -1335,8 +1318,7 @@ machine product_outer_loop(
     status_out: @mutable u8
 )
     requires left_off <= left_len
-    terminates by left_len - left_off
-{
+    terminates by left_len - left_off {
     transition left_off < left_len && $status_out == ALG_STATUS_OK {
         true -> {
             let l_idx: u64 = left_start +% left_off;
@@ -1421,8 +1403,7 @@ machine find_interned_symbol_loop(
     cursor: u64
 ) -> u64
     requires cursor <= ws.symbol_count
-    terminates by ws.symbol_count - cursor
-{
+    terminates by ws.symbol_count - cursor {
     transition cursor >= ws.symbol_count || cursor >= ALG_MAX_SYMBOLS {
         true -> ALG_MAX_SYMBOLS,
         false -> {
@@ -1568,8 +1549,7 @@ machine find_input_range_loop(
     cursor: u64
 ) -> Interval128
     requires cursor <= ws.range_count
-    terminates by ws.range_count - cursor
-{
+    terminates by ws.range_count - cursor {
     transition cursor >= ws.range_count || cursor >= ALG_MAX_RANGES {
         true -> interval128_none(),
         false -> {
@@ -1611,8 +1591,7 @@ machine term_syms_are_leaves_loop(
     allow_inputs: bool
 ) -> bool
     requires offset <= sym_len
-    terminates by sym_len - offset
-{
+    terminates by sym_len - offset {
     transition offset >= sym_len {
         true -> true,
         false -> {
@@ -1647,8 +1626,7 @@ machine value_all_symbols_are_leaves_loop(
     allow_inputs: bool
 ) -> bool
     requires offset <= terms_len
-    terminates by terms_len - offset
-{
+    terminates by terms_len - offset {
     transition offset >= terms_len {
         true -> true,
         false -> {
@@ -1695,8 +1673,7 @@ machine u32_range_contains_loop(
     offset: u64
 ) -> bool
     requires offset <= len
-    terminates by len - offset
-{
+    terminates by len - offset {
     transition offset >= len {
         true -> false,
         false -> {
@@ -1722,8 +1699,7 @@ machine all_factor_terms_contain_loop(
     term_idx: u64
 ) -> bool
     requires term_idx <= term_count
-    terminates by term_count - term_idx
-{
+    terminates by term_count - term_idx {
     transition term_idx >= term_count {
         true -> true,
         false ->
@@ -1751,8 +1727,7 @@ machine find_common_factor_symbol_loop(
 ) -> u64
     requires term_count >= 1u64
     requires offset <= first_len
-    terminates by first_len - offset
-{
+    terminates by first_len - offset {
     transition offset >= first_len {
         true -> ALG_MAX_SYMBOLS,
         false -> {
@@ -1779,8 +1754,7 @@ machine remove_one_symbol_shift_loop(
     cursor: u64
 )
     requires cursor <= end
-    terminates by end - cursor
-{
+    terminates by end - cursor {
     transition end - cursor > 1u64 {
         true -> {
             match cursor < syms.length && cursor + 1u64 < syms.length {
@@ -1803,8 +1777,7 @@ machine find_first_u32_pos_loop(
     offset: u64
 ) -> u64
     requires offset <= len
-    terminates by len - offset
-{
+    terminates by len - offset {
     transition offset >= len {
         true -> len,
         false -> {
@@ -1829,8 +1802,7 @@ machine peel_common_symbol_from_terms_loop(
     term_idx: u64
 )
     requires term_idx <= term_count
-    terminates by term_count - term_idx
-{
+    terminates by term_count - term_idx {
     transition term_idx < term_count {
         true -> {
             match term_idx < ALG_BUDGET_MAX_TERMS {
@@ -1864,8 +1836,7 @@ machine copy_value_to_factor_buf_loop(
     ok_flag: @mutable bool
 )
     requires offset <= terms_len
-    terminates by terms_len - offset
-{
+    terminates by terms_len - offset {
     transition offset < terms_len && $ok_flag {
         true -> {
             let src_idx: u64 = terms_start +% offset;
@@ -1908,8 +1879,7 @@ machine eval_leaf_term_product_loop(
     acc: Interval128
 ) -> Interval128
     requires offset <= sym_len
-    terminates by sym_len - offset
-{
+    terminates by sym_len - offset {
     transition offset >= sym_len || !acc.valid {
         true -> acc,
         false -> {
@@ -1940,8 +1910,7 @@ machine eval_leaf_factor_sum_loop(
     acc_high: Signed128
 ) -> Interval128
     requires term_idx <= term_count
-    terminates by term_count - term_idx
-{
+    terminates by term_count - term_idx {
     transition term_idx >= term_count {
         true -> Interval128 { valid: true, low: acc_low, high: acc_high },
         false ->
@@ -1979,8 +1948,7 @@ machine peel_and_bound_leaf_loop(
     factor_acc: Interval128,
     steps_left: u64
 ) -> Interval128
-    terminates by steps_left
-{
+    terminates by steps_left {
     transition steps_left == 0u64 || term_count <= 1u64 || !factor_acc.valid {
         true -> {
             let body_iv: Interval128 = eval_leaf_factor_sum_loop(ws, term_count, 0u64, s128_zero(), s128_zero());
@@ -2193,8 +2161,7 @@ machine copy_value_to_local_factor_loop(
     ok_flag: @mutable bool
 )
     requires offset <= terms_len
-    terminates by terms_len - offset
-{
+    terminates by terms_len - offset {
     transition offset < terms_len && $ok_flag {
         true -> {
             let src_idx: u64 = terms_start +% offset;
@@ -2236,8 +2203,7 @@ machine all_local_terms_contain_loop(
     term_idx: u64
 ) -> bool
     requires term_idx <= term_count
-    terminates by term_count - term_idx
-{
+    terminates by term_count - term_idx {
     transition term_idx >= term_count {
         true -> true,
         false ->
@@ -2265,8 +2231,7 @@ machine find_common_in_local_terms_loop(
 ) -> u64
     requires term_count >= 1u64
     requires offset <= first_len
-    terminates by first_len - offset
-{
+    terminates by first_len - offset {
     transition offset >= first_len {
         true -> ALG_MAX_SYMBOLS,
         false -> {
@@ -2293,8 +2258,7 @@ machine peel_common_from_local_terms_loop(
     term_idx: u64
 )
     requires term_idx <= term_count
-    terminates by term_count - term_idx
-{
+    terminates by term_count - term_idx {
     transition term_idx < term_count {
         true -> {
             match term_idx < terms.length {
@@ -2328,8 +2292,7 @@ machine eval_full_term_product_loop(
     acc: Interval128
 ) -> Interval128
     requires offset <= sym_len
-    terminates by sym_len - offset
-{
+    terminates by sym_len - offset {
     transition offset >= sym_len || !acc.valid {
         true -> acc,
         false -> {
@@ -2357,8 +2320,7 @@ machine eval_full_local_sum_loop(
     acc_high: Signed128
 ) -> Interval128
     requires term_idx <= term_count
-    terminates by term_count - term_idx
-{
+    terminates by term_count - term_idx {
     transition term_idx >= term_count {
         true -> Interval128 { valid: true, low: acc_low, high: acc_high },
         false ->
@@ -2399,8 +2361,7 @@ machine peel_and_bound_full_loop(
     factor_acc: Interval128,
     steps_left: u64
 ) -> Interval128
-    terminates by steps_left
-{
+    terminates by steps_left {
     transition steps_left == 0u64 || term_count <= 1u64 || !factor_acc.valid {
         true -> {
             let body_iv: Interval128 = eval_full_local_sum_loop(ws, terms, syms, term_count, 0u64, s128_zero(), s128_zero());
@@ -2530,8 +2491,7 @@ machine expand_coeff_support_loop(
     acc: u64,
     steps_left: u64
 ) -> u64
-    terminates by steps_left
-{
+    terminates by steps_left {
     transition steps_left == 0u64 || remaining == 0u64 {
         true -> acc,
         false -> {
@@ -2580,8 +2540,7 @@ machine possible_bits_terms_loop(
     acc: u64
 ) -> u64
     requires offset <= terms_len
-    terminates by terms_len - offset
-{
+    terminates by terms_len - offset {
     transition offset >= terms_len {
         true -> acc,
         false -> {
@@ -2690,8 +2649,7 @@ machine algebra_unary_logical_loop(
     value_id: u32,
     steps_left: u64
 ) -> AlgebraValueResult
-    terminates by steps_left
-{
+    terminates by steps_left {
     match amount == 0u8 || amount >= 64u8 {
         true -> AlgebraValueResult { status: ALG_STATUS_UNSUPPORTED, value_id: 0u32 },
         false -> {
@@ -2752,8 +2710,7 @@ machine algebra_unary_mask_or_sign_loop(
     value_id: u32,
     steps_left: u64
 ) -> AlgebraValueResult
-    terminates by steps_left
-{
+    terminates by steps_left {
     match amount == 0u8 || amount >= 64u8 {
         true -> AlgebraValueResult { status: ALG_STATUS_UNSUPPORTED, value_id: 0u32 },
         false -> {

@@ -229,8 +229,7 @@ machine find_declared_form_loop(
     alternative_index: u64
 ) -> DeclaredFormLookup
     requires alternative_count <= alternatives.length && alternative_index <= alternative_count
-    terminates by alternative_count - alternative_index
-{
+    terminates by alternative_count - alternative_index {
     transition alternative_index < alternative_count {
         true -> {
             let candidate: AlternativeFormDesc = alternatives[alternative_index];
@@ -251,8 +250,7 @@ public machine find_declared_form(
     alternatives: @[AlternativeFormDesc],
     alternative_count: u64
 ) -> DeclaredFormLookup
-    requires alternative_count <= alternatives.length
-{
+    requires alternative_count <= alternatives.length {
     find_declared_form_loop(optimization, alternatives, alternative_count, 0u64)
 }
 
@@ -277,8 +275,7 @@ machine build_block_inst_descs_loop(
     descs_out: @mutable [|unit_liveness|::InstUnitDesc]
 )
     requires instruction_count <= MAX_INSTRUCTIONS && instruction_count <= descs_out.length && instruction_index <= instruction_count
-    terminates by instruction_count - instruction_index
-{
+    terminates by instruction_count - instruction_index {
     transition instruction_index < instruction_count {
         true -> {
             let inst: PostAllocationInstruction = block.instructions[instruction_index];
@@ -306,8 +303,7 @@ machine copy_block_suffixes_loop(
         && instruction_count <= block_suffixes.length
         && MAX_BLOCKS * MAX_INSTRUCTIONS <= table_suffixes.length
         && instruction_index <= instruction_count
-    terminates by instruction_count - instruction_index
-{
+    terminates by instruction_count - instruction_index {
     transition instruction_index < instruction_count {
         true -> {
             let flat_slot: u64 = block_index * MAX_INSTRUCTIONS + instruction_index;
@@ -330,8 +326,7 @@ machine compute_all_block_effects_loop(
         && block_count <= block_effects_out.length
         && MAX_BLOCKS * MAX_INSTRUCTIONS <= table_suffixes.length
         && block_index <= block_count
-    terminates by block_count - block_index
-{
+    terminates by block_count - block_index {
     transition block_index < block_count {
         true -> {
             let block: PostAllocationBlock = function.blocks[block_index];
@@ -359,8 +354,7 @@ machine compute_function_liveness_table(
     function: @PostAllocationFunction,
     units_mask: u64
 ) -> FunctionLivenessTable
-    requires function.block_count <= MAX_BLOCKS && function.edge_count <= MAX_EDGES
-{
+    requires function.block_count <= MAX_BLOCKS && function.edge_count <= MAX_EDGES {
     mutable table: FunctionLivenessTable;
     table.valid = true;
     table.units_mask = units_mask;
@@ -409,8 +403,7 @@ machine rewrite_block_instructions_loop(
         && instruction_count <= MAX_INSTRUCTIONS
         && instruction_index <= instruction_count
         && action_count <= actions.length
-    terminates by instruction_count - instruction_index
-{
+    terminates by instruction_count - instruction_index {
     transition instruction_index < instruction_count {
         true -> {
             let effect_row: InstructionEffectsRow = effect_block.instructions[instruction_index];
@@ -646,8 +639,7 @@ machine rewrite_function_blocks_loop(
         && function.edge_count <= MAX_EDGES
         && block_index <= block_count
         && action_count <= actions.length
-    terminates by block_count - block_index
-{
+    terminates by block_count - block_index {
     transition block_index < block_count {
         true -> {
             let effect_block: BlockEffectsRow = effect_function.blocks[block_index];
@@ -759,8 +751,7 @@ machine validate_block_instruction_ids_loop(
     inst_index: u64
 ) -> bool
     requires inst_count <= MAX_INSTRUCTIONS && inst_index <= inst_count
-    terminates by inst_count - inst_index
-{
+    terminates by inst_count - inst_index {
     transition inst_index < inst_count {
         false -> true,
         true ->
@@ -778,8 +769,7 @@ machine validate_function_blocks_loop(
     block_index: u64
 ) -> u64
     requires block_count <= MAX_BLOCKS && block_index <= block_count
-    terminates by block_count - block_index
-{
+    terminates by block_count - block_index {
     transition block_index < block_count {
         false -> block_count,
         true -> {
@@ -811,8 +801,7 @@ machine rewrite_plan_functions_loop(
     liveness_table_builds: u64
 ) -> FunctionLoopOutcome
     requires function_count <= MAX_FUNCTIONS && function_index <= function_count && action_count <= actions.length
-    terminates by function_count - function_index
-{
+    terminates by function_count - function_index {
     transition function_index < function_count {
         true -> {
             match function_index >= effects.function_count {
@@ -940,8 +929,7 @@ machine count_function_instructions_loop(
     running_total: u64
 ) -> InstructionCountResult
     requires block_count <= MAX_BLOCKS && block_index <= block_count
-    terminates by block_count - block_index
-{
+    terminates by block_count - block_index {
     transition block_index < block_count {
         true -> {
             let block_len: u64 = function.blocks[block_index].instruction_count;
@@ -961,8 +949,7 @@ machine count_plan_instructions_loop(
     running_total: u64
 ) -> InstructionCountResult
     requires function_count <= MAX_FUNCTIONS && function_index <= function_count
-    terminates by function_count - function_index
-{
+    terminates by function_count - function_index {
     transition function_index < function_count {
         true -> {
             let raw_block_count: u64 = plan.functions[function_index].block_count;
@@ -1017,8 +1004,7 @@ machine execute_rules_loop(
     run_out: @mutable PostAllocationOptimizationRun
 )
     requires rule_count <= MAX_RULES && rule_count <= rules.length && rule_index <= rule_count && plan.function_count <= MAX_FUNCTIONS
-    terminates by rule_count - rule_index
-{
+    terminates by rule_count - rule_index {
     transition rule_index < rule_count {
         true -> {
             let optimization: u16 = rules[rule_index];
@@ -1096,8 +1082,7 @@ public machine execute_post_allocation_machine_optimizations(
     rule_count: u64,
     budget: OptimizationWorkBudget
 ) -> PostAllocationOptimizationRun
-    requires rule_count <= MAX_RULES && rule_count <= rules.length
-{
+    requires rule_count <= MAX_RULES && rule_count <= rules.length {
     mutable run_out: PostAllocationOptimizationRun;
     run_out.status = OPT_STATUS_OK;
     run_out.usage.iterations = 1u64;
@@ -1236,8 +1221,7 @@ machine find_declared_form_range_loop(
     idx: u64
 ) -> DeclaredFormLookup
     requires alt_start <= alternatives.length && alt_count <= alternatives.length - alt_start && idx <= alt_count
-    terminates by alt_count - idx
-{
+    terminates by alt_count - idx {
     transition idx < alt_count {
         true -> {
             let candidate: AlternativeFormDesc = alternatives[alt_start + idx];
@@ -1260,8 +1244,7 @@ machine copy_post_alloc_instructions_loop(
     idx: u64
 )
     requires len <= src.length && len <= dst.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         true -> {
             dst[idx] = src[idx];
@@ -1284,8 +1267,7 @@ machine pack_block_inst_descs_loop(
         && dst_start <= descs_out.length
         && count <= descs_out.length - dst_start
         && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             let inst: PostAllocationInstruction = instructions[src_start + idx];
@@ -1310,8 +1292,7 @@ machine copy_u32_range_loop(
     idx: u64
 )
     requires src_start <= src.length && count <= src.length - src_start && dst_start <= dst.length && count <= dst.length - dst_start && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             dst[dst_start + idx] = src[src_start + idx];
@@ -1350,8 +1331,7 @@ machine pack_flat_function_csr_loop(
         && edge_cursor <= pred_blocks_len
         && edge_cursor <= 4294967295u64
     ensures result.inst_count <= 4294967295u64 && result.edge_count <= 4294967295u64
-    terminates by block_count - block_index
-{
+    terminates by block_count - block_index {
     transition block_index < block_count {
         false -> {
             block_inst_offsets_scratch[block_count] = inst_cursor as u32;
@@ -1414,8 +1394,7 @@ machine build_flat_function_liveness_csr(
 ) -> bool
     requires block_start <=
     blocks.length && block_count <=
-    blocks.length - block_start
-{
+    blocks.length - block_start {
     match block_count <= 4294967294u64 && block_count < block_inst_offsets_scratch.length && block_count <= block_effects_scratch.length && block_count < succ_offsets_scratch.length
             && block_count <= live_in_scratch.length && block_count < pred_offsets_scratch.length && block_count <= pred_counts_scratch.length
             && block_count <= worklist_scratch.length {
@@ -1488,8 +1467,7 @@ machine validate_flat_block_instruction_ids_loop(
         && eff_inst_start <= effect_instructions.length
         && inst_count <= effect_instructions.length - eff_inst_start
         && inst_index <= inst_count
-    terminates by inst_count - inst_index
-{
+    terminates by inst_count - inst_index {
     transition inst_index < inst_count {
         false -> true,
         true ->
@@ -1517,8 +1495,7 @@ machine validate_flat_function_blocks_loop(
         && eff_block_start <= effect_blocks.length
         && block_count <= effect_blocks.length - eff_block_start
         && block_index <= block_count
-    terminates by block_count - block_index
-{
+    terminates by block_count - block_index {
     transition block_index < block_count {
         false -> block_count,
         true -> {
@@ -1593,8 +1570,7 @@ machine rewrite_flat_block_instructions_loop(
         && instruction_index <= instruction_count
         && action_count <= actions_out.length
     ensures result.action_count <= actions_out.length
-    terminates by instruction_count - instruction_index
-{
+    terminates by instruction_count - instruction_index {
     transition instruction_index < instruction_count {
         false ->
             InstructionLoopOutcome {
@@ -1953,8 +1929,7 @@ machine rewrite_flat_function_blocks_loop(
         && block_index <= block_count
         && action_count <= actions_out.length
     ensures result.action_count <= actions_out.length
-    terminates by block_count - block_index
-{
+    terminates by block_count - block_index {
     transition block_index < block_count {
         false ->
             BlockLoopOutcome {
@@ -2099,8 +2074,7 @@ machine rewrite_flat_plan_functions_loop(
         && function_index <= function_count
         && action_count <= actions_out.length
     ensures result.action_count <= actions_out.length
-    terminates by function_count - function_index
-{
+    terminates by function_count - function_index {
     transition function_index < function_count {
         false ->
             FunctionLoopOutcome {
@@ -2253,8 +2227,7 @@ machine count_flat_function_instructions_loop(
     requires block_start <=
     blocks.length && block_count <=
     blocks.length - block_start && block_index <= block_count
-    terminates by block_count - block_index
-{
+    terminates by block_count - block_index {
     transition block_index < block_count {
         true -> {
             let block_len: u64 = blocks[block_start + block_index].inst_count;
@@ -2276,8 +2249,7 @@ machine count_flat_plan_instructions_loop(
     running_total: u64
 ) -> InstructionCountResult
     requires function_count <= functions.length && function_index <= function_count
-    terminates by function_count - function_index
-{
+    terminates by function_count - function_index {
     transition function_index < function_count {
         true -> {
             let fn_desc: FlatPostAllocationFunction = functions[function_index];
@@ -2338,8 +2310,7 @@ machine execute_flat_rules_loop(
         && function_count <= functions.length
         && function_count <= effect_functions.length
         && action_cursor <= actions_out.length
-    terminates by rule_count - rule_index
-{
+    terminates by rule_count - rule_index {
     transition rule_index < rule_count {
         false -> {},
         true -> {
@@ -2489,8 +2460,7 @@ public machine execute_post_allocation_machine_optimizations_into(
     executions_out: @mutable [FlatRuleExecution],
     actions_out: @mutable [PostAllocationAction]
 ) -> FlatOptimizationRun
-    requires function_count <= functions.length && effect_function_count <= effect_functions.length && rule_count <= rules.length
-{
+    requires function_count <= functions.length && effect_function_count <= effect_functions.length && rule_count <= rules.length {
     mutable run_out: FlatOptimizationRun;
     run_out.status = OPT_STATUS_OK;
     run_out.usage.iterations = 1u64;

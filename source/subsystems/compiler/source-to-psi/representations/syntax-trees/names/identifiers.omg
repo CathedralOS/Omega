@@ -36,8 +36,7 @@ machine copy_text(
     byte_index: u64
 )
     requires byte_index <= source.length && base <= destination.length && source.length <= destination.length - base
-    terminates by source.length - byte_index
-{
+    terminates by source.length - byte_index {
     transition byte_index < source.length {
         true -> {
             destination[base + byte_index] = source[byte_index];
@@ -59,8 +58,7 @@ machine copy_owned_member(
         && length <= IDENT_TEXT_CAP - start
         && destination <= IDENT_TEXT_CAP
         && length <= IDENT_TEXT_CAP - destination
-    terminates by length - index
-{
+    terminates by length - index {
     transition index < length {
         true -> {
             arena.owned_bytes[destination + index] = arena.owned_bytes[start + index];
@@ -234,8 +232,7 @@ public machine write_path_fragment(
         cursor: u64
     ) -> PathWrite
         requires index <= members.length && members.length > 0u64 && base <= cursor && cursor <= IDENT_TEXT_CAP
-        terminates by members.length - index
-    {
+        terminates by members.length - index {
         transition {
             index == members.length -> PathWrite::Written { written: cursor },
             _ -> {
@@ -291,8 +288,7 @@ public machine ident_from_path(
     arena: @mutable IdentifierTextArena,
     members: @[Identifier]
 ) -> Identifier
-    requires members.length >= 1u64
-{
+    requires members.length >= 1u64 {
     let first: Identifier = members[0];
     transition {
         members.length == 1u64 -> first,
@@ -319,8 +315,7 @@ public machine ident_from_path(
         previous_end: u64
     ) -> bool
         requires index < members.length
-        terminates by members.length - index
-    {
+        terminates by members.length - index {
         let member: Identifier = members[index];
         let span: |rel|::SyntaxSpan = member.source_span.span;
         transition {

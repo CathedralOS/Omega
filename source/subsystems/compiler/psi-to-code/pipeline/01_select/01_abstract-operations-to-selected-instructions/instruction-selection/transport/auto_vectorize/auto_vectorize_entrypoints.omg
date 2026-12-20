@@ -35,16 +35,14 @@ public machine auto_vectorize_trace_linear_loop_chain_slice(
 
 public machine auto_vectorize_small_open_map_header_empty(
 ) -> |av|::SmallOpenMapHeader
-    reaches none
-{
+    reaches none {
     |av|::small_open_map_header_empty()
 }
 
 public machine auto_vectorize_small_open_map_header_reset(
     header: @mutable |av|::SmallOpenMapHeader
 )
-    reaches none
-{
+    reaches none {
     |av|::small_open_map_header_reset(header);
 }
 
@@ -54,8 +52,7 @@ public machine auto_vectorize_small_open_map_get_slices(
     slots: @[u64],
     key: u64
 ) -> |av|::SmallMapLookup
-    reaches none
-{
+    reaches none {
     |av|::small_open_map_get_slices(header, entries, slots, key)
 }
 
@@ -66,7 +63,6 @@ public machine auto_vectorize_small_open_map_insert_slices(
     key: u64,
     value: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     |av|::small_open_map_insert_slices(header, entries, slots, key, value)
 }

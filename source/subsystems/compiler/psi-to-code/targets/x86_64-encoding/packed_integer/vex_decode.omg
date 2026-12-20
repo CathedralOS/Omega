@@ -234,8 +234,7 @@ machine encoded_prefix_matches(
     byte_index: u64
 ) -> bool
     requires length <= bytes.length && length <= expected.length && byte_index <= length
-    terminates by length - byte_index
-{
+    terminates by length - byte_index {
     transition byte_index < length {
         true ->
             match bytes[byte_index] == expected[byte_index] {
@@ -382,8 +381,7 @@ public machine decode_vex(
         pp: u8,
         off: u64
     ) -> |pt|::DecodedInsn
-        requires off <= 3u64 && off + 2u64 <= bytes.length
-    {
+        requires off <= 3u64 && off + 2u64 <= bytes.length {
         let opcode: u8 = bytes[off];
         let modrm: u8 = bytes[off + 1u64];
         let after_modrm: u64 = off + 2u64;
@@ -412,8 +410,7 @@ public machine decode_vex(
         rm: u8,
         tail: u64
     ) -> |pt|::DecodedInsn
-        requires tail <= bytes.length
-    {
+        requires tail <= bytes.length {
         transition map == 1u8 && pp == 0u8 && !w {
             true -> decode_reg_256_map1_pp0(bytes, opcode, reg, vvvv, rm, tail),
             _ -> {
@@ -447,8 +444,7 @@ public machine decode_vex(
         rm: u8,
         tail: u64
     ) -> |pt|::DecodedInsn
-        requires tail <= bytes.length
-    {
+        requires tail <= bytes.length {
         let rrr_op: u16 = match opcode {
             88u8 -> |pt|::OP_VADDPS_YMM,
             89u8 -> |pt|::OP_VMULPS_YMM,
@@ -502,8 +498,7 @@ public machine decode_vex(
         rm: u8,
         tail: u64
     ) -> |pt|::DecodedInsn
-        requires tail <= bytes.length
-    {
+        requires tail <= bytes.length {
         let op_id: u16 = decode_vex256_map1_pp1_rrr(opcode);
         transition op_id != 0u16 {
             true -> |pt|::DecodedInsn {
@@ -593,8 +588,7 @@ public machine decode_vex(
         rm: u8,
         tail: u64
     ) -> |pt|::DecodedInsn
-        requires tail <= bytes.length
-    {
+        requires tail <= bytes.length {
         transition map == 3u8 && pp == 1u8 && tail < bytes.length {
             true -> {
                 let imm: u8 = bytes[tail];
@@ -681,8 +675,7 @@ public machine decode_vex(
         rm: u8,
         tail: u64
     ) -> |pt|::DecodedInsn
-        requires tail <= bytes.length
-    {
+        requires tail <= bytes.length {
         transition map == 1u8 {
             true -> decode_reg_128_map1(bytes, pp, w, opcode, reg, vvvv, rm, tail),
             _ -> {
@@ -704,8 +697,7 @@ public machine decode_vex(
         rm: u8,
         tail: u64
     ) -> |pt|::DecodedInsn
-        requires tail <= bytes.length
-    {
+        requires tail <= bytes.length {
         transition !w && pp == 0u8 {
             true -> {
                 let op_id: u16 = decode_vex128_map1_pp0_rrr(opcode);
@@ -830,8 +822,7 @@ public machine decode_vex(
         rm: u8,
         tail: u64
     ) -> |pt|::DecodedInsn
-        requires tail <= bytes.length
-    {
+        requires tail <= bytes.length {
         let op_id: u16 = decode_vex128_map1_pp1_rrr(opcode);
         transition op_id != 0u16 {
             true -> |pt|::DecodedInsn {
@@ -878,8 +869,7 @@ public machine decode_vex(
         rm: u8,
         tail: u64
     ) -> |pt|::DecodedInsn
-        requires tail <= bytes.length
-    {
+        requires tail <= bytes.length {
         transition tail < bytes.length {
             true -> {
                 let imm: u8 = bytes[tail];
@@ -1098,8 +1088,7 @@ public machine decode_vex(
         rm: u8,
         tail: u64
     ) -> |pt|::DecodedInsn
-        requires tail <= bytes.length
-    {
+        requires tail <= bytes.length {
         transition pp == 1u8 && tail < bytes.length {
             true -> {
                 let imm: u8 = bytes[tail];
@@ -1181,8 +1170,7 @@ public machine decode_vex(
         rm: u8,
         after_modrm: u64
     ) -> |pt|::DecodedInsn
-        requires after_modrm <= 5u64 && after_modrm <= bytes.length
-    {
+        requires after_modrm <= 5u64 && after_modrm <= bytes.length {
         transition vvvv != 0u8 || w {
             true -> |pt|::decoded_fail(),
             _ -> {
@@ -1212,8 +1200,7 @@ public machine decode_vex(
         low_rm: u8,
         pos: u64
     ) -> |pt|::DecodedInsn
-        requires pos <= 6u64 && pos <= bytes.length
-    {
+        requires pos <= 6u64 && pos <= bytes.length {
         transition mode == 0u8 {
             true -> {
                 transition low_rm == 5u8 {

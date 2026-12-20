@@ -138,8 +138,7 @@ machine collect_inherited_candidates(
         stop_on_duplicate_same_owner: bool,
         accumulated: CandidateScanState
     ) -> CandidateScanState
-        terminates by remaining_count
-    {
+        terminates by remaining_count {
         transition remaining_count == 0u64 || requirement_index >= requirement_table.length {
             true -> accumulated,
             false -> {
@@ -195,8 +194,7 @@ machine collect_inherited_candidates(
         remaining_count: u64,
         stack_depth: u64
     ) -> u64
-        terminates by remaining_count
-    {
+        terminates by remaining_count {
         transition remaining_count == 0u64 || edge_index >= parent_edges.length {
             true -> stack_depth,
             false -> {
@@ -226,8 +224,7 @@ machine collect_inherited_candidates(
         requires stack.length <= 1048576u64
         requires stack_depth <= stack.length
         requires rem_unvisited <= 1048576u64
-        terminates by 1048577u64 * rem_unvisited + stack_depth
-    {
+        terminates by 1048577u64 * rem_unvisited + stack_depth {
         transition stack_depth == 0u64 {
             true -> accumulated,
             false -> {

@@ -96,8 +96,7 @@ public machine verify_edge_schedule(
         matched: u64
     ) -> u64
         requires index <= action_len && action_len <= actions.length && expected_len <= expected.length && expected_len <= 1000000u64
-        terminates by action_len - index
-    {
+        terminates by action_len - index {
         transition {
             index == action_len && matched == expected_len -> SCHED_OK,
             index == action_len -> SCHED_ERR_MISMATCH,
@@ -140,8 +139,7 @@ public machine verify_edge_schedule(
         expected_len: u64,
         matched: u64
     ) -> u64
-        requires expected_len <= expected.length && expected_len <= 1000000u64
-    {
+        requires expected_len <= expected.length && expected_len <= 1000000u64 {
         transition {
             matched >= expected_len -> {
                 expected_len + 1u64

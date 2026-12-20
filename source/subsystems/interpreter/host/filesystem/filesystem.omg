@@ -62,7 +62,6 @@ public machine fs_translate_windows_guest_handle(
     active_length: u64,
     guest_handle: i64
 ) -> |win_mapped|::WindowsHandleTranslateResult
-    requires active_length <= slots.length
-{
+    requires active_length <= slots.length {
     |win_mapped|::translate_windows_guest_handle(slots, active_length, guest_handle)
 }

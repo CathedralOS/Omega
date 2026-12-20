@@ -55,8 +55,7 @@ machine parameters(
     at: u64,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     let index: u64 = pool.count;
     let start: u64 = pool.used;
     transition {
@@ -83,8 +82,7 @@ machine append(
         index: u64
     ) -> bool
         requires index <= text.length
-        terminates by text.length - index
-    {
+        terminates by text.length - index {
         let at: u64 = pool.used;
         transition {
             index == text.length -> true,
@@ -131,8 +129,7 @@ machine name(
         index: u64,
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             index >= page.names.length || !identifier(source, page.names[index], pool) -> false,
             remaining <= 1 -> true,
@@ -177,8 +174,7 @@ machine render(
         depth: u64,
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             depth == 0 -> true,
             depth > stack.length || remaining == 0 -> false,

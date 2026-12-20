@@ -35,8 +35,7 @@ public machine psb_page_end(
     split_ends: @[u64]
 ) -> u64
     requires page_index < plan.page_count
-    requires plan.files_per_page > 0 || page_index < split_ends.length
-{
+    requires plan.files_per_page > 0 || page_index < split_ends.length {
     |psb_bp|::page_end(plan, page_index, split_ends)
 }
 
@@ -66,8 +65,7 @@ public machine psb_matches_source(
 public machine psb_clear_in_process_parses(
     store: @mutable |psb_ts|::RetainedParseStore
 )
-    ensures store.count == 0
-{
+    ensures store.count == 0 {
     |psb_ts|::clear_in_process_parses(store);
 }
 
@@ -77,8 +75,7 @@ public machine psb_lookup_retained_parse_in_slice(
     sources: @[u8],
     source: @[u8]
 ) -> u64
-    reaches none
-{
+    reaches none {
     |psb_ts|::lookup_retained_parse_in_slice(entries, key, sources, source)
 }
 
@@ -90,8 +87,7 @@ public machine psb_insert_retained_parse_sorted_into(
     reaches none
     requires slot.unit_id > 0
     requires count <= entries.length
-    ensures result <= entries.length
-{
+    ensures result <= entries.length {
     |psb_ts|::insert_retained_parse_sorted_into(entries, count, slot)
 }
 
@@ -103,8 +99,7 @@ public machine psb_load_retained_parses_in_slice(
     requests: @[|files|::LoadedSourceRecord],
     units: @mutable [u64]
 )
-    requires requests.length == units.length
-{
+    requires requests.length == units.length {
     |psb_ts|::load_retained_parses_in_slice(entries, identity_bytes, identities, sources, requests, units);
 }
 
@@ -118,7 +113,6 @@ public machine psb_store_retained_parses_into(
     units: @[u64]
 ) -> u64
     requires requests.length == units.length, count <= entries.length
-    ensures result <= entries.length
-{
+    ensures result <= entries.length {
     |psb_ts|::store_retained_parses_into(entries, count, identity_bytes, identities, sources, requests, units)
 }

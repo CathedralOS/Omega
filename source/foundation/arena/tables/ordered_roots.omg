@@ -148,8 +148,7 @@ public machine ordered_roots_retain_with_stats(
             && moved <= read_index
             && root_count <= |sa|::ARENA_MAX_SLOTS
             && root_count <= keep_flags.length
-        terminates by root_count - read_index
-    {
+        terminates by root_count - read_index {
         transition read_index < root_count {
             true ->
                 match keep_flags[read_index] {
@@ -189,8 +188,7 @@ public machine ordered_roots_contains(
         root_count: u64
     ) -> bool
         requires root_index <= root_count && root_count <= |sa|::ARENA_MAX_SLOTS
-        terminates by root_count - root_index
-    {
+        terminates by root_count - root_index {
         transition root_index < root_count {
             true ->
                 match |h|::handle_eq(arena.roots[root_index], handle) {
@@ -237,8 +235,7 @@ public machine ordered_roots_retain_flags(
     ) -> u64
         requires write_index <= read_index && read_index <= root_count && root_count <= |sa|::ARENA_MAX_SLOTS && root_count <= keep_flags.length
         ensures result <= root_count
-        terminates by root_count - read_index
-    {
+        terminates by root_count - read_index {
         transition read_index < root_count {
             true ->
                 match keep_flags[read_index] {
@@ -278,8 +275,7 @@ public machine ordered_roots_validate(
         root_count: u64
     ) -> bool
         requires root_index <= root_count && root_count <= |sa|::ARENA_MAX_SLOTS
-        terminates by root_count - root_index
-    {
+        terminates by root_count - root_index {
         transition root_index < root_count {
             true -> {
                 let root_handle: |h|::Handle = arena.roots[root_index];
@@ -309,8 +305,7 @@ public machine ordered_roots_validate(
         end: u64
     ) -> bool
         requires idx <= end && end <= |sa|::ARENA_MAX_SLOTS
-        terminates by end - idx
-    {
+        terminates by end - idx {
         transition idx < end {
             true -> {
                 let inserted: |hs|::HandleInsertResult = |hs|::hset_insert(seen, arena.roots[idx]);
@@ -330,8 +325,7 @@ public machine ordered_roots_validate(
         root_count: u64
     ) -> bool
         requires root_index <= root_count && root_count <= |sa|::ARENA_MAX_SLOTS
-        terminates by root_count - root_index
-    {
+        terminates by root_count - root_index {
         transition root_index < root_count {
             true -> {
                 let root_handle: |h|::Handle = arena.roots[root_index];

@@ -10,8 +10,7 @@ public trait BaselineInventoryAndDataValidationTests {
 machine require_ok(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match ok {
         true -> {},
         false -> {
@@ -22,8 +21,7 @@ machine require_ok(
 
 public machine test_unbound_params_and_omitted_callback_ordinals()
     satisfies BaselineInventoryAndDataValidationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let pool: [u8; 6] = "abcaab";
     // Ascending unique: "a", "b", "c" -> OK (takes O(N) fast path).
     let asc: [|bidv|::NameSpan; 3] = [
@@ -64,8 +62,7 @@ public machine test_unbound_params_and_omitted_callback_ordinals()
 
 public machine test_data_coordinates_and_provider_plan_lookup()
     satisfies BaselineInventoryAndDataValidationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Strictly ascending names & identities -> NO_DUP_INDEX (O(N) fast path).
     let ok_coords: [|bidv|::DataCoordinate; 3] = [
         |bidv|::DataCoordinate { name_key: 1u64, has_identity: true, identity: 10u64 },
@@ -117,8 +114,7 @@ machine fill_u32_ordinals_loop(
     idx: u64
 )
     requires in_buf.length <= 1024u64 && idx <= in_buf.length
-    terminates by in_buf.length - idx
-{
+    terminates by in_buf.length - idx {
     transition (idx >= in_buf.length) {
         true -> {},
         false -> {
@@ -134,8 +130,7 @@ machine fill_reverse_names_loop(
     idx: u64
 )
     requires idx <= 48u64 && pool.length >= 192u64 && spans.length >= 48u64
-    terminates by 48 - idx
-{
+    terminates by 48 - idx {
     transition (idx >= 48u64) {
         true -> {},
         false -> {
@@ -156,8 +151,7 @@ machine fill_reverse_coords_loop(
     idx: u64
 )
     requires idx <= 48u64 && coords.length >= 48u64
-    terminates by 48 - idx
-{
+    terminates by 48 - idx {
     transition (idx >= 48u64) {
         true -> {},
         false -> {
@@ -173,8 +167,7 @@ machine fill_reverse_coords_loop(
 
 public machine test_unbounded_slice_ordinals_and_nlogn_duplicate_validators_48()
     satisfies BaselineInventoryAndDataValidationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 48 callback ordinals (> legacy 16-slot stack cap)
     mutable binders: [u32; 48];
     fill_u32_ordinals_loop(@mutable binders[..], 0u64);

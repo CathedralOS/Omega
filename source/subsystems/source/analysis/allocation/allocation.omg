@@ -152,8 +152,7 @@ machine claims_non_decreasing_loop(
 ) -> bool
     requires claim_count <= claims.length
     requires index <= claim_count
-    terminates by claim_count - index
-{
+    terminates by claim_count - index {
     transition index < claim_count {
         false -> true,
         true -> {
@@ -172,8 +171,7 @@ machine sift_down_claims_loop(
 )
     requires heap_size <= claims.length
     requires root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -210,8 +208,7 @@ machine build_claims_heap_loop(
 )
     requires claim_count <= claims.length
     requires next_start <= claim_count
-    terminates by next_start
-{
+    terminates by next_start {
     transition next_start == 0u64 {
         true -> {},
         false -> {
@@ -227,8 +224,7 @@ machine drain_claims_heap_loop(
     heap_size: u64
 )
     requires heap_size <= claims.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     transition heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -248,8 +244,7 @@ public machine sort_activation_claims(
     claim_count: u64
 )
     requires claim_count <= claims.length
-    requires cursor <= claim_count
-{
+    requires cursor <= claim_count {
     let _unused_cursor: u64 = cursor;
     transition claim_count > 1u64 && !claims_non_decreasing_loop(@claims[..], claim_count, 1u64) {
         true -> {
@@ -275,8 +270,7 @@ machine claim_partition_point(
     requires low <= high
     requires high <= claims.length
     ensures result <= high
-    terminates by high - low
-{
+    terminates by high - low {
     transition low == high {
         true -> low,
         false -> {
@@ -327,8 +321,7 @@ machine format_u64_decimal_rev(
 ) -> u64
     requires count <= 20u64
     ensures result <= 20u64
-    terminates by 20u64 - count
-{
+    terminates by 20u64 - count {
     transition count == 20u64 {
         true -> count,
         false -> {
@@ -357,8 +350,7 @@ machine copy_pool_slice_to_pool(
     requires dst_start <= pool.length
     requires length <= pool.length - dst_start
     requires cursor <= length
-    terminates by length - cursor
-{
+    terminates by length - cursor {
     transition cursor == length {
         true -> {},
         false -> {
@@ -379,8 +371,7 @@ machine write_reversed_digits(
     requires dst_start <= pool.length
     requires count <= pool.length - dst_start
     requires cursor <= count
-    terminates by count - cursor
-{
+    terminates by count - cursor {
     transition cursor == count {
         true -> {},
         false -> {
@@ -550,8 +541,7 @@ machine emit_callee_claims(
     requires literal_count <= literals.length
     requires claim_count <= claims.length
     requires cursor <= claim_count
-    terminates by claim_count - cursor
-{
+    terminates by claim_count - cursor {
     transition cursor == claim_count {
         true -> AllocationCollectOutcome { finding_count: finding_count, text_pool_used: text_used },
         false -> {
@@ -698,8 +688,7 @@ machine collect_allocation_sites_step(
     requires lifetime_block_count <= lifetime_blocks.length
     requires cycle_count <= sorted_cycle_blocks.length
     requires claim_count <= claims.length
-    terminates by site_count - cursor
-{
+    terminates by site_count - cursor {
     transition cursor == site_count {
         true -> AllocationCollectOutcome { finding_count: finding_count, text_pool_used: text_used },
         false -> {
@@ -1051,8 +1040,7 @@ public machine collect_allocation_findings(
     requires literal_count <= literals.length
     requires lifetime_block_count <= lifetime_blocks.length
     requires cycle_count <= sorted_cycle_blocks.length
-    requires claim_count <= claims.length
-{
+    requires claim_count <= claims.length {
     collect_allocation_sites_step(
         machine_id,
         machine_name,

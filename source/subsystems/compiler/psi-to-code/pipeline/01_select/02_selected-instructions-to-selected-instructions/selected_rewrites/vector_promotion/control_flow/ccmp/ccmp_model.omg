@@ -313,8 +313,7 @@ machine nzcv_live_loop(
 ) -> bool
     requires inst_count <= insts.length
     requires inst_index <= inst_count
-    terminates by inst_count - inst_index
-{
+    terminates by inst_count - inst_index {
     transition inst_index >= inst_count {
         true -> term_reads_nzcv,
         false -> {

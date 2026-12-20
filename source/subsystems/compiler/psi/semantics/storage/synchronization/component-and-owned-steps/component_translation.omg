@@ -250,8 +250,7 @@ machine find_unique_local_field(
     found_idx: u64
 ) -> UniqueField
     requires step <= fields.length
-    terminates by fields.length - step
-{
+    terminates by fields.length - step {
     transition (start > fields.length || len > fields.length - start) {
         true -> UniqueField { count: 0u64, found_idx: NO_ID },
         false -> {
@@ -287,8 +286,7 @@ machine find_unique_decl_field(
     found_idx: u64
 ) -> UniqueField
     requires step <= fields.length
-    terminates by fields.length - step
-{
+    terminates by fields.length - step {
     transition (start > fields.length || len > fields.length - start) {
         true -> UniqueField { count: 0u64, found_idx: NO_ID },
         false -> {
@@ -335,8 +333,7 @@ machine translate_path_loop(
     acc: TranslateOutcome
 ) -> TranslateOutcome
     requires pos <= 4u64
-    terminates by 4u64 - pos
-{
+    terminates by 4u64 - pos {
     transition (pos < path_len) {
         false -> {
             acc
@@ -563,8 +560,7 @@ machine resolve_cell_from_array(
     pos: u64
 ) -> CellLeaf
     requires pos <= path.length
-    terminates by path.length - pos
-{
+    terminates by path.length - pos {
     transition (cur_type < types.length) {
         false -> {
             CellLeaf { found: false, cell_tag: 0u64 }
@@ -675,8 +671,7 @@ machine resolve_cell_from_outcome(
     pos: u64
 ) -> CellLeaf
     requires pos <= 4u64
-    terminates by 4u64 - pos
-{
+    terminates by 4u64 - pos {
     transition (cur_type < types.length) {
         false -> {
             CellLeaf { found: false, cell_tag: 0u64 }
@@ -839,8 +834,7 @@ machine walk_type_tip(
     pos: u64
 ) -> u64
     requires pos <= path.length
-    terminates by path.length - pos
-{
+    terminates by path.length - pos {
     transition (path_len > path.length) {
         true -> NO_ID,
         false -> {

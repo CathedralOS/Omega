@@ -33,8 +33,7 @@ public trait SourceDeclarationsTests {
 public data DeclarationsTestFn = machine(bufs: @mutable DeclarationsTestBufs) crashes? Trap;
 
 public machine with_declarations_bufs<const Test: DeclarationsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: DeclarationsTestBufs;
     Test(@mutable bufs);
 }
@@ -43,8 +42,7 @@ machine assert_true(
     cond: bool
 )
     ensures cond
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         _ -> {
@@ -57,8 +55,7 @@ machine bytes_eq(
     a: @[u8],
     b: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition a.length != b.length {
         true -> false,
         _ -> cmp(a, b, 0u64)
@@ -71,8 +68,7 @@ machine bytes_eq(
     ) -> bool
         requires a.length == b.length, idx <= a.length
         reaches none
-        terminates by a.length - idx
-    {
+        terminates by a.length - idx {
         transition {
             idx >= a.length -> true,
             a[idx] != b[idx] -> false,
@@ -99,8 +95,7 @@ machine append_pool(
     pos: u64,
     src: @[u8]
 ) -> |cu|::TextSpan
-    requires pos <= buf.length
-{
+    requires pos <= buf.length {
     match buf.length - pos >= src.length {
         true -> {
             copy_loop(buf, pos, src, 0u64);
@@ -116,8 +111,7 @@ machine append_pool(
         i: u64
     )
         requires pos <= buf.length && i <= src.length && buf.length - pos >= src.length
-        terminates by src.length - i
-    {
+        terminates by src.length - i {
         transition i < src.length {
             true -> {
                 buf[pos + i] = src[i];
@@ -133,8 +127,7 @@ public machine test_domain_routes_measures_wire_shape_and_native_sealing(
     bufs: @mutable DeclarationsTestBufs
 )
     satisfies SourceDeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // DomainEstablishmentRoute
     let checked_trait: |sym|::SymbolHandle = sym_h(9u32);
     let checked_req: |sym|::SymbolHandle = sym_h(10u32);
@@ -355,8 +348,7 @@ public machine test_selection_ledger_recording_finalization_and_coordinates(
     bufs: @mutable DeclarationsTestBufs
 )
     satisfies SourceDeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable len: u64 = 0u64;
 
     // Invalid resolved target fails closed without consuming an identity.
@@ -469,8 +461,7 @@ public machine test_suffix_rebase_preserves_prefix_and_rejects_tampering(
     bufs: @mutable DeclarationsTestBufs
 )
     satisfies SourceDeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable src_len: u64 = 0u64;
     mutable dst_len: u64 = 0u64;
 
@@ -565,8 +556,7 @@ public machine test_span_index_inline_single_and_overflow_wire_order(
     bufs: @mutable DeclarationsTestBufs
 )
     satisfies SourceDeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |si|::si_reset(@mutable bufs.span_index);
 
     // LEB128 bytes:
@@ -626,8 +616,7 @@ public machine test_flat_span_positions_inline_spill_rehash_and_duplicate_reject
     bufs: @mutable DeclarationsTestBufs
 )
     satisfies SourceDeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |fsp|::fsp_reset(@mutable bufs.flat_span_positions);
 
     // Negative twin: empty map lookup fails closed.
@@ -674,8 +663,7 @@ public machine test_flat_span_positions_inline_spill_rehash_and_duplicate_reject
     )
         requires idx <= limit && limit <= 32u64
         crashes? Trap
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         transition idx < limit {
             true -> {
                 assert_true(|fsp|::fsp_push_position(map, mk_span(idx * 4u64, idx * 4u64 + 2u64), idx as u32));
@@ -692,8 +680,7 @@ public machine test_flat_span_positions_inline_spill_rehash_and_duplicate_reject
     )
         requires idx <= limit && limit <= 32u64
         crashes? Trap
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         transition idx < limit {
             true -> {
                 let hit: |si|::SpanPositionHit = |fsp|::fsp_lookup(map, mk_span(idx * 4u64, idx * 4u64 + 2u64));
@@ -725,8 +712,7 @@ public machine test_wired_all_declarations_entrypoints(
     bufs: @mutable DeclarationsTestBufs
 )
     satisfies SourceDeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let _p: @mutable |si|::SpanIndex = @mutable bufs.span_index;
 
     // 1. declaration_selection.omg
@@ -775,8 +761,7 @@ machine seed_unbounded_span_pairs(
 )
     requires n <= 72u64 && i <= n && pairs.length >= 100u64
     reaches none
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             // Reverse span start order (including LEB128 boundary values 128..199) so bulk heapsort must reorder all 72 spans.
@@ -801,8 +786,7 @@ machine verify_unbounded_bulk_spans(
 )
     requires n <= 72u64 && i <= n
     crashes? Trap
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             let start: u64 = 200u64 - i;
@@ -841,8 +825,7 @@ machine check_entries_wire_sorted(
 )
     requires n <= entries.length && i >= 1u64 && i <= n
     crashes? Trap
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             assert_true(|si|::si_span_wire_cmp(entries[i - 1u64].span, entries[i].span) < 0i8);
@@ -856,8 +839,7 @@ public machine test_span_index_unbounded_slices_and_bulk_heapsort_above_64(
     bufs: @mutable DeclarationsTestBufs
 )
     satisfies SourceDeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 72 distinct spans (> 64 legacy cap) + 2 duplicate overflow occurrences = 74 pairs.
     mutable pairs: [|si|::SpanPositionPair; 100] = zero_value::<[|si|::SpanPositionPair; 100]>();
     mutable scratch: [|si|::SpanPositionPair; 100] = zero_value::<[|si|::SpanPositionPair; 100]>();
@@ -911,8 +893,7 @@ machine fill_unbounded_fsp_slices(
 )
     requires n <= 100u64 && i <= n
     crashes? Trap
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             assert_true(|dep|::decl_fsp_push_position_slices(
@@ -943,8 +924,7 @@ machine verify_unbounded_fsp_slices(
 )
     requires n <= 100u64 && i <= n
     crashes? Trap
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             let hit: |si|::SpanPositionHit = |dep|::decl_fsp_lookup_slices(
@@ -975,8 +955,7 @@ public machine test_flat_span_positions_unbounded_slices_above_64_and_256_bucket
     bufs: @mutable DeclarationsTestBufs
 )
     satisfies SourceDeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 100 distinct spans (> 64 legacy cap) triggering dynamic growth 16 -> 32 -> 64 -> 128 -> 256 buckets (> 128 legacy cap).
     mutable entries: [|si|::SpanEntry; 100] = zero_value::<[|si|::SpanEntry; 100]>();
     mutable overflow: [|si|::SpanOverflowEdge; 16] = zero_value::<[|si|::SpanOverflowEdge; 16]>();

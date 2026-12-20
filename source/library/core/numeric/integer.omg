@@ -3,31 +3,31 @@
 // policy domain; apply one with `as` when needed, e.g.
 // `|integer|::max::<u32>() as +Wrapping`.
 
-public machine min<T>() -> T
-requires carrier::<T>().fixed_width && !carrier::<T>().qualified
-ensures result == bounds::<T>().minimum
-{
+public machine min<T>(
+) -> T
+    requires carrier::<T>().fixed_width && !carrier::<T>().qualified
+    ensures result == bounds::<T>().minimum {
     bounds::<T>().minimum
 }
 
-public machine max<T>() -> T
-requires carrier::<T>().fixed_width && !carrier::<T>().qualified
-ensures result == bounds::<T>().maximum
-{
+public machine max<T>(
+) -> T
+    requires carrier::<T>().fixed_width && !carrier::<T>().qualified
+    ensures result == bounds::<T>().maximum {
     bounds::<T>().maximum
 }
 
-public machine width_bits<T>() -> u64
-requires carrier::<T>().fixed_width && !carrier::<T>().qualified
-ensures result == carrier::<T>().width_bits
-{
+public machine width_bits<T>(
+) -> u64
+    requires carrier::<T>().fixed_width && !carrier::<T>().qualified
+    ensures result == carrier::<T>().width_bits {
     carrier::<T>().width_bits
 }
 
-public machine is_signed<T>() -> bool
-requires carrier::<T>().fixed_width && !carrier::<T>().qualified
-ensures result == carrier::<T>().signed
-{
+public machine is_signed<T>(
+) -> bool
+    requires carrier::<T>().fixed_width && !carrier::<T>().qualified
+    ensures result == carrier::<T>().signed {
     carrier::<T>().signed
 }
 
@@ -48,13 +48,14 @@ public data Carrier [copy] {
 
 // Compiler primitive evaluated statically from `T`'s integer kind and width
 // when its fields are read; the placeholder body is never run.
-public machine carrier<T>() -> Carrier {
+public machine carrier<T>(
+) -> Carrier {
     Carrier {
         integer: false,
         signed: false,
         fixed_width: false,
         qualified: false,
-        width_bits: 0u64,
+        width_bits: 0u64
     }
 }
 
@@ -67,55 +68,55 @@ public data Bounds<T> {
 
 // Compiler primitive evaluated statically from `T`'s fixed integer endpoints
 // when its fields are read; the placeholder body is never run.
-public machine bounds<T>() -> Bounds<T>
-requires carrier::<T>().fixed_width && !carrier::<T>().qualified
-{
+public machine bounds<T>(
+) -> Bounds<T>
+    requires carrier::<T>().fixed_width && !carrier::<T>().qualified {
     Bounds::<T> { minimum: 0, maximum: 0 }
 }
 
 // Type-classification helpers (`numeric_values.md`, "Integer carrier
 // families"). Each machine's `ensures` clause exposes the static fact from
 // `carrier<T>()` to callers.
-public machine is_integer<T>() -> bool
-ensures result == carrier::<T>().integer
-
-{
+public machine is_integer<T>(
+) -> bool
+    ensures result == carrier::<T>().integer {
     carrier::<T>().integer
 }
 
-public machine is_signed_integer<T>() -> bool
-ensures result == (carrier::<T>().integer && carrier::<T>().signed)
-
-{
+public machine is_signed_integer<T>(
+) -> bool
+    ensures result == (carrier::<T>().integer && carrier::<T>().signed) {
     carrier::<T>().integer && carrier::<T>().signed
 }
 
-public machine is_unsigned_integer<T>() -> bool
-ensures result == (carrier::<T>().integer && !carrier::<T>().signed)
-
-{
+public machine is_unsigned_integer<T>(
+) -> bool
+    ensures result == (carrier::<T>().integer && !carrier::<T>().signed) {
     carrier::<T>().integer && !carrier::<T>().signed
 }
 
-public machine is_fixed_width_integer<T>() -> bool
-ensures result == (carrier::<T>().integer && carrier::<T>().fixed_width)
-
-{
+public machine is_fixed_width_integer<T>(
+) -> bool
+    ensures result == (carrier::<T>().integer && carrier::<T>().fixed_width) {
     carrier::<T>().integer && carrier::<T>().fixed_width
 }
 
 // Mathematical truncating-toward-zero quotient and remainder on `Int`
 // (`wiki/spec/proofs/contracts.md`, "Total arithmetic"). Recognized by the
 // compiler as proof primitives; the placeholder bodies are never executed.
-public machine quotient(dividend: Int, divisor: Int) -> Int
-requires divisor != 0
-{
+public machine quotient(
+    dividend: Int,
+    divisor: Int
+) -> Int
+    requires divisor != 0 {
     dividend
 }
 
-public machine remainder(dividend: Int, divisor: Int) -> Int
-requires divisor != 0
-{
+public machine remainder(
+    dividend: Int,
+    divisor: Int
+) -> Int
+    requires divisor != 0 {
     dividend
 }
 
@@ -123,26 +124,32 @@ requires divisor != 0
 // unsigned integers. Recognized by the compiler as sealed primitives lowered to
 // single-operation native instructions (AArch64 `rbit`+`clz` / `clz` / `rev`;
 // x86-64 `bsf` / `bsr` / `bswap`).
-public machine trailing_zeros_u64(value: u64) -> u64
-reaches none
-;
+public machine trailing_zeros_u64(
+    value: u64
+) -> u64
+    reaches none;
 
-public machine trailing_zeros_u32(value: u32) -> u32
-reaches none
-;
+public machine trailing_zeros_u32(
+    value: u32
+) -> u32
+    reaches none;
 
-public machine leading_zeros_u64(value: u64) -> u64
-reaches none
-;
+public machine leading_zeros_u64(
+    value: u64
+) -> u64
+    reaches none;
 
-public machine leading_zeros_u32(value: u32) -> u32
-reaches none
-;
+public machine leading_zeros_u32(
+    value: u32
+) -> u32
+    reaches none;
 
-public machine swap_bytes_u64(value: u64) -> u64
-reaches none
-;
+public machine swap_bytes_u64(
+    value: u64
+) -> u64
+    reaches none;
 
-public machine swap_bytes_u32(value: u32) -> u32
-reaches none
-;
+public machine swap_bytes_u32(
+    value: u32
+) -> u32
+    reaches none;

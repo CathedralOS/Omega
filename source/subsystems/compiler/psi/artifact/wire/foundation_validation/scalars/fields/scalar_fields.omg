@@ -72,8 +72,7 @@ public machine find_field_qual_row(
     sorted_rows: @[FieldQualRow],
     field_id: u64
 ) -> u64
-    ensures result <= sorted_rows.length
-{
+    ensures result <= sorted_rows.length {
     match sorted_rows.length == 0u64 {
         true -> 0u64,
         false -> {
@@ -108,8 +107,7 @@ public machine find_field_qual_row(
     ) -> u64
         requires lo <= hi
         ensures result <= rows.length
-        terminates by hi - lo
-    {
+        terminates by hi - lo {
         match lo >= hi {
             true -> rows.length,
             false -> {
@@ -183,8 +181,7 @@ public machine validate_write(
         idx: u64
     ) -> bool
         requires idx <= haystack.length
-        terminates by haystack.length - idx
-    {
+        terminates by haystack.length - idx {
         match idx >= haystack.length {
             true -> false,
             false ->
@@ -205,8 +202,7 @@ public machine validate_write(
         requires start <= pool.length
         requires count <= pool.length - start
         requires idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         match idx >= count {
             true -> true,
             false ->
@@ -283,8 +279,7 @@ public machine contains_membership_into(
     )
         requires count <= visited.length
         requires idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         match idx >= count {
             true -> {},
             false -> {
@@ -301,8 +296,7 @@ public machine contains_membership_into(
     ) -> u64
         requires idx <= nodes.length
         ensures result <= nodes.length
-        terminates by nodes.length - idx
-    {
+        terminates by nodes.length - idx {
         match idx >= nodes.length {
             true -> nodes.length,
             false ->
@@ -327,8 +321,7 @@ public machine contains_membership_into(
         requires count <= edges.length - start
         requires idx <= count
         ensures result.next_p_len <= pending.length
-        terminates by count - idx
-    {
+        terminates by count - idx {
         match idx >= count {
             true -> EdgeScan { code: ERR_OK, found: false, next_p_len: p_len },
             false -> {
@@ -390,8 +383,7 @@ public machine contains_membership_into(
         requires nodes.length <= visited.length
         requires p_len <= pending.length
         requires rem_v <= nodes.length
-        terminates by MEMBERSHIP_MEASURE_STRIDE * rem_v + p_len
-    {
+        terminates by MEMBERSHIP_MEASURE_STRIDE * rem_v + p_len {
         match p_len == 0u64 {
             true -> MembershipCheck { code: ERR_OK, found: false },
             false -> {

@@ -8,8 +8,7 @@ public trait AccessViewPlansTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -19,8 +18,7 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -45,8 +43,7 @@ machine plain_decl(
 
 public machine test_lifecycle_and_field_leaf()
     satisfies AccessViewPlansTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let k1: |avp|::LifecyclePlanKey = |avp|::LifecyclePlanKey {
         schema: 1u64,
         schema_identity: 10u64,
@@ -174,8 +171,7 @@ public machine test_lifecycle_and_field_leaf()
 
 public machine test_signatures_order_and_carrier_reach()
     satisfies AccessViewPlansTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Types:
     // 1: copyable plain record (mult=0)
     // 2: non-copyable affine record (mult=1)
@@ -405,8 +401,7 @@ public machine test_signatures_order_and_carrier_reach()
         i: u64
     )
         requires i <= arr.length
-        terminates by arr.length - i
-    {
+        terminates by arr.length - i {
         transition i < arr.length {
             true -> {
                 arr[i] = 1u64;
@@ -423,8 +418,7 @@ machine fill_unbounded_type_catalog80(
     idx: u64
 )
     requires types.length == 80u64 && plan_carriers.length == 80u64 && idx <= 80u64
-    terminates by 80u64 - idx
-{
+    terminates by 80u64 - idx {
     transition idx < 80u64 {
         true -> {
             plan_carriers[idx] = false;
@@ -452,8 +446,7 @@ machine fill_sequential_children70(
     idx: u64
 )
     requires children.length == 70u64 && idx <= 70u64
-    terminates by 70u64 - idx
-{
+    terminates by 70u64 - idx {
     transition idx < 70u64 {
         true -> {
             children[idx] = idx + 1u64;
@@ -465,8 +458,7 @@ machine fill_sequential_children70(
 
 public machine test_unbounded_access_view_plans_past_64_types()
     satisfies AccessViewPlansTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 80-type catalog (> MAX_TYPES = 64).
     mutable types80: [|avp|::TypeDecl; 80];
     mutable plan_carriers80: [bool; 80];

@@ -16,8 +16,7 @@ public const REACH_ERR_INVALID_SPAN: u8 = 3u8;
 
 public machine deferred_service_prefix(
 ) -> @[u8]
-    reaches none
-{
+    reaches none {
     "deferred-product-service("
 }
 
@@ -48,8 +47,7 @@ machine compare_bytes(
     left: @[u8],
     right: @[u8]
 ) -> i8
-    reaches none
-{
+    reaches none {
     compare_at(left, right, 0u64)
 
     machine compare_at(
@@ -59,8 +57,7 @@ machine compare_bytes(
     ) -> i8
         requires byte_index <= left.length && byte_index <= right.length
         reaches none
-        terminates by left.length - byte_index
-    {
+        terminates by left.length - byte_index {
         transition byte_index < left.length && byte_index < right.length {
             true -> {
                 let left_byte: u8 = left[byte_index];
@@ -97,8 +94,7 @@ machine compare_span_against_bytes(
     span: ServiceByteSpan,
     target: @[u8]
 ) -> i8
-    reaches none
-{
+    reaches none {
     let start: u64 = span.offset;
     let length: u64 = span.length;
     transition start <= pool.length && length <= pool.length - start {
@@ -116,8 +112,7 @@ machine compare_spans(
     right_pool: @[u8],
     right_span: ServiceByteSpan
 ) -> i8
-    reaches none
-{
+    reaches none {
     let right_start: u64 = right_span.offset;
     let right_length: u64 = right_span.length;
     transition right_start <= right_pool.length && right_length <= right_pool.length - right_start {
@@ -134,8 +129,7 @@ machine compare_spans(
 public machine extract_deferred_service_path(
     entry: @[u8]
 ) -> DeferredPathSlice
-    reaches none
-{
+    reaches none {
     transition entry.length <= 26u64 {
         true -> DeferredPathSlice {
                 is_deferred: false,
@@ -174,8 +168,7 @@ machine find_service_slot(
     requires low_index <= entries.length && remaining_span <= entries.length - low_index
     ensures result <= entries.length
     reaches none
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     match remaining_span == 0u64 {
         true -> low_index,
         false -> {
@@ -203,8 +196,7 @@ machine spans_strictly_sorted_loop(
 ) -> bool
     requires count <= entries.length && entry_index >= 1u64 && entry_index <= count
     reaches none
-    terminates by count - entry_index
-{
+    terminates by count - entry_index {
     match entry_index < count {
         false -> true,
         true ->
@@ -223,8 +215,7 @@ machine span_heap_sift_down(
 )
     requires heap_size <= entries.length && root_index < heap_size
     reaches none
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -262,8 +253,7 @@ machine span_heap_build_loop(
 )
     requires count <= entries.length && remaining_parents <= count
     reaches none
-    terminates by remaining_parents
-{
+    terminates by remaining_parents {
     match remaining_parents == 0u64 {
         true -> {},
         false -> {
@@ -281,8 +271,7 @@ machine span_heap_extract_loop(
 )
     requires heap_size <= entries.length
     reaches none
-    terminates by heap_size
-{
+    terminates by heap_size {
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -306,8 +295,7 @@ machine dedup_sorted_spans_loop(
     requires count <= entries.length && write_index >= 1u64 && write_index <= read_index && read_index <= count
     ensures result <= count
     reaches none
-    terminates by count - read_index
-{
+    terminates by count - read_index {
     match read_index < count {
         false -> write_index,
         true -> {
@@ -328,8 +316,7 @@ machine sort_dedup_service_spans_slice(
     entry_count: @mutable u64,
     pool: @[u8]
 )
-    reaches none
-{
+    reaches none {
     let raw_count: u64 = $entry_count;
     let count: u64 = match raw_count <= entries.length {
         true -> raw_count,
@@ -357,8 +344,7 @@ machine append_service_span_compacting_slice(
     pool: @[u8],
     span: ServiceByteSpan
 ) -> u8
-    reaches none
-{
+    reaches none {
     let start: u64 = span.offset;
     let length: u64 = span.length;
     transition start <= pool.length && length <= pool.length - start {
@@ -416,8 +402,7 @@ public machine dependency_reach_from_checked_into(
     out_entries: @mutable [ServiceByteSpan],
     out_count: @mutable u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     $out_count = 0u64;
     let status: u8 = append_all(pool, raw_spans, out_entries, out_count, 0u64);
     match status == REACH_OK {
@@ -437,8 +422,7 @@ public machine dependency_reach_from_checked_into(
     ) -> u8
         requires service_index <= raw_spans.length
         reaches none
-        terminates by raw_spans.length - service_index
-    {
+        terminates by raw_spans.length - service_index {
         transition service_index < raw_spans.length {
             true -> {
                 let status: u8 = append_service_span_compacting_slice(out_entries, out_count, pool, raw_spans[service_index]);
@@ -459,8 +443,7 @@ public machine dependency_reach_from_checked(
     raw_spans: @[ServiceByteSpan],
     output_table: @mutable DependencyReachTable
 ) -> u8
-    reaches none
-{
+    reaches none {
     dependency_reach_from_checked_into(pool, raw_spans, @mutable output_table.entries[..], @mutable output_table.entry_count)
 }
 
@@ -472,8 +455,7 @@ machine all_spans_in_bounds_slice(
 ) -> bool
     requires service_index <= entries.length
     reaches none
-    terminates by entries.length - service_index
-{
+    terminates by entries.length - service_index {
     transition service_index < entries.length {
         false -> true,
         true -> {
@@ -493,8 +475,7 @@ public machine dependency_reach_admits_slice(
     pool: @[u8],
     service: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     match entries.length == 0u64 {
         true -> false,
         false ->
@@ -552,8 +533,7 @@ public machine dependency_reach_admits(
     pool: @[u8],
     service: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     match table.entry_count > MAX_REACH_SERVICES {
         true -> false,
         false -> dependency_reach_admits_slice(@table.entries[0u64..table.entry_count], pool, service)
@@ -568,8 +548,7 @@ public machine dependency_reach_is_subset_of_slice(
     limit: @[ServiceByteSpan],
     limit_pool: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition candidate.length > limit.length {
         true -> false,
         _ -> {
@@ -590,8 +569,7 @@ public machine dependency_reach_is_subset_of_slice(
         requires limit_index <= limit.length
         ensures result <= limit.length
         reaches none
-        terminates by limit.length - limit_index
-    {
+        terminates by limit.length - limit_index {
         transition limit_index < limit.length {
             true -> {
                 transition compare_spans(limit_pool, limit[limit_index], candidate_pool, service_span) < 0i8 {
@@ -613,8 +591,7 @@ public machine dependency_reach_is_subset_of_slice(
     ) -> bool
         requires candidate_index <= candidate.length && limit_index <= limit.length
         reaches none
-        terminates by candidate.length - candidate_index
-    {
+        terminates by candidate.length - candidate_index {
         transition candidate_index < candidate.length {
             true -> {
                 let service_span: ServiceByteSpan = candidate[candidate_index];
@@ -642,8 +619,7 @@ public machine dependency_reach_is_subset_of(
     limit: @DependencyReachTable,
     limit_pool: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition candidate.entry_count > MAX_REACH_SERVICES || limit.entry_count > MAX_REACH_SERVICES {
         true -> false,
         false ->
@@ -662,8 +638,7 @@ public machine dependency_reach_has_deferred_slice(
     entries: @[ServiceByteSpan],
     pool: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     scan_at(entries, pool, 0u64)
 
     machine scan_at(
@@ -673,8 +648,7 @@ public machine dependency_reach_has_deferred_slice(
     ) -> bool
         requires service_index <= entries.length
         reaches none
-        terminates by entries.length - service_index
-    {
+        terminates by entries.length - service_index {
         transition service_index < entries.length {
             true -> {
                 let span: ServiceByteSpan = entries[service_index];
@@ -703,8 +677,7 @@ public machine dependency_reach_has_deferred(
     table: @DependencyReachTable,
     pool: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition table.entry_count > MAX_REACH_SERVICES {
         true -> true,
         false -> dependency_reach_has_deferred_slice(@table.entries[0u64..table.entry_count], pool)
@@ -723,8 +696,7 @@ public machine dependency_reach_resolve_deferred_into(
     out_entries: @mutable [ServiceByteSpan],
     out_count: @mutable u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     transition !all_spans_in_bounds_slice(input_entries, pool, 0u64) {
         true -> REACH_ERR_INVALID_SPAN,
         false -> {
@@ -762,8 +734,7 @@ public machine dependency_reach_resolve_deferred_into(
     )
         requires source.length <= dst.length && service_index <= source.length
         reaches none
-        terminates by source.length - service_index
-    {
+        terminates by source.length - service_index {
         transition service_index < source.length {
             true -> {
                 dst[service_index] = source[service_index];
@@ -777,8 +748,7 @@ public machine dependency_reach_resolve_deferred_into(
         pool: @[u8],
         mappings: @[DeferredServiceMapping]
     ) -> bool
-        reaches none
-    {
+        reaches none {
         transition mappings.length <= 1u64 {
             true -> true,
             _ -> check_sorted_from(pool, mappings, 1u64)
@@ -791,8 +761,7 @@ public machine dependency_reach_resolve_deferred_into(
         ) -> bool
             requires mapping_index >= 1u64 && mapping_index <= mappings.length
             reaches none
-            terminates by mappings.length - mapping_index
-        {
+            terminates by mappings.length - mapping_index {
             transition mapping_index < mappings.length {
                 true -> {
                     let previous_span: ServiceByteSpan = mappings[mapping_index - 1u64].deferred_path;
@@ -817,8 +786,7 @@ public machine dependency_reach_resolve_deferred_into(
         requires low_index <= mappings.length && remaining_span <= mappings.length - low_index
         ensures result <= mappings.length
         reaches none
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         match remaining_span == 0u64 {
             true -> mappings.length,
             false -> {
@@ -853,8 +821,7 @@ public machine dependency_reach_resolve_deferred_into(
         requires mapping_index <= mappings.length
         ensures result <= mappings.length
         reaches none
-        terminates by mappings.length - mapping_index
-    {
+        terminates by mappings.length - mapping_index {
         transition mapping_index < mappings.length {
             true -> {
                 transition compare_span_against_bytes(pool, mappings[mapping_index].deferred_path, deferred_path) == 0i8 {
@@ -873,8 +840,7 @@ public machine dependency_reach_resolve_deferred_into(
         deferred_path: @[u8]
     ) -> u64
         ensures result <= mappings.length
-        reaches none
-    {
+        reaches none {
         transition mappings_sorted {
             true -> find_mapping_binary(pool, mappings, deferred_path, 0u64, mappings.length),
             _ -> find_mapping_linear(pool, mappings, deferred_path, 0u64)
@@ -890,8 +856,7 @@ public machine dependency_reach_resolve_deferred_into(
     ) -> u8
         requires resolved_index <= resolved_spans.length
         reaches none
-        terminates by resolved_spans.length - resolved_index
-    {
+        terminates by resolved_spans.length - resolved_index {
         transition resolved_index < resolved_spans.length {
             true -> {
                 let status: u8 = append_service_span_compacting_slice(out_entries, out_count, pool, resolved_spans[resolved_index]);
@@ -916,8 +881,7 @@ public machine dependency_reach_resolve_deferred_into(
     ) -> u8
         requires service_index <= input_entries.length
         reaches none
-        terminates by input_entries.length - service_index
-    {
+        terminates by input_entries.length - service_index {
         transition service_index < input_entries.length {
             true -> {
                 let span: ServiceByteSpan = input_entries[service_index];
@@ -1014,8 +978,7 @@ public machine dependency_reach_resolve_deferred(
     resolved_spans: @[ServiceByteSpan],
     output_table: @mutable DependencyReachTable
 ) -> u8
-    reaches none
-{
+    reaches none {
     transition input_table.entry_count > MAX_REACH_SERVICES {
         true -> REACH_ERR_CAPACITY_EXCEEDED,
         false ->

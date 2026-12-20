@@ -44,14 +44,17 @@ boundary trait WindowsTimeRead {
         counter: @mutable i64
     ) -> i32
         reaches |time_host|::TimeHost;
+
     machine query_performance_frequency(
         frequency: @mutable i64
     ) -> i32
         reaches |time_host|::TimeHost;
+
     machine system_time_as_file_time(
         file_time: @mutable u64
     )
         reaches |time_host|::TimeHost;
+
     machine sleep(
         milliseconds: u32
     )

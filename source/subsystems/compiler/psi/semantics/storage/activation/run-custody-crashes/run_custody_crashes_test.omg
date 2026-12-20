@@ -8,25 +8,24 @@ public trait RunCustodyCrashesTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
     }
+
     machine ok() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_run_descriptors_and_zero_initializable_dag()
     satisfies RunCustodyCrashesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Type 0: Run { storage: Type 1 (Extent), count: u64 }
     // Type 1: Extent { base: addr64, length: u64 }
     // Type 2: RunParts { left: Type 0, right: Type 0 }
@@ -360,8 +359,7 @@ public machine test_run_descriptors_and_zero_initializable_dag()
 
 public machine test_exclude_failure_routes()
     satisfies RunCustodyCrashesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let guards_false: [|rcc|::CrashGuardRow; 2] = [
         |rcc|::CrashGuardRow {
             kind: |rcc|::GUARD_PRED_FALSE,
@@ -414,8 +412,7 @@ public machine test_exclude_failure_routes()
 
 public machine test_run_custody_fails_closed_on_unknown_multiplicity_and_wrapping_ranges()
     satisfies RunCustodyCrashesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let fields: [|rcc|::RunFieldRow; 2] = [
         |rcc|::RunFieldRow {
             id: 1u64,
@@ -541,8 +538,7 @@ machine init_zero_chain_loop(
     idx: u64
 )
     requires idx <= types.length && types.length == active.length && types.length == verified.length
-    terminates by types.length - idx
-{
+    terminates by types.length - idx {
     match idx < types.length {
         false -> {},
         true -> {
@@ -589,8 +585,7 @@ data LargeZeroChainScratch {
 
 public machine test_unbounded_4200_type_zero_init_chain_and_fuel()
     satisfies RunCustodyCrashesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable scratch: LargeZeroChainScratch;
     let fields: [|rcc|::RunFieldRow; 1] = [|rcc|::RunFieldRow { id: 0u64, is_erased: false, kind: |rcc|::FIELD_SCALAR_U64, child_type: 0u64 }];
     init_zero_chain_loop(@mutable scratch.types[..], @mutable scratch.active[..], @mutable scratch.verified[..], 0u64);

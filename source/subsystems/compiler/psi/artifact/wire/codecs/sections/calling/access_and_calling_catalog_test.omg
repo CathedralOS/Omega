@@ -17,8 +17,7 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     match condition {
         true -> {},
         _ -> {
@@ -30,8 +29,7 @@ machine require_true(
 machine require_ok(
     status: u8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(status == |codec|::CODEC_OK);
 }
 
@@ -39,8 +37,7 @@ machine read_byte_checked(
     buffer: @[u8],
     byte_offset: u64
 ) -> u8
-    crashes? Trap
-{
+    crashes? Trap {
     transition byte_offset < buffer.length {
         true -> buffer[byte_offset],
         false -> out_of_bounds()
@@ -48,8 +45,7 @@ machine read_byte_checked(
 
     machine out_of_bounds(
     ) -> u8
-        crashes Trap
-    {
+        crashes Trap {
         crash Trap;
     }
 }
@@ -59,8 +55,7 @@ machine write_byte_checked(
     byte_offset: u64,
     value: u8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match byte_offset < buffer.length {
         true -> {
             buffer[byte_offset] = value;
@@ -77,8 +72,7 @@ machine write_empty_placement(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     require_ok(|wire|::write_u64(writer, buffer, 1001u64));
     require_ok(|wire|::write_bool(writer, buffer, false));
     require_ok(|wire|::write_u64(writer, buffer, 8u64));
@@ -94,8 +88,7 @@ machine write_minimal_boundary_machine_row(
     buffer: @mutable [u8],
     boundary_id: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     require_ok(|wire|::write_id(writer, buffer, boundary_id));
     require_ok(|wire|::write_bool(writer, buffer, false)); // declaration: None
     require_ok(|wire|::write_bool(writer, buffer, false)); // numeric_intrinsic: None
@@ -138,8 +131,7 @@ machine write_sample_access_view_input(
     position: u32
 )
     requires position < 4294967295u32
-    crashes? Trap
-{
+    crashes? Trap {
     let commitment: [u8; 32] = "1234567890abcdef1234567890abcdef";
     let record: |tags|::AccessViewInputRecord = |tags|::AccessViewInputRecord {
         machine_id: machine_id,
@@ -169,8 +161,7 @@ machine write_minimal_reborrow_row(
     machine_id: u64,
     operation_id: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     require_ok(|wire|::write_id(writer, buffer, machine_id));
     require_ok(|wire|::write_id(writer, buffer, operation_id));
     require_ok(|wire|::write_u8(writer, buffer, |catalog|::RESTORATION_EXCLUSIVE_REACTIVATION));
@@ -209,8 +200,7 @@ machine write_minimal_reborrow_row(
 
 public machine test_empty_and_combined_sequential_catalogs()
     satisfies AccessAndCallingCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable view_plans: [|catalog|::AccessViewPlanRow; 2];
     mutable lifecycles: [|catalog|::AccessLifecyclePlanRow; 2];
     mutable view_inputs: [|catalog|::AccessViewInputRow; 2];
@@ -403,8 +393,7 @@ public machine test_empty_and_combined_sequential_catalogs()
 
 public machine test_access_view_plans_catalog_positive_and_negative()
     satisfies AccessAndCallingCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buffer: [u8; 512];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
@@ -571,8 +560,7 @@ public machine test_access_view_plans_catalog_positive_and_negative()
 
 public machine test_access_lifecycle_plans_catalog_positive_and_negative()
     satisfies AccessAndCallingCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buffer: [u8; 512];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32));
@@ -679,8 +667,7 @@ public machine test_access_lifecycle_plans_catalog_positive_and_negative()
 
 public machine test_access_view_inputs_catalog_positive_and_negative()
     satisfies AccessAndCallingCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buffer: [u8; 256];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 2u32));
@@ -725,8 +712,7 @@ public machine test_access_view_inputs_catalog_positive_and_negative()
 
 public machine test_reborrow_restored_call_uses_catalog_positive_and_negative()
     satisfies AccessAndCallingCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buffer: [u8; 512];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 1u32));
@@ -849,8 +835,7 @@ public machine test_reborrow_restored_call_uses_catalog_positive_and_negative()
 
 public machine test_boundary_machines_catalog_positive_and_negative()
     satisfies AccessAndCallingCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buffer: [u8; 1536];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     let nonzero_digest: [u8; 32] = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -1163,8 +1148,7 @@ machine zero_range(
     byte_index: u64
 )
     requires start <= buffer.length && byte_count <= buffer.length - start && byte_index <= byte_count
-    terminates by byte_count - byte_index
-{
+    terminates by byte_count - byte_index {
     match byte_index == byte_count {
         true -> {},
         false -> {
@@ -1181,8 +1165,7 @@ machine zero_range(
 
 public machine test_calling_signatures_and_abi_and_policy_catalogs()
     satisfies AccessAndCallingCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // --- Section 6: calling_signatures ---
     mutable sig_buffer: [u8; 128];
     mutable sig_writer: |wire|::WireWriter = |wire|::writer_new();
@@ -1438,8 +1421,7 @@ public machine test_calling_signatures_and_abi_and_policy_catalogs()
 
 public machine test_encode_boundary_machine_minimal_roundtrip_and_refusals()
     satisfies AccessAndCallingCatalogTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let scalar_u32: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
         tag: |places|::SCALAR_INTEGER,
         sub_tag: 2u8,

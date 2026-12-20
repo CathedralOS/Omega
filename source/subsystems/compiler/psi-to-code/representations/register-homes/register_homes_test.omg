@@ -39,8 +39,7 @@ public trait RegisterHomesTests {
 public data RegisterHomesTestFn = machine(bufs: @mutable RegisterHomesTestBufs) crashes? Trap;
 
 public machine with_register_homes_bufs<const Test: RegisterHomesTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: RegisterHomesTestBufs;
     Test(@mutable bufs);
 }
@@ -48,17 +47,17 @@ public machine with_register_homes_bufs<const Test: RegisterHomesTestFn>()
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -124,8 +123,7 @@ public machine test_allocator_availability_identity_binds_every_domain(
     bufs: @mutable RegisterHomesTestBufs
 )
     satisfies RegisterHomesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let base_plan: |con|::AllocatorAvailabilityPlan = sample_availability_plan(bufs);
     let baseline_res: |con|::AllocatorIdentityResult = |con|::allocator_availability_identity(
         @mutable bufs.enc,
@@ -213,8 +211,7 @@ public machine test_literal_fold_policy_bitmask_operations(
     bufs: @mutable RegisterHomesTestBufs
 )
     satisfies RegisterHomesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty: |lf|::LiteralFoldPolicy = |lf|::literal_fold_policy_empty();
     let exact_add: |lf|::LiteralFoldPolicy = |lf|::literal_fold_policy_single(|lf|::LITERAL_FOLD_EXACT_ADD_BIT);
     let sat_sub_ub: |lf|::LiteralFoldPolicy = |lf|::literal_fold_policy_single(|lf|::LITERAL_FOLD_SATURATING_SUBTRACT_UPPER_BOUND_BIT);
@@ -275,8 +272,7 @@ public machine test_manifest_comparison_sees_every_recorded_decision(
     bufs: @mutable RegisterHomesTestBufs
 )
     satisfies RegisterHomesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let baseline: |man|::PostAllocationOptimizationManifest = sample_manifest();
     let copy_base: |man|::PostAllocationOptimizationManifest = sample_manifest();
     require_true(|man|::manifest_eq(@baseline, @copy_base, @bufs.xform_pool_a[..], @bufs.xform_pool_b[..]));
@@ -365,8 +361,7 @@ public machine test_homes_lookup_and_fixed_view_copy_comparison(
     bufs: @mutable RegisterHomesTestBufs
 )
     satisfies RegisterHomesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.funcs[0] = |rec|::FunctionRegisterHomes {
         machine: 10u64,
         assignments: |rv|::SliceRange { start: 0u64, end: 2u64 }
@@ -468,8 +463,7 @@ public machine test_register_home_plan_dense_sparse_and_handles(
     bufs: @mutable RegisterHomesTestBufs
 )
     satisfies RegisterHomesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.homes[0] = |rec|::VirtualRegisterHome { virtual_register: 0u32, class_id: 0u16, view: 1u16 };
     bufs.homes[1] = |rec|::VirtualRegisterHome { virtual_register: 1u32, class_id: 0u16, view: 2u16 };
     bufs.homes[2] = |rec|::VirtualRegisterHome { virtual_register: 2u32, class_id: 0u16, view: 3u16 };
@@ -539,8 +533,7 @@ public machine test_legality_callee_saved_and_publication_plans(
     bufs: @mutable RegisterHomesTestBufs
 )
     satisfies RegisterHomesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.legality_funcs[0] = |con|::FunctionAllocationLegality {
         machine: 1u64,
         virtual_registers: |rv|::SliceRange { start: 0u64, end: 3u64 }
@@ -633,8 +626,7 @@ public machine test_wired_all_register_homes_entrypoints(
     bufs: @mutable RegisterHomesTestBufs
 )
     satisfies RegisterHomesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable plan: |con|::AllocationLegalityPlan;
     require_true(|rh|::register_homes_count_legality_virtual_registers(@plan, @bufs.legality_funcs[..0], 0u64) == 0u64);
 

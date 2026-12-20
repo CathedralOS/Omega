@@ -141,8 +141,7 @@ public machine test_all_sites_are_checked_before_entry(
 )
     satisfies RecordRequestTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     _ = write_graph(bufs, true, |tags|::ACCESS_SHARED_BORROW);
     mutable calls: [|requests|::Site; 3];
     calls[0] = site();
@@ -168,8 +167,7 @@ public machine test_record_entry_requires_selected_services_for_its_published_re
 )
     satisfies RecordRequestTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     let end: u64 = write_graph(bufs, false, |tags|::ACCESS_SHARED_BORROW);
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: end, role: |wire|::ROLE_CLOSED_PUBLICATION };
     bufs.tables.structural_types[0].header.type_id = 31;
@@ -228,8 +226,7 @@ machine prepare(
     calls: @[|requests|::Site],
     access: u8
 ) -> |mi|::ModuleSummary
-    crashes? Trap
-{
+    crashes? Trap {
     let length: u64 = write_graph(bufs, calls.length == 2, access);
     prepare_graph(bufs, calls, length, 1)
 }
@@ -240,8 +237,7 @@ machine prepare_graph(
     length: u64,
     boundaries: u64
 ) -> |mi|::ModuleSummary
-    crashes? Trap
-{
+    crashes? Trap {
     |fixtures|::require_ok(launch_with(bufs, calls, boundaries));
     bufs.vm.next_root_id = 41;
     let loan: |st|::PlaceBinding = |st|::PlaceBinding {
@@ -263,8 +259,7 @@ public machine test_request_retains_arguments_and_withholds_result(
 )
     satisfies RecordRequestTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     let calls: [|requests|::Site; 1] = [site()];
     let summary: |mi|::ModuleSummary = prepare(bufs, @calls[..], |tags|::ACCESS_SHARED_BORROW);
     let length: u64 = summary.sections.semantic_len;
@@ -298,8 +293,7 @@ public machine test_invalid_request_never_yields_arguments(
 )
     satisfies RecordRequestTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     let calls: [|requests|::Site; 1] = [site()];
     let summary: |mi|::ModuleSummary = prepare(bufs, @calls[..], |tags|::ACCESS_SHARED_BORROW);
     mutable pending: |requests|::Pending;
@@ -323,8 +317,7 @@ public machine test_invalid_request_never_yields_arguments(
 machine require_request(
     result: |eng|::RecordStart
 ) -> |requests|::Pending
-    crashes? Trap
-{
+    crashes? Trap {
     match result {
         |eng|::RecordStart::Requested { call } -> call,
         |eng|::RecordStart::Finished { .. } -> {
@@ -338,8 +331,7 @@ machine begin_pair(
     calls: @[|requests|::Site]
 ) -> |requests|::Pending
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     let summary: |mi|::ModuleSummary = prepare(bufs, calls, |tags|::ACCESS_SHARED_BORROW);
     suspend_first(bufs, calls, summary)
 }
@@ -350,8 +342,7 @@ machine suspend_first(
     summary: |mi|::ModuleSummary
 ) -> |requests|::Pending
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     let length: u64 = summary.sections.semantic_len;
     transition length <= bufs.semantic.length {
         false -> {
@@ -374,8 +365,7 @@ machine answer(
     serial: u64,
     identity: u64
 ) -> |eng|::RecordStart
-    terminates?
-{
+    terminates? {
     let reply: |requests|::Reply = |requests|::Reply { serial: serial, result_type: 22, identity: identity };
     |eng|::resume_record_with_requests(@bufs.semantic[..], calls, reply, @bufs.tables, @mutable bufs.vm)
 }
@@ -394,8 +384,7 @@ public machine test_replies_resume_the_same_frame_and_budget(
 )
     satisfies RecordRequestTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     mutable calls: [|requests|::Site; 2] = [site(), site()];
     calls[1].operation_id = 203;
     let first: |requests|::Pending = begin_pair(bufs, @calls[..]);
@@ -421,8 +410,7 @@ public machine test_refused_or_stale_reply_cannot_advance_a_request(
 )
     satisfies RecordRequestTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     mutable calls: [|requests|::Site; 2] = [site(), site()];
     calls[1].operation_id = 203;
     let first: |requests|::Pending = begin_pair(bufs, @calls[..]);
@@ -524,8 +512,7 @@ machine start_ticket(
     calls: @[|requests|::Site]
 ) -> |requests|::Pending
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     let length: u64 = write_ticket_graph(bufs, |fixtures|::scalar_u64_type(), |fixtures|::scalar_u64_type(), 0);
     let summary: |mi|::ModuleSummary = prepare_graph(bufs, calls, length, 2);
     suspend_first(bufs, calls, summary)
@@ -536,8 +523,7 @@ machine respond(
     calls: @[|requests|::Site],
     response: |requests|::Response
 ) -> |eng|::RecordStart
-    terminates?
-{
+    terminates? {
     |eng|::resume_record_response(@bufs.semantic[..], calls, response, @bufs.tables, @mutable bufs.vm)
 }
 
@@ -546,8 +532,7 @@ machine check_ticket(
     value: u64
 )
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     let calls: [|requests|::Site; 2] = ticket_sites();
     let first: |requests|::Pending = start_ticket(bufs, @calls[..]);
     |fixtures|::require_ok(first.result_tag == |tags|::CALL_RESULT_SCALAR && first.result_scalar == 9 && first.result_place == 0 && first.result_type == 0);
@@ -573,8 +558,7 @@ public machine test_unsigned_result_feeds_the_next_service_until_unit_return(
 )
     satisfies RecordRequestTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     check_ticket(bufs, 0);
     check_ticket(bufs, 18446744073709551615u64);
 }
@@ -584,8 +568,7 @@ public machine test_refuse_crossed_or_stale_ticket_responses(
 )
     satisfies RecordRequestTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     let calls: [|requests|::Site; 2] = ticket_sites();
     let first: |requests|::Pending = start_ticket(bufs, @calls[..]);
     let cost: u64 = bufs.vm.work.usage.total_units;
@@ -607,8 +590,7 @@ public machine test_refuse_signed_and_qualified_ticket_results(
 )
     satisfies RecordRequestTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     let calls: [|requests|::Site; 2] = ticket_sites();
     let word: |places|::ScalarTypeWire = |fixtures|::scalar_u64_type();
     let signed: |places|::ScalarTypeWire = |fixtures|::scalar_i64_type();
@@ -629,8 +611,7 @@ public machine test_verified_request_binding_resumes_and_refuses_mismatch(
 )
     satisfies RecordRequestTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     mutable calls: [|requests|::Site; 2] = [site(), site()];
     calls[1].operation_id = 203;
     let first: |requests|::Pending = begin_pair(bufs, @calls[..]);

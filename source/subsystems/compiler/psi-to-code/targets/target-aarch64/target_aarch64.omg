@@ -55,8 +55,7 @@ public machine a64_import_thunk_footprint_register(
 public machine a64_write_line_layout(
     literal_bytes: u64
 ) -> |wl|::WriteLineLayout
-    ensures result.data_start <= result.data_end && result.data_end <= result.total_end
-{
+    ensures result.data_start <= result.data_end && result.data_end <= result.total_end {
     |wl|::layout(literal_bytes)
 }
 
@@ -103,8 +102,7 @@ public machine a64_decode_canonical_frame_register(
 public machine a64_view_x(
     index: u8
 ) -> u16
-    requires index <= 30u8
-{
+    requires index <= 30u8 {
     |pm|::view_x(index)
 }
 

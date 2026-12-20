@@ -34,8 +34,7 @@ public machine parse_package_declaration(
         generation: u32
     ) -> PackageResult
         requires first_member <= member_index
-        terminates by 4294967295u32 - member_index
-    {
+        terminates by 4294967295u32 - member_index {
         transition |input|::take_identifier(stream, cursor, source_generation) {
             |input|::IdentifierResult::Refused { refusal } -> PackageResult::Refused { refusal: refusal },
             |input|::IdentifierResult::Taken { member, rest } -> {

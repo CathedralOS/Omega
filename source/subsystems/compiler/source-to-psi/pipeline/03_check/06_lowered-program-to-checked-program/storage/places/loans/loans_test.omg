@@ -16,8 +16,7 @@ machine assert_true(
     cond: bool
 )
     ensures cond
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -28,8 +27,7 @@ machine assert_true(
 
 public machine test_loan_occurrences_sorted_take_and_first_unclaimed_match_rust()
     satisfies StorageLoansTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable rows: [|conf|::LoanOccurrenceRow; 4] = [
         |conf|::LoanOccurrenceRow {
             point_block: 2u64,
@@ -93,8 +91,7 @@ public machine test_loan_occurrences_sorted_take_and_first_unclaimed_match_rust(
 
 public machine test_competing_borrows_checks_regions_providers_image_bytes_and_disjoint_fields()
     satisfies StorageLoansTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let segs: [|conf|::PathSegment; 4] = [
         |conf|::PathSegment { kind: |conf|::SEG_FIELD, index_or_field: 0u64 },
         |conf|::PathSegment { kind: |conf|::SEG_FIELD, index_or_field: 1u64 },
@@ -164,8 +161,7 @@ public machine test_competing_borrows_checks_regions_providers_image_bytes_and_d
 
 public machine test_ancestry_iterative_dag_handles_single_chain_selected_all_any_and_cycles()
     satisfies StorageLoansTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // DAG:
     //   slot 0 (ob 1): Owner
     //   slot 1 (ob 2): Owner (independent root)
@@ -269,8 +265,7 @@ public machine test_ancestry_iterative_dag_handles_single_chain_selected_all_any
 
 public machine test_selected_parents_access_attenuation_and_release_before_children()
     satisfies StorageLoansTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // slot 0 (ob 1): Shared parent
     // slot 1 (ob 2): Mutable child reborrowing ob 1 WITHOUT upgrades_shared -> rejected
     // slot 2 (ob 3): Mutable child reborrowing ob 1 WITH upgrades_shared -> permitted
@@ -380,8 +375,7 @@ public machine test_selected_parents_access_attenuation_and_release_before_child
 
 public machine test_release_before_children_fails_closed_on_invalid_index_cycle_and_stack_overflow()
     satisfies StorageLoansTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // slot 0 (ob 1): Owner
     // slot 1 (ob 2): Loan(ob 3)  (cycle with slot 2)
     // slot 2 (ob 3): Loan(ob 2)
@@ -511,8 +505,7 @@ public machine test_release_before_children_fails_closed_on_invalid_index_cycle_
 
 public machine test_loans_fail_closed_on_unknown_tags_and_self_loop()
     satisfies StorageLoansTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. access_permits_child must reject REF_NONE and unknown child_access tags even under REF_MUTABLE or upgrades_shared.
     assert_true(!|conf|::access_permits_child(|conf|::REF_MUTABLE, |conf|::REF_NONE, false));
     assert_true(!|conf|::access_permits_child(|conf|::REF_MUTABLE, 99u64, false));
@@ -589,8 +582,7 @@ public machine test_loans_fail_closed_on_unknown_tags_and_self_loop()
 
 public machine test_wired_loans_entrypoints()
     satisfies StorageLoansTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let frame: |anc|::DfsFrame = |ep|::loans_empty_dfs_frame();
     assert_true(frame.loan_idx == 0u64 && frame.next_edge == 0u64);
     assert_true(|ep|::loans_access_is_exclusive(|conf|::REF_MUTABLE));

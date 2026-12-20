@@ -268,8 +268,7 @@ machine bit_mask_range_loop(
 ) -> u64
     requires cur <= end && end <= 64u64
     reaches none
-    terminates by end - cur
-{
+    terminates by end - cur {
     match cur == end {
         true -> acc,
         false -> bit_mask_range_loop(cur + 1u64, end, acc | (1u64 << cur))
@@ -293,8 +292,7 @@ machine init_key_index_loop(
 )
     requires schema.length <= out.length && idx <= schema.length
     reaches none
-    terminates by schema.length - idx
-{
+    terminates by schema.length - idx {
     match idx == schema.length {
         true -> {},
         false -> {
@@ -308,8 +306,7 @@ machine key_index_lt(
     left_row: KeyIndex,
     right_row: KeyIndex
 ) -> bool
-    reaches none
-{
+    reaches none {
     left_row.key < right_row.key || (left_row.key == right_row.key && left_row.index < right_row.index)
 }
 
@@ -320,8 +317,7 @@ machine sift_down_key_index(
 )
     requires heap_size <= rows.length && root_index < heap_size
     reaches none
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -358,8 +354,7 @@ machine build_key_index_heap(
 )
     requires row_count <= rows.length && remaining_roots <= row_count
     reaches none
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -376,8 +371,7 @@ machine drain_key_index_heap(
 )
     requires heap_size <= rows.length
     reaches none
-    terminates by heap_size
-{
+    terminates by heap_size {
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -396,8 +390,7 @@ machine sort_key_index_heapsort(
     row_count: u64
 )
     requires row_count <= rows.length
-    reaches none
-{
+    reaches none {
     match row_count <= 1u64 {
         true -> {},
         false -> {
@@ -415,8 +408,7 @@ machine lookup_schema_key(
 ) -> LookupIndex
     requires lo <= arr.length && span <= arr.length - lo
     reaches none
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> LookupIndex { found: false, index: 0u64 },
         false -> {
@@ -478,8 +470,7 @@ machine sift_down_field_entries(
 )
     requires heap_size <= rows.length && root_index < heap_size
     reaches none
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -516,8 +507,7 @@ machine build_field_entries_heap(
 )
     requires row_count <= rows.length && remaining_roots <= row_count
     reaches none
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -534,8 +524,7 @@ machine drain_field_entries_heap(
 )
     requires heap_size <= rows.length
     reaches none
-    terminates by heap_size
-{
+    terminates by heap_size {
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -554,8 +543,7 @@ machine sort_field_entries_heapsort(
     row_count: u64
 )
     requires row_count <= rows.length
-    reaches none
-{
+    reaches none {
     match row_count <= 1u64 {
         true -> {},
         false -> {
@@ -584,8 +572,7 @@ machine partition_entries_loop(
         && fe_count <= field_entries.length
     ensures result.entry_count <= field_entries.length
     reaches none
-    terminates by entry_count - idx
-{
+    terminates by entry_count - idx {
     match idx == entry_count {
         true -> PartitionOutcome {
                 error: VAL_ERR_NONE,
@@ -698,8 +685,7 @@ machine count_field_entries_loop(
     requires fe_count <= field_entries.length && cursor <= fe_count
     ensures result <= fe_count && cursor <= result
     reaches none
-    terminates by fe_count - cursor
-{
+    terminates by fe_count - cursor {
     match cursor == fe_count {
         true -> cursor,
         false ->
@@ -724,8 +710,7 @@ machine emit_be_fragment_bytes_loop(
     requires container_bytes >= 1u64 && container_bytes <= 8u64 && dest_bit_cur <= dest_bit_end && dest_bit_end <= 64u64 && span_count <= spans.length
     ensures result.span_count <= spans.length
     reaches none
-    terminates by dest_bit_end - dest_bit_cur
-{
+    terminates by dest_bit_end - dest_bit_cur {
     match dest_bit_cur == dest_bit_end {
         true -> ByteEmitOutcome { ok: true, span_count: span_count },
         false -> {
@@ -791,8 +776,7 @@ machine validate_fragments_loop(
     requires end <= field_entries.length && idx <= end && numeric_bit_width >= 1u64 && numeric_bit_width <= 64u64 && span_count <= spans.length
     ensures result.span_count <= spans.length
     reaches none
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx == end {
         true -> FragCheckOutcome {
                 error: VAL_ERR_NONE,
@@ -935,8 +919,7 @@ machine increment_bounded(
 ) -> u64
     requires value < limit
     ensures result == value + 1u64 && result <= limit
-    reaches none
-{
+    reaches none {
     value + 1u64
 }
 
@@ -966,8 +949,7 @@ machine sweep_schema_fields_loop(
         && span_count <= spans.length
     ensures result.direct_count <= schema.length && result.span_count <= spans.length
     reaches none
-    terminates by schema.length - idx
-{
+    terminates by schema.length - idx {
     match idx == schema.length {
         true -> SweepOutcome {
                 error: VAL_ERR_NONE,
@@ -1174,8 +1156,7 @@ machine collect_overlay_members_loop(
         && written <= schema.length
     ensures result <= schema.length
     reaches none
-    terminates by schema.length - idx
-{
+    terminates by schema.length - idx {
     match idx == schema.length {
         true -> written,
         false ->
@@ -1202,8 +1183,7 @@ machine clear_overlay_scratch_loop(
 )
     requires count <= has_group.length && count <= groups.length && idx <= count
     reaches none
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx == count {
         true -> {},
         false -> {
@@ -1327,8 +1307,7 @@ public machine validate_record_plan(
         && schema.length <= MAX_SCHEMA_FIELDS
         && schema.length <= out_offsets.length
         && schema.length <= out_overlay_keys.length
-        && schema.length <= out_overlay_groups.length
-{
+        && schema.length <= out_overlay_groups.length {
     let hdr_err: u8 = validate_returned_plan_header(header.entry_count, MAX_PLAN_ENTRIES, false, header.size, header.align);
     match hdr_err != VAL_ERR_NONE {
         true -> fail_record(hdr_err, 0u64, 0u64),

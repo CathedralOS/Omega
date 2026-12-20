@@ -10,20 +10,19 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    reaches none
-{
+    reaches none {
     transition cond {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass()
-        reaches none
-    {
+        reaches none {
     }
+
     machine fail()
         crashes? Trap
-        reaches none
-    {
+        reaches none {
         crash Trap;
     }
 }
@@ -31,8 +30,7 @@ machine require_true(
 public machine test_capture_limits_deadlines_and_stream_modes()
     satisfies CaptureAndSyscallsTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     require_true(|cas|::validate_capture_limits(1000u64, 200u64, 10u64));
     require_true(!|cas|::validate_capture_limits(0u64, 200u64, 10u64));
     require_true(!|cas|::validate_capture_limits(1000u64, 0u64, 10u64));
@@ -78,8 +76,7 @@ public machine test_capture_limits_deadlines_and_stream_modes()
 public machine test_seccomp_policy_and_descriptor_closure()
     satisfies CaptureAndSyscallsTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     require_true(!|cas|::purpose_requires_seccomp(|cas|::PURPOSE_NATIVE_TEST));
     require_true(|cas|::purpose_requires_seccomp(|cas|::PURPOSE_REVIEWED_PROGRAM));
     require_true(|cas|::purpose_requires_seccomp(|cas|::PURPOSE_ADMISSION_PROBE));
@@ -139,8 +136,7 @@ public machine test_seccomp_policy_and_descriptor_closure()
 public machine test_private_root_observations_validation_and_merge()
     satisfies CaptureAndSyscallsTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     // 1. Single-pass private relative path validation (mirrors observations.rs unit tests).
     require_true(|cas|::is_valid_private_relative_path("a/b/c"));
     require_true(|cas|::is_valid_private_relative_path("..."));
@@ -357,8 +353,7 @@ public machine test_private_root_observations_validation_and_merge()
     )
         requires idx <= buf.length
         terminates by buf.length - idx
-        reaches none
-    {
+        reaches none {
         match idx >= buf.length {
             true -> {},
             false -> {
@@ -372,8 +367,7 @@ public machine test_private_root_observations_validation_and_merge()
 public machine test_seccomp_and_descriptors_unbounded_slices()
     satisfies CaptureAndSyscallsTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     // 1. 48-syscall allowlist (> legacy MAX_SYSCALLS = 16).
     mutable syscalls_48: [u32; 48];
     fill_step(@mutable syscalls_48[..], 0u64, 100u32, 3u32);
@@ -401,8 +395,7 @@ public machine test_seccomp_and_descriptors_unbounded_slices()
         requires idx <= out.length && out.length <= 64u64
         requires base <= 1000u32 && stride <= 10u32
         terminates by out.length - idx
-        reaches none
-    {
+        reaches none {
         transition idx < out.length {
             false -> {},
             true -> {

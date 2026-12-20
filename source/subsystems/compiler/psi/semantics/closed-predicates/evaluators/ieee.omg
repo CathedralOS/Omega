@@ -264,8 +264,7 @@ public machine closed_float_meaning_equality(
         row_index: u64,
         row: FloatMeaningRow
     ) -> OptFloatMeaning
-        requires row_index <= values.length
-    {
+        requires row_index <= values.length {
         let expected_arity: u8 = expected_float_op_arity(row.op);
         let format_ok: bool = row.format == IEEE_FMT_BINARY32 || row.format == IEEE_FMT_BINARY64;
         let op_ok: bool = expected_arity != 0u8 && row.arity == expected_arity && format_ok;
@@ -304,8 +303,7 @@ public machine closed_float_meaning_equality(
         row_index: u64
     ) -> u8
         requires row_start <= rows.length, row_len <= rows.length - row_start, row_len <= values.length, left_slot < row_len, right_slot < row_len, row_index <= row_len
-        terminates by row_len - row_index
-    {
+        terminates by row_len - row_index {
         transition row_index < row_len {
             true -> {
                 let row: FloatMeaningRow = rows[row_start + row_index];

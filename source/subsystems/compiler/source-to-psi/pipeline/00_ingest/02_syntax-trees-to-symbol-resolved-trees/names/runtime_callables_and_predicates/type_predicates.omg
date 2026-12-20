@@ -85,8 +85,7 @@ machine classify_type_role(
         depth: u32
     ) -> u8
         requires depth <= 128u32
-        terminates by 128u32 - depth
-    {
+        terminates by 128u32 - depth {
         let slot: u64 = current_index as u64;
         transition depth >= 128u32 || current_index == PREDICATE_ABSENT || slot >= expression_table.length {
             true -> ROLE_INVALID,
@@ -185,8 +184,7 @@ public machine retain_type_predicate_operands(
         materialized_count: u64
     ) -> TypePredicateRetainResult
         requires candidate_index <= candidates.length
-        terminates by candidates.length - candidate_index
-    {
+        terminates by candidates.length - candidate_index {
         transition candidate_index >= candidates.length {
             true ->
                 TypePredicateRetainResult {

@@ -59,8 +59,7 @@ machine is_strictly_sorted(
     requires len <= rows.length
     requires len >= 2u64
     requires idx <= len - 1u64
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx < len - 1u64 {
         true ->
             match compare_capture_positions(rows[idx].position, rows[idx + 1u64].position) < 0i8 {
@@ -78,8 +77,7 @@ machine sift_down_rows(
 )
     reaches none
     requires heap_count <= rows.length && root_index < heap_count
-    terminates by heap_count - root_index
-{
+    terminates by heap_count - root_index {
     let tail_count: u64 = heap_count - root_index;
     transition tail_count > root_index + 1u64 {
         true -> {
@@ -119,8 +117,7 @@ machine build_rows_heap(
 )
     reaches none
     requires heap_count <= rows.length && cursor <= heap_count
-    terminates by cursor
-{
+    terminates by cursor {
     transition cursor > 0u64 {
         true -> {
             let next_root: u64 = cursor - 1u64;
@@ -137,8 +134,7 @@ machine drain_rows_heap(
 )
     reaches none
     requires remaining <= rows.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 1u64 {
         true -> {
             let last_index: u64 = remaining - 1u64;
@@ -158,8 +154,7 @@ public machine canonicalize_capture_table(
     rows: @mutable [FlatCaptureRow],
     len: u64
 ) -> CanonicalCaptureResult
-    requires len <= rows.length
-{
+    requires len <= rows.length {
     match len <= 1u64 {
         true -> CanonicalCaptureResult { fast_path: true },
         false ->
@@ -180,8 +175,7 @@ public machine lookup_capture_at(
     len: u64,
     target: CapturePosition
 ) -> CaptureLookupResult
-    requires len <= rows.length
-{
+    requires len <= rows.length {
     search(rows, target, 0u64, len)
 
     machine search(
@@ -192,8 +186,7 @@ public machine lookup_capture_at(
     ) -> CaptureLookupResult
         requires lo <= xs.length
         requires span <= xs.length - lo
-        terminates by span
-    {
+        terminates by span {
         match span == 0u64 {
             true -> CaptureLookupResult { found: false, index: lo, status: 0u8, payload_id: 0u64 },
             false -> {

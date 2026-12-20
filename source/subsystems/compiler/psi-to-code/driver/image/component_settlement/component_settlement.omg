@@ -132,8 +132,7 @@ machine contains_u32(
     item_index: u64
 ) -> bool
     requires item_index <= items.length
-    terminates by items.length - item_index
-{
+    terminates by items.length - item_index {
     match item_index < items.length {
         false -> false,
         true ->
@@ -157,8 +156,7 @@ machine contains_u32_sorted(
         span: u64
     ) -> bool
         requires lo <= items.length && span <= items.length - lo
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
@@ -197,8 +195,7 @@ machine is_sorted_u64(
         item_index: u64
     ) -> bool
         requires 1u64 <= item_index && item_index <= items.length
-        terminates by items.length - item_index
-    {
+        terminates by items.length - item_index {
         transition item_index < items.length {
             true ->
                 match items[item_index] < items[item_index - 1u64] {
@@ -216,8 +213,7 @@ machine contains_u64(
     item_index: u64
 ) -> bool
     requires item_index <= items.length
-    terminates by items.length - item_index
-{
+    terminates by items.length - item_index {
     match item_index < items.length {
         false -> false,
         true ->
@@ -241,8 +237,7 @@ machine contains_u64_sorted(
         span: u64
     ) -> bool
         requires lo <= items.length && span <= items.length - lo
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
@@ -368,8 +363,7 @@ machine find_slot_conflict(
 ) -> bool
     requires len <= products.length
     requires product_index <= len
-    terminates by len - product_index
-{
+    terminates by len - product_index {
     match product_index < len {
         false -> false,
         true -> {
@@ -390,8 +384,7 @@ public machine record_emitted_product(
     len: u64,
     product: ComponentProductRow
 ) -> RecordResult
-    requires len <= products.length
-{
+    requires len <= products.length {
     match find_slot_conflict(@products[..], len, 0u64, product) {
         true -> RecordResult { code: ERR_INCONSISTENT_SHARED_EXPORT, new_len: len },
         false ->
@@ -434,8 +427,7 @@ machine rejoin_scan(
 ) -> RejoinLookup
     requires len <= products.length
     requires product_index <= len
-    terminates by len - product_index
-{
+    terminates by len - product_index {
     match product_index < len {
         false -> RejoinLookup { found: false, index: 0u64 },
         true -> {
@@ -461,8 +453,7 @@ public machine find_rejoinable_product(
     manifest_identity: u64,
     required_exclusion_mask: u64
 ) -> RejoinLookup
-    requires len <= products.length
-{
+    requires len <= products.length {
     rejoin_scan(products, len, 0u64, selection_id, application_id, manifest_identity, required_exclusion_mask)
 }
 
@@ -476,8 +467,7 @@ public machine find_rejoinable_product_sorted(
     manifest_identity: u64,
     required_exclusion_mask: u64
 ) -> RejoinLookup
-    requires len <= sorted_products.length
-{
+    requires len <= sorted_products.length {
     let start: u64 = lower_bound(sorted_products, len, selection_id, application_id, manifest_identity, 0u64, len);
     scan_bucket(sorted_products, len, start, selection_id, application_id, manifest_identity, required_exclusion_mask)
 
@@ -493,8 +483,7 @@ public machine find_rejoinable_product_sorted(
         requires len <= products.length
         requires low_index <= len && remaining_span <= len - low_index
         ensures result <= len
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
@@ -532,8 +521,7 @@ public machine find_rejoinable_product_sorted(
     ) -> RejoinLookup
         requires len <= products.length
         requires product_index <= len
-        terminates by len - product_index
-    {
+        terminates by len - product_index {
         transition product_index < len {
             true -> {
                 let product: ComponentProductRow = products[product_index];
@@ -564,8 +552,7 @@ machine suppliers_sorted_by_package_key(
         supplier_index: u64
     ) -> bool
         requires 1u64 <= supplier_index && supplier_index <= suppliers.length
-        terminates by suppliers.length - supplier_index
-    {
+        terminates by suppliers.length - supplier_index {
         transition supplier_index < suppliers.length {
             true ->
                 match suppliers[supplier_index].package_key < suppliers[supplier_index - 1u64].package_key {
@@ -584,8 +571,7 @@ machine find_supplier_component(
 ) -> RejoinLookup
     requires supplier_index <= suppliers.length
     ensures !result.found || result.index < suppliers.length
-    terminates by suppliers.length - supplier_index
-{
+    terminates by suppliers.length - supplier_index {
     match supplier_index < suppliers.length {
         false -> RejoinLookup { found: false, index: 0u64 },
         true ->
@@ -600,8 +586,7 @@ machine find_supplier_component_sorted(
     suppliers: @[SupplierBindingRow],
     package_key: u64
 ) -> RejoinLookup
-    ensures !result.found || result.index < suppliers.length
-{
+    ensures !result.found || result.index < suppliers.length {
     let start: u64 = lower_bound(suppliers, package_key, 0u64, suppliers.length);
     transition start < suppliers.length && suppliers[start].package_key == package_key {
         true -> RejoinLookup { found: true, index: start },
@@ -616,8 +601,7 @@ machine find_supplier_component_sorted(
     ) -> u64
         requires low_index <= suppliers.length && remaining_span <= suppliers.length - low_index
         ensures result <= suppliers.length
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
@@ -658,8 +642,7 @@ machine bind_exports_loop(
 ) -> BindExportsResult
     requires import_index <= imports.length
     requires out_len <= out_call_indices.length
-    terminates by imports.length - import_index
-{
+    terminates by imports.length - import_index {
     match import_index < imports.length {
         false -> BindExportsResult { code: OK, bound_count: out_len },
         true -> {

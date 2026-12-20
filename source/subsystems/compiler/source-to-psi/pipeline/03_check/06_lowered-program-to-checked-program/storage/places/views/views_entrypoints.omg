@@ -100,8 +100,7 @@ public machine views_origin_set_covered_by(
     upgrades_shared: bool
 ) -> u64
     requires child_count <= child_atoms.length
-    requires parent_count <= parent_atoms.length
-{
+    requires parent_count <= parent_atoms.length {
     |oa|::origin_set_covered_by(child_atoms, child_count, child_steps, parent_atoms, parent_count, parent_steps, upgrades_shared)
 }
 

@@ -76,8 +76,7 @@ machine find_sa_type_step(
     type_id: u32
 ) -> u64
     requires idx <= types.length
-    terminates by types.length - idx
-{
+    terminates by types.length - idx {
     transition idx == types.length {
         true -> types.length,
         false -> {
@@ -399,8 +398,7 @@ machine collect_dims_step(
     overflowed: bool
 ) -> LeafCountResult
     requires depth <= dims.length
-    terminates by steps_left
-{
+    terminates by steps_left {
     transition steps_left == 0u64 {
         true -> LeafCountResult { valid: false, leaf_type_id: 0u32, count: 0u64 },
         false -> {
@@ -498,8 +496,7 @@ machine count_dims_depth_step(
     depth: u64
 ) -> u64
     requires depth <= 16u64
-    terminates by steps_left
-{
+    terminates by steps_left {
     transition steps_left == 0u64 {
         true -> 0u64,
         false -> {
@@ -531,8 +528,7 @@ machine decompose_ordinal_step(
 ) -> bool
     requires pos <= dims.length
     requires dims.length <= out_indices.length
-    terminates by pos
-{
+    terminates by pos {
     transition pos == 0u64 {
         true -> true,
         false -> {
@@ -564,8 +560,7 @@ public machine scalar_array_leaf_path(
     dims_scratch: @mutable [u64],
     out_indices: @mutable [u64]
 ) -> LeafPathResult
-    requires dims_scratch.length <= out_indices.length
-{
+    requires dims_scratch.length <= out_indices.length {
     let info: LeafCountResult = collect_dims_step(types, root, types.length, dims_scratch, 0u64, 1u64, false, false);
     transition !info.valid || ordinal >= info.count {
         true -> LeafPathResult { valid: false, depth: 0u64 },

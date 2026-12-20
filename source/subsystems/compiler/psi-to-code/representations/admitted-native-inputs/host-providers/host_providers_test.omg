@@ -18,8 +18,7 @@ public trait HostProvidersTests {
 public data HostProvidersTestFn = machine(bufs: @mutable HostProvidersTestBufs) crashes? Trap;
 
 public machine with_host_providers_bufs<const Test: HostProvidersTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: HostProvidersTestBufs;
     Test(@mutable bufs);
 }
@@ -27,8 +26,7 @@ public machine with_host_providers_bufs<const Test: HostProvidersTestFn>()
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         _ -> {
@@ -41,8 +39,7 @@ public machine test_installation_requires_manifest_and_target(
     bufs: @mutable HostProvidersTestBufs
 )
     satisfies HostProvidersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable manifest_a: |auth|::TerminalArtifactIdentity;
     manifest_a[0] = 11u8;
     manifest_a[31] = 44u8;
@@ -121,8 +118,7 @@ public machine test_from_inputs_and_capacity_guard(
     bufs: @mutable HostProvidersTestBufs
 )
     satisfies HostProvidersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable manifest_a: |auth|::TerminalArtifactIdentity;
     manifest_a[31] = 4u8;
     let received: |auth|::ReceivedArtifactHandle = |auth|::ReceivedArtifactHandle { identity: manifest_a, prep_status: |auth|::PREP_OK };

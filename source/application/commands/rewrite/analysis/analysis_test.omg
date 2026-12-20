@@ -30,8 +30,7 @@ public trait AnalysisTests {
 public data AnalysisTest = machine(workspace: @mutable TestWorkspace) crashes? Trap;
 
 public machine with_workspace<const Test: AnalysisTest>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: TestWorkspace;
     Test(@mutable workspace);
 }
@@ -39,8 +38,7 @@ public machine with_workspace<const Test: AnalysisTest>()
 machine require_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition condition {
         true -> {},
         false -> {
@@ -102,8 +100,7 @@ public machine test_checked_body(
     workspace: @mutable TestWorkspace
 )
     satisfies AnalysisTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     prepare_helper(workspace);
     transition plan_helper(workspace) {
         |analysis|::Outcome::Changed { edit_count, written_length } -> {
@@ -125,8 +122,7 @@ public machine test_protected_declarations(
     workspace: @mutable TestWorkspace
 )
     satisfies AnalysisTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     prepare_helper(workspace);
     let first: |spans|::PageHandle = |spans|::PageHandle { arena_index: 1, generation: 1 };
     require_protected(workspace, |machines|::Machine { satisfies_clause: first,.. });
@@ -144,8 +140,7 @@ public machine test_protected_declarations(
         workspace: @mutable TestWorkspace,
         declaration: |machines|::Machine
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         set_helper_declaration(workspace, declaration);
         require_true(plan_helper(workspace) in |analysis|::Outcome::Unchanged);
         require_true(workspace.planned.edit_count == 0);
@@ -156,8 +151,7 @@ public machine test_name_must_belong_to_the_writable_declaration(
     workspace: @mutable TestWorkspace
 )
     satisfies AnalysisTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     prepare_helper(workspace);
     workspace.resolved.machine_name_spans[0].source_id = 1;
     require_true(plan_helper(workspace) in |analysis|::Outcome::Unchanged);
@@ -176,8 +170,7 @@ public machine test_ambiguous_name_across_machine_pages(
     workspace: @mutable TestWorkspace
 )
     satisfies AnalysisTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     prepare_helper(workspace);
     // A duplicate beyond the former 512-machine cutoff makes this name ambiguous.
     workspace.program.machine_count = 513;
@@ -208,8 +201,7 @@ public machine test_direct_calls_use_specialization_identity(
     workspace: @mutable TestWorkspace
 )
     satisfies AnalysisTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     prepare_call(workspace);
     // Specialization 1 belongs to the second machine. A slot lookup would
     // mistake the call for a self-edge and miss the callee's effect.
@@ -229,8 +221,7 @@ public machine test_incomplete_calls_preserve_termination_opt_out(
     workspace: @mutable TestWorkspace
 )
     satisfies AnalysisTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     prepare_call(workspace);
     workspace.program.machines[1].block_count = 0;
     require_true(plan_helper(workspace) in |analysis|::Outcome::Unchanged);
@@ -249,8 +240,7 @@ public machine test_incomplete_calls_preserve_termination_opt_out(
 machine plan_crash_clauses(
     workspace: @mutable TestWorkspace
 ) -> |analysis|::Outcome
-    crashes? Trap
-{
+    crashes? Trap {
     plan_header(workspace, "machine helper() crashes? Trap crashes? Abort { }", |source|::REWRITE_MASK_EFFECT_CLAUSES)
 }
 
@@ -259,8 +249,7 @@ machine plan_header(
     header: @[u8],
     rule_mask: u8
 ) -> |analysis|::Outcome
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|syntax|::parse_text(header, @mutable workspace.parsed) in |syntax|::ParseResult::Complete);
     |analysis|::plan(
         header,
@@ -278,8 +267,7 @@ public machine test_invokes_uses_callee_entries_and_callback_bindings(
     workspace: @mutable TestWorkspace
 )
     satisfies AnalysisTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     prepare_call(workspace);
     let header: @[u8] = "machine helper() invokes Notice { }";
     let rule: u8 = |source|::REWRITE_MASK_INVOKES;
@@ -318,8 +306,7 @@ machine require_one_crash_clause(
     workspace: @mutable TestWorkspace,
     expected: @[u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition plan_crash_clauses(workspace) {
         |analysis|::Outcome::Changed { edit_count, written_length } -> {
             require_true(edit_count == 1 && written_length == expected.length);
@@ -340,8 +327,7 @@ public machine test_only_unreachable_crash_causes_are_removed(
     workspace: @mutable TestWorkspace
 )
     satisfies AnalysisTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     prepare_call(workspace);
     workspace.program.blocks[1].terminator_kind = |lowered|::TERM_CRASH;
     workspace.program.blocks[1].term_val_a = |lowered|::CRASH_TRAP;
@@ -359,8 +345,7 @@ public machine test_guarantees_survive_redundant_effects(
     workspace: @mutable TestWorkspace
 )
     satisfies AnalysisTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     prepare_helper(workspace);
     let header: @[u8] = "machine helper() blocks suspends? crashes Trap crashes? Abort { }";
     transition plan_header(workspace, header, |source|::REWRITE_MASK_EFFECT_CLAUSES) {
@@ -383,8 +368,7 @@ public machine test_trapping_arithmetic_keeps_trap_only(
     workspace: @mutable TestWorkspace
 )
     satisfies AnalysisTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     prepare_helper(workspace);
     workspace.program.inst_count = 1;
     workspace.program.blocks[0].inst_count = 1;
@@ -404,8 +388,7 @@ public machine test_refuse_incomplete_analysis(
     workspace: @mutable TestWorkspace
 )
     satisfies AnalysisTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     prepare_helper(workspace);
     workspace.program.machines[0].block_count = 0;
     require_true(plan_helper(workspace) in |analysis|::Outcome::Unchanged);
@@ -424,8 +407,7 @@ public machine test_excess_candidates_do_not_publish_a_prefix(
     workspace: @mutable TestWorkspace
 )
     satisfies AnalysisTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     prepare_helper(workspace);
     mutable header: [u8; 640];
     let start: u64 = |text|::append_bytes(@mutable header[..], 0, "machine helper() ");
@@ -466,8 +448,7 @@ public machine test_excess_candidates_do_not_publish_a_prefix(
     ) -> u64
         requires offset <= header.length
         ensures result <= header.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0 || (page.used as u64) >= page.items.length {
             true -> offset,
             false -> {

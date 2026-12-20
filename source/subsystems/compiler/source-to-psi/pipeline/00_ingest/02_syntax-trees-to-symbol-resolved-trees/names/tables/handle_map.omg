@@ -87,8 +87,7 @@ machine hm_next_slot(
     cap: u64
 ) -> u64
     requires cap > 0u64 && slot_index < cap
-    ensures result < cap
-{
+    ensures result < cap {
     match slot_index + 1u64 < cap {
         true -> slot_index + 1u64,
         false -> 0u64
@@ -100,8 +99,7 @@ machine hm_clear_slots_slice(
     slot_index: u64
 )
     requires slot_index <= slots.length
-    terminates by slots.length - slot_index
-{
+    terminates by slots.length - slot_index {
     transition slot_index == slots.length {
         true -> {},
         false -> {
@@ -120,8 +118,7 @@ machine hm_place_slot_slice(
     requires slots.length > 0u64
     requires slot_index < slots.length
     requires probe_step <= slots.length
-    terminates by slots.length - probe_step
-{
+    terminates by slots.length - probe_step {
     transition probe_step == slots.length {
         true -> false,
         false ->
@@ -142,8 +139,7 @@ machine hm_rebuild_slots_slice_step(
     row_count: u64
 ) -> bool
     requires row_count <= rows.length && row_position <= row_count && slots.length > 0u64
-    terminates by row_count - row_position
-{
+    terminates by row_count - row_position {
     transition row_position == row_count {
         true -> true,
         false -> {
@@ -161,8 +157,7 @@ machine hm_rebuild_slots_slice(
     slots: @mutable [u64],
     row_count: u64
 ) -> bool
-    requires row_count <= rows.length
-{
+    requires row_count <= rows.length {
     match slots.length == 0u64 || slots.length < row_count {
         true -> false,
         false -> {
@@ -188,8 +183,7 @@ machine hm_find_linear_slice(
     requires row_count <= rows.length
     requires row_position <= row_count
     ensures result < row_count || result == HM_EMPTY_SLOT
-    terminates by row_count - row_position
-{
+    terminates by row_count - row_position {
     transition row_position == row_count {
         true -> HM_EMPTY_SLOT,
         false ->
@@ -213,8 +207,7 @@ machine hm_find_open_slice(
     requires slot_index < slots.length
     requires probe_step <= slots.length
     ensures result < row_count || result == HM_EMPTY_SLOT
-    terminates by slots.length - probe_step
-{
+    terminates by slots.length - probe_step {
     transition probe_step == slots.length {
         true -> HM_EMPTY_SLOT,
         false -> {
@@ -238,8 +231,7 @@ machine hm_find_row_position_slices(
     key: HandleKey
 ) -> u64
     requires state.len <= rows.length
-    ensures result < state.len || result == HM_EMPTY_SLOT
-{
+    ensures result < state.len || result == HM_EMPTY_SLOT {
     match state.using_open_slots {
         true ->
             match slots.length > 0u64 {
@@ -282,8 +274,7 @@ public machine hm_insert_slices(
     key: HandleKey,
     value: u64
 ) -> HandleMapSliceInsertResult
-    ensures result.state.len <= rows.length || !result.ok
-{
+    ensures result.state.len <= rows.length || !result.ok {
     match state.len <= rows.length {
         false -> HandleMapSliceInsertResult { ok: false, replaced: false, previous: 0u64, state: state },
         true ->
@@ -371,8 +362,7 @@ machine hm_finalize_batch_slices_step(
 ) -> HandleMapSliceFinalizeResult
     requires batch_count <= rows.length && read_index <= batch_count && state.len <= read_index
     ensures result.state.len <= batch_count
-    terminates by batch_count - read_index
-{
+    terminates by batch_count - read_index {
     transition read_index == batch_count {
         true -> HandleMapSliceFinalizeResult { ok: true, state: state },
         false -> {

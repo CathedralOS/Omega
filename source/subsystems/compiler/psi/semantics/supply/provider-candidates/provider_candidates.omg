@@ -79,8 +79,7 @@ machine receiver_apps_match_loop(
     service_id: u64
 ) -> bool
     requires idx <= apps.length
-    terminates by apps.length - idx
-{
+    terminates by apps.length - idx {
     transition idx < apps.length {
         true -> {
             let a: ReceiverAppRow = apps[idx];
@@ -135,8 +134,7 @@ machine collect_matching_candidates_loop(
     requires out_positions.length == out_reqs.length
     requires written <= out_positions.length
     ensures result.count <= out_positions.length
-    terminates by candidates.length - idx
-{
+    terminates by candidates.length - idx {
     transition idx < candidates.length {
         true -> {
             let cand: CandidateRow = candidates[idx];
@@ -165,8 +163,7 @@ machine sift_down_u64(
 )
     requires heap_length <= values.length
     requires root_index < heap_length
-    terminates by heap_length - root_index
-{
+    terminates by heap_length - root_index {
     let tail_count: u64 = heap_length - root_index;
     transition tail_count > root_index + 1u64 {
         false -> {},
@@ -203,8 +200,7 @@ machine build_u64_heap(
 )
     requires heap_length <= values.length
     requires next_root <= heap_length
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -220,8 +216,7 @@ machine extract_u64_heap(
     heap_length: u64
 )
     requires heap_length <= values.length
-    terminates by heap_length
-{
+    terminates by heap_length {
     match heap_length <= 1u64 {
         true -> {},
         false -> {
@@ -239,8 +234,7 @@ machine sort_u64_heapsort(
     values: @mutable [u64],
     value_count: u64
 )
-    requires value_count <= values.length
-{
+    requires value_count <= values.length {
     match value_count <= 1u64 {
         true -> {},
         false -> {
@@ -257,8 +251,7 @@ machine has_adjacent_duplicate_loop(
 ) -> bool
     requires count <= values.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             transition idx > 0u64 {
@@ -287,8 +280,7 @@ machine classify_u64_order_loop(
 ) -> u8
     requires count <= values.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {
             transition saw_dup {
@@ -316,8 +308,7 @@ machine has_duplicate_requirements(
     reqs: @mutable [u64],
     count: u64
 ) -> bool
-    requires count <= reqs.length
-{
+    requires count <= reqs.length {
     transition count <= 1u64 {
         true -> false,
         false -> {
@@ -356,8 +347,7 @@ machine count_serving_instances_loop(
     requires pos_count <= positions.length
     requires idx <= pos_count
     requires acc <= idx
-    terminates by pos_count - idx
-{
+    terminates by pos_count - idx {
     transition idx < pos_count {
         true -> {
             let p: u64 = positions[idx];
@@ -389,8 +379,7 @@ machine verify_obligations_loop(
 ) -> bool
     requires pos_count <= positions.length
     requires idx <= obligations.length
-    terminates by obligations.length - idx
-{
+    terminates by obligations.length - idx {
     transition idx < obligations.length {
         true -> {
             let ob: RequiredInstanceRow = obligations[idx];
@@ -424,8 +413,7 @@ public machine select_candidate_positions_for_row(
     out_positions: @mutable [u64],
     scratch_reqs: @mutable [u64]
 ) -> SelectionOutcome
-    requires out_positions.length == scratch_reqs.length
-{
+    requires out_positions.length == scratch_reqs.length {
     transition owner_non_empty {
         false -> SelectionOutcome { status: SELECT_ERR_EMPTY_OWNER, matched_count: 0u64 },
         true -> {

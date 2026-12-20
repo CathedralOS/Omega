@@ -37,8 +37,7 @@ machine unique_type(
     selected: u64
 ) -> u64
     requires position <= types.length
-    terminates by types.length - position
-{
+    terminates by types.length - position {
     transition {
         identity == 0 -> 0u64,
         position == types.length -> selected,

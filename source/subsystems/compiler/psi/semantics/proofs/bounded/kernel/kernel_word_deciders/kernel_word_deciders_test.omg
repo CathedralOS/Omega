@@ -11,8 +11,7 @@ machine require_true(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         _ -> {
@@ -23,8 +22,7 @@ machine require_true(
 
 public machine test_bitwise_relation_identities_and_early_exit()
     satisfies KernelWordDecidersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Tape:
     // 0: Atom 0 (x)
     // 1: Atom 1 (y)
@@ -190,8 +188,7 @@ machine increment_comparisons(
 
 public machine test_additive_automaton_wrapping_implications()
     satisfies KernelWordDecidersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Unsigned u8:
     // Terms:
     // 0: Atom x (mask 1)
@@ -312,8 +309,7 @@ public machine test_additive_automaton_wrapping_implications()
 
 public machine test_wide_additive_implications_keep_carries_and_the_sign_bit()
     satisfies KernelWordDecidersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Each row holds one word of both literals, least significant first.
     // x <= MAX - 1 implies x < x +% 1. Allowing MAX admits a counterexample.
     let full: u64 = 0xffffffffffffffffu64;
@@ -333,8 +329,7 @@ public machine test_wide_additive_implications_keep_carries_and_the_sign_bit()
 
 public machine test_wide_additive_literal_rows_and_work_limits()
     satisfies KernelWordDecidersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let full: u64 = 0xffffffffffffffffu64;
     let guard: [u64; 6] = [1u64, full - 1u64, 0u64, full, 0u64, 1u64];
     let valid: |aa|::AdditiveResult = increment_under_guard(@guard[..], 129u16, false);
@@ -361,8 +356,7 @@ public machine test_wide_additive_literal_rows_and_work_limits()
         position: u64
     )
         requires position <= literals.length
-        terminates by literals.length - position
-    {
+        terminates by literals.length - position {
         match position < literals.length {
             true -> {
                 literals[position] = match position % 2u64 == 0u64 {
@@ -415,8 +409,7 @@ machine decide_increment(
 
 public machine test_wired_all_kernel_word_deciders_entrypoints()
     satisfies KernelWordDecidersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let tape: [|bd|::BitwiseTapeNode; 1] = [|bd|::BitwiseTapeNode { kind: |bd|::BitwiseOpKind::Atom, arg_a: 0u64, arg_b: 0u64, constant_val: 0u64 }];
     mutable bvals: [u64; 2];
     let bw: |bd|::BitwiseDecision = |entrypoints|::kernel_word_deciders_decide_bitwise_relation(

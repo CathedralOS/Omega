@@ -74,8 +74,7 @@ machine lower_bound_requester(
     edges: @[DependencyEdgeRecord],
     target: u32
 ) -> u64
-    ensures result <= edges.length
-{
+    ensures result <= edges.length {
     match edges.length == 0u64 {
         true -> 0u64,
         false ->
@@ -103,8 +102,7 @@ machine lower_bound_requester(
     ) -> u64
         requires lo <= edges.length && span <= edges.length - lo
         ensures result <= edges.length
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             true -> {
                 let half: u64 = span / 2u64;
@@ -164,8 +162,7 @@ public machine build_bfs_paths(
         i: u64
     )
         requires n <= parents.length && i <= n
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true -> {
                 parents[i] = parent_link_none();
@@ -185,8 +182,7 @@ public machine build_bfs_paths(
         qlen: u64
     ) -> u8
         requires pkg_count <= parents.length && pkg_count <= queue.length && pos <= qlen && qlen <= pkg_count
-        terminates by pkg_count - pos
-    {
+        terminates by pkg_count - pos {
         transition pos < qlen {
             true -> {
                 let req_idx: u64 = queue[pos];
@@ -220,8 +216,7 @@ public machine build_bfs_paths(
         requires pkg_count <= parents.length && pkg_count <= queue.length && ei <= edges.length && qlen <= pkg_count
         ensures result.new_qlen >= qlen
         ensures result.new_qlen <= pkg_count
-        terminates by edges.length - ei
-    {
+        terminates by edges.length - ei {
         transition ei < edges.length {
             true -> {
                 let e: DependencyEdgeRecord = edges[ei];
@@ -313,8 +308,7 @@ public machine reconstruct_path(
         budget: @mutable |lim|::Budget
     ) -> MeasurePathResult
         requires table.pkg_count <= MAX_GRAPH_PACKAGES && cur < table.pkg_count && count <= table.pkg_count
-        terminates by table.pkg_count - count
-    {
+        terminates by table.pkg_count - count {
         transition cur != table.root_idx {
             true -> {
                 let next_count: u64 = count + 1u64;
@@ -359,8 +353,7 @@ public machine reconstruct_path(
         written: u64
     ) -> u8
         requires table.pkg_count <= MAX_GRAPH_PACKAGES && table.pkg_count <= pkg_digests.length && cur < table.pkg_count && written <= dst.length
-        terminates by dst.length - written
-    {
+        terminates by dst.length - written {
         transition cur != table.root_idx {
             true -> {
                 let link: ParentLink = table.parents[cur];
@@ -397,8 +390,7 @@ public machine reconstruct_path(
         hi: u64
     )
         requires lo <= hi && hi <= dst.length
-        terminates by hi - lo
-    {
+        terminates by hi - lo {
         transition lo < hi {
             true -> {
                 let last: u64 = hi - 1u64;
@@ -431,8 +423,7 @@ machine csr_init_parents_step(
     parents: @mutable [ParentLink]
 )
     requires pkg_count <= parents.length && cursor <= pkg_count
-    terminates by pkg_count - cursor
-{
+    terminates by pkg_count - cursor {
     transition cursor == pkg_count {
         true -> {},
         false -> {
@@ -456,8 +447,7 @@ machine csr_bfs_expand_edges_step(
     requires edges.length < 4294967295u64
     requires edge_pos <= edges.length && qlen <= pkg_count
     ensures result.new_qlen <= pkg_count
-    terminates by edges.length - edge_pos
-{
+    terminates by edges.length - edge_pos {
     transition edge_pos == edges.length {
         true -> BfsExpandResult { status: |lim|::CMP_OK, new_qlen: qlen },
         false -> {
@@ -500,8 +490,7 @@ machine csr_bfs_loop_step(
     requires pkg_count <= parents.length && pkg_count <= queue.length && pkg_count < 4294967295u64
     requires edges.length < 4294967295u64
     requires head <= qlen && qlen <= pkg_count
-    terminates by pkg_count - head
-{
+    terminates by pkg_count - head {
     transition head == qlen {
         true -> |lim|::CMP_OK,
         false -> {
@@ -561,8 +550,7 @@ machine csr_measure_steps(
     budget: @mutable |lim|::Budget
 ) -> MeasurePathResult
     requires pkg_count <= parents.length && cur < pkg_count && count <= pkg_count && pkg_count < 4294967295u64
-    terminates by pkg_count - count
-{
+    terminates by pkg_count - count {
     transition cur == root_idx {
         true -> MeasurePathResult { status: |lim|::CMP_OK, steps: count },
         false -> {
@@ -612,8 +600,7 @@ machine csr_fill_reverse_steps(
 ) -> u8
     requires pkg_count <= parents.length && pkg_count <= pkg_digests.length && cur < pkg_count
     requires written <= step_limit && step_limit <= dst.length
-    terminates by step_limit - written
-{
+    terminates by step_limit - written {
     transition cur == root_idx {
         true -> |lim|::CMP_OK,
         false -> {
@@ -650,8 +637,7 @@ machine csr_reverse_steps_loop(
     hi: u64
 )
     requires lo <= hi && hi <= dst.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     transition lo < hi {
         false -> {},
         true -> {

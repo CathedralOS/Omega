@@ -66,8 +66,7 @@ machine family_covers_step(
     requires len <= segs.length - pat_start
     requires act_start <= segs.length
     requires len <= segs.length - act_start
-    terminates by len - offset
-{
+    terminates by len - offset {
     transition offset == len {
         true -> true,
         false -> {
@@ -124,8 +123,7 @@ machine count_covering_declared_step(
     requires idx <= decl_len
     requires decl_len <= declared.length
     requires acc <= 2u64
-    terminates by decl_len - idx
-{
+    terminates by decl_len - idx {
     transition idx == decl_len {
         true -> acc,
         false -> {
@@ -153,8 +151,7 @@ machine check_leaves_unique_step(
     requires decl_len <= declared.length
     requires leaf_idx <= leaf_len
     requires leaf_len <= leaves.length
-    terminates by leaf_len - leaf_idx
-{
+    terminates by leaf_len - leaf_idx {
     transition leaf_idx == leaf_len {
         true -> true,
         false -> {
@@ -176,8 +173,7 @@ machine declared_covers_any_leaf_step(
 ) -> bool
     requires leaf_idx <= leaf_len
     requires leaf_len <= leaves.length
-    terminates by leaf_len - leaf_idx
-{
+    terminates by leaf_len - leaf_idx {
     transition leaf_idx == leaf_len {
         true -> false,
         false -> {
@@ -200,8 +196,7 @@ machine check_declared_nonempty_step(
     requires decl_idx <= decl_len
     requires decl_len <= declared.length
     requires leaf_len <= leaves.length
-    terminates by decl_len - decl_idx
-{
+    terminates by decl_len - decl_idx {
     transition decl_idx == decl_len {
         true -> true,
         false -> {
@@ -222,8 +217,7 @@ public machine validate_declared_result_leaves(
     leaf_len: u64
 ) -> u8
     requires decl_len <= declared.length
-    requires leaf_len <= leaves.length
-{
+    requires leaf_len <= leaves.length {
     transition check_leaves_unique_step(segs, declared, decl_len, leaves, 0u64, leaf_len) {
         false -> LEAF_COV_NON_UNIQUE,
         true -> {
@@ -281,8 +275,7 @@ machine has_dup_dest_before_step(
 ) -> bool
     requires idx <= target_idx
     requires target_idx < outputs.length
-    terminates by target_idx - idx
-{
+    terminates by target_idx - idx {
     transition idx == target_idx {
         true -> false,
         false -> {
@@ -305,8 +298,7 @@ machine has_dup_anchor_before_step(
     requires start <= idx
     requires idx <= target_idx
     requires target_idx < anchors.length
-    terminates by target_idx - idx
-{
+    terminates by target_idx - idx {
     transition idx == target_idx {
         true -> false,
         false -> {
@@ -330,8 +322,7 @@ machine validate_anchors_step(
     requires start <= idx
     requires idx <= end
     requires end <= anchors.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx == end {
         true -> OUT_OK,
         false -> {
@@ -367,8 +358,7 @@ machine validate_outputs_step(
 ) -> u8
     requires out_idx <= out_len
     requires out_len <= outputs.length
-    terminates by out_len - out_idx
-{
+    terminates by out_len - out_idx {
     transition out_idx == out_len {
         true -> OUT_OK,
         false -> {
@@ -433,8 +423,7 @@ public machine validate_boundary_reference_outputs(
     out_len: u64,
     anchors: @[BoundaryAnchorRow]
 ) -> u8
-    requires out_len <= outputs.length
-{
+    requires out_len <= outputs.length {
     transition out_len == 0u64 {
         true -> OUT_OK,
         false -> validate_outputs_step(params, outputs, 0u64, out_len, anchors)

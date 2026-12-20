@@ -255,8 +255,7 @@ public machine group_expression_candidates(
         candidate: ExpressionCandidateRow
     ) -> u64
         requires group_index <= groups.length
-        terminates by groups.length - group_index
-    {
+        terminates by groups.length - group_index {
         transition group_index < group_count && group_index < groups.length {
             false -> group_count,
             true -> {
@@ -280,8 +279,7 @@ public machine group_expression_candidates(
     ) -> GroupingResult
         requires candidate_index <= candidate_table.length
         requires group_count <= groups.length
-        terminates by candidate_table.length - candidate_index
-    {
+        terminates by candidate_table.length - candidate_index {
         transition candidate_index < candidate_table.length {
             false -> GroupingResult {
                     status: GROUP_STATUS_OK,
@@ -369,8 +367,7 @@ machine clear_u32_table(
     idx: u64
 )
     requires idx <= slots.length
-    terminates by slots.length - idx
-{
+    terminates by slots.length - idx {
     transition idx < slots.length {
         false -> {},
         true -> {
@@ -442,8 +439,7 @@ public machine group_expression_candidates_indexed(
     ) -> GroupSlotProbe
         requires hash_slots.length > 0u64 && slot < hash_slots.length
         requires probes_left <= hash_slots.length && group_count <= groups.length
-        terminates by probes_left
-    {
+        terminates by probes_left {
         transition probes_left == 0u64 {
             true -> GroupSlotProbe { kind: GROUP_PROBE_FULL, group_index: 0u64, table_slot: 0u64 },
             false -> {
@@ -491,8 +487,7 @@ public machine group_expression_candidates_indexed(
         requires hash_slots.length > 0u64
         requires candidate_index <= candidate_table.length
         requires group_count <= groups.length
-        terminates by candidate_table.length - candidate_index
-    {
+        terminates by candidate_table.length - candidate_index {
         transition candidate_index < candidate_table.length {
             false -> GroupingResult {
                     status: GROUP_STATUS_OK,
@@ -629,8 +624,7 @@ public machine resolve_trait_operation_record_fields(
         field_index: u64
     ) -> bool
         requires field_index <= field_table.length
-        terminates by field_table.length - field_index
-    {
+        terminates by field_table.length - field_index {
         transition field_index < field_table.length {
             false -> false,
             true -> {
@@ -647,8 +641,7 @@ public machine resolve_trait_operation_record_fields(
         word_index: u64
     )
         requires word_index <= bitmap.length
-        terminates by bitmap.length - word_index
-    {
+        terminates by bitmap.length - word_index {
         transition word_index < bitmap.length {
             false -> {},
             true -> {
@@ -670,8 +663,7 @@ public machine resolve_trait_operation_record_fields(
         requires member_index <= member_end && member_end <= members.length
         requires closure_count <= closure_out.length
         ensures result.count <= closure_out.length
-        terminates by member_end - member_index
-    {
+        terminates by member_end - member_index {
         transition member_index < member_end {
             false -> ClosureCountOutcome { ok: true, count: closure_count },
             true -> {
@@ -728,8 +720,7 @@ public machine resolve_trait_operation_record_fields(
         requires edge_index <= edge_end && edge_end <= parent_edges.length
         requires stack_depth <= stack.length
         ensures result.depth <= stack.length
-        terminates by edge_end - edge_index
-    {
+        terminates by edge_end - edge_index {
         transition edge_index < edge_end {
             false -> StackPushOutcome { ok: true, depth: stack_depth },
             true ->
@@ -758,8 +749,7 @@ public machine resolve_trait_operation_record_fields(
         requires stack_depth <= stack.length
         requires closure_count <= closure_out.length
         ensures result.count <= closure_out.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         match stack_depth == 0u64 {
             true -> ClosureCountOutcome { ok: true, count: closure_count },
             false ->
@@ -885,8 +875,7 @@ public machine resolve_trait_operation_record_fields(
         accumulated: FieldMatchSummary
     ) -> FieldMatchSummary
         requires entry_index <= closure.length
-        terminates by closure.length - entry_index
-    {
+        terminates by closure.length - entry_index {
         transition entry_index < closure_count && entry_index < closure.length {
             false -> accumulated,
             true -> {
@@ -918,8 +907,7 @@ public machine resolve_trait_operation_record_fields(
     ) -> FieldResolutionSummary
         requires field_index <= field_table.length
         requires resolved_count <= field_index
-        terminates by field_table.length - field_index
-    {
+        terminates by field_table.length - field_index {
         transition field_index < field_table.length {
             false -> FieldResolutionSummary {
                     status: FIELD_RESOLVE_OK,
@@ -1021,8 +1009,7 @@ public machine finalize_normalized_static_operands(
         first_slot: u32
     ) -> FieldMatchSummary
         requires occurrence_index <= occurrence_table.length
-        terminates by occurrence_table.length - occurrence_index
-    {
+        terminates by occurrence_table.length - occurrence_index {
         transition occurrence_index < occurrence_table.length {
             false -> FieldMatchSummary { match_count: match_count, first_member_symbol: first_slot },
             true -> {
@@ -1050,8 +1037,7 @@ public machine finalize_normalized_static_operands(
     ) -> StaticOperandFinalizeResult
         requires operand_index <= operand_table.length
         requires finalized_count <= operand_index
-        terminates by operand_table.length - operand_index
-    {
+        terminates by operand_table.length - operand_index {
         transition operand_index < operand_table.length {
             false ->
                 StaticOperandFinalizeResult {
@@ -1177,8 +1163,7 @@ public machine finalize_normalized_static_operands_indexed(
         requires occurrence_table.length <= links.length
         requires occurrence_table.length < 4294967295u64
         requires heads.length > 0u64
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> {},
             false -> {
@@ -1207,8 +1192,7 @@ public machine finalize_normalized_static_operands_indexed(
         steps_left: u64
     ) -> FieldMatchSummary
         requires occurrence_table.length <= links.length
-        terminates by steps_left
-    {
+        terminates by steps_left {
         transition cur_id == LEDGER_ABSENT || steps_left == 0u64 {
             true -> FieldMatchSummary { match_count: match_count, first_member_symbol: first_slot },
             false -> {
@@ -1249,8 +1233,7 @@ public machine finalize_normalized_static_operands_indexed(
         requires occurrence_table.length <= links.length
         requires operand_index <= operand_table.length
         requires finalized_count <= operand_index
-        terminates by operand_table.length - operand_index
-    {
+        terminates by operand_table.length - operand_index {
         transition operand_index < operand_table.length {
             false ->
                 StaticOperandFinalizeResult {

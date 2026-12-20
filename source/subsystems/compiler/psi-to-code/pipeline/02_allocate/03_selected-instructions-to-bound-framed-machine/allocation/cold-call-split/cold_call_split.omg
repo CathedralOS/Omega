@@ -39,8 +39,7 @@ machine bit_dominates(
     a: u64,
     b: u64
 ) -> bool
-    requires a < dominates_mask.length
-{
+    requires a < dominates_mask.length {
     match b < 64u64 {
         true -> (dominates_mask[a] & (1u64 << b)) != 0u64,
         _ -> false
@@ -55,8 +54,7 @@ machine bit_dominates_words(
     dominator: u64,
     dominated: u64
 ) -> bool
-    requires dom_stride_words >= 1u64
-{
+    requires dom_stride_words >= 1u64 {
     let word_in_row: u64 = dominated >> 6u64;
     let bit_in_word: u64 = dominated & 63u64;
     match word_in_row < dom_stride_words && dominator <= 268435456u64 && dom_stride_words <= 4194304u64 {
@@ -83,8 +81,7 @@ machine mark_latches_loop(
     is_latch: @mutable [bool]
 )
     requires idx <= edges.length && block_count <= dominates_mask.length && block_count <= is_latch.length
-    terminates by edges.length - idx
-{
+    terminates by edges.length - idx {
     transition idx < edges.length {
         true -> {
             let e: CfgEdge = edges[idx];
@@ -119,8 +116,7 @@ machine push_preds_loop(
 ) -> u64
     requires idx <= edges.length && block_count <= seen.length && block_count <= in_loop.length && stack_len <= stack.length
     ensures result <= stack.length
-    terminates by edges.length - idx
-{
+    terminates by edges.length - idx {
     transition idx < edges.length {
         true -> {
             let e: CfgEdge = edges[idx];
@@ -154,8 +150,7 @@ machine walk_loop_preds(
     budget: u64
 )
     requires block_count <= seen.length && block_count <= in_loop.length && stack_len <= stack.length
-    terminates by budget
-{
+    terminates by budget {
     transition budget > 0u64 && stack_len > 0u64 {
         true -> {
             let top: u64 = stack_len - 1u64;
@@ -173,8 +168,7 @@ machine clear_bools(
     idx: u64
 )
     requires len <= buf.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         true -> {
             buf[idx] = false;
@@ -194,8 +188,7 @@ machine mark_loops_from_back_edges(
     stack: @mutable [u32]
 )
     requires idx <= edges.length && block_count <= dominates_mask.length && block_count <= seen.length && block_count <= in_loop.length && stack.length > 0u64
-    terminates by edges.length - idx
-{
+    terminates by edges.length - idx {
     transition idx < edges.length {
         true -> {
             let e: CfgEdge = edges[idx];
@@ -237,8 +230,7 @@ machine dominates_any_latch_loop(
     scan: u64
 ) -> bool
     requires block_idx < dominates_mask.length && block_count <= is_latch.length && scan <= block_count
-    terminates by block_count - scan
-{
+    terminates by block_count - scan {
     transition scan < block_count {
         true -> {
             match is_latch[scan] && bit_dominates(dominates_mask, block_idx, scan) {
@@ -265,8 +257,7 @@ machine classify_cold_blocks_loop(
         && block_count <= is_latch.length
         && block_count <= has_clobber_call.length
         && block_count <= cold_out.length
-    terminates by block_count - idx
-{
+    terminates by block_count - idx {
     transition idx < block_count {
         true -> {
             let is_cold: bool = in_loop[idx] && has_clobber_call[idx] && !dominates_any_latch_loop(block_count, idx, dominates_mask, is_latch, 0u64);
@@ -283,8 +274,7 @@ machine edges_in_bounds(
     idx: u64
 ) -> bool
     requires idx <= edges.length
-    terminates by edges.length - idx
-{
+    terminates by edges.length - idx {
     transition idx < edges.length {
         true -> {
             let e: CfgEdge = edges[idx];
@@ -303,8 +293,7 @@ machine dominance_reflexive(
     idx: u64
 ) -> bool
     requires block_count <= dominates_mask.length && idx <= block_count
-    terminates by block_count - idx
-{
+    terminates by block_count - idx {
     transition idx < block_count {
         true -> {
             match bit_dominates(dominates_mask, idx, idx) {
@@ -323,8 +312,7 @@ public machine find_conditional_cold_call_blocks(
     has_clobber_call: @[bool],
     cold_out: @mutable [bool]
 )
-    requires block_count <= 16u64 && block_count <= dominates_mask.length && block_count <= has_clobber_call.length && block_count <= cold_out.length
-{
+    requires block_count <= 16u64 && block_count <= dominates_mask.length && block_count <= has_clobber_call.length && block_count <= cold_out.length {
     match !edges_in_bounds(block_count, edges, 0u64) || !dominance_reflexive(block_count, dominates_mask, 0u64) {
         true -> {
             clear_bools(cold_out, block_count, 0u64);
@@ -423,8 +411,7 @@ machine dominance_words_reflexive(
     block_index: u64
 ) -> bool
     requires dom_stride_words >= 1u64 && block_index <= block_count
-    terminates by block_count - block_index
-{
+    terminates by block_count - block_index {
     transition block_index < block_count {
         true ->
             match bit_dominates_words(dominates_words, dom_stride_words, block_index, block_index) {
@@ -444,8 +431,7 @@ machine mark_latches_words_loop(
     is_latch: @mutable [bool]
 )
     requires dom_stride_words >= 1u64 && edge_index <= edges.length && block_count <= is_latch.length
-    terminates by edges.length - edge_index
-{
+    terminates by edges.length - edge_index {
     transition edge_index < edges.length {
         true -> {
             let edge: CfgEdge = edges[edge_index];
@@ -482,8 +468,7 @@ machine mark_loops_words_loop(
         && block_count <= seen.length
         && block_count <= in_loop.length
         && block_count <= stack.length
-    terminates by edges.length - edge_index
-{
+    terminates by edges.length - edge_index {
     transition edge_index < edges.length {
         true -> {
             let edge: CfgEdge = edges[edge_index];
@@ -525,8 +510,7 @@ machine dominates_any_latch_words_loop(
     scan_index: u64
 ) -> bool
     requires dom_stride_words >= 1u64 && block_count <= is_latch.length && scan_index <= block_count
-    terminates by block_count - scan_index
-{
+    terminates by block_count - scan_index {
     transition scan_index < block_count {
         true ->
             match is_latch[scan_index] && bit_dominates_words(dominates_words, dom_stride_words, block_index, scan_index) {
@@ -553,8 +537,7 @@ machine classify_cold_blocks_words_loop(
         && block_count <= is_latch.length
         && block_count <= has_clobber_call.length
         && block_count <= cold_out.length
-    terminates by block_count - block_index
-{
+    terminates by block_count - block_index {
     transition block_index < block_count {
         true -> {
             let is_cold: bool = in_loop[block_index] && has_clobber_call[block_index] && !dominates_any_latch_words_loop(
@@ -589,8 +572,7 @@ public machine find_conditional_cold_call_blocks_with_scratch(
     stack: @mutable [u32],
     cold_out: @mutable [bool]
 ) -> u32
-    requires block_count <= has_clobber_call.length && block_count <= cold_out.length
-{
+    requires block_count <= has_clobber_call.length && block_count <= cold_out.length {
     match block_count == 0u64 {
         true -> INTERVAL_OK,
         false -> {
@@ -632,8 +614,7 @@ machine any_touched_in_range(
     end_inclusive: u64
 ) -> bool
     requires start <= touches.length && end_inclusive < touches.length
-    terminates by touches.length - start
-{
+    terminates by touches.length - start {
     transition start <= end_inclusive && start < touches.length {
         true -> {
             match touches[start] {
@@ -655,8 +636,7 @@ machine build_intervals_loop(
 ) -> IntervalResult
     requires idx <= call_indices.length && touches.length == defs_or_pins.length && written <= out.length
     ensures result.count <= out.length
-    terminates by call_indices.length - idx
-{
+    terminates by call_indices.length - idx {
     transition idx < call_indices.length {
         true -> {
             let call_idx: u64 = call_indices[idx];
@@ -727,8 +707,7 @@ public machine build_block_call_intervals(
     out: @mutable [CallInterval]
 ) -> IntervalResult
     requires touches.length == defs_or_pins.length
-    ensures result.count <= out.length
-{
+    ensures result.count <= out.length {
     build_intervals_loop(touches, defs_or_pins, call_indices, 0u64, out, 0u64)
 }
 
@@ -750,8 +729,7 @@ machine scan_eligibility_loop(
     has_cold_cross: bool
 ) -> bool
     requires idx <= sites.length
-    terminates by sites.length - idx
-{
+    terminates by sites.length - idx {
     transition idx < sites.length {
         true -> {
             let s: CallSiteSummary = sites[idx];
@@ -883,8 +861,7 @@ public machine is_live_across_call(
         frag_index: u64
     ) -> bool
         requires frag_index <= frags.length
-        terminates by frags.length - frag_index
-    {
+        terminates by frags.length - frag_index {
         transition frag_index < frags.length {
             true -> {
                 let f: LiveRangeFragmentRow = frags[frag_index];

@@ -121,8 +121,7 @@ machine capture_path(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let marker: |handles|::MintedMarker = cursor.marker;
     let external: bool = requester in Requester::ExternalLocal;
     transition {
@@ -213,8 +212,7 @@ public machine capture(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     invalidate(inputs, library);
     cursor.key = |checked|::Key::Unavailable;
     let acquired: Result = match {

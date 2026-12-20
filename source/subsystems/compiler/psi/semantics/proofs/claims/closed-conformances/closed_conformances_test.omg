@@ -8,8 +8,7 @@ public trait ClosedConformancesTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -20,8 +19,7 @@ machine assert_true(
 
 public machine test_schema_classification_args_and_coverage()
     satisfies ClosedConformancesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let no_kinds: [u8; 0] = [];
     let finite_kinds: [u8; 2] = [2u8, 3u8];
     let mixed_kinds: [u8; 2] = [1u8, 2u8];
@@ -97,8 +95,7 @@ public machine test_schema_classification_args_and_coverage()
 
 public machine test_dispatch_clause_ops_and_effects()
     satisfies ClosedConformancesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let apps: [|cc|::DispatchAppEntry; 3] = [
         |cc|::DispatchAppEntry {
             owner: 1u64,
@@ -188,8 +185,7 @@ public machine test_dispatch_clause_ops_and_effects()
 
 public machine test_fail_closed_tags_empty_finite_and_unsorted_tables()
     satisfies ClosedConformancesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let bad_open_kinds: [u8; 1] = [9u8];
     let finite_kinds: [u8; 1] = [2u8];
     let empty_u64: [u64; 0] = [];

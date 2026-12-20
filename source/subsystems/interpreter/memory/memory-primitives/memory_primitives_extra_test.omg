@@ -15,8 +15,7 @@ public trait InterpreterMemoryPrimitivesExtraTests {
 machine expect_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -27,8 +26,7 @@ machine expect_true(
 
 public machine test_activation_storage_lifecycle_split_merge_and_loans()
     satisfies InterpreterMemoryPrimitivesExtraTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. contains_sorted_place: dense fast path, sparse binary search, boundaries.
     let dense_places: [u64; 5] = [10u64, 11u64, 12u64, 13u64, 14u64];
     expect_true(|act|::contains_sorted_place(@dense_places[..], 5u64, 10u64));
@@ -187,8 +185,7 @@ public machine test_activation_storage_lifecycle_split_merge_and_loans()
 
 public machine test_runtime_indexes_and_case_guards()
     satisfies InterpreterMemoryPrimitivesExtraTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Pure scalar operations bypass structural projection resolution (borrowed).
     expect_true(|ridx|::operation_has_no_structural_projections(|ridx|::OP_KIND_BINARY_SCALAR));
     expect_true(|ridx|::operation_has_no_structural_projections(|ridx|::OP_KIND_CALL_MACHINE));
@@ -296,8 +293,7 @@ machine fill_overlay_positions(
     total_bits: u64
 )
     requires bit_index <= 64u64
-    terminates by 64u64 - bit_index
-{
+    terminates by 64u64 - bit_index {
     match bit_index >= total_bits || bit_index >= 64u64 {
         true -> {},
         false -> {
@@ -315,8 +311,7 @@ machine fill_overlay_positions(
 
 public machine test_overlay_bit_storage_groups_and_subtree()
     satisfies InterpreterMemoryPrimitivesExtraTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Word16 overlaid with low_byte [0..8) and high_byte [8..16).
     let word_field: |ovl|::OverlayFieldDescriptor = make_contiguous_overlay_field(1u64, |ovl|::OVERLAY_SCALAR_U16, 0u8, 16u8);
     let low_field: |ovl|::OverlayFieldDescriptor = make_contiguous_overlay_field(2u64, |ovl|::OVERLAY_SCALAR_U8, 0u8, 8u8);
@@ -395,8 +390,7 @@ public machine test_overlay_bit_storage_groups_and_subtree()
 
 public machine test_primitive_storage_plans_endpoints_and_staged_writes()
     satisfies InterpreterMemoryPrimitivesExtraTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. PrimitiveStorePlan UTF-8 vs ASCII predicate rule.
     let plan_utf8: |ps|::PrimitiveStorePlan = |ps|::build_primitive_store_plan(1u64, true, 10u64, |ps|::PREDICATE_FLAG_VALID_UTF8);
     expect_true(plan_utf8.validates_utf8);
@@ -519,8 +513,7 @@ public machine test_primitive_storage_plans_endpoints_and_staged_writes()
 
 public machine test_aggregate_projection_planning_reading_and_staging()
     satisfies InterpreterMemoryPrimitivesExtraTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. bit_mask_u64 edge cases.
     expect_true(!|agp|::bit_mask_u64(0u8).valid);
     expect_true(!|agp|::bit_mask_u64(65u8).valid);
@@ -651,8 +644,7 @@ machine encoded_scalar(
 
 public machine test_signed_byte_codec_round_trip()
     satisfies InterpreterMemoryPrimitivesExtraTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let storage: |ps|::PrimitiveStorage = encoded_scalar(|ps|::SCALAR_TYPE_U8, |ps|::SCALAR_TYPE_I8, |ps|::SCALAR_TYPE_I64);
     mutable writes: |ps|::PrimitiveStorageWrites = |ps|::primitive_storage_writes_new();
     mutable cells: |ps|::PrimitiveStorageCells = |ps|::primitive_storage_cells_new();
@@ -670,8 +662,7 @@ public machine test_signed_byte_codec_round_trip()
 
 public machine test_encoded_write_retains_source_type()
     satisfies InterpreterMemoryPrimitivesExtraTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let storage: |ps|::PrimitiveStorage = encoded_scalar(|ps|::SCALAR_TYPE_U8, |ps|::SCALAR_TYPE_I8, |ps|::SCALAR_TYPE_I8);
     mutable writes: |ps|::PrimitiveStorageWrites = |ps|::primitive_storage_writes_new();
     expect_true(|ps|::primitive_storage_writes_stage(@mutable writes, @storage, |ps|::SCALAR_TYPE_I8, 255u64, 0u64) == |ps|::STORAGE_OK);
@@ -680,8 +671,7 @@ public machine test_encoded_write_retains_source_type()
 
 public machine test_encoded_write_checks_boolean_source()
     satisfies InterpreterMemoryPrimitivesExtraTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let storage: |ps|::PrimitiveStorage = encoded_scalar(|ps|::SCALAR_TYPE_BOOL, |ps|::SCALAR_TYPE_U8, |ps|::SCALAR_TYPE_U8);
     mutable writes: |ps|::PrimitiveStorageWrites = |ps|::primitive_storage_writes_new();
     expect_true(|ps|::primitive_storage_writes_stage(@mutable writes, @storage, |ps|::SCALAR_TYPE_U8, 2u64, 0u64) == |ps|::STORAGE_ERROR_SCALAR_RANGE);
@@ -692,8 +682,7 @@ public machine test_encoded_write_checks_boolean_source()
 
 public machine test_encoded_reads_extend_by_view_sign()
     satisfies InterpreterMemoryPrimitivesExtraTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let signed_view: |ps|::PrimitiveStorage = encoded_scalar(|ps|::SCALAR_TYPE_U16, |ps|::SCALAR_TYPE_I16, |ps|::SCALAR_TYPE_I32);
     let unsigned_view: |ps|::PrimitiveStorage = encoded_scalar(|ps|::SCALAR_TYPE_U16, |ps|::SCALAR_TYPE_U16, |ps|::SCALAR_TYPE_I32);
     mutable cells: |ps|::PrimitiveStorageCells = |ps|::primitive_storage_cells_new();
@@ -713,8 +702,7 @@ public machine test_encoded_reads_extend_by_view_sign()
 
 public machine test_encoded_boolean_and_width_checks()
     satisfies InterpreterMemoryPrimitivesExtraTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let boolean: |ps|::PrimitiveStorage = encoded_scalar(|ps|::SCALAR_TYPE_U8, |ps|::SCALAR_TYPE_U8, |ps|::SCALAR_TYPE_BOOL);
     mutable cells: |ps|::PrimitiveStorageCells = |ps|::primitive_storage_cells_new();
     expect_true(|ps|::primitive_storage_cells_set(@mutable cells, boolean.endpoint, |ps|::SCALAR_TYPE_U8, 2u64) == |ps|::STORAGE_OK);
@@ -730,8 +718,7 @@ public machine test_encoded_boolean_and_width_checks()
 
 public machine test_primitive_storage_access_array_offsets_view_walk_and_atomics()
     satisfies InterpreterMemoryPrimitivesExtraTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Multi-dimensional scalar array leaf offset: [2][3] -> (1, 2) = 1*3 + 2 = 5.
     let dims: [|psa|::FixedArrayStepSpec; 2] = [
         |psa|::FixedArrayStepSpec {
@@ -887,8 +874,7 @@ public machine test_primitive_storage_access_array_offsets_view_walk_and_atomics
 
 public machine test_primitive_storage_homes_windows_reborrow_and_contracts()
     satisfies InterpreterMemoryPrimitivesExtraTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Array cell window resolution & original scalar write classification.
     let frame_cell: |psa|::ArrayCellOutcome = |psa|::resolve_array_cell_window(
         |ps|::ENDPOINT_ARRAY_ELEMENT,
@@ -1016,8 +1002,7 @@ public machine test_primitive_storage_homes_windows_reborrow_and_contracts()
 
 public machine test_primitive_storage_operations_establish_tag_bytes_and_dispatch()
     satisfies InterpreterMemoryPrimitivesExtraTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let est_ok: |pso|::PrimitiveEstablishInput = |pso|::PrimitiveEstablishInput {
         has_structural_result: true,
         local_type_matches_result: true,
@@ -1089,8 +1074,7 @@ public machine test_primitive_storage_operations_establish_tag_bytes_and_dispatc
 
 public machine test_primitive_storage_operations_utf8_write_and_reentered_retirements()
     satisfies InterpreterMemoryPrimitivesExtraTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let utf8_2: [u8; 3] = [195u8, 0u8, 97u8];
     expect_true(|pso|::validate_utf8_primitive_write(@utf8_2[..], 3u64, true, true, true, 1u64, 169u8) == |pso|::PSO_OK);
     expect_true(|pso|::validate_utf8_primitive_write(@utf8_2[..], 3u64, true, true, true, 1u64, 120u8) == |pso|::PSO_ERR_MALFORMED);
@@ -1170,8 +1154,7 @@ machine stage_many_scalar_writes(
     requires write_count <= writes.length
     requires entry_index <= total_count
     requires total_count <= 1024u64
-    terminates by total_count - entry_index
-{
+    terminates by total_count - entry_index {
     match entry_index == total_count {
         true -> |ps|::SliceCountStatus { status: |ps|::STORAGE_OK, count: write_count },
         false -> {
@@ -1211,8 +1194,7 @@ machine populate_initial_cells(
     requires cell_count <= cells.length
     requires entry_index <= total_count
     requires total_count <= 1024u64
-    terminates by total_count - entry_index
-{
+    terminates by total_count - entry_index {
     match entry_index == total_count {
         true -> |ps|::SliceCountStatus { status: |ps|::STORAGE_OK, count: cell_count },
         false -> {
@@ -1248,8 +1230,7 @@ machine fill_projection_segments(
     requires total_count <= segments.length
     requires segment_index <= total_count
     requires total_count <= 1024u64
-    terminates by total_count - segment_index
-{
+    terminates by total_count - segment_index {
     match segment_index == total_count {
         true -> {},
         false -> {
@@ -1271,8 +1252,7 @@ machine fill_unbounded_index_tables(
     requires total_count <= active_cases.length
     requires row_index <= total_count
     requires total_count <= 1024u64
-    terminates by total_count - row_index
-{
+    terminates by total_count - row_index {
     match row_index == total_count {
         true -> {},
         false -> {
@@ -1313,8 +1293,7 @@ machine fill_eight_operands(
     requires total_count <= operands.length
     requires operand_index <= total_count
     requires total_count <= 1024u64
-    terminates by total_count - operand_index
-{
+    terminates by total_count - operand_index {
     match operand_index == total_count {
         true -> {},
         false -> {
@@ -1334,8 +1313,7 @@ machine fill_eight_operands(
 
 public machine test_primitive_storage_and_runtime_indexes_unbounded_slices()
     satisfies InterpreterMemoryPrimitivesExtraTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. primitive_storage: stage 24 writes (> legacy MAX_STAGED_WRITES = 16) and commit into
     //    a 40-cell table (> legacy MAX_STORAGE_CELLS = 32), plus fail-closed capacity negative twins.
     mutable writes_24: [|ps|::PrimitiveStorageWriteEntry; 24];
@@ -1478,8 +1456,7 @@ machine fill_nibble_geometry_fragments(
     requires cell_count <= cells.length
     requires entry_index <= total_count
     requires total_count <= 24u64
-    terminates by total_count - entry_index
-{
+    terminates by total_count - entry_index {
     match entry_index == total_count {
         true -> |ps|::SliceCountStatus { status: |ps|::STORAGE_OK, count: cell_count },
         false -> {
@@ -1521,8 +1498,7 @@ machine fill_twelve_overlay_fields(
     requires total_count <= cells.length
     requires field_index <= total_count
     requires total_count <= 16u64
-    terminates by total_count - field_index
-{
+    terminates by total_count - field_index {
     match field_index == total_count {
         true -> {},
         false -> {
@@ -1562,8 +1538,7 @@ machine fill_twenty_subtree_groups(
     requires total_groups * 2u64 <= cells.length
     requires group_index <= total_groups
     requires total_groups <= 32u64
-    terminates by total_groups - group_index
-{
+    terminates by total_groups - group_index {
     match group_index == total_groups {
         true -> {},
         false -> {
@@ -1630,8 +1605,7 @@ machine fill_twenty_subtree_groups(
 
 public machine test_aggregate_projection_and_overlay_unbounded_slices()
     satisfies InterpreterMemoryPrimitivesExtraTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. aggregate_projection: 24 geometry fragments (> legacy 16), 16 selected output fragments
     //    (> legacy 8) covering a 64-bit u64 at byte offset 4 (bits 32..96), 40 storage cells
     //    (> legacy 32), and 32 staged writes (> legacy 16).
@@ -1812,8 +1786,7 @@ machine reserve_many_ledger_claims(
     total_claims: u64
 ) -> bool
     requires claim_index <= total_claims
-    terminates by total_claims - claim_index
-{
+    terminates by total_claims - claim_index {
     match claim_index < total_claims {
         false -> true,
         true -> {
@@ -1833,8 +1806,7 @@ machine retire_many_ledger_claims(
     total_claims: u64
 ) -> bool
     requires claim_index <= total_claims
-    terminates by total_claims - claim_index
-{
+    terminates by total_claims - claim_index {
     match claim_index < total_claims {
         false -> true,
         true ->
@@ -1865,8 +1837,7 @@ machine establish_and_split_many_ledgers(
     requires total_ledgers <= out_lower_homes.length
     requires total_ledgers <= out_upper_homes.length
     requires total_ledgers <= out_parent_homes.length
-    terminates by total_ledgers - ledger_index
-{
+    terminates by total_ledgers - ledger_index {
     match ledger_index < total_ledgers {
         false -> true,
         true -> {
@@ -1960,8 +1931,7 @@ machine merge_release_complete_many_ledgers(
     requires total_ledgers <= lower_homes.length
     requires total_ledgers <= upper_homes.length
     requires total_ledgers <= parent_homes.length
-    terminates by total_ledgers - ledger_index
-{
+    terminates by total_ledgers - ledger_index {
     match ledger_index < total_ledgers {
         false -> true,
         true -> {
@@ -2037,8 +2007,7 @@ machine record_many_loans(
 ) -> bool
     requires loan_index <= total_loans
     requires total_loans <= 64u64
-    terminates by total_loans - loan_index
-{
+    terminates by total_loans - loan_index {
     match loan_index < total_loans {
         false -> true,
         true -> {
@@ -2068,8 +2037,7 @@ machine record_many_loans(
 
 public machine test_activation_storage_unbounded_slices()
     satisfies InterpreterMemoryPrimitivesExtraTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Standalone ledger slice with 24 concurrent claims (> legacy MAX_ACTIVATION_CLAIMS = 16).
     mutable single_header: |act|::ActivationLedgerHeader = |act|::activation_ledger_header_init(1u64, 7u64, 256u64, 11u64, 12u64);
     mutable single_claims: [|act|::ActivationClaimRecord; 24];

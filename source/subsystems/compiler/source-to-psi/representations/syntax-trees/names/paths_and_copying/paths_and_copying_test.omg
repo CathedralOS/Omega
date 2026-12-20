@@ -17,8 +17,7 @@ machine require_true(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         false -> {
@@ -29,8 +28,7 @@ machine require_true(
 
 public machine test_statement_paths()
     satisfies PathsAndCopyingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let base: [u32; 3] = [99u32, 10u32, 20u32];
     let nodes: [|sp|::PathExprNode; 8] = [
         |sp|::PathExprNode { .. },
@@ -121,8 +119,7 @@ machine source_site(
 
 public machine test_static_arg_remap()
     satisfies PathsAndCopyingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let first: |relocation|::SyntaxSourceSpan = source_site(1u64, 10u64, 14u64);
     let second: |relocation|::SyntaxSourceSpan = source_site(2u64, 10u64, 14u64);
     let substitutions: [|sar|::NameSubstitutionRow; 2] = [
@@ -176,8 +173,7 @@ public machine test_static_arg_remap()
 
 public machine test_body_copy_fast_paths()
     satisfies PathsAndCopyingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(
         match |bcr|::decide_supplied_type_disposition(false, 0u64) {
             |bcr|::SuppliedTypeDisposition::ReuseActualDirect -> true,
@@ -230,8 +226,7 @@ public machine test_body_copy_fast_paths()
 
 public machine test_lifetime_substitution_sites()
     satisfies PathsAndCopyingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let first: |relocation|::SyntaxSourceSpan = source_site(1u64, 10u64, 14u64);
     let second: |relocation|::SyntaxSourceSpan = source_site(2u64, 10u64, 14u64);
     let substitutions: [|ice|::LifetimeSubRow; 2] = [
@@ -306,8 +301,7 @@ machine source_name(
 
 public machine test_selected_names_retain_exact_paths_and_skip_application_arguments()
     satisfies PathsAndCopyingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable arena: |identifiers|::IdentifierTextArena;
     |identifiers|::ident_text_arena_init(@mutable arena);
     let spelling: @[u8] = "Envelope::Body::Value";
@@ -350,8 +344,7 @@ machine same_bytes(
     index: u64
 ) -> bool
     requires index <= expected.length
-    terminates by expected.length - index
-{
+    terminates by expected.length - index {
     transition {
         actual.length != expected.length -> false,
         index == expected.length -> true,
@@ -362,8 +355,7 @@ machine same_bytes(
 
 public machine test_item_copy_and_expression_guards()
     satisfies PathsAndCopyingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let p_none: |ice|::BinderShadowingPlan = |ice|::plan_binder_shadowing(2u64, 1u64, 0u64, 0u64);
     require_true(!p_none.filter_scoped_args && !p_none.filter_scoped_lifetimes);
     let p_args: |ice|::BinderShadowingPlan = |ice|::plan_binder_shadowing(2u64, 1u64, 3u64, 0u64);
@@ -395,8 +387,7 @@ public machine test_item_copy_and_expression_guards()
 
 public machine test_copy_match_arms()
     satisfies PathsAndCopyingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let condition: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 1u32, generation: 3u32 };
     let nested: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 2u32, generation: 3u32 };
     let copies: [|bcr|::ExpressionCopy; 3] = [
@@ -455,8 +446,7 @@ public machine test_copy_match_arms()
 
 public machine test_copy_expression_handle_list()
     satisfies PathsAndCopyingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let first: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 1u32, generation: 3u32 };
     let last: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 2u32, generation: 3u32 };
     let array: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 3u32, generation: 3u32 };
@@ -491,8 +481,7 @@ public machine test_copy_expression_handle_list()
 
 public machine test_copy_block_expression()
     satisfies PathsAndCopyingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let tail: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 1u32, generation: 3u32 };
     let source: |values|::TableBlockExpression = |values|::TableBlockExpression {
         statements: |relocation|::PageHandleSpan { start: tail, count: 2u32 },
@@ -572,8 +561,7 @@ public machine test_copy_block_expression()
 
 public machine test_copy_dispatch_subjects()
     satisfies PathsAndCopyingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let first: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 1u32, generation: 3u32 };
     let middle: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 2u32, generation: 3u32 };
     let nested: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 3u32, generation: 3u32 };
@@ -613,8 +601,7 @@ public machine test_copy_dispatch_subjects()
 
 public machine test_copy_match_captures()
     satisfies PathsAndCopyingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let first: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 1u32, generation: 3u32 };
     let nested: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 2u32, generation: 3u32 };
     let last: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 3u32, generation: 3u32 };
@@ -658,8 +645,7 @@ public machine test_copy_match_captures()
 
 public machine test_copy_struct_field_span()
     satisfies PathsAndCopyingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let shared: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 1u32, generation: 3u32 };
     let nested: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 2u32, generation: 3u32 };
     let copies: [|bcr|::ExpressionCopy; 3] = [
@@ -726,8 +712,7 @@ public machine test_copy_struct_field_span()
 
 public machine test_copy_match_fields()
     satisfies PathsAndCopyingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let operand: |relocation|::PageHandle = |relocation|::PageHandle { arena_index: 1u32, generation: 3u32 };
     let copies: [|bcr|::ExpressionCopy; 2] = [
         |bcr|::ExpressionCopy { .. },
@@ -806,8 +791,7 @@ public machine test_copy_match_fields()
 
 public machine test_wired_all_paths_and_copying_entrypoints()
     satisfies PathsAndCopyingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. body_copy_rules.omg
     let reuse_ok: bool = match |pace|::pac_decide_supplied_type_disposition(false, 0u64) {
         |bcr|::SuppliedTypeDisposition::ReuseActualDirect -> true,

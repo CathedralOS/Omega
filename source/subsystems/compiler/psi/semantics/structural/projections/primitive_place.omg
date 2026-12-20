@@ -63,8 +63,7 @@ machine last_step(
     segments: @[|path|::PathSegment],
     end: u64
 ) -> |path|::PathSegment
-    requires end > 0, end <= segments.length
-{
+    requires end > 0, end <= segments.length {
     segments[end - 1]
 }
 
@@ -93,8 +92,7 @@ public machine preceding_collection_length(
     ) -> u64
         requires remaining <= operations.length
         requires prefix.start <= segments.length, prefix.len <= segments.length - prefix.start
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0 {
             true -> 0,
             false -> {

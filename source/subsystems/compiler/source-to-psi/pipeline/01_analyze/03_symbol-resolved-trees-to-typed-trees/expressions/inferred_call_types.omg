@@ -50,8 +50,7 @@ public machine complete_arguments(
         typed: @mutable |types|::TypedSyntaxSideTable
     ) -> bool
         requires offset <= parameters.count && parameters.start.arena_index > 0
-        terminates by parameters.count - offset
-    {
+        terminates by parameters.count - offset {
         let slot: u64 = (parameters.start.arena_index as u64) - 1 + (offset as u64);
         transition {
             offset >= parameters.count -> true,
@@ -136,8 +135,7 @@ machine infer_const_from_array_equation(
         idx: u32
     ) -> u32
         requires idx <= inferred_count
-        terminates by inferred_count - idx
-    {
+        terminates by inferred_count - idx {
         transition idx >= inferred_count || parameters.start.arena_index == 0 {
             true -> |types|::TYPE_NONE,
             false -> {
@@ -216,8 +214,7 @@ machine infer_const_from_array_equation(
         found_value: u64
     ) -> u32
         requires index <= limit && limit <= tables.expressions.nodes.length
-        terminates by limit - index
-    {
+        terminates by limit - index {
         transition index == limit {
             true ->
                 match has_value {
@@ -345,8 +342,7 @@ machine project(
     limit: u64
 )
     requires index <= limit && limit <= |types|::MAX_TYPES && limit < nodes.length
-    terminates by limit - index
-{
+    terminates by limit - index {
     transition index < limit {
         false -> {},
         true -> {
@@ -421,8 +417,7 @@ machine infer(
     offset: u32
 ) -> u32
     requires offset <= arguments.count
-    terminates by arguments.count - offset
-{
+    terminates by arguments.count - offset {
     transition offset >= arguments.count || arguments.start.arena_index == 0 {
         true -> |types|::TYPE_NONE,
         false -> {

@@ -17,8 +17,7 @@ machine check(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     transition ok {
         true -> {},
         false -> {
@@ -41,8 +40,7 @@ machine file(
 
 public machine test_namespace_calls_select_members_and_share_only_the_prelude()
     satisfies ModuleNamespaceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     check(resolve(
         "machine f() -> u32 { Kit :: value() } machine value() -> bool { false }data Shared {}public machine value() -> u32 { Kit::helper() } machine helper() -> u32 { 1u32 } machine accept(x: Shared) {}Kit",
         71
@@ -67,8 +65,7 @@ machine resolve(
     split: u64
 ) -> Result
     requires bytes.length >= 17 && split <= bytes.length - 17
-    crashes? Trap
-{
+    crashes? Trap {
     let end: u64 = bytes.length - 3;
     let code: u64 = split +| 14;
     check(split <= code && code - split == 14 && code <= end);
@@ -145,8 +142,7 @@ machine resolve(
 // page itself receives the shared vocabulary only in the Build scope.
 public machine test_build_imports_see_prelude_declarations_but_not_entry_names()
     satisfies ModuleNamespaceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let selected: @[u8] = "use {omega}/build/dependency.omg; data Secret {} machine invoke(value: Source) { |dependency|::from_source(value); }public data Source {}public machine from_source(value: Source) {}";
     check_import(selected, |provenance|::DEP_SCOPE_BUILD, true);
     check_import(selected, |provenance|::DEP_SCOPE_PRODUCT, false);
@@ -163,8 +159,7 @@ machine check_import(
     accepted: bool
 )
     requires bytes.length >= 116
-    crashes? Trap
-{
+    crashes? Trap {
     check(bytes.length == 181);
     let entry: @[u8] = @bytes[..116];
     mutable files: [|custody|::SourceFile; 3] = [

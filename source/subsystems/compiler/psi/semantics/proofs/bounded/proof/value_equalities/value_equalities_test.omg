@@ -18,8 +18,7 @@ public trait ValueEqualitiesTests {
 public data VeTestFn = machine(bufs: @mutable VeTestBufs) crashes? Trap;
 
 public machine with_ve_bufs<const Test: VeTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: VeTestBufs;
     Test(@mutable bufs);
 }
@@ -28,8 +27,7 @@ machine assert_check(
     cond: bool
 )
     ensures cond
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         _ -> {
@@ -42,8 +40,7 @@ public machine test_value_equalities_sorted_values_and_subject_filter(
     bufs: @mutable VeTestBufs
 )
     satisfies ValueEqualitiesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |ve|::ve_init(@mutable bufs.eqs);
 
     // Subject filter: literals and arithmetic are rejected; Value..ByteSeqPredicate accepted.
@@ -155,8 +152,7 @@ public machine test_other_subjects_spill_to_open_addressed_index(
     bufs: @mutable VeTestBufs
 )
     satisfies ValueEqualitiesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |ve|::ve_init(@mutable bufs.eqs);
     // Insert 12 non-Value subjects (> VE_HASH_THRESHOLD = 8) to activate open-addressed buckets.
     insert_fields(@mutable bufs.eqs, 0u64);
@@ -199,8 +195,7 @@ public machine test_other_subjects_spill_to_open_addressed_index(
     )
         requires i <= 12u64
         crashes? Trap
-        terminates by 12u64 - i
-    {
+        terminates by 12u64 - i {
         transition i < 12u64 {
             true -> {
                 let k: |ve|::ScalarKey = |ve|::ScalarKey {
@@ -228,8 +223,7 @@ public machine test_other_subjects_spill_to_open_addressed_index(
     )
         requires i <= 12u64
         crashes? Trap
-        terminates by 12u64 - i
-    {
+        terminates by 12u64 - i {
         transition i < 12u64 {
             true -> {
                 let k: |ve|::ScalarKey = |ve|::ScalarKey {
@@ -251,8 +245,7 @@ public machine test_dense_index_set_and_replacement_memo_spill(
     bufs: @mutable VeTestBufs
 )
     satisfies ValueEqualitiesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |ve|::dis_clear(@mutable bufs.bitset);
     assert_check(|ve|::dis_insert(@mutable bufs.bitset, 0u32));
     assert_check(!|ve|::dis_insert(@mutable bufs.bitset, 0u32));
@@ -285,8 +278,7 @@ public machine test_dense_index_set_and_replacement_memo_spill(
     )
         requires i <= 12u32
         crashes? Trap
-        terminates by 12u32 - i
-    {
+        terminates by 12u32 - i {
         transition i < 12u32 {
             true -> {
                 assert_check(|ve|::rmemo_insert(memo, i, i % 3u32, 100u32 + i, 200u32 + i) == |ve|::VE_OK);
@@ -302,8 +294,7 @@ public machine test_dense_index_set_and_replacement_memo_spill(
     )
         requires i <= 12u32
         crashes? Trap
-        terminates by 12u32 - i
-    {
+        terminates by 12u32 - i {
         transition i < 12u32 {
             true -> {
                 let got: |ve|::ReplacementMemoLookup = |ve|::rmemo_get(memo, i, i % 3u32);
@@ -319,8 +310,7 @@ public machine test_value_equalities_unbounded_slices(
     _bufs: @mutable VeTestBufs
 )
     satisfies ValueEqualitiesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. ValueEqualities slices: 40 Value defs + 40 non-Value defs (80 total > VE_MAX_DEFS = 32), non-power-of-two 97 buckets.
     mutable vh: |ve|::ValueEqualitiesHeader;
     mutable defs: [|ve|::ScalarDef; 96];
@@ -439,8 +429,7 @@ public machine test_value_equalities_unbounded_slices(
     )
         requires i <= 40u64
         crashes? Trap
-        terminates by 40u64 - i
-    {
+        terminates by 40u64 - i {
         transition i < 40u64 {
             true -> {
                 // Insert in descending order to stress lower_bound + shift_value_defs beyond 32.
@@ -475,8 +464,7 @@ public machine test_value_equalities_unbounded_slices(
     )
         requires i <= 40u64
         crashes? Trap
-        terminates by 40u64 - i
-    {
+        terminates by 40u64 - i {
         transition i < 40u64 {
             true -> {
                 let vid: u64 = 100u64 - i * 2u64;
@@ -505,8 +493,7 @@ public machine test_value_equalities_unbounded_slices(
     )
         requires i <= 40u64
         crashes? Trap
-        terminates by 40u64 - i
-    {
+        terminates by 40u64 - i {
         transition i < 40u64 {
             true -> {
                 let k: |ve|::ScalarKey = |ve|::ScalarKey {
@@ -539,8 +526,7 @@ public machine test_value_equalities_unbounded_slices(
     )
         requires i <= 40u64
         crashes? Trap
-        terminates by 40u64 - i
-    {
+        terminates by 40u64 - i {
         transition i < 40u64 {
             true -> {
                 let k: |ve|::ScalarKey = |ve|::ScalarKey {
@@ -568,8 +554,7 @@ public machine test_value_equalities_unbounded_slices(
     )
         requires i <= 7u64
         crashes? Trap
-        terminates by 7u64 - i
-    {
+        terminates by 7u64 - i {
         transition i < 7u64 {
             true -> {
                 let k: |ve|::ScalarKey = |ve|::ScalarKey {
@@ -599,8 +584,7 @@ public machine test_value_equalities_unbounded_slices(
     )
         requires i <= 50u32
         crashes? Trap
-        terminates by 50u32 - i
-    {
+        terminates by 50u32 - i {
         transition i < 50u32 {
             true -> {
                 assert_check(|ve|::rmemo_insert_slice(h, entries, buckets, i, i % 3u32, 300u32 + i, 400u32 + i) == |ve|::VE_OK);
@@ -618,8 +602,7 @@ public machine test_value_equalities_unbounded_slices(
     )
         requires i <= 50u32
         crashes? Trap
-        terminates by 50u32 - i
-    {
+        terminates by 50u32 - i {
         transition i < 50u32 {
             true -> {
                 let got: |ve|::ReplacementMemoLookup = |ve|::rmemo_get_slice(h, entries, buckets, i, i % 3u32);

@@ -55,8 +55,7 @@ machine rank(
     typed: @|types|::TypedSyntaxSideTable,
     slot: u64
 ) -> Rank
-    requires slot < |ir|::MAX_LOWERED_MACHINES
-{
+    requires slot < |ir|::MAX_LOWERED_MACHINES {
     let prog: |ir|::MachineProgress = program.progress[slot];
     let id: u64 = prog.rank_local as u64;
     let owner: |ir|::LoweredMachine = program.machines[slot];
@@ -169,8 +168,7 @@ machine index_stores(
     index: u64
 )
     requires index <= |ir|::MAX_LOWERED_INSTS
-    terminates by |ir|::MAX_LOWERED_INSTS - index
-{
+    terminates by |ir|::MAX_LOWERED_INSTS - index {
     match index < (program.inst_count as u64) && index < |ir|::MAX_LOWERED_INSTS {
         true -> {
             let inst: |ir|::LoweredInst = program.insts[index];
@@ -214,8 +212,7 @@ machine producer(
     stores: @[u32],
     id: u64
 ) -> u64
-    terminates by id
-{
+    terminates by id {
     transition {
         id == 0 || id > program.insts.length || id >(program.inst_count as u64) -> 0,
         _ -> {
@@ -389,8 +386,7 @@ machine add_csr_edge(
     callee_slot: u64,
     kind: u8
 )
-    requires caller_slot < |ir|::MAX_LOWERED_MACHINES && callee_slot < |ir|::MAX_LOWERED_MACHINES
-{
+    requires caller_slot < |ir|::MAX_LOWERED_MACHINES && callee_slot < |ir|::MAX_LOWERED_MACHINES {
     match {
         kind == EDGE_PRESERVE -> {
             graph.has_preserving_edges = true;
@@ -439,8 +435,7 @@ machine add_csr_edge(
         target: u64,
         remaining: u64
     ) -> u64
-        terminates by remaining
-    {
+        terminates by remaining {
         transition edge_id == 0u64 || edge_id > MAX_CALL_EDGES || remaining == 0u64 {
             true -> 0u64,
             false -> {
@@ -463,8 +458,7 @@ machine record_site(
     tail: bool
 )
     requires caller < |ir|::MAX_LOWERED_MACHINES && callee < |ir|::MAX_LOWERED_MACHINES
-    requires block < |ir|::MAX_LOWERED_BLOCKS && instruction < |ir|::MAX_LOWERED_INSTS
-{
+    requires block < |ir|::MAX_LOWERED_BLOCKS && instruction < |ir|::MAX_LOWERED_INSTS {
     graph.callees[instruction] = (callee + 1) as u16;
     match tail {
         true -> {
@@ -574,8 +568,7 @@ public machine tarjan_scc_csr(
     requires edge_count <= edge_to.length && edge_count <= edge_next.length && edge_count <= edge_kind.length
     requires node_count <= disc.length && node_count <= low.length && node_count <= on_stack.length
     requires node_count <= t_stack.length && node_count <= dfs_node.length && node_count <= dfs_edge.length
-    requires node_count <= scc_id.length && node_count < scc_size.length
-{
+    requires node_count <= scc_id.length && node_count < scc_size.length {
     zero_nodes(0u64, node_count, disc, low, on_stack, scc_id, scc_size);
     let final_state: TarjanCounters = walk_roots(
         0u64,
@@ -608,8 +601,7 @@ public machine tarjan_scc_csr(
         scc_size: @mutable [u64]
     )
         requires slot <= limit && limit <= disc.length && limit <= low.length && limit <= on_stack.length && limit <= scc_id.length && limit < scc_size.length
-        terminates by limit - slot
-    {
+        terminates by limit - slot {
         transition slot < limit {
             true -> {
                 disc[slot] = 0u64;
@@ -647,8 +639,7 @@ public machine tarjan_scc_csr(
         requires node_count <= disc.length && node_count <= low.length && node_count <= on_stack.length
         requires node_count <= t_stack.length && node_count <= dfs_node.length && node_count <= dfs_edge.length
         requires node_count <= scc_id.length && node_count < scc_size.length
-        terminates by node_count - root
-    {
+        terminates by node_count - root {
         transition root >= node_count {
             true -> counters,
             false -> {
@@ -749,8 +740,7 @@ public machine tarjan_scc_csr(
     ) -> u64
         requires t_top <= node_count && node_count <= on_stack.length && node_count <= t_stack.length && node_count <= scc_id.length
         requires comp_id > 0u64 && comp_id < scc_size.length
-        terminates by t_top
-    {
+        terminates by t_top {
         transition t_top == 0u64 {
             true -> 0u64,
             false -> {
@@ -797,8 +787,7 @@ public machine tarjan_scc_csr(
         requires node_count <= disc.length && node_count <= low.length && node_count <= on_stack.length
         requires node_count <= t_stack.length && node_count <= dfs_node.length && node_count <= dfs_edge.length
         requires node_count <= scc_id.length && node_count < scc_size.length
-        terminates by budget
-    {
+        terminates by budget {
         transition sp == 0u64 || budget == 0u64 {
             true -> counters,
             false -> {
@@ -1001,8 +990,7 @@ public machine check(
     need_components: bool,
     verdict: @mutable |checked|::CheckedProgramVerdict
 )
-    requires count <= |ir|::MAX_LOWERED_MACHINES
-{
+    requires count <= |ir|::MAX_LOWERED_MACHINES {
     transition {
         !|checked|::is_ok(verdict) -> {},
         graph.overflowed || verdict.calls.count > MAX_CALL_EDGES ->
@@ -1099,8 +1087,7 @@ public machine check(
         limit: u64
     )
         requires slot <= limit
-        terminates by limit - slot
-    {
+        terminates by limit - slot {
         transition slot < limit && slot < calls.length {
             true -> {
                 let caller: u64 = calls[slot].caller as u64;
@@ -1130,8 +1117,7 @@ public machine check(
         out_head: @mutable [u64]
     )
         requires slot <= limit && limit <= |ir|::MAX_LOWERED_MACHINES && limit <= out_head.length
-        terminates by limit - slot
-    {
+        terminates by limit - slot {
         transition slot < limit {
             true -> {
                 out_head[slot] = graph.head[slot] as u64;
@@ -1150,8 +1136,7 @@ public machine check(
         out_next: @mutable [u64]
     )
         requires slot <= limit && limit <= MAX_CALL_EDGES && limit <= out_to.length && limit <= out_next.length
-        terminates by limit - slot
-    {
+        terminates by limit - slot {
         transition slot < limit {
             true -> {
                 out_to[slot] = calls.edges[slot].callee_slot as u64;
@@ -1172,8 +1157,7 @@ public machine check(
         cyclic_fail: @mutable [bool]
     )
         requires slot <= edge_count && edge_count <= MAX_CALL_EDGES && node_count <= scc_id.length && node_count <= cyclic_fail.length
-        terminates by edge_count - slot
-    {
+        terminates by edge_count - slot {
         transition slot < edge_count {
             true -> {
                 match graph.edge_kind[slot] == EDGE_UNPROVED {
@@ -1204,8 +1188,7 @@ public machine check(
         cyclic_fail: @mutable [bool]
     )
         requires slot <= node_count && node_count <= scc_id.length && node_count <= cyclic_fail.length
-        terminates by node_count - slot
-    {
+        terminates by node_count - slot {
         transition slot < node_count {
             true -> {
                 let comp: u64 = scc_id[slot];
@@ -1230,8 +1213,7 @@ public machine check(
         cyclic_fail: @mutable [bool]
     )
         requires slot <= edge_count && edge_count <= MAX_CALL_EDGES && node_count <= cyclic_fail.length
-        terminates by edge_count - slot
-    {
+        terminates by edge_count - slot {
         transition slot < edge_count {
             true -> {
                 match graph.edge_kind[slot] == EDGE_PRESERVE {
@@ -1260,8 +1242,7 @@ public machine check(
         verdict: @mutable |checked|::CheckedProgramVerdict
     )
         requires index <= count && count <= |ir|::MAX_LOWERED_MACHINES && count <= cyclic_fail.length
-        terminates by count - index
-    {
+        terminates by count - index {
         transition {
             index == count -> {},
             cyclic_fail[index] -> |checked|::record_refusal(verdict, |checked|::CHECK_REFUSAL_UNRANKED_CYCLE, (index + 1u64) as u32, 0u32, 0u32, 0u32),
@@ -1348,8 +1329,7 @@ machine refine_inherited_scc_ranks(
     edge_count: u64,
     verdict: @mutable |checked|::CheckedProgramVerdict
 )
-    requires count <= |ir|::MAX_LOWERED_MACHINES && edge_count <= MAX_CALL_EDGES
-{
+    requires count <= |ir|::MAX_LOWERED_MACHINES && edge_count <= MAX_CALL_EDGES {
     mutable ranks: [Rank; |ir|::MAX_LOWERED_MACHINES];
     seed_ranks(program, typed, 0u64, count, @mutable ranks[..]);
     let changed: bool = propagate_passes(graph, program, count, 6u64, false, @mutable ranks[..]);
@@ -1370,8 +1350,7 @@ machine refine_inherited_scc_ranks(
         out: @mutable [Rank]
     )
         requires slot <= count && count <= |ir|::MAX_LOWERED_MACHINES && count <= out.length
-        terminates by count - slot
-    {
+        terminates by count - slot {
         transition slot < count {
             false -> {},
             true -> {
@@ -1390,8 +1369,7 @@ machine refine_inherited_scc_ranks(
         ranks: @mutable [Rank]
     ) -> bool
         requires count <= |ir|::MAX_LOWERED_MACHINES && count <= ranks.length
-        terminates by passes_left
-    {
+        terminates by passes_left {
         transition passes_left == 0u64 {
             true -> any_changed,
             false -> {
@@ -1418,8 +1396,7 @@ machine refine_inherited_scc_ranks(
         ranks: @mutable [Rank]
     ) -> bool
         requires b_slot <= b_limit && b_limit <= |ir|::MAX_LOWERED_BLOCKS && count <= |ir|::MAX_LOWERED_MACHINES && count <= ranks.length
-        terminates by b_limit - b_slot
-    {
+        terminates by b_limit - b_slot {
         transition b_slot < b_limit {
             false -> changed,
             true -> {
@@ -1477,8 +1454,7 @@ machine refine_inherited_scc_ranks(
         arg_offset: u64
     ) -> Rank
         requires arg_offset <= |ir|::MAX_LOWERED_ARGS
-        terminates by |ir|::MAX_LOWERED_ARGS - arg_offset
-    {
+        terminates by |ir|::MAX_LOWERED_ARGS - arg_offset {
         let p_count: u64 = callee_m.param_count as u64;
         transition arg_offset >= p_count || arg_offset >= call_inst.imm_u64 || arg_offset >= |ir|::MAX_LOWERED_ARGS {
             true -> Rank { .. },
@@ -1520,8 +1496,7 @@ machine refine_inherited_scc_ranks(
         count: u64
     )
         requires edge_idx <= edge_count && edge_count <= MAX_CALL_EDGES && count <= |ir|::MAX_LOWERED_MACHINES && count <= ranks.length
-        terminates by edge_count - edge_idx
-    {
+        terminates by edge_count - edge_idx {
         transition edge_idx < edge_count {
             false -> {},
             true -> {
@@ -1548,8 +1523,7 @@ machine refine_inherited_scc_ranks(
         verdict: @mutable |checked|::CheckedProgramVerdict
     )
         requires m_slot <= count && count <= |ir|::MAX_LOWERED_MACHINES && count <= ranks.length
-        terminates by count - m_slot
-    {
+        terminates by count - m_slot {
         transition m_slot < count {
             false -> {},
             true -> {
@@ -1584,8 +1558,7 @@ machine refine_inherited_scc_ranks(
         verdict: @mutable |checked|::CheckedProgramVerdict
     )
         requires b_slot <= b_end && b_end <= |ir|::MAX_LOWERED_BLOCKS && m_slot < count && count <= |ir|::MAX_LOWERED_MACHINES && count <= ranks.length
-        terminates by b_end - b_slot
-    {
+        terminates by b_end - b_slot {
         transition b_slot < b_end {
             false -> {},
             true -> {
@@ -1621,8 +1594,7 @@ machine refine_inherited_scc_ranks(
             && m_slot < count
             && count <= |ir|::MAX_LOWERED_MACHINES
             && count <= ranks.length
-        terminates by i_end - i_slot
-    {
+        terminates by i_end - i_slot {
         transition i_slot < i_end {
             false -> {},
             true -> {
@@ -1676,8 +1648,7 @@ machine refine_inherited_scc_ranks(
         edge_count: u64
     )
         requires edge_idx <= edge_count && edge_count <= MAX_CALL_EDGES
-        terminates by edge_count - edge_idx
-    {
+        terminates by edge_count - edge_idx {
         match edge_idx == 0u64 {
             true -> {
                 graph.has_preserving_edges = false;

@@ -9,8 +9,7 @@ machine bit_length_u64_step(
     acc: u8
 ) -> u8
     requires acc <= 64u8
-    terminates by 64u8 - acc
-{
+    terminates by 64u8 - acc {
     match x == 0u64 || acc >= 64u8 {
         true -> acc,
         false -> bit_length_u64_step(x >> 1u8, acc + 1u8)

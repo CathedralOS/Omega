@@ -15,16 +15,14 @@ public trait X86EncodingTests {
 public data X86EncodingTestFn = machine() crashes? Trap;
 
 public machine run_x86_enc_test<const Test: X86EncodingTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -34,8 +32,7 @@ machine assert_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -43,8 +40,7 @@ machine assert_true(
 machine round_trip(
     insn: |pt|::PackedInstruction
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let enc: |pt|::EncodedInsn = |pi|::encode_instruction(insn);
     let len_u64: u64 = enc.len as u64;
     transition enc.ok && len_u64 > 0u64 && len_u64 <= 15u64 {
@@ -60,8 +56,7 @@ machine round_trip(
 
 public machine test_immediate_port_write()
     satisfies X86EncodingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let eoi: [u8; 27] = |pw|::encode_immediate_port_write(32u16, 32u8);
     assert_true(eoi[0u64] == 73u8 && eoi[1u64] == 186u8 && eoi[2u64] == 32u8 && eoi[3u64] == 0u8);
     assert_true(eoi[10u64] == 68u8 && eoi[11u64] == 137u8 && eoi[12u64] == 210u8);
@@ -83,8 +78,7 @@ public machine test_immediate_port_write()
 
 public machine test_sse_and_special_round_trips()
     satisfies X86EncodingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Vzeroupper exact bytes: c5 f8 77.
     let vz: |pt|::EncodedInsn = |pi|::encode_instruction(|pt|::insn_none(|pt|::OP_VZEROUPPER));
     assert_true(vz.ok && vz.len == 3u8 && vz.bytes[0u64] == 197u8 && vz.bytes[1u64] == 248u8 && vz.bytes[2u64] == 119u8);
@@ -150,8 +144,7 @@ public machine test_sse_and_special_round_trips()
 
 public machine test_vex128_and_vex256_round_trips()
     satisfies X86EncodingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // VEX-128 memory loads/stores across disp=0, disp8 (+/-), disp32 (+/-), RSP/R12, RBP/R13.
     round_trip(|pt|::insn_mem(|pt|::OP_VMOVDQU_LOAD, 0u8, 4u8, 0i32));
     round_trip(|pt|::insn_mem(|pt|::OP_VMOVDQU_LOAD, 15u8, 5u8, 0i32));
@@ -242,8 +235,7 @@ machine check_crypto_exact_6(
     b4: u8,
     b5: u8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let insn: |pt|::PackedInstruction = |pt|::insn_crypto(op, 9u8, 11u8);
     let enc: |pt|::EncodedInsn = |pi|::encode_instruction(insn);
     assert_true(enc.ok);
@@ -265,8 +257,7 @@ machine check_crypto_exact_5(
     b3: u8,
     b4: u8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let insn: |pt|::PackedInstruction = |pt|::insn_crypto(op, 9u8, 11u8);
     let enc: |pt|::EncodedInsn = |pi|::encode_instruction(insn);
     assert_true(enc.ok);
@@ -281,8 +272,7 @@ machine check_crypto_exact_5(
 
 public machine test_crypto_and_gather_encodings()
     satisfies X86EncodingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Exact AES-NI and SHA-NI byte encodings at (xmm9, xmm11) matching Rust crypto.rs.
     check_crypto_exact_6(|cr|::CRYPTO_AES_ENCRYPT_ROUND, 102u8, 69u8, 15u8, 56u8, 220u8, 203u8);
     check_crypto_exact_6(|cr|::CRYPTO_AES_ENCRYPT_LAST_ROUND, 102u8, 69u8, 15u8, 56u8, 221u8, 203u8);
@@ -319,8 +309,7 @@ public machine test_crypto_and_gather_encodings()
 
 public machine test_avx2_f16c_vnni_and_nontemporal_round_trips()
     satisfies X86EncodingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Non-temporal stores, F16C, vpmaddubsw, vinserti128_hi, AVX-VNNI vpdpbusd.
     round_trip(|pt|::insn_mem(|pt|::OP_VMOVNTDQ_STORE, 7u8, 9u8, 16i32));
     round_trip(|pt|::insn_mem(|pt|::OP_VMOVNTPS_YMM_STORE, 13u8, 11u8, 64i32));
@@ -384,8 +373,7 @@ machine check_evex_exact(
     expected_bytes: @[u8]
 )
     requires expected_bytes.length > 0u64, expected_bytes.length <= 15u64
-    crashes? Trap
-{
+    crashes? Trap {
     let encoded: |pt|::EncodedInsn = |pi|::encode_instruction(instruction);
     let encoded_length: u64 = encoded.len as u64;
     assert_true(encoded.ok && encoded_length == expected_bytes.length);
@@ -414,8 +402,7 @@ machine check_evex_exact(
     )
         requires expected_slice.length <= actual_bytes.length, byte_index <= expected_slice.length
         crashes? Trap
-        terminates by expected_slice.length - byte_index
-    {
+        terminates by expected_slice.length - byte_index {
         transition byte_index < expected_slice.length {
             true -> {
                 assert_true(actual_bytes[byte_index] == expected_slice[byte_index]);
@@ -431,8 +418,7 @@ machine check_evex_exact(
         byte_index: u64
     )
         requires source.length <= destination.length, byte_index <= source.length
-        terminates by source.length - byte_index
-    {
+        terminates by source.length - byte_index {
         transition byte_index < source.length {
             true -> {
                 destination[byte_index] = source[byte_index];
@@ -448,8 +434,7 @@ machine check_evex_exact(
     )
         requires prefix_length <= source.length
         crashes? Trap
-        terminates by source.length - prefix_length
-    {
+        terminates by source.length - prefix_length {
         transition prefix_length < source.length {
             true -> {
                 assert_true(!|pi|::decode_instruction(@source[0u64..prefix_length]).ok);
@@ -466,8 +451,7 @@ machine check_evex_bit_mutation_rejected(
     bit_mask: u8
 )
     requires canonical_bytes.length == 6u64 && byte_index < 6u64
-    crashes? Trap
-{
+    crashes? Trap {
     mutable mutated_bytes: [u8; 6] = [
         canonical_bytes[0u64],
         canonical_bytes[1u64],
@@ -482,8 +466,7 @@ machine check_evex_bit_mutation_rejected(
 
 public machine test_evex_ymm_and_zmm_encodings()
     satisfies X86EncodingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 5 GNU objdump-verified OP_EVEX_VPDPBUSD_YMM vectors.
     let ymm_vec_1: [u8; 6] = [98u8, 242u8, 109u8, 40u8, 80u8, 203u8];
     let ymm_vec_2: [u8; 6] = [98u8, 114u8, 109u8, 40u8, 80u8, 227u8];
@@ -596,8 +579,7 @@ public machine test_evex_ymm_and_zmm_encodings()
 
 public machine test_wired_all_x86_64_encoding_entrypoints()
     satisfies X86EncodingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_bytes: [u8; 0] = [];
 
     // 1. crypto.omg (fail-closed empty buffer)

@@ -42,8 +42,7 @@ machine compare_locations(
         right_end: u64
     ) -> LocationOrder
         terminates by segments.length - left
-        requires left <= segments.length
-    {
+        requires left <= segments.length {
         transition {
             left >= left_end && right >= right_end -> LocationOrder::Same,
             left >= left_end -> LocationOrder::Ancestor,
@@ -76,8 +75,7 @@ machine preflight_sorted_locations(
     position: u64
 ) -> bool
     requires position <= rows.length
-    terminates by rows.length - position
-{
+    terminates by rows.length - position {
     transition position == rows.length {
         true -> true,
         false -> {
@@ -97,8 +95,7 @@ machine locations_strictly_before_and_valid(
     position: u64
 ) -> bool
     requires position <= rows.length
-    terminates by rows.length - position
-{
+    terminates by rows.length - position {
     transition position == rows.length {
         true -> true,
         false -> {
@@ -131,8 +128,7 @@ public machine compact_sorted_locations(
         kept: u64
     ) -> LocationCoverage
         requires kept <= position && position <= rows.length
-        terminates by rows.length - position
-    {
+        terminates by rows.length - position {
         transition position == rows.length {
             true -> LocationCoverage::Ready { count: kept },
             false -> {
@@ -182,8 +178,7 @@ public machine location_covered(
     ) -> bool
         requires start <= rows.length
         requires count <= rows.length - start
-        terminates by count
-    {
+        terminates by count {
         transition count == 0u64 {
             true -> false,
             false -> {

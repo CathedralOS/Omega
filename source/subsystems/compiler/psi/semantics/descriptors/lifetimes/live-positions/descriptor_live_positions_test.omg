@@ -8,25 +8,24 @@ public trait PsiSemanticsDescriptorLivePositionsTests {
 machine require_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition condition {
         true -> ok(),
         _ -> fail()
     }
+
     machine ok() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_occurrence_interning_stamping_and_dead_tail_cutoff()
     satisfies PsiSemanticsDescriptorLivePositionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_key: u64 = |live_positions|::OCCURRENCE_EMPTY_KEY;
     mutable occurrence_keys: [u64; 8] = [
         empty_key,
@@ -110,8 +109,7 @@ public machine test_occurrence_interning_stamping_and_dead_tail_cutoff()
 
 public machine test_backward_observation_and_forward_escape_propagation()
     satisfies PsiSemanticsDescriptorLivePositionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let none_edge: u32 = |live_positions|::EMPTY_PREDECESSOR_EDGE;
 
     // 4 occurrences at positions [0, 1, 2, 3].
@@ -173,8 +171,7 @@ public machine test_backward_observation_and_forward_escape_propagation()
 
 public machine test_first_occurrence_zero_clear_across_walks_and_sparse_fallback()
     satisfies PsiSemanticsDescriptorLivePositionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_key: u64 = |live_positions|::OCCURRENCE_EMPTY_KEY;
     let none_first: u32 = |live_positions|::FIRST_OCCURRENCE_NONE;
     mutable first_occurrence: [u32; 4] = [none_first, none_first, none_first, none_first];

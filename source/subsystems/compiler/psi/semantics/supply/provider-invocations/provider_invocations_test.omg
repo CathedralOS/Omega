@@ -10,8 +10,7 @@ public trait PsiSemanticsProviderInvocationsTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         false -> {
@@ -22,8 +21,7 @@ machine assert_true(
 
 public machine provider_outputs_cover_writable_slots_test()
     satisfies PsiSemanticsProviderInvocationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let slots: [u64; 2] = [10u64, 20u64];
     mutable scratch: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
 
@@ -108,8 +106,7 @@ public machine provider_outputs_cover_writable_slots_test()
 
 public machine provider_invocation_plan_test()
     satisfies PsiSemanticsProviderInvocationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let args_ok: [|prov|::ProviderArgCheck; 2] = [
         |prov|::ProviderArgCheck {
             actual_access: 1u8,
@@ -212,8 +209,7 @@ public machine provider_invocation_plan_test()
 
 public machine owned_activation_prepare_classifier_test()
     satisfies PsiSemanticsProviderInvocationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let cases: [u32; 2] = [10u32, 20u32];
     // Case 10: Ready (1 non-erased BorrowingOpaque<1>, plus 1 erased field ignored).
     // Case 20: Rejected (first = mutable byte view -> retained, second = args).

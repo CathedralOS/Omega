@@ -204,8 +204,7 @@ public machine scalar_call_layout(
     )
         requires i <= count && count <=
         registers.length
-        terminates by count - i
-    {
+        terminates by count - i {
         transition i < count {
             false -> {},
             true -> {
@@ -264,8 +263,7 @@ public machine direct_inputs(
         index: u64
     ) -> bool
         requires index <= widths.length && widths.length == rows.length
-        terminates by widths.length - index
-    {
+        terminates by widths.length - index {
         transition index < widths.length {
             false -> true,
             true -> {
@@ -294,8 +292,7 @@ public machine direct_inputs(
         extent: u32
     ) -> bool
         requires index <= locations.length && locations.length <= |bound_ir|::MAX_PARAMETERS && extent <= 512
-        terminates by locations.length - index
-    {
+        terminates by locations.length - index {
         transition index < locations.length {
             false -> {
                 output.stack_bytes = (((extent + 15) >> 4) << 4) as u16;
@@ -375,8 +372,7 @@ machine div_ceil_capped_u64(
     a: u64,
     b: u64
 ) -> u64
-    requires b > 0u64
-{
+    requires b > 0u64 {
     let q: u64 = a / b;
     let r: u64 = a % b;
     match r == 0u64 {
@@ -402,8 +398,7 @@ machine lookup_register_view(
 ) -> RegLookup
     requires idx <= count
     requires count <= views.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> RegLookup { found: false, reg_kind: REG_KIND_NONE, reg_number: 0u8 },
         false -> {
@@ -428,8 +423,7 @@ machine view_id_seen_earlier(
 ) -> bool
     requires j <= limit
     requires limit <= views.length
-    terminates by limit - j
-{
+    terminates by limit - j {
     match j >= limit {
         true -> false,
         false ->
@@ -447,8 +441,7 @@ machine views_have_unique_ids(
 ) -> bool
     requires idx <= count
     requires count <= views.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> true,
         false ->
@@ -472,8 +465,7 @@ machine write_reversed_slots(
     requires count <= all_restores.length - src_start
     requires dst_start <= out_slots.length
     requires count <= out_slots.length - dst_start
-    terminates by count - i
-{
+    terminates by count - i {
     match i >= count {
         true -> {},
         false -> {
@@ -520,8 +512,7 @@ machine validate_x86_slots(
     requires slots_start <= slots.length
     requires count <= slots.length - slots_start
     requires frame_size_bytes <= MAX_I32_U64
-    terminates by count - i
-{
+    terminates by count - i {
     match i >= count {
         true -> PROTO_OK,
         false -> {
@@ -573,8 +564,7 @@ machine validate_aarch64_slots(
     requires slots_start <= slots.length
     requires count <= slots.length - slots_start
     requires frame_size_bytes <= MAX_U32_U64
-    terminates by count - i
-{
+    terminates by count - i {
     match i >= count {
         true -> PROTO_OK,
         false -> {
@@ -605,8 +595,7 @@ public machine compute_aarch64_split_lower_bytes(
     slots: @[PlannedFrameSlot]
 ) -> u64
     requires slots_start <= slots.length
-    requires count <= slots.length - slots_start
-{
+    requires count <= slots.length - slots_start {
     match count == 0u64 {
         true -> 0u64,
         false -> {
@@ -648,8 +637,7 @@ machine aarch64_all_slots_direct(
     requires i <= count
     requires slots_start <= slots.length
     requires count <= slots.length - slots_start
-    terminates by count - i
-{
+    terminates by count - i {
     match i >= count {
         true -> true,
         false -> {
@@ -681,8 +669,7 @@ machine aarch64_scan_scratch(
     requires slots_start <= slots.length
     requires count <= slots.length - slots_start
     requires view_count <= views.length
-    terminates by count - i
-{
+    terminates by count - i {
     match i >= count {
         true ->
             match avail_x16 {
@@ -726,8 +713,7 @@ machine select_aarch64_scratch(
 ) -> ScratchResult
     requires slots_start <= slots.length
     requires count <= slots.length - slots_start
-    requires view_count <= views.length
-{
+    requires view_count <= views.length {
     match aarch64_all_slots_direct(0u64, count, slots_start, lower_bytes, slots) {
         true -> ScratchResult { status: PROTO_OK, reg: SCRATCH_NONE },
         false -> aarch64_scan_scratch(0u64, count, slots_start, true, true, slots, views, view_count)
@@ -762,8 +748,7 @@ machine accumulate_protocol_effects(
     requires restores_start <= all_restores.length
     requires count <= all_restores.length - restores_start
     requires view_count <= views.length
-    terminates by count - i
-{
+    terminates by count - i {
     match i >= count {
         true ->
             EffectsResult {
@@ -882,8 +867,7 @@ machine plan_functions_loop(
     requires fn_count <= out_functions.length
     requires slots_cursor <= out_slots.length
     requires view_count <= views.length
-    terminates by fn_count - fn_idx
-{
+    terminates by fn_count - fn_idx {
     match fn_idx >= fn_count {
         true -> FrameProtocolPlanResult {
                 status: PROTO_OK,
@@ -983,8 +967,7 @@ machine plan_single_function_after_slots(
     requires f.restores_start <= all_restores.length
     requires f.restores_count <= all_restores.length - f.restores_start
     requires view_count <= views.length
-    terminates by fn_count - fn_idx
-{
+    terminates by fn_count - fn_idx {
     let r_count: u64 = f.restores_count;
     match codec == CODEC_X86_64 {
         true -> {
@@ -1175,8 +1158,7 @@ machine emit_frameless_leaf_protocol(
     requires fn_count <= out_functions.length
     requires slots_cursor <= out_slots.length
     requires view_count <= views.length
-    terminates by fn_count - fn_idx
-{
+    terminates by fn_count - fn_idx {
     out_functions[fn_idx] = PlannedFrameFunction {
         machine_id: f.machine_id,
         codec: codec,
@@ -1234,8 +1216,7 @@ machine finish_function_protocol(
     requires f.restores_count <= all_restores.length - f.restores_start
     requires view_count <= views.length
     requires committed <= MAX_U32_U64
-    terminates by fn_count - fn_idx
-{
+    terminates by fn_count - fn_idx {
     let eff: EffectsResult = accumulate_protocol_effects(
         0u64,
         f.restores_count,
@@ -1299,8 +1280,7 @@ public machine plan_target_frame_protocols(
 ) -> FrameProtocolPlanResult
     requires fn_count <= functions.length
     requires fn_count <= out_functions.length
-    requires view_count <= views.length
-{
+    requires view_count <= views.length {
     match header.policy != POLICY_CANONICAL_FIXED_FRAME_V1 {
         true -> FrameProtocolPlanResult {
                 status: PROTO_ERR_UNSUPPORTED_POLICY,

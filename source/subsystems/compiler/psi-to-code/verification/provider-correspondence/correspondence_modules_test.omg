@@ -44,8 +44,7 @@ public trait CorrespondenceModulesTests {
 public data CorrespondenceModulesTestFn = machine(bufs: @mutable CorrespondenceModulesBufs) crashes? Trap;
 
 public machine with_correspondence_modules_bufs<const Test: CorrespondenceModulesTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: CorrespondenceModulesBufs;
     Test(@mutable bufs);
 }
@@ -53,8 +52,7 @@ public machine with_correspondence_modules_bufs<const Test: CorrespondenceModule
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         _ -> {
@@ -69,8 +67,7 @@ public machine test_sealed_and_numeric_external_execution(
     bufs: @mutable CorrespondenceModulesBufs
 )
     satisfies CorrespondenceModulesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.out_cb_roots[0u64] = 0u32;
 
     // Retired ConsoleReadByte fails on hosted targets.
@@ -125,8 +122,7 @@ public machine test_boundary_application_selection_and_bodies(
     bufs: @mutable CorrespondenceModulesBufs
 )
     satisfies CorrespondenceModulesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let plan0: |ep|::PlanSummary = |ep|::PlanSummary {
         plan_digest: 1111u64,
         target_id: 1u32,
@@ -301,8 +297,7 @@ public machine test_callbacks_and_callback_roots(
     bufs: @mutable CorrespondenceModulesBufs
 )
     satisfies CorrespondenceModulesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let id1: |cb|::CallbackBodyIdentity = |cb|::CallbackBodyIdentity {
         callable_id: 10u32,
         contract_digest: 101u64,
@@ -486,8 +481,7 @@ public machine test_visit_selected_intrinsics(
     bufs: @mutable CorrespondenceModulesBufs
 )
     satisfies CorrespondenceModulesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.plans[0u64] = |ep|::PlanSummary {
         plan_digest: 3333u64,
         target_id: 1u32,
@@ -573,8 +567,7 @@ machine fill_reversed_registrations(
     i: u64
 )
     requires i <= regs.length && regs.length == 48u64
-    terminates by regs.length - i
-{
+    terminates by regs.length - i {
     transition i < 48u64 {
         true -> {
             // Reversed keys with duplicate pairs at i = 10 and i = 30.
@@ -597,8 +590,7 @@ machine check_sorted_helper_entries(
 )
     requires len <= entries.length && i <= len
     terminates by len - i
-    crashes? Trap
-{
+    crashes? Trap {
     transition i < len {
         true -> {
             match i > 0u64 {
@@ -616,8 +608,7 @@ public machine test_installed_helper_roots_heapsort_48_and_error_precedence(
     bufs: @mutable CorrespondenceModulesBufs
 )
     satisfies CorrespondenceModulesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable regs: [|cbr|::InstalledInterruptRegistration; 48];
     mutable out: [|cbr|::InstalledHelperRootsEntry; 48];
     fill_reversed_registrations(@mutable regs[..], 0u64);

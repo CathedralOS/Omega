@@ -17,8 +17,7 @@ machine windows_removal_open_root(
     path: @[u8] in |paths|::Path
 ) -> i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-    blocks?
-{
+    blocks? {
     let handle: i64 = blocks? windows_removal_acquire_root(path);
     handle as + |private_handle|::WindowsPrivateNonalertFileOrAbsent
 }
@@ -28,8 +27,7 @@ machine windows_removal_acquire_root(
 ) -> i64
     ensures result != -1
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-    blocks?
-{
+    blocks? {
     mutable wide: [u16; 32768];
     let units: i64 = |windows_filesystem_paths|::windows_wide_path(path as - |paths|::Path, @mutable wide);
     wide[32767] = 0;
@@ -37,19 +35,19 @@ machine windows_removal_acquire_root(
         true -> blocks? open(wide as + |win_io|::WindowsNativePath),
         false -> invalid()
     }
+
     machine invalid(
     ) -> i64
-        ensures result != -1
-    {
+        ensures result != -1 {
         |win_io|::WindowsFilesystemIo::c_set_last_error(87);
         0
     }
+
     machine open(
         path: [u16; 32768] in |win_io|::WindowsNativePath
     ) -> i64
         ensures result != -1
-        blocks?
-    {
+        blocks? {
         // SYNCHRONIZE|DELETE|READ_ATTRIBUTES|LIST_DIRECTORY; shared delete;
         // OPEN_EXISTING; BACKUP_SEMANTICS|OPEN_REPARSE_POINT; no inheritance,
         // overlap or DELETE_ON_CLOSE. Anonymous SQOS does not grant a server
@@ -66,45 +64,45 @@ machine windows_removal_component(
     name: @[u16; 4096],
     length: u64
 ) -> bool
-    requires length > 0 && length < 4096
-{
+    requires length > 0 && length < 4096 {
     transition length <= 2 {
         true -> dot(name, length),
         false -> scan(name, length, 0, length)
     }
+
     machine dot(
         name: @[u16; 4096],
         length: u64
     ) -> bool
-        requires length > 0 && length < 4096
-    {
+        requires length > 0 && length < 4096 {
         transition name[0] == 46 {
             true -> second(name, length),
             false -> scan(name, length, 0, length)
         }
     }
+
     machine second(
         name: @[u16; 4096],
         length: u64
     ) -> bool
-        requires length > 0 && length < 4096
-    {
+        requires length > 0 && length < 4096 {
         transition length == 1 {
             true -> false,
             false -> pair(name, length)
         }
     }
+
     machine pair(
         name: @[u16; 4096],
         length: u64
     ) -> bool
-        requires length > 1 && length < 4096
-    {
+        requires length > 1 && length < 4096 {
         transition name[1] == 46 {
             true -> false,
             false -> scan(name, length, 0, length)
         }
     }
+
     machine scan(
         name: @[u16; 4096],
         length: u64,
@@ -112,13 +110,13 @@ machine windows_removal_component(
         rem: u64
     ) -> bool
         requires length > 0 && length < 4096 && position <= length && rem == length - position
-        terminates by rem
-    {
+        terminates by rem {
         transition position < length && rem > 0 {
             true -> character(name, length, position, rem),
             false -> true
         }
     }
+
     machine character(
         name: @[u16; 4096],
         length: u64,
@@ -126,8 +124,7 @@ machine windows_removal_component(
         rem: u64
     ) -> bool
         requires length > 0 && length < 4096 && position < length && rem > 0 && rem == length - position
-        terminates by rem
-    {
+        terminates by rem {
         let unit: u16 = name[position];
         // Preserve native UTF-16 spelling, including unpaired surrogates;
         // reject separators, alternate streams, and embedded termination.
@@ -145,8 +142,7 @@ machine windows_removal_open_child(
 ) -> i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent
     requires (parent as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 && length > 0 && length < 4096
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemMetadataQuery + |authority|::DirectoryEnumeration
-    blocks?
-{
+    blocks? {
     let handle: i64 = blocks? windows_removal_acquire_child(parent, entry, length);
     handle as + |private_handle|::WindowsPrivateNonalertFileOrAbsent
 }
@@ -159,19 +155,19 @@ machine windows_removal_acquire_child(
     requires (parent as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 && length > 0 && length < 4096
     ensures result != -1
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemMetadataQuery + |authority|::DirectoryEnumeration
-    blocks?
-{
+    blocks? {
     transition windows_removal_component(@entry.characters, length) {
         true -> blocks? access(parent, entry, length),
         false -> invalid()
     }
+
     machine invalid(
     ) -> i64
-        ensures result != -1
-    {
+        ensures result != -1 {
         |win_io|::WindowsFilesystemIo::c_set_last_error(87);
         0
     }
+
     machine access(
         parent: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent,
         entry: @mutable |directory_io|::WindowsNativeDirectoryEntryInfo,
@@ -179,13 +175,13 @@ machine windows_removal_acquire_child(
     ) -> i64
         ensures result != -1
         requires (parent as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 && length > 0 && length < 4096
-        blocks?
-    {
+        blocks? {
         transition (entry.attributes & 16) != 0 {
             true -> blocks? open(parent, entry, length, 1114241),
             false -> blocks? open(parent, entry, length, 1114240)
         }
     }
+
     machine open(
         parent: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent,
         entry: @mutable |directory_io|::WindowsNativeDirectoryEntryInfo,
@@ -197,8 +193,7 @@ machine windows_removal_acquire_child(
             && length > 0
             && length < 4096
             && (access == 1114240 || access == 1114241)
-        blocks?
-    {
+        blocks? {
         entry.characters[4095] = 0;
         // The terminated copy carries `WindowsNativeComponent`; a domain cannot be
         // added through the borrow of `entry.characters` itself.
@@ -232,28 +227,28 @@ machine windows_removal_acquire_child(
             false -> failed(status)
         }
     }
+
     machine opened(
         handle: i64
     ) -> i64
-        ensures result != -1
-    {
+        ensures result != -1 {
         transition handle != 0 && handle != -1 {
             true -> (handle),
             false -> corrupt()
         }
     }
+
     machine corrupt(
     ) -> i64
-        ensures result != -1
-    {
+        ensures result != -1 {
         |win_io|::WindowsFilesystemIo::c_set_last_error(31);
         0
     }
+
     machine failed(
         status: i32
     ) -> i64
-        ensures result != -1
-    {
+        ensures result != -1 {
         |win_io|::WindowsFilesystemIo::c_set_last_error(|removal_completion|::windows_removal_error(|win_io|::WindowsFilesystemIo::c_status_to_error(status)));
         0
     }

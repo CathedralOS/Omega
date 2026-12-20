@@ -14,8 +14,7 @@ public trait Stage01DeclarationsTests {
 machine assert_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition condition {
         true -> {},
         false -> {
@@ -26,8 +25,7 @@ machine assert_true(
 
 public machine test_top_level_and_boundary_item_dispatch()
     satisfies Stage01DeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let identifier: u8 = |tokens|::KIND_IDENTIFIER;
     assert_true(|items|::classify_top_level_item_word(|tokens|::compact_encode_keyword(|keywords|::KW_PUBLIC), "public") == |items|::ITEM_WORD_PUBLIC);
     assert_true(|items|::classify_top_level_item_word(|tokens|::compact_encode_keyword(|keywords|::KW_LET), "let") == |items|::ITEM_WORD_LET);
@@ -67,8 +65,7 @@ machine push(
     code: u8,
     start: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|tokens|::stream_push_raw(stream, code, start));
 }
 
@@ -79,8 +76,7 @@ machine check_prefix(
     end: u64,
     expected: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS {
         true -> assert_true(|items|::named_implementation_prefix(source, stream, start, end) == expected),
         false -> {
@@ -91,8 +87,7 @@ machine check_prefix(
 
 public machine test_named_implementation_prefix_scanner()
     satisfies Stage01DeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable stream: |tokens|::CompactTokenStream;
     let source: @[u8] = "Name/*gap*/satisfies Name<T,F<U>> /* gap */ satisfies Name<[T;(a>b)]> satisfies";
     |tokens|::stream_init(@mutable stream, 79u32);
@@ -139,8 +134,7 @@ public machine test_named_implementation_prefix_scanner()
 
 public machine test_named_implementation_prefix_rejections()
     satisfies Stage01DeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable stream: |tokens|::CompactTokenStream;
     let source: @[u8] = "machine satisfies Name<T>satisfies_more Name<T;U>satisfies Name<T{}>satisfies Name<T)>satisfies Name<T<U>satisfies";
     |tokens|::stream_init(@mutable stream, 114u32);
@@ -195,8 +189,7 @@ public machine test_named_implementation_prefix_rejections()
 
 public machine test_trait_body_and_refinement_classification()
     satisfies Stage01DeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|traits_and_conformances|::classify_trait_body_word("machine") == |traits_and_conformances|::TRAIT_MEMBER_MACHINE);
     assert_true(|traits_and_conformances|::classify_trait_body_word("default") == |traits_and_conformances|::TRAIT_MEMBER_RETIRED_DEFAULT);
     assert_true(|traits_and_conformances|::classify_trait_body_word("invariant") == |traits_and_conformances|::TRAIT_MEMBER_RETIRED_INVARIANT);
@@ -208,8 +201,7 @@ public machine test_trait_body_and_refinement_classification()
 
 public machine test_trait_method_and_conformance_validation()
     satisfies Stage01DeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let entry_word: [u8; 5] = [101u8, 110u8, 116u8, 114u8, 121u8];
     let custom_word: [u8; 5] = [115u8, 116u8, 97u8, 114u8, 116u8];
 
@@ -230,8 +222,7 @@ public machine test_trait_method_and_conformance_validation()
 
 public machine test_wired_all_declarations_dispatch_entrypoints()
     satisfies Stage01DeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let other_word: [u8; 3] = [120u8, 121u8, 122u8];
     assert_true(|entrypoints|::declarations_dispatch_classify_top_level_item_word(0u8, @other_word[..]) == |items|::ITEM_WORD_OTHER);
     assert_true(|entrypoints|::declarations_dispatch_validate_trait_method_clauses(true, false, 128u64, 1u32, true, true) == |traits_and_conformances|::TRAIT_METHOD_OK);

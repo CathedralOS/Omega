@@ -116,8 +116,7 @@ public machine inline_path_len_slices(
     node_count: u64,
     path: InlineCallPath
 ) -> u32
-    requires node_count <= nodes.length
-{
+    requires node_count <= nodes.length {
     match path.has_root {
         false -> 0u32,
         true -> {
@@ -140,8 +139,7 @@ public machine inline_path_through_slices(
     nested: InlineCallPath
 ) -> InlinePathPushResult
     requires node_count <= nodes.length
-    ensures result.node_count <= nodes.length
-{
+    ensures result.node_count <= nodes.length {
     match node_count < nodes.length && node_count < 4294967295u64 {
         false -> InlinePathPushResult {
                 some: false,
@@ -198,8 +196,7 @@ public machine inline_path_flatten_slices(
 ) -> InlinePathFlattenResult
     requires node_count <= nodes.length
     requires stack_pending.length <= 1048576u64 && out_entries.length <= 1048576u64
-    ensures result.count <= out_entries.length
-{
+    ensures result.count <= out_entries.length {
     match path.has_root {
         false -> InlinePathFlattenResult { count: 0u64, overflowed: false },
         true -> {
@@ -221,8 +218,7 @@ public machine inline_path_flatten_slices(
     ) -> InlinePathFlattenResult
         requires node_count <= nodes.length && stack_depth <= stack_pending.length && out_count <= out_entries.length
         ensures result.count <= out_entries.length
-        terminates by fuel
-    {
+        terminates by fuel {
         match fuel == 0u64 {
             true -> InlinePathFlattenResult { count: out_count, overflowed: true },
             false ->
@@ -334,8 +330,7 @@ public machine inline_path_eq_slices(
     scratch_right: @mutable [InlinePathEntry]
 ) -> bool
     requires node_count <= nodes.length
-    requires stack_pending.length <= 1048576u64 && scratch_left.length <= 1048576u64 && scratch_right.length <= 1048576u64
-{
+    requires stack_pending.length <= 1048576u64 && scratch_left.length <= 1048576u64 && scratch_right.length <= 1048576u64 {
     match !left.has_root && !right.has_root {
         true -> true,
         false ->
@@ -367,8 +362,7 @@ public machine inline_path_eq_slices(
         idx: u64
     ) -> bool
         requires len <= a.length && len <= b.length && idx <= len
-        terminates by len - idx
-    {
+        terminates by len - idx {
         match idx < len {
             false -> true,
             true -> {
@@ -575,8 +569,7 @@ public machine with_owner_effects(
     ) -> bool
         requires count <= CALL_MAX_OPERANDS
         requires idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         match idx < count {
             false -> true,
             true -> {
@@ -601,8 +594,7 @@ machine find_view_in_slice(
 ) -> OptCallRecordIndex
     requires count <= CALL_MAX_OPERANDS
     requires start <= count
-    terminates by count - start
-{
+    terminates by count - start {
     match start < count {
         false -> OptCallRecordIndex { some: false, index: 0u64 },
         true ->
@@ -683,8 +675,7 @@ public machine ordinary_operands(
         requires count <= CALL_MAX_OPERANDS
         requires skip < count
         requires idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         match idx < count {
             false -> 0u8,
             true ->
@@ -710,8 +701,7 @@ public machine ordinary_operands(
     ) -> bool
         requires count <= CALL_MAX_OPERANDS
         requires idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         match idx < count {
             false -> true,
             true -> {
@@ -747,8 +737,7 @@ machine lookup_view_mask(
     ) -> OptRegisterView
         requires physical.view_count <= CALL_MAX_VIEWS
         requires idx <= physical.view_count
-        terminates by physical.view_count - idx
-    {
+        terminates by physical.view_count - idx {
         match idx < physical.view_count {
             false -> {
                 mutable none: OptRegisterView;
@@ -769,8 +758,7 @@ machine leading_use_count(
 ) -> u64
     requires constraint.operand_count <= CALL_MAX_OPERANDS
     requires idx <= constraint.operand_count
-    terminates by constraint.operand_count - idx
-{
+    terminates by constraint.operand_count - idx {
     match idx < constraint.operand_count {
         false -> idx,
         true ->
@@ -829,8 +817,7 @@ public machine add_private_input(
     ) -> bool
         requires base.operand_count <= CALL_MAX_OPERANDS
         requires idx <= base.operand_count
-        terminates by base.operand_count - idx
-    {
+        terminates by base.operand_count - idx {
         match idx < base.operand_count {
             false -> true,
             true -> {
@@ -860,8 +847,7 @@ public machine add_private_input(
         requires base.operand_count < CALL_MAX_OPERANDS
         requires pos <= base.operand_count
         requires idx <= base.operand_count + 1u64
-        terminates by base.operand_count + 1u64 - idx
-    {
+        terminates by base.operand_count + 1u64 - idx {
         match idx < base.operand_count + 1u64 {
             false -> true,
             true ->
@@ -933,8 +919,7 @@ public machine dynamic_call_record(
     ) -> OptCallRecordIndex
         requires call_count <= CALL_MAX_RECORDS
         requires idx <= call_count
-        terminates by call_count - idx
-    {
+        terminates by call_count - idx {
         match idx < call_count {
             false ->
                 match found && found_idx < call_count {
@@ -1065,8 +1050,7 @@ public machine dynamic_instantiate_declaration(
     ) -> bool
         requires count <= CALL_MAX_ALTS
         requires idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         match idx < count {
             false -> true,
             true -> {
@@ -1119,8 +1103,7 @@ machine strip_units_from_list(
         requires count <= CALL_MAX_UNITS
         requires idx <= count
         requires out_len <= idx
-        terminates by count - idx
-    {
+        terminates by count - idx {
         match idx < count {
             false -> out_len,
             true -> {
@@ -1183,8 +1166,7 @@ public machine tail_call_instantiate_constraint(
     ) -> bool
         requires base.operand_count <= CALL_MAX_OPERANDS
         requires idx <= base.operand_count
-        terminates by base.operand_count - idx
-    {
+        terminates by base.operand_count - idx {
         match idx < base.operand_count {
             false -> true,
             true -> {
@@ -1220,8 +1202,7 @@ machine collect_operand_reads_and_writes(
         requires idx <= constraint.operand_count
         requires eff.read_count <= idx
         requires eff.write_count <= idx
-        terminates by constraint.operand_count - idx
-    {
+        terminates by constraint.operand_count - idx {
         match idx < constraint.operand_count {
             false -> 0u8,
             true -> {
@@ -1279,8 +1260,7 @@ public machine tail_call_instantiate_declaration(
     ) -> u8
         requires count <= CALL_MAX_ALTS
         requires idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         match idx < count {
             false -> 0u8,
             true -> {

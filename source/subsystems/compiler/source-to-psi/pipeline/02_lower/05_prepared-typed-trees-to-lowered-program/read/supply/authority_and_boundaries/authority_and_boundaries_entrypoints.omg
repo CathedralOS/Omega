@@ -111,7 +111,6 @@ public machine record_requires_explicit_disposal(
     target_record_index: u64,
     visiting: @mutable [bool]
 ) -> bool
-    requires records.length <= visiting.length
-{
+    requires records.length <= visiting.length {
     |bnd|::record_requires_explicit_disposal(records, child_edges, target_record_index, visiting)
 }

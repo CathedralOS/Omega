@@ -40,8 +40,7 @@ public machine linux_time_host_ticks(
 public machine read_clock_ticks<const Clock: LinuxClockGettime>(
     clock_id: u32
 ) -> u64
-    reaches |time_host|::TimeHost
-{
+    reaches |time_host|::TimeHost {
     mutable instant: LinuxTimeHostInstant = LinuxTimeHostInstant { seconds: 0, nanoseconds: 0 };
     let status: i64 = Clock::clock_gettime(clock_id, @mutable instant);
     transition status == 0 {

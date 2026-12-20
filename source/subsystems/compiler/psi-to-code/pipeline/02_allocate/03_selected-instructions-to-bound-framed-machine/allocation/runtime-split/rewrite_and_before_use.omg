@@ -48,8 +48,7 @@ machine in_use_blocks_step(
     idx: u64
 ) -> bool
     requires idx <= use_blocks_len
-    terminates by use_blocks_len - idx
-{
+    terminates by use_blocks_len - idx {
     match idx < use_blocks_len && idx < use_blocks.length {
         false -> false,
         true ->
@@ -72,8 +71,7 @@ machine rewrite_split_operands_step(
     rewritten: u64
 ) -> u64
     requires idx <= operands.length
-    terminates by operands.length - idx
-{
+    terminates by operands.length - idx {
     match idx < operands.length {
         false -> rewritten,
         true -> {
@@ -123,8 +121,7 @@ machine rewrite_split_edges_step(
     rewritten: u64
 ) -> u64
     requires idx <= edges.length
-    terminates by edges.length - idx
-{
+    terminates by edges.length - idx {
     match idx < edges.length {
         false -> rewritten,
         true -> {
@@ -156,8 +153,7 @@ machine settlements_can_shift_step(
     strict: bool
 ) -> bool
     requires idx <= settlements.length
-    terminates by settlements.length - idx
-{
+    terminates by settlements.length - idx {
     match idx < settlements.length {
         false -> true,
         true -> {
@@ -186,8 +182,7 @@ machine shift_settlements_step(
     shifted: u64
 ) -> u64
     requires idx <= settlements.length
-    terminates by settlements.length - idx
-{
+    terminates by settlements.length - idx {
     match idx < settlements.length {
         false -> shifted,
         true -> {
@@ -279,8 +274,7 @@ machine find_fixed_use_step(
     idx: u64
 ) -> u64
     requires idx <= operands.length
-    terminates by operands.length - idx
-{
+    terminates by operands.length - idx {
     match idx < operands.length {
         false -> operands.length,
         true -> {
@@ -302,8 +296,7 @@ machine any_operand_tied_to_step(
     idx: u64
 ) -> bool
     requires idx <= operands.length
-    terminates by operands.length - idx
-{
+    terminates by operands.length - idx {
     match idx < operands.length {
         false -> false,
         true -> {

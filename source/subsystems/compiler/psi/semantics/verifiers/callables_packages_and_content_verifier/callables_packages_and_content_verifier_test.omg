@@ -57,8 +57,7 @@ public trait CallablesPackagesAndContentVerifierTests {
 public data VerifierTestFn = machine(scratch: @mutable |refusals|::VerifierScratch) crashes? Trap;
 
 public machine with_verifier_test_scratch<const Test: VerifierTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable scratch: |refusals|::VerifierScratch;
     Test(@mutable scratch);
 }
@@ -66,8 +65,7 @@ public machine with_verifier_test_scratch<const Test: VerifierTestFn>()
 machine require_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition condition {
         true -> {},
         false -> {
@@ -81,8 +79,7 @@ machine expect_cluster_refusal(
     outcome: |refusals|::ClusterVerifyOutcome,
     expected_code: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match outcome {
         |refusals|::ClusterVerifyOutcome::Refused { reason } -> require_true(reason.code == expected_code),
         |refusals|::ClusterVerifyOutcome::Admitted { .. } -> require_true(false)
@@ -93,8 +90,7 @@ machine expect_combined_refusal(
     outcome: |refusals|::CombinedVerifyOutcome,
     expected_code: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match outcome {
         |refusals|::CombinedVerifyOutcome::Refused { reason } -> require_true(reason.code == expected_code),
         |refusals|::CombinedVerifyOutcome::Admitted { .. } -> require_true(false)
@@ -1270,8 +1266,7 @@ public machine test_cluster1_positive_twin(
     scratch: @mutable |refusals|::VerifierScratch
 )
     satisfies CallablesPackagesAndContentVerifierTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let callable_bundle: |callables_verifier|::CallableVerificationBundle = valid_callable_bundle();
     match |callables_verifier|::verify_callables_refinement_and_boundary(@callable_bundle, scratch) {
         |refusals|::ClusterVerifyOutcome::Admitted { summary } -> require_true(summary.verified_subpackage_count == 10u64),
@@ -1283,8 +1278,7 @@ public machine test_cluster2_positive_twin(
     scratch: @mutable |refusals|::VerifierScratch
 )
     satisfies CallablesPackagesAndContentVerifierTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let package_bundle: |packages_and_supply_verifier|::PackageAndSupplyVerificationBundle = valid_package_and_supply_bundle();
     match |packages_and_supply_verifier|::verify_packages_opening_witnesses_and_supply(@package_bundle, scratch) {
         |refusals|::ClusterVerifyOutcome::Admitted { summary } -> require_true(summary.verified_subpackage_count == 9u64),
@@ -1296,8 +1290,7 @@ public machine test_cluster3_positive_twin(
     scratch: @mutable |refusals|::VerifierScratch
 )
     satisfies CallablesPackagesAndContentVerifierTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let content_bundle: |membership_and_content_verifier|::MembershipAndContentVerificationBundle = valid_membership_and_content_bundle();
     match |membership_and_content_verifier|::verify_membership_content_and_closed_predicates(@content_bundle, scratch) {
         |refusals|::ClusterVerifyOutcome::Admitted { summary } -> require_true(summary.verified_subpackage_count == 10u64),
@@ -1309,8 +1302,7 @@ public machine test_combined_positive_twin_admits_all_29_subpackages(
     scratch: @mutable |refusals|::VerifierScratch
 )
     satisfies CallablesPackagesAndContentVerifierTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let callable_bundle: |callables_verifier|::CallableVerificationBundle = valid_callable_bundle();
     let package_bundle: |packages_and_supply_verifier|::PackageAndSupplyVerificationBundle = valid_package_and_supply_bundle();
     let content_bundle: |membership_and_content_verifier|::MembershipAndContentVerificationBundle = valid_membership_and_content_bundle();
@@ -1331,8 +1323,7 @@ public machine test_cluster1_callable_refinement_and_boundary_negative_twins(
     scratch: @mutable |refusals|::VerifierScratch
 )
     satisfies CallablesPackagesAndContentVerifierTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let package_bundle: |packages_and_supply_verifier|::PackageAndSupplyVerificationBundle = valid_package_and_supply_bundle();
     let content_bundle: |membership_and_content_verifier|::MembershipAndContentVerificationBundle = valid_membership_and_content_bundle();
 
@@ -1414,8 +1405,7 @@ public machine test_cluster2_packages_witnesses_and_supply_negative_twins(
     scratch: @mutable |refusals|::VerifierScratch
 )
     satisfies CallablesPackagesAndContentVerifierTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let callable_bundle: |callables_verifier|::CallableVerificationBundle = valid_callable_bundle();
     let content_bundle: |membership_and_content_verifier|::MembershipAndContentVerificationBundle = valid_membership_and_content_bundle();
 
@@ -1512,8 +1502,7 @@ public machine test_cluster3_membership_quotients_and_closed_predicates_negative
     scratch: @mutable |refusals|::VerifierScratch
 )
     satisfies CallablesPackagesAndContentVerifierTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let callable_bundle: |callables_verifier|::CallableVerificationBundle = valid_callable_bundle();
     let package_bundle: |packages_and_supply_verifier|::PackageAndSupplyVerificationBundle = valid_package_and_supply_bundle();
 
@@ -1621,8 +1610,7 @@ public machine test_wired_callables_packages_and_content_verifier_entrypoints(
     scratch: @mutable |refusals|::VerifierScratch
 )
     satisfies CallablesPackagesAndContentVerifierTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let c_bundle: |callables_verifier|::CallableVerificationBundle = valid_callable_bundle();
     let p_bundle: |packages_and_supply_verifier|::PackageAndSupplyVerificationBundle = valid_package_and_supply_bundle();
     let m_bundle: |membership_and_content_verifier|::MembershipAndContentVerificationBundle = valid_membership_and_content_bundle();
@@ -1694,8 +1682,7 @@ machine init_reachable_call_chain(
     requires edge_count <= 63u64
     requires edge_count <= sites.length
     requires idx <= edge_count
-    terminates by edge_count - idx
-{
+    terminates by edge_count - idx {
     transition idx == edge_count {
         true -> {},
         false -> {
@@ -1724,8 +1711,7 @@ machine init_caller_domain_chain(
     requires count <= domains.length
     requires count - 1u64 <= req_edges.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> {},
         false -> {
@@ -1764,8 +1750,7 @@ machine init_inline_type_chain(
     requires count <= 64u64
     requires count <= decls.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> {},
         false -> {
@@ -1803,8 +1788,7 @@ machine init_inline_type_chain(
 machine test_c1_stage1_2_envelope_reach_slices(
     base: @|callables_verifier|::CallableVerificationBundle
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 40 reachable machines (> 32 legacy MAX_MACHINES cap) and 39 call sites (> 4 legacy cap),
     // plus 6 envelope services (> 4 legacy cap).
     let env_types: [|callable_envelopes|::StructuralTypeDecl; 1] = [base.envelope_types[0u64]];
@@ -1944,8 +1928,7 @@ machine test_c1_stage1_2_envelope_reach_slices(
 machine test_c1_stage3_5_refinement_solver_slices(
     base: @|callables_verifier|::CallableVerificationBundle
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 6 scalar formals (> 2 legacy cap) and 6 solver query defs (> 4 legacy cap).
     let param_order: [u64; 6] = [0u64, 1u64, 2u64, 3u64, 4u64, 5u64];
     let req_scalars: [|callable_refinement|::ScalarFormal; 6] = [
@@ -2201,8 +2184,7 @@ machine test_c1_stage3_5_refinement_solver_slices(
 machine test_c1_stage6_10_caller_and_boundary_slices(
     base: @|callables_verifier|::CallableVerificationBundle
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // Stages 6–7: 20 caller domains (> 4 bundle cap & > 16 scratch closure cap) with fuel 64 (> 32).
     let empty_static: [u64; 0] = [];
     let empty_tel: [|caller_matching|::TelescopeParamRow; 0] = [];
@@ -2383,8 +2365,7 @@ public machine test_cluster1_stage1_2_envelope_reach_slices(
     scratch: @mutable |refusals|::VerifierScratch
 )
     satisfies CallablesPackagesAndContentVerifierTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let base: |callables_verifier|::CallableVerificationBundle = valid_callable_bundle();
     let base_ok: bool = match |callables_verifier|::verify_callables_refinement_and_boundary(@base, scratch) {
         |refusals|::ClusterVerifyOutcome::Admitted { .. } -> true,
@@ -2398,8 +2379,7 @@ public machine test_cluster1_stage3_5_refinement_solver_slices(
     scratch: @mutable |refusals|::VerifierScratch
 )
     satisfies CallablesPackagesAndContentVerifierTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let base: |callables_verifier|::CallableVerificationBundle = valid_callable_bundle();
     let base_ok: bool = match |callables_verifier|::verify_callables_refinement_and_boundary(@base, scratch) {
         |refusals|::ClusterVerifyOutcome::Admitted { .. } -> true,
@@ -2413,8 +2393,7 @@ public machine test_cluster1_stage6_10_caller_and_boundary_slices(
     scratch: @mutable |refusals|::VerifierScratch
 )
     satisfies CallablesPackagesAndContentVerifierTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let base: |callables_verifier|::CallableVerificationBundle = valid_callable_bundle();
     let base_ok: bool = match |callables_verifier|::verify_callables_refinement_and_boundary(@base, scratch) {
         |refusals|::ClusterVerifyOutcome::Admitted { .. } -> true,
@@ -2440,8 +2419,7 @@ machine init_catalog_witness_pool_and_types(
     requires count <= opened_witnesses.length
     requires count <= subst_pairs.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> {},
         false -> {
@@ -2468,8 +2446,7 @@ machine init_catalog_projected_sites(
     requires count <= 64u64
     requires count <= sites.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> {},
         false -> {
@@ -2499,8 +2476,7 @@ machine init_supply_service_chain(
     requires count - 1u64 <= edges.length
     requires count <= initial_rows.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> {},
         false -> {
@@ -2530,8 +2506,7 @@ machine init_supply_owned_chain(
     requires count <= 32u64
     requires count <= nodes.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> {},
         false -> {
@@ -2552,8 +2527,7 @@ public machine test_cluster2_stage1_3_catalog_construction_paths_slices(
     scratch: @mutable |refusals|::VerifierScratch
 )
     satisfies CallablesPackagesAndContentVerifierTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let base: |packages_and_supply_verifier|::PackageAndSupplyVerificationBundle = valid_package_and_supply_bundle();
     let base_ok: bool = match |packages_and_supply_verifier|::verify_packages_opening_witnesses_and_supply(@base, scratch) {
         |refusals|::ClusterVerifyOutcome::Admitted { .. } -> true,
@@ -2779,8 +2753,7 @@ public machine test_cluster2_stage4_6_opening_restoration_owned_slices(
     scratch: @mutable |refusals|::VerifierScratch
 )
     satisfies CallablesPackagesAndContentVerifierTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let base: |packages_and_supply_verifier|::PackageAndSupplyVerificationBundle = valid_package_and_supply_bundle();
     let base_ok: bool = match |packages_and_supply_verifier|::verify_packages_opening_witnesses_and_supply(@base, scratch) {
         |refusals|::ClusterVerifyOutcome::Admitted { .. } -> true,
@@ -2909,8 +2882,7 @@ public machine test_cluster2_stage7_9_witnesses_and_supply_slices(
     scratch: @mutable |refusals|::VerifierScratch
 )
     satisfies CallablesPackagesAndContentVerifierTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let base: |packages_and_supply_verifier|::PackageAndSupplyVerificationBundle = valid_package_and_supply_bundle();
     let base_ok: bool = match |packages_and_supply_verifier|::verify_packages_opening_witnesses_and_supply(@base, scratch) {
         |refusals|::ClusterVerifyOutcome::Admitted { .. } -> true,
@@ -3071,8 +3043,7 @@ machine init_promise_domain_edge_chain(
     requires count <= 32u64
     requires count <= edges.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> {},
         false -> {
@@ -3094,8 +3065,7 @@ machine init_unit_interval_partition(
     requires count <= 64u64
     requires count <= outputs.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> {},
         false -> {
@@ -3116,8 +3086,7 @@ machine init_quotient_opacity_chain(
     requires count <= nodes.length
     requires count - 1u64 <= edges.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> {},
         false -> {
@@ -3160,8 +3129,7 @@ machine init_closed_reach_services_chain(
     requires count - 1u64 <= parent_ids.length
     requires count <= row.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> {},
         false -> {
@@ -3186,8 +3154,7 @@ machine fill_callback_bindings(
     idx: u64
 )
     requires idx <= bindings.length
-    terminates by bindings.length - idx
-{
+    terminates by bindings.length - idx {
     transition idx == bindings.length {
         true -> {},
         false -> {
@@ -3201,8 +3168,7 @@ public machine test_cluster3_stage1_4_membership_slices(
     scratch: @mutable |refusals|::VerifierScratch
 )
     satisfies CallablesPackagesAndContentVerifierTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let base: |membership_and_content_verifier|::MembershipAndContentVerificationBundle = valid_membership_and_content_bundle();
     let base_ok: bool = match |membership_and_content_verifier|::verify_membership_content_and_closed_predicates(@base, scratch) {
         |refusals|::ClusterVerifyOutcome::Admitted { .. } -> true,
@@ -3323,8 +3289,7 @@ public machine test_cluster3_stage5_7_content_quotients_slices(
     scratch: @mutable |refusals|::VerifierScratch
 )
     satisfies CallablesPackagesAndContentVerifierTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let base: |membership_and_content_verifier|::MembershipAndContentVerificationBundle = valid_membership_and_content_bundle();
     let base_ok: bool = match |membership_and_content_verifier|::verify_membership_content_and_closed_predicates(@base, scratch) {
         |refusals|::ClusterVerifyOutcome::Admitted { .. } -> true,
@@ -3451,8 +3416,7 @@ public machine test_cluster3_stage8_10_closed_predicates_reach_slices(
     scratch: @mutable |refusals|::VerifierScratch
 )
     satisfies CallablesPackagesAndContentVerifierTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let base: |membership_and_content_verifier|::MembershipAndContentVerificationBundle = valid_membership_and_content_bundle();
     let base_ok: bool = match |membership_and_content_verifier|::verify_membership_content_and_closed_predicates(@base, scratch) {
         |refusals|::ClusterVerifyOutcome::Admitted { .. } -> true,

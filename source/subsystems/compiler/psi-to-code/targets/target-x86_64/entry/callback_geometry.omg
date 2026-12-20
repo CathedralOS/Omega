@@ -41,8 +41,7 @@ public machine callback_field_bytes(
         total: u16
     ) -> OptU16
         requires placement_index <= placements.length && memory <= 8u16
-        terminates by placements.length - placement_index
-    {
+        terminates by placements.length - placement_index {
         transition placement_index < placements.length {
             true -> {
                 let res: |sf|::PrivateAddressResult = |sf|::private_address_fragment(placements[placement_index], 2147483647u64);

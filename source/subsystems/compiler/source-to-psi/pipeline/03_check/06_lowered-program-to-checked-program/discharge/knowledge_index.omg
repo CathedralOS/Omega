@@ -118,8 +118,7 @@ public machine defined_value_of_row(
     row_value_count: u64,
     value_origins: @[ValueOriginInfo]
 ) -> DefinedResult
-    requires row_value_count <= row_values.length
-{
+    requires row_value_count <= row_values.length {
     match meta.justification {
         1u8 -> find_unique_op_result(0u64, row_value_count, meta.op_id, false, 0u64, row_values, value_origins),
         2u8 -> {
@@ -148,8 +147,7 @@ machine find_unique_op_result(
 ) -> DefinedResult
     requires idx <= count
     requires count <= row_values.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> DefinedResult { has_def: found_any, val_id: found_val },
         false -> {
@@ -198,8 +196,7 @@ public machine build_strict_dom_counts(
     requires edge_target_offsets.length > 0u64
     requires block_count <= edge_target_offsets.length - 1u64
     requires block_count <= strict_dom_block_count.length
-    requires block_count <= strict_dom_edge_count.length
-{
+    requires block_count <= strict_dom_edge_count.length {
     zero_u64(strict_dom_block_count, 0u64, block_count);
     zero_u64(strict_dom_edge_count, 0u64, block_count);
     strict_dom_step(0u64, block_count, preorder_slots, doms, block_row_offsets, edge_target_offsets, strict_dom_block_count, strict_dom_edge_count);
@@ -225,8 +222,7 @@ machine strict_dom_step(
     requires block_count <= edge_target_offsets.length - 1u64
     requires block_count <= strict_dom_block_count.length
     requires block_count <= strict_dom_edge_count.length
-    terminates by block_count - idx
-{
+    terminates by block_count - idx {
     match idx >= block_count {
         true -> {},
         false -> {
@@ -331,8 +327,7 @@ public machine build_cone_of_influence(
     requires row_count <= def_reaches_constraint.length
     requires val_count <= work.length
     requires cone_val_row_offsets.length > 0u64
-    requires val_count <= cone_val_row_offsets.length - 1u64
-{
+    requires val_count <= cone_val_row_offsets.length - 1u64 {
     zero_u64(val_def_offsets, 0u64, val_count + 1u64);
     zero_u8(def_reaches_constraint, 0u64, row_count);
 
@@ -404,8 +399,7 @@ machine zero_u64(
 )
     requires idx <= count
     requires count <= buf.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> {},
         false -> {
@@ -422,8 +416,7 @@ machine zero_u32(
 )
     requires idx <= count
     requires count <= buf.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> {},
         false -> {
@@ -440,8 +433,7 @@ machine zero_u8(
 )
     requires idx <= count
     requires count <= buf.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> {},
         false -> {
@@ -463,8 +455,7 @@ machine count_val_defs(
     requires val_count <= 1048576u64
     requires val_def_offsets.length > 0u64
     requires val_count <= val_def_offsets.length - 1u64
-    terminates by row_count - row_idx
-{
+    terminates by row_count - row_idx {
     match row_idx >= row_count {
         true -> {},
         false -> {
@@ -509,8 +500,7 @@ machine prefix_sum_offsets(
     requires offsets.length > 0u64
     requires count <= offsets.length - 1u64
     requires count <= cursor.length
-    terminates by count - slot
-{
+    terminates by count - slot {
     match slot >= count {
         true -> running,
         false -> {
@@ -540,8 +530,7 @@ machine scatter_val_defs(
     requires row_count <= 1048576u64
     requires row_count <= row_def_dense.length
     requires val_count <= val_def_cursor.length
-    terminates by row_count - row_idx
-{
+    terminates by row_count - row_idx {
     match row_idx >= row_count {
         true -> {},
         false -> {
@@ -588,8 +577,7 @@ machine seed_constrained_rows(
     requires row_count <= row_val_offsets.length - 1u64
     requires val_count <= val_constrained.length
     requires val_count <= work.length
-    terminates by row_count - row_idx
-{
+    terminates by row_count - row_idx {
     match row_idx >= row_count {
         true -> sp,
         false -> {
@@ -622,8 +610,7 @@ machine mark_values_constrained(
     requires end <= row_vals.length
     requires val_count <= val_constrained.length
     requires val_count <= work.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx >= end {
         true -> sp,
         false -> {
@@ -669,8 +656,7 @@ machine propagate_constraints(
     requires val_count <= val_constrained.length
     requires row_count <= def_reaches_constraint.length
     requires val_count <= work.length
-    terminates by budget
-{
+    terminates by budget {
     match sp == 0u64 || budget == 0u64 {
         true -> {},
         false -> {
@@ -743,8 +729,7 @@ machine expand_def_rows(
     requires val_count <= val_constrained.length
     requires row_count <= def_reaches_constraint.length
     requires val_count <= work.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx >= end {
         true -> sp,
         false -> {
@@ -804,8 +789,7 @@ machine filter_cone_values(
     requires val_count <= val_row_offsets.length - 1u64
     requires cone_val_row_offsets.length > 0u64
     requires val_count <= cone_val_row_offsets.length - 1u64
-    terminates by val_count - dense
-{
+    terminates by val_count - dense {
     match dense >= val_count {
         true -> out_len,
         false -> {
@@ -847,8 +831,7 @@ machine filter_one_val_cone(
     requires end <= val_rows.length
     requires row_count <= row_def_dense.length
     requires row_count <= def_reaches_constraint.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx >= end {
         true -> out_len,
         false -> {
@@ -883,8 +866,7 @@ machine partition_val_rows(
 ) -> u64
     requires lo <= hi
     requires hi <= entries.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     match lo >= hi {
         true -> lo,
         false -> {
@@ -913,8 +895,7 @@ machine partition_block_rows(
 ) -> u64
     requires lo <= hi
     requires hi <= rows.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     match lo >= hi {
         true -> lo,
         false -> {
@@ -941,8 +922,7 @@ machine partition_exact_edges(
 ) -> u64
     requires lo <= hi
     requires hi <= rows.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     match lo >= hi {
         true -> lo,
         false -> {
@@ -972,8 +952,7 @@ public machine row_dominates_query(
     used_cleanup_ord: u64,
     doms: @[DominanceInterval]
 ) -> bool
-    requires used_block < doms.length
-{
+    requires used_block < doms.length {
     let used_dom: DominanceInterval = doms[used_block];
     match loc.kind {
         0u8 -> {
@@ -1054,8 +1033,7 @@ public machine count_dominating_rows(
     requires edge_target_offsets.length > 0u64
     requires block_count <= edge_target_offsets.length - 1u64
     requires exact_edge_count <= exact_edge_rows.length
-    requires cleanup_count <= cleanup_rows.length
-{
+    requires cleanup_count <= cleanup_rows.length {
     let b_start: u64 = block_row_offsets[used_block];
     let b_end: u64 = block_row_offsets[used_block + 1u64];
     let in_block: u64 = match b_start <= b_end && b_end <= block_rows.length {
@@ -1166,8 +1144,7 @@ machine walk_idom_edge_rows(
     requires block_count <= doms.length
     requires edge_target_offsets.length > 0u64
     requires block_count <= edge_target_offsets.length - 1u64
-    terminates by budget
-{
+    terminates by budget {
     match budget == 0u64 || cur_block >= block_count {
         true -> acc,
         false -> {
@@ -1227,8 +1204,7 @@ machine count_dom_row_list(
     requires idx <= end
     requires end <= rows.length
     requires used_block < doms.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx >= end {
         true -> acc,
         false -> {
@@ -1272,8 +1248,7 @@ machine count_exact_edge_extra(
     requires idx <= count
     requires count <= exact_edge_rows.length
     requires used_block < doms.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> acc,
         false -> {
@@ -1319,8 +1294,7 @@ machine count_dominating_cleanup(
     requires idx <= count
     requires count <= cleanup_rows.length
     requires used_block < doms.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     count_dom_row_list(idx, count, acc, query_kind, used_block, used_pos, used_edge, used_cleanup_ord, doms, row_locations, cleanup_rows)
 }
 
@@ -1365,8 +1339,7 @@ public machine narrowed_bfs(
     requires val_count <= visited_val.length
     requires row_count <= visited_row.length
     requires val_count <= queue.length
-    requires row_count <= out_kept_rows.length
-{
+    requires row_count <= out_kept_rows.length {
     let stamp: u32 = match prev_stamp == MAX_STAMP {
         true -> {
             zero_u32(visited_val, 0u64, val_count);
@@ -1451,8 +1424,7 @@ machine seed_goal_values(
     requires goal_val_count <= goal_dense_vals.length
     requires val_count <= visited_val.length
     requires val_count <= queue.length
-    terminates by goal_val_count - idx
-{
+    terminates by goal_val_count - idx {
     match idx >= goal_val_count {
         true -> sp,
         false -> {
@@ -1517,8 +1489,7 @@ machine run_stamped_bfs(
     requires row_count <= visited_row.length
     requires val_count <= queue.length
     requires row_count <= out_kept_rows.length
-    terminates by budget
-{
+    terminates by budget {
     match sp == 0u64 || budget == 0u64 {
         true -> kept_len,
         false -> {
@@ -1656,8 +1627,7 @@ machine visit_adj_rows(
     requires row_count <= visited_row.length
     requires val_count <= queue.length
     requires row_count <= out_kept_rows.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx >= end {
         true -> BfsStepOut { sp: sp, kept_len: kept_len },
         false -> {
@@ -1736,8 +1706,7 @@ machine enqueue_row_vals(
     requires end <= row_vals.length
     requires val_count <= visited_val.length
     requires val_count <= queue.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx >= end {
         true -> sp,
         false -> {
@@ -1784,8 +1753,7 @@ machine append_always_kept(
     requires row_count <= row_locations.length
     requires row_count <= visited_row.length
     requires row_count <= out_kept_rows.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> kept_len,
         false -> {
@@ -1839,8 +1807,7 @@ machine u32_is_sorted(
     requires count <= buf.length
     requires idx >= 1u64
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> true,
         true ->
@@ -1857,8 +1824,7 @@ machine sift_down_u32(
     root_index: u64
 )
     requires heap_count <= buf.length && root_index < heap_count
-    terminates by heap_count - root_index
-{
+    terminates by heap_count - root_index {
     let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -1895,8 +1861,7 @@ machine build_u32_heap(
 )
     requires heap_count <= buf.length
     requires remaining <= heap_count
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         false -> {},
         true -> {
@@ -1912,8 +1877,7 @@ machine drain_u32_heap(
     remaining: u64
 )
     requires remaining <= buf.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 1u64 {
         false -> {},
         true -> {
@@ -1931,8 +1895,7 @@ machine sort_u32_insertion(
     buf: @mutable [u32],
     count: u64
 )
-    requires count <= buf.length
-{
+    requires count <= buf.length {
     match count <= 1u64 {
         true -> {},
         false ->

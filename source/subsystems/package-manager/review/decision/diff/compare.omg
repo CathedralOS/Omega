@@ -39,8 +39,7 @@ public data PackagePolicyChangeLimits [copy] {
 
 public machine default_change_limits(
 ) -> PackagePolicyChangeLimits
-    reaches none
-{
+    reaches none {
     PackagePolicyChangeLimits {
         maximum_packages: 4096u64,
         maximum_rows: 131072u64,
@@ -66,8 +65,7 @@ public data ChangeBudget [copy] {
 public machine new_change_budget(
     limits: PackagePolicyChangeLimits
 ) -> ChangeBudget
-    reaches none
-{
+    reaches none {
     ChangeBudget {
         limits: limits,
         context: 0u64,
@@ -89,8 +87,7 @@ machine charge_limit(
     amount: u64,
     maximum: u64
 ) -> ChargeResult
-    reaches none
-{
+    reaches none {
     transition current <= maximum && amount <= maximum - current {
         true -> ChargeResult { ok: true, next: current + amount },
         _ -> ChargeResult { ok: false, next: current }
@@ -101,8 +98,7 @@ public machine budget_charge_context(
     budget: @mutable ChangeBudget,
     amount: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     let res: ChargeResult = charge_limit(budget.context, amount, budget.limits.maximum_context_bytes);
     transition res.ok {
         true -> {
@@ -119,8 +115,7 @@ public machine budget_charge_projected(
     owned_bytes: u64,
     elements: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     let r_rows: ChargeResult = charge_limit(budget.rows, rows, budget.limits.maximum_rows);
     transition !r_rows.ok {
         true -> COMPARE_ERR_LIMIT_PROJECTED_ROWS,
@@ -150,8 +145,7 @@ public machine budget_charge_changed(
     rows: u64,
     owned_bytes: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     let r_rows: ChargeResult = charge_limit(budget.changed_rows, rows, budget.limits.maximum_changed_rows);
     transition !r_rows.ok {
         true -> COMPARE_ERR_LIMIT_CHANGED_ROWS,
@@ -173,8 +167,7 @@ public machine budget_charge_source_replacements(
     budget: @mutable ChangeBudget,
     count: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     let r_rows: ChargeResult = charge_limit(budget.changed_rows, count, budget.limits.maximum_changed_rows);
     transition r_rows.ok {
         true -> {
@@ -229,8 +222,7 @@ machine row_key_cmp(
     a: AcceptanceRowSummary,
     b: AcceptanceRowSummary
 ) -> i8
-    reaches none
-{
+    reaches none {
     transition a.kind < b.kind {
         true -> -1i8,
         _ -> {
@@ -266,8 +258,7 @@ machine row_eq(
     a: AcceptanceRowSummary,
     b: AcceptanceRowSummary
 ) -> bool
-    reaches none
-{
+    reaches none {
     a.kind == b.kind && a.key_hi == b.key_hi && a.key_lo == b.key_lo && a.content_hash == b.content_hash
 }
 
@@ -276,8 +267,7 @@ machine charge_row_bytes(
     b_right: u64,
     acc: @mutable CountBytesAcc
 ) -> bool
-    reaches none
-{
+    reaches none {
     let max_u64: u64 = 18446744073709551615u64;
     let cur_b: u64 = acc.bytes;
     let cur_c: u64 = acc.count;
@@ -302,8 +292,7 @@ machine count_row_changes_step(
 ) -> bool
     requires baseline.length <= MAX_UNBOUNDED_MERGE_LEN && candidate.length <= MAX_UNBOUNDED_MERGE_LEN && li <= baseline.length && ri <= candidate.length
     reaches none
-    terminates by baseline.length - li + candidate.length - ri
-{
+    terminates by baseline.length - li + candidate.length - ri {
     transition li < baseline.length {
         true -> {
             transition ri < candidate.length {
@@ -380,8 +369,7 @@ machine emit_row_changes_step(
         && ri <= candidate.length
         && w <= out.length
     reaches none
-    terminates by baseline.length - li + candidate.length - ri
-{
+    terminates by baseline.length - li + candidate.length - ri {
     transition li < baseline.length {
         true -> {
             transition ri < candidate.length {
@@ -605,8 +593,7 @@ public machine merge_acceptance_rows_into(
     budget: @mutable ChangeBudget,
     out: @mutable [PackagePolicyRowChange]
 ) -> MergeRowsSliceResult
-    reaches none
-{
+    reaches none {
     transition baseline.length > MAX_UNBOUNDED_MERGE_LEN || candidate.length > MAX_UNBOUNDED_MERGE_LEN {
         true -> MergeRowsSliceResult { len: 0u64, status: COMPARE_ERR_ALLOCATION_FAILED },
         _ -> {
@@ -648,8 +635,7 @@ public machine merge_acceptance_rows(
     candidate_context: u64,
     budget: @mutable ChangeBudget
 ) -> MergeRowsResult
-    reaches none
-{
+    reaches none {
     mutable out: [PackagePolicyRowChange; 32];
     transition baseline.length > MAX_MERGE_ROWS || candidate.length > MAX_MERGE_ROWS {
         true -> MergeRowsResult { rows: out, len: 0u64, status: COMPARE_ERR_ALLOCATION_FAILED },
@@ -701,8 +687,7 @@ machine binding_cmp(
     a: BindingSelection,
     b: BindingSelection
 ) -> i8
-    reaches none
-{
+    reaches none {
     transition a.requester < b.requester {
         true -> -1i8,
         _ -> {
@@ -743,8 +728,7 @@ machine count_binding_replacements(
 ) -> u64
     requires old_b.length <= MAX_UNBOUNDED_MERGE_LEN && new_b.length <= MAX_UNBOUNDED_MERGE_LEN && oi <= old_b.length && ni <= new_b.length && acc <= 1u64 + oi
     reaches none
-    terminates by old_b.length - oi + new_b.length - ni
-{
+    terminates by old_b.length - oi + new_b.length - ni {
     transition oi < old_b.length && ni < new_b.length {
         false -> acc,
         true -> {
@@ -778,8 +762,7 @@ machine emit_binding_replacements(
 ) -> ReplacementsSliceResult
     requires old_b.length <= MAX_UNBOUNDED_MERGE_LEN && new_b.length <= MAX_UNBOUNDED_MERGE_LEN && oi <= old_b.length && ni <= new_b.length && w <= out.length
     reaches none
-    terminates by old_b.length - oi + new_b.length - ni
-{
+    terminates by old_b.length - oi + new_b.length - ni {
     transition oi < old_b.length && ni < new_b.length {
         false -> ReplacementsSliceResult { len: w, status: COMPARE_OK },
         true -> {
@@ -830,8 +813,7 @@ public machine compare_source_replacements_into(
     budget: @mutable ChangeBudget,
     out: @mutable [SourceReplacement]
 ) -> ReplacementsSliceResult
-    reaches none
-{
+    reaches none {
     transition !has_baseline {
         true -> ReplacementsSliceResult { len: 0u64, status: COMPARE_OK },
         _ -> {
@@ -885,8 +867,7 @@ public machine compare_source_replacements(
     new_bindings: @[BindingSelection],
     budget: @mutable ChangeBudget
 ) -> ReplacementsResult
-    reaches none
-{
+    reaches none {
     mutable items: [SourceReplacement; 32];
     transition !has_baseline {
         true -> ReplacementsResult { items: items, len: 0u64, status: COMPARE_OK },

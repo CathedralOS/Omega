@@ -84,8 +84,7 @@ machine bytes_equal_at_loop(
     index: u64
 ) -> bool
     requires offset <= haystack.length && expected.length <= haystack.length - offset && index <= expected.length
-    terminates by expected.length - index
-{
+    terminates by expected.length - index {
     match index >= expected.length {
         true -> true,
         false ->
@@ -114,8 +113,7 @@ machine words_equal_at_loop(
     index: u64
 ) -> bool
     requires index <= expected.length
-    terminates by expected.length - index
-{
+    terminates by expected.length - index {
     match index >= expected.length {
         true -> true,
         false ->

@@ -12,8 +12,7 @@ public trait PsiSemanticsDescriptorResidencesTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         false -> {
@@ -24,8 +23,7 @@ machine assert_true(
 
 public machine arrivals_step_matching_and_bindings_test()
     satisfies PsiSemanticsDescriptorResidencesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let elem1: |arrivals|::ContentsStepRow = |arrivals|::ContentsStepRow { kind: |arrivals|::STEP_ELEMENT, id_or_index: 10u64 };
     let elem1_b: |arrivals|::ContentsStepRow = |arrivals|::ContentsStepRow { kind: |arrivals|::STEP_ELEMENT, id_or_index: 10u64 };
     let elem2: |arrivals|::ContentsStepRow = |arrivals|::ContentsStepRow { kind: |arrivals|::STEP_ELEMENT, id_or_index: 20u64 };
@@ -64,8 +62,7 @@ public machine arrivals_step_matching_and_bindings_test()
 
 public machine residence_storage_capture_and_liveness_test()
     satisfies PsiSemanticsDescriptorResidencesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Flow: pos 0 -> pos 1 (captures loc 0 into AddressContents loc 1) -> pos 2 (observes loc 1).
     let derivs: [|residences|::ResidenceDerivRow; 1] = [|residences|::ResidenceDerivRow { source_loc: 0u64, dest_loc: 1u64, is_capture: true }];
     let edges: [|residences|::ResidenceEdgeRow; 2] = [
@@ -129,8 +126,7 @@ public machine residence_storage_capture_and_liveness_test()
 
 public machine residence_edge_transport_kill_and_escape_test()
     satisfies PsiSemanticsDescriptorResidencesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Flow:
     // pos 0 (entry, loc 0) --edge with borrow binding 0->2 (kills 0)--> pos 1 (observes loc 2, may_escape=true) --> pos 2 (unobserved)
     let derivs: [|residences|::ResidenceDerivRow; 1] = [|residences|::ResidenceDerivRow { source_loc: 0u64, dest_loc: 0u64, is_capture: false }];
@@ -205,8 +201,7 @@ public machine residence_edge_transport_kill_and_escape_test()
 
 public machine flow_predecessors_csr_test()
     satisfies PsiSemanticsDescriptorResidencesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Diamond CFG over 4 nodes:
     //   0 -> [1, 2], 1 -> [3], 2 -> [3, ABSENT], 3 -> []
     let forward_offsets: [u64; 5] = [0u64, 2u64, 3u64, 5u64, 5u64];
@@ -234,8 +229,7 @@ public machine flow_predecessors_csr_test()
 
 public machine compact_reachable_flow_subgraph_test()
     satisfies PsiSemanticsDescriptorResidencesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Global graph (4 nodes): 0 -> [1], 1 -> [], 2 -> [3, 1], 3 -> [1].
     // Birth at node 2: reachable sorted order is [1, 2, 3] -> local [0, 1, 2].
     let global_offsets: [u64; 5] = [0u64, 1u64, 1u64, 3u64, 4u64];
@@ -324,8 +318,7 @@ public machine compact_reachable_flow_subgraph_test()
 
 public machine test_wired_all_descriptor_residences_entrypoints()
     satisfies PsiSemanticsDescriptorResidencesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // arrivals.omg through facade
     assert_true(|ep|::flow_source_has_exact_location(|arrivals|::SRC_LOCATION));
     assert_true(!|ep|::flow_source_has_exact_location(99u8));

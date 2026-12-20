@@ -8,8 +8,7 @@ public trait InhabitationTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -19,16 +18,14 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_record_sum_and_case_exclusions()
     satisfies InhabitationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 6 types:
     //   0 (id=1): false-seeded type -> ProvedEmpty
     //   1 (id=2): ordinary live type -> Unknown
@@ -122,8 +119,7 @@ public machine test_record_sum_and_case_exclusions()
 
 public machine test_cycles_and_validation_errors()
     satisfies InhabitationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable case_empty: [bool; 128];
 
     // Pure cycle without false seed (sparse IDs 10 <-> 20): stays Unknown!
@@ -211,8 +207,7 @@ public machine test_cycles_and_validation_errors()
 
 public machine test_repeated_fields_exclude_a_case_once()
     satisfies InhabitationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable types: [|inh|::TypeContractDesc; 4];
     types[0].id = 1u64;
     types[0].is_sum = true;
@@ -241,8 +236,7 @@ public machine test_repeated_fields_exclude_a_case_once()
 
 public machine test_seeded_sum_keeps_its_case_owner()
     satisfies InhabitationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable types: [|inh|::TypeContractDesc; 3];
     types[0].id = 1u64;
     types[0].is_sum = true;
@@ -278,8 +272,7 @@ public machine test_seeded_sum_keeps_its_case_owner()
 
 public machine test_excluded_cases_still_validate_later_fields()
     satisfies InhabitationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable types: [|inh|::TypeContractDesc; 3];
     types[0].id = 1u64;
     types[0].is_sum = true;
@@ -308,8 +301,7 @@ public machine test_excluded_cases_still_validate_later_fields()
 
 public machine test_cases_do_not_overlap_when_the_table_is_full()
     satisfies InhabitationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable types: [|inh|::TypeContractDesc; 3];
     types[0].id = 1u64;
     types[0].is_sum = true;
@@ -343,8 +335,7 @@ public machine test_cases_do_not_overlap_when_the_table_is_full()
 
 public machine test_sparse_type_lookup_preserves_original_positions()
     satisfies InhabitationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable types: [|inh|::TypeContractDesc; 5];
     types[0].id = 1u64;
     types[1].id = 3u64;
@@ -364,8 +355,7 @@ public machine test_sparse_type_lookup_preserves_original_positions()
 
 public machine test_first_and_last_link_propagate()
     satisfies InhabitationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable types: [|inh|::TypeContractDesc; 5];
     types[0].id = 1u64;
     types[1].id = 2u64;
@@ -396,8 +386,7 @@ public machine test_first_and_last_link_propagate()
         index: u64
     )
         requires index <= edges.length
-        terminates by edges.length - index
-    {
+        terminates by edges.length - index {
         transition index < edges.length {
             true -> {
                 edges[index].child_id = 4u64;
@@ -410,8 +399,7 @@ public machine test_first_and_last_link_propagate()
 
 public machine test_seed_mask_ends_at_the_sixty_fourth_case()
     satisfies InhabitationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable types: [|inh|::TypeContractDesc; 3];
     types[0].id = 1u64;
     types[0].is_sum = true;
@@ -434,8 +422,7 @@ public machine test_seed_mask_ends_at_the_sixty_fourth_case()
 
 public machine test_full_case_count_and_exclusion_queue()
     satisfies InhabitationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Type 64 has 128 cases, all requiring type 1. Types 2 through 63
     // depend on type 64 and themselves. The seed needs no queue slot,
     // so all 63 remaining types can have waiting dependents.
@@ -456,8 +443,7 @@ public machine test_full_case_count_and_exclusion_queue()
         index: u64
     )
         requires index <= types.length
-        terminates by types.length - index
-    {
+        terminates by types.length - index {
         transition index < types.length {
             true -> {
                 types[index].id = index + 1u64;
@@ -472,8 +458,7 @@ public machine test_full_case_count_and_exclusion_queue()
         index: u64
     )
         requires index <= edges.length
-        terminates by edges.length - index
-    {
+        terminates by edges.length - index {
         transition index < edges.length {
             true -> {
                 match {
@@ -501,8 +486,7 @@ public machine test_full_case_count_and_exclusion_queue()
 
 public machine test_unbounded_inhabitation_slices()
     satisfies InhabitationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 80 types (> MAX_TYPES 64), 300 sum cases (> MAX_CASES 128 and > u8::MAX 255),
     // and 377 owned field edges (> MAX_EDGES 256).
     // - Type 0 (id=1): false-seeded.
@@ -611,8 +595,7 @@ public machine test_unbounded_inhabitation_slices()
         index: u64
     )
         requires index <= types.length
-        terminates by types.length - index
-    {
+        terminates by types.length - index {
         transition index < types.length {
             true -> {
                 types[index].id = index + 1u64;
@@ -627,8 +610,7 @@ public machine test_unbounded_inhabitation_slices()
         index: u64
     )
         requires edges.length == 377u64 && index <= edges.length
-        terminates by edges.length - index
-    {
+        terminates by edges.length - index {
         transition index < edges.length {
             true -> {
                 match index < 77u64 {

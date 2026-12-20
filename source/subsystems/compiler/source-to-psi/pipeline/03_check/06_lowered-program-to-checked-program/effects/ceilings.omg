@@ -35,8 +35,7 @@ machine binary_search_u64_loop(
 ) -> bool
     requires lo <= hi
     requires hi <= sorted.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     match lo >= hi {
         true -> false,
         false -> {
@@ -66,8 +65,7 @@ machine is_strictly_increasing_loop(
 ) -> bool
     requires count <= row.length
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     match count == 0u64 {
         true -> true,
         false ->
@@ -90,8 +88,7 @@ machine find_service_decl_scan_loop(
 ) -> u64
     requires service_count <= services.length
     requires index <= service_count
-    terminates by service_count - index
-{
+    terminates by service_count - index {
     match index < service_count {
         false -> service_count,
         true ->
@@ -108,8 +105,7 @@ public machine find_service_decl(
     service_count: u64,
     target_id: u64
 ) -> u64
-    requires service_count <= services.length
-{
+    requires service_count <= services.length {
     let dense_hit: bool = match target_id > 0u64 && target_id <= service_count {
         true -> services[target_id - 1u64].id == target_id,
         false -> false
@@ -132,8 +128,7 @@ machine check_parents_in_row_loop(
     requires count <= 1048576u64
     requires offset <= count
     requires row_count <= row.length
-    terminates by count - offset
-{
+    terminates by count - offset {
     match offset < count {
         false -> true,
         true -> {
@@ -162,8 +157,7 @@ machine validate_service_entries_loop(
     requires service_count <= services.length
     requires row_count <= row.length
     requires index <= row_count
-    terminates by row_count - index
-{
+    terminates by row_count - index {
     match index < row_count {
         false -> SERVICE_ROW_OK,
         true -> {
@@ -202,8 +196,7 @@ public machine validate_service_row(
     check_parents: bool
 ) -> u64
     requires service_count <= services.length
-    requires row_count <= row.length
-{
+    requires row_count <= row.length {
     match row_count == 0u64 {
         true -> SERVICE_ROW_OK,
         false ->
@@ -228,8 +221,7 @@ machine collect_excess_loop(
     requires contributes_count <= contributes.length
     requires index <= contributes_count
     requires written <= out_outside.length
-    terminates by contributes_count - index
-{
+    terminates by contributes_count - index {
     match index < contributes_count {
         false -> CeilingCheckOut { ok: !any_excess, outside_count: written },
         true -> {
@@ -265,8 +257,7 @@ public machine check_ceiling_excess(
     out_outside: @mutable [u64]
 ) -> CeilingCheckOut
     requires ceiling_count <= ceiling.length
-    requires contributes_count <= contributes.length
-{
+    requires contributes_count <= contributes.length {
     match axis == AXIS_SUSPENSION || axis == AXIS_BLOCKING || axis == AXIS_TERMINATION {
         true ->
             match callee_flag && !caller_flag {

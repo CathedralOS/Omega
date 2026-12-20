@@ -15,8 +15,7 @@ public machine verify_homes_disjoint(
     linear_places: @[u64],
     structural_places: @[u64]
 ) -> bool
-    reaches none
-{
+    reaches none {
     |cd|::verify_homes_disjoint(linear_places, structural_places)
 }
 
@@ -27,8 +26,7 @@ public machine classify_retire_home(
     has_packed_array: bool,
     is_retired_packed_array: bool
 ) -> u8
-    reaches none
-{
+    reaches none {
     |cd|::classify_retire_home(has_structural_value, has_linear_home, is_removed_structural, has_packed_array, is_retired_packed_array)
 }
 
@@ -40,8 +38,7 @@ public machine frontier_contains(
     target_entry_id: u64
 ) -> bool
     requires base_count <= base_entries.length && delta_count <= delta_entries.length
-    reaches none
-{
+    reaches none {
     |cd|::frontier_contains(base_entries, base_count, delta_entries, delta_count, target_entry_id)
 }
 
@@ -90,8 +87,7 @@ public machine destination_frontier_is_vacant_slice(
     len: u64,
     place_id: u64
 ) -> bool
-    requires len <= rows.length
-{
+    requires len <= rows.length {
     |sr|::destination_frontier_is_vacant_slice(rows, len, place_id)
 }
 
@@ -102,8 +98,7 @@ public machine frontier_matches_expected_for_place_slices(
     expected: @[|sr|::ReturnFrontierRow],
     expected_len: u64
 ) -> |sr|::FrontierMatchResult
-    requires live_len <= live.length && expected_len <= expected.length
-{
+    requires live_len <= live.length && expected_len <= expected.length {
     |sr|::frontier_matches_expected_for_place_slices(live, live_len, source_place, expected, expected_len)
 }
 
@@ -112,8 +107,7 @@ public machine cleanup_touches_source_slice(
     action_count: u64,
     source_place: u64
 ) -> bool
-    requires action_count <= action_places.length
-{
+    requires action_count <= action_places.length {
     |sr|::cleanup_touches_source_slice(action_places, action_count, source_place)
 }
 
@@ -140,8 +134,7 @@ public machine prepare_successor_arguments_slice(
     args: @[|td|::EdgeStructArg],
     count: u64
 ) -> |td|::SuccessorSelection
-    requires count <= args.length
-{
+    requires count <= args.length {
     |td|::prepare_successor_arguments_slice(args, count)
 }
 
@@ -160,8 +153,7 @@ public machine holds_frontier_lower_bound_slices(
     live_claims: @[u64],
     live_len: u64
 ) -> bool
-    requires bound_len <= lower_bound.length && live_len <= live_claims.length
-{
+    requires bound_len <= lower_bound.length && live_len <= live_claims.length {
     |td|::holds_frontier_lower_bound_slices(lower_bound, bound_len, live_claims, live_len)
 }
 
@@ -171,8 +163,7 @@ public machine holds_frontier_lower_bound_sorted_slices(
     live_claims: @[u64],
     live_len: u64
 ) -> bool
-    requires bound_len <= lower_bound.length && live_len <= live_claims.length
-{
+    requires bound_len <= lower_bound.length && live_len <= live_claims.length {
     |td|::holds_frontier_lower_bound_sorted_slices(lower_bound, bound_len, live_claims, live_len)
 }
 
@@ -192,8 +183,7 @@ public machine collect_external_completion_demands(
     sites: @[|td|::ExternalCompletionSite],
     out_demands: @mutable [|td|::ExternalCompletionDemand]
 ) -> |td|::ExitSiteCollectionResult
-    ensures result.demand_count <= out_demands.length
-{
+    ensures result.demand_count <= out_demands.length {
     |td|::collect_external_completion_demands(require_all_exit_sites, module_has_external_completion_boundary, sites, out_demands)
 }
 

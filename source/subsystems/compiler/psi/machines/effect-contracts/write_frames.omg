@@ -90,8 +90,7 @@ machine path_fields_less_loop(
     idx: u8
 ) -> bool
     requires idx <= a.depth
-    terminates by a.depth - idx
-{
+    terminates by a.depth - idx {
     transition idx >= a.depth || idx >= b.depth {
         true -> {
             a.depth < b.depth
@@ -127,8 +126,7 @@ machine path_prefix_match_loop(
     idx: u8
 ) -> bool
     requires idx <= prefix.depth
-    terminates by prefix.depth - idx
-{
+    terminates by prefix.depth - idx {
     transition idx >= prefix.depth {
         true -> true,
         false -> {
@@ -156,8 +154,7 @@ machine insert_sorted_path_step(
     key: WritePath
 ) -> u64
     requires j < paths.length
-    terminates by j
-{
+    terminates by j {
     transition j == 0u64 {
         true -> {
             paths[0u64] = key;
@@ -185,8 +182,7 @@ machine sift_down_paths(
     root_index: u64
 )
     requires heap_len <= paths.length && root_index < heap_len
-    terminates by heap_len - root_index
-{
+    terminates by heap_len - root_index {
     let tail_count: u64 = heap_len - root_index;
     transition tail_count > root_index + 1u64 {
         true -> {
@@ -222,8 +218,7 @@ machine build_paths_heap(
     remaining: u64
 )
     requires count <= paths.length && remaining <= count
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
@@ -239,8 +234,7 @@ machine extract_paths_heap(
     heap_len: u64
 )
     requires heap_len <= paths.length
-    terminates by heap_len
-{
+    terminates by heap_len {
     transition heap_len > 1u64 {
         true -> {
             let last_index: u64 = heap_len - 1u64;
@@ -258,8 +252,7 @@ machine sort_paths_heapsort(
     paths: @mutable [WritePath],
     len: u64
 )
-    requires len <= paths.length
-{
+    requires len <= paths.length {
     match len <= 1u64 {
         true -> {},
         false -> {
@@ -280,8 +273,7 @@ machine minimize_sorted_paths_loop(
     requires w > 0u64
     requires r <= len
     ensures result <= len
-    terminates by len - r
-{
+    terminates by len - r {
     transition r >= len {
         true -> w,
         false -> {
@@ -304,8 +296,7 @@ public machine normalize_write_frame_paths(
     len: u64
 ) -> u64
     requires len <= paths.length
-    ensures result <= len
-{
+    ensures result <= len {
     transition len <= 1u64 || is_normalized_write_frame_paths(@paths[..], len) {
         true -> len,
         false -> {
@@ -322,8 +313,7 @@ machine is_norm_paths_loop(
 ) -> bool
     requires len <= paths.length
     requires idx < len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx + 1u64 >= len {
         true -> true,
         false -> {
@@ -341,8 +331,7 @@ public machine is_normalized_write_frame_paths(
     paths: @[WritePath],
     len: u64
 ) -> bool
-    requires len <= paths.length
-{
+    requires len <= paths.length {
     transition len <= 1u64 {
         true -> true,
         false -> is_norm_paths_loop(paths, 0u64, len)
@@ -440,8 +429,7 @@ machine record_evaluated_write(
     pass: u8
 ) -> EvaluationPass
     requires count <= output.length
-    ensures result.count <= output.length
-{
+    ensures result.count <= output.length {
     transition {
         candidate.depth > MAX_PATH_FIELDS -> EvaluationPass { is_opaque: true, .. },
         pass > 0u8 && candidate.depth != pass - 1u8 -> EvaluationPass { count: count, .. },
@@ -470,8 +458,7 @@ machine record_concrete_writes(
 ) -> EvaluationPass
     requires position <= paths.length && count <= output.length
     ensures result.count <= output.length
-    terminates by paths.length - position
-{
+    terminates by paths.length - position {
     transition position < paths.length {
         false -> EvaluationPass { count: count, .. },
         true -> {
@@ -494,8 +481,7 @@ machine apply_callee_paths_loop(
 ) -> EvaluationPass
     requires position <= paths.length && count <= output.length
     ensures result.count <= output.length
-    terminates by paths.length - position
-{
+    terminates by paths.length - position {
     let target: WriteFrameTarget = mapping.target;
     transition {
         position >= paths.length -> EvaluationPass { count: count, .. },
@@ -532,8 +518,7 @@ machine eval_mappings_loop(
 ) -> EvaluationPass
     requires position <= mappings.length && count <= output.length
     ensures result.count <= output.length
-    terminates by mappings.length - position
-{
+    terminates by mappings.length - position {
     let opaque: EvaluationPass = EvaluationPass { is_opaque: true, .. };
     transition position < mappings.length {
         false -> EvaluationPass { count: count, .. },
@@ -588,8 +573,7 @@ machine evaluate_pass(
 ) -> EvalWriteFrameResult
     requires count <= output.length
     requires pass <= MAX_PATH_FIELDS + 1u8
-    terminates by MAX_PATH_FIELDS + 1u8 - pass
-{
+    terminates by MAX_PATH_FIELDS + 1u8 - pass {
     let initial: EvaluationPass = record_concrete_writes(concrete, 0u64, output, count, pass);
     let result: EvaluationPass = match initial.is_opaque || initial.overflow {
         true -> initial,
@@ -621,8 +605,7 @@ public machine evaluate_write_frame_dependency(
     out_paths: @mutable [WritePath]
 ) -> EvalWriteFrameResult
     requires concrete_count <= concrete_paths.length
-    requires map_count <= mappings.length
-{
+    requires map_count <= mappings.length {
     transition is_opaque {
         true -> EvalWriteFrameResult { is_opaque: true, .. },
         false ->
@@ -655,8 +638,7 @@ machine validate_published_mappings(
     outside_telescope: bool
 ) -> u8
     requires position <= mappings.length
-    terminates by mappings.length - position
-{
+    terminates by mappings.length - position {
     transition {
         position >= mappings.length ->
             match outside_telescope {
@@ -678,8 +660,7 @@ public machine validate_published_write_frame_dependency(
     parameter_count: u64
 ) -> u8
     requires path_count <= paths.length
-    requires map_count <= mappings.length
-{
+    requires map_count <= mappings.length {
     transition {
         is_opaque -> WF_OK,
         !is_normalized_write_frame_paths(paths, path_count) -> WF_ERR_NOT_NORMALIZED,
@@ -754,8 +735,7 @@ machine insert_sorted_mapping_step(
     key: WriteFrameBinderMapping
 ) -> u64
     requires j < mappings.length
-    terminates by j
-{
+    terminates by j {
     transition j == 0u64 {
         true -> {
             mappings[0u64] = key;
@@ -783,8 +763,7 @@ machine sift_down_mappings(
     root_index: u64
 )
     requires heap_len <= mappings.length && root_index < heap_len
-    terminates by heap_len - root_index
-{
+    terminates by heap_len - root_index {
     let tail_count: u64 = heap_len - root_index;
     transition tail_count > root_index + 1u64 {
         true -> {
@@ -820,8 +799,7 @@ machine build_mappings_heap(
     remaining: u64
 )
     requires count <= mappings.length && remaining <= count
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
@@ -837,8 +815,7 @@ machine extract_mappings_heap(
     heap_len: u64
 )
     requires heap_len <= mappings.length
-    terminates by heap_len
-{
+    terminates by heap_len {
     transition heap_len > 1u64 {
         true -> {
             let last_index: u64 = heap_len - 1u64;
@@ -856,8 +833,7 @@ machine sort_mappings_heapsort(
     mappings: @mutable [WriteFrameBinderMapping],
     len: u64
 )
-    requires len <= mappings.length
-{
+    requires len <= mappings.length {
     match len <= 1u64 {
         true -> {},
         false -> {
@@ -878,8 +854,7 @@ machine dedup_mappings_loop(
     requires w > 0u64
     requires r <= len
     ensures result <= len
-    terminates by len - r
-{
+    terminates by len - r {
     transition r >= len {
         true -> w,
         false -> {
@@ -903,8 +878,7 @@ machine is_strictly_increasing_mappings_loop(
 ) -> bool
     requires len <= mappings.length
     requires idx < len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx + 1u64 >= len {
         true -> true,
         false ->
@@ -919,8 +893,7 @@ public machine is_strictly_increasing_mappings(
     mappings: @[WriteFrameBinderMapping],
     len: u64
 ) -> bool
-    requires len <= mappings.length
-{
+    requires len <= mappings.length {
     transition len <= 1u64 {
         true -> true,
         false -> is_strictly_increasing_mappings_loop(mappings, 0u64, len)
@@ -932,8 +905,7 @@ public machine normalize_write_frame_mappings(
     len: u64
 ) -> u64
     requires len <= mappings.length
-    ensures result <= len
-{
+    ensures result <= len {
     transition len <= 1u64 || is_strictly_increasing_mappings(@mappings[..], len) {
         true -> len,
         false -> {
@@ -958,8 +930,7 @@ machine covered_in_row(
     span: u64
 ) -> bool
     requires start <= paths.length && span <= paths.length - start
-    terminates by span
-{
+    terminates by span {
     transition span == 0u64 {
         true -> {
             start > 0u64 && (!strict || paths[start - 1u64].depth < candidate.depth) && path_covers(paths[start - 1u64], candidate)
@@ -988,8 +959,7 @@ machine has_shorter_prefix(
     position: u64
 ) -> bool
     requires position <= paths.length
-    terminates by paths.length - position
-{
+    terminates by paths.length - position {
     transition {
         position == paths.length -> false,
         paths[position].depth < candidate.depth && path_covers(paths[position], candidate) -> true,
@@ -1008,8 +978,7 @@ machine retain_uncovered(
 ) -> u64
     requires kept <= read && read <= destination.length
     ensures result <= destination.length
-    terminates by destination.length - read
-{
+    terminates by destination.length - read {
     transition read >= destination.length {
         true -> kept,
         false -> {
@@ -1044,8 +1013,7 @@ machine join_paths(
 ) -> JoinedCount
     requires count <= destination.length
     requires position <= source.length
-    terminates by source.length - position
-{
+    terminates by source.length - position {
     transition position == source.length {
         true -> JoinedCount { count: count, .. },
         false -> {
@@ -1070,8 +1038,7 @@ machine contains_mapping(
     span: u64
 ) -> bool
     requires start <= mappings.length && span <= mappings.length - start
-    terminates by span
-{
+    terminates by span {
     transition span == 0u64 {
         true -> false,
         false -> {
@@ -1101,8 +1068,7 @@ machine join_mappings(
 ) -> JoinedCount
     requires count <= destination.length
     requires position <= source.length
-    terminates by source.length - position
-{
+    terminates by source.length - position {
     transition position == source.length {
         true -> JoinedCount { count: count, .. },
         false -> {
@@ -1134,8 +1100,7 @@ public machine join_write_frame_dependency(
     requires destination_count <= destination_paths.length
     requires destination_mapping_count <= destination_mappings.length
     requires source_count <= source_paths.length
-    requires source_mapping_count <= source_mappings.length
-{
+    requires source_mapping_count <= source_mappings.length {
     let opaque: JoinWriteFrameResult = JoinWriteFrameResult { is_opaque: true, .. };
     transition destination_opaque || source_opaque {
         true -> opaque,

@@ -8,16 +8,14 @@ public trait LayoutValidationTests {
 public data LayoutValidationTestFn = machine() crashes? Trap;
 
 public machine run_layout_validation_test<const Test: LayoutValidationTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -28,8 +26,7 @@ machine assert_true(
 
 public machine test_derive_block_order_fallthrough_and_jump_coalescing()
     satisfies LayoutValidationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Entry block 10 conditionally branches to 30 (taken) and falls through to 20.
     // Block 20 jumps to 40 (in-degree 1 -> coalesced right after 20).
     // Block 30 returns, block 40 returns.
@@ -90,8 +87,7 @@ public machine test_derive_block_order_fallthrough_and_jump_coalescing()
 
 public machine test_derive_order_rejects_invalid_shapes_and_checked_delta()
     satisfies LayoutValidationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Fallthrough into entry block must fail closed
     let bad_nodes: [|lv|::BlockGraphNode; 2] = [
         |lv|::BlockGraphNode {

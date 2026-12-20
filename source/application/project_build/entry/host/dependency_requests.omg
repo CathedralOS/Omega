@@ -72,8 +72,7 @@ machine source_at(
     found: Source
 ) -> Source
     requires index <= sites.length
-    terminates by sites.length - index
-{
+    terminates by sites.length - index {
     transition index == sites.length {
         true -> found,
         false -> {
@@ -109,8 +108,7 @@ machine empty_record(
         index: u64
     ) -> bool
         requires index <= vm.cell_count && vm.cell_count <= vm.cells.length
-        terminates by vm.cell_count - index
-    {
+        terminates by vm.cell_count - index {
         transition {
             index == vm.cell_count -> true,
             vm.cells[index].root_id == place.root_id && |storage|::path_equal(vm.cells[index].path, place.path) -> false,
@@ -151,8 +149,7 @@ public machine retain(
         index: u64
     ) -> bool
         requires index <= output.length
-        terminates by output.length - index
-    {
+        terminates by output.length - index {
         transition index == output.length {
             true -> true,
             false -> {

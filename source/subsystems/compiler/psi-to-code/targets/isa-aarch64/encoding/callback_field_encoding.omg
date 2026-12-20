@@ -16,8 +16,7 @@ machine append_instruction_word(
     instruction_word: u32
 ) -> |immediate_offset|::AppendBytesResult
     requires position <= output.length
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     match output.length >= 4u64 && position <= output.length - 4u64 {
         true -> {
             let encoded: [u8; 4] = |codec|::u32_to_le_bytes(instruction_word);
@@ -38,8 +37,7 @@ machine encode_memory_word(
     access_size: u64,
     is_load: bool
 ) -> OptInstructionWord
-    requires register <= 30u8 && base_register <= 30u8
-{
+    requires register <= 30u8 && base_register <= 30u8 {
     let registers_field: u32 = ((base_register as u32) << 5u32) | (register as u32);
     let valid_power_size: bool = access_size == 1u64 || access_size == 2u64 || access_size == 4u64 || access_size == 8u64;
     transition valid_power_size {
@@ -91,8 +89,7 @@ machine load_container_bytes_loop(
     requires position <= output.length && result_register <= 30u8 && temporary_register <= 30u8 && root_register <= 30u8
     requires byte_count <= 8u64 && byte_index <= byte_count
     ensures result.next_len <= output.length
-    terminates by byte_count - byte_index
-{
+    terminates by byte_count - byte_index {
     transition byte_index < byte_count {
         true -> {
             transition base_offset > 18446744073709551615u64 - byte_index {
@@ -145,8 +142,7 @@ machine load_container(
 ) -> |immediate_offset|::AppendBytesResult
     requires position <= output.length && result_register <= 30u8 && temporary_register <= 30u8 && root_register <= 30u8
     requires byte_count >= 1u64 && byte_count <= 8u64
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     let is_power_size: bool = byte_count == 1u64 || byte_count == 2u64 || byte_count == 4u64 || byte_count == 8u64;
     transition is_power_size {
         true -> {
@@ -178,8 +174,7 @@ machine store_container_bytes_loop(
     requires position <= output.length && source_register <= 30u8 && root_register <= 30u8
     requires byte_count <= 8u64 && byte_index <= byte_count
     ensures result.next_len <= output.length
-    terminates by byte_count - byte_index
-{
+    terminates by byte_count - byte_index {
     transition byte_index < byte_count {
         true -> {
             transition base_offset > 18446744073709551615u64 - byte_index {
@@ -234,8 +229,7 @@ machine store_container(
 ) -> |immediate_offset|::AppendBytesResult
     requires position <= output.length && source_register <= 30u8 && root_register <= 30u8
     requires byte_count >= 1u64 && byte_count <= 8u64
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     let is_power_size: bool = byte_count == 1u64 || byte_count == 2u64 || byte_count == 4u64 || byte_count == 8u64;
     transition is_power_size {
         true -> {
@@ -259,8 +253,7 @@ public machine append_aarch64_callback_field_fragment(
     placement: |scalar_fragments|::LayoutPlacementReport
 ) -> |immediate_offset|::AppendBytesResult
     requires position <= output.length
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     let invalid_registers: bool = source_register > 30u8 || root_register > 30u8 || fragment_register > 30u8 || container_register > 30u8 || source_register == root_register
         || source_register == fragment_register || source_register == container_register || root_register == fragment_register || root_register == container_register
         || fragment_register == container_register;

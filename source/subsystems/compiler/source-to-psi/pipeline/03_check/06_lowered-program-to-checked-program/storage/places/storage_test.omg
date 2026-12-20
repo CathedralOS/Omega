@@ -16,8 +16,7 @@ machine assert_true(
     cond: bool
 )
     ensures cond
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -29,8 +28,7 @@ machine assert_true(
 // 1. Place lineage resolution (multi-step projection reversed root-to-leaf, cycle & OOB refusal).
 public machine test_resolve_lineage_and_cycle_rejection()
     satisfies StorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let places: [|lin|::PlaceOrigin; 5] = [
         |lin|::PlaceOrigin {
             kind: |lin|::PLACE_ROOT,
@@ -81,8 +79,7 @@ public machine test_resolve_lineage_and_cycle_rejection()
 // 2. Conservative overlap across single-address fast paths and multi-address CSR families.
 public machine test_overlap_single_and_family_partitioning()
     satisfies StorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_fields: |lin|::OverlappingFields = |lin|::OverlappingFields { field_count: 0u64, edge_count: 0u64 };
     let empty_f_off: [u64; 1] = [0u64];
     let empty_f_sib: [u64; 1] = [0u64];
@@ -364,8 +361,7 @@ public machine test_overlap_single_and_family_partitioning()
 // 3. Two-pass CSR StorageBoundaries::form and strict ordering refusal.
 public machine test_storage_boundaries_csr_and_order_checks()
     satisfies StorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let origins: [|lin|::BoundaryOrigin; 7] = [
         |lin|::BoundaryOrigin {
             kind: |lin|::ORIGIN_OTHER,
@@ -499,8 +495,7 @@ public machine test_storage_boundaries_csr_and_order_checks()
 //    and continued shape validation after a match.
 public machine test_leaf_walk_memoized_inline_shortcut_and_validation()
     satisfies StorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let fields: [|lf|::FieldDecl; 7] = [
         |lf|::FieldDecl {
             field_id: 0u64,
@@ -720,8 +715,7 @@ public machine test_leaf_walk_memoized_inline_shortcut_and_validation()
 // 5. Projected-callable CSR origin-flow worklist and O(P) stamped backward liveness BFS.
 public machine test_projected_callable_origin_worklist_and_backward_liveness()
     satisfies StorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Flow graph (5 nodes): 0 -> 1 -> 2 -> 3, 2 -> 1 (cycle), 4 -> 3
     // Seeds: node 0 has origin bit 0 (1), node 4 has origin bit 1 (2).
     let edge_offsets: [u32; 6] = [0u32, 1u32, 2u32, 4u32, 4u32, 5u32];
@@ -794,8 +788,7 @@ public machine test_projected_callable_origin_worklist_and_backward_liveness()
 // 6. O(N + M) sorted origin-set union merge fast paths and interleaved deduplication.
 public machine test_sorted_origin_set_union_merge()
     satisfies StorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_set: [u32; 1] = [0u32];
     let dst_initial: [u32; 3] = [2u32, 6u32, 10u32];
     let subset_src: [u32; 2] = [2u32, 10u32];
@@ -861,8 +854,7 @@ public machine test_sorted_origin_set_union_merge()
 
 public machine test_projected_callable_origin_worklist_fails_closed_on_bad_csr_and_oob_target()
     satisfies StorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Reversed CSR offsets (edge_start > edge_end) must return non-zero instead of silently succeeding.
     let bad_rev_offsets: [u32; 3] = [1u32, 0u32, 1u32];
     let edges_ok: [u32; 1] = [1u32];
@@ -1073,8 +1065,7 @@ public machine test_projected_callable_origin_worklist_fails_closed_on_bad_csr_a
 
 public machine test_wired_stage06_storage_subpackages()
     satisfies StorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. backing (`stage06_storage_backing`)
     assert_true(|se|::backing_is_plain_byte_element(false, false, true, true, false, 8u64));
     assert_true(!|se|::backing_is_plain_byte_element(false, false, true, true, false, 16u64));
@@ -1146,8 +1137,7 @@ machine fill_80_node_origin_chain(
 )
     requires offsets.length == 81u64 && targets.length == 79u64 && masks.length == 80u64 && in_wl.length == 80u64
     requires i <= 80u64
-    terminates by 80u64 - i
-{
+    terminates by 80u64 - i {
     transition i < 80u64 {
         false -> {
             offsets[80u64] = 79u32;
@@ -1174,8 +1164,7 @@ machine fill_80_node_origin_chain(
 
 public machine test_origin_graph_worklist_beyond_64_nodes()
     satisfies StorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 80-node flow chain 0 -> 1 -> ... -> 79 (exceeding the old 64-node cap).
     mutable offsets: [u32; 81];
     mutable targets: [u32; 79];
@@ -1201,8 +1190,7 @@ machine fill_70_deep_record_chain(
     requires decls.length >= 70u64
     requires fields.length >= 69u64
     requires index <= 70u64
-    terminates by 70u64 - index
-{
+    terminates by 70u64 - index {
     transition index < 70u64 {
         false -> {},
         true -> {
@@ -1249,8 +1237,7 @@ machine fill_70_deep_record_chain(
 
 public machine test_leaves_into_beyond_64_depth_and_fail_closed()
     satisfies StorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable decls: [|lf|::TypeDecl; 70];
     mutable fields: [|lf|::FieldDecl; 69];
     fill_70_deep_record_chain(@mutable decls[..], @mutable fields[..], 0u64);
@@ -1331,8 +1318,7 @@ public machine test_leaves_into_beyond_64_depth_and_fail_closed()
 
 public machine test_inline_bitset_inline_and_spill_twins()
     satisfies StorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Inline fast path (<= 64): spill buffer stays untouched even if pre-filled with sentinel.
     mutable spill: [u64; 4] = [999u64, 999u64, 999u64, 999u64];
     let b0: |bs|::InlineBitsetHeader = |se|::places_inline_bitset_new();
@@ -1413,8 +1399,7 @@ data LargeProjectedCallablesScratch {
 
 public machine test_lifted_projected_callables_1200_blocks_4800_positions()
     satisfies StorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable scratch: LargeProjectedCallablesScratch;
     fill_1200_blocks(
         @mutable scratch.block_term_pos[..],
@@ -1503,8 +1488,7 @@ public machine test_lifted_projected_callables_1200_blocks_4800_positions()
         requires pred_offsets.length == 1201u64 && pred_blocks.length == 1199u64
         requires edge_offsets.length == 1201u64 && edge_targets.length == 1199u64
         requires origin_masks.length == 1200u64 && in_worklist.length == 1200u64 && idx <= 1200u64
-        terminates by 1200u64 - idx
-    {
+        terminates by 1200u64 - idx {
         transition idx < 1200u64 {
             false -> {},
             true -> {

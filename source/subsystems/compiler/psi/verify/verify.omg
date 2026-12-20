@@ -525,8 +525,7 @@ machine collect_machine_ids(
     index: u64
 )
     requires index <= ids.length && ids.length <= 128u64
-    terminates by ids.length - index
-{
+    terminates by ids.length - index {
     transition index < ids.length {
         true -> {
             ids[index] = program.machines[index].id;
@@ -547,8 +546,7 @@ machine audit_machine_operations(
     native_admission: bool
 ) -> BodyAuditTotals
     requires operation_offset <= operation_count
-    terminates by operation_count - operation_offset
-{
+    terminates by operation_count - operation_offset {
     transition operation_offset == operation_count {
         true -> BodyAuditTotals {
                 ok: true,
@@ -632,8 +630,7 @@ machine audit_machine_cfg(
         i: u64
     ) -> bool
         requires i <= rows.length
-        terminates by rows.length - i
-    {
+        terminates by rows.length - i {
         transition {
             i == rows.length -> true,
             i > 0 && rows[i - 1].id >= rows[i].id -> false,
@@ -650,8 +647,7 @@ machine audit_machine_cfg(
         i: u64
     ) -> bool
         requires i <= rows.length
-        terminates by rows.length - i
-    {
+        terminates by rows.length - i {
         transition i < rows.length {
             false -> true,
             true -> {
@@ -738,8 +734,7 @@ machine audit_all_machines(
     ) -> BodyAuditTotals
         requires machine_count <= 128u64
         requires machine_index <= machine_count
-        terminates by machine_count - machine_index
-    {
+        terminates by machine_count - machine_index {
         transition machine_index == machine_count {
             true ->
                 BodyAuditTotals {
@@ -815,8 +810,7 @@ public machine verify_machine_control_graph(
 ) -> |refusals|::AspectVerifyOutcome
     requires block_count <= 64u64
     requires block_count <= sorted_block_ids.length
-    requires block_count <= successor_masks.length
-{
+    requires block_count <= successor_masks.length {
     let status: u32 = |control_graph|::validate_control_graph(sorted_block_ids, entry_block_id, successor_masks, block_count);
     transition status == |control_graph|::ERR_OK {
         true -> |refusals|::AspectVerifyOutcome::Admitted,

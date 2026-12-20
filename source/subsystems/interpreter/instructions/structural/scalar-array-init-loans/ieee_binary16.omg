@@ -7,8 +7,7 @@
 machine highest_set_bit_low10(
     fraction_bits: u32
 ) -> u32
-    ensures result <= 9u32
-{
+    ensures result <= 9u32 {
     let m0: u32 = fraction_bits & 0x03ffu32;
     match (m0 & 0x0300u32) != 0u32 {
         true ->
@@ -50,8 +49,7 @@ machine round_nearest_even_shift(
     requires shift_amount >= 13u32
     requires shift_amount <= 24u32
     requires raw_value <= 0x0100_0000u32
-    ensures result <= 0x0800u32
-{
+    ensures result <= 0x0800u32 {
     let halfway: u32 = 1u32 << (shift_amount - 1u32);
     let retained: u32 = raw_value >> shift_amount;
     let rounded_numerator: u32 = (raw_value + (halfway - 1u32)) + (retained & 1u32);
@@ -65,8 +63,7 @@ machine round_subnormal_half(
     requires fraction_bits <= 0x007f_ffffu32
     requires biased_exponent >= 102u32
     requires biased_exponent <= 112u32
-    ensures result <= 0x0800u32
-{
+    ensures result <= 0x0800u32 {
     let subnormal_shift: u32 = 126u32 - biased_exponent;
     round_nearest_even_shift(0x0080_0000u32 | fraction_bits, subnormal_shift)
 }

@@ -82,23 +82,20 @@ public data Symbol [copy] {
 
 public machine symbol_handle_invalid(
 ) -> SymbolHandle
-    reaches none
-{
+    reaches none {
     SymbolHandle { raw: HANDLE_INVALID }
 }
 
 public machine symbol_handle_is_valid(
     h: SymbolHandle
 ) -> bool
-    reaches none
-{
+    reaches none {
     h.raw != HANDLE_INVALID
 }
 
 public machine symbol_name_handle_invalid(
 ) -> SymbolNameHandle
-    reaches none
-{
+    reaches none {
     SymbolNameHandle { raw: HANDLE_INVALID }
 }
 
@@ -106,15 +103,13 @@ public machine source_span_eq(
     a: SourceSpan,
     b: SourceSpan
 ) -> bool
-    reaches none
-{
+    reaches none {
     a.source_id == b.source_id && a.start == b.start && a.end == b.end
 }
 
 public machine symbol_default(
 ) -> Symbol
-    reaches none
-{
+    reaches none {
     Symbol {
         parent: symbol_handle_invalid(),
         declaration_owner: symbol_handle_invalid(),
@@ -143,8 +138,7 @@ public data SymbolName [copy] {
 
 public machine symbol_name_missing(
 ) -> SymbolName
-    reaches none
-{
+    reaches none {
     SymbolName {
         storage_kind: NAME_MISSING,
         text_start: 0u32,
@@ -156,8 +150,7 @@ public machine symbol_name_missing(
 public machine symbol_name_source(
     span: SourceSpan
 ) -> SymbolName
-    reaches none
-{
+    reaches none {
     SymbolName {
         storage_kind: NAME_SOURCE,
         text_start: 0u32,
@@ -171,8 +164,7 @@ public machine symbol_name_source_slice(
     text_len: u32,
     span: SourceSpan
 ) -> SymbolName
-    reaches none
-{
+    reaches none {
     SymbolName {
         storage_kind: NAME_SOURCE_SLICE,
         text_start: text_start,
@@ -186,8 +178,7 @@ public machine symbol_name_owned_source(
     text_len: u32,
     span: SourceSpan
 ) -> SymbolName
-    reaches none
-{
+    reaches none {
     SymbolName {
         storage_kind: NAME_OWNED_SOURCE,
         text_start: text_start,
@@ -200,8 +191,7 @@ public machine symbol_name_owned(
     text_start: u32,
     text_len: u32
 ) -> SymbolName
-    reaches none
-{
+    reaches none {
     SymbolName {
         storage_kind: NAME_OWNED,
         text_start: text_start,
@@ -213,24 +203,21 @@ public machine symbol_name_owned(
 public machine symbol_name_has_spelling(
     name: SymbolName
 ) -> bool
-    reaches none
-{
+    reaches none {
     name.storage_kind != NAME_SOURCE
 }
 
 public machine symbol_name_has_source_span(
     name: SymbolName
 ) -> bool
-    reaches none
-{
+    reaches none {
     name.storage_kind == NAME_SOURCE || name.storage_kind == NAME_SOURCE_SLICE || name.storage_kind == NAME_OWNED_SOURCE
 }
 
 machine is_retained_source_spelling(
     kind: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     kind == NAME_SOURCE_SLICE || kind == NAME_OWNED_SOURCE
 }
 
@@ -242,12 +229,12 @@ machine text_spans_eq(
     sb: u64,
     lb: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition la == lb && sa <= buf_a.length && la <= buf_a.length - sa && sb <= buf_b.length && lb <= buf_b.length - sb {
         true -> walk(buf_a, sa, buf_b, sb, la, 0u64),
         _ -> false
     }
+
     machine walk(
         buf_a: @[u8],
         sa: u64,
@@ -258,8 +245,7 @@ machine text_spans_eq(
     ) -> bool
         requires sa <= buf_a.length, len <= buf_a.length - sa, sb <= buf_b.length, len <= buf_b.length - sb, byte_index <= len
         reaches none
-        terminates by len - byte_index
-    {
+        terminates by len - byte_index {
         transition byte_index < len {
             true -> {
                 transition buf_a[sa + byte_index] == buf_b[sb + byte_index] {
@@ -280,8 +266,7 @@ public machine symbol_name_eq(
     b: SymbolName,
     buf_b: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition {
         is_retained_source_spelling(a.storage_kind) && is_retained_source_spelling(b.storage_kind) ->
             (source_span_eq(a.source_span, b.source_span) && text_spans_eq(

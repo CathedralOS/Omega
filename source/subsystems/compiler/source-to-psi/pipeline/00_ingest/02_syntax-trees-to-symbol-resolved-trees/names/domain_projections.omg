@@ -35,16 +35,14 @@ public data SinglePublisherVerdict [copy] {
 
 public machine sym_key_invalid(
 ) -> SymKey
-    reaches none
-{
+    reaches none {
     SymKey { arena_index: 0u32, generation: 0u32 }
 }
 
 public machine sym_key_is_valid(
     key: SymKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     key.generation != 0u32
 }
 
@@ -52,8 +50,7 @@ public machine sym_key_lt(
     a: SymKey,
     b: SymKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     a.arena_index < b.arena_index || (a.arena_index == b.arena_index && a.generation < b.generation)
 }
 
@@ -61,16 +58,14 @@ public machine sym_key_eq(
     a: SymKey,
     b: SymKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     a.arena_index == b.arena_index && a.generation == b.generation
 }
 
 public machine dp_reset(
     idx: @mutable DomainProjectionIndex
 )
-    reaches none
-{
+    reaches none {
     idx.len = 0u64;
 }
 
@@ -79,8 +74,7 @@ public machine dp_push(
     domain: SymKey,
     projection: SymKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     let len: u64 = idx.len;
     transition len < DP_MAX_ROWS {
         true -> {
@@ -99,8 +93,7 @@ machine dp_is_domain_sorted_slice(
 ) -> bool
     requires len <= edges.length && i <= len
     reaches none
-    terminates by len - i
-{
+    terminates by len - i {
     match i < len {
         false -> true,
         true -> {
@@ -128,8 +121,7 @@ machine dp_copy_edges_range(
 )
     requires pos <= end && end <= src.length && end <= dst.length
     reaches none
-    terminates by end - pos
-{
+    terminates by end - pos {
     transition pos < end {
         false -> {},
         true -> {
@@ -151,8 +143,7 @@ machine dp_merge_run(
     requires mid <= right && right <= src.length && right <= dst.length
     requires li <= mid && mid <= ri && ri <= right && out <= right
     reaches none
-    terminates by right - out
-{
+    terminates by right - out {
     transition out < right {
         false -> {},
         true ->
@@ -197,8 +188,7 @@ machine dp_merge_pass(
     requires len <= src.length && len <= dst.length
     requires width > 0u64 && width <= len && pos <= len
     reaches none
-    terminates by len - pos
-{
+    terminates by len - pos {
     let remaining_after_pos: u64 = len - pos;
     transition remaining_after_pos <= width {
         true -> dp_copy_edges_range(src, dst, pos, len),
@@ -238,8 +228,7 @@ machine dp_mergesort_rounds(
     requires len <= a.length && len <= b.length
     requires width > 0u64 && width <= len
     reaches none
-    terminates by len - width
-{
+    terminates by len - width {
     transition width >= len {
         true ->
             match in_b {
@@ -272,8 +261,7 @@ public machine dp_finalize_slices(
     scratch: @mutable [DomainProjectionEdge]
 )
     requires len <= edges.length && len <= scratch.length
-    reaches none
-{
+    reaches none {
     transition len > 1u64 {
         true -> {
             transition dp_is_domain_sorted_slice(@edges[..], 0u64, len) {
@@ -290,8 +278,7 @@ public machine dp_finalize_slices(
 public machine dp_finalize(
     idx: @mutable DomainProjectionIndex
 )
-    reaches none
-{
+    reaches none {
     let len: u64 = idx.len;
     transition len > 1u64 && len <= DP_MAX_ROWS {
         true -> {
@@ -311,8 +298,7 @@ machine dp_lower_bound_slice(
     requires lo <= hi && hi <= edges.length
     ensures result >= lo, result <= hi
     reaches none
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     transition lo < hi {
         true -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
@@ -344,8 +330,7 @@ machine dp_upper_bound_slice(
     requires lo <= hi && hi <= edges.length
     ensures result >= lo, result <= hi
     reaches none
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     transition lo < hi {
         true -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
@@ -376,8 +361,7 @@ public machine dp_range_for_domain_slice(
 ) -> DomainRange
     requires len <= edges.length
     ensures result.start <= result.end && result.end <= len
-    reaches none
-{
+    reaches none {
     transition len > 0u64 {
         true -> {
             let start: u64 = dp_lower_bound_slice(edges, 0u64, len, domain);
@@ -403,8 +387,7 @@ public machine dp_range_for_domain(
     idx: @DomainProjectionIndex,
     domain: SymKey
 ) -> DomainRange
-    reaches none
-{
+    reaches none {
     let len: u64 = idx.len;
     transition len > 0u64 && len <= DP_MAX_ROWS {
         true -> dp_range_for_domain_slice(@idx.edges[..], len, domain),
@@ -421,8 +404,7 @@ machine dp_check_publishers_slice_loop(
 ) -> SinglePublisherVerdict
     requires pos <= end && end <= edges.length && conflicts <= pos
     reaches none
-    terminates by end - pos
-{
+    terminates by end - pos {
     transition pos < end {
         true -> {
             let candidate: SymKey = edges[pos].projection;
@@ -452,8 +434,7 @@ public machine dp_check_exact_single_publisher_slice(
     prior_first: SymKey
 ) -> SinglePublisherVerdict
     requires len <= edges.length
-    reaches none
-{
+    reaches none {
     let range: DomainRange = dp_range_for_domain_slice(edges, len, domain);
     dp_check_publishers_slice_loop(edges, range.start, range.end, prior_first, 0u64)
 }
@@ -465,8 +446,7 @@ public machine dp_check_exact_single_publisher(
     domain: SymKey,
     prior_first: SymKey
 ) -> SinglePublisherVerdict
-    reaches none
-{
+    reaches none {
     let len: u64 = idx.len;
     transition len <= DP_MAX_ROWS {
         true -> dp_check_exact_single_publisher_slice(@idx.edges[..], len, domain, prior_first),

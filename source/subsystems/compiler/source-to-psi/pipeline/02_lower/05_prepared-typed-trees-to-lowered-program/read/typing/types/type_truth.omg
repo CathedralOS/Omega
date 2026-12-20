@@ -146,8 +146,7 @@ machine lookup_static_truth_rev_loop(
     symbol_id: u64
 ) -> u8
     requires pos <= bindings.length
-    terminates by pos
-{
+    terminates by pos {
     match pos == 0u64 {
         true -> TRUTH_NONE,
         false -> {
@@ -169,8 +168,7 @@ public machine lookup_static_truth(
     count: u64,
     symbol_id: u64
 ) -> u8
-    requires count <= bindings.length
-{
+    requires count <= bindings.length {
     match count == 0u64 {
         true -> TRUTH_NONE,
         false -> lookup_static_truth_rev_loop(bindings, count, symbol_id)
@@ -183,8 +181,7 @@ machine read_tt_node(
     idx: u64
 ) -> TypeTruthNode
     requires node_count <= nodes.length
-    requires idx < node_count
-{
+    requires idx < node_count {
     nodes[idx]
 }
 
@@ -196,8 +193,7 @@ machine combine_eq_truth(
     left_t: u8,
     right_t: u8
 ) -> u8
-    requires node_count <= nodes.length
-{
+    requires node_count <= nodes.length {
     match left_t == TRUTH_KNOWN_TRUE {
         true ->
             match right_t != TRUTH_NONE {
@@ -305,8 +301,7 @@ machine eval_one_tt_node(
     requires node_count <= nodes.length
     requires binding_count <= bindings.length
     requires node_count <= results.length
-    requires pos < node_count
-{
+    requires pos < node_count {
     match node.kind == TT_EXPR_BOOL {
         true ->
             match reading == READING_STATED {
@@ -369,8 +364,7 @@ machine eval_type_truth_loop(
     requires binding_count <= bindings.length
     requires node_count <= results.length
     requires pos <= node_count
-    terminates by node_count - pos
-{
+    terminates by node_count - pos {
     match pos >= node_count {
         true -> node_count,
         false -> {
@@ -391,8 +385,7 @@ public machine eval_type_truth_dag(
 )
     requires node_count <= nodes.length
     requires binding_count <= bindings.length
-    requires node_count <= results.length
-{
+    requires node_count <= results.length {
     let _done: u64 = eval_type_truth_loop(nodes, node_count, reading, bindings, binding_count, 0u64, results);
 }
 
@@ -410,8 +403,7 @@ machine eval_guarded_false_loop(
     requires node_count <= clause_truths.length
     requires node_count <= out_guarded.length
     requires pos <= node_count
-    terminates by node_count - pos
-{
+    terminates by node_count - pos {
     match pos >= node_count {
         true -> node_count,
         false -> {
@@ -441,7 +433,6 @@ public machine compute_guarded_false_dag(
 )
     requires node_count <= nodes.length
     requires node_count <= clause_truths.length
-    requires node_count <= out_guarded.length
-{
+    requires node_count <= out_guarded.length {
     let _done: u64 = eval_guarded_false_loop(nodes, clause_truths, node_count, 0u64, out_guarded);
 }

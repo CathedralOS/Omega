@@ -47,8 +47,7 @@ public machine validate_stage_roots(
     selected_source_ids: @[u64],
     primary_source_id: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     match roots.length == 0u64 {
         true -> STAGE_ROOTS_MISSING,
         false ->
@@ -69,8 +68,7 @@ public machine validate_stage_roots(
     ) -> bool
         reaches none
         requires item_index <= haystack.length
-        terminates by haystack.length - item_index
-    {
+        terminates by haystack.length - item_index {
         match item_index == haystack.length {
             true -> false,
             false ->
@@ -88,8 +86,7 @@ public machine validate_stage_roots(
     ) -> bool
         reaches none
         requires root_index <= roots.length
-        terminates by roots.length - root_index
-    {
+        terminates by roots.length - root_index {
         match root_index == roots.length {
             true -> true,
             false ->
@@ -111,8 +108,7 @@ public machine collect_settled_selections_into(
     out_selected: @mutable [SelectedDeclarationRow],
     out_demanded_providers: @mutable [u64]
 ) -> SettledSelectionOutcome
-    reaches none
-{
+    reaches none {
     let after_scope: SettledSelectionOutcome = append_providers(scope_providers, 0u64, out_selected, 0u64, out_demanded_providers, 0u64);
     match after_scope.status != SETTLED_SELECTION_OK || after_scope.selected_count > out_selected.length || after_scope.demanded_provider_count > out_demanded_providers.length {
         true -> after_scope,
@@ -153,8 +149,7 @@ public machine collect_settled_selections_into(
     ) -> bool
         reaches none
         requires remaining <= demanded.length
-        terminates by remaining
-    {
+        terminates by remaining {
         match remaining == 0u64 {
             true -> false,
             false -> {
@@ -179,8 +174,7 @@ public machine collect_settled_selections_into(
         requires provider_index <= providers.length
         requires selected_count <= out_selected.length
         requires demanded_count <= out_demanded.length
-        terminates by providers.length - provider_index
-    {
+        terminates by providers.length - provider_index {
         match provider_index == providers.length {
             true -> SettledSelectionOutcome {
                     status: SETTLED_SELECTION_OK,
@@ -232,8 +226,7 @@ public machine collect_settled_selections_into(
         reaches none
         requires app_index <= entry_application_ids.length
         requires selected_count <= out_selected.length
-        terminates by entry_application_ids.length - app_index
-    {
+        terminates by entry_application_ids.length - app_index {
         match app_index == entry_application_ids.length {
             true -> SettledSelectionOutcome {
                     status: SETTLED_SELECTION_OK,
@@ -269,8 +262,7 @@ public machine collect_settled_selections(
     entry_application_ids: @[u64],
     output: @mutable SettledSelectionBatch
 )
-    reaches none
-{
+    reaches none {
     let outcome: SettledSelectionOutcome = collect_settled_selections_into(
         scope_providers,
         override_providers,

@@ -187,8 +187,7 @@ machine check_requirements_and_images(
         i: u64
     ) -> u8
         requires i <= addrs.length
-        terminates by addrs.length - i
-    {
+        terminates by addrs.length - i {
         transition i < addrs.length {
             true -> {
                 let off: u64 = addrs[i].max_patch_offset;
@@ -217,8 +216,7 @@ machine check_symbols(
     ) -> bool
         requires limit <= syms.length
         requires j <= limit
-        terminates by limit - j
-    {
+        terminates by limit - j {
         transition j < limit {
             true ->
                 match syms[j].machine_id == target_m {
@@ -238,8 +236,7 @@ machine check_symbols(
     ) -> bool
         requires limit <= syms.length
         requires j <= limit
-        terminates by limit - j
-    {
+        terminates by limit - j {
         transition j < limit {
             true -> {
                 let s: RelocationFreeFunctionSymbolView = syms[j];
@@ -265,8 +262,7 @@ machine check_symbols(
         entry_count: u64
     ) -> u8
         requires i <= syms.length
-        terminates by syms.length - i
-    {
+        terminates by syms.length - i {
         transition i < syms.length {
             true -> {
                 let sym: RelocationFreeFunctionSymbolView = syms[i];
@@ -367,8 +363,7 @@ machine check_imports_and_calls(
     name_pool: @[u8],
     used_scratch: @mutable [bool]
 ) -> u8
-    requires imports.length <= used_scratch.length
-{
+    requires imports.length <= used_scratch.length {
     let imp_err: u8 = scan_imports(symbols_len, imports, name_pool, 0u64, false, 0u64, 0u32);
     match imp_err != ERR_OK {
         true -> imp_err,
@@ -394,8 +389,7 @@ machine check_imports_and_calls(
         last_o: u32
     ) -> u8
         requires i <= imps.length
-        terminates by imps.length - i
-    {
+        terminates by imps.length - i {
         transition i < imps.length {
             true -> {
                 match base_len <= U64_MAX - i && (base_len + i) < U64_MAX {
@@ -436,8 +430,7 @@ machine check_imports_and_calls(
         i: u64
     ) -> u8
         requires i <= fixed.length
-        terminates by fixed.length - i
-    {
+        terminates by fixed.length - i {
         transition i < fixed.length {
             true -> {
                 let expected_kind: u8 = match hdr.arch {
@@ -464,8 +457,7 @@ machine check_imports_and_calls(
     )
         requires len <= buf.length
         requires i <= len
-        terminates by len - i
-    {
+        terminates by len - i {
         transition i < len {
             true -> {
                 buf[i] = false;
@@ -486,8 +478,7 @@ machine check_imports_and_calls(
     ) -> u8
         requires imps.length <= used.length
         requires i <= calls.length
-        terminates by calls.length - i
-    {
+        terminates by calls.length - i {
         transition i < calls.length {
             true -> {
                 let c: RelocationFreeForeignCallView = calls[i];
@@ -555,8 +546,7 @@ public machine validate_relocation_free_object(
     name_pool: @[u8],
     used_scratch: @mutable [bool]
 ) -> u8
-    requires imports.length <= used_scratch.length
-{
+    requires imports.length <= used_scratch.length {
     let policy: |tm|::ObjectTargetPolicy = |tm|::object_target_policy(hdr.arch, hdr.object_format);
     match hdr.arch > 3u8 || hdr.object_format > 4u8 || hdr.pointer_size != 8u64 || hdr.pointer_alignment != 8u64 {
         true -> ERR_NON_CANONICAL_TARGET,

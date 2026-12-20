@@ -110,8 +110,7 @@ machine contains_u64_prefix(
     idx: u64
 ) -> bool
     requires len <= buf.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         true -> {
             match buf[idx] == target {
@@ -131,8 +130,7 @@ machine dedup_callbacks_loop(
 ) -> u64
     requires idx <= input.length && written <= idx && out.length >= input.length
     ensures result <= input.length
-    terminates by input.length - idx
-{
+    terminates by input.length - idx {
     transition idx < input.length {
         true -> {
             let v: u64 = input[idx];
@@ -153,8 +151,7 @@ machine u64_strictly_increasing_loop(
     idx: u64
 ) -> bool
     requires idx >= 1u64 && idx <= input.length
-    terminates by input.length - idx
-{
+    terminates by input.length - idx {
     transition idx < input.length {
         true ->
             match input[idx - 1u64] < input[idx] {
@@ -172,8 +169,7 @@ machine copy_u64_loop(
 ) -> u64
     requires idx <= input.length && out.length >= input.length
     ensures result == input.length
-    terminates by input.length - idx
-{
+    terminates by input.length - idx {
     transition idx < input.length {
         true -> {
             out[idx] = input[idx];
@@ -188,8 +184,7 @@ public machine dedup_callbacks(
     out: @mutable [u64]
 ) -> u64
     requires out.length >= input.length
-    ensures result <= input.length
-{
+    ensures result <= input.length {
     match input.length <= 1u64 {
         true -> copy_u64_loop(input, out, 0u64),
         _ ->
@@ -205,8 +200,7 @@ machine roster_strictly_sorted_loop(
     idx: u64
 ) -> bool
     requires idx >= 1u64 && idx <= roster.length
-    terminates by roster.length - idx
-{
+    terminates by roster.length - idx {
     transition idx < roster.length {
         true ->
             match roster[idx - 1u64].identity < roster[idx].identity {
@@ -234,8 +228,7 @@ machine find_roster_row_binary(
 ) -> u64
     requires lo <= roster.length && span <= roster.length - lo
     ensures result <= roster.length
-    terminates by span
-{
+    terminates by span {
     let half: u64 = span >> 1u64;
     match half < span && half < roster.length - lo {
         false -> roster.length,
@@ -274,8 +267,7 @@ machine find_first_roster_row(
 ) -> u64
     requires idx <= roster.length
     ensures result <= roster.length
-    terminates by roster.length - idx
-{
+    terminates by roster.length - idx {
     transition idx < roster.length {
         true -> {
             match roster[idx].identity == target_identity {
@@ -292,8 +284,7 @@ machine find_roster_row(
     roster_sorted: bool,
     target_identity: u64
 ) -> u64
-    ensures result <= roster.length
-{
+    ensures result <= roster.length {
     match roster_sorted {
         true -> find_roster_row_binary(roster, target_identity, 0u64, roster.length),
         false -> find_first_roster_row(roster, target_identity, 0u64)
@@ -306,8 +297,7 @@ machine clear_states_loop(
     count: u64
 ) -> u64
     requires count <= states.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             states[idx] = STATE_UNSEEN;
@@ -323,8 +313,7 @@ machine edge_seen_earlier(
     scan: u64
 ) -> bool
     requires scan <= edge_pos && edge_pos < edges.length
-    terminates by edge_pos - scan
-{
+    terminates by edge_pos - scan {
     transition scan < edge_pos {
         true -> {
             match edges[scan] == edges[edge_pos] {
@@ -347,8 +336,7 @@ machine dfs_compose_loop(
 ) -> DfsOutcome
     requires roster.length <= MAX_ROSTER_NODES && depth <= MAX_ROSTER_NODES && post_count <= MAX_ROSTER_NODES
     ensures result.post_count <= MAX_ROSTER_NODES
-    terminates by budget
-{
+    terminates by budget {
     transition budget > 0u64 && depth > 0u64 {
         true -> {
             let top: u64 = depth - 1u64;
@@ -477,8 +465,7 @@ machine aggregate_children_loop(
     acc_align: u64
 ) -> ChildAgg
     requires roster.length <= MAX_ROSTER_NODES && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             let in_bounds: bool = start <= edges.length && idx < edges.length - start;
@@ -512,8 +499,7 @@ machine eval_post_order_loop(
     idx: u64
 ) -> u32
     requires roster.length <= MAX_ROSTER_NODES && post_count <= MAX_ROSTER_NODES && idx <= post_count
-    terminates by post_count - idx
-{
+    terminates by post_count - idx {
     transition idx < post_count {
         true -> {
             let node: u64 = ws.post_order[idx];
@@ -682,8 +668,7 @@ machine zero_u64_slice_loop(
     idx: u64
 )
     requires limit <= buf.length && idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx < limit {
         true -> {
             buf[idx] = 0u64;
@@ -704,8 +689,7 @@ machine dedup_probe_insert(
 ) -> u64
     requires buckets.length > 0u64 && mask == buckets.length - 1u64 && slot < buckets.length && remaining <= buckets.length && written < out.length
     ensures result >= written && result <= written + 1u64
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         true -> {
             let entry: u64 = buckets[slot];
@@ -744,8 +728,7 @@ machine dedup_hashed_loop(
 ) -> u64
     requires idx <= input.length && written <= idx && out.length >= input.length && buckets.length > 0u64 && mask == buckets.length - 1u64
     ensures result <= input.length
-    terminates by input.length - idx
-{
+    terminates by input.length - idx {
     transition idx < input.length {
         true -> {
             let v: u64 = input[idx];
@@ -772,8 +755,7 @@ public machine dedup_callbacks_unbounded(
     buckets: @mutable [u64]
 ) -> u64
     requires out.length >= input.length
-    ensures result <= input.length
-{
+    ensures result <= input.length {
     match input.length <= 1u64 {
         true -> copy_u64_loop(input, out, 0u64),
         _ ->
@@ -800,8 +782,7 @@ machine roster_non_decreasing_loop(
     idx: u64
 ) -> bool
     requires idx >= 1u64 && idx <= roster.length
-    terminates by roster.length - idx
-{
+    terminates by roster.length - idx {
     transition idx < roster.length {
         true ->
             match roster[idx - 1u64].identity <= roster[idx].identity {
@@ -831,8 +812,7 @@ machine find_roster_row_lower_bound(
 ) -> u64
     requires lo <= roster.length && span <= roster.length - lo
     ensures result <= roster.length
-    terminates by span
-{
+    terminates by span {
     let n: u64 = roster.length;
     match span > 0u64 {
         true -> {
@@ -873,8 +853,7 @@ machine roster_row_less(
     row_a: u64,
     row_b: u64
 ) -> bool
-    requires row_a < roster.length && row_b < roster.length
-{
+    requires row_a < roster.length && row_b < roster.length {
     let id_a: u64 = roster[row_a].identity;
     let id_b: u64 = roster[row_b].identity;
     id_a < id_b || (id_a == id_b && row_a < row_b)
@@ -886,8 +865,7 @@ machine init_sorted_index_loop(
     idx: u64
 )
     requires count <= sorted_index.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             sorted_index[idx] = idx;
@@ -905,8 +883,7 @@ machine heap_sift_down(
     remaining: u64
 )
     requires heap_len <= roster.length && heap_len <= sorted_index.length && root < heap_len
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         true -> {
             match heap_len > 1u64 && root <= 9223372036854775806u64 && root <= (heap_len - 2u64) / 2u64 {
@@ -964,8 +941,7 @@ machine build_max_heap_loop(
     remaining: u64
 )
     requires count <= roster.length && count <= sorted_index.length && remaining <= count
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         true -> {
             let root: u64 = remaining - 1u64;
@@ -982,8 +958,7 @@ machine extract_heap_loop(
     end_idx: u64
 )
     requires end_idx < roster.length && end_idx < sorted_index.length
-    terminates by end_idx
-{
+    terminates by end_idx {
     transition end_idx > 0u64 {
         true -> {
             let tmp: u64 = sorted_index[0u64];
@@ -1000,8 +975,7 @@ machine sort_roster_index(
     roster: @[CallbackBody],
     sorted_index: @mutable [u64]
 )
-    requires roster.length <= sorted_index.length
-{
+    requires roster.length <= sorted_index.length {
     init_sorted_index_loop(sorted_index, roster.length, 0u64);
     match roster.length > 1u64 {
         true -> {
@@ -1021,8 +995,7 @@ machine find_roster_row_indexed_lower_bound(
 ) -> u64
     requires roster.length <= sorted_index.length && lo <= roster.length && span <= roster.length - lo
     ensures result <= roster.length
-    terminates by span
-{
+    terminates by span {
     let n: u64 = roster.length;
     match span > 0u64 {
         true -> {
@@ -1077,8 +1050,7 @@ machine find_roster_row_unbounded(
     target_identity: u64
 ) -> u64
     requires lookup_mode != LOOKUP_INDEXED || roster.length <= sorted_index.length
-    ensures result <= roster.length
-{
+    ensures result <= roster.length {
     match lookup_mode == LOOKUP_DIRECT_SORTED {
         true -> find_roster_row_lower_bound(roster, target_identity, 0u64, roster.length),
         false ->
@@ -1100,8 +1072,7 @@ machine sum_roster_edges_loop(
     acc: u64
 ) -> EdgeSumResult
     requires idx <= roster.length
-    terminates by roster.length - idx
-{
+    terminates by roster.length - idx {
     transition idx < roster.length {
         true -> {
             let cnt: u64 = roster[idx].callback_count;
@@ -1139,8 +1110,7 @@ machine dfs_compose_unbounded_loop(
         && depth <= roster.length
         && post_count <= roster.length
     ensures result.post_count <= roster.length
-    terminates by budget
-{
+    terminates by budget {
     transition budget > 0u64 && depth > 0u64 {
         true -> {
             let top: u64 = depth - 1u64;
@@ -1313,8 +1283,7 @@ machine aggregate_children_unbounded_loop(
         && roster.length <= node_bytes.length
         && roster.length <= node_align.length
         && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             let in_bounds: bool = start <= edges.length && idx < edges.length - start;
@@ -1368,8 +1337,7 @@ machine eval_post_order_unbounded_loop(
         && roster.length <= node_align.length
         && post_count <= roster.length
         && idx <= post_count
-    terminates by post_count - idx
-{
+    terminates by post_count - idx {
     transition idx < post_count {
         true -> {
             let node: u64 = post_order[idx];

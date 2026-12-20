@@ -11,8 +11,7 @@ public trait RetainedImageTests {
 machine require_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -89,8 +88,7 @@ machine is_inspection_error(
 
 public machine test_retained_image_admission_inspection_and_cohort()
     satisfies RetainedImageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let macos_arm64: [u8; 11] = [
         109u8,
         97u8,

@@ -45,8 +45,7 @@ public machine select_unique_domain_occurrence(
         first_occ: u32
     ) -> SingleDomainOccurrenceResult
         requires idx <= occurrences.length
-        terminates by occurrences.length - idx
-    {
+        terminates by occurrences.length - idx {
         transition idx < occurrences.length {
             true -> {
                 let occ: u32 = occurrences[idx];
@@ -120,8 +119,7 @@ public machine finalize_domain_selections_in_place(
         existing: u64
     ) -> FinalizeDomainsResult
         requires idx <= updates.length
-        terminates by updates.length - idx
-    {
+        terminates by updates.length - idx {
         transition idx < updates.length {
             true -> {
                 let u: DomainSelectionUpdate = updates[idx];
@@ -216,8 +214,7 @@ public machine check_membership_holder_carriers(
         missing: bool
     ) -> u8
         requires idx <= holders.length
-        terminates by holders.length - idx
-    {
+        terminates by holders.length - idx {
         transition idx < holders.length {
             true -> {
                 let h: HolderCarrierRow = holders[idx];

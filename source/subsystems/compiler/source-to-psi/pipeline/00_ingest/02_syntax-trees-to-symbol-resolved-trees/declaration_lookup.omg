@@ -18,8 +18,7 @@ public machine imported_scope(
     index: u64
 ) -> |rside|::FileAlias
     requires index <= resolved.file_aliases.length
-    terminates by resolved.file_aliases.length - index
-{
+    terminates by resolved.file_aliases.length - index {
     transition index < resolved.file_alias_count && index < resolved.file_aliases.length {
         false -> |rside|::FileAlias { .. },
         true -> {
@@ -44,8 +43,7 @@ public machine imported_member(
     pos: u64
 ) -> ImportedMember
     requires 1 <= pos && pos <= spelling.length
-    terminates by spelling.length - pos
-{
+    terminates by spelling.length - pos {
     transition {
         pos >= spelling.length || pos + 1 >= spelling.length || pos + 2 >= spelling.length || pos + 3 >= spelling.length -> ImportedMember { .. },
         spelling[pos] != 124u8 -> imported_member(resolved, source_id, spelling, pos + 1),
@@ -110,8 +108,7 @@ public machine declaration_path_name(
     members: @[|ids|::Identifier],
     resolved: @mutable |rside|::ResolvedSyntaxSideTable
 ) -> u32
-    requires members.length > 0
-{
+    requires members.length > 0 {
     transition members.length == 1 {
         true -> identifier_name(source, @tables.expressions.path_text, members[0], true, resolved),
         false -> {
@@ -140,8 +137,7 @@ public machine static_argument_symbol(
     owner: u32,
     resolved: @mutable |rside|::ResolvedSyntaxSideTable
 ) -> u32
-    requires members.length > 0
-{
+    requires members.length > 0 {
     let source_id: u64 = members[0].source_span.source_id;
     let name: u32 = declaration_path_name(source, tables, members, resolved);
     let type_symbol: u32 = resolve_named_path(resolved, owner, name, source_id, PathRole::StaticType);
@@ -220,8 +216,7 @@ machine select_view(
     source_id: u64,
     name: u32
 ) -> |rside|::RankingViewSelection
-    requires name > 0 && (name as u64) <= |rside|::MAX_NAMES
-{
+    requires name > 0 && (name as u64) <= |rside|::MAX_NAMES {
     let slot: u64 = (name - 1) as u64;
     let start: u64 = resolved.names.starts[slot] as u64;
     let stop: u64 = start + (resolved.names.lengths[slot] as u64);
@@ -238,8 +233,7 @@ machine lookup_view(
     name: u32,
     spelling: @[u8]
 ) -> |rside|::RankingViewSelection
-    requires spelling.length > 0
-{
+    requires spelling.length > 0 {
     let found: |lookup|::SymbolLookup = match spelling[0] == 124u8 {
         true -> {
             let key: ImportedMember = imported_member(resolved, source_id, spelling, 1);
@@ -262,8 +256,7 @@ machine lexical(
     name: u32,
     fuel: u64
 ) -> |lookup|::SymbolLookup
-    terminates by fuel
-{
+    terminates by fuel {
     transition {
         scope == 0 || scope > resolved.symbol_count || (scope as u64) > |rside|::MAX_SYMBOLS || fuel == 0 -> |lookup|::lookup_not_found(),
         _ -> {
@@ -319,8 +312,7 @@ machine candidates(
         found: |lookup|::SymbolLookup,
         fuel: u64
     ) -> |lookup|::SymbolLookup
-        terminates by fuel
-    {
+        terminates by fuel {
         transition cursor == |rside|::SYMBOL_NONE || fuel == 0u64 || found.tag == |lookup|::LOOKUP_AMBIGUOUS {
             true -> found,
             false -> {
@@ -356,8 +348,7 @@ machine candidates(
         limit: u32,
         found: |lookup|::SymbolLookup
     ) -> |lookup|::SymbolLookup
-        terminates by 4294967295u32 - slot
-    {
+        terminates by 4294967295u32 - slot {
         transition {
             slot >= limit || slot >= resolved.symbol_count || (slot as u64) >= |rside|::MAX_SYMBOLS || found.tag == |lookup|::LOOKUP_AMBIGUOUS -> found,
             _ -> {
@@ -548,8 +539,7 @@ machine membership_carrier(
     argument: u32,
     fuel: u64
 ) -> u32
-    terminates by fuel
-{
+    terminates by fuel {
     transition {
         fuel == 0 || owner == |rside|::SYMBOL_NONE || (owner as u64) > |rside|::MAX_SYMBOLS -> |rside|::SYMBOL_NONE,
         _ -> {
@@ -681,8 +671,7 @@ machine refinement_path_matches(
     end: u64
 ) -> bool
     requires remaining <= members.length && end <= spelling.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0 -> single_carrier(@spelling[..end], 0),
         _ -> {
@@ -715,8 +704,7 @@ machine refinement_path_matches(
         offset: u64
     ) -> bool
         requires offset <= prefix.length
-        terminates by prefix.length - offset
-    {
+        terminates by prefix.length - offset {
         transition {
             offset == prefix.length -> true,
             prefix[offset] == 58u8 -> false,
@@ -777,8 +765,7 @@ machine membership_domain_lookup(
     first: u32,
     remaining: u64
 ) -> DomainMembership
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0 && remaining <= |rside|::MAX_SYMBOLS && leaf != 0 {
         false -> DomainMembership { symbol: first, .. },
         true -> {
@@ -920,6 +907,7 @@ public machine array_domain_name(
             }
         }
     }
+
     machine decimal(
         text: @mutable [u8],
         offset: u64,
@@ -943,8 +931,7 @@ public machine array_domain_name(
         value: u64
     ) -> u64
         requires end <= digits.length
-        terminates by end
-    {
+        terminates by end {
         transition end > 0 {
             false -> digits.length,
             true -> {
@@ -956,14 +943,14 @@ public machine array_domain_name(
             }
         }
     }
+
     machine copy_part(
         output: @mutable [u8],
         part: @[u8],
         index: u64
     )
         requires output.length == part.length && index <= part.length
-        terminates by part.length - index
-    {
+        terminates by part.length - index {
         transition index < part.length {
             false -> {},
             true -> {
@@ -1079,8 +1066,7 @@ machine unique_domain_leaf(
     remaining: u64,
     selected: u32
 ) -> u32
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         leaf == 0 || remaining > resolved.domains.length -> |rside|::SYMBOL_NONE,
         remaining == 0 -> selected,
@@ -1190,8 +1176,7 @@ machine carrier_scope(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     slot: u64
 ) -> u32
-    requires slot < |rside|::MAX_SYMBOLS
-{
+    requires slot < |rside|::MAX_SYMBOLS {
     match resolved.symbol_kind[slot] == |rside|::KIND_BUILTIN_TYPE {
         true -> resolved.active_module,
         false -> resolved.symbol_parent[slot]
@@ -1205,8 +1190,7 @@ public machine attached_domain(
     owner: u32,
     remaining: u64
 ) -> u32
-    terminates by remaining
-{
+    terminates by remaining {
     let local: |rside|::FileAlias = |rside|::FileAlias { scope: resolved.active_module, same_instance: true, .. };
     attachment(resolved, local, leaf, owner, remaining)
 }
@@ -1220,8 +1204,7 @@ machine attachment(
     owner: u32,
     remaining: u64
 ) -> u32
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0 && remaining <= resolved.domains.length && leaf != 0 && owner > 0 && (owner as u64) <= |rside|::MAX_SYMBOLS {
         false -> |rside|::SYMBOL_NONE,
         true -> {
@@ -1291,8 +1274,7 @@ public machine attached_scoped_domain(
         remaining: u64
     ) -> u32
         requires owner > 0u32 && (owner as u64) <= |rside|::MAX_SYMBOLS
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0 && remaining <= |rside|::MAX_SYMBOLS {
             false -> |rside|::SYMBOL_NONE,
             true -> {
@@ -1357,8 +1339,7 @@ public machine attached_scoped_domain(
         index: u64
     ) -> bool
         requires pos <= cand.length
-        terminates by cand.length - pos
-    {
+        terminates by cand.length - pos {
         transition phase {
             0u8 -> {
                 transition index < own.length {
@@ -1455,8 +1436,7 @@ machine type_members(
     namespace_mask: u32,
     resolved: @mutable |rside|::ResolvedSyntaxSideTable
 ) -> u32
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0 -> owner,
         at >= tables.type_references.used || at >= tables.type_references.names.length -> {
@@ -1497,8 +1477,7 @@ machine type_members(
         owner: u32,
         fuel: u64
     ) -> u32
-        terminates by fuel
-    {
+        terminates by fuel {
         transition {
             fuel == 0 || owner == 0 || (owner as u64) > |rside|::MAX_SYMBOLS -> 0,
             resolved.symbol_kind[(owner - 1) as u64] != |rside|::KIND_TYPE_ALIAS -> owner,
@@ -1761,8 +1740,7 @@ public machine lexical_static(
         remaining: u64,
         found: u32
     ) -> u32
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 -> found,
             remaining > |rside|::MAX_SYMBOLS -> 0,
@@ -1901,8 +1879,7 @@ public machine public_service(
         remaining: u64,
         found: u32
     ) -> u32
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 -> found,
             remaining > resolved.file_aliases.length -> 0,
@@ -2004,8 +1981,7 @@ public machine resolve_named_path(
         pos: u64
     ) -> u32
         requires start <= pos && pos <= spelling.length
-        terminates by spelling.length - pos
-    {
+        terminates by spelling.length - pos {
         transition {
             pos >= spelling.length || pos + 1 >= spelling.length || pos + 2 >= spelling.length ->
                 match start > 0 {
@@ -2065,8 +2041,7 @@ public machine resolve_named_path(
         position: u64
     ) -> u32
         requires position <= path.length
-        terminates by path.length - position
-    {
+        terminates by path.length - position {
         transition {
             owner == 0 || (owner as u64) > |rside|::MAX_SYMBOLS || path.length == 0 -> 0,
             position >= path.length || position + 1 >= path.length ->

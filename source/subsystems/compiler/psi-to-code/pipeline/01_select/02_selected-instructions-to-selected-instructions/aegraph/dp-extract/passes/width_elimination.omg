@@ -71,8 +71,7 @@ public machine width_bit(
 public machine width_popcount_u64(
     mask: u64
 ) -> u64
-    ensures result <= 64u64
-{
+    ensures result <= 64u64 {
     let x1: u64 = (mask & 0x5555555555555555u64) +% ((mask >> 1u64) & 0x5555555555555555u64);
     let x2: u64 = (x1 & 0x3333333333333333u64) +% ((x1 >> 2u64) & 0x3333333333333333u64);
     let x3: u64 = (x2 +% (x2 >> 4u64)) & 0x0f0f0f0f0f0f0f0fu64;
@@ -86,8 +85,7 @@ public machine width_popcount_u64(
 public machine width_ctz_u64(
     mask: u64
 ) -> u64
-    ensures result <= 64u64
-{
+    ensures result <= 64u64 {
     match mask == 0u64 {
         true -> 64u64,
         false -> {
@@ -212,8 +210,7 @@ machine width_all_classes_mask_loop(
 ) -> u64
     requires class_count <= WIDTH_MAX_CLASSES
     requires idx <= class_count
-    terminates by class_count - idx
-{
+    terminates by class_count - idx {
     match idx >= class_count {
         true -> acc,
         _ -> width_all_classes_mask_loop(class_count, idx + 1u64, acc | (1u64 << idx))
@@ -230,8 +227,7 @@ machine width_scan_tile_children_loop(
     deps: @mutable u64
 ) -> u64
     requires pos <= end
-    terminates by end - pos
-{
+    terminates by end - pos {
     match pos >= end {
         true -> 0u64,
         _ ->
@@ -267,8 +263,7 @@ machine width_scan_class_tiles_loop(
     free_leaf: @mutable u64
 ) -> u64
     requires pos <= end
-    terminates by end - pos
-{
+    terminates by end - pos {
     match pos >= end {
         true -> 0u64,
         _ ->
@@ -321,8 +316,7 @@ machine width_mandatory_pass_loop(
 ) -> bool
     requires class_count <= WIDTH_MAX_CLASSES
     requires cls <= class_count
-    terminates by class_count - cls
-{
+    terminates by class_count - cls {
     match cls >= class_count {
         true -> true,
         _ -> {
@@ -401,8 +395,7 @@ machine width_mandatory_fixpoint_loop(
     required: @mutable u64
 ) -> bool
     requires class_count <= WIDTH_MAX_CLASSES
-    terminates by steps_left
-{
+    terminates by steps_left {
     match $pending == 0u64 {
         true -> true,
         _ ->
@@ -428,8 +421,7 @@ machine width_apply_roots_loop(
     required: @mutable u64
 ) -> bool
     requires idx <= roots.length
-    terminates by roots.length - idx
-{
+    terminates by roots.length - idx {
     match idx >= roots.length {
         true -> true,
         _ -> {
@@ -491,8 +483,7 @@ machine width_tile_needs_loop(
     acc: u64
 ) -> u64
     requires pos <= end
-    terminates by end - pos
-{
+    terminates by end - pos {
     match pos >= end {
         true -> acc,
         _ ->
@@ -535,8 +526,7 @@ machine width_is_dominated_loop(
     idx: u64
 ) -> bool
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> false,
         _ ->
@@ -563,8 +553,7 @@ machine width_fill_raw_states_loop(
     requires start <= tiles.length
     requires count <= tiles.length - start
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> true,
         _ -> {
@@ -602,8 +591,7 @@ machine width_emit_domain_states_loop(
     states_len: @mutable u64
 ) -> bool
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> true,
         _ ->
@@ -648,8 +636,7 @@ machine width_build_domains_loop(
 ) -> bool
     requires class_count <= WIDTH_MAX_CLASSES
     requires cls <= class_count
-    terminates by class_count - cls
-{
+    terminates by class_count - cls {
     match cls >= class_count {
         true -> true,
         _ -> {
@@ -728,8 +715,7 @@ machine width_parent_optional_mask_loop(
     acc: u64
 ) -> u64
     requires pos <= end
-    terminates by end - pos
-{
+    terminates by end - pos {
     match pos >= end {
         true -> acc,
         _ ->
@@ -749,8 +735,7 @@ machine width_fill_pair_target_loop(
     costs_len: @mutable u64
 ) -> bool
     requires t_pos <= t_end
-    terminates by t_end - t_pos
-{
+    terminates by t_end - t_pos {
     match t_pos >= t_end {
         true -> true,
         _ ->
@@ -787,8 +772,7 @@ machine width_fill_pair_source_loop(
 ) -> bool
     requires s_pos <= s_end
     requires c_start <= c_end
-    terminates by s_end - s_pos
-{
+    terminates by s_end - s_pos {
     match s_pos >= s_end {
         true -> true,
         _ ->
@@ -824,8 +808,7 @@ machine width_emit_parent_tables_loop(
     requires parent < WIDTH_MAX_CLASSES
     requires child <= class_count
     requires p_start <= p_end
-    terminates by class_count - child
-{
+    terminates by class_count - child {
     match child >= class_count {
         true -> true,
         _ -> {
@@ -917,8 +900,7 @@ machine width_build_initial_tables_loop(
     tables_len: @mutable u64
 ) -> bool
     requires class_count <= WIDTH_MAX_CLASSES
-    terminates by steps_left
-{
+    terminates by steps_left {
     match $pending == 0u64 {
         true -> true,
         _ ->
@@ -991,8 +973,7 @@ machine width_zero_u64_loop(
     idx: u64
 ) -> ()
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> {},
         _ -> {
@@ -1014,8 +995,7 @@ machine width_accum_neighbors_loop(
     neighbors: @mutable [u64]
 ) -> ()
     requires idx <= tables_len
-    terminates by tables_len - idx
-{
+    terminates by tables_len - idx {
     match idx >= tables_len {
         true -> {},
         _ -> {
@@ -1054,8 +1034,7 @@ machine width_pick_min_degree_loop(
 ) -> u64
     requires class_count <= WIDTH_MAX_CLASSES
     requires idx <= class_count
-    terminates by class_count - idx
-{
+    terminates by class_count - idx {
     match idx >= class_count {
         true -> best_cls,
         _ -> {
@@ -1085,8 +1064,7 @@ machine width_partition_tables_loop(
     out_len: @mutable u64
 ) -> bool
     requires idx <= tables_len
-    terminates by tables_len - idx
-{
+    terminates by tables_len - idx {
     match idx >= tables_len {
         true -> true,
         _ ->
@@ -1130,8 +1108,7 @@ machine width_copy_tables_loop(
     dst: @mutable [WidthTable]
 ) -> bool
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> true,
         _ ->
@@ -1155,8 +1132,7 @@ machine width_sum_bucket_loop(
     total: u64
 ) -> u64
     requires idx <= bucket_len
-    terminates by bucket_len - idx
-{
+    terminates by bucket_len - idx {
     match idx >= bucket_len {
         true -> total,
         _ ->
@@ -1199,8 +1175,7 @@ machine width_eval_class_states_loop(
     requires c_start <= domain_states.length
     requires c_len <= domain_states.length - c_start
     requires pos <= c_len
-    terminates by c_len - pos
-{
+    terminates by c_len - pos {
     match pos >= c_len {
         true -> {},
         _ -> {
@@ -1263,8 +1238,7 @@ machine width_elim_rows_loop(
     requires c_start <= domain_states.length
     requires c_len <= domain_states.length - c_start
     requires row_index <= rows
-    terminates by rows - row_index
-{
+    terminates by rows - row_index {
     match row_index >= rows {
         true -> true,
         _ -> {
@@ -1404,8 +1378,7 @@ machine width_eliminate_loop(
     max_peak: @mutable u64
 ) -> bool
     requires class_count <= WIDTH_MAX_CLASSES
-    terminates by steps_left
-{
+    terminates by steps_left {
     match $active == 0u64 {
         true -> true,
         _ ->
@@ -1613,8 +1586,7 @@ machine width_backsub_loop(
     remaining: u64,
     assignment: @mutable [u8]
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> true,
         _ -> {
@@ -1650,8 +1622,7 @@ machine width_init_plan_loop(
     idx: u64
 ) -> ()
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> {},
         _ -> {
@@ -1676,8 +1647,7 @@ machine width_seed_demanded_roots_loop(
 ) -> bool
     requires class_count <= WIDTH_MAX_CLASSES
     requires idx <= roots.length
-    terminates by roots.length - idx
-{
+    terminates by roots.length - idx {
     match idx >= roots.length {
         true -> true,
         _ -> {
@@ -1722,8 +1692,7 @@ machine width_push_tile_children_loop(
 ) -> bool
     requires class_count <= WIDTH_MAX_CLASSES
     requires pos <= end
-    terminates by end - pos
-{
+    terminates by end - pos {
     match pos >= end {
         true -> true,
         _ ->
@@ -1777,8 +1746,7 @@ machine width_extract_and_verify_plan_loop(
     verified_bytes: @mutable u64
 ) -> bool
     requires class_count <= WIDTH_MAX_CLASSES
-    terminates by steps_left
-{
+    terminates by steps_left {
     match $demanded_len == 0u64 {
         true -> true,
         _ ->

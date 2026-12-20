@@ -55,8 +55,7 @@ public machine check_witness_substitution(
         remaining: u64
     ) -> bool
         requires remaining <= witnesses.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             false -> false,
             true -> {
@@ -76,8 +75,7 @@ public machine check_witness_substitution(
         len: u64
     ) -> bool
         requires len <= witnesses.length
-        terminates by len
-    {
+        terminates by len {
         transition len > 0u64 {
             false -> false,
             true -> {
@@ -96,8 +94,7 @@ public machine check_witness_substitution(
         remaining: u64
     ) -> u64
         requires remaining <= witnesses.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             false -> 18446744073709551615u64,
             true -> {
@@ -119,8 +116,7 @@ public machine check_witness_substitution(
         budget: u64
     ) -> bool
         requires sp <= frames.length
-        terminates by budget
-    {
+        terminates by budget {
         transition sp > 0u64 && budget > 0u64 {
             false -> {
                 sp == 0u64
@@ -161,8 +157,7 @@ public machine check_witness_substitution(
         sp: u64
     ) -> u64
         requires sp <= frames.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             false -> sp,
             true ->
@@ -250,8 +245,7 @@ public machine application_uses_witness(
         budget: u64
     ) -> bool
         requires sp <= stack.length
-        terminates by budget
-    {
+        terminates by budget {
         transition sp > 0u64 && budget > 0u64 {
             false -> false,
             true -> {
@@ -287,8 +281,7 @@ public machine application_uses_witness(
         sp: u64
     ) -> u64
         requires sp <= stack.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             false -> sp,
             true ->

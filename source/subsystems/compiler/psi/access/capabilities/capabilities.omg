@@ -185,8 +185,7 @@ public const ACCESS_WRITE_ONLY_BORROW: u8 = 4u8;
 machine decode_access(
     tag: u8
 ) -> StructuralAccess
-    requires tag >= ACCESS_OWNED, tag <= ACCESS_WRITE_ONLY_BORROW
-{
+    requires tag >= ACCESS_OWNED, tag <= ACCESS_WRITE_ONLY_BORROW {
     transition {
         tag == ACCESS_OWNED -> StructuralAccess::Owned,
         tag == ACCESS_SHARED_BORROW -> StructuralAccess::SharedBorrow,

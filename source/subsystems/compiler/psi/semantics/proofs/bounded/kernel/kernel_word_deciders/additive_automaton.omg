@@ -38,8 +38,7 @@ machine compute_literal_bits(
     acc: u64
 ) -> u64
     requires slot <= literals.length && pos < 64u8
-    terminates by literals.length - slot
-{
+    terminates by literals.length - slot {
     match slot == literals.length || slot >= 64u64 {
         true -> acc,
         false -> {
@@ -63,8 +62,7 @@ machine eval_add_terms(
     after: u16
 ) -> u16
     requires index <= terms.length && terms.length <= values.length
-    terminates by terms.length - index
-{
+    terminates by terms.length - index {
     match index == terms.length {
         true -> after,
         false -> {
@@ -130,8 +128,7 @@ machine eval_comparisons(
     after: u16
 ) -> u16
     requires index <= comparisons.length
-    terminates by comparisons.length - index
-{
+    terminates by comparisons.length - index {
     match index == comparisons.length {
         true -> after,
         false -> {
@@ -176,8 +173,7 @@ machine clear_seen_all(
     index: u64
 )
     requires seen.length == 16u64 && index <= 16u64
-    terminates by 16u64 - index
-{
+    terminates by 16u64 - index {
     match index == 16u64 {
         true -> {},
         false -> {
@@ -194,8 +190,7 @@ machine validate_terms(
     index: u64
 ) -> bool
     requires index <= terms.length
-    terminates by terms.length - index
-{
+    terminates by terms.length - index {
     match index == terms.length {
         true -> true,
         false -> {
@@ -220,8 +215,7 @@ machine validate_comparisons(
     index: u64
 ) -> bool
     requires index <= comparisons.length
-    terminates by comparisons.length - index
-{
+    terminates by comparisons.length - index {
     match index == comparisons.length {
         true -> true,
         false -> {
@@ -249,8 +243,7 @@ machine step_rows(
 ) -> StepResult
     requires row <= total_rows && terms.length <= values.length && next_len <= next_states.length && seen.length == 16u64
     ensures result.len <= next_states.length
-    terminates by total_rows - row
-{
+    terminates by total_rows - row {
     match row == total_rows {
         true -> StepResult { ok: true, len: next_len },
         false -> {
@@ -308,8 +301,7 @@ machine step_states(
 ) -> StepResult
     requires cur_idx <= cur_len && cur_len <= cur_states.length && terms.length <= values.length && next_len <= next_states.length && seen.length == 16u64
     ensures result.len <= next_states.length
-    terminates by cur_len - cur_idx
-{
+    terminates by cur_len - cur_idx {
     match cur_idx == cur_len {
         true -> StepResult { ok: true, len: next_len },
         false -> {
@@ -345,8 +337,7 @@ machine clear_seen_and_copy(
     index: u64
 )
     requires index <= count && count <= src.length && count <= dst.length && seen.length == 16u64
-    terminates by count - index
-{
+    terminates by count - index {
     match index == count {
         true -> {},
         false -> {
@@ -390,8 +381,7 @@ machine run_bit_positions(
         && cur_states.length == next_states.length
         && seen.length == 16u64
     ensures result.len <= cur_states.length
-    terminates by width - pos
-{
+    terminates by width - pos {
     let first: u64 = ((pos as u64) / 64u64) * literal_count;
     let end: u64 = first + literal_count;
     let cost: u64 = match cur_len <= 1024u64 {
@@ -456,8 +446,7 @@ machine check_final_states(
     goal: u16
 ) -> bool
     requires index <= count && count <= states.length
-    terminates by count - index
-{
+    terminates by count - index {
     match index == count {
         true -> true,
         false -> {

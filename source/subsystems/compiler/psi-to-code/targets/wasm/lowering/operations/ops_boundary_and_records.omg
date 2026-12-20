@@ -66,8 +66,7 @@ machine push_op(
     op: |am|::WasmOp
 ) -> |am|::EmitStreamResult
     requires cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     match cursor < out_ops.length {
         false -> |am|::EmitStreamResult { ok: false, count: cursor },
         _ -> {
@@ -114,8 +113,7 @@ machine lookup_installed_call_loop(
     boundary_id: u64
 ) -> InstalledCallLookup
     requires index <= entries.length
-    terminates by entries.length - index
-{
+    terminates by entries.length - index {
     transition index < entries.length {
         false -> InstalledCallLookup { found: false, callee_machine_id: 0u64 },
         _ -> {
@@ -148,8 +146,7 @@ public machine emit_boundary_memory_grow(
     spec: MemoryGrowBoundarySpec
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let r_grow: |am|::EmitStreamResult = |am|::emit_wasm_memory_grow(
         spec.is_memory64,
         spec.delta_local,
@@ -186,8 +183,7 @@ public machine emit_boundary_atomic_builtin(
     spec: AtomicBuiltinBoundarySpec
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let r_op: |am|::EmitStreamResult = match spec.builtin_kind == BUILTIN_ATOMIC_WAIT32 {
         true -> |am|::emit_atomic_wait32(spec.addr_local, spec.operand_local, spec.timeout_local, spec.is_memory64, out_ops, start_cursor),
         _ ->
@@ -226,8 +222,7 @@ machine emit_drop_loop(
 ) -> |am|::EmitStreamResult
     requires cursor <= out_ops.length
     ensures result.count <= out_ops.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         false -> |am|::EmitStreamResult { ok: true, count: cursor },
         _ -> {
@@ -251,8 +246,7 @@ public machine emit_boundary_direct_call_epilogue(
     callee_result_count: u64
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let r_call: |am|::EmitStreamResult = push_op(out_ops, start_cursor, |am|::wasm_op_u32(|am|::OP_CALL, func_idx));
     match r_call.ok {
         false -> r_call,
@@ -274,8 +268,7 @@ machine emit_record_field_inits_loop(
 ) -> |am|::EmitStreamResult
     requires cursor <= out_ops.length && field_index <= fields.length
     ensures result.count <= out_ops.length
-    terminates by fields.length - field_index
-{
+    terminates by fields.length - field_index {
     transition field_index < fields.length {
         false -> |am|::EmitStreamResult { ok: true, count: cursor },
         _ -> {
@@ -341,8 +334,7 @@ public machine emit_record_field_inits(
     fields: @[RecordFieldInitSpec]
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     emit_record_field_inits_loop(out_ops, start_cursor, dst_ptr_local, is_memory64, fields, 0u64)
 }
 
@@ -356,8 +348,7 @@ public machine emit_resolve_sa_ptr(
     is_memory64: bool
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     let r_off: |am|::EmitStreamResult = match offset == 0u64 {
         true -> |am|::EmitStreamResult { ok: true, count: start_cursor },
         _ ->
@@ -390,8 +381,7 @@ public machine emit_resolve_borrowed_target_ptr(
     is_memory64: bool
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length && offset <= 0xFFFFFFFFFFFFFF00u64 && ref_addr_offset <= 255u64
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     match is_reference {
         false -> emit_resolve_sa_ptr(out_ops, start_cursor, offset, ptr_local, is_memory64),
         _ ->
@@ -420,8 +410,7 @@ public machine emit_resolve_slice_ptr_len(
     is_memory64: bool
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length && offset <= 0xFFFFFFFFFFFFFFEFu64 && pointer_size <= 16u64
-    ensures result.count <= out_ops.length
-{
+    ensures result.count <= out_ops.length {
     match out_ops.length - start_cursor >= 6u64 {
         false -> |am|::EmitStreamResult { ok: false, count: start_cursor },
         _ -> {

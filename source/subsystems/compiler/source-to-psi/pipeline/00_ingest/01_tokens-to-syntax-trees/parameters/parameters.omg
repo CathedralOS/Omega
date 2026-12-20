@@ -39,8 +39,7 @@ public machine parameters_parse_generic_parameters(
     syntax: |generic_parameters|::Syntax,
     tables: @mutable |trees|::SyntaxTreeTables
 ) -> |generic_parameters|::Result
-    crashes? Trap
-{
+    crashes? Trap {
     |generic_parameters|::parse_generic_parameters(source, stream, cursor, generation, syntax, tables)
 }
 

@@ -17,16 +17,14 @@ public trait IsaRiscv64Tests {
 public data IsaRiscv64TestFn = machine() crashes? Trap;
 
 public machine run_isa_riscv64_test<const Test: IsaRiscv64TestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         _ -> {
@@ -37,8 +35,7 @@ machine require_true(
 
 public machine test_rv64im_and_rv64fd_instruction_encodings()
     satisfies IsaRiscv64Tests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // RV64IM ALU words (rd=a0=10, rs1=a1=11, rs2=a2=12).
     require_true(|entry|::riscv64_binary_word(|enc|::ALU_ADD, |enc|::RV_A0, 11u8, 12u8) == 12944691u32);
     require_true(|entry|::riscv64_binary_word(|enc|::ALU_SUB, |enc|::RV_A0, 11u8, 12u8) == 1086686515u32);
@@ -156,8 +153,7 @@ machine sim_constant_words_loop(
     acc: i64
 ) -> i64
     requires count <= words.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx >= count {
         true -> acc,
         _ -> sim_constant_words_loop(words, count, idx + 1u64, step_constant_word(words[idx], acc))
@@ -167,8 +163,7 @@ machine sim_constant_words_loop(
 machine check_constant_value(
     expected: i64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     mutable words: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
     let n: u64 = |entry|::riscv64_constant_into(@mutable words[..], 0u64, |enc|::RV_A0, expected);
     require_true(n >= 1u64 && n <= 8u64);
@@ -178,8 +173,7 @@ machine check_constant_value(
 
 public machine test_rv64_branches_relocations_and_constants()
     satisfies IsaRiscv64Tests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Scattered B-type branches (-4 bytes) and boundaries.
     require_true(|entry|::riscv64_branch_word(|enc|::COND_EQ, |enc|::RV_A0, 11u8, -4i64).word == 4273278691u32);
     require_true(|entry|::riscv64_branch_word(|enc|::COND_NE, |enc|::RV_A0, 11u8, -4i64).word == 4273282787u32);
@@ -227,8 +221,7 @@ public machine test_rv64_branches_relocations_and_constants()
 
 public machine test_rv64_binding_mask_noops_offsets_and_frame()
     satisfies IsaRiscv64Tests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 32-bit saved-register mask drains in ascending order without duplicates.
     mutable regs: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
     let mask: u32 = (1u32 << 27u32) | (1u32 << 9u32) | (1u32 << 18u32) | (1u32 << 9u32);
@@ -323,8 +316,7 @@ public machine test_rv64_binding_mask_noops_offsets_and_frame()
 
 public machine test_rv64_program_optimize_and_selection_helpers()
     satisfies IsaRiscv64Tests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let zero: |bnd|::RvRegSpec = |bnd|::RvRegSpec {
         value_id: 0u64,
         kind: |bnd|::REG_FIXED_INT,
@@ -468,8 +460,7 @@ public machine test_rv64_program_optimize_and_selection_helpers()
 
 public machine test_rv64_float_selection_tables_and_emitters()
     satisfies IsaRiscv64Tests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Float predicate fclass bitmasks and conversion tables.
     require_true(|entry|::riscv64_float_predicate_mask(|fsel|::FPRED_IS_NAN) == 768i64);
     require_true(|entry|::riscv64_float_predicate_mask(|fsel|::FPRED_IS_INFINITE) == 129i64);
@@ -565,8 +556,7 @@ public machine test_rv64_float_selection_tables_and_emitters()
 
 public machine test_rv64_call_selection_abi_and_chunks()
     satisfies IsaRiscv64Tests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. LP64D scalar location validation.
     let loc_int: |csel|::RvScalarLocation = |entry|::riscv64_scalar_location(|csel|::ABI_LOC_INT_REG, 13u8, 0u32, 0u32);
     require_true(loc_int.kind == |csel|::SCALAR_LOC_INT_REG && loc_int.reg_num == 13u8);
@@ -691,8 +681,7 @@ public machine test_rv64_call_selection_abi_and_chunks()
 
 public machine test_rv64_integer_selection_and_trapping_convert()
     satisfies IsaRiscv64Tests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. ALU, shift, and comparison branch tables.
     require_true(|entry|::riscv64_integer_alu_op(|isel|::INTOP_DIV, true) == |enc|::ALU_DIV);
     require_true(|entry|::riscv64_integer_alu_op(|isel|::INTOP_DIV, false) == |enc|::ALU_DIVU);
@@ -788,8 +777,7 @@ public machine test_rv64_integer_selection_and_trapping_convert()
 
 public machine test_rv64_structural_selection_copy_zero_and_predicates()
     satisfies IsaRiscv64Tests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Access width tables.
     require_true(|entry|::riscv64_scalar_load_access(8u16, true) == |enc|::ACCESS_BYTE_SIGNED);
     require_true(|entry|::riscv64_scalar_load_access(16u16, false) == |enc|::ACCESS_HALF);
@@ -885,8 +873,7 @@ public machine test_rv64_structural_selection_copy_zero_and_predicates()
 
 public machine test_rv64_block_edge_and_conditional_selection()
     satisfies IsaRiscv64Tests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Owned local slot layout.
     let s0: |bsel|::RvSlotLayout = |entry|::riscv64_owned_local_slot_layout(0u32, 1u32);
     require_true(s0.byte_size == 0u64 && s0.alignment == 8u64);
@@ -980,8 +967,7 @@ public machine test_rv64_block_edge_and_conditional_selection()
 
 public machine test_rvv10_vector_encodings_fusion_and_loop_selection()
     satisfies IsaRiscv64Tests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. RVV 1.0 bit-exact instruction encodings matching `encoding.rs::rvv10_vector_encodings_match_the_isa`.
     require_true(|entry|::riscv64_vector_set_length_word(|enc|::VEC_WIDTH_E32, |enc|::VEC_TAIL_AGNOSTIC, 5u8, |enc|::RV_A0) == 0x0d0572d7u32);
     require_true(|entry|::riscv64_vector_set_length_word(|enc|::VEC_WIDTH_E32, |enc|::VEC_TAIL_UNDISTURBED, 6u8, |enc|::RV_ZERO) == 0x09007357u32);
@@ -1244,8 +1230,7 @@ public machine test_rvv10_vector_encodings_fusion_and_loop_selection()
 
 public machine test_rv64_structural_paths_stride_views_and_scalar_mem()
     satisfies IsaRiscv64Tests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let zero: |bnd|::RvRegSpec = |bnd|::RvRegSpec {
         value_id: 0u64,
         kind: |bnd|::REG_FIXED_INT,
@@ -1364,8 +1349,7 @@ public machine test_rv64_structural_paths_stride_views_and_scalar_mem()
 
 public machine test_rv64_saturating_trapping_and_log_bit_ops()
     satisfies IsaRiscv64Tests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let zero: |bnd|::RvRegSpec = |bnd|::RvRegSpec {
         value_id: 0u64,
         kind: |bnd|::REG_FIXED_INT,
@@ -1462,8 +1446,7 @@ public machine test_rv64_saturating_trapping_and_log_bit_ops()
 
 public machine test_rv64_float_classify_policy_minmax_and_truncate()
     satisfies IsaRiscv64Tests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let zero: |bnd|::RvRegSpec = |bnd|::RvRegSpec {
         value_id: 0u64,
         kind: |bnd|::REG_FIXED_INT,
@@ -1590,8 +1573,7 @@ public machine test_rv64_float_classify_policy_minmax_and_truncate()
 
 public machine test_rv64_structural_params_calls_returns_and_syscalls()
     satisfies IsaRiscv64Tests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let zero: |bnd|::RvRegSpec = |bnd|::RvRegSpec {
         value_id: 0u64,
         kind: |bnd|::REG_FIXED_INT,

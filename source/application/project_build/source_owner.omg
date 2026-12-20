@@ -30,8 +30,7 @@ machine core_entries(
     index: u64
 ) -> bool
     requires index <= rows.length
-    terminates by rows.length - index
-{
+    terminates by rows.length - index {
     transition {
         index == rows.length -> tree_rows.count > 0,
         _ -> {
@@ -115,8 +114,7 @@ machine begin(
 ) -> bool
     reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
     blocks?
-    terminates?
-{
+    terminates? {
     workspace.snapshot.count = 0;
     workspace.revisions.count = 0;
     let opened: |toolchain|::Snapshot = blocks? |toolchain|::capture_host(
@@ -159,8 +157,7 @@ machine add_members(
     entry_mode: bool
 ) -> bool
     requires index <= inputs.retained
-    terminates by inputs.retained - index
-{
+    terminates by inputs.retained - index {
     transition {
         index == inputs.retained -> true,
         index >= inputs.files.length || index > inputs.captured.executable.length -> false,
@@ -225,8 +222,7 @@ public machine direct(
 ) -> bool
     reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
     blocks?
-    terminates?
-{
+    terminates? {
     let used: u64 = inputs.prepared.byte_count;
     transition {
         used > inputs.pool.length || inputs.retained == 0 || inputs.retained > inputs.prepared.file_count -> false,

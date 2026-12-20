@@ -432,8 +432,7 @@ machine any_matching_domain_test_loop(
     idx: u64
 ) -> bool
     requires idx <= 4u64
-    terminates by 4u64 - idx
-{
+    terminates by 4u64 - idx {
     match idx < input.test_count && idx < 4u64 {
         true -> {
             let hit: bool = input.test_matches_capture[idx] && (input.test_domain_target_matches_carrier[idx] || (carrier_id != 0u64 && carrier_id == input.test_domain_target_identity[idx]));
@@ -512,8 +511,7 @@ machine clear_full_case_slots_step(
 ) -> u64
     requires slot_count <= slots.length
     requires slot_index <= slot_count
-    terminates by slot_count - slot_index
-{
+    terminates by slot_count - slot_index {
     transition slot_index == slot_count {
         true -> slot_count,
         false -> {
@@ -534,8 +532,7 @@ machine place_full_case_slot_step(
     requires slot_count <= slots.length
     requires slot_index < slot_count
     requires probe_step <= slot_count
-    terminates by slot_count - probe_step
-{
+    terminates by slot_count - probe_step {
     transition probe_step == slot_count {
         true -> false,
         false ->
@@ -566,8 +563,7 @@ machine rebuild_full_case_slots_step(
     requires slot_count <= slots.length
     requires entry_limit <= entries.length
     requires entry_index <= entry_limit
-    terminates by entry_limit - entry_index
-{
+    terminates by entry_limit - entry_index {
     transition entry_index == entry_limit {
         true -> entry_limit,
         false -> {
@@ -586,8 +582,7 @@ machine find_full_case_inline_step(
 ) -> u64
     requires entry_limit <= entries.length
     requires entry_index <= entry_limit
-    terminates by entry_limit - entry_index
-{
+    terminates by entry_limit - entry_index {
     transition entry_index == entry_limit {
         true -> FULL_CASE_EMPTY_SLOT,
         false ->
@@ -612,8 +607,7 @@ machine find_full_case_open_step(
     requires slot_index < slot_count
     requires probe_step <= slot_count
     requires entry_limit <= entries.length
-    terminates by slot_count - probe_step
-{
+    terminates by slot_count - probe_step {
     transition probe_step == slot_count {
         true -> FULL_CASE_EMPTY_SLOT,
         false -> {
@@ -661,8 +655,7 @@ machine record_full_case_open_step(
     requires slot_index < slot_count
     requires probe_step <= slot_count
     requires entry_limit <= entries.length
-    terminates by slot_count - probe_step
-{
+    terminates by slot_count - probe_step {
     transition probe_step == slot_count {
         true -> entry_limit,
         false -> {
@@ -713,8 +706,7 @@ public machine record_full_case_span(
     case_index: u64,
     span_start: u64
 ) -> bool
-    requires slots.length > 0u64
-{
+    requires slots.length > 0u64 {
     let entry_limit: u64 = match table.entry_count <= entries.length {
         true -> table.entry_count,
         false -> entries.length
@@ -763,8 +755,7 @@ public machine lookup_full_case_span(
     slots: @[u64],
     case_index: u64
 ) -> FullCaseLookup
-    requires slots.length > 0u64
-{
+    requires slots.length > 0u64 {
     let entry_limit: u64 = match table.entry_count <= entries.length {
         true -> table.entry_count,
         false -> entries.length

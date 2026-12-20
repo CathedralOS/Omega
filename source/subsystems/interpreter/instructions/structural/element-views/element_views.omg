@@ -294,8 +294,7 @@ public machine build_immutable_sequence(
     budget_bytes: u64,
     values: [|im|::StructuralValueSummary; 8]
 ) -> |im|::ImmutableSequenceResult
-    requires expected_len <= |im|::MAX_SEQ_LEN
-{
+    requires expected_len <= |im|::MAX_SEQ_LEN {
     |im|::build_immutable_sequence(expected_len, provided_len, elem_size_bytes, budget_bytes, values)
 }
 

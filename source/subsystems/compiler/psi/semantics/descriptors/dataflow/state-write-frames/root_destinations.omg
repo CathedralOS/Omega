@@ -24,8 +24,7 @@ machine position_before(
     left: FlowPosition,
     right: FlowPosition
 ) -> bool
-    reaches none
-{
+    reaches none {
     left.block_id < right.block_id || (left.block_id == right.block_id && left.op_index < right.op_index)
 }
 
@@ -38,8 +37,7 @@ machine flow_row(
 ) -> u64
     requires start <= rows.length && span <= rows.length - start
     reaches none
-    terminates by span
-{
+    terminates by span {
     transition span == 0u64 {
         true -> rows.length,
         false -> {
@@ -67,8 +65,7 @@ machine clear_links(
 )
     requires index <= links.length
     reaches none
-    terminates by links.length - index
-{
+    terminates by links.length - index {
     transition index < links.length {
         true -> {
             links[index] = RankLink { row_for_rank: 0u64, rank_handle: 0u64 };
@@ -86,8 +83,7 @@ machine link_order(
 ) -> bool
     requires rows.length == order.length && order.length == links.length && rank <= order.length
     reaches none
-    terminates by order.length - rank
-{
+    terminates by order.length - rank {
     transition {
         rank == order.length -> true,
         rank > 0u64 && !position_before(rows[rank - 1u64], rows[rank]) -> false,
@@ -111,8 +107,7 @@ public machine rank_table_build(
     order: @[FlowPosition],
     links: @mutable [RankLink]
 ) -> bool
-    reaches none
-{
+    reaches none {
     clear_links(links, 0u64);
     transition rows.length == order.length && rows.length == links.length {
         true -> {
@@ -134,8 +129,7 @@ public machine rank_table_get(
     links: @[RankLink],
     position: FlowPosition
 ) -> RankLookup
-    reaches none
-{
+    reaches none {
     let row: u64 = flow_row(rows, position, 0u64, rows.length);
     transition rows.length == links.length && row < links.length {
         true -> {
@@ -163,8 +157,7 @@ public machine dest_path_make(
 ) -> DestPath
     requires length <= RD_MAX_SEGMENTS
     ensures result.len == length
-    reaches none
-{
+    reaches none {
     DestPath { len: length, segs: [first, second, third, fourth] }
 }
 
@@ -172,8 +165,7 @@ public machine dest_path_prefix(
     path: DestPath,
     prefix_len: u64
 ) -> DestPath
-    reaches none
-{
+    reaches none {
     let clamped: u64 = match prefix_len > path.len {
         true -> path.len,
         false -> prefix_len
@@ -198,8 +190,7 @@ machine dest_path_cmp_slices_loop(
 ) -> i8
     requires min_len <= a.length && min_len <= b.length && i <= min_len
     reaches none
-    terminates by min_len - i
-{
+    terminates by min_len - i {
     match i < min_len {
         true -> {
             let sa: u64 = a[i];
@@ -229,8 +220,7 @@ public machine dest_path_cmp_slices(
     a: @[u64],
     b: @[u64]
 ) -> i8
-    reaches none
-{
+    reaches none {
     let min_len: u64 = match a.length < b.length {
         true -> a.length,
         false -> b.length
@@ -242,8 +232,7 @@ public machine dest_path_cmp(
     a: DestPath,
     b: DestPath
 ) -> i8
-    reaches none
-{
+    reaches none {
     let a_len: u64 = match a.len > RD_MAX_SEGMENTS {
         true -> RD_MAX_SEGMENTS,
         false -> a.len
@@ -262,8 +251,7 @@ machine dest_path_starts_with_slices_loop(
 ) -> bool
     requires prefix.length <= full.length && i <= prefix.length
     reaches none
-    terminates by prefix.length - i
-{
+    terminates by prefix.length - i {
     match i < prefix.length {
         true ->
             match full[i] != prefix[i] {
@@ -278,8 +266,7 @@ public machine dest_path_starts_with_slices(
     full: @[u64],
     prefix: @[u64]
 ) -> bool
-    reaches none
-{
+    reaches none {
     match prefix.length > full.length {
         true -> false,
         false -> dest_path_starts_with_slices_loop(full, prefix, 0u64)
@@ -290,8 +277,7 @@ public machine dest_path_starts_with(
     full: DestPath,
     prefix: DestPath
 ) -> bool
-    reaches none
-{
+    reaches none {
     let f_len: u64 = match full.len > RD_MAX_SEGMENTS {
         true -> RD_MAX_SEGMENTS,
         false -> full.len
@@ -330,8 +316,7 @@ machine lower_bound(
     requires start <= rows.length && span <= rows.length - start
     ensures result <= rows.length
     reaches none
-    terminates by span
-{
+    terminates by span {
     transition span == 0u64 {
         true -> start,
         false -> {
@@ -362,8 +347,7 @@ public machine root_destinations_insert(
 ) -> DestinationInsert
     requires count <= rows.length
     ensures result.count <= rows.length
-    reaches none
-{
+    reaches none {
     let position: u64 = lower_bound(@rows[..count], 0u64, count, path);
     transition {
         path.len > RD_MAX_SEGMENTS -> DestinationInsert { inserted: false, count: count },
@@ -402,8 +386,7 @@ public machine root_destinations_insert(
     )
         requires position <= cursor && cursor < rows.length
         reaches none
-        terminates by cursor - position
-    {
+        terminates by cursor - position {
         transition cursor > position {
             true -> {
                 let previous: u64 = cursor - 1u64;
@@ -419,8 +402,7 @@ machine overlaps_strict_path(
     writes: DestinationWrites,
     strong: bool
 ) -> bool
-    reaches none
-{
+    reaches none {
     match writes {
         DestinationWrites::Strong { parameter as _parameter } -> true,
         _ -> strong
@@ -435,8 +417,7 @@ public machine root_destinations_accepts(
     strong: bool,
     parameter: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     let position: u64 = lower_bound(rows, 0u64, rows.length, path);
     transition {
         path.len > RD_MAX_SEGMENTS -> false,
@@ -463,8 +444,7 @@ public machine root_destinations_accepts(
     ) -> bool
         requires length <= path.len
         reaches none
-        terminates by path.len - length
-    {
+        terminates by path.len - length {
         transition length < path.len {
             false -> false,
             true -> {
@@ -488,8 +468,7 @@ public machine root_destinations_accepts(
     ) -> bool
         requires index <= rows.length
         reaches none
-        terminates by rows.length - index
-    {
+        terminates by rows.length - index {
         transition index < rows.length && dest_path_starts_with(rows[index].path, path) {
             false -> false,
             true ->
@@ -511,8 +490,7 @@ machine span_cmp(
     a: DestPathSpan,
     b: DestPathSpan
 ) -> i8
-    reaches none
-{
+    reaches none {
     match a.seg_start <= segs.length && a.seg_len <= segs.length - a.seg_start && b.seg_start <= segs.length && b.seg_len <= segs.length - b.seg_start {
         false -> 0i8,
         true -> {
@@ -528,8 +506,7 @@ machine span_starts_with(
     full: DestPathSpan,
     prefix: DestPathSpan
 ) -> bool
-    reaches none
-{
+    reaches none {
     match full.seg_start <= segs.length && full.seg_len <= segs.length - full.seg_start && prefix.seg_start <= segs.length && prefix.seg_len <= segs.length - prefix.seg_start {
         false -> false,
         true -> {
@@ -547,8 +524,7 @@ machine span_rows_valid_and_sorted(
 ) -> bool
     requires idx <= rows.length
     reaches none
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     transition idx < rows.length {
         false -> true,
         true -> {
@@ -580,8 +556,7 @@ machine lower_bound_spans(
     requires start <= rows.length && span <= rows.length - start
     ensures result <= rows.length
     reaches none
-    terminates by span
-{
+    terminates by span {
     transition span == 0u64 {
         true -> start,
         false -> {
@@ -613,8 +588,7 @@ public machine root_destinations_insert_spans(
 ) -> DestinationInsert
     requires count <= rows.length
     ensures result.count <= rows.length
-    reaches none
-{
+    reaches none {
     transition !(path.seg_start <= segs.length && path.seg_len <= segs.length - path.seg_start && span_rows_valid_and_sorted(@rows[..count], segs, 0u64)) {
         true -> DestinationInsert { inserted: false, count: count },
         false -> {
@@ -657,8 +631,7 @@ public machine root_destinations_insert_spans(
     )
         requires position <= cursor && cursor < rows.length
         reaches none
-        terminates by cursor - position
-    {
+        terminates by cursor - position {
         transition cursor > position {
             true -> {
                 let previous: u64 = cursor - 1u64;
@@ -679,8 +652,7 @@ public machine root_destinations_accepts_spans(
     strong: bool,
     parameter: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition !(path.seg_start <= segs.length && path.seg_len <= segs.length - path.seg_start && span_rows_valid_and_sorted(rows, segs, 0u64)) {
         true -> false,
         false -> {
@@ -710,8 +682,7 @@ public machine root_destinations_accepts_spans(
     ) -> bool
         requires length <= path.seg_len
         reaches none
-        terminates by path.seg_len - length
-    {
+        terminates by path.seg_len - length {
         transition length < path.seg_len {
             false -> false,
             true -> {
@@ -734,8 +705,7 @@ public machine root_destinations_accepts_spans(
     ) -> bool
         requires index <= rows.length
         reaches none
-        terminates by rows.length - index
-    {
+        terminates by rows.length - index {
         transition index < rows.length && span_starts_with(segs, rows[index].path, path) {
             false -> false,
             true ->

@@ -8,8 +8,7 @@ public trait StaticReachTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -19,16 +18,14 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_substitute_reach_and_operational()
     satisfies StaticReachTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Machine 0: concrete service bit 0, param 1
     // Machine 1: concrete service bit 1, param 2
     // Machine 2: concrete service bit 2, no params
@@ -76,8 +73,7 @@ public machine test_substitute_reach_and_operational()
 
 public machine test_derive_two_phase_fixpoint_and_conservative_ceilings()
     satisfies StaticReachTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let zero_r: |sr|::ReachTerm = |sr|::ReachTerm { concrete: 0u64, params: 0u64 };
     let zero_op: |sr|::OpTerm = |sr|::OpTerm { concrete: false, params: 0u64 };
 
@@ -372,8 +368,7 @@ public machine test_derive_two_phase_fixpoint_and_conservative_ceilings()
 
 public machine test_short_union_preserves_output()
     satisfies StaticReachTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let left: [u64; 3] = [2u64, 5u64, 9u64];
     let right: [u64; 3] = [1u64, 5u64, 12u64];
     mutable output: [u64; 4] = [77u64, 88u64, 99u64, 100u64];
@@ -388,8 +383,7 @@ public machine test_short_union_preserves_output()
 
 public machine test_union_sorted_u64()
     satisfies StaticReachTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let left: [u64; 3] = [2u64, 5u64, 9u64];
     let subset_right: [u64; 2] = [2u64, 9u64];
     let mixed_right: [u64; 3] = [1u64, 5u64, 12u64];
@@ -414,8 +408,7 @@ public machine test_union_sorted_u64()
 
 public machine test_validate_callback_arguments()
     satisfies StaticReachTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Callback actuals validation (dense and sparse machine tables).
     let dense_machines: [u64; 3] = [1u64, 2u64, 3u64];
     let catalog: [|sr|::StaticParamSpec; 2] = [
@@ -458,8 +451,7 @@ public machine test_validate_callback_arguments()
 
 public machine test_substitute_and_derive_fail_closed()
     satisfies StaticReachTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let pub_reach: [|sr|::ReachTerm; 1] = [|sr|::ReachTerm { concrete: 0u64, params: |sr|::bit_u64(0u64) }];
     let pub_ops: [|sr|::OpTerm; 1] = [|sr|::OpTerm { concrete: false, params: |sr|::bit_u64(0u64) }];
     let bad_selected: [|sr|::ReachArg; 1] = [|sr|::ReachArg { requirement: 0u64, selected: 99u64, nested_start: 0u64, nested_len: 0u64 }];
@@ -503,8 +495,7 @@ public machine test_substitute_and_derive_fail_closed()
 
 public machine test_static_reach_unbounded_slices()
     satisfies StaticReachTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 70-step nested callback substitution (> 64 MAX_STACK & > 64 used_args bitmask, using req bit 40 > 32 MAX_MACHINES!):
     mutable pub_reach: [|sr|::ReachTerm; 71] = zero_value::<[|sr|::ReachTerm; 71]>();
     mutable pub_ops: [|sr|::OpTerm; 71] = zero_value::<[|sr|::OpTerm; 71]>();
@@ -618,8 +609,7 @@ public machine test_static_reach_unbounded_slices()
         i: u64
     )
         requires pr.length >= 70u64 && po.length >= 70u64 && args.length >= 70u64 && i <= 70u64
-        terminates by 70u64 - i
-    {
+        terminates by 70u64 - i {
         transition i < 70u64 {
             true -> {
                 let req_slot: u64 = 40u64 + (i % 10u64);
@@ -653,8 +643,7 @@ public machine test_static_reach_unbounded_slices()
         i: u64
     )
         requires ms.length == 48u64 && cs.length == 48u64 && i <= 48u64
-        terminates by 48u64 - i
-    {
+        terminates by 48u64 - i {
         transition i < 48u64 {
             true -> {
                 match i == 0u64 {

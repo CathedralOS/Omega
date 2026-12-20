@@ -15,8 +15,7 @@ public trait ObjectCarriersAndFaultsTests {
 public data ObjectCarriersAndFaultsTestFn = machine(bufs: @mutable ObjectCarriersAndFaultsBufs) crashes? Trap;
 
 public machine with_object_carriers_bufs<const Test: ObjectCarriersAndFaultsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: ObjectCarriersAndFaultsBufs;
     Test(@mutable bufs);
 }
@@ -25,8 +24,7 @@ machine require_true(
     condition: bool
 )
     ensures condition
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -39,8 +37,7 @@ public machine test_alignment_padding_and_effects_resolution(
     bufs: @mutable ObjectCarriersAndFaultsBufs
 )
     satisfies ObjectCarriersAndFaultsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 6-byte body padded to 16 bytes with canonical 9-byte + 1-byte x86-64 NOPs.
     let padded_x86: [u8; 16] = [
         195u8,
@@ -143,8 +140,7 @@ public machine test_fault_closure_cohort_entry_and_terminal_validation(
     bufs: @mutable ObjectCarriersAndFaultsBufs
 )
     satisfies ObjectCarriersAndFaultsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let closure: [u64; 3] = [10u64, 20u64, 30u64];
 
     // Never-trapping instruction passes; discharged architectural faults pass; undischarged or dynamic calls fail.
@@ -228,8 +224,7 @@ machine brute_force_text_reloc_hit_loop(
     slot_index: u64
 ) -> bool
     requires slot_index <= sections.length
-    terminates by sections.length - slot_index
-{
+    terminates by sections.length - slot_index {
     match slot_index < sections.length && slot_index < offsets.length && slot_index < widths.length {
         false -> false,
         true -> {
@@ -260,8 +255,7 @@ machine check_query_end_loop(
 )
     requires query_end <= 76u64
     terminates by 76u64 - query_end
-    crashes? Trap
-{
+    crashes? Trap {
     transition query_end <= 75u64 {
         true -> {
             let expected: bool = brute_force_text_reloc_hit_loop(sections, offsets, widths, query_start, query_end, 0u64);
@@ -283,8 +277,7 @@ machine check_query_start_loop(
 )
     requires query_start <= 76u64
     terminates by 76u64 - query_start
-    crashes? Trap
-{
+    crashes? Trap {
     transition query_start <= 75u64 {
         true -> {
             check_query_end_loop(sections, offsets, widths, indexed, span_count, query_start, query_start);
@@ -298,8 +291,7 @@ public machine test_text_relocation_span_index_and_machine_ordinal_lookup(
     bufs: @mutable ObjectCarriersAndFaultsBufs
 )
     satisfies ObjectCarriersAndFaultsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Exhaustive verification of prefix-max `.text` relocation index against
     //    brute-force interval intersection (1:1 with `carriers.rs::indexed_lookup_tests`).
     let sections: [u8; 7] = [
@@ -343,8 +335,7 @@ public machine test_fail_closed_tags_tables_and_checked_relocations(
     bufs: @mutable ObjectCarriersAndFaultsBufs
 )
     satisfies ObjectCarriersAndFaultsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Unknown architecture rejected instead of defaulting to x86-64.
     let body4: [u8; 4] = [144u8, 144u8, 144u8, 144u8];
     require_true(|ocf|::verify_and_strip_alignment_padding(99u8, 4u64, @body4[..]).status == |ocf|::PADDING_ERR_UNSUPPORTED_ARCH);

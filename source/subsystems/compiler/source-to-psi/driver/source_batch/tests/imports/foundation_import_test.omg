@@ -30,8 +30,7 @@ machine check(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     transition ok {
         true -> {},
         false -> {
@@ -54,8 +53,7 @@ machine file(
 
 public machine test_only_the_installed_foundation_supplies_kernel_names()
     satisfies FoundationImportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let bytes: @[u8] = "use {omega}/language/core/proof/foundation.omg as other; let ok(): |other|::Strict<0> = 1 == 1;language/core/proof/foundation.omg// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n";
     mutable files: [|custody|::SourceFile; 2] = [file(0, 0, 95), file(1, 129, 157)];
     files[1].path = |custody|::TextSpan { start: 95, len: 34 };
@@ -119,8 +117,7 @@ public machine test_only_the_installed_foundation_supplies_kernel_names()
 
 public machine test_imported_identity_call_retains_its_fixed_target_and_carrier()
     satisfies FoundationImportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     identity_call(
         "use {omega}/language/core/proof/foundation.omg as logic; data Nat {} machine check(value: Nat) requires |logic|::Identity::<Nat>(value, value) {}",
         true,
@@ -159,8 +156,7 @@ machine identity_call(
     expected: u8
 )
     requires entry.length <= 320
-    crashes? Trap
-{
+    crashes? Trap {
     mutable storage: [u8; 512];
     let path: u64 = |src|::append_bytes(@mutable storage[..], 0, entry);
     let body: u64 = |src|::append_bytes(@mutable storage[..], path, "language/core/proof/foundation.omg");
@@ -216,8 +212,7 @@ machine count_uses(
     tally: u64
 ) -> u64
     requires at <= rows.length
-    terminates by rows.length - at
-{
+    terminates by rows.length - at {
     // Three or more already fails both exact multiplicity checks.
     transition at < rows.length && tally < 3 {
         true ->
@@ -231,8 +226,7 @@ machine count_uses(
 
 public machine test_content_projection_embedding_is_not_an_ordinary_call()
     satisfies FoundationImportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let bytes: @[u8] = "use {omega}/language/core/proof/foundation.omg as proof; data Chunk { length: u64; } machine read(x: @Chunk) { _ = embed(x.length); }language/core/proof/foundation.omg// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n";
     mutable symbols: |side|::ResolvedSyntaxSideTable;
     mutable typed: |typed_side|::TypedSyntaxSideTable;
@@ -243,8 +237,7 @@ public machine test_content_projection_embedding_is_not_an_ordinary_call()
 
 public machine test_content_sums_require_two_proof_integers_and_the_selected_machine()
     satisfies FoundationImportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |typed_side|::TypedSyntaxSideTable;
     |typed_side|::init_typed_side_table(@mutable typed);
     let integer: u32 = |typed_side|::intern_type(@mutable typed.pool, |typed_side|::TY_KIND_MATHEMATICAL_INTEGER, 0, 0, 0);
@@ -272,8 +265,7 @@ public machine test_content_sums_require_two_proof_integers_and_the_selected_mac
 
 public machine test_no_wrap_selects_the_integer_embedding_and_address_bound()
     satisfies FoundationImportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let bytes: @[u8] = "use {omega}/language/core/proof/foundation.omg as proof; public data Extent { base: address; length: u64; } public let no_wrap(base: address, length: u64): |proof|::Strict<0> = embed(base) + embed(length) <= address::Bound; public domain Extent::Granted requires no_wrap(self.base, self.length); let next(y: u64): u64 = same(y); let same(x: u64): u64 = x; machine main() {}language/core/proof/foundation.omg// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n";
     mutable files: [|custody|::SourceFile; 2] = [file(0, 0, 373), file(1, 407, 157)];
     files[1].path = |custody|::TextSpan { start: 373, len: 34 };
@@ -319,8 +311,7 @@ public machine test_no_wrap_selects_the_integer_embedding_and_address_bound()
 
 public machine test_domain_facts_use_the_resolved_mathematical_signature()
     satisfies FoundationImportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     premise(
         "use {omega}/language/core/proof/foundation.omg as proof; public data Extent { base: address; length: u64; } public let no_wrap(base: address, length: u64): |proof|::Strict<0> = embed(base) + embed(length) <= address::Bound; public domain Extent::Granted requires no_wrap(self.base, self.length); machine main() {}language/core/proof/foundation.omg// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n",
         313,
@@ -357,8 +348,7 @@ public machine test_domain_facts_use_the_resolved_mathematical_signature()
         count: u64,
         accepted: bool
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         mutable symbols: |side|::ResolvedSyntaxSideTable;
         mutable typed: |typed_side|::TypedSyntaxSideTable;
         mutable output: [|type_batch|::TypedPage; 2];
@@ -385,8 +375,7 @@ public machine test_domain_facts_use_the_resolved_mathematical_signature()
 
 public machine test_strict_comparison_types_its_own_embedded_integers()
     satisfies FoundationImportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     predicate(
         "use {omega}/language/core/proof/foundation.omg as proof; public let no_wrap(base: address, length: u64): |proof|::Strict<0> = embed(base) + embed(length) <= address::Bound; machine main() {}language/core/proof/foundation.omg// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n",
         190,
@@ -419,8 +408,7 @@ machine predicate(
     count: u64,
     accept: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     mutable symbols: |side|::ResolvedSyntaxSideTable;
     mutable typed: |typed_side|::TypedSyntaxSideTable;
     mutable output: [|type_batch|::TypedPage; 2];
@@ -459,8 +447,7 @@ machine predicate(
         at: u64
     ) -> bool
         requires at <= rows.length
-        terminates by rows.length - at
-    {
+        terminates by rows.length - at {
         transition {
             at == rows.length -> false,
             rows[at] == value -> true,
@@ -476,8 +463,7 @@ machine type_foundation(
     typed: @mutable |typed_side|::TypedSyntaxSideTable,
     output: @mutable [|type_batch|::TypedPage]
 ) -> |type_batch|::ModuleResult
-    crashes? Trap
-{
+    crashes? Trap {
     mutable pages: [|batch|::ParsedSource; 2];
     mutable bindings: [|resolve_batch|::ResolvedPage; 1];
     mutable first: |resolve_batch|::ResolvedPage;
@@ -497,8 +483,7 @@ machine resolve_foundation(
     first: @mutable |resolve_batch|::ResolvedPage
 )
     crashes? Trap
-    requires pages.length == 2 && bindings.length == 1
-{
+    requires pages.length == 2 && bindings.length == 1 {
     match count > bytes.length || count > 4294967295u64 {
         true -> {
             crash Trap;
@@ -528,8 +513,7 @@ machine resolve_foundation(
 
 public machine test_negated_identity_forms_a_domain_fact()
     satisfies FoundationImportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let bytes: @[u8] = "use {omega}/language/core/proof/foundation.omg as proof; data Pair { pos: u64; neg: u64; } domain Pair::NonZero requires !|proof|::Identity::<u64>(self.pos, self.neg);language/core/proof/foundation.omg// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n";
     mutable symbols: |side|::ResolvedSyntaxSideTable;
     mutable typed: |typed_side|::TypedSyntaxSideTable;
@@ -558,8 +542,7 @@ public machine test_negated_identity_forms_a_domain_fact()
 
 public machine test_identity_keeps_the_written_carrier_and_proof_sort()
     satisfies FoundationImportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     identity_case(
         "use {omega}/language/core/proof/foundation.omg as proof; data Item [copy] { n: u64; } machine check(x: Item) requires |proof|::Identity::<Item>(x, x) { }language/core/proof/foundation.omg// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n",
         153,
@@ -594,8 +577,7 @@ public machine test_identity_keeps_the_written_carrier_and_proof_sort()
 
 public machine test_identity_checks_its_application_only_in_proof_position()
     satisfies FoundationImportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     identity_case(
         "use {omega}/language/core/proof/foundation.omg as proof; machine add(x: u64) -> u64 { x } machine check(x: u64) requires |proof|::Identity::<u64>(add(x), add(x)) { }language/core/proof/foundation.omg// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n",
         165,
@@ -628,8 +610,7 @@ machine identity_case(
     refusal_kind: u8,
     carrier_kind: u8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     mutable symbols: |side|::ResolvedSyntaxSideTable;
     mutable typed: |typed_side|::TypedSyntaxSideTable;
     mutable output: [|type_batch|::TypedPage; 2];
@@ -661,8 +642,7 @@ machine identity_case(
 
 public machine test_domain_premise_needs_no_executable_specialization()
     satisfies FoundationImportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     check_call(
         "use {omega}/language/core/proof/foundation.omg as proof; public data Extent { base: address; length: u64; } public let no_wrap(base: address, length: u64): |proof|::Strict<0> = embed(base) + embed(length) <= address::Bound; public domain Extent::Granted requires no_wrap(self.base, self.length); machine main() {}language/core/proof/foundation.omg// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n",
         313,
@@ -674,8 +654,7 @@ public machine test_domain_premise_needs_no_executable_specialization()
 
 public machine test_identity_requires_equal_arguments_at_the_call()
     satisfies FoundationImportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     check_call(
         "use {omega}/language/core/proof/foundation.omg as proof;\nmachine check(x: u64, y: u64) requires |proof|::Identity::<u64>(x, y) { }\nmachine main() { check(0u64, 0u64); }\nlanguage/core/proof/foundation.omg// Import this file to use Level, Type, Strict, Squash, Box, and Identity.\n// The proof kernel supplies their declarations and checks their formation rules.\n",
         169,
@@ -741,8 +720,7 @@ machine check_call(
     residual: bool,
     accepted: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match count > bytes.length {
         true -> {
             crash Trap;
@@ -808,8 +786,7 @@ machine check_call(
         count: u64
     )
         crashes? Trap
-        terminates by count
-    {
+        terminates by count {
         match count > 0 && count <= program.comparisons.length {
             true -> {
                 check(program.comparisons[count - 1].relation in |lpir|::ParameterRelation::Equal);

@@ -134,8 +134,7 @@ machine pack_syscall_operands_loop(
 ) -> PackedSyscallResult
     requires operand_index <= operands.length && packed_count <= 6u64 && packed_arguments.length >= 6u64
     ensures result.argument_count <= 6u64
-    terminates by operands.length - operand_index
-{
+    terminates by operands.length - operand_index {
     match operand_index < operands.length {
         false -> PackedSyscallResult {
                 status: SyscallPackStatus::PackedOk,
@@ -284,8 +283,7 @@ public machine pack_linux_syscall_arguments(
     packed_arguments: @mutable [i64]
 ) -> PackedSyscallResult
     requires packed_arguments.length >= 6u64
-    ensures result.argument_count <= 6u64
-{
+    ensures result.argument_count <= 6u64 {
     packed_arguments[0u64] = 0i64;
     packed_arguments[1u64] = 0i64;
     packed_arguments[2u64] = 0i64;
@@ -606,8 +604,7 @@ public machine lookup_darwin_guest_descriptor(
     guest_fd: i32,
     require_writable: bool
 ) -> DarwinDescriptorLookupResult
-    requires active_length <= slots.length
-{
+    requires active_length <= slots.length {
     match guest_fd < 0i32 {
         true -> DarwinDescriptorLookupResult { errno: DARWIN_EBADF, native_fd: -1i32, is_read_write: false },
         false -> {
@@ -643,8 +640,7 @@ machine find_free_darwin_fd_loop(
     requires active_length <= slots.length
     requires idx <= slots.length
     ensures result <= slots.length
-    terminates by slots.length - idx
-{
+    terminates by slots.length - idx {
     match idx >= slots.length || idx > 2147483647u64 {
         true -> slots.length,
         false -> {
@@ -668,8 +664,7 @@ machine init_darwin_free_gap_loop(
 )
     requires end_idx <= slots.length
     requires idx <= end_idx
-    terminates by end_idx - idx
-{
+    terminates by end_idx - idx {
     match idx >= end_idx {
         true -> {},
         false -> {
@@ -694,8 +689,7 @@ public machine issue_darwin_guest_descriptor(
     requires table_state.active_length <= slots.length
     requires table_state.first_free_slot <= slots.length
     ensures result.table_state.active_length <= slots.length
-    ensures result.table_state.first_free_slot <= slots.length
-{
+    ensures result.table_state.first_free_slot <= slots.length {
     let free_idx: u64 = find_free_darwin_fd_loop(@slots[..], table_state.modeled_standard_mask, table_state.active_length, table_state.first_free_slot);
     match free_idx >= slots.length || free_idx > 2147483647u64 {
         true -> DarwinDescriptorIssueResult {
@@ -741,8 +735,7 @@ public machine close_darwin_guest_descriptor(
     requires table_state.active_length <= slots.length
     requires table_state.first_free_slot <= slots.length
     ensures result.table_state.active_length <= slots.length
-    ensures result.table_state.first_free_slot <= slots.length
-{
+    ensures result.table_state.first_free_slot <= slots.length {
     match guest_fd < 0i32 {
         true -> DarwinDescriptorCloseResult {
                 errno: DARWIN_EBADF,
@@ -866,8 +859,7 @@ machine copy_bytes_at_loop(
     requires dst.length >= dst_offset
     requires src_len <= dst.length - dst_offset
     requires idx <= src_len
-    terminates by src_len - idx
-{
+    terminates by src_len - idx {
     match idx >= src_len {
         true -> {},
         false -> {
@@ -901,8 +893,7 @@ machine bytes_contain_slash_loop(
     idx: u64
 ) -> bool
     requires idx <= bytes.length
-    terminates by bytes.length - idx
-{
+    terminates by bytes.length - idx {
     match idx >= bytes.length {
         true -> false,
         false ->

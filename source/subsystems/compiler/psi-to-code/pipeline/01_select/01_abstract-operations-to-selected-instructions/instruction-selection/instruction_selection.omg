@@ -442,8 +442,7 @@ public machine stage01_isel_compute_register_argument_order(
     out_order: @mutable [u64]
 ) -> u64
     requires arg_classes.length == arg_reg_counts.length && out_order.length >= arg_classes.length
-    ensures result <= out_order.length
-{
+    ensures result <= out_order.length {
     |is_cas|::compute_register_argument_order(arg_classes, arg_reg_counts, out_order)
 }
 
@@ -462,8 +461,7 @@ public machine stage01_isel_select_float_hoist_candidates(
     budget: u64,
     hoisted_out: @mutable [|is_fht|::HoistCandidate]
 ) -> |is_fht|::HoistSelectionResult
-    requires len <= cands.length
-{
+    requires len <= cands.length {
     |is_fht|::select_float_hoist_candidates(cands, len, budget, hoisted_out)
 }
 
@@ -681,8 +679,7 @@ public machine derive_block_order_with_scratch(
 ) -> |is_bosp|::BlockOrderResult
     requires block_count <= edge_start.length && block_count <= edge_count.length
     requires block_count <= in_deg.length && block_count <= selected.length
-    requires block_count <= ready_heap.length && block_count <= out_order.length
-{
+    requires block_count <= ready_heap.length && block_count <= out_order.length {
     |is_bosp|::derive_block_order_with_scratch(block_count, entry, edge_start, edge_count, edge_targets, postorder, in_deg, selected, ready_heap, out_order)
 }
 
@@ -707,8 +704,7 @@ public machine collect_scalar_storage_origins_with_scratch(
     out_widths: @mutable [u32],
     out_sources: @mutable [u64]
 ) -> |is_cas|::ScalarOriginsResult
-    requires has_width.length == node_count && widths.length == node_count && is_unknown.length == node_count && is_storage_origin.length == node_count
-{
+    requires has_width.length == node_count && widths.length == node_count && is_unknown.length == node_count && is_storage_origin.length == node_count {
     |is_cas|::collect_scalar_storage_origins_with_scratch(
         node_count,
         edges,

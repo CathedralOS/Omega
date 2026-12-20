@@ -16,8 +16,7 @@ machine remaining_arguments_need_rewrite(
     index: u64
 ) -> bool
     requires index <= arguments.length
-    terminates by arguments.length - index
-{
+    terminates by arguments.length - index {
     transition {
         index == arguments.length -> false,
         needs_alias_rewrite(arguments[index]) -> true,
@@ -48,8 +47,7 @@ public machine next_applied_match_pattern(
     index: u64
 ) -> AppliedPattern
     requires index <= patterns.length
-    terminates by patterns.length - index
-{
+    terminates by patterns.length - index {
     transition {
         index == patterns.length -> AppliedPattern { .. },
         _ -> {
@@ -67,8 +65,7 @@ public machine next_applied_transition_pattern(
     index: u64
 ) -> AppliedPattern
     requires index <= patterns.length
-    terminates by patterns.length - index
-{
+    terminates by patterns.length - index {
     transition {
         index == patterns.length -> AppliedPattern { .. },
         _ -> {

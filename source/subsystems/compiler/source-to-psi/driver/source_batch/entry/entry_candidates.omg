@@ -33,8 +33,7 @@ public machine select_owned_entry(
     generation: u32,
     workspace: @mutable Workspace
 ) -> Selection
-    crashes? Trap
-{
+    crashes? Trap {
     let file_index: u64 = owned_file(profile.entry_contract, files, input, 0, files.length);
     let manifest_start: u64 = profile.entry_contract.manifest_identity.offset;
     let manifest_size: u64 = profile.entry_contract.manifest_identity.length;
@@ -81,8 +80,7 @@ machine owned_file(
     selected: u64
 ) -> u64
     requires index <= files.length
-    terminates by files.length - index
-{
+    terminates by files.length - index {
     transition index < files.length {
         false -> selected,
         true -> {
@@ -107,8 +105,7 @@ machine unique_id(
     index: u64
 ) -> bool
     requires index <= files.length
-    terminates by files.length - index
-{
+    terminates by files.length - index {
     transition {
         index == files.length -> true,
         index != owner && files[index].is_selected && files[index].source_id == source_id -> false,
@@ -149,8 +146,7 @@ machine select_declaration(
     source: @[u8],
     workspace: @mutable Workspace
 ) -> Selection
-    requires source_id <= 4294967295
-{
+    requires source_id <= 4294967295 {
     |resolve|::init_side_table(@mutable workspace.symbols);
     let count: u64 = index_traits(source, source_id, @workspace.page.roots, @mutable workspace.symbols, @mutable workspace.candidates[..], 0, 0);
     let expected: u64 = |resolve|::lookup_name_id(@workspace.symbols.names, leaf) as u64;
@@ -190,8 +186,7 @@ machine index_traits(
     count: u64
 ) -> u64
     requires index <= roots.count
-    terminates by roots.count - index
-{
+    terminates by roots.count - index {
     transition {
         index == roots.count -> count,
         index >= roots.items.length -> 0,

@@ -120,8 +120,7 @@ public machine projection(
     subject: u32,
     bound: @mutable |ir|::FieldBound
 ) -> bool
-    terminates by slot
-{
+    terminates by slot {
     transition {
         slot >= tables.expressions.nodes.length || slot >= (tables.expressions.count as u64) || slot >= resolved.expr_syms.length || slot >= typed.member_fields.length ->
             false,
@@ -163,8 +162,7 @@ public machine result_projection(
     machine_sym: u32,
     bound: @mutable |ir|::FieldBound
 ) -> bool
-    terminates by slot
-{
+    terminates by slot {
     transition {
         slot >= tables.expressions.nodes.length || slot >= (tables.expressions.count as u64) || slot >= resolved.result_owner.length || slot >= typed.member_fields.length ->
             false,
@@ -219,8 +217,7 @@ public machine param_projection(
     program: @|ir|::LoweredProgram,
     bound: @mutable |ir|::ParameterFieldBound
 ) -> bool
-    terminates by slot
-{
+    terminates by slot {
     transition {
         slot >= tables.expressions.nodes.length || slot >= (tables.expressions.count as u64) || slot >= resolved.expr_syms.length || slot >= typed.member_fields.length ->
             false,
@@ -328,8 +325,7 @@ public machine param_projection(
         sym: u32
     ) -> u32
         requires index <= limit && limit <= |ir|::MAX_LOWERED_LOCALS
-        terminates by limit - index
-    {
+        terminates by limit - index {
         transition sym == 0u32 || index >= limit {
             true -> 0u32,
             false -> {

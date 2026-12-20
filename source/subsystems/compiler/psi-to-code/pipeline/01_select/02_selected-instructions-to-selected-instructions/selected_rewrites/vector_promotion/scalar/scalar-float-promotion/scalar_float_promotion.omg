@@ -276,8 +276,7 @@ public machine collect_non_escaping_frame_addrs_with_scratch(
     edge_dsts: @mutable [u64],
     edge_deltas: @mutable [u32]
 )
-    requires inst_count <= insts.length && out_addrs.length <= multi_def.length
-{
+    requires inst_count <= insts.length && out_addrs.length <= multi_def.length {
     let out_len: u64 = out_addrs.length;
     clear_out(out_addrs, 0u64);
     let csr_ok: bool = out_len <= worklist.length && out_len <= edge_counts.length && out_len < edge_offsets.length && out_len <= write_cursors.length
@@ -308,8 +307,7 @@ public machine collect_non_escaping_frame_addrs_with_scratch(
         i: u64
     )
         requires i <= out_addrs.length
-        terminates by out_addrs.length - i
-    {
+        terminates by out_addrs.length - i {
         transition i < out_addrs.length {
             true -> {
                 out_addrs[i] = FrameAddrEntry { known: false, slot: 0u32, byte_offset: 0u32 };
@@ -325,8 +323,7 @@ public machine collect_non_escaping_frame_addrs_with_scratch(
         i: u64
     )
         requires count <= buf.length && i <= count
-        terminates by count - i
-    {
+        terminates by count - i {
         transition i < count {
             false -> {},
             true -> {
@@ -348,8 +345,7 @@ public machine collect_non_escaping_frame_addrs_with_scratch(
     ) -> u64
         requires n <= insts.length && i <= n && out_addrs.length <= multi_def.length && out_addrs.length <= worklist.length && root_count <= out_addrs.length
         ensures result <= out_addrs.length
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             false -> root_count,
             true -> {
@@ -385,8 +381,7 @@ public machine collect_non_escaping_frame_addrs_with_scratch(
         edge_counts: @mutable [u64]
     )
         requires n <= insts.length && i <= n && vreg_count <= multi_def.length && vreg_count <= edge_counts.length
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             false -> {},
             true -> {
@@ -421,8 +416,7 @@ public machine collect_non_escaping_frame_addrs_with_scratch(
     )
         requires vreg_count <= edge_counts.length && vreg_count < edge_offsets.length && vreg_count <= write_cursors.length
         requires vreg_index <= vreg_count && running_offset <= edge_cap
-        terminates by vreg_count - vreg_index
-    {
+        terminates by vreg_count - vreg_index {
         transition vreg_index < vreg_count {
             false -> {
                 edge_offsets[vreg_index] = running_offset;
@@ -457,8 +451,7 @@ public machine collect_non_escaping_frame_addrs_with_scratch(
             && vreg_count <= write_cursors.length
             && edge_cap <= edge_dsts.length
             && edge_cap <= edge_deltas.length
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             false -> {},
             true -> {
@@ -509,8 +502,7 @@ public machine collect_non_escaping_frame_addrs_with_scratch(
             && out_addrs.length <= worklist.length
             && tail_index <= out_addrs.length
         ensures result <= out_addrs.length
-        terminates by edge_end - edge_index
-    {
+        terminates by edge_end - edge_index {
         transition edge_index < edge_end {
             false -> tail_index,
             true -> {
@@ -560,8 +552,7 @@ public machine collect_non_escaping_frame_addrs_with_scratch(
             && out_addrs.length <= worklist.length
             && head_index <= out_addrs.length
             && tail_index <= out_addrs.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition remaining_steps > 0u64 && head_index < tail_index && head_index < out_addrs.length {
             false -> {},
             true -> {
@@ -592,8 +583,7 @@ public machine collect_non_escaping_frame_addrs_with_scratch(
         i: u64
     )
         requires n <= insts.length && i <= n && out_addrs.length <= multi_def.length
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true -> {
                 let row: FrameAddrInst = insts[i];
@@ -624,8 +614,7 @@ public machine collect_non_escaping_frame_addrs_with_scratch(
         changed: bool
     ) -> bool
         requires n <= insts.length && i <= n && out_addrs.length <= multi_def.length
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true -> {
                 let row: FrameAddrInst = insts[i];
@@ -679,8 +668,7 @@ public machine collect_non_escaping_frame_addrs_with_scratch(
         rem: u64
     )
         requires n <= insts.length && out_addrs.length <= multi_def.length
-        terminates by rem
-    {
+        terminates by rem {
         transition rem > 0u64 {
             true ->
                 match propagate_pass(insts, n, multi_def, out_addrs, 0u64, false) {
@@ -700,8 +688,7 @@ public machine collect_non_escaping_frame_addrs(
     multi_def: @[bool],
     out_addrs: @mutable [FrameAddrEntry]
 )
-    requires inst_count <= insts.length && out_addrs.length <= multi_def.length
-{
+    requires inst_count <= insts.length && out_addrs.length <= multi_def.length {
     mutable worklist: [u64; 64];
     mutable edge_counts: [u64; 64];
     mutable edge_offsets: [u64; 65];
@@ -740,8 +727,7 @@ public machine invalidate_vreg(
         i: u64
     )
         requires i <= gpr_to_xmm.length
-        terminates by gpr_to_xmm.length - i
-    {
+        terminates by gpr_to_xmm.length - i {
         transition i < gpr_to_xmm.length {
             true -> {
                 let row: GprXmmEntry = gpr_to_xmm[i];
@@ -763,8 +749,7 @@ public machine invalidate_vreg(
         i: u64
     )
         requires i <= pending_loads.length
-        terminates by pending_loads.length - i
-    {
+        terminates by pending_loads.length - i {
         transition i < pending_loads.length {
             true -> {
                 let row: PendingLoadEntry = pending_loads[i];
@@ -797,8 +782,7 @@ public machine invalidate_vreg(
         i: u64
     )
         requires i <= local_stores.length
-        terminates by local_stores.length - i
-    {
+        terminates by local_stores.length - i {
         transition i < local_stores.length {
             true -> {
                 let row: LocalVec128StoreEntry = local_stores[i];
@@ -853,8 +837,7 @@ public machine invalidate_store_at_frame(
         i: u64
     )
         requires i <= local_stores.length
-        terminates by local_stores.length - i
-    {
+        terminates by local_stores.length - i {
         transition i < local_stores.length {
             true -> {
                 let row: LocalVec128StoreEntry = local_stores[i];
@@ -885,8 +868,7 @@ public machine invalidate_store_at_frame(
         i: u64
     )
         requires i <= pending_loads.length
-        terminates by pending_loads.length - i
-    {
+        terminates by pending_loads.length - i {
         transition i < pending_loads.length {
             true -> {
                 let row: PendingLoadEntry = pending_loads[i];
@@ -930,8 +912,7 @@ public machine invalidate_store_at_frame(
         i: u64
     )
         requires i <= pending_loads.length
-        terminates by pending_loads.length - i
-    {
+        terminates by pending_loads.length - i {
         transition i < pending_loads.length {
             true -> {
                 pending_loads[i] = PendingLoadEntry {
@@ -1001,8 +982,7 @@ public machine compute_rpo_into(
         idx: u64
     )
         requires len <= buf.length && idx <= len
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx < len {
             false -> {},
             true -> {
@@ -1032,8 +1012,7 @@ public machine compute_rpo_into(
             && stack_node.length == stack_expanded.length
             && post_len <= post_order.length
             && rem_unvisited <= 1073741823u64
-        terminates by 1073741824u64 * rem_unvisited + sp
-    {
+        terminates by 1073741824u64 * rem_unvisited + sp {
         transition sp > 0u64 {
             true -> {
                 let top: u64 = sp - 1u64;
@@ -1102,8 +1081,7 @@ public machine compute_rpo_into(
         i: u64
     ) -> u64
         requires post_len <= post_order.length && i <= post_len && i <= out_rpo.length
-        terminates by post_len - i
-    {
+        terminates by post_len - i {
         transition i < post_len && i < out_rpo.length {
             true -> {
                 let src_idx: u64 = post_len - 1u64 - i;
@@ -1122,8 +1100,7 @@ public machine compute_rpo_into(
         out_len: u64
     ) -> u64
         requires block_count <= 1073741823u64 && block_count <= visited.length && i <= block_count && out_len <= out_rpo.length
-        terminates by block_count - i
-    {
+        terminates by block_count - i {
         transition i < block_count && out_len < out_rpo.length {
             true ->
                 match !visited[i] {
@@ -1146,8 +1123,7 @@ public machine compute_rpo(
     out_rpo: @mutable [u32]
 ) -> u64
     requires block_count <=
-    blocks.length && block_count <= out_rpo.length && block_count <= 8u64 && (block_count == 0u64 || entry_idx < block_count)
-{
+    blocks.length && block_count <= out_rpo.length && block_count <= 8u64 && (block_count == 0u64 || entry_idx < block_count) {
     mutable visited: [bool; 8];
     mutable stack_node: [u64; 32];
     mutable stack_expanded: [bool; 32];
@@ -1194,8 +1170,7 @@ machine lower_bound_vec128_store(
     min_offset: u32
 ) -> u64
     requires entry_count <= entries.length
-    ensures result <= entry_count
-{
+    ensures result <= entry_count {
     search_span(entries, entry_count, slot_id, min_offset, 0u64, entry_count)
 
     machine search_span(
@@ -1208,8 +1183,7 @@ machine lower_bound_vec128_store(
     ) -> u64
         requires limit_count <= rows.length && low_index <= limit_count && span_length <= limit_count - low_index
         ensures result <= limit_count
-        terminates by span_length
-    {
+        terminates by span_length {
         transition span_length > 0u64 {
             false -> low_index,
             true -> {
@@ -1241,8 +1215,7 @@ machine vec128_stores_strictly_sorted_loop(
     idx: u64
 ) -> bool
     requires entry_count <= entries.length && idx >= 1u64 && idx <= entry_count
-    terminates by entry_count - idx
-{
+    terminates by entry_count - idx {
     transition idx < entry_count {
         false -> true,
         true ->
@@ -1257,8 +1230,7 @@ machine vec128_stores_strictly_sorted(
     entries: @[SortedVec128StoreEntry],
     entry_count: u64
 ) -> bool
-    requires entry_count <= entries.length
-{
+    requires entry_count <= entries.length {
     match entry_count <= 1u64 {
         true -> true,
         false -> vec128_stores_strictly_sorted_loop(entries, entry_count, 1u64)
@@ -1273,8 +1245,7 @@ public machine find_covering_vec128_store_lane(
     slot_id: u32,
     total_offset: u32
 ) -> Vec128LaneLookupResult
-    requires entry_count <= entries.length
-{
+    requires entry_count <= entries.length {
     match vec128_stores_strictly_sorted(entries, entry_count) {
         false -> Vec128LaneLookupResult { matched: false, vector_vreg: 0u32, lane_index: 0u8 },
         true -> {
@@ -1295,8 +1266,7 @@ public machine find_covering_vec128_store_lane(
         entry_index: u64
     ) -> Vec128LaneLookupResult
         requires limit_count <= rows.length && entry_index <= limit_count
-        terminates by limit_count - entry_index
-    {
+        terminates by limit_count - entry_index {
         transition entry_index < limit_count {
             false -> Vec128LaneLookupResult { matched: false, vector_vreg: 0u32, lane_index: 0u8 },
             true -> {

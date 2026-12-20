@@ -68,8 +68,7 @@ machine check_proposals_unchanged_loop(
 ) -> bool
     requires previous_proposals.length == selected_proposals.length
     requires proposal_index <= selected_proposals.length
-    terminates by (selected_proposals.length - proposal_index) -> |nat|::Nat::Descending
-{
+    terminates by (selected_proposals.length - proposal_index) -> |nat|::Nat::Descending {
     transition proposal_index >= selected_proposals.length {
         true -> {
             true
@@ -106,8 +105,7 @@ machine count_proposal_scopes_loop(
     requires proposal_index <= selected_proposals.length
     requires required_count <= proposal_index
     requires root_count <= proposal_index
-    terminates by (selected_proposals.length - proposal_index) -> |nat|::Nat::Descending
-{
+    terminates by (selected_proposals.length - proposal_index) -> |nat|::Nat::Descending {
     transition proposal_index >= selected_proposals.length {
         true -> {
             ProposalScopeCounts { required_count: required_count, root_count: root_count }
@@ -186,8 +184,7 @@ machine check_authored_machines_admitted_loop(
     machine_index: u64
 ) -> bool
     requires machine_index <= execution_machines.length
-    terminates by (execution_machines.length - machine_index) -> |nat|::Nat::Descending
-{
+    terminates by (execution_machines.length - machine_index) -> |nat|::Nat::Descending {
     transition machine_index >= execution_machines.length {
         true -> {
             true
@@ -211,8 +208,7 @@ machine check_scalar_target_inputs_loop(
     input_index: u64
 ) -> bool
     requires input_index <= target_inputs.length
-    terminates by (target_inputs.length - input_index) -> |nat|::Nat::Descending
-{
+    terminates by (target_inputs.length - input_index) -> |nat|::Nat::Descending {
     transition input_index >= target_inputs.length {
         true -> {
             true
@@ -237,8 +233,7 @@ machine contains_identifier_loop(
     identifier_index: u64
 ) -> bool
     requires identifier_index <= identifiers.length
-    terminates by (identifiers.length - identifier_index) -> |nat|::Nat::Descending
-{
+    terminates by (identifiers.length - identifier_index) -> |nat|::Nat::Descending {
     transition identifier_index >= identifiers.length {
         true -> {
             false
@@ -262,8 +257,7 @@ machine check_all_contained_loop(
     required_index: u64
 ) -> bool
     requires required_index <= required_identifiers.length
-    terminates by (required_identifiers.length - required_index) -> |nat|::Nat::Descending
-{
+    terminates by (required_identifiers.length - required_index) -> |nat|::Nat::Descending {
     transition required_index >= required_identifiers.length {
         true -> {
             true
@@ -355,8 +349,7 @@ machine scan_entry_schema_methods_once(
     requires method_index <= method_requirements.length
     requires semantic_count <= method_index
     requires physical_count <= method_index
-    terminates by (method_requirements.length - method_index) -> |nat|::Nat::Descending
-{
+    terminates by (method_requirements.length - method_index) -> |nat|::Nat::Descending {
     transition method_index >= method_requirements.length {
         true -> {
             SinglePassMethodCounts {

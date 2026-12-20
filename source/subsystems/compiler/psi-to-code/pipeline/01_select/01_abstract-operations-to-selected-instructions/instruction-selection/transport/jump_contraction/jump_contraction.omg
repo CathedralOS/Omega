@@ -113,8 +113,7 @@ public machine fallthrough_redirect_blocks_chain(
     source_block_index: u32,
     target_block_index: u32
 ) -> bool
-    requires fallthrough_next.length == fallthrough_claimed.length
-{
+    requires fallthrough_next.length == fallthrough_claimed.length {
     let target_pos: u64 = target_block_index as u64;
     transition target_pos < fallthrough_claimed.length {
         false -> true,
@@ -136,8 +135,7 @@ public machine fallthrough_redirect_blocks_chain(
         cursor: u32,
         remaining_steps: u64
     ) -> bool
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         match cursor == NONE_BLOCK {
             true -> false,
             false -> {
@@ -194,8 +192,7 @@ public machine order_blocks_for_fallthrough(
     requires root_placed.length ==
     blocks.length
     requires order_out.length ==
-    blocks.length
-{
+    blocks.length {
     let count: u64 = blocks.length;
     transition count <= 1u64 {
         true -> FallthroughOrderResult { valid: true, reordered: false, ordered_count: count },
@@ -294,8 +291,7 @@ public machine order_blocks_for_fallthrough(
         requires remaining_jump_preds.length == ft_next.length
         requires root_placed.length == ft_next.length
         requires block_index <= ft_next.length
-        terminates by ft_next.length - block_index
-    {
+        terminates by ft_next.length - block_index {
         transition block_index < ft_next.length {
             false -> {},
             true -> {
@@ -327,8 +323,7 @@ public machine order_blocks_for_fallthrough(
         requires block_index <=
         blocks.length
         terminates by
-        blocks.length - block_index
-    {
+        blocks.length - block_index {
         transition block_index < blocks.length {
             false -> true,
             true -> {
@@ -369,8 +364,7 @@ public machine order_blocks_for_fallthrough(
         requires visited.length == ft_next.length
         requires current_block < ft_next.length
         requires visited_count <= ft_next.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         let already_visited: bool = visited[current_block];
         match already_visited {
             true -> ChainTraceState {
@@ -436,8 +430,7 @@ public machine order_blocks_for_fallthrough(
         requires chain_tail.length == ft_next.length
         requires root_index <= ft_next.length
         requires visited_count <= ft_next.length
-        terminates by ft_next.length - root_index
-    {
+        terminates by ft_next.length - root_index {
         transition root_index < ft_next.length {
             false -> DecomposeState { ok: true, visited_count: visited_count },
             true -> {
@@ -485,8 +478,7 @@ public machine order_blocks_for_fallthrough(
         requires root_index <=
         blocks.length
         terminates by
-        blocks.length - root_index
-    {
+        blocks.length - root_index {
         transition root_index < blocks.length {
             false -> {},
             true -> {
@@ -579,8 +571,7 @@ public machine order_blocks_for_fallthrough(
     ) -> u64
         requires order_out.length == ft_next.length
         requires order_len <= order_out.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         match cursor == NONE_BLOCK {
             true -> order_len,
             false -> {
@@ -622,8 +613,7 @@ public machine order_blocks_for_fallthrough(
         requires remaining_jump_preds.length == ft_next.length
         requires order_out.length == ft_next.length
         requires order_len <= order_out.length
-        terminates by remaining_hops
-    {
+        terminates by remaining_hops {
         transition remaining_hops > 0u64 {
             false -> order_len,
             true -> {
@@ -688,8 +678,7 @@ public machine order_blocks_for_fallthrough(
         requires root_placed.length == ft_prev.length
         requires remaining_jump_preds.length == ft_prev.length
         requires scan_index <= ft_prev.length
-        terminates by ft_prev.length - scan_index
-    {
+        terminates by ft_prev.length - scan_index {
         transition scan_index < ft_prev.length {
             false -> NONE_BLOCK,
             true -> {
@@ -712,8 +701,7 @@ public machine order_blocks_for_fallthrough(
         requires ft_prev.length <= 1048576u64
         requires root_placed.length == ft_prev.length
         requires scan_index <= ft_prev.length
-        terminates by ft_prev.length - scan_index
-    {
+        terminates by ft_prev.length - scan_index {
         transition scan_index < ft_prev.length {
             false -> NONE_BLOCK,
             true -> {
@@ -748,8 +736,7 @@ public machine order_blocks_for_fallthrough(
         requires order_len <= order_out.length
         requires ready_hint <= ft_next.length
         requires unplaced_hint <= ft_next.length
-        terminates by remaining_rounds
-    {
+        terminates by remaining_rounds {
         transition order_len < order_out.length {
             false -> order_len,
             true -> {
@@ -844,8 +831,7 @@ public machine order_blocks_for_fallthrough(
         position_index: u64
     ) -> bool
         requires position_index <= order.length
-        terminates by order.length - position_index
-    {
+        terminates by order.length - position_index {
         transition position_index < order.length {
             false -> true,
             true -> {
@@ -900,8 +886,7 @@ public machine find_multiply_add_fusion_target(
     prod_reg: u32,
     mul_has_work_or_obligation: bool
 ) -> MultiplyAddMatch
-    requires mul_index < instructions.length
-{
+    requires mul_index < instructions.length {
     scan_forward(instructions, mul_index + 1u64, lhs_reg, rhs_reg, prod_reg, mul_has_work_or_obligation)
 
     machine scan_forward(
@@ -913,8 +898,7 @@ public machine find_multiply_add_fusion_target(
         mul_has_work_or_obligation: bool
     ) -> MultiplyAddMatch
         requires inst_index <= instructions.length
-        terminates by instructions.length - inst_index
-    {
+        terminates by instructions.length - inst_index {
         transition inst_index < instructions.length {
             false -> MultiplyAddMatch {
                     matched: false,
@@ -993,8 +977,7 @@ public machine check_rotate_right_fusion(
     requires first_shift_index < instructions.length
     requires second_shift_index < instructions.length
     requires combine_index < instructions.length
-    requires target_index < instructions.length
-{
+    requires target_index < instructions.length {
     let shift_a: PeepholeInst = instructions[first_shift_index];
     let shift_b: PeepholeInst = instructions[second_shift_index];
     let combiner: PeepholeInst = instructions[combine_index];
@@ -1134,8 +1117,7 @@ public machine check_rotate_right_fusion(
         is_32bit: bool
     ) -> bool
         requires inst_index <= target_index && target_index <= instructions.length
-        terminates by target_index - inst_index
-    {
+        terminates by target_index - inst_index {
         transition inst_index < target_index {
             false -> false,
             true -> {
@@ -1180,8 +1162,7 @@ public machine check_rotate_right_fusion(
         terminator_is_return_without_flag_use: bool
     ) -> bool
         requires inst_index <= instructions.length
-        terminates by instructions.length - inst_index
-    {
+        terminates by instructions.length - inst_index {
         transition inst_index < instructions.length {
             false -> terminator_is_return_without_flag_use,
             true -> {
@@ -1215,8 +1196,7 @@ public machine block_has_multiply_before_add(
         seen_multiply: bool
     ) -> bool
         requires instruction_index <= instructions.length
-        terminates by instructions.length - instruction_index
-    {
+        terminates by instructions.length - instruction_index {
         transition instruction_index < instructions.length {
             false -> false,
             true -> {
@@ -1252,8 +1232,7 @@ public machine block_has_rotate_candidate(
         seen_right_shift: bool
     ) -> bool
         requires instruction_index <= instructions.length
-        terminates by instructions.length - instruction_index
-    {
+        terminates by instructions.length - instruction_index {
         transition instruction_index < instructions.length {
             false -> false,
             true -> {
@@ -1295,8 +1274,7 @@ public machine apply_incremental_contraction_update(
     requires removed.length <= 1048576u64
     requires removed.length == pred_counts.length
     requires removed.length == fallthrough_next.length
-    requires removed.length == fallthrough_claimed.length
-{
+    requires removed.length == fallthrough_claimed.length {
     transition source_block_index < removed.length && removed_block_index < removed.length {
         false -> {},
         true -> {
@@ -1345,8 +1323,7 @@ machine find_sorted_u64_span(
 ) -> u64
     requires value_count <= values.length && low_index <= value_count && span_length <= value_count - low_index
     ensures result <= value_count
-    terminates by span_length
-{
+    terminates by span_length {
     transition (span_length == 0u64) {
         true -> value_count,
         false -> {
@@ -1386,8 +1363,7 @@ public machine find_sorted_return_candidate_pos(
     target_block_pos: u64
 ) -> u64
     requires candidate_count <= candidate_positions.length
-    ensures result <= candidate_count
-{
+    ensures result <= candidate_count {
     find_sorted_u64_span(candidate_positions, candidate_count, target_block_pos, 0u64, candidate_count)
 }
 
@@ -1397,8 +1373,7 @@ public machine block_in_sorted_dead_returns(
     dead_return_count: u64,
     block_id: u64
 ) -> bool
-    requires dead_return_count <= dead_return_blocks.length
-{
+    requires dead_return_count <= dead_return_blocks.length {
     find_sorted_u64_span(dead_return_blocks, dead_return_count, block_id, 0u64, dead_return_count) < dead_return_count
 }
 
@@ -1426,7 +1401,6 @@ public machine jc_fallthrough_redirect_blocks_chain(
     source_block_index: u32,
     target_block_index: u32
 ) -> bool
-    requires fallthrough_next.length == fallthrough_claimed.length
-{
+    requires fallthrough_next.length == fallthrough_claimed.length {
     fallthrough_redirect_blocks_chain(fallthrough_next, fallthrough_claimed, entry_block_index, source_block_index, target_block_index)
 }

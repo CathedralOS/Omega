@@ -107,8 +107,7 @@ machine find_template(
 ) -> u64
     requires i <= templates.length
     ensures result <= templates.length
-    terminates by templates.length - i
-{
+    terminates by templates.length - i {
     transition i < templates.length {
         true ->
             match templates[i].symbol == sym {
@@ -130,8 +129,7 @@ machine find_existing_spec(
 ) -> u64
     requires table_len <= table.length && i <= table_len
     ensures result <= table_len
-    terminates by table_len - i
-{
+    terminates by table_len - i {
     transition i < table_len {
         true -> {
             let e: GeneratedSpecEntry = table[i];
@@ -163,8 +161,7 @@ public machine select_specialization_instance(
     next_gen_sym: u32
 ) -> SelectSpecResult
     requires table_len <= table.length
-    ensures result.next_table_len <= table.length
-{
+    ensures result.next_table_len <= table.length {
     match arg_len == 0u32 {
         true ->
             SelectSpecResult {
@@ -382,8 +379,7 @@ public machine close_quotients(
     next_gen_sym: u32
 ) -> CloseQuotientsResult
     requires row_len <= rows.length && prop_len <= prop_table.length && conf_len <= conf_table.length
-    ensures result.next_prop_len <= prop_table.length && result.next_conf_len <= conf_table.length
-{
+    ensures result.next_prop_len <= prop_table.length && result.next_conf_len <= conf_table.length {
     walk(prop_templates, conf_templates, type_refs, arg_pool, rows, row_len, 0u64, prop_table, prop_len, conf_table, conf_len, next_gen_sym, 0u32, 0u32)
 
     machine walk(
@@ -404,8 +400,7 @@ public machine close_quotients(
     ) -> CloseQuotientsResult
         requires row_len <= rows.length && pos <= row_len && prop_len <= prop_table.length && conf_len <= conf_table.length
         ensures result.next_prop_len <= prop_table.length && result.next_conf_len <= conf_table.length
-        terminates by row_len - pos
-    {
+        terminates by row_len - pos {
         transition pos < row_len {
             true -> {
                 let row: QuotientDataRow = rows[pos];
@@ -682,8 +677,7 @@ public machine resolve_default_owner(
         declaring_trait: u32,
         remaining_steps: u64
     ) -> DefaultOwnerResult
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         let ci: u64 = cur as u64;
         transition remaining_steps == 0u64 || cur == 0u32 || ci >= parents.length {
             true -> owner_not_found(),
@@ -729,8 +723,7 @@ public machine resolve_default_owner(
         sel_req: u32
     ) -> DefaultOwnerResult
         requires i <= owners.length
-        terminates by owners.length - i
-    {
+        terminates by owners.length - i {
         transition i < owners.length {
             true -> {
                 let start_owner: u32 = owners[i];
@@ -787,8 +780,7 @@ machine peel_callable_loop(
     depth: u64
 ) -> u32
     requires depth <= nodes.length
-    terminates by nodes.length - depth
-{
+    terminates by nodes.length - depth {
     let position: u64 = carrier as u64;
     transition depth < nodes.length && position < nodes.length {
         false -> 0u32,

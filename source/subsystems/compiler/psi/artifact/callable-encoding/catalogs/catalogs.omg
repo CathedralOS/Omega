@@ -345,8 +345,7 @@ machine validate_invocation(
 machine invocation_encoded_len(
     row: InvocationRow
 ) -> u64
-    ensures result <= 9u64
-{
+    ensures result <= 9u64 {
     match row.tag == INVOCATION_PROJECTED_PARAMETER {
         true -> 9u64,
         false -> 5u64
@@ -491,8 +490,7 @@ machine validate_termination(
 machine termination_encoded_len(
     row: TerminationRow
 ) -> u64
-    ensures result <= 5u64
-{
+    ensures result <= 5u64 {
     match row.tag == TERMINATION_TERMINATES {
         true -> 5u64,
         false -> 1u64
@@ -689,8 +687,7 @@ machine validate_envelope(
 machine envelope_encoded_len(
     row: EnvelopeRow
 ) -> u64
-    ensures result <= 32u64
-{
+    ensures result <= 32u64 {
     let sr_bytes: u64 = match row.has_service_reach {
         true -> 8u64,
         false -> 4u64

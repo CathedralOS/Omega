@@ -9,8 +9,7 @@ public machine encode(
     pad: bool
 ) -> u64
     requires src.length <= 1024u64
-    ensures result <= 2048u64
-{
+    ensures result <= 2048u64 {
     b64_encode(src, dst, 0u64, url_safe, pad)
 }
 
@@ -22,8 +21,7 @@ public machine b64_encode(
     pad: bool
 ) -> u64
     requires pos <= 2048u64 && src.length <= 1024u64
-    ensures result <= 2048u64
-{
+    ensures result <= 2048u64 {
     let std_tbl: [u8; 64] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let url_tbl: [u8; 64] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
     transition (url_safe) {
@@ -41,8 +39,7 @@ public machine b64_encode(
     ) -> u64
         requires pos <= 2048u64 && i <= src.length && src.length <= 1024u64
         ensures result <= 2048u64
-        terminates by src.length - i
-    {
+        terminates by src.length - i {
         transition (i < src.length && pos + 4u64 <= 2048u64) {
             true -> {
                 let b0: u64 = src[i] as u64;

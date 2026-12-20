@@ -72,8 +72,7 @@ public machine verify_provider_entries(
     interrupt_input: @|interrupts|::AdmitInput,
     task_input: @|tasks|::ValidateActivationsInput
 ) -> |entries|::EntryAdmissionVerdict
-    requires proposals.length <= |callbacks|::MAX_OCCURRENCES
-{
+    requires proposals.length <= |callbacks|::MAX_OCCURRENCES {
     |entries|::admit_entries_and_activations(request, context, proposals, proposals.length, activations, interrupt_input, task_input)
 }
 

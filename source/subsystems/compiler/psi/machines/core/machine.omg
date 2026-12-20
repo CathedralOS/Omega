@@ -61,8 +61,7 @@ machine scan_block_step(
     requires block_index <= blocks_count
     requires blocks_count <=
     blocks.length
-    terminates by blocks_count - block_index
-{
+    terminates by blocks_count - block_index {
     transition block_index == blocks_count {
         true -> NOT_FOUND,
         false -> {
@@ -81,8 +80,7 @@ public machine machine_block_index(
     block_id: u32
 ) -> u64
     requires blocks_count <=
-    blocks.length
-{
+    blocks.length {
     transition block_id > 0u32 {
         true -> {
             let slot_position: u64 = (block_id - 1u32) as u64;
@@ -118,8 +116,7 @@ machine next_nonempty_block_index(
     blocks.length
     ensures result >= candidate_index
     ensures result <= upper_index
-    terminates by upper_index - candidate_index
-{
+    terminates by upper_index - candidate_index {
     transition candidate_index == upper_index {
         true -> upper_index,
         false -> {
@@ -142,8 +139,7 @@ machine operation_block_partition_point(
     blocks.length
     requires remaining_span <=
     blocks.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> low_index,
         false -> {
@@ -216,8 +212,7 @@ machine operation_in_block_partition_point(
 ) -> u64
     requires low_index <= operations.length
     requires remaining_span <= operations.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> low_index,
         false -> {
@@ -250,8 +245,7 @@ machine scan_operations_in_range_step(
 ) -> u64
     requires operation_index <= range_end
     requires range_end <= operations.length
-    terminates by range_end - operation_index
-{
+    terminates by range_end - operation_index {
     transition operation_index == range_end {
         true -> NOT_FOUND,
         false -> {
@@ -273,8 +267,7 @@ machine scan_operations_across_blocks_step(
     requires block_index <= blocks_count
     requires blocks_count <=
     blocks.length
-    terminates by blocks_count - block_index
-{
+    terminates by blocks_count - block_index {
     transition block_index == blocks_count {
         true -> NOT_FOUND,
         false -> {
@@ -303,8 +296,7 @@ public machine machine_operation_index(
     operation_id: u32
 ) -> u64
     requires blocks_count <=
-    blocks.length
-{
+    blocks.length {
     let partition_block_index: u64 = operation_block_partition_point(blocks, operations, 0u64, blocks_count, operation_id);
     transition partition_block_index <= blocks_count {
         false -> scan_operations_across_blocks_step(blocks, 0u64, blocks_count, operations, operation_id),
@@ -346,8 +338,7 @@ machine place_partition_point(
 ) -> u64
     requires low_index <= places.length
     requires remaining_span <= places.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> low_index,
         false -> {
@@ -380,8 +371,7 @@ machine scan_place_step(
 ) -> u64
     requires place_index <= places_count
     requires places_count <= places.length
-    terminates by places_count - place_index
-{
+    terminates by places_count - place_index {
     transition place_index == places_count {
         true -> NOT_FOUND,
         false -> {
@@ -399,8 +389,7 @@ public machine machine_structural_place_index(
     places_count: u64,
     place_id: u32
 ) -> u64
-    requires places_count <= places.length
-{
+    requires places_count <= places.length {
     let slot_position: u64 = place_partition_point(places, 0u64, places_count, place_id);
     transition slot_position < places_count {
         true -> {
@@ -421,8 +410,7 @@ machine find_parameter_type_step(
 ) -> OptionalType
     requires parameter_index <= parameters_count
     requires parameters_count <= parameters.length
-    terminates by parameters_count - parameter_index
-{
+    terminates by parameters_count - parameter_index {
     transition parameter_index == parameters_count {
         true -> OptionalType { present: false, structural_type: 0u32 },
         false -> {
@@ -446,8 +434,7 @@ public machine machine_structural_place_type(
     place_id: u32
 ) -> OptionalType
     requires parameters_count <= parameters.length
-    requires places_count <= places.length
-{
+    requires places_count <= places.length {
     let from_parameter: OptionalType = find_parameter_type_step(parameters, 0u64, parameters_count, place_id);
     transition from_parameter.present {
         true -> from_parameter,
@@ -488,8 +475,7 @@ public machine machine_direct_partial_initializer(
     source_path_length: u64
 ) -> bool
     requires blocks_count <=
-    blocks.length
-{
+    blocks.length {
     transition source_access != ACCESS_OWNED || source_path_length != 0u64 || store_position == 0u64 {
         true -> false,
         false -> {
@@ -533,8 +519,7 @@ machine hardware_entry_step(
     requires block_index <= blocks_count
     requires blocks_count <=
     blocks.length
-    terminates by blocks_count - block_index
-{
+    terminates by blocks_count - block_index {
     transition block_index == blocks_count {
         true -> OptionalHwEntry { present: false, entry_kind: 0u8 },
         false -> {
@@ -552,7 +537,6 @@ public machine machine_hardware_entry(
     blocks_count: u64
 ) -> OptionalHwEntry
     requires blocks_count <=
-    blocks.length
-{
+    blocks.length {
     hardware_entry_step(blocks, 0u64, blocks_count)
 }

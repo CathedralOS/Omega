@@ -109,8 +109,7 @@ machine backing_bsearch(
     remaining_span: u64
 ) -> BackingLookup
     requires limit <= 8u64 && low_index <= limit && remaining_span <= limit - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> BackingLookup { found: false, pos: low_index, record_id: 0u64 },
         false -> {
@@ -139,8 +138,7 @@ machine shift_backings_right(
     pos: u64,
     idx: u64
 ) -> bool
-    terminates by idx
-{
+    terminates by idx {
     match (idx > pos) && (idx < 8u64) {
         false -> true,
         true -> {

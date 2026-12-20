@@ -15,8 +15,7 @@ public trait BuildEntryTests {
 machine require_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -55,8 +54,7 @@ machine make_handle_span(
 
 public machine test_build_source_is_selected_before_product_configuration()
     satisfies BuildEntryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "machine build() {} data BuildPlan {}";
     mutable tables: |trees|::SyntaxTreeTables;
     |trees|::clear(@mutable tables);
@@ -81,8 +79,7 @@ public machine test_build_source_is_selected_before_product_configuration()
 
 public machine test_default_entry_requires_one_free_main()
     satisfies BuildEntryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "machine main() {}";
     mutable tables: |trees|::SyntaxTreeTables;
     |trees|::clear(@mutable tables);
@@ -101,8 +98,7 @@ public machine test_default_entry_requires_one_free_main()
 
 public machine test_only_a_free_build_overrides_main()
     satisfies BuildEntryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "main build";
     mutable tables: |trees|::SyntaxTreeTables;
     |trees|::clear(@mutable tables);
@@ -127,8 +123,7 @@ public machine test_only_a_free_build_overrides_main()
 
 public machine test_successor_capture_uses_the_literal_field_on_its_own_page()
     satisfies BuildEntryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "BuildProduct::InterpretedBuild entry other";
     let decoded: @[u8] = "other.omgproduct.omg";
     mutable tables: |trees|::SyntaxTreeTables;
@@ -165,8 +160,7 @@ public machine test_successor_capture_uses_the_literal_field_on_its_own_page()
 
 public machine test_profiles_follow_free_declarations_in_source_order()
     satisfies BuildEntryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "build_profile_Zed build_helper build build_profile_ci";
     let members: [|ids|::Identifier; 4] = [
         make_source_ident(0, 17),
@@ -197,8 +191,7 @@ public machine test_profiles_follow_free_declarations_in_source_order()
 
 public machine test_profile_suffix_is_checked_only_in_an_authored_build()
     satisfies BuildEntryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     reject_suffix("build build_profile_");
     reject_suffix("build build_profile_default");
 }
@@ -206,8 +199,7 @@ public machine test_profile_suffix_is_checked_only_in_an_authored_build()
 machine reject_suffix(
     source: @[u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let members: [|ids|::Identifier; 2] = [make_source_ident(0, 5), make_source_ident(6, source.length)];
     mutable names: [|profiles|::Name; 2];
     mutable catalog: |profiles|::Catalog = |profiles|::Catalog { .. };
@@ -235,8 +227,7 @@ machine listed(
 
 public machine test_named_profile_selects_the_full_declaration_before_planning()
     satisfies BuildEntryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "build_profile_Zed build build_profile_ci";
     let members: [|ids|::Identifier; 3] = [
         make_source_ident(0, 17),

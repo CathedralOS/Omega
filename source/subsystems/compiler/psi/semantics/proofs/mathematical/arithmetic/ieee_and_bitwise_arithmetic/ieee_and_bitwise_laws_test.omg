@@ -12,8 +12,7 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     match condition {
         true -> {},
         _ -> {
@@ -24,8 +23,7 @@ machine require_true(
 
 public machine test_bitwise_binary_add_laws_and_carry_decomposition()
     satisfies IeeeAndBitwiseLawsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Verify all 8 law specs mirroring `bitwise/binary_add_laws.rs` + fail-closed invalid ID.
     let spec_double_add: |ibl|::BinaryAddLawSpec = |ibl|::binary_add_law_spec(|ibl|::LAW_INT_DOUBLE_ADD);
     let spec_cancel: |ibl|::BinaryAddLawSpec = |ibl|::binary_add_law_spec(|ibl|::LAW_INT_SUB_ADD_CANCEL_RIGHT);
@@ -116,8 +114,7 @@ public machine test_bitwise_binary_add_laws_and_carry_decomposition()
 
 public machine test_ieee_basic_ops_neg_abs_copysign_classify_min_max()
     satisfies IeeeAndBitwiseLawsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let nan_val: |imo|::IeeeMeaning = |ibl|::ieee_nan();
     let pos_inf: |imo|::IeeeMeaning = |ibl|::ieee_pos_inf();
     let neg_inf: |imo|::IeeeMeaning = |ibl|::ieee_neg_inf();
@@ -175,8 +172,7 @@ public machine test_ieee_basic_ops_neg_abs_copysign_classify_min_max()
 
 public machine test_ieee_widen_32_to_64_and_narrow_64_to_32_roundtrip()
     satisfies IeeeAndBitwiseLawsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Exact widening Binary32 -> Binary64 and narrow(widen(x)) == x roundtrip.
     let min_sub_32: |imo|::IeeeMeaning = |ibl|::ieee_meaning_from_f32_bits(1u32);
     let mid_sub_32: |imo|::IeeeMeaning = |ibl|::ieee_meaning_from_f32_bits(65541u32); // 0x0001_0005
@@ -226,8 +222,7 @@ public machine test_ieee_widen_32_to_64_and_narrow_64_to_32_roundtrip()
 
 public machine test_ieee_rounded_arithmetic_and_theorem_builders()
     satisfies IeeeAndBitwiseLawsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let f64_fmt: u8 = |ibl|::IEEE_FMT_BINARY64;
     let f32_fmt: u8 = |ibl|::IEEE_FMT_BINARY32;
     let rne: u8 = |ibl|::IEEE_DIR_RNE;
@@ -316,8 +311,7 @@ public machine test_ieee_rounded_arithmetic_and_theorem_builders()
 
 public machine test_ieee_and_bitwise_arithmetic_entrypoints_wiring()
     satisfies IeeeAndBitwiseLawsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|entry|::int_clamp_range_i64(-5i64, 5i64, 12i64) == 5i64);
     require_true(|entry|::pow2_u64(4u32) == 16u64);
 

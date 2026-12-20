@@ -29,8 +29,7 @@ public trait SourceConsolidationTests {
 public data SourceConsolidationTestFn = machine(workspace: @mutable SourceConsolidationWorkspace) crashes? Trap;
 
 public machine with_source_consolidation_workspace<const Test: SourceConsolidationTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: SourceConsolidationWorkspace;
     Test(@mutable workspace);
 }
@@ -38,17 +37,17 @@ public machine with_source_consolidation_workspace<const Test: SourceConsolidati
 machine require_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition condition {
         true -> passed(),
         false -> failed()
     }
+
     machine passed() {
     }
+
     machine failed()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -57,8 +56,7 @@ public machine test_utf8_and_keyword_span_consolidation(
     workspace: @mutable SourceConsolidationWorkspace
 )
     satisfies SourceConsolidationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Positive & negative UTF-8 validation twins routed through `{omega_source_text}`.
     let sample_valid: [u8; 12] = "a\xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80z!";
     let ok_full: |utf8|::Utf8ValidationOutcome = |utf8|::validate_utf8_span(@sample_valid[..]);
@@ -86,8 +84,7 @@ public machine test_format_spans_and_emitter_consolidation(
     workspace: @mutable SourceConsolidationWorkspace
 )
     satisfies SourceConsolidationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let left: [u8; 9] = "alpha_two";
     let right: [u8; 5] = "alpha";
     require_true(|strm|::spans_eq(@left[..], 0u64, 5u64, @right[..], 0u64, 5u64));
@@ -117,8 +114,7 @@ public machine test_encoding_error_and_diagnostic_truncation(
     workspace: @mutable SourceConsolidationWorkspace
 )
     satisfies SourceConsolidationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|src|::validate_source_encoding("use a.omg;") in |src|::SourceEncoding::Valid);
     let bad_src: [u8; 5] = [97u8, 10u8, 98u8, 255u8, 99u8];
     let bad_res: |src|::EncodingError = match |src|::validate_source_encoding(@bad_src[..]) {
@@ -139,8 +135,7 @@ public machine test_rewrite_and_analysis_model_consolidation(
     workspace: @mutable SourceConsolidationWorkspace
 )
     satisfies SourceConsolidationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Rewrite rule lookup, token scanning, and concurrent-edit verification twins.
     require_true(|rw_rules|::rewrite_rule_from_name("redundant-terminates") == |rw_rules|::RULE_REDUNDANT_TERMINATES);
     require_true(|rw_rules|::rewrite_rule_from_name("nonexistent") == |rw_rules|::RULE_UNKNOWN);

@@ -11,8 +11,7 @@ machine assert_true(
     cond: bool
 )
     crashes? Trap
-    ensures cond
-{
+    ensures cond {
     match cond {
         true -> {},
         false -> {
@@ -39,8 +38,7 @@ machine make_nat_shape(
 
 public machine test_fuel_plan_and_shape_validation()
     satisfies Stage05SignatureFuelAndLiftedTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let shape: |rf|::FuelDataShape = make_nat_shape();
     let input: |rf|::FuelPlanInput = |rf|::FuelPlanInput {
         callable_count: 0u64,
@@ -74,8 +72,7 @@ public machine test_fuel_plan_and_shape_validation()
 
 public machine test_unfolding_case_planning()
     satisfies Stage05SignatureFuelAndLiftedTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable arms: [|rf|::UnfoldingArmSpec; 4];
     arms[0] = |rf|::UnfoldingArmSpec {
         case_id: 0u64,
@@ -172,8 +169,7 @@ machine make_pair_lift_shape(
 
 public machine test_lift_shape_and_pair_lift_planning()
     satisfies Stage05SignatureFuelAndLiftedTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let shape: |lo|::LiftShapeInput = make_pair_lift_shape();
     let sr: |lo|::LiftShapeResult = |lo|::analyze_lift_shape(@shape);
     assert_true(sr.status == |lo|::lift_ok());
@@ -209,8 +205,7 @@ public machine test_lift_shape_and_pair_lift_planning()
 
 public machine test_lifted_transport_and_define_obligations()
     satisfies Stage05SignatureFuelAndLiftedTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable shape: |lo|::LiftShapeInput = make_pair_lift_shape();
     shape.private_requires_count = 2u64;
     shape.is_define = true;
@@ -247,8 +242,7 @@ public machine test_lifted_transport_and_define_obligations()
 
 public machine test_signature_fuel_and_lifted_entrypoints_wiring()
     satisfies Stage05SignatureFuelAndLiftedTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let nat_shape: |rf|::FuelDataShape = make_nat_shape();
     let fchk: |rf|::FuelShapeCheck = |entry|::validate_fuel_shape(@nat_shape);
     assert_true(fchk.status == |rf|::fuel_ok());
@@ -272,8 +266,7 @@ machine fill_12_lift_formals_and_args(
 )
     requires formals.length == 12u64 && param_entries.length == 12u64 && args.length == 12u64
     requires received.length == 12u64 && class_seen.length == 12u64 && i <= 12u64
-    terminates by 12u64 - i
-{
+    terminates by 12u64 - i {
     transition i < 12u64 {
         false -> {},
         true -> {
@@ -304,8 +297,7 @@ machine fill_12_fuel_cases_and_arms(
     i: u64
 )
     requires arities.length == 12u64 && arms.length == 12u64 && i <= 12u64
-    terminates by 12u64 - i
-{
+    terminates by 12u64 - i {
     transition i < 12u64 {
         false -> {},
         true -> {
@@ -331,8 +323,7 @@ machine fill_12_fuel_cases_and_arms(
 
 public machine test_unbounded_lifted_slices_and_fuel_case_arms()
     satisfies Stage05SignatureFuelAndLiftedTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 12-formal / 12-arg lifted operation (> 4 cap) with pre-dirtied scratch reuse.
     mutable formals: [|lo|::LiftFormalSpec; 12];
     mutable param_entries: [u64; 12];

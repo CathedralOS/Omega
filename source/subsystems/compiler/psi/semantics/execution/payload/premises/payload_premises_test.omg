@@ -8,8 +8,7 @@ public trait PayloadPremisesTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -19,8 +18,7 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -34,8 +32,7 @@ machine verify_ranks_monotonic(
     prev_rank: u64
 ) -> bool
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match count <= rows.length {
         false -> false,
         true ->
@@ -54,8 +51,7 @@ machine verify_ranks_monotonic(
 
 public machine test_premise_table_ranks_and_renumbering()
     satisfies PayloadPremisesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Use small spacing=4 so bisecting insertions force renumbering deterministically!
     let empty_row: |pp|::PremiseRow = |pp|::PremiseRow { key: 0u64, rank: 0u64, closed: true };
     mutable rows: [|pp|::PremiseRow; 8] = [
@@ -124,8 +120,7 @@ public machine test_premise_table_ranks_and_renumbering()
 
 public machine test_canonical_premise_lattice_and_retirement()
     satisfies PayloadPremisesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let retained: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
     let rebound_sorted_ok: [u64; 2] = [10u64, 30u64];
     let rebound_unsorted_ok: [u64; 2] = [40u64, 20u64];

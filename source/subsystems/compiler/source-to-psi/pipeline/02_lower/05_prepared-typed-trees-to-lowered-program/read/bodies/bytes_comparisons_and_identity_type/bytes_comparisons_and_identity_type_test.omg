@@ -10,8 +10,7 @@ public trait Stage05BytesComparisonsAndIdentityTypeTests {
 machine require_ok(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -22,8 +21,7 @@ machine require_ok(
 
 public machine test_byte_predicate_subject_and_float_cmp()
     satisfies Stage05BytesComparisonsAndIdentityTypeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let shared_view: |bc|::ByteSubjectInput = |bc|::ByteSubjectInput {
         is_borrow_expr: false,
         borrow_is_shared: false,
@@ -85,8 +83,7 @@ public machine test_byte_predicate_subject_and_float_cmp()
 
 public machine test_mathematical_and_rational_classifiers()
     satisfies Stage05BytesComparisonsAndIdentityTypeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let nodes: [|bc|::ClauseExprRow; 6] = [
         |bc|::ClauseExprRow {
             kind: |bc|::EXPR_UNARY,
@@ -207,8 +204,7 @@ public machine test_mathematical_and_rational_classifiers()
 
 public machine test_identity_type_application_checks()
     satisfies Stage05BytesComparisonsAndIdentityTypeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 0: Box<Item>, 1: Item, 2: T (type param), 3: Slice (unsupported), 4: Box<T>, 5: Box<Slice>
     let refs: [|it|::TypeRefRow; 6] = [
         |it|::TypeRefRow {
@@ -335,8 +331,7 @@ public machine test_identity_type_application_checks()
 
 public machine test_identity_template_substitution_gate()
     satisfies Stage05BytesComparisonsAndIdentityTypeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let bindings: [|it|::BindingRow; 2] = [
         |it|::BindingRow { parameter: 50u64, is_type_binding: true },
         |it|::BindingRow { parameter: 51u64, is_type_binding: false }
@@ -349,8 +344,7 @@ public machine test_identity_template_substitution_gate()
 
 public machine test_bytes_comparisons_and_identity_type_entrypoints_wiring()
     satisfies Stage05BytesComparisonsAndIdentityTypeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let nodes: [|bc|::ClauseExprRow; 1] = [|bc|::ClauseExprRow { kind: |bc|::EXPR_EMBED_OR_INT_MATH, left_or_operand: 0u64, right_idx: 0u64, arm_start: 0u64, arm_len: 0u64 }];
     let arms: [u64; 1] = [0u64];
     let cls: |bc|::ClassifyResult = |entry|::classify_mathematical_expr(@nodes[..], @arms[0u64..0u64], 0u64);
@@ -367,8 +361,7 @@ machine fill_u64_const_loop(
     idx: u64
 )
     requires idx <= buf.length
-    terminates by buf.length - idx
-{
+    terminates by buf.length - idx {
     transition idx < buf.length {
         false -> {},
         true -> {
@@ -380,8 +373,7 @@ machine fill_u64_const_loop(
 
 public machine test_unbounded_match_arms_and_wide_identity_type_args()
     satisfies Stage05BytesComparisonsAndIdentityTypeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 90-arm match expression (> old 64-slot stack cap) with match target at arm 89.
     let math_nodes: [|bc|::ClauseExprRow; 4] = [
         |bc|::ClauseExprRow {

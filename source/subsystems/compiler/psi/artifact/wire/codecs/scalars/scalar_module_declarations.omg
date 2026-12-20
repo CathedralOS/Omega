@@ -24,7 +24,9 @@ public data ScalarDeclarationLayout [copy] {
     envelope_terminates: bool;
     // One-based scalar position. Zero means no published invocation.
     invoked_parameter: u64;
+
     machine: u64;
+
     result_type: u32;
     parameter_count: u64;
     contract: |body|::ContractSpans;
@@ -109,8 +111,7 @@ machine known_parameters(
     param_index: u64
 ) -> bool
     requires param_index <= used
-    terminates by used - param_index
-{
+    terminates by used - param_index {
     transition {
         param_index == used -> true,
         param_index >= indices.length || !known(indices[param_index], count) -> false,
@@ -150,8 +151,7 @@ machine empty_lists(
     pos: @mutable |cursor|::Cursor,
     count: u64
 ) -> bool
-    terminates by count
-{
+    terminates by count {
     transition {
         count == 0 -> true,
         !count_is(bytes, pos, 0) -> false,
@@ -276,8 +276,7 @@ machine service_names(
     index: u64
 ) -> bool
     requires index <= names.length
-    terminates by names.length - index
-{
+    terminates by names.length - index {
     transition index == names.length {
         true -> true,
         false -> {
@@ -329,22 +328,21 @@ machine same(
     b: u64,
     left: u64
 ) -> bool
-    terminates by left
-{
+    terminates by left {
     transition {
         left == 0 -> true,
         a >= bytes.length || b >= bytes.length || bytes[a] != bytes[b] -> false,
         _ -> same(bytes, a + 1, b + 1, left - 1)
     }
 }
+
 machine nonzero(
     bytes: @[u8],
     at: u64,
     end: u64
 ) -> bool
     requires at <= end
-    terminates by end - at
-{
+    terminates by end - at {
     transition {
         at >= end || at >= bytes.length -> false,
         bytes[at] != 0 -> true,
@@ -445,8 +443,7 @@ machine resolved_types(
     index: u64
 ) -> bool
     requires index <= identities.length && identities.length <= out.length
-    terminates by identities.length - index
-{
+    terminates by identities.length - index {
     match index == identities.length {
         true -> true,
         false -> {
@@ -470,8 +467,7 @@ machine widths(
     identity_index: u64
 ) -> bool
     requires identity_index <= count
-    terminates by count - identity_index
-{
+    terminates by count - identity_index {
     transition {
         identity_index == count -> true,
         identity_index >= out.length -> false,
@@ -520,8 +516,7 @@ machine piece(
     pattern_index: u64
 ) -> bool
     requires pattern_index <= pattern.length
-    terminates by pattern.length - pattern_index
-{
+    terminates by pattern.length - pattern_index {
     transition {
         pattern_index == pattern.length -> true,
         at >= text.length || text[at] != pattern[pattern_index] -> false,
@@ -634,8 +629,7 @@ public machine boundary_declarations(
         slot: u64
     ) -> bool
         requires slot <= slots.length
-        terminates by slots.length - slot
-    {
+        terminates by slots.length - slot {
         transition {
             slot == slots.length -> row == rows.length,
             !slots[slot].present -> walk(rows, slots, names, row, slot + 1),
@@ -762,8 +756,7 @@ machine visit(
     descriptors: @[|ccat|::MachineDescriptorRow]
 ) -> bool
     requires index <= selection.queue.length
-    terminates by selection.queue.length - index
-{
+    terminates by selection.queue.length - index {
     transition {
         index == selection.count -> true,
         index >= selection.queue.length -> false,
@@ -797,8 +790,7 @@ machine visit(
         index: u64
     ) -> bool
         requires index <= selected.limit
-        terminates by selected.limit - index
-    {
+        terminates by selected.limit - index {
         let word: u64 = index / 64;
         transition {
             index == selected.limit -> true,
@@ -815,8 +807,7 @@ machine visit(
         site: u64,
         left: u64
     ) -> bool
-        terminates by left
-    {
+        terminates by left {
         transition {
             left == 0 -> true,
             site >= graph.sites.length -> false,
@@ -836,8 +827,7 @@ machine selected_seals(
     index: u64
 ) -> bool
     requires index <= evidence.length
-    terminates by evidence.length - index
-{
+    terminates by evidence.length - index {
     transition index < evidence.length {
         false -> true,
         true -> {
@@ -897,8 +887,7 @@ public machine select_closure(
         owners: u64
     )
         requires index <= CATALOG_MACHINE_CAPACITY, used <= index, owners <= used
-        terminates by CATALOG_MACHINE_CAPACITY - index
-    {
+        terminates by CATALOG_MACHINE_CAPACITY - index {
         transition {
             index >= graph.count || index == CATALOG_MACHINE_CAPACITY -> {
                 graph.count = used;
@@ -980,8 +969,7 @@ machine progress_scope(
         owners: @mutable [u32],
         remaining: u32
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0 {
             true -> true,
             false -> {
@@ -1009,8 +997,7 @@ machine progress_scope(
         component: u32,
         remaining: u32
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0 {
             true -> true,
             false -> {
@@ -1035,8 +1022,7 @@ machine progress_scope(
         component: u32,
         remaining: u32
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0 {
             true -> true,
             false -> {
@@ -1077,8 +1063,7 @@ machine declarations(
     row_index: u64
 ) -> bool
     requires row_index <= declared.length
-    terminates by declared.length - row_index
-{
+    terminates by declared.length - row_index {
     transition {
         row_index == declared.length -> true,
         _ -> {
@@ -1111,8 +1096,7 @@ machine headers(
     row_index: u64
 ) -> bool
     requires row_index <= declared.length
-    terminates by declared.length - row_index
-{
+    terminates by declared.length - row_index {
     transition {
         row_index == declared.length -> true,
         row_index >= CATALOG_DECLARATION_CAPACITY -> false,
@@ -1155,8 +1139,7 @@ machine associations(
     index: u64
 ) -> bool
     requires index <= declared.length
-    terminates by declared.length - index
-{
+    terminates by declared.length - index {
     transition index == declared.length {
         true -> true,
         false -> {
@@ -1190,7 +1173,9 @@ machine associations(
         transition {
             ordinal > 0 && index < graph.count && kind == 1 && id == ordinal && index < graph.rows.length -> {
                 graph.rows[index].decl.
+
                 machine = id;
+
                 true
             },
             ordinal > graph.count && kind == 2 && boundary_owner(boundaries, id, callable) && slot < boundary_ids.length -> {
@@ -1217,8 +1202,7 @@ public machine boundary_index(
     at: u64
 ) -> u64
     requires at <= rows.length
-    terminates by rows.length - at
-{
+    terminates by rows.length - at {
     transition {
         at == rows.length || rows[at].boundary_id > id -> rows.length,
         rows[at].boundary_id == id -> at,
@@ -1235,8 +1219,7 @@ machine checked_installation(
     i: u64
 ) -> bool
     requires i <= bodies.length
-    terminates by bodies.length - i
-{
+    terminates by bodies.length - i {
     transition i == bodies.length {
         true -> true,
         false -> {
@@ -1260,8 +1243,7 @@ machine link_calls(
     i: u64
 ) -> bool
     requires i <= graph.sites.length
-    terminates by graph.sites.length - i
-{
+    terminates by graph.sites.length - i {
     transition {
         i == graph.call_count -> true,
         i == graph.sites.length -> false,
@@ -1293,8 +1275,7 @@ public machine machine_index(
         index: u64
     ) -> u64
         requires index <= graph.rows.length
-        terminates by graph.rows.length - index
-    {
+        terminates by graph.rows.length - index {
         transition {
             index >= graph.count || index >= graph.rows.length || graph.rows[index].decl.machine > id -> graph.count,
             graph.rows[index].decl.machine == id -> index,
@@ -1336,8 +1317,7 @@ machine obligation_owners(
     remaining: u32,
     previous: u32
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0 -> true,
         _ -> {
@@ -1361,8 +1341,7 @@ machine plans(
     row_index: u64
 ) -> bool
     requires row_index <= count
-    terminates by count - row_index
-{
+    terminates by count - row_index {
     transition {
         row_index == count -> true,
         row_index >= CATALOG_MACHINE_CAPACITY -> false,
@@ -1382,8 +1361,7 @@ machine ordinals(
     row_index: u64
 ) -> bool
     requires row_index <= count
-    terminates by count - row_index
-{
+    terminates by count - row_index {
     transition {
         row_index == count -> true,
         row_index >= CATALOG_MACHINE_CAPACITY -> false,
@@ -1404,8 +1382,7 @@ machine summaries(
     row_index: u64
 ) -> bool
     requires row_index <= graph.count
-    terminates by graph.count - row_index
-{
+    terminates by graph.count - row_index {
     transition {
         row_index == graph.count -> true,
         row_index >= graph.rows.length || !count_is(bytes, p, (row_index + 1) as u32) -> false,
@@ -1440,8 +1417,7 @@ machine summary_calls(
     end: u64
 ) -> bool
     requires site_index <= end
-    terminates by end - site_index
-{
+    terminates by end - site_index {
     transition {
         site_index == end -> true,
         site_index >= graph.sites.length || !count_is(bytes, p, 0) -> false,
@@ -1490,6 +1466,7 @@ machine closed_reach(
         count == 0 -> true,
         _ -> count <= 4294967295 && count_is(bytes, @mutable p, count as u32) && subset(bytes, @mutable p, roots, 0, count)
     }
+
     machine subset(
         bytes: @[u8],
         p: @mutable |cursor|::Cursor,
@@ -1498,8 +1475,7 @@ machine closed_reach(
         left: u64
     ) -> bool
         requires i <= roots.length
-        terminates by left
-    {
+        terminates by left {
         transition left == 0 {
             true -> true,
             false -> {
@@ -1512,14 +1488,14 @@ machine closed_reach(
             }
         }
     }
+
     machine seek(
         roots: @[u64],
         i: u64,
         id: u64
     ) -> u64
         requires i <= roots.length
-        terminates by roots.length - i
-    {
+        terminates by roots.length - i {
         transition {
             i >= roots.length || roots[i] > id -> roots.length,
             roots[i] == id -> i,
@@ -1533,8 +1509,7 @@ public machine service_identity(
     id: u64,
     left: u64
 ) -> u32
-    terminates by left
-{
+    terminates by left {
     transition {
         left == 0 || left > tables.services.length -> 0,
         tables.services[left - 1].service_id == id -> tables.services[left - 1].identity,
@@ -1579,8 +1554,7 @@ public machine evaluation_reach(
         left: u64
     ) -> bool
         requires left <= names.length
-        terminates by left
-    {
+        terminates by left {
         transition left == 0 {
             true -> true,
             false -> {
@@ -1610,8 +1584,7 @@ public machine evaluation_reach(
         index: u64
     ) -> u64
         requires index <= names.length
-        terminates by names.length - index
-    {
+        terminates by names.length - index {
         transition {
             index == names.length -> index,
             key.start < key.end && key.end <= bytes.length && key.end - key.start == names[index].end -| names[index].start && same(bytes, key.start, names[index].start, key.end - key.start) ->
@@ -1656,15 +1629,16 @@ machine bind_machines(
     index: u64
 ) -> bool
     requires index <= graph.rows.length
-    terminates by graph.rows.length - index
-{
+    terminates by graph.rows.length - index {
     transition {
         index == graph.count -> true,
         index >= graph.rows.length -> false,
         _ -> {
             let row: GraphMachine = graph.rows[index];
             let owner: u64 = row.decl.
+
             machine;
+
             let slot: u64 = match owner > 0 {
                 true -> owner - 1,
                 false -> tables.machines.length
@@ -1728,8 +1702,7 @@ machine behavior_rows(
     remaining: u64
 ) -> bool
     requires site_index <= end
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0 -> (site_index == end),
         _ -> {

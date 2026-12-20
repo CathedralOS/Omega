@@ -88,8 +88,7 @@ public machine copy_bytes_loop(
     idx: u64
 )
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx >= count) {
         true -> {},
         false -> {
@@ -120,8 +119,7 @@ public machine storage_copy_into(
     dst: @mutable [u8]
 ) -> StorageCopyResult
     requires src_len <= src.length
-    ensures result.new_len <= dst.length
-{
+    ensures result.new_len <= dst.length {
     transition (src_len > dst.length) {
         true -> StorageCopyResult { status: BS_ERR_CAPACITY, new_len: 0u64, ledger: ledger },
         false -> {
@@ -149,8 +147,7 @@ public machine storage_concat_into(
     dst: @mutable [u8]
 ) -> StorageCopyResult
     requires left_len <= left.length && right_len <= right.length
-    ensures result.new_len <= dst.length
-{
+    ensures result.new_len <= dst.length {
     transition (left_len > U64_MAX_VALUE - right_len) {
         true -> StorageCopyResult { status: BS_ERR_CAPACITY, new_len: 0u64, ledger: ledger },
         false -> {
@@ -183,8 +180,7 @@ public machine storage_replace_into(
     buf: @mutable [u8]
 ) -> StorageCopyResult
     requires current_len <= buf.length && replacement_len <= replacement.length
-    ensures result.new_len <= buf.length
-{
+    ensures result.new_len <= buf.length {
     transition (replacement_len > buf.length) {
         true -> StorageCopyResult {
                 status: BS_ERR_CAPACITY,

@@ -20,8 +20,7 @@ public machine record_boolean_input(
     position: u64,
     value: bool
 )
-    requires position / 64u64 < words.length
-{
+    requires position / 64u64 < words.length {
     let index: u64 = position / 64u64;
     let mask: u64 = 1u64 << (position % 64u64);
     words[index].known = words[index].known | mask;
@@ -54,8 +53,7 @@ public machine call_boolean_input(
         span: u64
     ) -> BooleanInput
         requires start <= formals.length && span <= formals.length - start
-        terminates by span
-    {
+        terminates by span {
         transition span == 0u64 {
             true -> BooleanInput::Unknown,
             false -> {
@@ -135,8 +133,7 @@ public machine mark_unknown_result(
     words: @mutable [u64],
     position: u64
 )
-    requires position / 64u64 < words.length
-{
+    requires position / 64u64 < words.length {
     let word: u64 = position / 64u64;
     words[word] = words[word] | (1u64 << (position % 64u64));
 }
@@ -150,8 +147,7 @@ public machine separate_unknown_results(
     unknown_paths: @mutable [u64]
 ) -> u64
     requires words.length == 0u64 || unknown_paths.length >= slots.length
-    ensures result <= slots.length && result <= unknown_paths.length
-{
+    ensures result <= slots.length && result <= unknown_paths.length {
     transition words.length == 0u64 {
         true -> 0u64,
         false -> compact(slots, words, unknown_paths, 0u64, 0u64)
@@ -167,8 +163,7 @@ public machine separate_unknown_results(
         requires unknown_count <= position && position <= slots.length
         requires unknown_paths.length >= slots.length
         ensures result <= slots.length && result <= unknown_paths.length
-        terminates by slots.length - position
-    {
+        terminates by slots.length - position {
         transition position == slots.length {
             true -> unknown_count,
             false -> {
@@ -209,8 +204,7 @@ public machine specialization_narrows_result(
         narrowed: bool
     ) -> bool
         requires index <= declared.length && declared.length == selected.length
-        terminates by declared.length - index
-    {
+        terminates by declared.length - index {
         transition index == declared.length {
             true -> narrowed,
             false -> {
@@ -303,8 +297,7 @@ public machine selected_result_slot(
         span: u64
     ) -> ResultSlotMask
         requires start <= body_slots.length && span <= body_slots.length - start
-        terminates by span
-    {
+        terminates by span {
         transition span == 0u64 {
             true -> declared,
             false -> {

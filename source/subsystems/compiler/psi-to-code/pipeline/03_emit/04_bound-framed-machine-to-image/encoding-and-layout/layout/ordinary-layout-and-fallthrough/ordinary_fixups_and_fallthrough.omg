@@ -121,8 +121,7 @@ machine read_le_u32(
     bytes: @[u8],
     offset: u64
 ) -> u32
-    requires offset <= MAX_U64 - 4u64 && offset + 4u64 <= bytes.length
-{
+    requires offset <= MAX_U64 - 4u64 && offset + 4u64 <= bytes.length {
     let b0: u32 = bytes[offset] as u32;
     let b1: u32 = bytes[offset + 1u64] as u32;
     let b2: u32 = bytes[offset + 2u64] as u32;
@@ -257,8 +256,7 @@ machine validate_callbacks_loop(
     cursor: u64
 ) -> u8
     requires idx <= callbacks.length
-    terminates by callbacks.length - idx
-{
+    terminates by callbacks.length - idx {
     transition idx < callbacks.length {
         true -> {
             let cb: CallbackMaterializationRow = callbacks[idx];
@@ -364,8 +362,7 @@ machine preflight_elide_blocks_loop(
     requires idx >= 1u64 && idx <=
     blocks.length
     terminates by
-    blocks.length - idx
-{
+    blocks.length - idx {
     transition idx < blocks.length {
         true -> {
             transition usage.rule_evaluations < MAX_U64 {
@@ -457,8 +454,7 @@ machine commit_elide_blocks_loop(
     requires idx >= 1u64 && idx <=
     blocks.length
     terminates by
-    blocks.length - idx
-{
+    blocks.length - idx {
     transition idx < blocks.length {
         true -> {
             let next_id: u32 = blocks[idx].block_id;
@@ -527,8 +523,7 @@ public machine classify_ordinary_block_ids(
         prev_id: u32
     ) -> u8
         requires idx <= ids.length
-        terminates by ids.length - idx
-    {
+        terminates by ids.length - idx {
         transition idx < ids.length {
             false ->
                 match is_dense {
@@ -560,8 +555,7 @@ public machine find_ordinary_block_position(
     target_block: u32,
     order_kind: u8
 ) -> u64
-    ensures result <= block_ids.length
-{
+    ensures result <= block_ids.length {
     match order_kind == BLOCK_ORDER_DENSE {
         true -> {
             let direct: u64 = target_block as u64;
@@ -595,8 +589,7 @@ public machine find_ordinary_block_position(
     ) -> u64
         requires lo <= ids.length && len <= ids.length - lo
         ensures result <= ids.length
-        terminates by len
-    {
+        terminates by len {
         match len == 0u64 {
             true -> lo,
             false -> {
@@ -622,8 +615,7 @@ public machine find_ordinary_block_position(
     ) -> u64
         requires idx <= ids.length
         ensures result <= ids.length
-        terminates by ids.length - idx
-    {
+        terminates by ids.length - idx {
         transition idx < ids.length {
             false -> ids.length,
             true ->

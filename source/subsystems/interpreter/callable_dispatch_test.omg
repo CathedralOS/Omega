@@ -89,8 +89,7 @@ public machine test_closed_descriptor_call_enters_selected_machine(
 )
     satisfies CallableDispatchTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     let length: u64 = build_call(bufs);
     mutable summary: |mi|::ModuleSummary = |fixtures|::make_single_machine_summary(0, 0);
     summary.counts.machine_count = 2;
@@ -128,8 +127,7 @@ public machine test_dispatch_rejects_stale_or_mismatched_operands(
 )
     satisfies CallableDispatchTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     _ = build_call(bufs);
     mutable summary: |mi|::ModuleSummary = |fixtures|::make_single_machine_summary(0, 0);
     summary.counts.machine_count = 2;
@@ -156,8 +154,7 @@ public machine test_interpreter_entrypoints(
 )
     satisfies CallableDispatchTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     // boundaries: find_boundary_row positive hit + negative miss
     mutable bnd_rows: [|access_calling|::BoundaryMachineRow; 1];
     bnd_rows[0u64].boundary_id = 42u64;

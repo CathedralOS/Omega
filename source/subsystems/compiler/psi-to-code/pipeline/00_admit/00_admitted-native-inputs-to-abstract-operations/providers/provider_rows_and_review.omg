@@ -159,8 +159,7 @@ machine find_duplicate_identifier_from(
 ) -> DuplicateCheck
     requires outer_index < identifiers.length
     requires inner_index <= identifiers.length
-    terminates by (identifiers.length - inner_index) -> |nat|::Nat::Descending
-{
+    terminates by (identifiers.length - inner_index) -> |nat|::Nat::Descending {
     transition inner_index >= identifiers.length {
         true -> {
             DuplicateCheck { found: false, identifier: 0u64 }
@@ -183,8 +182,7 @@ machine find_duplicate_identifier(
     outer_index: u64
 ) -> DuplicateCheck
     requires outer_index <= identifiers.length
-    terminates by (identifiers.length - outer_index) -> |nat|::Nat::Descending
-{
+    terminates by (identifiers.length - outer_index) -> |nat|::Nat::Descending {
     transition outer_index >= identifiers.length {
         true -> {
             DuplicateCheck { found: false, identifier: 0u64 }
@@ -217,8 +215,7 @@ machine lookup_boundary_index(
     boundary_index: u64
 ) -> u64
     requires boundary_index <= boundaries.length
-    terminates by (boundaries.length - boundary_index) -> |nat|::Nat::Descending
-{
+    terminates by (boundaries.length - boundary_index) -> |nat|::Nat::Descending {
     transition boundary_index >= boundaries.length {
         true -> {
             boundaries.length
@@ -245,8 +242,7 @@ machine count_matching_schema_methods(
 ) -> SchemaMatchCount
     requires method_index <= schema_methods.length
     requires match_count <= method_index
-    terminates by (schema_methods.length - method_index) -> |nat|::Nat::Descending
-{
+    terminates by (schema_methods.length - method_index) -> |nat|::Nat::Descending {
     transition method_index >= schema_methods.length {
         true -> {
             SchemaMatchCount {
@@ -290,8 +286,7 @@ machine project_direct_primitives_loop(
     requires projected_leaf_count <= request_index
     requires intrinsic_count <= request_index
     requires checked_machine_count <= request_index
-    terminates by (requested_boundaries.length - request_index) -> |nat|::Nat::Descending
-{
+    terminates by (requested_boundaries.length - request_index) -> |nat|::Nat::Descending {
     transition request_index >= requested_boundaries.length {
         true -> {
             PrimitiveProjectionSummary {
@@ -532,8 +527,7 @@ machine find_retained_numeric_leaf(
     leaf_index: u64
 ) -> u64
     requires leaf_index <= retained_leaves.length
-    terminates by (retained_leaves.length - leaf_index) -> |nat|::Nat::Descending
-{
+    terminates by (retained_leaves.length - leaf_index) -> |nat|::Nat::Descending {
     transition leaf_index >= retained_leaves.length {
         true -> {
             retained_leaves.length
@@ -559,8 +553,7 @@ machine has_duplicate_callable_among_requested(
     outer_callable_identifier: u64
 ) -> bool
     requires inner_index <= requested_boundaries.length
-    terminates by (requested_boundaries.length - inner_index) -> |nat|::Nat::Descending
-{
+    terminates by (requested_boundaries.length - inner_index) -> |nat|::Nat::Descending {
     transition inner_index >= requested_boundaries.length {
         true -> {
             false
@@ -591,8 +584,7 @@ machine review_numeric_bindings_loop(
     requires request_index <= requested_boundaries.length
     requires retained_count <= request_index
     requires additional_count <= request_index
-    terminates by (requested_boundaries.length - request_index) -> |nat|::Nat::Descending
-{
+    terminates by (requested_boundaries.length - request_index) -> |nat|::Nat::Descending {
     transition request_index >= requested_boundaries.length {
         true -> {
             NumericReviewSummary {
@@ -712,8 +704,7 @@ machine check_reached_external_providers(
     reached_index: u64
 ) -> DuplicateCheck
     requires reached_index <= reached_requirements.length
-    terminates by (reached_requirements.length - reached_index) -> |nat|::Nat::Descending
-{
+    terminates by (reached_requirements.length - reached_index) -> |nat|::Nat::Descending {
     transition reached_index >= reached_requirements.length {
         true -> {
             DuplicateCheck { found: false, identifier: 0u64 }
@@ -743,8 +734,7 @@ machine match_reached_requirement(
 ) -> RequirementMatchSummary
     requires reached_index <= reached_requirements.length
     requires match_count <= reached_index
-    terminates by (reached_requirements.length - reached_index) -> |nat|::Nat::Descending
-{
+    terminates by (reached_requirements.length - reached_index) -> |nat|::Nat::Descending {
     transition reached_index >= reached_requirements.length {
         true -> {
             RequirementMatchSummary {
@@ -783,8 +773,7 @@ machine binding_already_supplied_earlier(
 ) -> bool
     requires earlier_index <= current_index
     requires current_index <= materializations.length
-    terminates by (current_index - earlier_index) -> |nat|::Nat::Descending
-{
+    terminates by (current_index - earlier_index) -> |nat|::Nat::Descending {
     transition earlier_index >= current_index {
         true -> {
             false
@@ -811,8 +800,7 @@ machine validate_build_bindings_loop(
 ) -> ProviderInputValidationSummary
     requires binding_index <= materializations.length
     requires bound_count <= binding_index
-    terminates by (materializations.length - binding_index) -> |nat|::Nat::Descending
-{
+    terminates by (materializations.length - binding_index) -> |nat|::Nat::Descending {
     transition binding_index >= materializations.length {
         true -> {
             ProviderInputValidationSummary {
@@ -1083,8 +1071,7 @@ public machine validate_review_native_bindings(
         idx: u64
     ) -> ReviewBindingsValidationSummary
         requires idx <= apps.length
-        terminates by apps.length - idx
-    {
+        terminates by apps.length - idx {
         transition idx < apps.length {
             false -> scan_unused_imports(unused, 0u64, apps.length),
             true -> {
@@ -1131,8 +1118,7 @@ public machine validate_review_native_bindings(
         app_count: u64
     ) -> ReviewBindingsValidationSummary
         requires idx <= unused.length
-        terminates by unused.length - idx
-    {
+        terminates by unused.length - idx {
         transition idx < unused.length {
             false ->
                 ReviewBindingsValidationSummary {

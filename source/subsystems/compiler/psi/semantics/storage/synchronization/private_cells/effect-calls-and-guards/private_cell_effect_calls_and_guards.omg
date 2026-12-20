@@ -104,8 +104,7 @@ machine clear_visited_slice_loop(
     len: u64
 )
     requires len <= visited.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx >= len) {
         true -> {},
         false -> {
@@ -143,8 +142,7 @@ machine push_pending_slice(
 ) -> PushResult
     requires pending_cap <= pending_id.length && pending_cap <= pending_exp.length
     requires pending_len <= pending_cap
-    ensures result.next_len <= pending_cap
-{
+    ensures result.next_len <= pending_cap {
     transition (pending_len < pending_cap) {
         false -> {
             state.status = SCHED_ERR_CAPACITY;
@@ -170,8 +168,7 @@ machine maybe_push_callee_slice(
 ) -> PushResult
     requires pending_cap <= pending_id.length && pending_cap <= pending_exp.length
     requires pending_len <= pending_cap
-    ensures result.next_len <= pending_cap
-{
+    ensures result.next_len <= pending_cap {
     transition (is_active_local_callee_bounded(callee, is_guard, node_count)) {
         false -> PushResult { ok: true, next_len: pending_len },
         true -> push_pending_slice(state, pending_id, pending_exp, pending_cap, pending_len, callee, false)
@@ -193,8 +190,7 @@ machine dfs_slice_loop(
     requires nodes.length <= visited.length && nodes.length <= out_order.length
     requires pending_cap <= pending_id.length && pending_cap <= pending_exp.length
     requires pending_len <= pending_cap && rem_unvisited <= nodes.length
-    terminates by 4u64 * rem_unvisited + pending_len
-{
+    terminates by 4u64 * rem_unvisited + pending_len {
     transition (state.status != SCHED_OK || pending_len == 0u64) {
         true -> {},
         false -> {
@@ -507,8 +503,7 @@ machine all_unconditional_loop(
     count: u64,
     rem: u64
 ) -> bool
-    terminates by rem
-{
+    terminates by rem {
     transition (rem == 0u64 || idx >= count || idx >= branches.length) {
         true -> true,
         false -> {
@@ -534,8 +529,7 @@ machine join_branches_loop(
     feasible_count: u64
 ) -> JoinReplayResult
     requires idx <= count && count <= branches.length && feasible_count <= idx
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx >= count) {
         true -> {
             transition (feasible_count == 0u64) {
@@ -733,8 +727,7 @@ machine all_reading_borrows_loop(
     count: u64,
     rem: u64
 ) -> bool
-    terminates by rem
-{
+    terminates by rem {
     transition (rem == 0u64 || idx >= count || idx >= accesses.length) {
         true -> true,
         false -> {

@@ -31,8 +31,7 @@ machine check(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     transition ok {
         true -> {},
         false -> {
@@ -60,8 +59,7 @@ public trait InstalledIdentityTests {
 
 public machine test_foundation_bytes_belong_only_to_the_foundation_path()
     satisfies InstalledIdentityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable storage: [u8; 256];
     let path: @[u8] = |core_files|::bundled_file_core_relative_path(|core_files|::BF_CORE_ACCESS);
     let start: u64 = |src|::append_bytes(@mutable storage[..], 0, path);
@@ -75,8 +73,7 @@ public machine test_foundation_bytes_belong_only_to_the_foundation_path()
 
 public machine test_installed_feature_identity_uses_the_declaration_file()
     satisfies InstalledIdentityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // The alias is deliberately identical in both compilations.
     verify_architecture("language/core/hardware/x86_64.omg", |hardware|::x86_64_bytes(), "x86_64::");
     verify_architecture("language/core/hardware/aarch64.omg", |hardware|::aarch64_bytes(), "aarch64::");
@@ -87,8 +84,7 @@ machine verify_architecture(
     source: @[u8],
     expected: @[u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     mutable storage: [u8; 1024];
     let entry: @[u8] = "machine build() {}";
     let marker: u64 = |src|::append_bytes(@mutable storage[..], 0, entry);
@@ -174,8 +170,7 @@ machine verify_architecture(
 
 public machine test_distinct_exported_types_survive_file_qualification()
     satisfies ImportedTypesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let bytes: @[u8] = "machine build(s: Settings) {}use {omega}/language/core/hardware/x86_64.omg as x86_features; use {omega}/language/core/hardware/aarch64.omg as aarch64_features; data Settings { arm: |aarch64_features|::Feature; x86: |x86_features|::Feature; }data Settings {}public data Feature { case Avx; }public data Feature { case Neon; }";
     let files: [|custody|::SourceFile; 5] = [
         file(0, 0, 29),
@@ -303,8 +298,7 @@ public machine test_distinct_exported_types_survive_file_qualification()
 
 public machine test_imported_constructor_and_case_use_the_selected_file()
     satisfies ImportedTypesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     constructor_fixture(
         "use a.omg as src; machine first() -> |src|::Shape { |src|::Shape {} } machine second() -> |src|::Mode { | src | :: Mode :: Ready {} }public data Shape {} public data Mode { case Ready; }",
         133,
@@ -314,8 +308,7 @@ public machine test_imported_constructor_and_case_use_the_selected_file()
 
 public machine test_imported_constructor_does_not_fall_back_to_a_local_name()
     satisfies ImportedTypesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     constructor_fixture("use a.omg as src; data Shape {} machine first() -> Shape { |src|::Shape {} }public data Other {}", 76, ConstructorResult::Missing);
     constructor_fixture(
         "use a.omg as src; data Mode { case Ready; } machine first() -> Mode { |src|::Mode::Ready {} }public data Mode { case NotReady; }",
@@ -327,8 +320,7 @@ public machine test_imported_constructor_does_not_fall_back_to_a_local_name()
 
 public machine test_call_arguments_use_the_selected_constructor_destination()
     satisfies ImportedTypesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     constructor_fixture(
         "use a.omg as src; machine main() { |src|::from_source(|src|::Source::Bundled { name: \"system\" }); }public data Source<'storage> { case Bundled(name: @'storage[u8]); case Empty; }public machine from_source<'storage>(source: Source<'storage>) {}",
         99,
@@ -378,8 +370,7 @@ public machine test_call_arguments_use_the_selected_constructor_destination()
 
 public machine test_nested_constructors_use_the_declared_field_type()
     satisfies ImportedTypesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     constructor_fixture(
         "use a.omg as src; machine rule<'text>(name: @'text[u8]) -> |src|::Rule<'text> { |src|::Rule { region: |src|::Region::Subject { name: name } } }public data Region<'text> { case Subject(name: @'text[u8]); } public data Rule<'text> { region: Region<'text>; }",
         143,
@@ -429,8 +420,7 @@ public machine test_nested_constructors_use_the_declared_field_type()
 
 public machine test_imported_empty_cases_take_only_their_own_destination()
     satisfies ImportedTypesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     constructor_fixture(
         "use a.omg as src; machine read() -> |src|::Optional<u64> { |src|::Optional::None }public data Optional<T> { case Some(value: T); case None; }",
         82,
@@ -495,8 +485,7 @@ public machine test_imported_empty_cases_take_only_their_own_destination()
 
 public machine test_imported_constructor_width_inferred()
     satisfies ImportedTypesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     constructor_fixture(
         "use a.omg as src; machine read() -> |src|::Outer { |src|::Outer { body: |src|::Blob { x: \"abc\", y: \"123\" } } }public data Blob<const N: u64> { x: [u8; N]; y: [u8; N]; } public data Outer { body: Blob<3>; }",
         110,
@@ -506,8 +495,7 @@ public machine test_imported_constructor_width_inferred()
 
 public machine test_imported_constructor_width_conflicting()
     satisfies ImportedTypesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     constructor_fixture(
         "use a.omg as src; machine read() -> |src|::Outer { |src|::Outer { body: |src|::Blob { x: \"abc\", y: \"12\" } } }public data Blob<const N: u64> { x: [u8; N]; y: [u8; N]; } public data Outer { body: Blob<3>; }",
         109,
@@ -517,8 +505,7 @@ public machine test_imported_constructor_width_conflicting()
 
 public machine test_imported_constructor_width_nonbyte()
     satisfies ImportedTypesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     constructor_fixture(
         "use a.omg as src; machine read() -> |src|::Outer { |src|::Outer { body: |src|::Blob { x: \"abc\" } } }public data Blob<const N: u64> { x: [u16; N]; } public data Outer { body: Blob<3>; }",
         100,
@@ -528,8 +515,7 @@ public machine test_imported_constructor_width_nonbyte()
 
 public machine test_imported_constructor_width_matching()
     satisfies ImportedTypesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     constructor_fixture(
         "use a.omg as src; machine read() -> |src|::Blob<3> { |src|::Blob::Bytes { contents: \"a\\nb\" } }public data Blob<const N: u64> { case Bytes(contents: [u8; N]); }",
         94,
@@ -539,8 +525,7 @@ public machine test_imported_constructor_width_matching()
 
 public machine test_imported_constructor_width_mismatch()
     satisfies ImportedTypesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     constructor_fixture(
         "use a.omg as src; machine read() -> |src|::Blob<3> { |src|::Blob::Bytes { contents: \"abcd\" } }public data Blob<const N: u64> { case Bytes(contents: [u8; N]); }",
         94,
@@ -550,8 +535,7 @@ public machine test_imported_constructor_width_mismatch()
 
 public machine test_implicit_imported_payload_uses_the_enclosing_data_arguments()
     satisfies ImportedTypesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     constructor_fixture(
         "use a.omg as src; machine read(x: u64) -> |src|::Optional<u64> { |src|::Optional::Some { value: x } }public data Optional<T> { case Some(value: T); case None; }",
         101,
@@ -591,8 +575,7 @@ public machine test_implicit_imported_payload_uses_the_enclosing_data_arguments(
 
 public machine test_applied_imported_cases_keep_the_selected_owner_and_arguments()
     satisfies ImportedTypesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     constructor_fixture(
         "use a.omg as src; machine read() -> |src|::Optional<u64> { |src|::Optional::<u64>::None {} }public data Optional<T> { case Some(value: T); case None; }",
         92,
@@ -642,8 +625,7 @@ public machine test_applied_imported_cases_keep_the_selected_owner_and_arguments
 
 public machine test_lifetime_only_constructors_keep_their_receiving_type()
     satisfies ImportedTypesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     constructor_fixture(
         "use a.omg as src; machine read<'a>(text: @'a[u8]) -> |src|::Product<'a> { |src|::Product::App { name: text } }public data Product<'store> { case App(name: @'store[u8]); case Empty; }",
         110,
@@ -703,8 +685,7 @@ public machine test_lifetime_only_constructors_keep_their_receiving_type()
 
 public machine test_byte_field_requires_the_selected_domain()
     satisfies ImportedTypesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     constructor_fixture(
         "use library.omg as abi; machine reject() -> |abi|::Message { |abi|::Message { text: \"hi\" as + |abi|::Visible } }public domain [u8]::Visible; public domain [u8]::Hidden; public data Message<'a> { text: @'a[u8] in Visible; }",
         112,
@@ -744,8 +725,7 @@ public machine test_byte_field_requires_the_selected_domain()
 
 public machine test_policy_cast_retains_the_selected_domain()
     satisfies ImportedTypesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let text: @[u8] = "use a.omg as src; machine read(x: u64) -> u64 { (x as + |src|::Trapping) as - |src|::Trapping }";
     let files: [|custody|::SourceFile; 1] = [file(0, 0, text.length)];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
@@ -781,8 +761,7 @@ public machine test_policy_cast_retains_the_selected_domain()
 
 public machine test_binary_expression_demands_its_deferred_candidates()
     satisfies ImportedTypesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let text: @[u8] = "machine sum() -> u64 { (1u64 +% 2u64) + 3u64 }";
     let files: [|custody|::SourceFile; 1] = [file(0, 0, text.length)];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
@@ -828,8 +807,7 @@ public machine test_binary_expression_demands_its_deferred_candidates()
 
 public machine test_policy_operators_select_a_unique_declared_signature()
     satisfies ImportedTypesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |types|::TypedSyntaxSideTable;
     |types|::init_typed_side_table(@mutable typed);
     let tagged: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_POLICY_INTEGER, |types|::TYPE_U64, 7, 0);
@@ -881,8 +859,7 @@ public machine test_policy_operators_select_a_unique_declared_signature()
 
 public machine test_imported_domain_binds_the_annotation_and_both_casts()
     satisfies ImportedTypesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     constructor_fixture(
         "use a.omg as src; machine read() -> u64 { let x: u64 in |src|::Wrapping = 5u64 as + |src|::Wrapping; x as - |src|::Wrapping }public domain<T> T::Wrapping;",
         125,
@@ -892,8 +869,7 @@ public machine test_imported_domain_binds_the_annotation_and_both_casts()
 
 public machine test_imported_spelling_does_not_grant_policy_authority()
     satisfies ImportedTypesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     constructor_fixture(
         "use a.omg as src; machine read(x: u64) -> u64 { (x as + |src|::Trapping) as - |src|::Trapping }public data Trapping {}",
         95,
@@ -924,8 +900,7 @@ machine check_lifetime_instance(
     owner: u32,
     slot: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition slot < page.expr_types.length {
         false -> {
             crash Trap;
@@ -951,8 +926,7 @@ machine check_empty_cases(
     found: bool
 )
     crashes? Trap
-    terminates by count
-{
+    terminates by count {
     transition {
         count == 0 -> check(found),
         count > page.expr_types.length || count > bindings.expr_syms.length -> {
@@ -982,8 +956,7 @@ machine constructor_fixture(
     expected: ConstructorResult
 )
     requires split <= bytes.length
-    crashes? Trap
-{
+    crashes? Trap {
     let files: [|custody|::SourceFile; 2] = [file(0, 0, split), file(1, split, bytes.length - split)];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
     let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 0, import_ordinal: 0, declaration_source_id: 1 }];
@@ -1132,8 +1105,7 @@ machine constructor_fixture(
 
 public machine test_const_callback_uses_the_selected_requirement()
     satisfies ImportedTypesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     verify("public boundary trait Spawner { machine spawn() reaches none; }", true);
     verify("public boundary trait Spawner { machine other() reaches none; } machine spawn() {}", false);
     verify("boundary trait Spawner { machine spawn() reaches none; }", false);
@@ -1142,8 +1114,7 @@ public machine test_const_callback_uses_the_selected_requirement()
         declaration: @[u8],
         accepted: bool
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         let entry: @[u8] = "machine entry() {}";
         let caller: @[u8] = "use a.omg as api; machine start<const Local: Spawner::spawn, const Remote: |api|::Spawner::spawn>() {} trait Spawner { machine spawn(); }";
         mutable buf: [u8; 384];
@@ -1218,8 +1189,7 @@ public machine test_const_callback_uses_the_selected_requirement()
 
 public machine test_private_type_and_constructor_use_importer_metadata()
     satisfies ImportedTypesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let bytes: @[u8] = "machine entry() {}use a.omg as src; machine first() -> |src|::Shape { |src|::Shape {} }data Shape {}";
     mutable files: [|custody|::SourceFile; 3] = [file(0, 0, 18), file(1, 18, 69), file(2, 87, 13)];
     files[0].origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
@@ -1269,8 +1239,7 @@ public machine test_private_type_and_constructor_use_importer_metadata()
 
 public machine test_product_query_filenames_belong_to_the_same_package()
     satisfies ImportedTypesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let entry: @[u8] = "use defs.omg as model; public data Request { value: |model|::Header; }";
     let helper: @[u8] = "public data Header { size: u64; }";
     let bytes: @[u8] = "use defs.omg as model; public data Request { value: |model|::Header; }public data Header { size: u64; }page.omgdefs.omg";
@@ -1341,8 +1310,7 @@ public machine test_product_query_filenames_belong_to_the_same_package()
         bindings: @mutable [|resolve_batch|::ResolvedPage],
         symbols: @mutable |side|::ResolvedSyntaxSideTable
     ) -> |resolve_batch|::ModuleResult
-        requires pages.length > 0
-    {
+        requires pages.length > 0 {
         let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 0, import_ordinal: 0, declaration_source_id: 1 }];
         mutable first: |resolve_batch|::ResolvedPage;
         |resolve_batch|::resolve_imported_with_entry(

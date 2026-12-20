@@ -50,8 +50,7 @@ machine path_seg_cmp(
     a: |cr|::PathSeg,
     b: |cr|::PathSeg
 ) -> i8
-    reaches none
-{
+    reaches none {
     match a.kind < b.kind {
         true -> -1i8,
         false ->
@@ -80,8 +79,7 @@ machine compact_path_cmp_loop(
 ) -> i8
     requires idx <= min_len && min_len <= 4u64
     reaches none
-    terminates by min_len - idx
-{
+    terminates by min_len - idx {
     match idx < min_len {
         true -> {
             let cmp: i8 = path_seg_cmp(a.segs[idx], b.segs[idx]);
@@ -108,8 +106,7 @@ public machine compact_path_cmp(
     a: |cr|::CompactPath,
     b: |cr|::CompactPath
 ) -> i8
-    reaches none
-{
+    reaches none {
     match a.len > 4u64 || b.len > 4u64 {
         true -> PATH_CMP_INVALID,
         false -> {
@@ -126,8 +123,7 @@ public machine compact_path_prefix(
     p: |cr|::CompactPath,
     prefix_len: u64
 ) -> |cr|::CompactPath
-    reaches none
-{
+    reaches none {
     match p.len > 4u64 {
         true -> p,
         false -> {
@@ -146,8 +142,7 @@ machine facts_paths_valid(
 ) -> bool
     requires i <= entries.length
     reaches none
-    terminates by entries.length - i
-{
+    terminates by entries.length - i {
     transition i < entries.length {
         false -> true,
         true ->
@@ -166,8 +161,7 @@ machine fact_lower_bound(
 ) -> u64
     requires lo <= entries.length && span <= entries.length - lo
     reaches none
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> lo,
         false -> {
@@ -194,8 +188,7 @@ machine fact_shift_right_slice(
 )
     requires position <= cursor && cursor < facts.length
     reaches none
-    terminates by cursor - position
-{
+    terminates by cursor - position {
     transition cursor > position {
         true -> {
             facts[cursor] = facts[cursor - 1u64];
@@ -209,8 +202,7 @@ public machine flat_result_cases_init(
     cases: @mutable FlatResultCases,
     root_type: u64
 )
-    reaches none
-{
+    reaches none {
     cases.root_type = root_type;
     cases.len = 0u64;
 }
@@ -221,8 +213,7 @@ public machine flat_result_cases_get_fact_slices(
     len: u64,
     path: |cr|::CompactPath
 ) -> FactLookup
-    reaches none
-{
+    reaches none {
     let missing: FactLookup = FactLookup { found: false, case_mask: 0u64 };
     transition path.len <= 4u64 && root_type != 0u64 && len <= facts.length {
         true -> {
@@ -246,8 +237,7 @@ public machine flat_result_cases_get_fact(
     cases: @FlatResultCases,
     path: |cr|::CompactPath
 ) -> FactLookup
-    reaches none
-{
+    reaches none {
     flat_result_cases_get_fact_slices(cases.root_type, @cases.facts[..], cases.len, path)
 }
 
@@ -258,8 +248,7 @@ public machine flat_result_cases_insert_fact_slices(
     path: |cr|::CompactPath,
     case_mask: u64
 ) -> FactInsertSliceResult
-    reaches none
-{
+    reaches none {
     transition path.len <= 4u64 && root_type != 0u64 && len <= facts.length {
         true -> {
             let position: u64 = fact_lower_bound(@facts[0u64..len], 0u64, len, path);
@@ -293,8 +282,7 @@ public machine flat_result_cases_insert_fact(
     path: |cr|::CompactPath,
     case_mask: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     let res: FactInsertSliceResult = flat_result_cases_insert_fact_slices(cases.root_type, @mutable cases.facts[..], cases.len, path, case_mask);
     match res.ok {
         true -> {
@@ -315,8 +303,7 @@ machine excludes_payload_slice_loop(
 ) -> bool
     requires len <= facts.length && position <= limit && limit <= 4u64
     reaches none
-    terminates by limit - position
-{
+    terminates by limit - position {
     match position < limit {
         false -> false,
         true -> {
@@ -345,8 +332,7 @@ public machine flat_result_cases_excludes_payload_slices(
     root_type: u64,
     path: |cr|::CompactPath
 ) -> bool
-    reaches none
-{
+    reaches none {
     match cases_root_type == 0u64 || cases_root_type != root_type || len == 0u64 || len > facts.length || path.len > 4u64 {
         true -> false,
         false -> excludes_payload_slice_loop(cases_root_type, facts, len, path, 0u64, path.len)
@@ -358,8 +344,7 @@ public machine flat_result_cases_excludes_payload(
     root_type: u64,
     path: |cr|::CompactPath
 ) -> bool
-    reaches none
-{
+    reaches none {
     flat_result_cases_excludes_payload_slices(cases.root_type, @cases.facts[..], cases.len, root_type, path)
 }
 
@@ -383,8 +368,7 @@ machine join_facts_slice_loop(
     requires written <= joined.length
     ensures result.written <= joined.length
     reaches none
-    terminates by steps_left
-{
+    terminates by steps_left {
     transition steps_left == 0u64 {
         true -> FactJoinLoopResult {
                 ok: left_index == left_count && right_index == right_count,
@@ -589,8 +573,7 @@ public machine flat_result_cases_join_slices(
     right_len: u64,
     joined_facts: @mutable [ResultFactEntry]
 ) -> FactJoinSliceResult
-    reaches none
-{
+    reaches none {
     let invalid: FactJoinSliceResult = FactJoinSliceResult { ok: false, root_type: 0u64, len: 0u64 };
     transition left_root_type != 0u64 && left_root_type == right_root_type && left_len <= left_facts.length && right_len <= right_facts.length
             && left_len <= 9223372036854775807u64 && right_len <= 9223372036854775807u64 {
@@ -630,8 +613,7 @@ public machine flat_result_cases_join(
     right: @FlatResultCases,
     joined: @mutable FlatResultCases
 )
-    reaches none
-{
+    reaches none {
     let res: FactJoinSliceResult = flat_result_cases_join_slices(
         left.root_type,
         @left.facts[..],
@@ -657,8 +639,7 @@ machine graph_key_lower_bound(
 ) -> u64
     requires start <= keys.length && span <= keys.length - start
     reaches none
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> start,
         false -> {
@@ -685,8 +666,7 @@ public machine graph_keys_enter(
     visited: @mutable [u64],
     target: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     transition keys.length > 0u64 && (keys.length - 1u64) / 64u64 < visited.length {
         false -> GRAPH_INVALID,
         true -> {

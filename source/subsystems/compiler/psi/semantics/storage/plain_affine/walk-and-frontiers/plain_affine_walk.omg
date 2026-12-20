@@ -151,8 +151,7 @@ machine check_straight_line_slice_loop(
 ) -> bool
     requires is_jump_to_next.length == has_no_succs.length
     requires idx <= is_jump_to_next.length
-    terminates by is_jump_to_next.length - idx
-{
+    terminates by is_jump_to_next.length - idx {
     transition idx >= is_jump_to_next.length {
         true -> true,
         false -> {
@@ -199,8 +198,7 @@ machine clear_bools_loop(
     len: u64
 )
     requires len <= buf.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx >= len {
         true -> {},
         false -> {
@@ -217,8 +215,7 @@ machine validate_csr_offsets_loop(
     idx: u64
 ) -> bool
     requires block_count < succ_offsets.length && idx <= block_count
-    terminates by block_count - idx
-{
+    terminates by block_count - idx {
     transition idx >= block_count {
         true -> true,
         false -> {
@@ -239,8 +236,7 @@ machine validate_csr_targets_loop(
     idx: u64
 ) -> bool
     requires edge_end <= succ_targets.length && idx <= edge_end
-    terminates by edge_end - idx
-{
+    terminates by edge_end - idx {
     transition idx >= edge_end {
         true -> true,
         false -> {
@@ -258,8 +254,7 @@ machine validate_entries_loop(
     idx: u64
 ) -> bool
     requires idx <= entry_blocks.length
-    terminates by entry_blocks.length - idx
-{
+    terminates by entry_blocks.length - idx {
     transition idx >= entry_blocks.length {
         true -> true,
         false -> {
@@ -277,8 +272,7 @@ machine any_effect_loop(
     idx: u64
 ) -> bool
     requires block_count <= has_effect.length && idx <= block_count
-    terminates by block_count - idx
-{
+    terminates by block_count - idx {
     transition idx >= block_count {
         true -> false,
         false -> {
@@ -301,8 +295,7 @@ machine seed_reach_entries_loop(
     requires block_count <= out_must_out.length && block_count <= worklist.length
     requires idx <= entry_blocks.length && sp <= worklist.length
     ensures result <= worklist.length
-    terminates by entry_blocks.length - idx
-{
+    terminates by entry_blocks.length - idx {
     transition idx >= entry_blocks.length {
         true -> sp,
         false -> {
@@ -331,8 +324,7 @@ machine push_reach_succs_loop(
     requires block_count <= out_must_out.length && block_count <= worklist.length
     requires edge_end <= succ_targets.length && edge_idx <= edge_end && sp <= worklist.length
     ensures result <= worklist.length
-    terminates by edge_end - edge_idx
-{
+    terminates by edge_end - edge_idx {
     transition edge_idx >= edge_end {
         true -> sp,
         false -> {
@@ -361,8 +353,7 @@ machine reach_dfs_loop(
     requires block_count < succ_offsets.length
     requires block_count <= out_must_out.length && block_count <= worklist.length
     requires sp <= worklist.length
-    terminates by rem_pops
-{
+    terminates by rem_pops {
     transition sp == 0u64 || rem_pops == 0u64 {
         true -> {},
         false -> {
@@ -398,8 +389,7 @@ machine seed_effect_free_entries_loop(
     requires block_count <= has_effect.length && block_count <= out_must_out.length && block_count <= worklist.length
     requires idx <= entry_blocks.length && sp <= worklist.length
     ensures result <= worklist.length
-    terminates by entry_blocks.length - idx
-{
+    terminates by entry_blocks.length - idx {
     transition idx >= entry_blocks.length {
         true -> sp,
         false -> {
@@ -429,8 +419,7 @@ machine push_effect_free_succs_loop(
     requires block_count <= has_effect.length && block_count <= out_must_out.length && block_count <= worklist.length
     requires edge_end <= succ_targets.length && edge_idx <= edge_end && sp <= worklist.length
     ensures result <= worklist.length
-    terminates by edge_end - edge_idx
-{
+    terminates by edge_end - edge_idx {
     transition edge_idx >= edge_end {
         true -> sp,
         false -> {
@@ -460,8 +449,7 @@ machine clear_effect_free_dfs_loop(
     requires block_count < succ_offsets.length
     requires block_count <= has_effect.length && block_count <= out_must_out.length && block_count <= worklist.length
     requires sp <= worklist.length
-    terminates by rem_pops
-{
+    terminates by rem_pops {
     transition sp == 0u64 || rem_pops == 0u64 {
         true -> {},
         false -> {
@@ -593,8 +581,7 @@ machine append_mask_edges_loop(
 ) -> u64
     requires block_count <= 8u64 && dst_bit <= block_count && cursor <= targets.length
     ensures result <= targets.length
-    terminates by block_count - dst_bit
-{
+    terminates by block_count - dst_bit {
     transition dst_bit >= block_count {
         true -> cursor,
         false -> {
@@ -619,8 +606,7 @@ machine build_mask_csr_loop(
     cursor: u64
 )
     requires block_count <= 8u64 && idx <= block_count && block_count < offsets.length && cursor <= targets.length
-    terminates by block_count - idx
-{
+    terminates by block_count - idx {
     transition idx >= block_count {
         true -> {
             offsets[block_count] = cursor;
@@ -640,8 +626,7 @@ machine unpack_mask_to_bools_loop(
     out: @mutable [bool]
 )
     requires block_count <= 8u64 && block_count <= out.length && idx <= block_count
-    terminates by block_count - idx
-{
+    terminates by block_count - idx {
     transition idx >= block_count {
         true -> {},
         false -> {
@@ -660,8 +645,7 @@ machine unpack_entry_bits_loop(
 ) -> u64
     requires block_count <= 8u64 && block_count <= entries.length && idx <= block_count && count <= entries.length
     ensures result <= entries.length
-    terminates by block_count - idx
-{
+    terminates by block_count - idx {
     transition idx >= block_count {
         true -> count,
         false -> {
@@ -683,8 +667,7 @@ machine pack_bools_to_mask_loop(
     acc: u64
 ) -> u64
     requires block_count <= 8u64 && block_count <= bits.length && idx <= block_count
-    terminates by block_count - idx
-{
+    terminates by block_count - idx {
     transition idx >= block_count {
         true -> acc,
         false -> {

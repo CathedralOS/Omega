@@ -105,8 +105,7 @@ machine path_has_index_segment(
 ) -> bool
     requires end_index <= segments.length
     requires cursor <= end_index
-    terminates by end_index - cursor
-{
+    terminates by end_index - cursor {
     transition cursor == end_index {
         true -> false,
         false -> {
@@ -131,8 +130,7 @@ machine find_first_index_segment(
 ) -> IndexPosOutcome
     requires end_index <= segments.length
     requires cursor <= end_index
-    terminates by end_index - cursor
-{
+    terminates by end_index - cursor {
     transition cursor == end_index {
         true -> IndexPosOutcome { found: false, position: 0u64 },
         false -> {
@@ -152,8 +150,7 @@ machine tail_only_field_or_fixed_index(
 ) -> bool
     requires end_index <= segments.length
     requires cursor <= end_index
-    terminates by end_index - cursor
-{
+    terminates by end_index - cursor {
     transition cursor == end_index {
         true -> true,
         false -> {
@@ -207,8 +204,7 @@ machine segment_at_in_range(
     end_index: u64
 ) -> PathSegment
     requires end_index <= segments.length
-    requires position < end_index
-{
+    requires position < end_index {
     segments[position]
 }
 
@@ -218,8 +214,7 @@ machine suffix_starts_with_field_and_fixed_tail(
     end_index: u64
 ) -> bool
     requires end_index <= segments.length
-    requires start <= end_index
-{
+    requires start <= end_index {
     transition start == end_index {
         true -> false,
         false -> {
@@ -433,8 +428,7 @@ machine scan_block_direct_accesses(
     requires end_index <= ops.length
     requires cursor <= end_index
     requires access_count <= accesses_out.length
-    terminates by end_index - cursor
-{
+    terminates by end_index - cursor {
     transition cursor == end_index {
         true -> DirectBlockOpsOutcome { ok: true, access_count: access_count },
         false -> {
@@ -484,8 +478,7 @@ public machine collect_direct_accesses(
     requires cursor <= block_count
     requires access_count <= accesses_out.length
     ensures result.access_count <= accesses_out.length
-    terminates by block_count - cursor
-{
+    terminates by block_count - cursor {
     transition cursor == block_count {
         true -> DirectBlockOpsOutcome { ok: true, access_count: access_count },
         false -> {
@@ -532,8 +525,7 @@ machine accesses_non_decreasing_loop(
 ) -> bool
     requires count <= accesses.length
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     transition index < count {
         false -> true,
         true -> {
@@ -552,8 +544,7 @@ machine sift_down_accesses_loop(
 )
     requires heap_size <= accesses.length
     requires root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -590,8 +581,7 @@ machine build_accesses_heap_loop(
 )
     requires count <= accesses.length
     requires next_start <= count
-    terminates by next_start
-{
+    terminates by next_start {
     transition next_start == 0u64 {
         true -> {},
         false -> {
@@ -607,8 +597,7 @@ machine drain_accesses_heap_loop(
     heap_size: u64
 )
     requires heap_size <= accesses.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     transition heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -628,8 +617,7 @@ machine sort_accesses_by_element(
     count: u64
 )
     requires count <= accesses.length
-    requires cursor <= count
-{
+    requires cursor <= count {
     let _unused_cursor: u64 = cursor;
     transition count > 1u64 && !accesses_non_decreasing_loop(@accesses[..], count, 1u64) {
         true -> {
@@ -650,8 +638,7 @@ machine find_group_end(
     requires cursor <= count
     ensures result <= count
     ensures result >= cursor
-    terminates by count - cursor
-{
+    terminates by count - cursor {
     transition cursor == count {
         true -> count,
         false -> {
@@ -683,8 +670,7 @@ machine find_stepping_site(
     requires cursor <= group_end
     requires transfer_count <= transfers.length
     requires transfer_count <= seen_scratch.length
-    terminates by group_end - cursor
-{
+    terminates by group_end - cursor {
     transition cursor == group_end {
         true -> SteppingSiteOutcome {
                 found: false,
@@ -736,8 +722,7 @@ machine group_touches_field(
 ) -> bool
     requires group_end <= accesses.length
     requires cursor <= group_end
-    terminates by group_end - cursor
-{
+    terminates by group_end - cursor {
     transition cursor == group_end {
         true -> false,
         false -> {
@@ -779,8 +764,7 @@ machine summarize_record_fields(
     requires group_end <= accesses.length
     requires group_start <= group_end
     requires record_count <= records.length
-    terminates by end_index - cursor
-{
+    terminates by end_index - cursor {
     transition cursor == end_index {
         true -> SummarizeFieldsOutcome {
                 ok: true,
@@ -891,8 +875,7 @@ machine find_decl_index_by_type_id(
     requires decl_count <= declarations.length
     requires cursor <= decl_count
     ensures result <= decl_count
-    terminates by decl_count - cursor
-{
+    terminates by decl_count - cursor {
     transition cursor == decl_count {
         true -> decl_count,
         false -> {
@@ -937,8 +920,7 @@ machine process_single_access_group(
     requires group_start <= group_end
     requires group_end <= access_count
     requires transfer_count <= transfers.length
-    requires transfer_count <= seen_scratch.length
-{
+    requires transfer_count <= seen_scratch.length {
     let stepping: SteppingSiteOutcome = find_stepping_site(
         accesses,
         group_start,
@@ -1063,8 +1045,7 @@ machine process_access_groups(
     requires group_start <= access_count
     requires transfer_count <= transfers.length
     requires transfer_count <= seen_scratch.length
-    terminates by remaining_groups
-{
+    terminates by remaining_groups {
     transition group_start == access_count || remaining_groups == 0u64 {
         true -> SparseCollectOutcome {
                 finding_count: finding_count,
@@ -1169,8 +1150,7 @@ public machine collect_sparse_findings(
     requires param_forward_count <= param_forwards.length
     requires cycle_id_count <= sorted_cycle_block_ids.length
     requires decl_count <= declarations.length
-    requires record_count <= records.length
-{
+    requires record_count <= records.length {
     let direct: DirectBlockOpsOutcome = collect_direct_accesses(cycle_blocks, 0u64, cycle_block_count, access_ops, segments, accesses_scratch, 0u64);
     let access_bytes: u64 = |timings|::buffer_scratch_bytes(direct.access_count, 64u64);
     transition !direct.ok || direct.access_count == 0u64 || direct.access_count > accesses_scratch.length {

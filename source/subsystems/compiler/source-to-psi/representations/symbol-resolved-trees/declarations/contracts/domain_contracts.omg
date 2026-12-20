@@ -8,8 +8,7 @@ public const DOMAIN_ROLE_ARITHMETIC_POLICY: u8 = 0u8;
 public machine domain_semantic_role_as_str(
     role: u8
 ) -> @[u8]
-    reaches none
-{
+    reaches none {
     match role {
         0u8 -> "arithmetic_policy",
         _ -> ""
@@ -28,16 +27,14 @@ public data OptionalDomainId [copy] {
 
 public machine domain_semantic_roles_empty(
 ) -> DomainSemanticRoles
-    reaches none
-{
+    reaches none {
     DomainSemanticRoles { has_arithmetic_policy: false, arithmetic_policy: 0u32 }
 }
 
 public machine domain_semantic_roles_is_empty(
     roles: DomainSemanticRoles
 ) -> bool
-    reaches none
-{
+    reaches none {
     !roles.has_arithmetic_policy
 }
 
@@ -45,8 +42,7 @@ public machine domain_semantic_roles_contribution(
     roles: DomainSemanticRoles,
     role: u8
 ) -> OptionalDomainId
-    reaches none
-{
+    reaches none {
     match role == DOMAIN_ROLE_ARITHMETIC_POLICY && roles.has_arithmetic_policy {
         true -> OptionalDomainId { some: true, id: roles.arithmetic_policy },
         _ -> OptionalDomainId { some: false, id: 0u32 }
@@ -72,8 +68,7 @@ public machine route_checked_requirement(
     trait_definition: |sym|::SymbolHandle,
     requirement: |sym|::SymbolHandle
 ) -> DomainEstablishmentRoute
-    reaches none
-{
+    reaches none {
     DomainEstablishmentRoute {
         kind: ROUTE_CHECKED_REQUIREMENT,
         source: trait_definition,
@@ -85,8 +80,7 @@ public machine route_boundary_requirement(
     boundary_trait: |sym|::SymbolHandle,
     requirement: |sym|::SymbolHandle
 ) -> DomainEstablishmentRoute
-    reaches none
-{
+    reaches none {
     DomainEstablishmentRoute {
         kind: ROUTE_BOUNDARY_REQUIREMENT,
         source: boundary_trait,
@@ -97,8 +91,7 @@ public machine route_boundary_requirement(
 public machine route_exact_machine(
     machine_sym: |sym|::SymbolHandle
 ) -> DomainEstablishmentRoute
-    reaches none
-{
+    reaches none {
     DomainEstablishmentRoute {
         kind: ROUTE_EXACT_MACHINE,
         source: machine_sym,
@@ -109,8 +102,7 @@ public machine route_exact_machine(
 public machine route_kind_name(
     route: DomainEstablishmentRoute
 ) -> @[u8]
-    reaches none
-{
+    reaches none {
     match route.kind {
         0u8 -> "checked_requirement",
         1u8 -> "boundary_requirement",
@@ -122,24 +114,21 @@ public machine route_kind_name(
 public machine route_source_symbol(
     route: DomainEstablishmentRoute
 ) -> |sym|::SymbolHandle
-    reaches none
-{
+    reaches none {
     route.source
 }
 
 public machine route_established_declaration(
     route: DomainEstablishmentRoute
 ) -> |sym|::SymbolHandle
-    reaches none
-{
+    reaches none {
     route.target
 }
 
 public machine route_requirement_symbol(
     route: DomainEstablishmentRoute
 ) -> |sym|::SymbolHandle
-    reaches none
-{
+    reaches none {
     match route.kind == ROUTE_EXACT_MACHINE {
         true -> |sym|::SymbolHandle { raw: |sym|::HANDLE_INVALID },
         _ -> route.target

@@ -21,8 +21,7 @@ machine replay_lineage_steps_loop(
 ) -> u64
     requires len <= steps.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx >= len) {
         true -> {
             transition (frontier == expected_final) {
@@ -60,8 +59,7 @@ public machine validate_lineage_frontier(
     steps_len: u64,
     expected_consumed_mask: u64
 ) -> u64
-    requires steps_len <= steps.length
-{
+    requires steps_len <= steps.length {
     transition (roots_mask == 0u64 || !roots_canonical) {
         true -> 1u64,
         false -> replay_lineage_steps_loop(steps, steps_len, 0u64, roots_mask, 0u64, expected_consumed_mask)
@@ -146,8 +144,7 @@ machine find_producer_binary_search(
 ) -> ProducerLookupResult
     requires low_index <= high_index
     requires high_index <= entries.length
-    terminates by high_index - low_index
-{
+    terminates by high_index - low_index {
     transition low_index >= high_index {
         true -> ProducerLookupResult {
                 found: false,
@@ -213,8 +210,7 @@ machine producer_entries_strictly_sorted_step(
     idx: u64
 ) -> bool
     requires 1u64 <= idx && idx <= entry_count && entry_count <= entries.length
-    terminates by entry_count - idx
-{
+    terminates by entry_count - idx {
     transition idx < entry_count {
         true ->
             match entries[idx - 1u64].operation_id < entries[idx].operation_id {
@@ -229,8 +225,7 @@ machine producer_entries_strictly_sorted(
     entries: @[ProducerOperationEntry],
     entry_count: u64
 ) -> bool
-    requires entry_count <= entries.length
-{
+    requires entry_count <= entries.length {
     match entry_count <= 1u64 {
         true -> true,
         false -> producer_entries_strictly_sorted_step(entries, entry_count, 1u64)
@@ -242,8 +237,7 @@ public machine find_producer_operation(
     entry_count: u64,
     target_operation_id: u64
 ) -> ProducerLookupResult
-    requires entry_count <= entries.length
-{
+    requires entry_count <= entries.length {
     match producer_entries_strictly_sorted(entries, entry_count) {
         false -> ProducerLookupResult {
                 found: false,
@@ -282,8 +276,7 @@ machine frontier_strictly_sorted_step(
     idx: u64
 ) -> bool
     requires 1u64 <= idx && idx <= frontier_count && frontier_count <= frontier.length
-    terminates by frontier_count - idx
-{
+    terminates by frontier_count - idx {
     transition idx < frontier_count {
         true ->
             match frontier[idx - 1u64].claim_id < frontier[idx].claim_id {
@@ -298,8 +291,7 @@ machine frontier_strictly_sorted(
     frontier: @[FrontierClaimEntry],
     frontier_count: u64
 ) -> bool
-    requires frontier_count <= frontier.length
-{
+    requires frontier_count <= frontier.length {
     match frontier_count <= 1u64 {
         true -> true,
         false -> frontier_strictly_sorted_step(frontier, frontier_count, 1u64)
@@ -317,8 +309,7 @@ machine search_frontier_claim(
     requires low_index <= upper_bound
     requires remaining_span <= upper_bound - low_index
     ensures result.entry_index <= upper_bound
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> ClaimSearchResult { found: false, entry_index: low_index },
         false -> {
@@ -357,8 +348,7 @@ machine shift_frontier_claims_right(
 )
     requires insert_index <= cursor
     requires cursor < frontier.length
-    terminates by cursor - insert_index
-{
+    terminates by cursor - insert_index {
     transition cursor <= insert_index {
         true -> {},
         false -> {
@@ -377,8 +367,7 @@ public machine retain_frontier_claim(
     incoming: FrontierClaimEntry
 ) -> RetainClaimOutcome
     requires frontier_count <= frontier.length
-    ensures result.frontier_count <= frontier.length
-{
+    ensures result.frontier_count <= frontier.length {
     transition !frontier_strictly_sorted(@frontier[..], frontier_count) {
         true -> RetainClaimOutcome {
                 status: RETAIN_STATUS_AMBIGUOUS_STORAGE,

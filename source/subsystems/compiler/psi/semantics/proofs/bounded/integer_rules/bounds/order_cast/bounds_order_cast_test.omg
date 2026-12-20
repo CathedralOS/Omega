@@ -8,8 +8,7 @@ public trait BoundedBoundsOrderCastTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         false -> {
@@ -20,8 +19,7 @@ machine assert_true(
 
 public machine test_quot_const_law_dispatch()
     satisfies BoundedBoundsOrderCastTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // c > 0, upper bound (cur_lower=false) => next_lower=false.
     let d1: |boc|::QuotBoundDecision = |boc|::classify_quot_const_law(false, false, true, false);
     assert_true(!d1.next_lower && d1.law_kind == |boc|::QUOT_LAW_POS_UPPER);
@@ -43,8 +41,7 @@ public machine test_quot_const_law_dispatch()
 
 public machine test_cast_origin_selection()
     satisfies BoundedBoundsOrderCastTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Lower bounds: i32 (-2147483648), u8 (0), i16 (-32768) => tightest lower is u8 (index 1).
     let has_ep: [bool; 8] = [true, true, true, false, false, false, false, false];
     let mins: [i64; 8] = [-2147483648i64, 0i64, -32768i64, 0i64, 0i64, 0i64, 0i64, 0i64];
@@ -62,8 +59,7 @@ public machine test_cast_origin_selection()
 
 public machine test_float_exact_carrier_and_literal_decomp()
     satisfies BoundedBoundsOrderCastTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Binary32: u24 & i25 fit; u25 & i32 do not fit all values.
     assert_true(|boc|::carrier_all_values_float_exact(24u64, false, |boc|::FLOAT_BINARY32));
     assert_true(|boc|::carrier_all_values_float_exact(25u64, true, |boc|::FLOAT_BINARY32));
@@ -96,8 +92,7 @@ machine fill_origins_24(
     requires has_ep.length == 24u64
     requires ep_vals.length == 24u64
     requires idx <= 24u64
-    terminates by 24u64 - idx
-{
+    terminates by 24u64 - idx {
     transition idx == 24u64 {
         true -> {},
         false -> {
@@ -110,8 +105,7 @@ machine fill_origins_24(
 
 public machine test_select_tightest_cast_origin_slice_unbounded()
     satisfies BoundedBoundsOrderCastTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 24 candidate origins (past legacy 8-origin cap) with tightest lower at index 21 and tightest upper at index 19.
     mutable has_ep: [bool; 24];
     mutable vals: [i64; 24];
@@ -139,8 +133,7 @@ machine verify_decomp_all_64_bits_loop(
 )
     requires bit <= 64u64
     terminates by 64u64 - bit
-    crashes? Trap
-{
+    crashes? Trap {
     transition bit < 64u64 {
         false -> {},
         true -> {
@@ -154,8 +147,7 @@ machine verify_decomp_all_64_bits_loop(
 
 public machine test_decompose_float_exact_literal_binary_search_bitops()
     satisfies BoundedBoundsOrderCastTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let zero_d: |boc|::FloatLiteralDecomp = |boc|::decompose_float_exact_literal(0u64, |boc|::FLOAT_BINARY64);
     assert_true(zero_d.exact && zero_d.odd_significand == 0u64 && zero_d.trailing_zeros == 0u64 && zero_d.bit_length == 1u64);
 

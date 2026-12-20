@@ -18,8 +18,7 @@ public trait PhysicalRecipesTests {
 public data PhysicalRecipesTestFn = machine() crashes? Trap;
 
 public machine run_physical_recipes_test<const Test: PhysicalRecipesTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
@@ -27,8 +26,7 @@ machine require_true(
     ok: bool
 )
     ensures ok
-    crashes? Trap
-{
+    crashes? Trap {
     match ok {
         true -> {},
         _ -> {
@@ -39,8 +37,7 @@ machine require_true(
 
 public machine test_fixed_control_layouts_across_targets()
     satisfies PhysicalRecipesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // SysV AMD64 (Linux x86-64): 64B context * 2 + 10 * 8B = 208B, fp=56, vec=0
     let sysv: |fa|::FixedControlLayout = |fa|::fixed_control_layout_for_target(|tp|::ARCH_X86_64, |tp|::FAMILY_LINUX);
     require_true(sysv.caller_context == 0u32 && sysv.worker_context == 64u32 && sysv.backing_length == 128u32);
@@ -73,8 +70,7 @@ public machine test_fixed_control_layouts_across_targets()
 
 public machine test_callable_entry_permutation_and_identity_transport()
     satisfies PhysicalRecipesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let codecs: [|be|::EntryScalarCodecOpt; 3] = [
         |be|::EntryScalarCodecOpt { present: true, codec: 0u64 },
         |be|::EntryScalarCodecOpt { present: true, codec: 11u64 },
@@ -130,8 +126,7 @@ public machine test_callable_entry_permutation_and_identity_transport()
 
 public machine test_stack_switch_validation_and_frame_recipes()
     satisfies PhysicalRecipesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|be|::call_stack_bias(|tp|::ARCH_X86_64) == 8u32);
     require_true(|be|::call_stack_bias(|tp|::ARCH_AARCH64) == 0u32);
     require_true(|be|::stack_overhead_bytes(32u32) == 40u64);
@@ -268,8 +263,7 @@ public machine test_stack_switch_validation_and_frame_recipes()
 
 public machine test_wired_physical_recipes_entrypoints()
     satisfies PhysicalRecipesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|pre|::pr_call_stack_bias(|tp|::ARCH_X86_64) == 8u32 && |pre|::pr_call_stack_bias(|tp|::ARCH_AARCH64) == 0u32);
     require_true(|pre|::pr_native_policy_for_target(|tp|::ARCH_X86_64, 0u8) <= 4u8);
     let ctx_z: |fi|::HostedProgramContextSummary = zero_value::<|fi|::HostedProgramContextSummary>();
@@ -280,8 +274,7 @@ public machine test_wired_physical_recipes_entrypoints()
 
 public machine test_native_entry_parameters_and_identity_transport_beyond_64_params()
     satisfies PhysicalRecipesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 72-parameter permutation (> 64-parameter bitmask cap): swap ordinals 68 and 71.
     mutable ordinals: [u32; 72];
     mutable codecs: [|be|::EntryScalarCodecOpt; 72];
@@ -382,8 +375,7 @@ public machine test_native_entry_parameters_and_identity_transport_beyond_64_par
         i: u64
     )
         requires ordinals.length == 72u64 && codecs.length == 72u64 && internal_t.length == 72u64 && inbound_t.length == 72u64 && i <= 72u64
-        terminates by 72u64 - i
-    {
+        terminates by 72u64 - i {
         transition i < 72u64 {
             false -> {},
             true -> {

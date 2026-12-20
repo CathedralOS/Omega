@@ -65,8 +65,7 @@ machine min_u64(
     a: u64,
     b: u64
 ) -> u64
-    ensures result <= b
-{
+    ensures result <= b {
     transition (a <= b) {
         true -> a,
         false -> b
@@ -94,8 +93,7 @@ machine has_duplicate_member_slice_loop(
 ) -> bool
     requires count <= members.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx >= count) {
         true -> false,
         false -> {
@@ -115,8 +113,7 @@ machine sorted_prefix_contains_member_loop(
     target_id: u64
 ) -> bool
     requires lo <= hi && hi <= members.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     transition (lo >= hi) {
         true -> false,
         false -> {
@@ -154,8 +151,7 @@ machine check_member_duplicate_slice(
     previous_member_id: u64,
     is_strictly_sorted: bool
 ) -> bool
-    requires member_index <= members.length
-{
+    requires member_index <= members.length {
     transition (is_strictly_sorted && has_previous) {
         true -> {
             transition (member_id > previous_member_id) {
@@ -187,8 +183,7 @@ machine validate_members_slice_loop(
     remaining_bytes: u64
 ) -> u64
     requires member_index <= members.length
-    terminates by members.length - member_index
-{
+    terminates by members.length - member_index {
     transition (member_index >= members.length) {
         true -> STATUS_OK,
         false -> {
@@ -239,8 +234,7 @@ machine scan_member_non_dup_loop(
 ) -> PrefixScanOutcome
     requires member_index <= members.length
     ensures result.prefix_end <= members.length
-    terminates by members.length - member_index
-{
+    terminates by members.length - member_index {
     transition (member_index >= members.length) {
         true -> PrefixScanOutcome {
                 non_dup_status: STATUS_OK,
@@ -288,8 +282,7 @@ machine copy_member_ids_loop(
 )
     requires count <= members.length && count <= scratch.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx >= count) {
         true -> {},
         false -> {
@@ -305,8 +298,7 @@ machine sift_down_u64_loop(
     end: u64
 )
     requires root < end && end <= values.length
-    terminates by end - root
-{
+    terminates by end - root {
     let tail_count: u64 = end - root;
     transition tail_count > root + 1u64 {
         true -> {
@@ -343,8 +335,7 @@ machine heapify_u64_loop(
 )
     requires count <= values.length
     requires next_root_plus_one <= count
-    terminates by next_root_plus_one
-{
+    terminates by next_root_plus_one {
     transition (next_root_plus_one == 0u64) {
         true -> {},
         false -> {
@@ -360,8 +351,7 @@ machine extract_heap_u64_loop(
     end: u64
 )
     requires end <= values.length
-    terminates by end
-{
+    terminates by end {
     transition (end <= 1u64) {
         true -> {},
         false -> {
@@ -379,8 +369,7 @@ machine heapsort_u64_slice(
     values: @mutable [u64],
     count: u64
 )
-    requires count <= values.length
-{
+    requires count <= values.length {
     transition (count <= 1u64) {
         true -> {},
         false -> {
@@ -397,8 +386,7 @@ machine has_adjacent_duplicate_u64_loop(
 ) -> bool
     requires count <= values.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (count == 0u64 || idx >= count - 1u64) {
         true -> false,
         false -> {
@@ -605,8 +593,7 @@ machine roster_contains_slice_loop(
     selected_member: u64
 ) -> bool
     requires idx <= roster.length
-    terminates by roster.length - idx
-{
+    terminates by roster.length - idx {
     transition (idx >= roster.length) {
         true -> false,
         false -> {
@@ -625,8 +612,7 @@ machine sorted_roster_contains_slice_loop(
     selected_member: u64
 ) -> bool
     requires lo <= hi && hi <= roster.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     transition (lo >= hi) {
         true -> false,
         false -> {
@@ -725,8 +711,7 @@ machine increment_count_if(
     cond: bool
 ) -> u64
     requires base < 18446744073709551615u64
-    ensures result <= base + 1u64
-{
+    ensures result <= base + 1u64 {
     transition (cond) {
         true -> base + 1u64,
         false -> base
@@ -744,8 +729,7 @@ machine summarize_inventory_slice_loop(
     requires idx <= entries.length
     requires kept <= idx
     requires files <= idx
-    terminates by entries.length - idx
-{
+    terminates by entries.length - idx {
     transition (idx >= entries.length) {
         true -> InventorySummary {
                 valid: true,
@@ -855,8 +839,7 @@ machine find_next_slash(
     scan_index: u64,
     remaining_steps: u64
 ) -> u64
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition (remaining_steps == 0u64 || scan_index >= relative_bytes.length) {
         true -> relative_bytes.length,
         false -> {
@@ -886,8 +869,7 @@ machine catalog_entry_excluded_segments_loop(
     is_root_segment: bool,
     remaining_steps: u64
 ) -> bool
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition (remaining_steps == 0u64 || segment_start > relative_bytes.length) {
         true -> false,
         false -> {

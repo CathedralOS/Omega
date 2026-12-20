@@ -11,8 +11,7 @@ machine clear_bool_slice(
 )
     requires i <= count
     requires count <= buf.length
-    terminates by count - i
-{
+    terminates by count - i {
     match i >= count {
         true -> {},
         false -> {
@@ -37,8 +36,7 @@ machine seed_roots_loop(
     requires subject_count <= is_literal_subject.length
     requires subject_count <= visited_subjects.length
     requires q_tail <= queue.length
-    terminates by root_count - i
-{
+    terminates by root_count - i {
     match i >= root_count {
         true -> q_tail,
         false -> {
@@ -75,8 +73,7 @@ machine enqueue_eq_subjects(
     requires subject_count <= is_literal_subject.length
     requires subject_count <= visited_subjects.length
     requires q_tail <= queue.length
-    terminates by end_pos - pos
-{
+    terminates by end_pos - pos {
     match pos >= end_pos {
         true -> q_tail,
         false -> {
@@ -119,8 +116,7 @@ machine expand_subject_eqs(
     requires eq_count <= selected_eqs.length
     requires eq_count < eq_subj_offsets.length
     requires q_tail <= queue.length
-    terminates by end_pos - pos
-{
+    terminates by end_pos - pos {
     match pos >= end_pos {
         true -> q_tail,
         false -> {
@@ -189,8 +185,7 @@ machine bfs_meaning_loop(
     requires subject_count < subj_eq_offsets.length
     requires eq_count <= selected_eqs.length
     requires eq_count < eq_subj_offsets.length
-    terminates by queue.length - q_head
-{
+    terminates by queue.length - q_head {
     match q_head >= q_tail {
         true -> {},
         false -> {
@@ -253,8 +248,7 @@ machine emit_selected_eqs_sorted(
     requires i <= eq_count
     requires eq_count <= selected_eqs.length
     requires out_cursor <= out_eqs.length
-    terminates by eq_count - i
-{
+    terminates by eq_count - i {
     match i >= eq_count {
         true -> out_cursor,
         false ->
@@ -289,8 +283,7 @@ public machine collect_connected_meaning_equations(
     requires subject_count <= visited_subjects.length
     requires subject_count < subj_eq_offsets.length
     requires eq_count <= selected_eqs.length
-    requires eq_count < eq_subj_offsets.length
-{
+    requires eq_count < eq_subj_offsets.length {
     clear_bool_slice(0u64, subject_count, visited_subjects);
     let q_tail: u64 = seed_roots_loop(0u64, root_count, subject_count, 0u64, roots, is_literal_subject, visited_subjects, queue);
     match q_tail == 0u64 || q_tail > queue.length {
@@ -328,8 +321,7 @@ machine zero_u64_slice(
 )
     requires i <= count
     requires count <= buf.length
-    terminates by count - i
-{
+    terminates by count - i {
     match i >= count {
         true -> {},
         false -> {
@@ -354,8 +346,7 @@ machine count_incidence_degrees(
     requires subject_count <= is_literal_subject.length
     requires subject_count < subj_eq_offsets.length
     requires eq_count < eq_subj_offsets.length
-    terminates by pair_count - pair_index
-{
+    terminates by pair_count - pair_index {
     match pair_index >= pair_count {
         true -> {},
         false -> {
@@ -392,8 +383,7 @@ machine prefix_sum_offsets(
 ) -> u64
     requires slot_index <= count
     requires count < offsets.length
-    terminates by count - slot_index
-{
+    terminates by count - slot_index {
     match slot_index >= count {
         true -> offsets[count],
         false -> {
@@ -419,8 +409,7 @@ machine copy_u64_slice(
     requires i <= count
     requires count <= src.length
     requires count <= dst.length
-    terminates by count - i
-{
+    terminates by count - i {
     match i >= count {
         true -> {},
         false -> {
@@ -449,8 +438,7 @@ machine scatter_incidence_edges(
     requires subject_count <= subj_cursors.length
     requires eq_count <= eq_cursors.length
     requires written <= 1048576u64
-    terminates by pair_count - pair_index
-{
+    terminates by pair_count - pair_index {
     match pair_index >= pair_count {
         true -> written,
         false -> {
@@ -515,8 +503,7 @@ public machine build_meaning_csr_from_incidence(
     requires subject_count < subj_eq_offsets.length
     requires subject_count <= subj_cursors.length
     requires eq_count < eq_subj_offsets.length
-    requires eq_count <= eq_cursors.length
-{
+    requires eq_count <= eq_cursors.length {
     zero_u64_slice(0u64, subject_count + 1u64, subj_eq_offsets);
     zero_u64_slice(0u64, eq_count + 1u64, eq_subj_offsets);
     count_incidence_degrees(0u64, pair_count, subject_count, eq_count, pairs, is_literal_subject, subj_eq_offsets, eq_subj_offsets);

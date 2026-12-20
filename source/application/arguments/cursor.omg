@@ -18,8 +18,7 @@ public machine next_value(
     args: @mutable Arguments,
     output: @mutable [u8]
 ) -> |argv|::ArgumentRead
-    reaches |process|::ProcessArguments
-{
+    reaches |process|::ProcessArguments {
     let index: u64 = args.index;
     let next: |argv|::ArgumentRead = |argv|::ProcessArgumentReader::read_argument(index, output);
     transition next {
@@ -43,8 +42,7 @@ public machine next_argument(
     literal: bool
 ) -> |argv|::ArgumentRead
     reaches |process|::ProcessArguments
-    terminates?
-{
+    terminates? {
     let index: u64 = args.index;
     let next: |argv|::ArgumentRead = |argv|::ProcessArgumentReader::read_argument(index, output);
     transition next {
@@ -72,8 +70,7 @@ public machine take_option_value(
     args: @mutable Arguments,
     dst: @mutable [u8]
 ) -> |argv|::ArgumentRead
-    reaches |process|::ProcessArguments
-{
+    reaches |process|::ProcessArguments {
     let raw: |argv|::ArgumentRead = next_value(args, dst);
     transition raw {
         |argv|::ArgumentRead::Ok { length } -> {
@@ -98,8 +95,7 @@ public machine take_test_selector(
     kind: |filters|::Kind,
     request: @mutable |filters|::Request
 ) -> |filters|::Result
-    reaches |process|::ProcessArguments
-{
+    reaches |process|::ProcessArguments {
     transition next_value(args, scratch) {
         |argv|::ArgumentRead::End -> |filters|::Result::InvalidName,
         |argv|::ArgumentRead::Ok { length } -> {
@@ -118,8 +114,7 @@ public machine copy_bytes_loop(
     idx: u64
 )
     requires src.length <= dst.length, idx <= src.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     transition idx >= src.length {
         true -> {},
         false -> {
@@ -134,8 +129,7 @@ machine validate_guest_arguments_loop(
     scratch: @mutable [u8]
 ) -> bool
     reaches |process|::ProcessArguments
-    terminates?
-{
+    terminates? {
     transition next_value(args, scratch) {
         |argv|::ArgumentRead::End -> true,
         |argv|::ArgumentRead::Ok { length } -> {
@@ -162,8 +156,7 @@ public machine take_guest_arguments(
     scratch: @mutable [u8]
 ) -> SectionRead
     reaches |process|::ProcessArguments
-    terminates?
-{
+    terminates? {
     let first: u64 = args.index;
     match validate_guest_arguments_loop(args, scratch) {
         true -> SectionRead::Complete { guest_first: first },
@@ -178,8 +171,7 @@ public machine take_section(
     run: bool
 ) -> SectionRead
     reaches |process|::ProcessArguments
-    terminates?
-{
+    terminates? {
     transition next_value(args, scratch) {
         |argv|::ArgumentRead::End -> SectionRead::Complete { guest_first: args.index },
         |argv|::ArgumentRead::Ok { length } -> {

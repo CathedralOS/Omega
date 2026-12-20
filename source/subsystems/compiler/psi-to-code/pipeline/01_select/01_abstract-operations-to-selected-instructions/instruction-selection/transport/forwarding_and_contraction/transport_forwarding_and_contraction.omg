@@ -158,8 +158,7 @@ machine dominates_walk_loop(
     requires entry < idom.length
     requires node < idom.length
     requires depth <= idom.length
-    terminates by idom.length - depth
-{
+    terminates by idom.length - depth {
     match node == ancestor {
         true -> true,
         false ->
@@ -183,8 +182,7 @@ public machine dominates_in_tree(
     node: u64
 ) -> bool
     requires entry < idom.length
-    requires node < idom.length
-{
+    requires node < idom.length {
     dominates_walk_loop(idom, entry, ancestor, node, 0u64)
 }
 
@@ -200,8 +198,7 @@ machine chk_intersect_loop(
     requires idom.length == rpo_num.length
     requires a < idom.length
     requires b < idom.length
-    terminates by rpo_sum
-{
+    terminates by rpo_sum {
     match a == b {
         true -> a,
         false ->
@@ -256,8 +253,7 @@ public machine chk_intersect(
 ) -> u64
     requires idom.length == rpo_num.length
     requires a < idom.length
-    requires b < idom.length
-{
+    requires b < idom.length {
     let rpo_a: u64 = rpo_num[a];
     let rpo_b: u64 = rpo_num[b];
     match rpo_a <= 9223372036854775807u64 && rpo_b <= 9223372036854775807u64 {
@@ -293,8 +289,7 @@ machine seed_narrow_widths_loop(
     requires vreg_count <= worklist.length
     requires vreg_index <= vreg_count
     requires queue_len <= vreg_index
-    terminates by vreg_count - vreg_index
-{
+    terminates by vreg_count - vreg_index {
     match vreg_index >= vreg_count {
         true -> queue_len,
         false ->
@@ -334,8 +329,7 @@ machine relax_width_edges_step(
     requires edge_pos <= edge_end
     requires queue_head < worklist.length
     requires queue_len <= worklist.length
-    terminates by edge_end - edge_pos
-{
+    terminates by edge_end - edge_pos {
     match edge_pos >= edge_end {
         true -> queue_len,
         false -> {
@@ -437,8 +431,7 @@ machine drain_width_worklist_loop(
     requires vreg_count <= worklist.length
     requires queue_head < worklist.length
     requires queue_len <= worklist.length
-    terminates by fuel
-{
+    terminates by fuel {
     match queue_len == 0u64 || fuel == 0u64 {
         true -> {},
         false -> {
@@ -519,8 +512,7 @@ public machine propagate_zero_ext_widths_csr(
     requires vreg_count + 1u64 <= copy_offsets.length
     requires vreg_count <= widths.length
     requires vreg_count <= in_worklist.length
-    requires vreg_count <= worklist.length
-{
+    requires vreg_count <= worklist.length {
     let seeded_len: u64 = seed_narrow_widths_loop(0u64, vreg_count, @widths[..], copy_offsets, in_worklist, worklist, 0u64);
     match seeded_len <= worklist.length {
         true -> drain_width_worklist_loop(vreg_count, copy_offsets, copy_targets, widths, in_worklist, worklist, 0u64, seeded_len, vreg_count * 4u64),
@@ -542,8 +534,7 @@ machine seed_local_addr_roots_loop(
     requires vreg_count <= worklist.length
     requires vreg_index <= vreg_count
     requires queue_len <= vreg_index
-    terminates by vreg_count - vreg_index
-{
+    terminates by vreg_count - vreg_index {
     match vreg_index >= vreg_count {
         true -> queue_len,
         false ->
@@ -580,8 +571,7 @@ machine relax_local_addr_edges_step(
     requires edge_end <= addr_edges.length
     requires edge_pos <= edge_end
     requires queue_tail <= worklist.length
-    terminates by edge_end - edge_pos
-{
+    terminates by edge_end - edge_pos {
     match edge_pos >= edge_end {
         true -> queue_tail,
         false -> {
@@ -767,8 +757,7 @@ machine drain_local_addr_bfs_loop(
     requires slot_count <= escaped.length
     requires queue_tail <= worklist.length
     requires queue_head <= queue_tail
-    terminates by worklist.length - queue_head
-{
+    terminates by worklist.length - queue_head {
     match queue_head >= queue_tail {
         true -> {},
         false -> {
@@ -885,8 +874,7 @@ public machine propagate_local_addr_offsets_csr(
     requires vreg_count + 1u64 <= addr_offsets.length
     requires vreg_count <= local_addrs.length
     requires vreg_count <= worklist.length
-    requires slot_count <= escaped.length
-{
+    requires slot_count <= escaped.length {
     let seeded_tail: u64 = seed_local_addr_roots_loop(0u64, vreg_count, @local_addrs[..], addr_offsets, worklist, 0u64);
     match seeded_tail <= worklist.length {
         true -> drain_local_addr_bfs_loop(vreg_count, slot_count, is_ssa_eligible, addr_offsets, addr_edges, local_addrs, escaped, worklist, 0u64, seeded_tail),

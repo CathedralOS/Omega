@@ -193,8 +193,7 @@ machine find_type_loop(
     idx: u64
 ) -> LookupU64
     requires idx <= types.length
-    terminates by types.length - idx
-{
+    terminates by types.length - idx {
     match idx < types.length {
         false -> LookupU64 { found: false, value: 0u64 },
         true ->
@@ -241,8 +240,7 @@ machine match_run_cases_loop(
     acc: RunResultShape
 ) -> RunResultShape
     requires off <= len
-    terminates by len - off
-{
+    terminates by len - off {
     match off < len {
         false ->
             match seen_mask == 31u64 {
@@ -446,8 +444,7 @@ machine match_captured_fields_loop(
     acc: CapturedRunResultShape
 ) -> CapturedRunResultShape
     requires off <= len
-    terminates by len - off
-{
+    terminates by len - off {
     match off < len {
         false ->
             match seen_mask == 255u64 {
@@ -863,8 +860,7 @@ machine collect_formal_places_loop(
     out_places: @mutable [PlaceBindingRow]
 ) -> FormalPlacesResult
     requires idx <= mappings.length
-    terminates by mappings.length - idx
-{
+    terminates by mappings.length - idx {
     match idx < mappings.length {
         false ->
             FormalPlacesResult {
@@ -909,8 +905,7 @@ machine sift_down_places(
 )
     requires heap_length <= buf.length
     requires root_index < heap_length
-    terminates by heap_length - root_index
-{
+    terminates by heap_length - root_index {
     let tail_count: u64 = heap_length - root_index;
     transition tail_count > root_index + 1u64 {
         false -> {},
@@ -947,8 +942,7 @@ machine build_places_heap(
 )
     requires heap_length <= buf.length
     requires next_root <= heap_length
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -964,8 +958,7 @@ machine extract_places_heap(
     heap_length: u64
 )
     requires heap_length <= buf.length
-    terminates by heap_length
-{
+    terminates by heap_length {
     match heap_length <= 1u64 {
         true -> {},
         false -> {
@@ -1002,8 +995,7 @@ machine has_dup_place_loop(
     idx: u64
 ) -> bool
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match len > 1u64 && idx < len - 1u64 {
         false -> false,
         true ->

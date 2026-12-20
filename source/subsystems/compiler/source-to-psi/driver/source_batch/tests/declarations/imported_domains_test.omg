@@ -9,8 +9,7 @@ machine check(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     transition ok {
         true -> {},
         false -> {
@@ -38,8 +37,7 @@ public trait ImportedDomainTests {
 
 public machine test_private_scalar_domain_in_header_cast()
     satisfies ImportedDomainTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     check_private_cast(true);
     check_private_cast(false);
 }
@@ -47,8 +45,7 @@ public machine test_private_scalar_domain_in_header_cast()
 machine check_private_cast(
     local: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let bytes: @[u8] = "use guard.omg as guard; public boundary trait Ops { machine read(handle: i64 in |guard|::Private) requires (handle as - |guard|::Private) != 0 reaches none; }domain i64::Private requires self != -1;";
     let split: u64 = 158;
     mutable declaring: |custody|::SourceFile = file(1, split, bytes.length -| split);
@@ -103,8 +100,7 @@ machine check_domain(
     refusal_at: u64,
     owner_file: u8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let files: [|custody|::SourceFile; 3] = [
         file(0, 0, split),
         file(1, split, 21),
@@ -169,8 +165,7 @@ machine check_domain(
 
 public machine test_unqualified_domains_require_their_selected_carrier()
     satisfies ImportedDomainTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     check_domain(
         "use left.omg as left; use also.omg as also; public domain |left|::Device::Live; public boundary trait Ops { machine read(device: |left|::Device in Live) reaches none; }public data Device {}public data Device {}",
         168,
@@ -206,8 +201,7 @@ public machine test_unqualified_domains_require_their_selected_carrier()
 
 public machine test_imported_alias_keeps_its_domain_carrier()
     satisfies ImportedDomainTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     check_domain(
         "use left.omg as left; use also.omg as also; public domain |also|::Device::Live; public boundary trait Ops { machine read(device: @|also|::View in Live) reaches none; }public data Device {}public data View = Handle; public data Handle = Device; public data Device {}",
         167,
@@ -231,8 +225,7 @@ public machine test_imported_alias_keeps_its_domain_carrier()
 
 public machine test_qualified_attachment_checks_the_carrier_file()
     satisfies ImportedDomainTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     check_domain(
         "use left.omg as left; use also.omg as also; public boundary trait Ops { machine read(device: |also|::Device in |also|::Live) reaches none; }public data Device {}public data Device {} public domain Device::Live;",
         140,

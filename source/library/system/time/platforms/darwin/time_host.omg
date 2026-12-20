@@ -5,8 +5,7 @@ use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
 public DarwinTimeHost satisfies |time_host|::TimeHost {
     machine monotonic_ticks(
     ) -> u64
-        reaches |time_host|::TimeHost
-    {
+        reaches |time_host|::TimeHost {
         |raw_time|::DarwinTimeRead::clock_nanoseconds(8)
     }
 
@@ -17,8 +16,7 @@ public DarwinTimeHost satisfies |time_host|::TimeHost {
 
     machine wall_clock_raw(
     ) -> u64
-        reaches |time_host|::TimeHost
-    {
+        reaches |time_host|::TimeHost {
         |raw_time|::DarwinTimeRead::clock_nanoseconds(0)
     }
 
@@ -38,8 +36,7 @@ public DarwinTimeHost satisfies |time_host|::TimeHost {
     )
         reaches |time_host|::TimeHost
         blocks?
-        terminates?
-    {
+        terminates? {
         transition milliseconds > 2147483647 {
             true -> blocks? in_parts(milliseconds),
             _ -> blocks? at_once(milliseconds)
@@ -49,8 +46,7 @@ public DarwinTimeHost satisfies |time_host|::TimeHost {
             milliseconds: u32
         )
             blocks?
-            terminates?
-        {
+            terminates? {
             blocks? |raw_time|::darwin_time_host_wait_part(|numeric|::narrow_u32_to_i32_wrapping(milliseconds));
         }
 
@@ -58,8 +54,7 @@ public DarwinTimeHost satisfies |time_host|::TimeHost {
             milliseconds: u32
         )
             blocks?
-            terminates?
-        {
+            terminates? {
             let third: i32 = |numeric|::narrow_u32_to_i32_wrapping(milliseconds / 3);
             blocks? |raw_time|::darwin_time_host_wait_part(third);
             blocks? |raw_time|::darwin_time_host_wait_part(third);

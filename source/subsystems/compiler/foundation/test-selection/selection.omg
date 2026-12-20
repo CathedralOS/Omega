@@ -54,8 +54,7 @@ machine valid_tags(
     i: u64
 ) -> bool
     requires i <= tags.length
-    terminates by tags.length - i
-{
+    terminates by tags.length - i {
     match i < tags.length {
         false -> true,
         true ->
@@ -73,8 +72,7 @@ machine valid_groups(
     i: u64
 ) -> bool
     requires i <= groups.length
-    terminates by groups.length - i
-{
+    terminates by groups.length - i {
     match i < groups.length {
         false -> true,
         true -> {
@@ -98,8 +96,7 @@ machine has_tag(
     i: u64
 ) -> bool
     requires i <= tags.length
-    terminates by tags.length - i
-{
+    terminates by tags.length - i {
     match i < tags.length {
         false -> false,
         true ->
@@ -135,8 +132,7 @@ machine registered(
     i: u64
 ) -> bool
     requires i <= groups.length
-    terminates by groups.length - i
-{
+    terminates by groups.length - i {
     match i < groups.length {
         false -> false,
         true ->
@@ -177,8 +173,7 @@ public machine select_all(
         any: bool
     ) -> Selection
         requires index <= groups.length && groups.length <= selected.length
-        terminates by groups.length - index
-    {
+        terminates by groups.length - index {
         transition {
             index >= groups.length ->
                 match any {
@@ -236,8 +231,7 @@ machine first_unknown(
     requires i <=
     selectors.length
     terminates by
-    selectors.length - i
-{
+    selectors.length - i {
     transition {
         i >= selectors.length -> i,
         !is_registered(text, groups, tags, selectors[i]) -> i,
@@ -267,8 +261,7 @@ machine includes(
         requires i <=
         selectors.length
         terminates by
-        selectors.length - i
-    {
+        selectors.length - i {
         transition i >= selectors.length {
             true -> (!names || name_match) && (!includes_tags || tag_match),
             false -> {

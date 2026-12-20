@@ -11,8 +11,7 @@ public data Scaled {
 public machine exp_billionths(
     argument: i64
 ) -> Scaled
-    ensures result.coefficient >= 1000000000000000000, result.coefficient <= 3000000000000000000, result.power >= -14000000001, result.power <= 14000000000
-{
+    ensures result.coefficient >= 1000000000000000000, result.coefficient <= 3000000000000000000, result.power >= -14000000001, result.power <= 14000000000 {
     transition {
         argument < 0 -> reduce(((0 - (argument + 1)) as u64) + 1, true),
         _ -> reduce(argument as u64, false)
@@ -26,8 +25,7 @@ machine reduce(
     negative: bool
 ) -> Scaled
     requires magnitude <= 9223372036854775808
-    ensures result.coefficient >= 1000000000000000000, result.coefficient <= 3000000000000000000, result.power >= -14000000001, result.power <= 14000000000
-{
+    ensures result.coefficient >= 1000000000000000000, result.coefficient <= 3000000000000000000, result.power >= -14000000001, result.power <= 14000000000 {
     let whole: u64 = magnitude / 693147181;
     let residual: u64 = (magnitude % 693147181) * 1000000000;
     let correction: u64 = whole * 440054690 + whole * 582767878 / 1000000000;
@@ -49,8 +47,7 @@ machine product(
     right: u64
 ) -> u64
     requires left <= 2500000000000000000, right <= 700000000000000000
-    ensures result <= 1750000000000000000, embed(left) * embed(right) == embed(result) * 1000000000000000000 + |integer|::remainder(embed(left) * embed(right), 1000000000000000000)
-{
+    ensures result <= 1750000000000000000, embed(left) * embed(right) == embed(result) * 1000000000000000000 + |integer|::remainder(embed(left) * embed(right), 1000000000000000000) {
     let wide: u128 = (left as u128) * (right as u128);
     transition {
         _ -> ((wide / 1000000000000000000) as u64)
@@ -62,8 +59,7 @@ machine series(
     fraction: u64
 ) -> u64
     requires fraction <= 693147180559945310
-    ensures result >= 1000000000000000000, result <= 3000000000000000000
-{
+    ensures result >= 1000000000000000000, result <= 3000000000000000000 {
     let stage21: u64 = 1000000000000000000;
     let stage20: u64 = 1000000000000000000 + product(stage21, fraction) / 20;
     let stage19: u64 = 1000000000000000000 + product(stage20, fraction) / 19;
@@ -94,8 +90,7 @@ machine series(
 public machine ln_billionths(
     value: u64
 ) -> i64
-    requires value > 0
-{
+    requires value > 0 {
     // Interpret the raw bits at scale 10^18 and add ln(10^9) at the end.
     let offset: i64 = normalize(value) + 20723265836946411;
     transition {
@@ -109,8 +104,7 @@ machine normalize(
     value: u64
 ) -> i64
     requires value > 0
-    ensures result >= -50000000000000000, result <= 6000000000000000
-{
+    ensures result >= -50000000000000000, result <= 6000000000000000 {
     transition {
         value >= 16000000000000000000 -> (log_series(value / 16) + 2772588722239781),
         value >= 8000000000000000000 -> (log_series(value / 8) + 2079441541679836),
@@ -124,8 +118,7 @@ machine lift32(
     value: u64
 ) -> i64
     requires value >= 1, value < 2000000000000000000
-    ensures result >= -44100000000000000, result <= 2000000000000000
-{
+    ensures result >= -44100000000000000, result <= 2000000000000000 {
     transition {
         value < 465661288 -> (lift16(value * 4294967296) - 22180709777918250),
         _ -> lift16(value)
@@ -136,8 +129,7 @@ machine lift16(
     value: u64
 ) -> i64
     requires value >= 465661288, value < 2000000000000000000
-    ensures result >= -21700000000000000, result <= 2000000000000000
-{
+    ensures result >= -21700000000000000, result <= 2000000000000000 {
     transition {
         value < 30517578125000 -> (lift8(value * 65536) - 11090354888959125),
         _ -> lift8(value)
@@ -148,8 +140,7 @@ machine lift8(
     value: u64
 ) -> i64
     requires value >= 30517578125000, value < 2000000000000000000
-    ensures result >= -10500000000000000, result <= 2000000000000000
-{
+    ensures result >= -10500000000000000, result <= 2000000000000000 {
     transition {
         value < 7812500000000000 -> (lift4(value * 256) - 5545177444479562),
         _ -> lift4(value)
@@ -160,8 +151,7 @@ machine lift4(
     value: u64
 ) -> i64
     requires value >= 7812500000000000, value < 2000000000000000000
-    ensures result >= -4900000000000000, result <= 2000000000000000
-{
+    ensures result >= -4900000000000000, result <= 2000000000000000 {
     transition {
         value < 125000000000000000 -> (lift2(value * 16) - 2772588722239781),
         _ -> lift2(value)
@@ -172,8 +162,7 @@ machine lift2(
     value: u64
 ) -> i64
     requires value >= 125000000000000000, value < 2000000000000000000
-    ensures result >= -2100000000000000, result <= 2000000000000000
-{
+    ensures result >= -2100000000000000, result <= 2000000000000000 {
     transition {
         value < 500000000000000000 -> (lift1(value * 4) - 1386294361119891),
         _ -> lift1(value)
@@ -184,8 +173,7 @@ machine lift1(
     value: u64
 ) -> i64
     requires value >= 500000000000000000, value < 2000000000000000000
-    ensures result >= -700000000000000, result <= 2000000000000000
-{
+    ensures result >= -700000000000000, result <= 2000000000000000 {
     transition {
         value < 1000000000000000000 -> (log_series(value * 2) - 693147180559945),
         _ -> log_series(value)
@@ -197,8 +185,7 @@ machine log_product(
     right: u64
 ) -> u64
     requires left <= 2000000000000000000, right <= 500000000000000000
-    ensures result <= 1000000000000000000, embed(left) * embed(right) == embed(result) * 1000000000000000000 + |integer|::remainder(embed(left) * embed(right), 1000000000000000000)
-{
+    ensures result <= 1000000000000000000, embed(left) * embed(right) == embed(result) * 1000000000000000000 + |integer|::remainder(embed(left) * embed(right), 1000000000000000000) {
     let wide: u128 = (left as u128) * (right as u128);
     transition {
         _ -> ((wide / 1000000000000000000) as u64)
@@ -210,8 +197,7 @@ machine log_ratio(
     total: u64
 ) -> u64
     requires difference <= 1000000000000000000, total >= 2000000000000000000
-    ensures result <= 500000000000000000
-{
+    ensures result <= 500000000000000000 {
     let scale: u64 = 1000000000000000000;
     let numerator: u128 = (difference as u128) * (scale as u128);
     // The numerator is at most 10^36 and the divisor at least 2*10^18.
@@ -224,8 +210,7 @@ machine log_ratio(
 machine bounded_ratio(
     quotient: u128
 ) -> u64
-    ensures result <= 500000000000000000
-{
+    ensures result <= 500000000000000000 {
     transition {
         quotient >= 500000000000000000 -> 500000000000000000,
         _ -> (quotient as u64)
@@ -238,8 +223,7 @@ machine log_series(
     value: u64
 ) -> i64
     requires value >= 1000000000000000000, value < 2000000000000000000
-    ensures result >= 0, result <= 2000000000000000
-{
+    ensures result >= 0, result <= 2000000000000000 {
     let ratio: u64 = log_ratio(value - 1000000000000000000, value + 1000000000000000000);
     let squared: u64 = ((ratio as u128) * (ratio as u128) / 1000000000000000000) as u64;
     let unit: u64 = 1000000000000000000;
@@ -292,8 +276,7 @@ machine enclose(
     coefficient: u64,
     power: i64
 ) -> Billionths
-    requires coefficient >= 1000000000000000000, coefficient <= 3000000000000000000, power >= -32, power <= 34
-{
+    requires coefficient >= 1000000000000000000, coefficient <= 3000000000000000000, power >= -32, power <= 34 {
     let lower: u128 = rounded_endpoint(coefficient - 128, power);
     let upper: u128 = rounded_endpoint(coefficient + 128, power);
     transition {
@@ -308,8 +291,7 @@ machine rounded_endpoint(
     coefficient: u64,
     power: i64
 ) -> u128
-    requires power >= -32, power <= 34
-{
+    requires power >= -32, power <= 34 {
     transition {
         power < 0 -> round_product(coefficient >>((0 - power) as u64), 1),
         _ -> round_product(coefficient, 1u64 << (power as u64))
@@ -320,8 +302,7 @@ machine round_product(
     coefficient: u64,
     multiplier: u64
 ) -> u128
-    ensures embed(coefficient) * embed(multiplier) + 500000000 == embed(result) * 1000000000 + |integer|::remainder(embed(coefficient) * embed(multiplier) + 500000000, 1000000000)
-{
+    ensures embed(coefficient) * embed(multiplier) + 500000000 == embed(result) * 1000000000 + |integer|::remainder(embed(coefficient) * embed(multiplier) + 500000000, 1000000000) {
     let wide: u128 = (coefficient as u128) * (multiplier as u128);
     transition {
         _ -> ((wide + 500000000) / 1000000000)

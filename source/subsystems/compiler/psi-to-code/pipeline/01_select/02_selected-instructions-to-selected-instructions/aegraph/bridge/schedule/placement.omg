@@ -185,8 +185,7 @@ public machine slot_mask_eq(
 public machine slot_mask_bit(
     slot_index: u64
 ) -> SlotMask128
-    requires slot_index < 128u64
-{
+    requires slot_index < 128u64 {
     match slot_index < 64u64 {
         true -> SlotMask128 { lo: 1u64 << slot_index, hi: 0u64 },
         _ -> SlotMask128 { lo: 0u64, hi: 1u64 << (slot_index - 64u64) }
@@ -229,8 +228,7 @@ public machine slot_mask_contains(
     mask: SlotMask128,
     slot_index: u64
 ) -> bool
-    requires slot_index < 128u64
-{
+    requires slot_index < 128u64 {
     !slot_mask_is_empty(slot_mask_and(mask, slot_mask_bit(slot_index)))
 }
 
@@ -238,16 +236,14 @@ public machine slot_mask_clear_bit(
     mask: SlotMask128,
     slot_index: u64
 ) -> SlotMask128
-    requires slot_index < 128u64
-{
+    requires slot_index < 128u64 {
     slot_mask_and_not(mask, slot_mask_bit(slot_index))
 }
 
 machine popcount_word(
     word: u64
 ) -> u64
-    ensures result <= 127u64
-{
+    ensures result <= 127u64 {
     let c1: u64 = (word & 6148914691236517205u64) + ((word >> 1u64) & 6148914691236517205u64);
     let c2: u64 = (c1 & 3689348814741910323u64) + ((c1 >> 2u64) & 3689348814741910323u64);
     let c3: u64 = (c2 + (c2 >> 4u64)) & 1085102592571150095u64;
@@ -259,8 +255,7 @@ machine popcount_word(
 public machine slot_mask_popcount(
     mask: SlotMask128
 ) -> u64
-    ensures result <= 128u64
-{
+    ensures result <= 128u64 {
     let total: u64 = popcount_word(mask.lo) + popcount_word(mask.hi);
     match total > 128u64 {
         true -> 128u64,
@@ -271,8 +266,7 @@ public machine slot_mask_popcount(
 machine trailing_zeros_word(
     word: u64
 ) -> u64
-    ensures result <= 64u64
-{
+    ensures result <= 64u64 {
     match word == 0u64 {
         true -> 64u64,
         _ -> {
@@ -313,8 +307,7 @@ machine trailing_zeros_word(
 public machine slot_mask_first_bit(
     mask: SlotMask128
 ) -> u64
-    ensures result <= 128u64
-{
+    ensures result <= 128u64 {
     match mask.lo != 0u64 {
         true -> trailing_zeros_word(mask.lo),
         _ ->
@@ -355,8 +348,7 @@ machine zero_order_array(
     slot_index: u64
 )
     requires slot_index <= order.length
-    terminates by order.length - slot_index
-{
+    terminates by order.length - slot_index {
     transition slot_index < order.length {
         true -> {
             order[slot_index] = 0u8;
@@ -381,8 +373,7 @@ machine plan_issue(
     plan: PlacementPlan,
     slot_index: u64
 ) -> PlacementPlan
-    requires slot_index < 128u64
-{
+    requires slot_index < 128u64 {
     mutable updated: PlacementPlan = plan;
     let remaining_count: u64 = slot_mask_popcount(updated.pending);
     let write_pos: u64 = 128u64 - remaining_count;
@@ -435,8 +426,7 @@ machine action_blocks_writer(
     actions: @[PlacementAction],
     protected: SlotMask128
 ) -> bool
-    requires reader < 128u64 && writer < 128u64 && actions.length == 128u64
-{
+    requires reader < 128u64 && writer < 128u64 && actions.length == 128u64 {
     let reads: SlotMask128 = slot_mask_or(slot_mask_bit(reader), actions[reader].raw_inputs);
     let active_threat: SlotMask128 = slot_mask_and_not(actions[writer].threatened, protected);
     !slot_mask_is_empty(slot_mask_and(reads, active_threat))
@@ -452,8 +442,7 @@ machine pick_max_partner_loop(
 ) -> SlotPick
     requires writer < 128u64 && actions.length == 128u64 && best.slot_index < 128u64
     ensures result.slot_index < 128u64
-    terminates by steps_remaining
-{
+    terminates by steps_remaining {
     transition steps_remaining > 0u64 && !slot_mask_is_empty(candidates) {
         true -> {
             let other: u64 = slot_mask_first_bit(candidates);
@@ -516,8 +505,7 @@ machine cycle_partner_loop(
 ) -> SlotPick
     requires actions.length == 128u64 && earliest.slot_index < 128u64
     ensures result.slot_index < 128u64
-    terminates by steps_remaining
-{
+    terminates by steps_remaining {
     transition steps_remaining > 0u64 && !slot_mask_is_empty(scan) {
         true -> {
             let writer: u64 = slot_mask_first_bit(scan);
@@ -568,8 +556,7 @@ machine summarize_pending_loop(
     acc: ReadySummary
 ) -> ReadySummary
     requires actions.length == 128u64
-    terminates by steps_remaining
-{
+    terminates by steps_remaining {
     transition steps_remaining > 0u64 && !slot_mask_is_empty(scan) {
         true -> {
             let slot_index: u64 = slot_mask_first_bit(scan);
@@ -605,8 +592,7 @@ machine action_hazards(
     shared: SlotMask128,
     actions: @[PlacementAction]
 ) -> SlotMask128
-    requires slot_index < 128u64 && actions.length == 128u64
-{
+    requires slot_index < 128u64 && actions.length == 128u64 {
     let action: PlacementAction = actions[slot_index];
     let others_live: SlotMask128 = slot_mask_clear_bit(live, slot_index);
     let non_exclusive_raw: SlotMask128 = slot_mask_or(slot_mask_not(action.raw_inputs), shared);
@@ -622,8 +608,7 @@ machine find_hazard_free_ready(
 ) -> SlotPick
     requires actions.length == 128u64
     ensures !result.found || result.slot_index < 128u64
-    terminates by steps_remaining
-{
+    terminates by steps_remaining {
     transition steps_remaining > 0u64 && !slot_mask_is_empty(scan) {
         true -> {
             let slot_index: u64 = slot_mask_first_bit(scan);
@@ -646,8 +631,7 @@ machine advance_safe_actions(
     steps_remaining: u64
 ) -> SafeAdvanceOutcome
     requires actions.length == 128u64
-    terminates by steps_remaining
-{
+    terminates by steps_remaining {
     transition steps_remaining > 0u64 && !slot_mask_is_empty(plan.pending) {
         true -> {
             let summary: ReadySummary = summarize_pending_loop(
@@ -692,8 +676,7 @@ machine defer_slot(
     plan: PlacementPlan,
     slot_index: u64
 ) -> PlacementPlan
-    requires slot_index < 128u64
-{
+    requires slot_index < 128u64 {
     mutable next: PlacementPlan = plan_issue(plan, slot_index);
     next.deferred = slot_mask_or(next.deferred, slot_mask_bit(slot_index));
     next
@@ -716,8 +699,7 @@ machine search_dfs_loop(
     steps_left: u64
 )
     requires actions.length == 128u64 && frames.length == 129u64
-    terminates by steps_left
-{
+    terminates by steps_left {
     transition steps_left > 0u64 {
         true ->
             match has_incoming {
@@ -963,8 +945,7 @@ machine run_placement_search(
     remaining: @mutable u64,
     best_out: @mutable PlacementPlan
 ) -> bool
-    requires actions.length == 128u64 && frames.length == 129u64
-{
+    requires actions.length == 128u64 && frames.length == 129u64 {
     mutable stack_len: u64 = 0u64;
     mutable has_best: bool = false;
     let init_plan: PlacementPlan = empty_plan(pending);
@@ -993,8 +974,7 @@ machine collect_dest_live_loop(
     acc: SlotMask128
 ) -> SlotMask128
     requires actions.length == 128u64 && action_len <= 128u64 && slot_index <= action_len
-    terminates by action_len - slot_index
-{
+    terminates by action_len - slot_index {
     transition slot_index < action_len {
         true -> {
             let next_acc: SlotMask128 = match actions[slot_index].has_destination {
@@ -1014,8 +994,7 @@ machine close_live_actions_loop(
     steps_remaining: u64
 ) -> SlotMask128
     requires actions.length == 128u64
-    terminates by steps_remaining
-{
+    terminates by steps_remaining {
     transition steps_remaining > 0u64 && !slot_mask_is_empty(work) {
         true -> {
             let slot_index: u64 = slot_mask_first_bit(work);
@@ -1037,8 +1016,7 @@ public machine live_actions_mask(
     actions: @[PlacementAction],
     action_len: u64
 ) -> SlotMask128
-    requires actions.length == 128u64 && action_len <= 128u64
-{
+    requires actions.length == 128u64 && action_len <= 128u64 {
     let seed: SlotMask128 = collect_dest_live_loop(actions, action_len, 0u64, slot_mask_zero());
     close_live_actions_loop(actions, seed, seed, 128u64)
 }
@@ -1050,8 +1028,7 @@ machine lookup_input_loop(
     record_index: u64
 ) -> InputLookup
     requires record_index <= records.length
-    terminates by records.length - record_index
-{
+    terminates by records.length - record_index {
     transition record_index < records.length {
         true -> {
             let rec: PlacementInputRecord = records[record_index];
@@ -1086,8 +1063,7 @@ machine upgrade_scalar_home_loop(
     best: HomeUpgrade
 ) -> HomeUpgrade
     requires offset <= span_len
-    terminates by span_len - offset
-{
+    terminates by span_len - offset {
     transition offset < span_len {
         true -> {
             match span_start <= nodes.length && offset < nodes.length - span_start {
@@ -1137,8 +1113,7 @@ machine compute_operands_loop(
 ) -> OperandsOutcome
     requires actions.length == 128u64 && slots.length == 128u64 && has_slot.length == 128u64
     requires child_pos <= child_count
-    terminates by child_count - child_pos
-{
+    terminates by child_count - child_pos {
     transition child_pos < child_count {
         true -> {
             let child_class: u64 = node_child_at(node, child_pos) as u64;
@@ -1182,8 +1157,7 @@ machine compute_action_operands(
     slots: @[u32],
     has_slot: @[bool]
 ) -> OperandsOutcome
-    requires actions.length == 128u64 && slots.length == 128u64 && has_slot.length == 128u64
-{
+    requires actions.length == 128u64 && slots.length == 128u64 && has_slot.length == 128u64 {
     mutable cleared: PlacementAction = base_action;
     cleared.dependencies = slot_mask_zero();
     cleared.rooted_inputs = slot_mask_zero();
@@ -1200,8 +1174,7 @@ machine init_workspace_loop(
     slot_index: u64
 )
     requires slot_index <= 128u64
-    terminates by 128u64 - slot_index
-{
+    terminates by 128u64 - slot_index {
     transition slot_index < 128u64 {
         true -> {
             ws.slots[slot_index] = PLACEMENT_NONE_U32;
@@ -1232,8 +1205,7 @@ machine populate_initial_slots_loop(
 ) -> bool
     requires order.length <= 128u64 && class_count <= 128u64 && class_count <= classes.length
     requires slot_index <= order.length
-    terminates by order.length - slot_index
-{
+    terminates by order.length - slot_index {
     transition slot_index < order.length {
         true -> {
             let class_id: u32 = order[slot_index];
@@ -1315,8 +1287,7 @@ machine mark_root_destinations_loop(
     root_index: u64
 ) -> bool
     requires roots.length == outputs.length && root_index <= roots.length
-    terminates by roots.length - root_index
-{
+    terminates by roots.length - root_index {
     transition root_index < roots.length {
         true -> {
             let root_class: u64 = roots[root_index] as u64;
@@ -1352,8 +1323,7 @@ machine compute_threatened_loop(
     acc: SlotMask128
 ) -> SlotMask128
     requires actions.length == 128u64 && action_len <= 128u64 && reader_index <= action_len
-    terminates by action_len - reader_index
-{
+    terminates by action_len - reader_index {
     transition reader_index < action_len {
         true -> {
             let other: PlacementAction = actions[reader_index];
@@ -1380,8 +1350,7 @@ machine populate_dependencies_loop(
 ) -> bool
     requires order_len <= 128u64 && class_count <= 128u64 && class_count <= classes.length
     requires slot_index <= order_len
-    terminates by order_len - slot_index
-{
+    terminates by order_len - slot_index {
     transition slot_index < order_len {
         true -> {
             let class_id: u32 = ws.work_order[slot_index];
@@ -1466,8 +1435,7 @@ machine clear_producer_visited(
     class_index: u64
 )
     requires class_index <= visited.length
-    terminates by visited.length - class_index
-{
+    terminates by visited.length - class_index {
     transition class_index < visited.length {
         true -> {
             visited[class_index] = false;
@@ -1481,8 +1449,7 @@ machine any_child_missing_slot(
     node: PlacementNode,
     has_slot: @[bool]
 ) -> bool
-    requires has_slot.length == 128u64
-{
+    requires has_slot.length == 128u64 {
     let count: u8 = node.child_count;
     let m0: bool = count >= 1u8 && ((node.child0 as u64) >= 128u64 || !has_slot[node.child0 as u64]);
     let m1: bool = count >= 2u8 && ((node.child1 as u64) >= 128u64 || !has_slot[node.child1 as u64]);
@@ -1501,8 +1468,7 @@ machine collect_producers_dfs(
     steps_remaining: u64
 )
     requires class_count <= 128u64 && class_count <= classes.length
-    terminates by steps_remaining
-{
+    terminates by steps_remaining {
     transition steps_remaining > 0u64 && $stack_len > 0u64 && $stack_len <= 128u64 {
         true -> {
             let top: u64 = $stack_len - 1u64;
@@ -1610,8 +1576,7 @@ machine append_producers_loop(
 )
     requires class_count <= 128u64 && class_count <= classes.length
     requires producer_count <= 128u64 && producer_index <= producer_count
-    terminates by producer_count - producer_index
-{
+    terminates by producer_count - producer_index {
     transition producer_index < producer_count {
         true -> {
             let producer_id: u32 = ws.producer_list[producer_index];
@@ -1669,8 +1634,7 @@ machine discard_added_producers_loop(
     steps_remaining: u64
 )
     requires initial_len <= 128u64
-    terminates by steps_remaining
-{
+    terminates by steps_remaining {
     transition steps_remaining > 0u64 && $work_len > initial_len && $work_len <= 128u64 {
         true -> {
             let pop_slot: u64 = $work_len - 1u64;
@@ -1702,8 +1666,7 @@ machine charge_slots_loop(
 ) -> ChargeOutcome
     requires class_count <= 128u64 && class_count <= classes.length
     requires work_order.length == 128u64 && replacements.length == 128u64
-    terminates by steps_remaining
-{
+    terminates by steps_remaining {
     transition steps_remaining > 0u64 && !slot_mask_is_empty(slots_mask) {
         true -> {
             let slot_index: u64 = slot_mask_first_bit(slots_mask);
@@ -1780,8 +1743,7 @@ machine try_alternatives_for_slot(
 )
     requires slot_index < 128u64 && class_idx < 128u64 && class_count <= 128u64 && class_count <= classes.length
     requires alt_offset <= span_len
-    terminates by span_len - alt_offset
-{
+    terminates by span_len - alt_offset {
     transition alt_offset < span_len {
         true -> {
             match span_start <= nodes.length && alt_offset < nodes.length - span_start {
@@ -1965,8 +1927,7 @@ machine repair_pass_loop(
     steps_remaining: u64
 )
     requires class_count <= 128u64 && class_count <= classes.length
-    terminates by steps_remaining
-{
+    terminates by steps_remaining {
     transition steps_remaining > 0u64 && !slot_mask_is_empty(scan) {
         true -> {
             let stop_early: bool = !revisit && slot_mask_is_empty(best.deferred) && slot_mask_is_empty(best.literals);
@@ -2057,8 +2018,7 @@ machine mark_deferred_classes_loop(
     steps_remaining: u64
 )
     requires work_order.length == 128u64 && deferred.length == 128u64
-    terminates by steps_remaining
-{
+    terminates by steps_remaining {
     transition steps_remaining > 0u64 && !slot_mask_is_empty(mask) {
         true -> {
             let slot_index: u64 = slot_mask_first_bit(mask);
@@ -2088,8 +2048,7 @@ machine mark_literal_replacements_loop(
     steps_remaining: u64
 ) -> bool
     requires work_order.length == 128u64 && actions.length == 128u64 && replacements.length == 128u64
-    terminates by steps_remaining
-{
+    terminates by steps_remaining {
     transition steps_remaining > 0u64 && !slot_mask_is_empty(mask) {
         true -> {
             let slot_index: u64 = slot_mask_first_bit(mask);
@@ -2125,8 +2084,7 @@ machine append_best_order_loop(
 )
     requires best_order.length == 128u64 && work_order.length == 128u64 && result_order.length == 128u64
     requires pos_index <= 128u64
-    terminates by 128u64 - pos_index
-{
+    terminates by 128u64 - pos_index {
     transition pos_index < 128u64 {
         true -> {
             let slot_index: u64 = best_order[pos_index] as u64;

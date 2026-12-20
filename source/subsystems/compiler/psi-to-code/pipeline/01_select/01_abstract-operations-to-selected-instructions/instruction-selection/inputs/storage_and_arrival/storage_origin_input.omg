@@ -50,8 +50,7 @@ public machine any_memory_access_needs_resolution(
         role_index: u64
     ) -> bool
         requires role_index <= items.length
-        terminates by items.length - role_index
-    {
+        terminates by items.length - role_index {
         transition (role_index < items.length) {
             false -> false,
             true -> {
@@ -80,8 +79,7 @@ machine origin_deps_valid(
     edge_index: u64
 ) -> bool
     requires edge_index <= deps.length
-    terminates by deps.length - edge_index
-{
+    terminates by deps.length - edge_index {
     transition edge_index < deps.length {
         false -> deps.length <= MAX_ORIGIN_DEPENDENCIES,
         true -> {
@@ -102,8 +100,7 @@ public machine validate_origin_inventory(
     reached: @mutable [bool]
 ) -> bool
     requires nodes.length <= MAX_ORIGIN_NODES
-    requires nodes.length == reached.length
-{
+    requires nodes.length == reached.length {
     let node_count: u64 = nodes.length;
     transition !origin_deps_valid(dependencies, node_count, 0u64) {
         true -> false,
@@ -137,8 +134,7 @@ public machine validate_origin_inventory(
     )
         requires node_list.length == flags.length
         requires node_index <= node_list.length
-        terminates by node_list.length - node_index
-    {
+        terminates by node_list.length - node_index {
         transition (node_index < node_list.length) {
             false -> {},
             true -> {
@@ -155,8 +151,7 @@ public machine validate_origin_inventory(
         changed: bool
     ) -> bool
         requires edge_index <= deps.length
-        terminates by deps.length - edge_index
-    {
+        terminates by deps.length - edge_index {
         transition (edge_index < deps.length) {
             false -> changed,
             true -> {
@@ -196,8 +191,7 @@ public machine validate_origin_inventory(
         max_rounds: u64
     )
         requires round <= max_rounds
-        terminates by max_rounds - round
-    {
+        terminates by max_rounds - round {
         transition (round < max_rounds) {
             false -> {},
             true -> {
@@ -215,8 +209,7 @@ public machine validate_origin_inventory(
         node_index: u64
     ) -> bool
         requires node_index <= flags.length
-        terminates by flags.length - node_index
-    {
+        terminates by flags.length - node_index {
         transition (node_index < flags.length) {
             false -> true,
             true -> {
@@ -248,8 +241,7 @@ public machine resolve_scalar_storage_origins(
 ) -> ScalarOriginResolution
     requires nodes.length <= MAX_ORIGIN_NODES
     requires nodes.length == seen.length
-    requires nodes.length == frontier.length
-{
+    requires nodes.length == frontier.length {
     let node_count: u64 = nodes.length;
     transition !origin_deps_valid(dependencies, node_count, 0u64) {
         true -> ScalarOriginResolution {
@@ -285,8 +277,7 @@ public machine resolve_scalar_storage_origins(
         slot_index: u64
     )
         requires slot_index <= buf.length
-        terminates by buf.length - slot_index
-    {
+        terminates by buf.length - slot_index {
         transition (slot_index < buf.length) {
             false -> {},
             true -> {
@@ -306,8 +297,7 @@ public machine resolve_scalar_storage_origins(
     ) -> bool
         requires edge_index <= deps.length
         requires seen_flags.length == frontier_flags.length
-        terminates by deps.length - edge_index
-    {
+        terminates by deps.length - edge_index {
         transition (edge_index < deps.length) {
             false -> added,
             true -> {
@@ -326,8 +316,7 @@ public machine resolve_scalar_storage_origins(
         follow: bool,
         added: bool
     ) -> bool
-        requires seen_flags.length == frontier_flags.length
-    {
+        requires seen_flags.length == frontier_flags.length {
         transition (follow && child_node < seen_flags.length) {
             false -> added,
             true -> {
@@ -351,8 +340,7 @@ public machine resolve_scalar_storage_origins(
     ) -> bool
         requires seen_flags.length == frontier_flags.length
         requires node_index <= seen_flags.length
-        terminates by seen_flags.length - node_index
-    {
+        terminates by seen_flags.length - node_index {
         transition (node_index < seen_flags.length) {
             false -> progressed,
             true -> {
@@ -378,8 +366,7 @@ public machine resolve_scalar_storage_origins(
     )
         requires seen_flags.length == frontier_flags.length
         requires round <= max_rounds
-        terminates by max_rounds - round
-    {
+        terminates by max_rounds - round {
         transition (round < max_rounds) {
             false -> {},
             true -> {
@@ -403,8 +390,7 @@ public machine resolve_scalar_storage_origins(
         requires node_list.length == seen_flags.length
         requires node_index <= node_list.length
         requires widths <= node_list.length && sources <= node_list.length
-        terminates by node_list.length - node_index
-    {
+        terminates by node_list.length - node_index {
         transition (node_index < node_list.length) {
             false ->
                 ScalarOriginResolution {
@@ -470,8 +456,7 @@ public machine validate_origin_inventory_csr_bfs(
     requires rev_offsets.length >= nodes.length + 1u64
     requires rev_parents.length >= dependencies.length
     requires reached.length >= nodes.length
-    requires worklist.length >= nodes.length
-{
+    requires worklist.length >= nodes.length {
     let node_count: u64 = nodes.length;
     transition !origin_deps_valid(dependencies, node_count, 0u64) || dependencies.length > MAX_ORIGIN_DEPENDENCIES {
         true -> false,
@@ -515,8 +500,7 @@ public machine validate_origin_inventory_csr_bfs(
         item_index: u64
     )
         requires limit_count <= items.length && item_index <= limit_count
-        terminates by limit_count - item_index
-    {
+        terminates by limit_count - item_index {
         transition item_index < limit_count {
             false -> {},
             true -> {
@@ -536,8 +520,7 @@ public machine validate_origin_inventory_csr_bfs(
         requires node_list.length <= flags.length && node_list.length <= wl.length
         requires node_index <= node_list.length && len <= node_index
         ensures result <= node_list.length
-        terminates by node_list.length - node_index
-    {
+        terminates by node_list.length - node_index {
         transition node_index < node_list.length {
             false -> len,
             true ->
@@ -562,8 +545,7 @@ public machine validate_origin_inventory_csr_bfs(
         edge_index: u64
     ) -> bool
         requires n_count <= MAX_ORIGIN_NODES && offsets.length >= n_count + 1u64 && edge_index <= deps.length && deps.length <= MAX_ORIGIN_DEPENDENCIES
-        terminates by deps.length - edge_index
-    {
+        terminates by deps.length - edge_index {
         transition edge_index < deps.length {
             false -> true,
             true -> {
@@ -593,8 +575,7 @@ public machine validate_origin_inventory_csr_bfs(
         running_sum: u64
     ) -> bool
         requires n_count <= MAX_ORIGIN_NODES && offsets.length >= n_count + 1u64 && node_index <= n_count && running_sum <= MAX_ORIGIN_DEPENDENCIES
-        terminates by n_count - node_index
-    {
+        terminates by n_count - node_index {
         transition node_index < n_count {
             false -> {
                 offsets[n_count] = running_sum;
@@ -622,8 +603,7 @@ public machine validate_origin_inventory_csr_bfs(
         edge_index: u64
     ) -> bool
         requires n_count <= MAX_ORIGIN_NODES && cursors.length >= n_count + 1u64 && edge_index <= deps.length && deps.length <= MAX_ORIGIN_DEPENDENCIES
-        terminates by deps.length - edge_index
-    {
+        terminates by deps.length - edge_index {
         transition edge_index < deps.length {
             false -> true,
             true -> {
@@ -650,8 +630,7 @@ public machine validate_origin_inventory_csr_bfs(
         offsets: @mutable [u64],
         n_count: u64
     )
-        requires n_count <= MAX_ORIGIN_NODES && offsets.length >= n_count + 1u64
-    {
+        requires n_count <= MAX_ORIGIN_NODES && offsets.length >= n_count + 1u64 {
         shift_back(offsets, n_count)
 
         machine shift_back(
@@ -659,8 +638,7 @@ public machine validate_origin_inventory_csr_bfs(
             cursor: u64
         )
             requires cursor < rows.length
-            terminates by cursor
-        {
+            terminates by cursor {
             transition cursor > 0u64 {
                 false -> {
                     rows[0u64] = 0u64;
@@ -685,8 +663,7 @@ public machine validate_origin_inventory_csr_bfs(
         requires n_count <= flags.length && n_count <= wl.length
         requires end_pos <= parents.length && pos <= end_pos && stack_len <= wl.length
         ensures result.stack_len <= wl.length
-        terminates by end_pos - pos
-    {
+        terminates by end_pos - pos {
         transition pos < end_pos {
             false -> PushChildrenResult { ok: true, stack_len: stack_len },
             true -> {
@@ -722,8 +699,7 @@ public machine validate_origin_inventory_csr_bfs(
     ) -> bool
         requires n_count <= MAX_ORIGIN_NODES && offsets.length >= n_count + 1u64
         requires flags.length >= n_count && wl.length >= n_count && stack_len <= wl.length
-        terminates by budget
-    {
+        terminates by budget {
         transition {
             stack_len == 0u64 -> true,
             budget == 0u64 -> false,
@@ -757,8 +733,7 @@ public machine validate_origin_inventory_csr_bfs(
         node_index: u64
     ) -> bool
         requires n_count <= flags.length && node_index <= n_count
-        terminates by n_count - node_index
-    {
+        terminates by n_count - node_index {
         transition node_index < n_count {
             false -> true,
             true ->
@@ -783,8 +758,7 @@ public machine resolve_scalar_storage_origins_csr_dfs(
     requires fwd_offsets.length >= nodes.length + 1u64
     requires fwd_children.length >= dependencies.length
     requires seen.length >= nodes.length
-    requires worklist.length >= nodes.length
-{
+    requires worklist.length >= nodes.length {
     let fail_unknown: ScalarOriginResolution = ScalarOriginResolution {
         resolved: false,
         unknown_storage_hit: true,
@@ -834,8 +808,7 @@ public machine resolve_scalar_storage_origins_csr_dfs(
         item_index: u64
     )
         requires limit_count <= items.length && item_index <= limit_count
-        terminates by limit_count - item_index
-    {
+        terminates by limit_count - item_index {
         transition item_index < limit_count {
             false -> {},
             true -> {
@@ -851,8 +824,7 @@ public machine resolve_scalar_storage_origins_csr_dfs(
         item_index: u64
     )
         requires limit_count <= items.length && item_index <= limit_count
-        terminates by limit_count - item_index
-    {
+        terminates by limit_count - item_index {
         transition item_index < limit_count {
             false -> {},
             true -> {
@@ -869,8 +841,7 @@ public machine resolve_scalar_storage_origins_csr_dfs(
         edge_index: u64
     ) -> bool
         requires n_count <= MAX_ORIGIN_NODES && offsets.length >= n_count + 1u64 && edge_index <= deps.length && deps.length <= MAX_ORIGIN_DEPENDENCIES
-        terminates by deps.length - edge_index
-    {
+        terminates by deps.length - edge_index {
         transition edge_index < deps.length {
             false -> true,
             true -> {
@@ -904,8 +875,7 @@ public machine resolve_scalar_storage_origins_csr_dfs(
         running_sum: u64
     ) -> bool
         requires n_count <= MAX_ORIGIN_NODES && offsets.length >= n_count + 1u64 && node_index <= n_count && running_sum <= MAX_ORIGIN_DEPENDENCIES
-        terminates by n_count - node_index
-    {
+        terminates by n_count - node_index {
         transition node_index < n_count {
             false -> {
                 offsets[n_count] = running_sum;
@@ -933,8 +903,7 @@ public machine resolve_scalar_storage_origins_csr_dfs(
         edge_index: u64
     ) -> bool
         requires n_count <= MAX_ORIGIN_NODES && cursors.length >= n_count + 1u64 && edge_index <= deps.length && deps.length <= MAX_ORIGIN_DEPENDENCIES
-        terminates by deps.length - edge_index
-    {
+        terminates by deps.length - edge_index {
         transition edge_index < deps.length {
             false -> true,
             true -> {
@@ -965,8 +934,7 @@ public machine resolve_scalar_storage_origins_csr_dfs(
         offsets: @mutable [u64],
         n_count: u64
     )
-        requires n_count <= MAX_ORIGIN_NODES && offsets.length >= n_count + 1u64
-    {
+        requires n_count <= MAX_ORIGIN_NODES && offsets.length >= n_count + 1u64 {
         shift_back(offsets, n_count)
 
         machine shift_back(
@@ -974,8 +942,7 @@ public machine resolve_scalar_storage_origins_csr_dfs(
             cursor: u64
         )
             requires cursor < rows.length
-            terminates by cursor
-        {
+            terminates by cursor {
             transition cursor > 0u64 {
                 false -> {
                     rows[0u64] = 0u64;
@@ -1000,8 +967,7 @@ public machine resolve_scalar_storage_origins_csr_dfs(
         requires n_count <= seen_flags.length && n_count <= wl.length
         requires end_pos <= children.length && pos <= end_pos && stack_len <= wl.length
         ensures result.stack_len <= wl.length
-        terminates by end_pos - pos
-    {
+        terminates by end_pos - pos {
         transition pos < end_pos {
             false -> PushChildrenResult { ok: true, stack_len: stack_len },
             true -> {
@@ -1042,8 +1008,7 @@ public machine resolve_scalar_storage_origins_csr_dfs(
         requires n_count <= MAX_ORIGIN_NODES && node_list.length >= n_count && offsets.length >= n_count + 1u64
         requires seen_flags.length >= n_count && wl.length >= n_count && stack_len <= wl.length
         requires widths <= n_count && sources <= n_count
-        terminates by budget
-    {
+        terminates by budget {
         let fail_unknown: ScalarOriginResolution = ScalarOriginResolution {
             resolved: false,
             unknown_storage_hit: true,

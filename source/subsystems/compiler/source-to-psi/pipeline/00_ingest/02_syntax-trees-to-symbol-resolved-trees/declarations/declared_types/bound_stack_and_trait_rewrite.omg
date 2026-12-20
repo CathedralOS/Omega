@@ -40,8 +40,7 @@ machine scan_bound_contains(
 ) -> bool
     requires active_count <= stack.length
     requires cursor <= active_count
-    terminates by active_count - cursor
-{
+    terminates by active_count - cursor {
     transition {
         cursor == active_count -> false,
         stack[cursor] == name_id -> true,
@@ -54,8 +53,7 @@ public machine bound_stack_contains(
     active_count: u64,
     name_id: u32
 ) -> bool
-    requires active_count <= stack.length
-{
+    requires active_count <= stack.length {
     scan_bound_contains(stack, 0, active_count, name_id)
 }
 
@@ -68,8 +66,7 @@ machine append_names(
     requires start <= stack.length
     requires names.length <= stack.length - start
     requires cursor <= names.length
-    terminates by names.length - cursor
-{
+    terminates by names.length - cursor {
     transition cursor < names.length {
         true -> {
             stack[start + cursor] = names[cursor];
@@ -87,8 +84,7 @@ public machine push_bound_scope(
 ) -> u64
     requires active_count <= stack.length
     requires added_names.length <= stack.length - active_count
-    ensures active_count <= stack.length && added_names.length <= stack.length - active_count && result == active_count + added_names.length
-{
+    ensures active_count <= stack.length && added_names.length <= stack.length - active_count && result == active_count + added_names.length {
     append_names(stack, active_count, added_names, 0);
     active_count + added_names.length
 }
@@ -101,8 +97,7 @@ machine is_sorted_u32(
     requires active_count <= stack.length
     requires cursor >= 1u64
     requires cursor <= active_count
-    terminates by active_count - cursor
-{
+    terminates by active_count - cursor {
     transition cursor == active_count {
         true -> true,
         false -> {
@@ -122,8 +117,7 @@ machine binary_search_u32_span(
 ) -> bool
     requires lo <= stack.length
     requires len <= stack.length - lo
-    terminates by len
-{
+    terminates by len {
     transition len == 0u64 {
         true -> false,
         false -> {
@@ -154,8 +148,7 @@ machine bound_stack_contains_mode(
     name_id: u32,
     sorted: bool
 ) -> bool
-    requires active_count <= stack.length
-{
+    requires active_count <= stack.length {
     match sorted {
         true -> binary_search_u32_span(stack, 0u64, active_count, name_id),
         false -> scan_bound_contains(stack, 0u64, active_count, name_id)
@@ -167,8 +160,7 @@ machine scan_domain_args_loop(
     cursor: u64
 ) -> bool
     requires cursor <= constraints.length
-    terminates by constraints.length - cursor
-{
+    terminates by constraints.length - cursor {
     transition cursor == constraints.length {
         true -> false,
         false -> {
@@ -194,8 +186,7 @@ machine scan_trait_const_loop(
     cursor: u64
 ) -> bool
     requires cursor <= params.length
-    terminates by params.length - cursor
-{
+    terminates by params.length - cursor {
     transition cursor == params.length {
         true -> false,
         false -> {
@@ -222,8 +213,7 @@ machine classify_trait_rewrites_loop(
     requires cursor <= params.length
     requires named_count <= cursor
     requires generic_count <= cursor
-    terminates by params.length - cursor
-{
+    terminates by params.length - cursor {
     transition cursor < params.length {
         false -> TraitRewriteSummary {
                 had_const_param: true,
@@ -308,8 +298,7 @@ public machine plan_trait_const_param_rewrites(
     actions_out: @mutable [u8]
 ) -> TraitRewriteSummary
     requires bound_len <= bound_stack.length
-    requires params.length <= actions_out.length
-{
+    requires params.length <= actions_out.length {
     transition !scan_trait_const_loop(params, 0u64) {
         true -> TraitRewriteSummary {
                 had_const_param: false,

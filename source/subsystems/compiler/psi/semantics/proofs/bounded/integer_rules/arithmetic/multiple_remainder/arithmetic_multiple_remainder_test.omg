@@ -8,8 +8,7 @@ public trait BoundedArithmeticMultipleRemainderTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         false -> {
@@ -20,8 +19,7 @@ machine assert_true(
 
 public machine test_known_divisible_and_monomial_sort()
     satisfies BoundedArithmeticMultipleRemainderTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let m0: u64 = 0u64;
     assert_true(!|mr|::known_divisible_contains(m0, 1u64));
     let m1: u64 = |mr|::known_divisible_insert(m0, 1u64);
@@ -36,8 +34,7 @@ public machine test_known_divisible_and_monomial_sort()
 
 public machine test_polynomial_and_disjunctive_factoring()
     satisfies BoundedArithmeticMultipleRemainderTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let zero_term: |mr|::PolyTerm = |mr|::PolyTerm { v0: |mr|::NO_VAR, v1: |mr|::NO_VAR, coeff: 0i64 };
 
     // 1. Disjunctive factor divisibility: p = x * y + 16, (x % 8 == 0 \/ y % 8 == 0) |- p % 8 == 0.
@@ -60,8 +57,7 @@ public machine test_polynomial_and_disjunctive_factoring()
 
 public machine test_numeral_ring_fast_paths()
     satisfies BoundedArithmeticMultipleRemainderTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|mr|::numeral_neg_route(0i64, true) == |mr|::NEG_ROUTE_ZERO);
     assert_true(|mr|::numeral_neg_route(5i64, true) == |mr|::NEG_ROUTE_BUDGET_POS_REFL);
     assert_true(|mr|::numeral_neg_route(-5i64, true) == |mr|::NEG_ROUTE_BUDGET_NEG_NEG);

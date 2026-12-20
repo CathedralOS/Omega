@@ -147,8 +147,7 @@ public machine unwind_table_reset(
         clear_end: u64
     )
         requires clear_end <= entries.length && entry_index <= clear_end
-        terminates by clear_end - entry_index
-    {
+        terminates by clear_end - entry_index {
         transition entry_index < clear_end {
             true -> {
                 entries[entry_index] = unwind_entry_zero();
@@ -180,8 +179,7 @@ public machine unwind_table_find_pc(
         remaining_span: u64
     ) -> TableLookupResult
         requires active <= entries.length && low_index <= active && remaining_span <= active - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
@@ -264,8 +262,7 @@ public machine line_map_reset(
         clear_end: u64
     )
         requires clear_end <= entries.length && entry_index <= clear_end
-        terminates by clear_end - entry_index
-    {
+        terminates by clear_end - entry_index {
         transition entry_index < clear_end {
             true -> {
                 entries[entry_index] = line_map_entry_zero();
@@ -301,8 +298,7 @@ public machine line_map_find_pc(
         best_index: u64
     ) -> TableLookupResult
         requires active <= entries.length && low_index <= active && remaining_span <= active - low_index && best_index < active
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;

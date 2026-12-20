@@ -10,16 +10,14 @@ public trait StaticInterruptsAndForeignAbiTests {
 public data StaticInterruptsAndForeignAbiTestFn = machine() crashes? Trap;
 
 public machine run_static_interrupts_and_foreign_abi_test<const Test: StaticInterruptsAndForeignAbiTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -30,8 +28,7 @@ machine assert_true(
 
 public machine test_static_interrupts_and_installation_calls()
     satisfies StaticInterruptsAndForeignAbiTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ctx: |sifa|::StaticInterruptPlan = |sifa|::plan_static_interrupt_op(
         |sifa|::StaticInterruptOpKind::Context,
         true,
@@ -109,8 +106,7 @@ public machine test_static_interrupts_and_installation_calls()
 
 public machine test_normalized_foreign_abi_and_argument_order()
     satisfies StaticInterruptsAndForeignAbiTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let f_sys: |sifa|::ConstraintFamilyKind = |sifa|::foreign_entry_family(|sifa|::ForeignMechanismKind::SystemCall);
     match f_sys {
         |sifa|::ConstraintFamilyKind::SystemCall -> {},
@@ -172,8 +168,7 @@ machine test_si_keys(
 
 public machine test_interrupt_gate_address_preparation()
     satisfies StaticInterruptsAndForeignAbiTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Vector 32 => gate byte offset 512: [512..514] bits 0..16, [518..520] bits 16..32, [520..524] bits 32..64.
     let valid_frags: [|sil|::GateBitFragment; 3] = [
         |sil|::GateBitFragment {
@@ -242,8 +237,7 @@ public machine test_interrupt_gate_address_preparation()
 
 public machine test_static_interrupt_operations_lowering()
     satisfies StaticInterruptsAndForeignAbiTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable st: |sil|::SiState = |sil|::new_si_state(test_si_keys(), 10u32, 0u32, 1u32, 2u32);
     mutable insts: [|sil|::SiInst; 128];
     mutable blocks: [|sil|::SiBlock; 64];
@@ -389,8 +383,7 @@ public machine test_static_interrupt_operations_lowering()
 
 public machine test_interrupt_installation_prelude_calls_and_publish()
     satisfies StaticInterruptsAndForeignAbiTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable st: |sil|::SiState = |sil|::new_si_state(test_si_keys(), 20u32, 0u32, 1u32, 2u32);
     mutable insts: [|sil|::SiInst; 64];
     mutable blocks: [|sil|::SiBlock; 16];
@@ -598,8 +591,7 @@ public machine test_interrupt_installation_prelude_calls_and_publish()
 
 public machine test_wired_static_interrupts_and_foreign_abi_entrypoints()
     satisfies StaticInterruptsAndForeignAbiTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|ep|::static_interrupt_is_shared_arrival_frame_ref(true, true, |sifa|::ARRIVAL_FRAME_WORDS, true));
     assert_true(!|ep|::static_interrupt_is_shared_arrival_frame_ref(false, true, |sifa|::ARRIVAL_FRAME_WORDS, true));
     assert_true(|ep|::static_interrupt_status_is_ok(|sil|::SiStatus::Ok));

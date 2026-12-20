@@ -10,8 +10,7 @@ public trait CatalogAndAcceptedTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -88,8 +87,7 @@ machine empty_lcat(
 
 public machine test_catalog_dependency_validation_and_custody_consistency()
     satisfies CatalogAndAcceptedTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let d0: |cv|::CatalogDepRow = empty_dep();
     let s0: |cv|::SourceCustodyEntry = empty_src();
 
@@ -303,8 +301,7 @@ public machine test_catalog_dependency_validation_and_custody_consistency()
 
 public machine test_admit_locked_source_request_and_mutable_root()
     satisfies CatalogAndAcceptedTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let p0: |asa|::LockedPackageRow = empty_lpkg();
     let e0: |asa|::LockedEdgeRow = empty_ledge();
 
@@ -398,8 +395,7 @@ public machine test_admit_locked_source_request_and_mutable_root()
 
 public machine test_issued_source_request_and_build_activation()
     satisfies CatalogAndAcceptedTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let p0: |asa|::LockedPackageRow = empty_lpkg();
     let e0: |asa|::LockedEdgeRow = empty_ledge();
     let c0: |asa|::LockedCatalogRow = empty_lcat();
@@ -677,8 +673,7 @@ machine empty_projected_dependency(
 
 public machine test_catalog_projection_dedup_and_unsorted_custody_validation()
     satisfies CatalogAndAcceptedTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_projected: |cv|::ProjectedCatalogDependency = empty_projected_dependency();
     let row_b: |cv|::ProjectedCatalogDependency = |cv|::ProjectedCatalogDependency {
         observer_id: 2u64,
@@ -957,8 +952,7 @@ public machine test_catalog_projection_dedup_and_unsorted_custody_validation()
 
 public machine test_catalog_and_accepted_lookup_fast_paths()
     satisfies CatalogAndAcceptedTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_projected: |cv|::ProjectedCatalogDependency = empty_projected_dependency();
     let row_1: |cv|::ProjectedCatalogDependency = |cv|::ProjectedCatalogDependency {
         observer_id: 1u64,
@@ -1171,8 +1165,7 @@ public machine test_catalog_and_accepted_lookup_fast_paths()
 
 public machine test_wired_catalog_and_accepted_entrypoints()
     satisfies CatalogAndAcceptedTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable pkgs: [|asa|::LockedPackageRow; 16];
     pkgs[0u64] = |asa|::LockedPackageRow {
         key_id: 10u64,
@@ -1197,8 +1190,7 @@ machine fill_forty_locked_pkgs_and_edges(
     idx: u64
 )
     requires 40u64 <= pkgs.length && 40u64 <= edges.length && 40u64 <= cats.length && idx <= 40u64
-    terminates by 40u64 - idx
-{
+    terminates by 40u64 - idx {
     transition idx == 40u64 {
         true -> {},
         false -> {
@@ -1235,8 +1227,7 @@ machine fill_forty_catalog_deps_and_reverse_sources(
     idx: u64
 )
     requires 40u64 <= deps.length && 40u64 <= sources.length && idx <= 40u64
-    terminates by 40u64 - idx
-{
+    terminates by 40u64 - idx {
     transition idx == 40u64 {
         true -> {},
         false -> {
@@ -1284,8 +1275,7 @@ machine fill_reverse_observations(
     idx: u64
 )
     requires 40u64 <= obs.length && idx <= 40u64
-    terminates by 40u64 - idx
-{
+    terminates by 40u64 - idx {
     transition idx == 40u64 {
         true -> {},
         false -> {
@@ -1313,8 +1303,7 @@ machine verify_projected_thirty(
     idx: u64
 ) -> bool
     requires 30u64 <= projected.length && idx <= 30u64
-    terminates by 30u64 - idx
-{
+    terminates by 30u64 - idx {
     transition idx == 30u64 {
         true -> true,
         false -> {
@@ -1329,8 +1318,7 @@ machine verify_projected_thirty(
 
 public machine test_unbounded_slice_catalog_and_accepted_beyond_16_and_32_caps()
     satisfies CatalogAndAcceptedTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Accepted source admission beyond 16 packages / 32 edges / 16 catalog entries (40 of each).
     mutable pkgs: [|asa|::LockedPackageRow; 40];
     mutable edges: [|asa|::LockedEdgeRow; 40];

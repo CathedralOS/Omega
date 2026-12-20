@@ -79,8 +79,7 @@ machine set_slot(
     idx: u64,
     val: FrameSlot
 ) -> [FrameSlot; 8]
-    requires idx < MAX_FRAMES
-{
+    requires idx < MAX_FRAMES {
     [
         pick_slot(idx == 0u64, val, slots[0u64]),
         pick_slot(idx == 1u64, val, slots[1u64]),
@@ -199,8 +198,7 @@ machine chain_contains_loop(
     fuel: u64
 ) -> bool
     requires len <= MAX_FRAMES
-    terminates by fuel
-{
+    terminates by fuel {
     transition (fuel == 0u64 || cursor >= len) {
         true -> false,
         false -> {
@@ -350,8 +348,7 @@ machine init_frame_slots_loop(
     slot_index: u64
 )
     requires slot_index <= slots.length
-    terminates by slots.length - slot_index
-{
+    terminates by slots.length - slot_index {
     transition (slot_index >= slots.length) {
         true -> {},
         false -> {
@@ -493,8 +490,7 @@ machine chain_contains_slice_loop(
     remaining_steps: u64
 ) -> bool
     requires active_len <= slots.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition (remaining_steps == 0u64 || cursor >= active_len) {
         true -> false,
         false -> {

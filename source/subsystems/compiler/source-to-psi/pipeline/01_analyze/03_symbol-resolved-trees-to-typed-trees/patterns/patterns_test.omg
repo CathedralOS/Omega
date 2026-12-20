@@ -12,8 +12,7 @@ machine require_true(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         _ -> {
@@ -24,8 +23,7 @@ machine require_true(
 
 public machine test_record_and_case_pattern_resolution_and_head_checks()
     satisfies Stage03PatternsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. `check_defined_record`: unique record, duplicate symbol refusal, sum detection.
     let members: [|dp|::DeclaredField; 4] = [
         |dp|::DeclaredField {
@@ -138,8 +136,7 @@ public machine test_record_and_case_pattern_resolution_and_head_checks()
 
 public machine test_equality_operands_match_dedup_and_proposition_validation()
     satisfies Stage03PatternsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Equality operands: bare payload variant rejected; constructed StructLiteral & unit variant allowed.
     let syms: [|eqp|::VariantPayloadRow; 4] = [
         |eqp|::VariantPayloadRow { symbol_kind: |eqp|::EQ_SYM_OTHER, payload_count: 0u32 },
@@ -302,8 +299,7 @@ public machine test_equality_operands_match_dedup_and_proposition_validation()
 
 public machine test_indexed_record_and_parent_sum_variant_fast_paths()
     satisfies Stage03PatternsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let members: [|dp|::DeclaredField; 5] = [
         |dp|::DeclaredField {
             symbol: 10u32,
@@ -378,8 +374,7 @@ public machine test_indexed_record_and_parent_sum_variant_fast_paths()
 
 public machine test_domain_membership_and_match_dispatch_fast_paths()
     satisfies Stage03PatternsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|eqp|::classify_domain_membership_lowering(false, 0u64) == |eqp|::MEMBERSHIP_LOWER_DIRECT_ATOMIC);
     require_true(|eqp|::classify_domain_membership_lowering(false, 2u64) == |eqp|::MEMBERSHIP_LOWER_DIRECT_ATOMIC);
     require_true(|eqp|::classify_domain_membership_lowering(true, 0u64) == |eqp|::MEMBERSHIP_LOWER_EXPAND_ALIAS);
@@ -399,8 +394,7 @@ public machine test_domain_membership_and_match_dispatch_fast_paths()
 
 public machine test_generic_data_instance_indexed_lookup()
     satisfies Stage03PatternsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Sorted by (base_symbol, definition_index):
     // base 10: defs 3 (arg 101), 7 (arg 102), 9 (arg 102 duplicate - must return 7)
     // base 20: defs 1 (arg 201), 5 (arg 202)
@@ -460,8 +454,7 @@ public machine test_generic_data_instance_indexed_lookup()
 
 public machine test_wired_exhaustiveness_entrypoints()
     satisfies Stage03PatternsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let nodes: [|ex_ss|::SubjectTypeNode; 4] = [
         |ex_ss|::SubjectTypeNode {
             node_kind: |ex_ss|::TYPE_KIND_NAMED_PRIMITIVE,

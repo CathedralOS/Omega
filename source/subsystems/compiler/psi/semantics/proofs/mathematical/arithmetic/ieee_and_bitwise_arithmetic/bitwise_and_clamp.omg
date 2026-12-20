@@ -57,8 +57,7 @@ machine nat_bit_op_step(
     requires bit_pos <= 63u64
     requires remaining <= 64u64
     requires bit_pos + remaining <= 64u64
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> acc,
         false -> {

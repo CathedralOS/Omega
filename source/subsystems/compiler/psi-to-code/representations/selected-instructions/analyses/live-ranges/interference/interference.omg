@@ -24,8 +24,7 @@ machine fragments_overlap_with(
     b_off: u64
 ) -> bool
     requires b_off <= b_len
-    terminates by b_len - b_off
-{
+    terminates by b_len - b_off {
     transition (b_off >= b_len) {
         true -> false,
         false -> {
@@ -71,8 +70,7 @@ public machine ranges_overlap(
         b_len: u64
     ) -> bool
         requires a_off <= a_len
-        terminates by a_len - a_off
-    {
+        terminates by a_len - a_off {
         transition (a_off >= a_len) {
             true -> false,
             false -> {
@@ -110,8 +108,7 @@ machine pairs_non_decreasing(
     pair_index: u64
 ) -> bool
     requires len <= pairs.length && pair_index >= 1u64 && pair_index <= len
-    terminates by len - pair_index
-{
+    terminates by len - pair_index {
     match pair_index < len {
         false -> true,
         true ->
@@ -128,8 +125,7 @@ machine pair_heap_sift_down(
     heap_len: u64
 )
     requires heap_len <= pairs.length && root_index < heap_len
-    terminates by heap_len - root_index
-{
+    terminates by heap_len - root_index {
     let tail_count: u64 = heap_len - root_index;
     transition tail_count > root_index + 1u64 {
         true -> {
@@ -165,8 +161,7 @@ machine pair_heap_build(
     remaining_parents: u64
 )
     requires len <= pairs.length && remaining_parents <= len
-    terminates by remaining_parents
-{
+    terminates by remaining_parents {
     match remaining_parents == 0u64 {
         true -> {},
         false -> {
@@ -182,8 +177,7 @@ machine pair_heap_extract(
     heap_len: u64
 )
     requires heap_len <= pairs.length
-    terminates by heap_len
-{
+    terminates by heap_len {
     match heap_len <= 1u64 {
         true -> {},
         false -> {
@@ -201,8 +195,7 @@ machine sort_pairs_heapsort(
     pairs: @mutable [InterferencePair],
     len: u64
 )
-    requires len <= pairs.length
-{
+    requires len <= pairs.length {
     match len <= 1u64 {
         true -> {},
         false ->
@@ -233,8 +226,7 @@ machine has_duplicate_vreg_inner(
     j: u64
 ) -> bool
     requires row_len <= rows.length && j <= row_len
-    terminates by row_len - j
-{
+    terminates by row_len - j {
     transition (j >= row_len) {
         true -> false,
         false -> {
@@ -253,8 +245,7 @@ machine headers_valid_loop(
     i: u64
 ) -> bool
     requires row_len <= rows.length && i <= row_len
-    terminates by row_len - i
-{
+    terminates by row_len - i {
     transition (i >= row_len) {
         true -> true,
         false -> {
@@ -282,8 +273,7 @@ machine inner_interference_loop(
     out_len: u64
 ) -> u64
     requires j <= rows.length
-    terminates by rows.length - j
-{
+    terminates by rows.length - j {
     transition (j >= row_len || j >= rows.length || i >= rows.length) {
         true -> out_len,
         false -> {
@@ -322,8 +312,7 @@ machine outer_interference_loop(
     out_len: u64
 ) -> u64
     requires i <= rows.length
-    terminates by rows.length - i
-{
+    terminates by rows.length - i {
     transition (i >= row_len || i >= rows.length) {
         true -> out_len,
         false -> {

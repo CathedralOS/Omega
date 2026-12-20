@@ -22,8 +22,7 @@ public machine admits_host_observations(
     target: u8,
     contained: bool
 ) -> bool
-    reaches none
-{
+    reaches none {
     |hcpu|::admits_host_observations(host, target, contained)
 }
 
@@ -32,8 +31,7 @@ public machine write_u64_decimal(
     pos: u64,
     val: u64
 ) -> |obs|::FormatResult
-    requires pos <= out.length
-{
+    requires pos <= out.length {
     |obs|::write_u64_decimal(out, pos, val)
 }
 
@@ -42,8 +40,7 @@ public machine write_i32_decimal(
     pos: u64,
     val: i32
 ) -> |obs|::FormatResult
-    requires pos <= out.length
-{
+    requires pos <= out.length {
     |obs|::write_i32_decimal(out, pos, val)
 }
 
@@ -91,8 +88,7 @@ public machine append_results_tsv_row(
     exit_code: i32,
     detail: @[u8]
 ) -> |obs|::FormatResult
-    requires pos <= out.length
-{
+    requires pos <= out.length {
     |obs|::append_results_tsv_row(out, pos, case_name, kind, exit_code, detail)
 }
 
@@ -109,8 +105,7 @@ public machine search_seen_case_name(
     pool: @[u8],
     needle: |obs|::TextSpan
 ) -> |obs|::CaseSearchResult
-    requires seen_count <= seen_indices.length
-{
+    requires seen_count <= seen_indices.length {
     |obs|::search_seen_case_name(seen_indices, seen_count, spans, pool, needle)
 }
 
@@ -307,7 +302,6 @@ public machine artifact_read_window(
     limit_bytes: u64,
     capacity: u64
 ) -> |run_mod|::ArtifactReadWindow
-    ensures result.length <= capacity
-{
+    ensures result.length <= capacity {
     |run_mod|::artifact_read_window(has_limit, limit_bytes, capacity)
 }

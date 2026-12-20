@@ -66,8 +66,7 @@ machine is_entries_sorted_loop(
     last_index: u64
 ) -> bool
     requires check_index <= last_index, last_index < entries.length
-    terminates by last_index - check_index
-{
+    terminates by last_index - check_index {
     transition check_index < last_index {
         false -> true,
         true ->
@@ -84,8 +83,7 @@ machine sift_down_entries(
     root_index: u64
 )
     requires heap_len <= entries.length, root_index < heap_len
-    terminates by heap_len - root_index
-{
+    terminates by heap_len - root_index {
     let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
     transition root_index < remaining_after_root {
         true -> {
@@ -121,8 +119,7 @@ machine build_entries_heap(
     remaining: u64
 )
     requires entry_count <= entries.length, remaining <= entry_count
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
@@ -138,8 +135,7 @@ machine extract_entries_heap(
     heap_len: u64
 )
     requires heap_len <= entries.length
-    terminates by heap_len
-{
+    terminates by heap_len {
     transition heap_len > 1u64 {
         true -> {
             let last_index: u64 = heap_len - 1u64;
@@ -157,8 +153,7 @@ machine sort_entries_heapsort(
     entries: @mutable [ReflectionTargetEntry],
     entry_count: u64
 )
-    requires entry_count <= entries.length
-{
+    requires entry_count <= entries.length {
     match entry_count <= 1u64 {
         true -> {},
         false -> {
@@ -175,8 +170,7 @@ public machine prepare_reflection_targets(
     entry_count: u64
 ) -> ReflectionTargetEnvelope
     requires entry_count <= entries.length
-    ensures result.entry_count == entry_count
-{
+    ensures result.entry_count == entry_count {
     match entry_count == 0u64 {
         true -> ReflectionTargetEnvelope {
                 entry_count: 0u64,
@@ -212,8 +206,7 @@ machine binary_search_targets_loop(
     target_symbol: SymbolKey
 ) -> u8
     requires low_index <= entries.length, remaining_span <= entries.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span > 0u64 {
         false -> OPERATION_NONE,
         true -> {
@@ -243,8 +236,7 @@ public machine lookup_reflection_target(
     envelope: ReflectionTargetEnvelope,
     target_symbol: SymbolKey
 ) -> u8
-    requires envelope.entry_count <= entries.length
-{
+    requires envelope.entry_count <= entries.length {
     match {
         !target_symbol.valid || envelope.entry_count == 0u64 -> OPERATION_NONE,
         target_symbol.arena_index < envelope.min_arena_index || target_symbol.arena_index > envelope.max_arena_index -> OPERATION_NONE,
@@ -259,8 +251,7 @@ machine find_reflection_site_loop(
     envelope: ReflectionTargetEnvelope
 ) -> ReflectionSiteResult
     requires statement_index <= statements.length, envelope.entry_count <= entries.length
-    terminates by statements.length - statement_index
-{
+    terminates by statements.length - statement_index {
     transition statement_index < statements.length {
         false -> ReflectionSiteResult {
                 found: false,
@@ -295,8 +286,7 @@ public machine find_reflection_site_from(
     entries: @[ReflectionTargetEntry],
     envelope: ReflectionTargetEnvelope
 ) -> ReflectionSiteResult
-    requires envelope.entry_count <= entries.length
-{
+    requires envelope.entry_count <= entries.length {
     match scan_start <= statements.length {
         false -> ReflectionSiteResult {
                 found: false,

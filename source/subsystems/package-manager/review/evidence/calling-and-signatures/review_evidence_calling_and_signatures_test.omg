@@ -8,8 +8,7 @@ public trait ReviewEvidenceCallingAndSignaturesTests {
 machine assert_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -20,8 +19,7 @@ machine assert_true(
 
 public machine test_lifetime_partition_and_unique_key_scan()
     satisfies ReviewEvidenceCallingAndSignaturesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Valid normalized lifetime partition: [10, 20, 10, 30, 20] -> [0, 1, 0, 2, 1]
     let args: [u32; 5] = [10u32, 20u32, 10u32, 30u32, 20u32];
     let good_part: [u32; 5] = [0u32, 1u32, 0u32, 2u32, 1u32];
@@ -57,8 +55,7 @@ public machine test_lifetime_partition_and_unique_key_scan()
 
 public machine test_calling_telescopes_and_native_parameter_validation()
     satisfies ReviewEvidenceCallingAndSignaturesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let shapes: [|recas|::CallingShapeRow; 2] = [
         |recas|::CallingShapeRow { byte_size: 8u32, alignment: 8u32 },
         |recas|::CallingShapeRow { byte_size: 4u32, alignment: 4u32 }
@@ -160,8 +157,7 @@ public machine test_calling_telescopes_and_native_parameter_validation()
 
 public machine test_calling_telescopes_unbounded_300_parameters_with_scratch()
     satisfies ReviewEvidenceCallingAndSignaturesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let shapes: [|recas|::CallingShapeRow; 1] = [|recas|::CallingShapeRow { byte_size: 8u32, alignment: 8u32 }];
     mutable formals: [|recas|::CallingSemanticFormalRow; 300];
     mutable shape_roots: [u64; 300];
@@ -241,8 +237,7 @@ public machine test_calling_telescopes_unbounded_300_parameters_with_scratch()
         idx: u64
     )
         requires f.length == 300u64 && r.length == 300u64 && n.length == 300u64 && idx <= 300u64
-        terminates by 300u64 - idx
-    {
+        terminates by 300u64 - idx {
         transition idx < 300u64 {
             false -> {},
             true -> {

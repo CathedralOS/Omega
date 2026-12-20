@@ -150,8 +150,7 @@ machine push_edge(
     cursor: u64,
     out_edges: @mutable [OrderEdge]
 ) -> u64
-    requires cursor <= out_edges.length
-{
+    requires cursor <= out_edges.length {
     match cursor < out_edges.length {
         true -> {
             out_edges[cursor] = OrderEdge {
@@ -178,8 +177,7 @@ machine emit_fact_order_edges(
     requires i <= fact_count
     requires fact_count <= facts.length
     requires edge_cursor <= out_edges.length
-    terminates by fact_count - i
-{
+    terminates by fact_count - i {
     match i >= fact_count {
         true -> edge_cursor,
         false -> {
@@ -226,8 +224,7 @@ machine emit_literal_order_bridges_inner(
     requires j <= term_count
     requires term_count <= terms.length
     requires edge_cursor <= out_edges.length
-    terminates by term_count - j
-{
+    terminates by term_count - j {
     match j >= term_count {
         true -> edge_cursor,
         false -> {
@@ -274,8 +271,7 @@ machine emit_literal_order_bridges(
     requires i <= term_count
     requires term_count <= terms.length
     requires edge_cursor <= out_edges.length
-    terminates by term_count - i
-{
+    terminates by term_count - i {
     match i >= term_count {
         true -> edge_cursor,
         false -> {
@@ -302,8 +298,7 @@ public machine build_order_graph(
     out_edges: @mutable [OrderEdge]
 ) -> u64
     requires term_count <= terms.length
-    requires fact_count <= facts.length
-{
+    requires fact_count <= facts.length {
     let c1: u64 = emit_fact_order_edges(0u64, fact_count, format, 0u64, facts, out_edges);
     match c1 <= out_edges.length {
         true -> emit_literal_order_bridges(0u64, term_count, c1, terms, out_edges),
@@ -318,8 +313,7 @@ machine clear_seen(
 )
     requires i <= count
     requires count <= seen.length
-    terminates by count - i
-{
+    terminates by count - i {
     match i >= count {
         true -> {},
         false -> {
@@ -334,8 +328,7 @@ machine count_chain_steps(
     steps: u64,
     reached: @[BfsNode]
 ) -> u64
-    terminates by slot
-{
+    terminates by slot {
     match slot >= reached.length {
         true -> steps,
         false -> {
@@ -375,8 +368,7 @@ machine expand_order_edges(
     requires e_idx <= edge_count
     requires edge_count <= edges.length
     requires q_tail <= reached.length
-    terminates by edge_count - e_idx
-{
+    terminates by edge_count - e_idx {
     match e_idx >= edge_count {
         true -> ExpandOrderRes { found: false, chain_len: 0u64, q_tail: q_tail },
         false -> {
@@ -465,8 +457,7 @@ machine bfs_order_loop(
     requires q_head <= q_tail
     requires q_tail <= reached.length
     requires edge_count <= edges.length
-    terminates by reached.length - q_head
-{
+    terminates by reached.length - q_head {
     match q_head >= q_tail {
         true -> ChainResult { proved: false, step_count: 0u64 },
         false -> {
@@ -508,8 +499,7 @@ public machine prove_order_from_graph(
     seen: @mutable [bool],
     reached: @mutable [BfsNode]
 ) -> ChainResult
-    requires edge_count <= edges.length
-{
+    requires edge_count <= edges.length {
     let need_seen: u64 = match term_count <= 9223372036854775807u64 {
         true -> term_count * 2u64,
         false -> seen.length
@@ -550,8 +540,7 @@ machine emit_eq_fact_edges(
     requires i <= fact_count
     requires fact_count <= facts.length
     requires edge_cursor <= out_edges.length
-    terminates by fact_count - i
-{
+    terminates by fact_count - i {
     match i >= fact_count {
         true -> edge_cursor,
         false -> {
@@ -586,8 +575,7 @@ machine emit_eq_lit_bridges_inner(
     requires j <= term_count
     requires term_count <= terms.length
     requires edge_cursor <= out_edges.length
-    terminates by term_count - j
-{
+    terminates by term_count - j {
     match j >= term_count {
         true -> edge_cursor,
         false -> {
@@ -620,8 +608,7 @@ machine emit_eq_lit_bridges(
     requires i <= term_count
     requires term_count <= terms.length
     requires edge_cursor <= out_edges.length
-    terminates by term_count - i
-{
+    terminates by term_count - i {
     match i >= term_count {
         true -> edge_cursor,
         false -> {
@@ -652,8 +639,7 @@ public machine prove_ieee_equality(
     reached: @mutable [BfsNode]
 ) -> ChainResult
     requires term_count <= terms.length
-    requires fact_count <= facts.length
-{
+    requires fact_count <= facts.length {
     let c1: u64 = emit_eq_fact_edges(0u64, fact_count, format, 0u64, facts, eq_edges);
     let total_edges: u64 = match c1 <= eq_edges.length {
         true -> emit_eq_lit_bridges(0u64, term_count, c1, terms, eq_edges),
@@ -682,8 +668,7 @@ machine scan_refutations(
     requires fact_count <= facts.length
     requires term_count <= terms.length
     requires order_edge_count <= order_edges.length
-    terminates by fact_count - i
-{
+    terminates by fact_count - i {
     match i >= fact_count {
         true -> RefuteResult {
                 kind: REFUTE_NONE,
@@ -787,8 +772,7 @@ public machine refute_ieee_relations(
     reached: @mutable [BfsNode]
 ) -> RefuteResult
     requires term_count <= terms.length
-    requires fact_count <= facts.length
-{
+    requires fact_count <= facts.length {
     let edge_count: u64 = build_order_graph(format, term_count, fact_count, terms, facts, order_edges);
     match edge_count <= order_edges.length {
         true -> scan_refutations(0u64, fact_count, format, term_count, edge_count, terms, facts, order_edges, eq_edges, seen, reached),
@@ -808,8 +792,7 @@ machine zero_order_u64_slice(
 )
     requires i <= count
     requires count <= buf.length
-    terminates by count - i
-{
+    terminates by count - i {
     match i >= count {
         true -> {},
         false -> {
@@ -829,8 +812,7 @@ machine count_order_out_degrees(
     requires edge_index <= edge_count
     requires edge_count <= raw_edges.length
     requires term_count < edge_offsets.length
-    terminates by edge_count - edge_index
-{
+    terminates by edge_count - edge_index {
     match edge_index >= edge_count {
         true -> {},
         false -> {
@@ -859,8 +841,7 @@ machine prefix_sum_order_offsets(
 ) -> u64
     requires slot_index <= term_count
     requires term_count < edge_offsets.length
-    terminates by term_count - slot_index
-{
+    terminates by term_count - slot_index {
     match slot_index >= term_count {
         true -> edge_offsets[term_count],
         false -> {
@@ -886,8 +867,7 @@ machine copy_order_cursors(
     requires i <= count
     requires count <= src.length
     requires count <= dst.length
-    terminates by count - i
-{
+    terminates by count - i {
     match i >= count {
         true -> {},
         false -> {
@@ -910,8 +890,7 @@ machine scatter_order_csr_edges(
     requires edge_count <= raw_edges.length
     requires term_count <= write_cursors.length
     requires written <= 1048576u64
-    terminates by edge_count - edge_index
-{
+    terminates by edge_count - edge_index {
     match edge_index >= edge_count {
         true -> written,
         false -> {
@@ -947,8 +926,7 @@ public machine build_order_csr_from_edges(
 ) -> u64
     requires edge_count <= raw_edges.length
     requires term_count < edge_offsets.length
-    requires term_count <= write_cursors.length
-{
+    requires term_count <= write_cursors.length {
     zero_order_u64_slice(0u64, term_count + 1u64, edge_offsets);
     count_order_out_degrees(0u64, edge_count, term_count, raw_edges, edge_offsets);
     let _total: u64 = prefix_sum_order_offsets(0u64, term_count, edge_offsets);
@@ -972,8 +950,7 @@ machine expand_csr_order_edges(
     requires edge_index <= edge_end
     requires edge_end <= csr_edges.length
     requires q_tail <= reached.length
-    terminates by edge_end - edge_index
-{
+    terminates by edge_end - edge_index {
     match edge_index >= edge_end {
         true -> ExpandOrderRes { found: false, chain_len: 0u64, q_tail: q_tail },
         false -> {
@@ -1061,8 +1038,7 @@ machine bfs_order_csr_loop(
     requires q_head <= q_tail
     requires q_tail <= reached.length
     requires term_count < edge_offsets.length
-    terminates by reached.length - q_head
-{
+    terminates by reached.length - q_head {
     match q_head >= q_tail {
         true -> ChainResult { proved: false, step_count: 0u64 },
         false -> {
@@ -1115,8 +1091,7 @@ public machine prove_order_from_csr(
     seen: @mutable [bool],
     reached: @mutable [BfsNode]
 ) -> ChainResult
-    requires term_count < edge_offsets.length
-{
+    requires term_count < edge_offsets.length {
     let need_seen: u64 = match term_count <= 9223372036854775806u64 {
         true -> term_count * 2u64,
         false -> seen.length
@@ -1222,8 +1197,7 @@ machine find_inline_cycle_key_loop(
     entry_index: u64
 ) -> bool
     requires count <= entries.length && entry_index <= count
-    terminates by count - entry_index
-{
+    terminates by count - entry_index {
     match entry_index < count {
         false -> false,
         true ->
@@ -1245,8 +1219,7 @@ machine insert_open_cycle_slot_loop(
     remaining_probes: u64
 ) -> u8
     requires slots.length > 0u64 && slot_index < slots.length
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     match remaining_probes == 0u64 {
         true -> CYCLE_SET_FULL,
         false -> {
@@ -1276,8 +1249,7 @@ machine insert_open_cycle_slot(
     slots: @mutable [AttemptedCycleSlot],
     key: AttemptedCycleKey
 ) -> u8
-    requires slots.length > 0u64
-{
+    requires slots.length > 0u64 {
     let slot_count: u64 = slots.length;
     let start_slot: u64 = attempted_cycle_hash(key) % slot_count;
     insert_open_cycle_slot_loop(slots, key, start_slot, slot_count)
@@ -1290,8 +1262,7 @@ machine spill_inline_cycle_keys_loop(
     entry_index: u64
 ) -> bool
     requires slots.length > 0u64 && count <= entries.length && entry_index <= count
-    terminates by count - entry_index
-{
+    terminates by count - entry_index {
     match entry_index < count {
         false -> true,
         true -> {
@@ -1309,8 +1280,7 @@ public machine attempted_cycle_set_insert(
     overflow_slots: @mutable [AttemptedCycleSlot],
     key: AttemptedCycleKey
 ) -> u8
-    requires overflow_slots.length > 0u64
-{
+    requires overflow_slots.length > 0u64 {
     match set.spilled {
         false -> {
             let current_inline: u64 = match set.inline_count <= INLINE_ATTEMPTED_CYCLE_LIMIT {

@@ -8,16 +8,14 @@ public trait EntryEffectsTests {
 }
 
 public machine run_entry_effects_test<const Test: EntryEffectsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -28,8 +26,7 @@ machine assert_true(
 
 public machine test_attach_and_validate_x86_64_private_bridge_and_physical_shim()
     satisfies EntryEffectsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Entry bridge at offset 0 (size 16), call rel32 field at offset 4 (next_pc = 8).
     // Target body at offset 16 => rel32 = +8 (0x08, 0x00, 0x00, 0x00).
     let final_text: [u8; 32] = [
@@ -176,8 +173,7 @@ public machine test_attach_and_validate_x86_64_private_bridge_and_physical_shim(
 
 public machine test_aarch64_bl_relocation_and_wasm_refusal()
     satisfies EntryEffectsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // AArch64 `bl +4 words` (+16 bytes): opcode 0x94000004 (LE: 04 00 00 94) at offset 4 => target 20.
     // Backward `bl -1 word` (-4 bytes): opcode 0x97ffffff (LE: ff ff ff 97) at offset 8 => target 4.
     let text: [u8; 24] = [
@@ -222,8 +218,7 @@ public machine test_aarch64_bl_relocation_and_wasm_refusal()
 
 public machine test_find_unique_compiler_region_soa()
     satisfies EntryEffectsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let origins: [u32; 4] = [
         |ee|::REGION_ORIGIN_COMPILER_FUNCTION,
         |ee|::REGION_ORIGIN_OTHER,

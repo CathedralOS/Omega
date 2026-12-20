@@ -430,8 +430,7 @@ machine field_layout(
     index: u64
 ) -> bool
     requires index <= |sets|::CAPACITY
-    terminates by |sets|::CAPACITY - index
-{
+    terminates by |sets|::CAPACITY - index {
     transition {
         index >= locals.count && index >= locals.total -> {
             out.domains = locals.domains;
@@ -473,8 +472,7 @@ machine field_memberships(
     out: @mutable FieldLayout,
     left: u64
 ) -> bool
-    terminates by left
-{
+    terminates by left {
     transition {
         left == 0 || rows.field_count == 0 -> true,
         left > locals.members.length -> false,
@@ -493,8 +491,7 @@ machine field_memberships(
         out: @mutable FieldLayout,
         left: u64
     ) -> bool
-        terminates by left
-    {
+        terminates by left {
         transition {
             left == 0 -> true,
             left > rows.fields.length -> false,
@@ -586,8 +583,7 @@ machine record_result(
         fields: @mutable [ScalarType],
         scalar: ScalarType
     )
-        terminates by fields.length
-    {
+        terminates by fields.length {
         transition fields.length > 0 {
             true -> {
                 fields[0] = scalar;
@@ -621,8 +617,7 @@ machine field_result(
         fields: @[ScalarType],
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 -> true,
             remaining > fields.length -> false,
@@ -713,8 +708,7 @@ machine empty_lists(
     pos: @mutable |cursor|::Cursor,
     count: u64
 ) -> bool
-    terminates by count
-{
+    terminates by count {
     transition {
         count == 0 -> true,
         !count_is(bytes, pos, 0) -> false,
@@ -919,8 +913,7 @@ machine write_formals(
     count: u64,
     operations: u32
 ) -> |codec_bytes|::WriteResult
-    terminates by count
-{
+    terminates by count {
     transition {
         count == 0 -> {
             // Erased scalar, proof and structural parameters.
@@ -952,8 +945,7 @@ machine write_operations(
     op_offset: u64
 ) -> |codec_bytes|::WriteResult
     requires op_offset <= count, first_op <= rows.length, count <= rows.length - first_op
-    terminates by count - op_offset
-{
+    terminates by count - op_offset {
     transition op_offset == count {
         true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
         _ -> {
@@ -1211,8 +1203,7 @@ public machine write_call_tail(
         first: u64,
         remaining: u64
     ) -> |codec_bytes|::WriteResult
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             !cursor.ok || remaining == 0 -> cursor,
             first == 0 -> |codec_bytes|::WriteResult { ok: false, next_pos: cursor.next_pos },
@@ -1258,8 +1249,7 @@ machine write_arguments(
     arg_offset: u64
 ) -> |codec_bytes|::WriteResult
     requires arg_offset <= count, arg_start <= arguments.length, count <= arguments.length - arg_start
-    terminates by count - arg_offset
-{
+    terminates by count - arg_offset {
     transition arg_offset == count {
         true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
         _ -> {
@@ -1443,8 +1433,7 @@ machine read_operations(
     op_index: u64
 ) -> bool
     requires op_index <= count
-    terminates by count - op_index
-{
+    terminates by count - op_index {
     transition {
         op_index == count -> true,
         op_index >= rows.length -> false,
@@ -2331,8 +2320,7 @@ machine read_record_arguments(
     remaining: u64,
     prior: |inputs|::Uses
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0 {
         true -> true,
         false -> {
@@ -2702,8 +2690,7 @@ machine view_copy_fields_match(
     field_index: u64
 ) -> bool
     requires field_index <= source_home.view_field_count
-    terminates by source_home.view_field_count - field_index
-{
+    terminates by source_home.view_field_count - field_index {
     transition field_index == source_home.view_field_count {
         true -> true,
         false -> {
@@ -2731,8 +2718,7 @@ machine copy_literal_bytes(
     byte_index: u64
 )
     requires byte_index <= source.length && source.length == destination.length
-    terminates by source.length - byte_index
-{
+    terminates by source.length - byte_index {
     transition byte_index == source.length {
         true -> {},
         false -> {
@@ -3228,8 +3214,7 @@ public machine read_initializers(
     values: @mutable [u64],
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     let skipped: u64 = op.record_arguments.fields as u64;
     let index: u64 = op.argument_start +| op.argument_count;
     let offset: u64 = op.argument_count +| skipped;
@@ -3346,8 +3331,7 @@ public machine read_initializers(
         dest: u64,
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 -> true,
             source >= dest || dest >= values.length -> false,
@@ -3558,8 +3542,7 @@ machine read_arguments(
     arg_index: u64,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0 -> true,
         arg_index >= arguments.length -> false,
@@ -3598,8 +3581,7 @@ machine ordered_homes(
     expected: u64,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0 || slot >= MAX_BLOCKS -> false,
         table.rows[slot].id != expected -> false,
@@ -3639,8 +3621,7 @@ machine block_formals(
         position: u64
     ) -> bool
         requires position <= 64
-        terminates by 64 - position
-    {
+        terminates by 64 - position {
         let slot: u64 = (span.first as u64) +| position;
         transition {
             position == span.count as u64 -> true,
@@ -3711,8 +3692,7 @@ machine read_blocks(
         body: @mutable ScalarBodyResult,
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         let index: u64 = table.count;
         transition {
             remaining == 0 -> (body.site_count == sites.length),
@@ -3802,8 +3782,7 @@ machine read_blocks(
         table: @mutable ScalarBlocks,
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         let index: u64 = table.param_count;
         transition {
             remaining == 0 -> true,
@@ -3872,8 +3851,7 @@ machine read_crash_exit(
         index: u64
     ) -> bool
         requires index <= guards.count
-        terminates by guards.count - index
-    {
+        terminates by guards.count - index {
         transition index < guards.count {
             false -> true,
             true -> {
@@ -4087,8 +4065,7 @@ public machine fresh_case_test(
     first: u64,
     end: u64
 ) -> bool
-    terminates by end
-{
+    terminates by end {
     transition {
         test < first || test >= end || end > ops.length -> false,
         end - test == 1 -> true,
@@ -4110,8 +4087,7 @@ machine equal_fields(
     second: u64,
     count: u64
 ) -> bool
-    terminates by count
-{
+    terminates by count {
     transition {
         count == 0 -> true,
         first >= bytes.length || second >= bytes.length || bytes[first] != bytes[second] -> false,
@@ -4129,8 +4105,7 @@ machine scalar_parameters(
     param_index: u64
 ) -> bool
     requires param_index <= count
-    terminates by count - param_index
-{
+    terminates by count - param_index {
     transition {
         param_index == count -> true,
         param_index >= values.length -> false,
@@ -4185,8 +4160,7 @@ machine service_list(
         expected: @mutable |cursor|::Cursor,
         left: u64
     ) -> bool
-        terminates by left
-    {
+        terminates by left {
         transition left == 0 {
             true -> true,
             false -> {
@@ -4342,8 +4316,7 @@ machine normal_clauses(
         bound: @mutable ResultBound,
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0 {
             true -> true,
             false -> {
@@ -4464,8 +4437,7 @@ machine structural_returns(
     witnessed: bool
 ) -> bool
     requires slot <= body.block_count
-    terminates by body.block_count - slot
-{
+    terminates by body.block_count - slot {
     transition {
         slot == body.block_count -> witnessed,
         body.first_block >= table.rows.length || slot >= table.rows.length - body.first_block -> false,
@@ -4559,8 +4531,7 @@ machine returns_affine(
     scale: u64,
     offset: u64
 ) -> bool
-    terminates by slot
-{
+    terminates by slot {
     let ty: ScalarType = unsigned_type(width);
     transition {
         slot >= ops.length -> false,
@@ -4581,6 +4552,7 @@ machine returns_affine(
             }
         }
     }
+
     machine literal(
         ops: @[ScalarOperation],
         end: u64,
@@ -4685,8 +4657,7 @@ public machine proves_normal_bound(
         witnessed: bool
     ) -> bool
         requires body.first_block <= table.rows.length && body.block_count <= table.rows.length - body.first_block && slot <= body.block_count
-        terminates by body.block_count - slot
-    {
+        terminates by body.block_count - slot {
         transition slot == body.block_count {
             true -> witnessed,
             false -> {
@@ -4746,8 +4717,7 @@ public machine proves_normal_bound(
         block: u64,
         count: u64
     ) -> bool
-        terminates by count
-    {
+        terminates by count {
         transition {
             count == 0 -> true,
             count > body.result_bound.exit_conditions.rows.length -> false,
@@ -4823,8 +4793,7 @@ machine entry_requirements(
         remaining: u64,
         previous: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 -> true,
             index >= rows.length -> false,
@@ -4867,8 +4836,7 @@ machine requirements(
         clauses: @|conditions|::Conditions,
         count: u64
     ) -> bool
-        terminates by count
-    {
+        terminates by count {
         transition {
             count == 0 -> true,
             count > clauses.rows.length -> false,
@@ -4993,8 +4961,7 @@ machine read_record_formals(
     span: @mutable |inputs|::Span,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0 {
         true -> true,
         false -> {
@@ -5119,8 +5086,7 @@ machine parameter_order(
     seen: u64
 ) -> bool
     requires index <= types.length
-    terminates by types.length - index
-{
+    terminates by types.length - index {
     transition index == types.length {
         true -> seen == parameters.length,
         false -> {
@@ -5206,8 +5172,7 @@ public machine result_origins(
         result: @mutable |inputs|::Origins,
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0 {
             true -> true,
             false -> {
@@ -5324,8 +5289,7 @@ public machine parameter_position(
     count: u64,
     id: u64
 ) -> u64
-    terminates by count
-{
+    terminates by count {
     transition {
         count == 0 || count > values.length -> values.length,
         values[count - 1].id == id -> count - 1,
@@ -5352,8 +5316,7 @@ machine value_type(
     op_count: u64,
     id: u64
 ) -> ScalarType
-    terminates by op_count
-{
+    terminates by op_count {
     transition {
         id == 0 -> unknown_type(),
         op_count == 0 -> parameter_type(params, n, id),
@@ -5368,8 +5331,7 @@ machine known_op(
     op_count: u64,
     id: u64
 ) -> bool
-    terminates by op_count
-{
+    terminates by op_count {
     transition {
         op_count == 0 || op_count > ops.length -> false,
         ops[op_count - 1].id == id -> true,
@@ -5383,8 +5345,7 @@ public machine block_index(
     id: u64,
     remaining: u64
 ) -> u64
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         body.first_block > MAX_BLOCKS || remaining == 0 || remaining > MAX_BLOCKS - body.first_block -> MAX_BLOCKS,
         table.rows[body.first_block + remaining - 1].id == id -> (body.first_block + remaining - 1),
@@ -5461,8 +5422,7 @@ machine analyze(
         index: u64
     ) -> bool
         requires index <= 512
-        terminates by 512 - index
-    {
+        terminates by 512 - index {
         transition {
             index == body.block_count -> true,
             index >= 512 || body.first_block >= 512 - index -> false,
@@ -5494,8 +5454,7 @@ machine analyze(
         first: u64,
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 -> true,
             first >= table.cases.count || first >= table.cases.arms.length -> false,
@@ -5550,8 +5509,7 @@ machine prepare_flow(
         remaining: u64
     ) -> bool
         requires parents.length <= 512, remaining <= parents.length, base <= 512 - parents.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0 {
             true -> true,
             _ -> {
@@ -5584,8 +5542,7 @@ machine prepare_flow(
         i: u64
     )
         requires i <= parents.length, parents.length <= reached.length, base < MAX_BLOCKS, slot < MAX_BLOCKS
-        terminates by parents.length - i
-    {
+        terminates by parents.length - i {
         transition i < parents.length {
             true -> {
                 match i != slot && !reached[i] {
@@ -5607,8 +5564,7 @@ machine dominates(
     slot: u64,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0 || slot >= MAX_BLOCKS -> false,
         slot == head -> true,
@@ -5657,8 +5613,7 @@ machine storage_arguments(
     row: u64,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0 -> true,
         row >= table.records.count || row >= table.records.rows.length -> false,
@@ -5701,8 +5656,7 @@ machine define_array_parameters(
     definitions: @mutable StorageDefinitions,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0 -> true,
         remaining > locals.slots.length || remaining > definitions.blocks.length -> false,
@@ -5737,8 +5691,7 @@ machine array_rows(
     place: u64,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0 -> true,
         place == 0 || place > body.layout.first.length -> false,
@@ -5768,8 +5721,7 @@ machine latest_view_measurement(
     index_val: u64
 ) -> u64
     requires cursor <= ops.length
-    terminates by cursor
-{
+    terminates by cursor {
     transition cursor <= first_op {
         true -> 0,
         false -> {
@@ -5791,8 +5743,7 @@ machine check_array_reads(
     index: u64
 ) -> bool
     requires index <= ops.length
-    terminates by ops.length - index
-{
+    terminates by ops.length - index {
     transition {
         index == ops.length -> array_exits(table, body, definitions, body.block_count),
         _ -> {
@@ -5950,8 +5901,7 @@ machine array_exits(
     definitions: @mutable StorageDefinitions,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     let slot: u64 = body.first_block +| (remaining -| 1);
     transition {
         remaining == 0 -> true,
@@ -5999,8 +5949,7 @@ public machine operation_block(
     at: u64,
     remaining: u64
 ) -> u64
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         body.first_block > MAX_BLOCKS || remaining == 0 || remaining > MAX_BLOCKS - body.first_block -> MAX_BLOCKS,
         _ -> {
@@ -6043,8 +5992,7 @@ machine visible_type(
         id: u64,
         remaining: u64
     ) -> ScalarType
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             slot >= MAX_BLOCKS || remaining == 0 -> unknown_type(),
             _ -> {
@@ -6089,8 +6037,7 @@ machine valid_arms(
     first: u64,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0 -> true,
         first >= table.cases.count || first >= table.cases.arms.length -> false,
@@ -6113,8 +6060,7 @@ machine valid_arms(
         param: u64,
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 -> true,
             field >= table.cases.used || field >= table.cases.fields.length || param >= table.param_count || param >= table.params.length -> false,
@@ -6178,8 +6124,7 @@ machine branch_fact(
     remaining: u64,
     wanted: BooleanGuard
 ) -> BooleanGuard
-    terminates by remaining
-{
+    terminates by remaining {
     let unknown: BooleanGuard = BooleanGuard { .. };
     let source: u64 = unique_predecessor(table, body, target);
     transition {
@@ -6216,8 +6161,7 @@ public machine predecessor(
     target: u64,
     count: u64
 ) -> u64
-    terminates by count
-{
+    terminates by count {
     transition {
         count == 0 -> MAX_BLOCKS,
         body.first_block >= MAX_BLOCKS || count > MAX_BLOCKS - body.first_block -> MAX_BLOCKS,
@@ -6258,8 +6202,7 @@ machine normalize_guard(
     count: u64,
     fact: BooleanGuard
 ) -> BooleanGuard
-    terminates by count
-{
+    terminates by count {
     let index: u64 = producer(ops, count, fact.value);
     transition {
         index >= count || index >= ops.length -> fact,
@@ -6285,8 +6228,7 @@ machine producer(
     count: u64,
     id: u64
 ) -> u64
-    terminates by count
-{
+    terminates by count {
     transition {
         id == 0 || count == 0 || count > ops.length -> ops.length,
         ops[count - 1].result.id == id -> count - 1,
@@ -6461,8 +6403,7 @@ public machine proves_dispatch_arrival(
         count: u64
     ) -> u64
         requires i <= ops.length
-        terminates by ops.length - i
-    {
+        terminates by ops.length - i {
         transition {
             i == ops.length ->
                 match last <= prior +| count {
@@ -6489,8 +6430,7 @@ public machine proves_dispatch_arrival(
         previous: u64,
         left: u64
     ) -> bool
-        terminates by left
-    {
+        terminates by left {
         mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: offset };
         let machine_id: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, @mutable pos);
         let header: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, @mutable pos);
@@ -6569,8 +6509,7 @@ public machine proves_dispatch_arrival(
         edge: u64,
         count: u64
     ) -> u64
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 || first >= table.rows.length || remaining > table.rows.length - first -> count,
             _ -> {
@@ -6675,8 +6614,7 @@ machine guard_from_transfers(
         remaining: u64,
         found: bool
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 -> found,
             body.first_block >= MAX_BLOCKS || remaining > MAX_BLOCKS - body.first_block -> false,
@@ -6723,8 +6661,7 @@ machine valid_guards(
     arguments: @[u64],
     guards: CrashGuards
 ) -> bool
-    requires block_slot < MAX_BLOCKS
-{
+    requires block_slot < MAX_BLOCKS {
     let row: ScalarBlock = table.rows[block_slot];
     mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: guards.offset };
     (guards.count == 1 && guard_from_transfers(table, body, arguments, row, guards.first)) || all(
@@ -6751,8 +6688,7 @@ machine valid_guards(
         remaining: u64
     ) -> bool
         requires block_slot < MAX_BLOCKS
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0 {
             true -> true,
             false -> {
@@ -6786,8 +6722,7 @@ machine check_values(
     index: u64
 ) -> bool
     requires index <= body.block_count
-    terminates by body.block_count - index
-{
+    terminates by body.block_count - index {
     transition {
         index == body.block_count -> true,
         body.first_block >= MAX_BLOCKS || index >= MAX_BLOCKS - body.first_block -> false,
@@ -6881,8 +6816,7 @@ machine valid_parameters(
     first_param: u64,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0 -> true,
         body.first_block >= MAX_BLOCKS || first_param >= MAX_BLOCK_PARAMS || remaining > MAX_BLOCK_PARAMS - first_param -> false,
@@ -6911,8 +6845,7 @@ public machine scalar_position(
     remaining: u64,
     position: u64
 ) -> u64
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0 -> position,
         slot >= records.count || slot >= records.rows.length -> 18446744073709551615u64,
@@ -6934,8 +6867,7 @@ machine valid_initializers(
     field: u64
 ) -> bool
     requires field <= op.argument_count
-    terminates by op.argument_count - field
-{
+    terminates by op.argument_count - field {
     let base: u64 = op.argument_start;
     transition {
         field == op.argument_count -> true,
@@ -6976,8 +6908,7 @@ public machine reserved_obligation(
         id: u64,
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 -> false,
             remaining > ops.length -> true,
@@ -7003,8 +6934,7 @@ machine valid_ops(
     index: u64,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0 -> true,
         index >= ops.length -> false,
@@ -7447,8 +7377,7 @@ machine read_formations(
         index: u64,
         previous: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 -> index == calls.length,
             _ -> {
@@ -7534,8 +7463,7 @@ machine validate_tails(
         index: u64
     ) -> bool
         requires index <= MAX_BLOCKS
-        terminates by MAX_BLOCKS - index
-    {
+        terminates by MAX_BLOCKS - index {
         transition {
             index == tails.count -> true,
             index >= MAX_BLOCKS -> false,
@@ -7566,8 +7494,7 @@ machine unique_edge_source(
     found: u64
 ) -> u64
     requires i <= MAX_BLOCKS
-    terminates by MAX_BLOCKS - i
-{
+    terminates by MAX_BLOCKS - i {
     transition {
         i == body.block_count -> found,
         i >= MAX_BLOCKS || body.first_block >= MAX_BLOCKS - i -> MAX_BLOCKS,
@@ -7600,8 +7527,7 @@ public machine signature_matches(
     i: u64
 ) -> bool
     requires i <= count
-    terminates by count - i
-{
+    terminates by count - i {
     transition {
         count != row.param_count -> false,
         i == count -> true,
@@ -7637,8 +7563,7 @@ machine order_call_sites(
     operations: u64
 ) -> u64
     requires index <= sites.length, operations <= index
-    terminates by sites.length - index
-{
+    terminates by sites.length - index {
     transition {
         sites.length > ids.length -> sites.length +| 1,
         index == sites.length ->
@@ -7674,8 +7599,7 @@ machine mark_blocking(
     index: u64
 ) -> bool
     requires index <= sites.length
-    terminates by sites.length - index
-{
+    terminates by sites.length - index {
     transition {
         index == sites.length -> true,
         !sites[index].may_block -> mark_blocking(sites, ids, split, blocking, index + 1),
@@ -7716,8 +7640,7 @@ machine formations(
     index: u64,
     previous: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0 || pos.offset >= bytes.length || bytes[pos.offset] != |formation|::TAG_CALL_SITE_OPERATION -> index == sites.length,
         _ -> {
@@ -7754,8 +7677,7 @@ machine matches_runtime_sites(
     native_admission: bool
 ) -> bool
     requires index <= ops.length
-    terminates by ops.length - index
-{
+    terminates by ops.length - index {
     transition {
         index >= ops.length -> matched == ids.length,
         !native_admission && ops[index].kind == SELECT_MACHINE -> false,
@@ -7812,8 +7734,7 @@ machine projected_loans(
     recursive: bool,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     let index: u64 = (actual.first as u64) +| (remaining -| 1);
     transition {
         remaining == 0 -> true,
@@ -8028,6 +7949,7 @@ public machine call_at(
             )
     }
 }
+
 // The field ranges are machine-local. Compare the actual declarations
 // in order, including signedness, without comparing their offsets.
 machine matching_record_results(
@@ -8050,8 +7972,7 @@ machine matching_record_results(
         expected: @[ScalarType],
         count: u64
     ) -> bool
-        terminates by count
-    {
+        terminates by count {
         transition {
             count == 0 -> true,
             count > actual.length || count > expected.length || !same_qualified_type(actual[count - 1], expected[count - 1]) -> false,
@@ -8075,8 +7996,7 @@ machine argument_types(
     arg_index: u64
 ) -> bool
     requires arg_index <= count
-    terminates by count - arg_index
-{
+    terminates by count - arg_index {
     transition {
         arg_index == count -> true,
         arg_index >= expected.length || arg_index >= arguments.length -> false,
@@ -8155,8 +8075,7 @@ machine projected_range(
     remaining: u64,
     accumulated: |ranges|::ScalarInterval
 ) -> |ranges|::ScalarInterval
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0 -> accumulated,
         remaining > body.layout.fields.length -> |ranges|::ScalarInterval { .. },
@@ -8269,8 +8188,7 @@ machine local_ranges(
     index: u64
 )
     requires index <= ops.length
-    terminates by ops.length - index
-{
+    terminates by ops.length - index {
     transition index < ops.length {
         false -> {},
         true -> {
@@ -8337,8 +8255,7 @@ machine coupled(
     current: |ranges|::ScalarInterval,
     remaining: u64
 ) -> |ranges|::ScalarInterval
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         !current.valid || remaining == 0 || remaining > facts.rows.length -> current,
         _ -> {
@@ -8380,8 +8297,7 @@ machine narrow(
     range: |ranges|::ScalarInterval,
     remaining: u64
 ) -> |ranges|::ScalarInterval
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         !range.valid || remaining == 0 -> range,
         remaining > facts.rows.length -> |ranges|::ScalarInterval { .. },
@@ -8460,8 +8376,7 @@ public machine guarded_range(
         wanted: BooleanGuard,
         remaining: u64
     ) -> |ranges|::ScalarInterval
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 || block >= MAX_BLOCKS || table.rows[block].id == body.entry_block -> current,
             _ -> {
@@ -8790,8 +8705,7 @@ machine proves_call(
     ops: @[ScalarOperation],
     at: u64
 ) -> bool
-    terminates by count
-{
+    terminates by count {
     transition {
         count == 0 -> true,
         count > callee.rows.length || at >= ops.length -> false,

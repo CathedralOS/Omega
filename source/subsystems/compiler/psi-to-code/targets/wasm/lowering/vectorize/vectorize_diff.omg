@@ -83,8 +83,7 @@ machine find_block_index_by_id(
 ) -> OptBlockIndex
     requires block_count <=
     blocks.length
-    ensures !result.found || result.index < block_count
-{
+    ensures !result.found || result.index < block_count {
     scan(blocks, block_count, target_id, 0u64)
 
     machine scan(
@@ -95,8 +94,7 @@ machine find_block_index_by_id(
     ) -> OptBlockIndex
         requires limit <= items.length && idx <= limit
         ensures !result.found || result.index < limit
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         transition idx >= limit {
             true -> OptBlockIndex { found: false, index: 0u64 },
             false -> {
@@ -114,8 +112,7 @@ machine find_boolean_constant(
     limit: u64,
     value_id: u64
 ) -> OptBool
-    requires limit <= ops.length
-{
+    requires limit <= ops.length {
     scan(ops, limit, value_id, 0u64)
 
     machine scan(
@@ -125,8 +122,7 @@ machine find_boolean_constant(
         idx: u64
     ) -> OptBool
         requires end <= items.length && idx <= end
-        terminates by end - idx
-    {
+        terminates by end - idx {
         transition idx >= end {
             true -> OptBool { found: false, value: false },
             false -> {
@@ -146,8 +142,7 @@ machine is_zero_int_constant(
     value_id: u64,
     signed_only: bool
 ) -> bool
-    requires limit <= ops.length
-{
+    requires limit <= ops.length {
     scan(ops, limit, value_id, signed_only, 0u64)
 
     machine scan(
@@ -158,8 +153,7 @@ machine is_zero_int_constant(
         idx: u64
     ) -> bool
         requires end <= items.length && idx <= end
-        terminates by end - idx
-    {
+        terminates by end - idx {
         transition idx >= end {
             true -> false,
             false -> {
@@ -179,8 +173,7 @@ machine min_u64(
     a: u64,
     b: u64
 ) -> u64
-    ensures result <= a && result <= b
-{
+    ensures result <= a && result <= b {
     match a <= b {
         true -> a,
         false -> b
@@ -191,8 +184,7 @@ machine resolve_comparison(
     body_ops: @[|ir|::AbstractOperationEntry],
     condition_id: u64
 ) -> ComparisonMatch
-    ensures result.consumed_start <= body_ops.length
-{
+    ensures result.consumed_start <= body_ops.length {
     step(body_ops, body_ops.length, condition_id, false, body_ops.length)
 
     machine step(
@@ -204,8 +196,7 @@ machine resolve_comparison(
     ) -> ComparisonMatch
         requires remaining <= ops.length && consumed_end <= ops.length
         ensures result.consumed_start <= ops.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> ComparisonMatch {
                     found: false,
@@ -295,8 +286,7 @@ machine scan_zero_prefix(
     ops: @[|ir|::AbstractOperationEntry],
     count: u64
 ) -> PrefixZeroScan
-    requires count <= ops.length
-{
+    requires count <= ops.length {
     step(ops, count, 0u64, false, 0u64)
 
     machine step(
@@ -307,8 +297,7 @@ machine scan_zero_prefix(
         zero_id: u64
     ) -> PrefixZeroScan
         requires limit <= items.length && idx <= limit
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         transition idx >= limit {
             true -> PrefixZeroScan { ok: true, has_zero: has_zero, zero_value_id: zero_id },
             false -> {
@@ -345,8 +334,7 @@ machine match_subtract_arm(
     bindings: @[|ir|::ScalarBinding],
     binding_count: u64
 ) -> SubtractArmMatch
-    requires op_count <= operations.length && binding_count <= bindings.length
-{
+    requires op_count <= operations.length && binding_count <= bindings.length {
     let jump_ok: bool = term.terminator_kind == |ir|::ADMIT_TERM_JUMP && term.true_target_block == expected_merge_id && term.edge_structural_arg_count == 0u64
         && term.scalar_edges.taken.count == 1u64;
     transition jump_ok {
@@ -411,8 +399,7 @@ machine match_identity_arm(
     bindings: @[|ir|::ScalarBinding],
     binding_count: u64
 ) -> IdentityArmMatch
-    requires binding_count <= bindings.length
-{
+    requires binding_count <= bindings.length {
     let ok: bool = block.operations_len == 0u64 && term.terminator_kind == |ir|::ADMIT_TERM_JUMP && term.true_target_block == expected_merge_id
         && term.edge_structural_arg_count == 0u64 && term.scalar_edges.taken.count == 1u64;
     transition ok {
@@ -448,8 +435,7 @@ machine match_diamond_patterns(
     bindings: @[|ir|::ScalarBinding],
     binding_count: u64
 ) -> DiamondMatchResult
-    requires op_count <= operations.length && binding_count <= bindings.length
-{
+    requires op_count <= operations.length && binding_count <= bindings.length {
     // Pattern 1: Ordered absolute difference `if a >= b { a - b } else { b - a }`.
     let ge_sub: SubtractArmMatch = match_subtract_arm(ge_block, ge_term, merge_block_id, operations, op_count, bindings, binding_count);
     let lt_sub: SubtractArmMatch = match_subtract_arm(lt_block, lt_term, merge_block_id, operations, op_count, bindings, binding_count);
@@ -534,8 +520,7 @@ public machine match_vectorize_diff_diamond(
 ) -> DiamondMatchResult
     requires block_count <=
     blocks.length && block_count <= terminators.length
-    requires op_count <= operations.length && binding_count <= bindings.length
-{
+    requires op_count <= operations.length && binding_count <= bindings.length {
     transition body_block_index < block_count {
         false -> no_diamond_match(),
         true -> {

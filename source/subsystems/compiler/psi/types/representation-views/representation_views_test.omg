@@ -17,8 +17,7 @@ public trait RepresentationViewsTests {
 public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap;
 
 public machine with_bufs<const Test: TestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: TestBufs;
     Test(@mutable bufs);
 }
@@ -26,8 +25,7 @@ public machine with_bufs<const Test: TestFn>()
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         _ -> {
@@ -87,8 +85,7 @@ public machine scalar_view_classify_and_width_test(
     bufs: @mutable TestBufs
 )
     satisfies RepresentationViewsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let t_bool: |sc|::ScalarTypeDesc = mk_bool();
     let t_u8: |sc|::ScalarTypeDesc = mk_int(false, 8u16);
     let t_i8: |sc|::ScalarTypeDesc = mk_int(true, 8u16);
@@ -129,8 +126,7 @@ public machine scalar_view_value_test(
     bufs: @mutable TestBufs
 )
     satisfies RepresentationViewsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let t_bool: |sc|::ScalarTypeDesc = mk_bool();
     let t_u8: |sc|::ScalarTypeDesc = mk_int(false, 8u16);
     let t_i8: |sc|::ScalarTypeDesc = mk_int(true, 8u16);
@@ -189,8 +185,7 @@ public machine declaration_resolution_test(
     bufs: @mutable TestBufs
 )
     satisfies RepresentationViewsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let t_bool: |sc|::ScalarTypeDesc = mk_bool();
     let t_f32: |sc|::ScalarTypeDesc = mk_f32();
 
@@ -216,8 +211,7 @@ public machine signed_input_uses_its_own_value(
     bufs: @mutable TestBufs
 )
     satisfies RepresentationViewsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let negative: |sc|::ScalarViewValue = |sc|::ScalarViewValue { present: true, kind: |sc|::SCALAR_INTEGER, i_val: -1i64, .. };
     let byte: |sc|::ScalarViewValue = |sc|::scalar_reference_view_value(mk_int(true, 8u16), mk_int(false, 8u16), negative);
     require_true(byte.present && byte.u_bits == 255u64);
@@ -237,8 +231,7 @@ public machine integer_views_check_the_source_before_conversion(
     bufs: @mutable TestBufs
 )
     satisfies RepresentationViewsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let large: |sc|::ScalarViewValue = |sc|::ScalarViewValue { present: true, kind: |sc|::SCALAR_INTEGER, u_bits: 257u64, .. };
     let byte: |sc|::ScalarTypeDesc = mk_int(false, 8u16);
     let signed: |sc|::ScalarTypeDesc = mk_int(true, 8u16);
@@ -262,8 +255,7 @@ public machine integer_view_endpoints(
     bufs: @mutable TestBufs
 )
     satisfies RepresentationViewsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     round_trip(1u16, 1u64, -1i64);
     round_trip(13u16, 4095u64, 4095i64);
     round_trip(13u16, 4096u64, -4096i64);
@@ -276,8 +268,7 @@ public machine integer_view_endpoints(
         raw: u64,
         expected: i64
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         let unsigned: |sc|::ScalarTypeDesc = mk_int(false, bits);
         let signed: |sc|::ScalarTypeDesc = mk_int(true, bits);
         let word: |sc|::ScalarViewValue = |sc|::ScalarViewValue { present: true, kind: |sc|::SCALAR_INTEGER, u_bits: raw, .. };
@@ -292,8 +283,7 @@ public machine test_wired_representation_views_entrypoints(
     bufs: @mutable TestBufs
 )
     satisfies RepresentationViewsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let u32_desc: |sc|::ScalarTypeDesc = mk_int(false, 32u16);
     let i32_desc: |sc|::ScalarTypeDesc = mk_int(true, 32u16);
     require_true(|sc|::scalar_type_eq(u32_desc, u32_desc));

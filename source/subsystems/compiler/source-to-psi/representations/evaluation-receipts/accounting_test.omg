@@ -9,8 +9,7 @@ public data AccountingTestBufs {
 public data AccountingTestFn = machine(bufs: @mutable AccountingTestBufs) crashes? Trap;
 
 public machine with_accounting_bufs<const Test: AccountingTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: AccountingTestBufs;
     Test(@mutable bufs);
 }
@@ -25,8 +24,7 @@ public trait EvaluationReceiptsTests {
 machine require_ok(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         _ -> {
@@ -126,8 +124,7 @@ public machine test_receipt_charge_validation_and_site_checks(
     bufs: @mutable AccountingTestBufs
 )
     satisfies EvaluationReceiptsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |acc|::accounting_init(@mutable bufs.acc_a);
     let ok_inv: |acc|::PureEvaluationReceipt = make_receipt(|acc|::REC_KIND_INVOCATION, 1u64, |acc|::OUTCOME_MATERIALIZED, true, 500u64, false, 0u64);
     require_ok(|acc|::receipt_validate_charge(@ok_inv) == |acc|::CHARGE_OK);
@@ -192,8 +189,7 @@ public machine test_constant_inputs_reaches_and_release(
     bufs: @mutable AccountingTestBufs
 )
     satisfies EvaluationReceiptsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |acc|::accounting_init(@mutable bufs.acc_a);
     let rec_const: |acc|::PureEvaluationReceipt = make_receipt(|acc|::REC_KIND_INVOCATION, 10u64, |acc|::OUTCOME_MATERIALIZED, true, 120u64, true, 777u64);
     require_ok(|acc|::accounting_require_constant_input(@bufs.acc_a, @rec_const) == |acc|::CHARGE_ERR_CONSTANT_INPUT_MISSING);
@@ -252,8 +248,7 @@ public machine test_accounting_append_dedup_and_order(
     bufs: @mutable AccountingTestBufs
 )
     satisfies EvaluationReceiptsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |acc|::accounting_init(@mutable bufs.acc_a);
     |acc|::accounting_init(@mutable bufs.acc_b);
 
@@ -293,8 +288,7 @@ machine fill_constant_tables_reverse(
 )
     requires current_id >= min_id && min_id >= 1u64 && current_id <= 32u64
     terminates by current_id - min_id
-    crashes? Trap
-{
+    crashes? Trap {
     let key: |acc|::SymbolKey = |acc|::SymbolKey { arena_index: current_id as u32, generation: 1u32 };
     let reached: [|acc|::SymbolKey; 1] = [|acc|::SymbolKey { arena_index: (current_id + 100u64) as u32, generation: 1u32 }];
     require_ok(|acc|::accounting_record_constant_input(acc, current_id * 10u64));
@@ -309,8 +303,7 @@ public machine test_constant_tables_promote_past_inline_threshold(
     bufs: @mutable AccountingTestBufs
 )
     satisfies EvaluationReceiptsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |acc|::accounting_init(@mutable bufs.acc_a);
     fill_constant_tables_reverse(@mutable bufs.acc_a, 24u64, 1u64);
     require_ok(bufs.acc_a.const_input_promoted && bufs.acc_a.const_input_count == 24u64);
@@ -363,8 +356,7 @@ machine fill_unbounded_inputs_and_reaches(
         && reach_cursor.count <= reach_lens.length
         && reach_cursor.pool_len <= reach_pool.length
     terminates by count - idx
-    crashes? Trap
-{
+    crashes? Trap {
     transition idx < count {
         false -> {},
         true -> {
@@ -410,8 +402,7 @@ machine fill_unbounded_receipts(
     requires cursor.count <= receipts.length && idx <= count && count <= 128u64
     ensures cursor.count <= receipts.length
     terminates by count - idx
-    crashes? Trap
-{
+    crashes? Trap {
     transition idx < count {
         false -> {},
         true -> {
@@ -435,8 +426,7 @@ machine fill_attr_ones(
     count: u64
 )
     requires idx <= count && count <= attrs.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -450,8 +440,7 @@ public machine test_unbounded_accounting_slices_over_64(
     bufs: @mutable AccountingTestBufs
 )
     satisfies EvaluationReceiptsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Validate a receipt with 70 attribution rows (exceeding legacy MAX_ATTR_ROWS = 16).
     mutable attrs: [u64; 70];
     fill_attr_ones(@mutable attrs[..], 0u64, 70u64);

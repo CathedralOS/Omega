@@ -19,8 +19,7 @@ machine sha512_rotate(
     x: u64,
     bits: u64
 ) -> u64
-    requires bits >= 1u64 && bits <= 63u64
-{
+    requires bits >= 1u64 && bits <= 63u64 {
     let xw: u64 in |np|::Wrapping = x as + |np|::Wrapping;
     let lo: u64 in |np|::Wrapping = xw >>(bits as + |np|::Wrapping);
     let hi: u64 in |np|::Wrapping = xw << ((64u64 - bits) as + |np|::Wrapping);
@@ -42,8 +41,7 @@ machine sha512_input_byte(
         && c.length <= 1048576u64
         && total == a.length + b.length + c.length
         && block <= 1048576u64
-        && i < 128u64
-{
+        && i < 128u64 {
     let pos: u64 = block * 128u64 + i;
     let ab: u64 = a.length + b.length;
     transition {
@@ -62,8 +60,7 @@ machine sha512_full_word(
     src: @[u8],
     off: u64
 ) -> u64
-    requires off <= 134217855u64 && off + 8u64 <= src.length
-{
+    requires off <= 134217855u64 && off + 8u64 <= src.length {
     ((src[off] as u64) << 56u64) | ((src[off + 1u64] as u64) << 48u64) | ((src[off + 2u64] as u64) << 40u64) | ((src[off + 3u64] as u64) << 32u64) | ((src[off + 4u64] as u64) << 24u64) | ((src[off + 5u64] as u64) << 16u64) | ((src[off + 6u64] as u64) << 8u64) | (src[off + 7u64] as u64)
 }
 
@@ -81,8 +78,7 @@ machine sha512_word(
         && c.length <= 1048576u64
         && total == a.length + b.length + c.length
         && block <= 1048576u64
-        && slot < 16u64
-{
+        && slot < 16u64 {
     let base: u64 = slot * 8u64;
     let pos: u64 = block * 128u64 + base;
     let ab: u64 = a.length + b.length;
@@ -121,8 +117,7 @@ machine sha512_words(
         && total == a.length + b.length + c.length
         && block <= 1048576u64
         && slot <= 16u64
-    terminates by 16u64 - slot
-{
+    terminates by 16u64 - slot {
     transition (slot < 16u64) {
         true -> {
             w[slot] = sha512_word(a, b, c, total, block, blocks, slot);
@@ -137,8 +132,7 @@ machine sha512_expand(
     i: u64
 )
     requires i <= 80u64
-    terminates by 80u64 - i
-{
+    terminates by 80u64 - i {
     transition (i >= 16u64 && i < 80u64) {
         true -> {
             let x: u64 = w[i - 15u64];
@@ -160,8 +154,7 @@ machine sha512_rounds(
     i: u64
 )
     requires i <= 80u64
-    terminates by 80u64 - i
-{
+    terminates by 80u64 - i {
     transition (i + 8u64 <= 80u64) {
         true -> {
             mutable a: u64 = v[0];
@@ -245,8 +238,7 @@ machine sha512_blocks(
     blocks: u64
 )
     requires a.length <= 1048576u64 && b.length <= 1048576u64 && c.length <= 1048576u64 && total == a.length + b.length + c.length && block <= 1048577u64
-    terminates by 1048577u64 - block
-{
+    terminates by 1048577u64 - block {
     transition (block < blocks && block <= 1048576u64) {
         true -> {
             mutable w: [u64; 80];
@@ -273,8 +265,7 @@ public machine sha512_3(
     b: @[u8],
     c: @[u8]
 ) -> [u64; 8]
-    requires a.length <= 1048576u64 && b.length <= 1048576u64 && c.length <= 1048576u64
-{
+    requires a.length <= 1048576u64 && b.length <= 1048576u64 && c.length <= 1048576u64 {
     let k: [u64; 80] = [
         0x428a2f98d728ae22u64,
         0x7137449123ef65cdu64,
@@ -386,8 +377,7 @@ machine sha512_words_to_bytes(
     idx: u64
 )
     requires idx <= 64u64
-    terminates by 64u64 - idx
-{
+    terminates by 64u64 - idx {
     transition (idx < 64u64) {
         true -> {
             let word: u64 = h[idx / 8u64];
@@ -403,8 +393,7 @@ public machine digest(
     message: @[u8],
     output: @mutable [u8; 64]
 )
-    requires message.length <= 1048576u64
-{
+    requires message.length <= 1048576u64 {
     let empty: [u8; 0] = [];
     let words: [u64; 8] = sha512_3(message, @empty[..], @empty[..]);
     words_to_bytes(@words, output);

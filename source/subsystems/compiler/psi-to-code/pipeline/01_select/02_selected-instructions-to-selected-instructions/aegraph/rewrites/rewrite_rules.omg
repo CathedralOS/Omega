@@ -383,8 +383,7 @@ machine rewrite_add_fuse_loop(
     visited: u64
 ) -> EmitCounts
     requires visited <= nodes.length
-    terminates by nodes.length - visited
-{
+    terminates by nodes.length - visited {
     transition nid == |cap|::EMPTY_ID || visited >= nodes.length || nid >= nodes.length || nid >= node_next.length {
         true -> counts,
         false -> {
@@ -491,8 +490,7 @@ machine rewrite_shifted_sub_loop(
     visited: u64
 ) -> EmitCounts
     requires visited <= nodes.length
-    terminates by nodes.length - visited
-{
+    terminates by nodes.length - visited {
     transition !enabled || nid == |cap|::EMPTY_ID || visited >= nodes.length || nid >= nodes.length || nid >= node_next.length {
         true -> counts,
         false -> {
@@ -737,8 +735,7 @@ machine fuse_add_shifted_left_loop(
     visited: u64
 ) -> EmitCounts
     requires visited <= nodes.length
-    terminates by nodes.length - visited
-{
+    terminates by nodes.length - visited {
     transition nid == |cap|::EMPTY_ID || visited >= nodes.length || nid >= nodes.length || nid >= node_next.length {
         true -> counts,
         false -> {
@@ -977,8 +974,7 @@ machine fuse_shift_chain_loop(
     visited: u64
 ) -> EmitCounts
     requires visited <= nodes.length
-    terminates by nodes.length - visited
-{
+    terminates by nodes.length - visited {
     transition nid == |cap|::EMPTY_ID || visited >= nodes.length || nid >= nodes.length || nid >= node_next.length {
         true -> counts,
         false -> {
@@ -1058,8 +1054,7 @@ machine fuse_shrs_chain_loop(
     visited: u64
 ) -> EmitCounts
     requires visited <= nodes.length
-    terminates by nodes.length - visited
-{
+    terminates by nodes.length - visited {
     transition nid == |cap|::EMPTY_ID || visited >= nodes.length || nid >= nodes.length || nid >= node_next.length {
         true -> counts,
         false -> {
@@ -1290,8 +1285,7 @@ machine shifted_bitwise_loop(
     visited: u64
 ) -> EmitCounts
     requires visited <= nodes.length
-    terminates by nodes.length - visited
-{
+    terminates by nodes.length - visited {
     transition nid == |cap|::EMPTY_ID || visited >= nodes.length || nid >= nodes.length || nid >= node_next.length {
         true -> counts,
         false -> {
@@ -1329,8 +1323,7 @@ machine double_not_loop(
     visited: u64
 ) -> EmitCounts
     requires visited <= nodes.length
-    terminates by nodes.length - visited
-{
+    terminates by nodes.length - visited {
     transition nid == |cap|::EMPTY_ID || visited >= nodes.length || nid >= nodes.length || nid >= node_next.length {
         true -> counts,
         false -> {
@@ -1374,8 +1367,7 @@ machine fuse_extract_bits_loop(
     visited: u64
 ) -> EmitCounts
     requires visited <= nodes.length
-    terminates by nodes.length - visited
-{
+    terminates by nodes.length - visited {
     transition nid == |cap|::EMPTY_ID || visited >= nodes.length || nid >= nodes.length || nid >= node_next.length {
         true -> counts,
         false -> {
@@ -1402,8 +1394,7 @@ machine bypass_inner_extension_loop(
     visited: u64
 ) -> EmitCounts
     requires visited <= nodes.length
-    terminates by nodes.length - visited
-{
+    terminates by nodes.length - visited {
     transition nid == |cap|::EMPTY_ID || visited >= nodes.length || nid >= nodes.length || nid >= node_next.length {
         true -> counts,
         false -> {
@@ -1696,8 +1687,7 @@ machine fuse_vec_mla_loop(
     visited: u64
 ) -> EmitCounts
     requires visited <= nodes.length
-    terminates by nodes.length - visited
-{
+    terminates by nodes.length - visited {
     transition nid == |cap|::EMPTY_ID || visited >= nodes.length || nid >= nodes.length || nid >= node_next.length {
         true -> counts,
         false -> {
@@ -1740,8 +1730,7 @@ machine fuse_sra_narrow_loop(
     visited: u64
 ) -> EmitCounts
     requires visited <= nodes.length
-    terminates by nodes.length - visited
-{
+    terminates by nodes.length - visited {
     transition nid == |cap|::EMPTY_ID || visited >= nodes.length || nid >= nodes.length || nid >= node_next.length {
         true -> counts,
         false -> {
@@ -2009,8 +1998,7 @@ machine match_widen_lo_loop(
     visited: u64
 ) -> u64
     requires visited <= nodes.length
-    terminates by nodes.length - visited
-{
+    terminates by nodes.length - visited {
     transition l_nid == |cap|::EMPTY_ID || visited >= nodes.length || l_nid >= nodes.length || l_nid >= node_next.length {
         true -> |cap|::EMPTY_ID,
         false -> {
@@ -2037,8 +2025,7 @@ machine match_widen_hi_loop(
     visited: u64
 ) -> u64
     requires visited <= nodes.length
-    terminates by nodes.length - visited
-{
+    terminates by nodes.length - visited {
     transition h_nid == |cap|::EMPTY_ID || visited >= nodes.length || h_nid >= nodes.length || h_nid >= node_next.length {
         true -> |cap|::EMPTY_ID,
         false -> {
@@ -2108,8 +2095,7 @@ machine narrow_pack_lo_loop(
     visited: u64
 ) -> EmitCounts
     requires visited <= nodes.length
-    terminates by nodes.length - visited
-{
+    terminates by nodes.length - visited {
     transition l_nid == |cap|::EMPTY_ID || visited >= nodes.length || l_nid >= nodes.length || l_nid >= node_next.length {
         true -> counts,
         false -> {
@@ -2132,8 +2118,7 @@ machine narrow_pack_hi_loop(
     visited: u64
 ) -> EmitCounts
     requires visited <= nodes.length
-    terminates by nodes.length - visited
-{
+    terminates by nodes.length - visited {
     transition h_nid == |cap|::EMPTY_ID || visited >= nodes.length || h_nid >= nodes.length || h_nid >= node_next.length {
         true -> counts,
         false -> {

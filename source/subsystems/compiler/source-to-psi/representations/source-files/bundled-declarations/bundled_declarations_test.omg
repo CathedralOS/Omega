@@ -24,8 +24,7 @@ public trait BundledDeclarationsTests {
 public data BundledTestFn = machine(bufs: @mutable BundledTestBufs) crashes? Trap;
 
 public machine with_bundled_bufs<const Test: BundledTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: BundledTestBufs;
     Test(@mutable bufs);
 }
@@ -34,8 +33,7 @@ machine assert_true(
     cond: bool
 )
     ensures cond
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         _ -> {
@@ -48,8 +46,7 @@ machine verify_classifier(
     declaration: @[u8],
     expected: u8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "// bundled core fixture\n";
     let result: |cv|::CoreVocabularyResult = |bd|::classify_core_vocabulary("numeric/integer.omg", declaration, source, source);
     assert_true(result.found && result.vocab.tag == |cv|::CV_INTEGER_CARRIER && result.vocab.sub == expected);
@@ -60,8 +57,7 @@ machine verify_classifier(
 machine verify_service_vocab(
     v: |cv|::CoreVocabulary
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let coord: |cv|::BundledDeclarationCoord = |cv|::core_vocabulary_bundled_file(v);
     assert_true(coord.found);
     let file: @[u8] = |bf|::bundled_file_core_relative_path(coord.bundled_file);
@@ -88,8 +84,7 @@ public machine test_core_services_require_exact_bundled_declaration(
     bufs: @mutable BundledTestBufs
 )
     satisfies BundledDeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     verify_fs_loop(0u8);
     verify_net_loop(0u8);
     verify_service_vocab(|cv|::core_vocabulary_new(|cv|::CV_UNSAFE_SERVICE, 0u8));
@@ -129,8 +124,7 @@ public machine test_core_services_require_exact_bundled_declaration(
     )
         requires i <= 6u8
         crashes? Trap
-        terminates by 6u8 - i
-    {
+        terminates by 6u8 - i {
         transition i < 6u8 {
             true -> {
                 verify_service_vocab(|cv|::core_vocabulary_new(|cv|::CV_FILESYSTEM_SERVICE, i));
@@ -145,8 +139,7 @@ public machine test_core_services_require_exact_bundled_declaration(
     )
         requires i <= 6u8
         crashes? Trap
-        terminates by 6u8 - i
-    {
+        terminates by 6u8 - i {
         transition i < 6u8 {
             true -> {
                 verify_service_vocab(|cv|::core_vocabulary_new(|cv|::CV_NETWORK_SERVICE, i));
@@ -163,8 +156,7 @@ public machine test_core_vocabulary_rows_and_sources(
     bufs: @mutable BundledTestBufs
 )
     satisfies BundledDeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let src: [u8; 16] = "// core source\n\0";
     let edited: [u8; 6] = "edited";
 
@@ -233,8 +225,7 @@ public machine test_sealed_intrinsics_recognition_and_rejection(
     bufs: @mutable BundledTestBufs
 )
     satisfies BundledDeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let src: [u8; 16] = "// sealed src!\n\0";
     let edited: [u8; 17] = "// sealed src!\n\0 ";
 
@@ -332,8 +323,7 @@ public machine test_wired_all_bundled_declarations_entrypoints(
     bufs: @mutable BundledTestBufs
 )
     satisfies BundledDeclarationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // bundled_declarations.omg through facade
     assert_true(|bd|::foundation_bytes().length > 0u64);
     assert_true(|bd|::float_operations_path().length > 0u64);

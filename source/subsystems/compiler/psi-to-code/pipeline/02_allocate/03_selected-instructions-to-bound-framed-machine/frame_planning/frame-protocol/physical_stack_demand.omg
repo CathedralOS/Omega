@@ -192,8 +192,7 @@ machine binary_search_u32_span(
 ) -> bool
     requires lo <= sorted.length
     requires span <= sorted.length - lo
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> false,
         false -> {
@@ -227,8 +226,7 @@ machine lower_bound_contract_span(
 ) -> u64
     requires lo <= contracts.length
     requires span <= contracts.length - lo
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> lo,
         false -> {
@@ -257,8 +255,7 @@ machine u32_slice_is_sorted_loop(
 ) -> bool
     requires idx <= count
     requires count <= slice.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> true,
         false -> {
@@ -275,8 +272,7 @@ machine u32_slice_is_sorted(
     count: u64,
     slice: @[u32]
 ) -> bool
-    requires count <= slice.length
-{
+    requires count <= slice.length {
     match count <= 1u64 {
         true -> true,
         false -> u32_slice_is_sorted_loop(1u64, count, slice[0u64], slice)
@@ -291,8 +287,7 @@ machine contains_u32_linear(
 ) -> bool
     requires idx <= count
     requires count <= slice.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> false,
         false ->
@@ -309,8 +304,7 @@ machine contains_reached_machine(
     needle: u32,
     slice: @[u32]
 ) -> bool
-    requires count <= slice.length
-{
+    requires count <= slice.length {
     match count == 0u64 {
         true -> false,
         false ->
@@ -331,8 +325,7 @@ machine contracts_are_sorted_loop(
     requires idx <= count
     requires start <= contracts.length
     requires count <= contracts.length - start
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> true,
         false -> {
@@ -351,8 +344,7 @@ machine contracts_are_sorted(
     contracts: @[CallContractRow]
 ) -> bool
     requires start <= contracts.length
-    requires count <= contracts.length - start
-{
+    requires count <= contracts.length - start {
     match count <= 1u64 {
         true -> true,
         false -> contracts_are_sorted_loop(0u64, count, start, 0u32, contracts)
@@ -369,8 +361,7 @@ machine find_contract_linear(
     requires idx <= count
     requires start <= contracts.length
     requires count <= contracts.length - start
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> FindU64 { found: false, index: 0u64 },
         false -> {
@@ -391,8 +382,7 @@ machine find_contract_for_inst(
     contracts: @[CallContractRow]
 ) -> FindU64
     requires start <= contracts.length
-    requires count <= contracts.length - start
-{
+    requires count <= contracts.length - start {
     match count == 0u64 {
         true -> FindU64 { found: false, index: 0u64 },
         false ->
@@ -424,8 +414,7 @@ machine functions_are_sorted_loop(
 ) -> bool
     requires idx <= count
     requires count <= functions.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> true,
         false -> {
@@ -442,8 +431,7 @@ machine functions_are_sorted(
     count: u64,
     functions: @[StackFunctionIn]
 ) -> bool
-    requires count <= functions.length
-{
+    requires count <= functions.length {
     match count <= 1u64 {
         true -> true,
         false -> functions_are_sorted_loop(1u64, count, functions[0u64].machine_id, functions)
@@ -458,8 +446,7 @@ machine binary_search_function_machine_span(
 ) -> bool
     requires lo <= functions.length
     requires span <= functions.length - lo
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> false,
         false -> {
@@ -492,8 +479,7 @@ machine has_function_machine(
 ) -> bool
     requires i <= count
     requires count <= functions.length
-    terminates by count - i
-{
+    terminates by count - i {
     match i >= count {
         true -> false,
         false -> {
@@ -512,8 +498,7 @@ machine lookup_has_function_machine(
     machine_id: u32,
     functions: @[StackFunctionIn]
 ) -> bool
-    requires count <= functions.length
-{
+    requires count <= functions.length {
     let one_based_hit: bool = match machine_id > 0u32 {
         true -> {
             let probe: u64 = (machine_id - 1u32) as u64;
@@ -547,8 +532,7 @@ machine roster_contains_inst(
     requires i <= count
     requires insts_start <= all_insts.length
     requires count <= all_insts.length - insts_start
-    terminates by count - i
-{
+    terminates by count - i {
     match i >= count {
         true -> false,
         false -> {
@@ -570,8 +554,7 @@ machine roster_has_cpu_feature_probe(
     requires i <= count
     requires insts_start <= all_insts.length
     requires count <= all_insts.length - insts_start
-    terminates by count - i
-{
+    terminates by count - i {
     match i >= count {
         true -> false,
         false -> {
@@ -595,8 +578,7 @@ machine find_callable_invocation(
 ) -> FindU64
     requires i <= count
     requires count <= invocations.length
-    terminates by count - i
-{
+    terminates by count - i {
     match i >= count {
         true -> FindU64 { found: false, index: 0u64 },
         false -> {
@@ -630,8 +612,7 @@ machine emit_callable_targets(
     requires t_count <= callable_targets.length - targets_start
     requires calls_cursor <= out_calls.length
     requires fn_count <= functions.length
-    terminates by t_count - t_idx
-{
+    terminates by t_count - t_idx {
     match t_idx >= t_count {
         true -> InstScanResult {
                 status: STACK_OK,
@@ -715,8 +696,7 @@ machine scan_function_insts(
     requires fn_count <= functions.length
     requires reached_count <= reached_machines.length
     requires inv_count <= invocations.length
-    terminates by count - i
-{
+    terminates by count - i {
     match i >= count {
         true -> InstScanResult {
                 status: STACK_OK,
@@ -932,8 +912,7 @@ machine handle_callable_call_inst(
     requires fn_count <= functions.length
     requires reached_count <= reached_machines.length
     requires inv_count <= invocations.length
-    terminates by count - i
-{
+    terminates by count - i {
     let matches_callable: bool = c.target_kind == CONTRACT_TARGET_CALLABLE && c.contract_id == selected_contract;
     match !matches_callable {
         true -> InstScanResult {
@@ -1102,8 +1081,7 @@ machine filter_foreign_callbacks(
     requires cb_start <= all_callbacks.length
     requires count <= all_callbacks.length - cb_start
     requires out_cursor <= out_callbacks.length
-    terminates by count - i
-{
+    terminates by count - i {
     match i >= count {
         true -> FindU64 { found: true, index: out_cursor },
         false -> {
@@ -1147,8 +1125,7 @@ machine scan_foreign_calls(
     requires insts_count <= all_insts.length - insts_start
     requires foreign_cursor <= out_foreign.length
     requires cb_cursor <= out_callbacks.length
-    terminates by count - i
-{
+    terminates by count - i {
     match i >= count {
         true -> ForeignScanResult {
                 status: STACK_OK,
@@ -1278,8 +1255,7 @@ machine project_functions_loop(
     requires cb_cursor <= out_callbacks.length
     requires reached_count <= reached_machines.length
     requires inv_count <= invocations.length
-    terminates by fn_count - fn_idx
-{
+    terminates by fn_count - fn_idx {
     match fn_idx >= fn_count {
         true ->
             PhysicalStackPlanResult {
@@ -1495,8 +1471,7 @@ public machine plan_physical_stack_program_for_entry(
     requires fn_count <= functions.length
     requires fn_count <= out_functions.length
     requires reached_count <= reached_machines.length
-    requires inv_count <= invocations.length
-{
+    requires inv_count <= invocations.length {
     match !has_invocation_ctx {
         true ->
             PhysicalStackPlanResult {

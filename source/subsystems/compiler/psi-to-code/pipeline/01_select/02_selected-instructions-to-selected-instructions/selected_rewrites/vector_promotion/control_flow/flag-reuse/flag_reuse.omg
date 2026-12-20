@@ -22,8 +22,7 @@ machine clear_u8_val(
     elem_index: u64
 ) -> u64
     requires elem_index <= buf.length
-    terminates by buf.length - elem_index
-{
+    terminates by buf.length - elem_index {
     transition elem_index >= buf.length {
         true -> 0u64,
         false -> {
@@ -39,8 +38,7 @@ machine clear_bool_limit(
     limit: u64
 ) -> u64
     requires elem_index <= buf.length
-    terminates by buf.length - elem_index
-{
+    terminates by buf.length - elem_index {
     transition elem_index >= limit || elem_index >= buf.length {
         true -> 0u64,
         false -> {
@@ -143,8 +141,7 @@ machine scan_flag_consumers_loop(
     t_len: u64
 ) -> ConsumerScan
     requires scan_index <= insts.length
-    terminates by insts.length - scan_index
-{
+    terminates by insts.length - scan_index {
     transition scan_index >= inst_count || scan_index >= insts.length {
         true -> ConsumerScan { can_fold: true, hit_flag_write: false, target_len: t_len },
         false -> {
@@ -246,8 +243,7 @@ machine apply_select_targets_loop(
     target_index: u64
 ) -> u64
     requires target_index <= targets.length
-    terminates by targets.length - target_index
-{
+    terminates by targets.length - target_index {
     transition target_index >= t_len || target_index >= targets.length {
         true -> 0u64,
         false -> {
@@ -443,8 +439,7 @@ machine forward_scan_loop(
     st: PassState
 ) -> PassState
     requires inst_index <= insts.length
-    terminates by insts.length - inst_index
-{
+    terminates by insts.length - inst_index {
     transition inst_index >= inst_count || inst_index >= insts.length || inst_index >= delete_flags.length {
         true -> st,
         false -> {
@@ -634,8 +629,7 @@ machine has_later_kept(
     limit: u64
 ) -> bool
     requires flag_index <= delete_flags.length
-    terminates by delete_flags.length - flag_index
-{
+    terminates by delete_flags.length - flag_index {
     transition flag_index >= limit || flag_index >= delete_flags.length {
         true -> false,
         false -> {
@@ -676,8 +670,7 @@ machine backward_dce_loop(
     use_counts: @mutable [u64],
     delete_flags: @mutable [bool]
 ) -> u64
-    terminates by rem
-{
+    terminates by rem {
     transition rem == 0u64 {
         true -> 0u64,
         false -> {
@@ -726,8 +719,7 @@ machine compact_insts_loop(
     write_index: u64
 ) -> u64
     requires read_index <= insts.length
-    terminates by insts.length - read_index
-{
+    terminates by insts.length - read_index {
     transition read_index >= inst_count || read_index >= insts.length || read_index >= delete_flags.length {
         true -> write_index,
         false -> {
@@ -766,8 +758,7 @@ machine backward_dead_compare_loop(
     delete_flags: @mutable [bool],
     flags_live: bool
 ) -> u64
-    terminates by rem
-{
+    terminates by rem {
     transition rem == 0u64 {
         true -> 0u64,
         false -> {
@@ -817,8 +808,7 @@ machine account_spill_vreg_uses_loop(
     all_ok: bool
 ) -> bool
     requires idx <= spill_vregs.length
-    terminates by spill_vregs.length - idx
-{
+    terminates by spill_vregs.length - idx {
     transition idx >= spill_vregs.length {
         true -> all_ok,
         false -> {

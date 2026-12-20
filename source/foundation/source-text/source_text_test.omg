@@ -18,8 +18,7 @@ public trait SourceTextTests {
 public data SourceTextTestFn = machine(bufs: @mutable SourceTextTestBufs) crashes? Trap;
 
 public machine with_source_text_bufs<const Test: SourceTextTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: SourceTextTestBufs;
     Test(@mutable bufs);
 }
@@ -27,17 +26,17 @@ public machine with_source_text_bufs<const Test: SourceTextTestFn>()
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -51,6 +50,7 @@ machine bytes_equal(
         true -> loop_cmp(left, right, left_len, 0),
         _ -> false
     }
+
     machine loop_cmp(
         left: @[u8],
         right: @[u8],
@@ -58,8 +58,7 @@ machine bytes_equal(
         byte_index: u64
     ) -> bool
         requires compare_len <= left.length && compare_len <= right.length && byte_index <= compare_len
-        terminates by compare_len - byte_index
-    {
+        terminates by compare_len - byte_index {
         transition byte_index < compare_len {
             true ->
                 match left[byte_index] == right[byte_index] {
@@ -75,8 +74,7 @@ public machine test_span_and_source_span_constructors(
     bufs: @mutable SourceTextTestBufs
 )
     satisfies SourceTextTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let s1: |st|::Span = |st|::span_new(7, 12);
     let s2: |st|::Span = |st|::span_new(7, 12);
     let s3: |st|::Span = |st|::span_new(12, 7);
@@ -100,8 +98,7 @@ public machine test_source_position_utf8_and_multiline(
     bufs: @mutable SourceTextTestBufs
 )
     satisfies SourceTextTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // "é\nx" = [0xC3, 0xA9, 0x0A, 0x78]
     let text: [u8; 4] = [195u8, 169u8, 10u8, 120u8];
     let at_start: |st|::SourcePosition = |st|::source_position_of(@text[..], 0);
@@ -151,8 +148,7 @@ public machine test_byte_view_equality_independent_of_owner_and_offset(
     bufs: @mutable SourceTextTestBufs
 )
     satisfies SourceTextTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let storage: [u8; 4] = [9u8, 0u8, 255u8, 8u8];
     let separate_buf: [u8; 2] = [0u8, 255u8];
 
@@ -178,8 +174,7 @@ public machine test_display_literal_bytes_escapes_and_bounds(
     bufs: @mutable SourceTextTestBufs
 )
     satisfies SourceTextTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Empty input -> "\"\""
     let empty_storage: [u8; 1] = [0u8];
     let expected_empty: [u8; 2] = "\"\"";
@@ -219,8 +214,7 @@ public machine test_every_byte_fits_its_quoted_width_without_partial_writes(
     buffers: @mutable SourceTextTestBufs
 )
     satisfies SourceTextTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     check_byte(@mutable buffers.out, 0u8)
 
     machine check_byte(
@@ -228,8 +222,7 @@ public machine test_every_byte_fits_its_quoted_width_without_partial_writes(
         byte: u8
     )
         terminates by 255u8 - byte
-        crashes? Trap
-    {
+        crashes? Trap {
         let input: [u8; 1] = [byte];
         let length: u64 = |st|::display_literal_bytes_len(@input[..]);
         match length >= 3u64 && length <= 6u64 {
@@ -270,8 +263,7 @@ public machine test_utf8_validation_and_write_escaped_bytes(
     bufs: @mutable SourceTextTestBufs
 )
     satisfies SourceTextTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Positive UTF-8: empty, ASCII, 2/3/4-byte scalars, and valid sub-range.
     let valid_all: [u8; 10] = [
         97u8,
@@ -333,8 +325,7 @@ public machine test_utf8_validation_and_write_escaped_bytes(
 machine verify_cursor_matches_every_offset(
     sample: @[u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     mutable cursor: |st|::LineCursor = |st|::line_cursor_new();
     let last_offset: u64 = match sample.length <= 18446744073709551613u64 {
         true -> sample.length + 2u64,
@@ -360,8 +351,7 @@ machine verify_cursor_matches_every_offset(
     )
         requires offset <= limit
         terminates by limit - offset
-        crashes? Trap
-    {
+        crashes? Trap {
         let actual: |st|::SourcePosition = |st|::line_cursor_advance_to(cursor, source, offset);
         let lookup: |st|::SourcePosition = |st|::source_position_of(source, offset);
         let parser_position: |st|::SourcePosition = |st|::line_column_at_offset(source, offset);
@@ -382,8 +372,7 @@ machine check_position(
     line: u64,
     column: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let incremental: |st|::SourcePosition = |st|::line_cursor_advance_to(cursor, source, offset);
     let lookup: |st|::SourcePosition = |st|::source_position_of(source, offset);
     let parser_position: |st|::SourcePosition = |st|::line_column_at_offset(source, offset);
@@ -396,8 +385,7 @@ public machine test_cursor_counts_scalar_starts_on_rewinds_and_repeated_offsets(
     bufs: @mutable SourceTextTestBufs
 )
     satisfies SourceTextTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // A four-byte scalar, CRLF, an ASCII letter, a combining accent and LF.
     let sample: [u8; 10] = [
         240u8,
@@ -433,8 +421,7 @@ public machine test_line_cursor_matches_source_position_across_utf8_and_rewinds(
     bufs: @mutable SourceTextTestBufs
 )
     satisfies SourceTextTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     verify_cursor_matches_every_offset("");
     verify_cursor_matches_every_offset("abc");
     let accented: [u8; 4] = [0xC3u8, 0xA9u8, 10u8, 120u8]; // "é\nx"

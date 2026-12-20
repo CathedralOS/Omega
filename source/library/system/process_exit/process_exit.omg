@@ -10,8 +10,7 @@ public NativeProcessExit satisfies |process_exit|::ProcessExit {
     machine exit_process(
         return_code: i32
     ) -> |never|::Never
-        reaches |process_exit|::ProcessExit
-    {
+        reaches |process_exit|::ProcessExit {
         |exit_primitive|::ProcessExitPrimitive(return_code);
     }
 }

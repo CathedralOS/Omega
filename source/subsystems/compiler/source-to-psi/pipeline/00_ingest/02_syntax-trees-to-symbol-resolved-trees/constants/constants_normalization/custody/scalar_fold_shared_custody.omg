@@ -36,8 +36,7 @@ machine any_split_custody_loop(
     index: u64
 ) -> bool
     requires index <= dep_layouts.length
-    terminates by dep_layouts.length - index
-{
+    terminates by dep_layouts.length - index {
     match index < dep_layouts.length {
         false -> false,
         true ->

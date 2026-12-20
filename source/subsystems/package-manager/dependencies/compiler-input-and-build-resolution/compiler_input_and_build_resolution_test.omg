@@ -9,8 +9,7 @@ machine assert_eq_u64(
     actual: u64,
     expected: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (actual == expected) {
         true -> {},
         false -> {
@@ -22,8 +21,7 @@ machine assert_eq_u64(
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -34,8 +32,7 @@ machine assert_true(
 
 public machine test_compilation_scope_reachability_and_roles()
     satisfies CompilerInputAndBuildResolutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let blank: |cibr|::ScopeEdge = |cibr|::ScopeEdge { requester: 0u64, target: 0u64, is_product: false };
     // Graph:
     //   0 --(Build)--> 1
@@ -66,8 +63,7 @@ public machine test_compilation_scope_reachability_and_roles()
 
 public machine test_root_binding_reuse_and_select_conflict_order()
     satisfies CompilerInputAndBuildResolutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_eq_u64(|cibr|::plan_root_binding_reuse(true, true, true, true), |cibr|::BIND_REUSE_CACHED_ROOT);
     assert_eq_u64(|cibr|::plan_root_binding_reuse(true, true, false, true), |cibr|::BIND_CAPTURE_ROOT_WITH_TREE);
     assert_eq_u64(|cibr|::plan_root_binding_reuse(true, false, false, false), |cibr|::BIND_CAPTURE_ROOT_CANONICAL);
@@ -92,8 +88,7 @@ public machine test_root_binding_reuse_and_select_conflict_order()
 
 public machine test_rooted_at_fast_path_and_stage_build_edit_plan()
     satisfies CompilerInputAndBuildResolutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|cibr|::plan_rooted_at_fast_path(true, true, true));
     assert_true(!|cibr|::plan_rooted_at_fast_path(true, false, true));
     assert_true(!|cibr|::plan_rooted_at_fast_path(true, true, false));
@@ -111,8 +106,7 @@ public machine test_rooted_at_fast_path_and_stage_build_edit_plan()
 
 public machine test_host_semantic_role_monotonic_uniqueness()
     satisfies CompilerInputAndBuildResolutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ascending_roles: [u64; 3] = [1u64, 2u64, 5u64];
     let ascending_result: |cibr|::HostRoleCheckResult = |cibr|::validate_host_semantic_roles_monotonic(@ascending_roles[..], 3u64);
     assert_true(ascending_result.is_unique && ascending_result.strictly_ascending);
@@ -128,8 +122,7 @@ public machine test_host_semantic_role_monotonic_uniqueness()
 
 public machine test_fail_closed_scope_bounds_and_roles()
     satisfies CompilerInputAndBuildResolutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let blank: |cibr|::ScopeEdge = |cibr|::ScopeEdge { requester: 0u64, target: 0u64, is_product: false };
     let valid_edges: [|cibr|::ScopeEdge; 8] = [
         |cibr|::ScopeEdge { requester: 0u64, target: 1u64, is_product: true },
@@ -402,8 +395,7 @@ machine fill_chain_edges_loop(
     limit: u64
 )
     requires limit <= 69u64 && limit <= edges.length && idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition (idx >= limit) {
         true -> {},
         false -> {
@@ -415,8 +407,7 @@ machine fill_chain_edges_loop(
 
 public machine test_compute_reachable_scope_with_scratch_72_nodes()
     satisfies CompilerInputAndBuildResolutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 72 nodes (> 64-bit bitmask ceiling and 9x legacy 8-node cap):
     //   0 --(Build)--> 1 --(Product)--> 2 --> ... --> 69
     //   1 --(Build)--> 70 --(Product)--> 71

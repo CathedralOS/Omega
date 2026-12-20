@@ -15,8 +15,7 @@ public machine se_collect_foreign_extent_dependencies(
     out_apps: @mutable [u32]
 ) -> |cs|::ExtentDepsResult
     requires types_len <= types.length
-    requires roots_len <= roots.length
-{
+    requires roots_len <= roots.length {
     |cs|::collect_foreign_extent_dependencies(types, types_len, fields, roots, roots_len, out_apps)
 }
 
@@ -32,8 +31,7 @@ public machine se_collect_foreign_extent_dependencies_with_scratch(
     out_apps: @mutable [u32]
 ) -> |cs|::ExtentDepsResult
     requires types_len <= types.length
-    requires roots_len <= roots.length
-{
+    requires roots_len <= roots.length {
     |cs|::collect_foreign_extent_dependencies_with_scratch(types, types_len, fields, roots, roots_len, marks, frames, staged_apps, out_apps)
 }
 
@@ -43,8 +41,7 @@ public machine se_callback_storage_has_slots(
     fields: @[|cs|::CallingFieldRow],
     root_type_id: u32
 ) -> u8
-    requires types_len <= types.length
-{
+    requires types_len <= types.length {
     |cs|::callback_storage_has_slots(types, types_len, fields, root_type_id)
 }
 
@@ -56,8 +53,7 @@ public machine se_callback_storage_has_slots_with_scratch(
     marks: @mutable [u8],
     frames: @mutable [|cs|::StorageCursor]
 ) -> u8
-    requires types_len <= types.length
-{
+    requires types_len <= types.length {
     |cs|::callback_storage_has_slots_with_scratch(types, types_len, fields, root_type_id, marks, frames)
 }
 
@@ -77,8 +73,7 @@ public machine se_validate_zero_initializable_type(
     fields: @[|rc|::ZeroInitFieldRow],
     root_type_id: u32
 ) -> u8
-    requires types_len <= types.length
-{
+    requires types_len <= types.length {
     |rc|::validate_zero_initializable_type(types, types_len, fields, root_type_id)
 }
 
@@ -90,7 +85,6 @@ public machine se_validate_zero_initializable_type_with_scratch(
     marks: @mutable [u8],
     frames: @mutable [|rc|::ZeroFrame]
 ) -> u8
-    requires types_len <= types.length
-{
+    requires types_len <= types.length {
     |rc|::validate_zero_initializable_type_with_scratch(types, types_len, fields, root_type_id, marks, frames)
 }

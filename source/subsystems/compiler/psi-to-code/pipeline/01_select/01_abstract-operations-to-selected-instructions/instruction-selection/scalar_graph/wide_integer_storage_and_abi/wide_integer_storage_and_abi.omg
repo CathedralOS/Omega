@@ -106,8 +106,7 @@ public machine is_wide_integer(
 public machine wide_limbs(
     bit_width: u64
 ) -> u64
-    ensures result <= 64u64
-{
+    ensures result <= 64u64 {
     match bit_width == 0u64 || bit_width > 4096u64 {
         true -> 0u64,
         false -> (bit_width + 63u64) / 64u64
@@ -123,8 +122,7 @@ public machine wide_slot_bytes(
 public machine wide_mem_bytes(
     bit_width: u64
 ) -> u64
-    ensures result <= 512u64
-{
+    ensures result <= 512u64 {
     match bit_width == 0u64 || bit_width > 4096u64 {
         true -> 0u64,
         false -> (bit_width + 7u64) / 8u64
@@ -151,8 +149,7 @@ machine plan_tail_chunks(
     requires tail_bytes < 8u64
     requires tail_base <= 512u64
     requires chunk_count <= out_chunks.length
-    terminates by tail_bytes - byte_position
-{
+    terminates by tail_bytes - byte_position {
     match byte_position >= tail_bytes {
         true -> chunk_count,
         false -> {
@@ -231,8 +228,7 @@ machine has_wide_slot_entry(
 ) -> bool
     requires slot_len <= slots.length
     requires slot_index <= slot_len
-    terminates by slot_len - slot_index
-{
+    terminates by slot_len - slot_index {
     match slot_index >= slot_len {
         true -> false,
         false ->
@@ -296,8 +292,7 @@ machine scan_split_locations(
     requires covered_bytes <= expected_bytes
     requires reg_count <= location_index
     requires stack_count <= location_index
-    terminates by locations.length - location_index
-{
+    terminates by locations.length - location_index {
     let invalid: SplitScanResult = SplitScanResult {
         valid: false,
         reg_count: 0u64,
@@ -609,8 +604,7 @@ machine are_all_register_locations(
     location_index: u64
 ) -> bool
     requires location_index <= locations.length
-    terminates by locations.length - location_index
-{
+    terminates by locations.length - location_index {
     match location_index >= locations.length {
         true -> true,
         false ->

@@ -99,8 +99,7 @@ public machine count_sorted_package_union(
     ) -> u64
         requires old_digests.length <= |lim|::U64_MAX - new_digests.length
         requires oi <= old_digests.length && ni <= new_digests.length
-        terminates by old_digests.length - oi + new_digests.length - ni
-    {
+        terminates by old_digests.length - oi + new_digests.length - ni {
         transition oi < old_digests.length && ni < new_digests.length {
             true -> {
                 let cmp: i8 = |rep|::digest32_cmp(@old_digests[oi], @new_digests[ni]);
@@ -146,8 +145,7 @@ public machine align_sorted_package_union(
         requires old_index <= old_digests.length
         requires new_index <= new_digests.length
         requires written_count <= aligned_out.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition remaining_steps > 0u64 && written_count < aligned_out.length && (old_index < old_digests.length || new_index < new_digests.length) {
             true ->
                 match old_index < old_digests.length && new_index < new_digests.length {
@@ -243,8 +241,7 @@ public machine classify_package_change(
         row_index: u64
     ) -> bool
         requires row_index <= rows.length
-        terminates by rows.length - row_index
-    {
+        terminates by rows.length - row_index {
         transition row_index < rows.length {
             true ->
                 match rows[row_index].audit_recommended_when_present {
@@ -262,8 +259,7 @@ public machine classify_package_change(
         decision_seen: bool
     ) -> FlagPair
         requires row_index <= rows.length
-        terminates by rows.length - row_index
-    {
+        terminates by rows.length - row_index {
         transition row_index < rows.length && !(audit_seen && decision_seen) {
             true -> scan_diff_flags(rows, row_index + 1u64, audit_seen || rows[row_index].audit_recommended, decision_seen || rows[row_index].requires_decision),
             _ -> FlagPair {
@@ -304,8 +300,7 @@ public machine summarize_change_set(
         decision_seen: bool
     ) -> FlagPair
         requires package_index <= pkgs.length
-        terminates by pkgs.length - package_index
-    {
+        terminates by pkgs.length - package_index {
         transition package_index < pkgs.length && !(audit_seen && decision_seen) {
             true ->
                 scan_package_flags(

@@ -28,8 +28,7 @@ machine contains_u64_loop(
     idx: u64
 ) -> bool
     requires idx <= len && len <= items.length
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx < len {
         false -> false,
         true ->
@@ -48,8 +47,7 @@ machine find_existing_scope_loop(
     idx: u64
 ) -> u8
     requires idx <= len && len <= scopes.length
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx < len {
         false -> SCOPE_OK,
         true ->
@@ -113,8 +111,7 @@ machine partition_by_identity_loop(
     remaining_span: u64
 ) -> u64
     requires low_index <= rows.length && remaining_span <= rows.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     match remaining_span == 0u64 {
         true -> low_index,
         false -> {

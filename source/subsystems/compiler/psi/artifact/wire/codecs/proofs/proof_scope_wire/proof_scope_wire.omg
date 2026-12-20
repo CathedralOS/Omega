@@ -157,8 +157,7 @@ public machine read_bounded_count(
     offset: u64,
     min_elem_bytes: u64
 ) -> ReadU32
-    requires min_elem_bytes > 0u64
-{
+    requires min_elem_bytes > 0u64 {
     let r: ReadU32 = read_u32_le(buf, offset);
     match r.code == OK {
         false -> r,
@@ -305,8 +304,7 @@ public machine write_ref_entries_loop(
     idx: u64
 ) -> WireCursor
     requires idx <= ids.length
-    terminates by ids.length - idx
-{
+    terminates by ids.length - idx {
     match idx == ids.length {
         true -> WireCursor { code: OK, offset: offset },
         false -> {
@@ -344,8 +342,7 @@ public machine read_ref_entries_loop(
     remaining: u64
 ) -> DecodeRefSpanResult
     requires filled <= out.length
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true ->
             match filled > 4294967295u64 {

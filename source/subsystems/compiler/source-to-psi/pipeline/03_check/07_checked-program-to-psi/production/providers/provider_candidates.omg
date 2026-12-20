@@ -53,8 +53,7 @@ machine index_selections(
     i: u64
 ) -> bool
     requires i <= selections.length
-    terminates by selections.length - i
-{
+    terminates by selections.length - i {
     transition i == selections.length {
         true -> true,
         false -> {
@@ -88,8 +87,7 @@ machine emit(
     i: u64
 ) -> bool
     requires i <= applications.length
-    terminates by applications.length - i
-{
+    terminates by applications.length - i {
     transition i == applications.length {
         true -> true,
         false -> {

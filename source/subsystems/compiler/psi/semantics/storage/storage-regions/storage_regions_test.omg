@@ -8,8 +8,7 @@ public trait StorageRegionsTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -19,16 +18,14 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_storage_region_paths()
     satisfies StorageRegionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let field: |sr|::StorageStep = |sr|::StorageStep::Field;
     let variant: |sr|::StorageStep = |sr|::StorageStep::Case;
     let referent: |sr|::StorageStep = |sr|::StorageStep::Referent;
@@ -61,8 +58,7 @@ public machine test_storage_region_paths()
 
 public machine test_write_region_prefixes()
     satisfies StorageRegionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let direct: [|sr|::StorageStep; 3] = [
         |sr|::StorageStep::Field,
         |sr|::StorageStep::FixedRange,
@@ -110,8 +106,7 @@ public machine test_write_region_prefixes()
 
 public machine test_declared_reference_regions()
     satisfies StorageRegionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let field: |sr|::StorageStep = |sr|::StorageStep::Field;
     let referent: |sr|::StorageStep = |sr|::StorageStep::Referent;
     let direct: [|sr|::StorageStep; 4] = [
@@ -157,8 +152,7 @@ public machine test_declared_reference_regions()
 
 public machine test_foreign_extents_and_callback_slots()
     satisfies StorageRegionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 6 types (1-based):
     //   1: leaf scalar
     //   2: FixedArray { elem: 1, app_bit: 3 }
@@ -277,14 +271,14 @@ public machine test_foreign_extents_and_callback_slots()
     let bad_ext: |sr|::ExtentResult = |sr|::foreign_storage_extent_dependencies(@bad_types[..], 3u64, @children[..], @bad_root[..]);
     require_true(bad_ext.status == |sr|::EXTENT_ERR_MISSING && bad_ext.app_mask == 0u64);
 }
+
 data RecordChildren {
     handles: [u64; 256];
 }
 
 public machine test_wide_foreign_records()
     satisfies StorageRegionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let leaf: |sr|::ForeignTypeDesc = |sr|::ForeignTypeDesc { shape: |sr|::FSHAPE_LEAF, .. };
     let array: |sr|::ForeignTypeDesc = |sr|::ForeignTypeDesc {
         shape: |sr|::FSHAPE_FIXED_ARRAY,
@@ -319,8 +313,7 @@ public machine test_wide_foreign_records()
         position: u64
     )
         requires position <= handles.length
-        terminates by handles.length - position
-    {
+        terminates by handles.length - position {
         transition position < handles.length {
             true -> {
                 handles[position] = 1u64;
@@ -337,8 +330,7 @@ machine fill_u64_const(
     idx: u64
 )
     requires idx <= buf.length
-    terminates by buf.length - idx
-{
+    terminates by buf.length - idx {
     transition idx < buf.length {
         false -> {},
         true -> {
@@ -354,8 +346,7 @@ machine fill_record_chain(
     idx: u64
 )
     requires types.length == 72u64 && children.length >= 70u64 && idx <= 69u64
-    terminates by 69u64 - idx
-{
+    terminates by 69u64 - idx {
     transition idx < 69u64 {
         false -> {},
         true -> {
@@ -374,8 +365,7 @@ machine fill_record_chain(
 
 public machine test_unbounded_foreign_storage_past_64_types()
     satisfies StorageRegionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|sr|::bitset_words_needed(72u64) == 2u64);
     require_true(|sr|::bitset_words_needed(80u64) == 2u64);
 

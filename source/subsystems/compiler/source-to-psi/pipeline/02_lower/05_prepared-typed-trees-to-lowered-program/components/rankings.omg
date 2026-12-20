@@ -78,8 +78,7 @@ public machine compute_forwarded_inputs(
     out: @mutable [ForwardedInput]
 ) -> u64
     requires arg_len <= 4294967295u64 && arg_len <= args.length && arg_len <= target_params.length && arg_len <= out.length
-    ensures result <= arg_len
-{
+    ensures result <= arg_len {
     let raw_count: u64 = collect(source_params, target_params, args, arg_len, out, 0u64, 0u64);
     match raw_count <= 1u64 {
         true -> raw_count,
@@ -99,8 +98,7 @@ public machine compute_forwarded_inputs(
         index: u64
     ) -> bool
         requires index <= rows.length
-        terminates by rows.length - index
-    {
+        terminates by rows.length - index {
         transition index < rows.length {
             false -> true,
             true ->
@@ -123,8 +121,7 @@ public machine compute_forwarded_inputs(
         requires arg_len <= 4294967295u64 && arg_len <= args.length && arg_len <= target_params.length && arg_len <= out.length
         requires pos <= arg_len && written <= pos
         ensures result <= arg_len
-        terminates by arg_len - pos
-    {
+        terminates by arg_len - pos {
         transition pos < arg_len {
             true -> {
                 let arg: CallArgShape = args[pos];
@@ -174,8 +171,7 @@ public machine compute_forwarded_inputs(
         idx: u64
     ) -> bool
         requires count <= out.length && idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx >= count {
             true -> true,
             false ->
@@ -192,8 +188,7 @@ public machine compute_forwarded_inputs(
         heap_len: u64
     )
         requires heap_len <= out.length && root_index < heap_len
-        terminates by heap_len - root_index
-    {
+        terminates by heap_len - root_index {
         let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
         transition root_index < remaining_after_root {
             true -> {
@@ -229,8 +224,7 @@ public machine compute_forwarded_inputs(
         count: u64
     )
         requires count <= out.length && idx <= count
-        terminates by idx
-    {
+        terminates by idx {
         transition idx > 0u64 {
             true -> {
                 let parent: u64 = idx - 1u64;
@@ -246,8 +240,7 @@ public machine compute_forwarded_inputs(
         end: u64
     )
         requires end <= out.length
-        terminates by end
-    {
+        terminates by end {
         transition end > 1u64 {
             true -> {
                 let last: u64 = end - 1u64;
@@ -266,8 +259,7 @@ public machine compute_forwarded_inputs(
         count: u64,
         _i: u64
     )
-        requires count <= out.length && _i <= count
-    {
+        requires count <= out.length && _i <= count {
         match count > 1u64 && !raw_is_sorted(out, count, 1u64) {
             true -> {
                 raw_heapify(out, count / 2u64, count);
@@ -285,8 +277,7 @@ public machine compute_forwarded_inputs(
     ) -> u64
         requires count <= out.length && count >= 2u64 && read <= count && write >= 1u64 && write <= read
         ensures result <= count
-        terminates by count - read
-    {
+        terminates by count - read {
         transition read < count {
             true -> {
                 let item: ForwardedInput = out[read];
@@ -318,8 +309,7 @@ public machine lookup_forwarded_target(
     len: u64,
     source_slot: u32
 ) -> u32
-    requires len <= inputs.length
-{
+    requires len <= inputs.length {
     search(inputs, 0u64, len, source_slot)
 
     machine search(
@@ -329,8 +319,7 @@ public machine lookup_forwarded_target(
         source_slot: u32
     ) -> u32
         requires low_index <= inputs.length && remaining_span <= inputs.length - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span == 0u64 {
             true -> NO_SLOT,
             false -> {

@@ -377,8 +377,7 @@ public machine contains_arguments(
     table: @CallArguments,
     span: CallArgumentSpan
 ) -> bool
-    ensures !result || (span.start <= table.values.length && span.count <= table.values.length - span.start)
-{
+    ensures !result || (span.start <= table.values.length && span.count <= table.values.length - span.start) {
     transition {
         span.start > table.values.length || span.count > table.values.length - span.start -> false,
         table.count > table.values.length || span.start > table.count || span.count > table.count - span.start -> false,
@@ -393,8 +392,7 @@ public machine copy_call_arguments(
     i: u64
 )
     requires i <= source.length && source.length <= values.length
-    terminates by source.length - i
-{
+    terminates by source.length - i {
     transition i < source.length {
         true -> {
             values[i] = source[i];
@@ -568,8 +566,7 @@ public machine abstract_program_total_operations(
         limit: u64
     )
         requires block_index <= limit && limit <= MAX_ABSTRACT_BLOCKS && limit <= destination_rows.length
-        terminates by limit - block_index
-    {
+        terminates by limit - block_index {
         transition block_index < limit {
             true -> {
                 destination_rows[block_index] = source_program.blocks[block_index].row;
@@ -599,8 +596,7 @@ public machine abstract_program_find_function(
         limit: u64
     )
         requires function_index <= limit && limit <= MAX_ABSTRACT_FUNCTIONS && limit <= destination_rows.length
-        terminates by limit - function_index
-    {
+        terminates by limit - function_index {
         transition function_index < limit {
             true -> {
                 destination_rows[function_index] = source_program.functions[function_index].row;
@@ -630,8 +626,7 @@ public machine abstract_program_find_block(
         limit: u64
     )
         requires block_index <= limit && limit <= MAX_ABSTRACT_BLOCKS && limit <= destination_rows.length
-        terminates by limit - block_index
-    {
+        terminates by limit - block_index {
         transition block_index < limit {
             true -> {
                 destination_rows[block_index] = source_program.blocks[block_index].row;

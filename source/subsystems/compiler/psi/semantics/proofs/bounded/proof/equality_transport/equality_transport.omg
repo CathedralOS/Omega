@@ -100,8 +100,7 @@ public data TransportArena [copy] {
 machine arena_to_header(
     arena: @TransportArena
 ) -> TransportArenaHeader
-    reaches none
-{
+    reaches none {
     TransportArenaHeader {
         term_count: arena.term_count,
         two_zero: arena.two_zero,
@@ -113,8 +112,7 @@ machine header_to_arena(
     arena: @mutable TransportArena,
     header: TransportArenaHeader
 )
-    reaches none
-{
+    reaches none {
     arena.term_count = header.term_count;
     arena.two_zero = header.two_zero;
     arena.two_one = header.two_one;
@@ -127,8 +125,7 @@ machine clear_bool_prefix(
 )
     requires limit <= flags.length && flag_index <= limit
     reaches none
-    terminates by limit - flag_index
-{
+    terminates by limit - flag_index {
     match flag_index >= limit {
         true -> {},
         _ -> {
@@ -142,8 +139,7 @@ public machine arena_header_init(
     header: @mutable TransportArenaHeader,
     terms: @mutable [TermRow]
 ) -> bool
-    reaches none
-{
+    reaches none {
     match terms.length < 2u64 {
         true -> {
             header.term_count = 0u32;
@@ -179,8 +175,7 @@ public machine arena_header_init(
 public machine arena_init(
     arena: @mutable TransportArena
 )
-    reaches none
-{
+    reaches none {
     mutable header: TransportArenaHeader = arena_to_header(arena);
     let _initialized: bool = arena_header_init(@mutable header, @mutable arena.terms[..]);
     header_to_arena(arena, header);
@@ -190,8 +185,7 @@ machine term_rows_equal(
     left_row: TermRow,
     right_row: TermRow
 ) -> bool
-    reaches none
-{
+    reaches none {
     left_row.kind == right_row.kind && left_row.carrier == right_row.carrier && left_row.a == right_row.a && left_row.b == right_row.b && left_row.c == right_row.c
         && left_row.int_val == right_row.int_val
 }
@@ -204,8 +198,7 @@ machine find_interned_term(
 ) -> u32
     requires term_index <= terms.length
     reaches none
-    terminates by terms.length - term_index
-{
+    terminates by terms.length - term_index {
     match term_index >= (term_count as u64) || term_index >= terms.length || term_index >= (INVALID_U32 as u64) {
         true -> INVALID_U32,
         _ ->
@@ -221,8 +214,7 @@ public machine arena_intern_slice(
     terms: @mutable [TermRow],
     row: TermRow
 ) -> u32
-    reaches none
-{
+    reaches none {
     let existing: u32 = find_interned_term(terms, header.term_count, row, 0u64);
     match existing != INVALID_U32 {
         true -> existing,
@@ -243,8 +235,7 @@ public machine arena_intern(
     arena: @mutable TransportArena,
     row: TermRow
 ) -> u32
-    reaches none
-{
+    reaches none {
     mutable header: TransportArenaHeader = arena_to_header(arena);
     let term_id: u32 = arena_intern_slice(@mutable header, @mutable arena.terms[..], row);
     header_to_arena(arena, header);
@@ -256,8 +247,7 @@ public machine mk_not_slice(
     terms: @mutable [TermRow],
     inner: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     let two_one: u32 = header.two_one;
     let two_zero: u32 = header.two_zero;
     arena_intern_slice(header, terms, TermRow { kind: TK_CASE_TWO, carrier: CARRIER_TWO, a: inner, b: two_one, c: two_zero, int_val: 0i64 })
@@ -267,8 +257,7 @@ public machine mk_not(
     arena: @mutable TransportArena,
     inner: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     mutable header: TransportArenaHeader = arena_to_header(arena);
     let term_id: u32 = mk_not_slice(@mutable header, @mutable arena.terms[..], inner);
     header_to_arena(arena, header);
@@ -281,8 +270,7 @@ public machine mk_id_two_slice(
     lhs: u32,
     rhs: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     arena_intern_slice(header, terms, TermRow { kind: TK_ID, carrier: CARRIER_TWO, a: lhs, b: rhs, c: 0u32, int_val: 0i64 })
 }
 
@@ -291,8 +279,7 @@ public machine mk_id_two(
     lhs: u32,
     rhs: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     mutable header: TransportArenaHeader = arena_to_header(arena);
     let term_id: u32 = mk_id_two_slice(@mutable header, @mutable arena.terms[..], lhs, rhs);
     header_to_arena(arena, header);
@@ -303,8 +290,7 @@ public machine two_literal_code_slice(
     header: @TransportArenaHeader,
     term: u32
 ) -> u8
-    reaches none
-{
+    reaches none {
     match term == header.two_zero {
         true -> 0u8,
         _ ->
@@ -319,8 +305,7 @@ public machine two_literal_code(
     arena: @TransportArena,
     term: u32
 ) -> u8
-    reaches none
-{
+    reaches none {
     let header: TransportArenaHeader = arena_to_header(arena);
     two_literal_code_slice(@header, term)
 }
@@ -330,8 +315,7 @@ public machine two_not_inner_slice(
     terms: @[TermRow],
     term: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     match term >= header.term_count || (term as u64) >= terms.length {
         true -> INVALID_U32,
         _ -> {
@@ -348,8 +332,7 @@ public machine two_not_inner(
     arena: @TransportArena,
     term: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     let header: TransportArenaHeader = arena_to_header(arena);
     two_not_inner_slice(@header, @arena.terms[..], term)
 }
@@ -359,8 +342,7 @@ machine simplify_two_step_slice(
     terms: @mutable [TermRow],
     term: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     match term >= header.term_count || (term as u64) >= terms.length {
         true -> term,
         _ -> {
@@ -397,8 +379,7 @@ machine simplify_two_expr_loop(
     steps_remaining: u32
 ) -> u32
     reaches none
-    terminates by steps_remaining
-{
+    terminates by steps_remaining {
     match steps_remaining == 0u32 {
         true -> term,
         _ -> {
@@ -416,8 +397,7 @@ public machine simplify_two_expr_slice(
     terms: @mutable [TermRow],
     term: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     simplify_two_expr_loop(header, terms, term, 8u32)
 }
 
@@ -425,8 +405,7 @@ public machine simplify_two_expr(
     arena: @mutable TransportArena,
     term: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     mutable header: TransportArenaHeader = arena_to_header(arena);
     let simplified_term: u32 = simplify_two_expr_slice(@mutable header, @mutable arena.terms[..], term);
     header_to_arena(arena, header);
@@ -441,8 +420,7 @@ machine context_contains_type(
 ) -> bool
     requires entry_index <= ctx_len
     reaches none
-    terminates by ctx_len - entry_index
-{
+    terminates by ctx_len - entry_index {
     match entry_index >= ctx_len || (entry_index as u64) >= context.length {
         true -> false,
         _ ->
@@ -463,8 +441,7 @@ public machine ctx_has_two_lit_slice(
 ) -> bool
     requires entry_index <= ctx_len
     reaches none
-    terminates by ctx_len - entry_index
-{
+    terminates by ctx_len - entry_index {
     match entry_index >= ctx_len || (entry_index as u64) >= context.length {
         true -> false,
         _ -> {
@@ -493,8 +470,7 @@ public machine ctx_has_two_lit(
     entry_index: u32
 ) -> bool
     requires entry_index <= ctx_len
-    reaches none
-{
+    reaches none {
     let header: TransportArenaHeader = arena_to_header(arena);
     ctx_has_two_lit_slice(@header, @arena.terms[..], context, ctx_len, atom, entry_index)
 }
@@ -509,8 +485,7 @@ machine first_bool_atom_stack_slice(
 ) -> PickSplitResult
     requires stack_depth <= stack.length && stack_depth <= 1000000000u64 && remaining_unvisited <= 1000000000u32
     reaches none
-    terminates by 3u64 * (remaining_unvisited as u64) + stack_depth
-{
+    terminates by 3u64 * (remaining_unvisited as u64) + stack_depth {
     match stack_depth == 0u64 {
         true -> PickSplitResult { ok: true, atom: INVALID_U32 },
         _ -> {
@@ -603,8 +578,7 @@ machine first_bool_atom_slice(
     stack: @mutable [u32],
     visited: @mutable [bool]
 ) -> PickSplitResult
-    reaches none
-{
+    reaches none {
     match stack.length == 0u64 || (header.term_count as u64) > visited.length || header.term_count > 1000000000u32 {
         true -> PickSplitResult { ok: false, atom: INVALID_U32 },
         _ -> {
@@ -626,8 +600,7 @@ machine find_split_atom_in_context(
 ) -> PickSplitResult
     requires entry_index <= ctx_len
     reaches none
-    terminates by ctx_len - entry_index
-{
+    terminates by ctx_len - entry_index {
     match entry_index >= ctx_len || (entry_index as u64) >= context.length {
         true -> PickSplitResult { ok: true, atom: INVALID_U32 },
         _ -> {
@@ -714,8 +687,7 @@ public machine pick_two_split_atom_slice(
     stack: @mutable [u32],
     visited: @mutable [bool]
 ) -> PickSplitResult
-    reaches none
-{
+    reaches none {
     let from_ctx: PickSplitResult = find_split_atom_in_context(header, terms, context, ctx_len, 0u32, stack, visited);
     match !from_ctx.ok || from_ctx.atom != INVALID_U32 {
         true -> from_ctx,
@@ -739,8 +711,7 @@ public machine pick_two_split_atom(
     ctx_len: u32,
     goal: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     let header: TransportArenaHeader = arena_to_header(arena);
     mutable stack: [u32; 32];
     mutable visited: [bool; 128] = zero_value::<[bool; 128]>();
@@ -757,8 +728,7 @@ machine lookup_rewrite_memo(
 ) -> u32
     requires memo_index <= memo_len
     reaches none
-    terminates by memo_len - memo_index
-{
+    terminates by memo_len - memo_index {
     match memo_index >= memo_len || (memo_index as u64) >= memo.length {
         true -> INVALID_U32,
         _ -> {
@@ -780,8 +750,7 @@ machine record_rewrite_memo(
     context: u32
 )
     requires memo_len.length >= 1u64
-    reaches none
-{
+    reaches none {
     let memo_count: u32 = memo_len[0u64];
     match (memo_count as u64) < memo.length && memo_count < INVALID_U32 {
         true -> {
@@ -803,8 +772,7 @@ public machine intern_unsigned_slice(
     terms: @mutable [TermRow],
     value: u64
 ) -> u32
-    reaches none
-{
+    reaches none {
     let kind: u8 = match value > 9223372036854775807u64 {
         true -> TK_HIGH_UNSIGNED,
         false -> TK_INT_LIT
@@ -817,8 +785,7 @@ public machine intern_unsigned(
     arena: @mutable TransportArena,
     value: u64
 ) -> u32
-    reaches none
-{
+    reaches none {
     mutable header: TransportArenaHeader = arena_to_header(arena);
     let term_id: u32 = intern_unsigned_slice(@mutable header, @mutable arena.terms[..], value);
     header_to_arena(arena, header);
@@ -838,8 +805,7 @@ public machine closed_integer_slice(
     terms: @[TermRow],
     term: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     transition {
         term >= header.term_count || (term as u64) >= terms.length -> INVALID_U32,
         _ -> {
@@ -872,8 +838,7 @@ public machine closed_integer(
     arena: @TransportArena,
     term: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     let header: TransportArenaHeader = arena_to_header(arena);
     closed_integer_slice(@header, @arena.terms[..], term)
 }
@@ -885,8 +850,7 @@ machine closed_order_contradicts_slice(
     right: u32,
     strict: bool
 ) -> bool
-    reaches none
-{
+    reaches none {
     let lower: u32 = closed_integer_slice(header, terms, left);
     let upper: u32 = closed_integer_slice(header, terms, right);
     transition {
@@ -914,8 +878,7 @@ machine rebuild_children_slice(
     arity: u32
 ) -> u32
     requires start <= 1000000000u64
-    reaches none
-{
+    reaches none {
     transition {
         arity == 0u32 || arity > 3u32 || start >= children.length -> INVALID_U32,
         _ -> {
@@ -965,8 +928,7 @@ machine replacement_context_stack_slice(
 ) -> RewritePair
     requires memo_len.length >= 1u64 && work_len <= work.length && work_len <= 1000000000u64 && remaining_expansions <= 1000000000u32
     reaches none
-    terminates by 4u64 * (remaining_expansions as u64) + work_len
-{
+    terminates by 4u64 * (remaining_expansions as u64) + work_len {
     match work_len == 0u64 {
         true ->
             match done_len == 1u64 && done_rw.length >= 1u64 && done_ctx.length >= 1u64 {
@@ -1335,8 +1297,7 @@ public machine replacement_context_slice(
     done_rw: @mutable [u32],
     done_ctx: @mutable [u32]
 ) -> RewritePair
-    reaches none
-{
+    reaches none {
     match work.length == 0u64 {
         true -> RewritePair { ok: false, rewritten: INVALID_U32, context: INVALID_U32 },
         _ -> {
@@ -1358,8 +1319,7 @@ public machine replacement_context(
     to: u32,
     depth: u32
 ) -> RewritePair
-    reaches none
-{
+    reaches none {
     mutable header: TransportArenaHeader = arena_to_header(arena);
     mutable memo: [RewriteMemoRow; 64];
     mutable work: [RwWorkItem; 64];
@@ -1386,8 +1346,7 @@ machine saturating_add_u32(
     value: u32,
     delta: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     match value <= INVALID_U32 - delta {
         true -> value + delta,
         _ -> INVALID_U32
@@ -1406,8 +1365,7 @@ machine push_context_if_new(
     entry_type: u32,
     evidence: u32
 ) -> bool
-    reaches none
-{
+    reaches none {
     let entry_count: u32 = state.ctx_len;
     match entry_type == INVALID_U32 || context_contains_type(context, entry_count, entry_type, 0u32) {
         true -> false,
@@ -1439,8 +1397,7 @@ machine unpack_hypotheses_loop(
 ) -> u8
     requires queue_length <= queue.length && queue_length <= 1000000000u64 && remaining_unpacked <= 1000000000u32
     reaches none
-    terminates by 2u64 * (remaining_unpacked as u64) + queue_length
-{
+    terminates by 2u64 * (remaining_unpacked as u64) + queue_length {
     match queue_length == 0u64 {
         true ->
             match state.overflow {
@@ -1527,8 +1484,7 @@ machine unwrap_negations_pass(
 )
     requires entry_index <= limit
     reaches none
-    terminates by limit - entry_index
-{
+    terminates by limit - entry_index {
     match entry_index >= limit || (entry_index as u64) >= context.length || state.overflow {
         true -> {},
         _ -> {
@@ -1586,8 +1542,7 @@ machine promote_comparisons_pass(
 )
     requires entry_index <= limit
     reaches none
-    terminates by limit - entry_index
-{
+    terminates by limit - entry_index {
     match entry_index >= limit || (entry_index as u64) >= context.length || state.overflow {
         true -> {},
         _ -> {
@@ -1712,8 +1667,7 @@ machine check_boolean_contradiction(
 ) -> u8
     requires entry_index <= ctx_len
     reaches none
-    terminates by ctx_len - entry_index
-{
+    terminates by ctx_len - entry_index {
     match entry_index >= ctx_len || (entry_index as u64) >= context.length {
         true -> SAT_OPEN,
         _ -> {
@@ -1746,8 +1700,7 @@ machine check_order_contradiction_pair(
 ) -> u8
     requires second_index <= ctx_len
     reaches none
-    terminates by ctx_len - second_index
-{
+    terminates by ctx_len - second_index {
     match second_index >= ctx_len || (second_index as u64) >= context.length {
         true -> SAT_OPEN,
         _ -> {
@@ -1794,8 +1747,7 @@ machine check_order_contradictions_slice(
 ) -> u8
     requires first_index <= ctx_len
     reaches none
-    terminates by ctx_len - first_index
-{
+    terminates by ctx_len - first_index {
     match first_index >= ctx_len || (first_index as u64) >= context.length {
         true -> SAT_OPEN,
         _ -> {
@@ -1827,8 +1779,7 @@ machine copy_hypotheses_reversed(
     requires remaining <= hyps.length && dest_index <= queue.length
     ensures result <= queue.length
     reaches none
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 || dest_index >= queue.length {
         true -> dest_index,
         _ -> {
@@ -1848,8 +1799,7 @@ public machine saturate_ctx_slice(
     queue: @mutable [CtxEntry],
     unpacked: @mutable [bool]
 ) -> SaturateOutcome
-    reaches none
-{
+    reaches none {
     match (hyp_len as u64) > hyps.length || (hyp_len as u64) > queue.length || hyp_len > 1000000000u32 || (header.term_count as u64) > unpacked.length
             || header.term_count > 1000000000u32 {
         true -> SaturateOutcome {
@@ -1936,8 +1886,7 @@ public machine saturate_ctx(
     hyp_len: u32,
     context: @mutable [CtxEntry]
 ) -> SaturateOutcome
-    reaches none
-{
+    reaches none {
     mutable header: TransportArenaHeader = arena_to_header(arena);
     mutable queue: [CtxEntry; 64];
     mutable unpacked: [bool; 128] = zero_value::<[bool; 128]>();
@@ -1960,8 +1909,7 @@ public machine transitivity_second_start(
     first_equality_index: u64,
     prev_bool_eq_count: u64
 ) -> u64
-    requires first_equality_index < 18446744073709551615u64
-{
+    requires first_equality_index < 18446744073709551615u64 {
     let next_index: u64 = first_equality_index + 1u64;
     match next_index >= prev_bool_eq_count {
         true -> next_index,
@@ -1985,8 +1933,7 @@ public machine propagate_closed_equations_csr(
     requires equation_count <= remaining_deps.length
     requires equation_count <= is_closed.length
     requires equation_count <= queue_out.length
-    ensures result <= equation_count
-{
+    ensures result <= equation_count {
     let initial_len: u64 = seed_closed_equations(equation_count, 0u64, remaining_deps, is_closed, queue_out, 0u64);
     drain_closed_queue(equation_count, waiting_offsets, waiting_equations, remaining_deps, is_closed, queue_out, 0u64, initial_len)
 
@@ -2004,8 +1951,7 @@ public machine propagate_closed_equations_csr(
         requires equation_index <= equation_count
         requires queue_len <= equation_count
         ensures result <= equation_count
-        terminates by equation_count - equation_index
-    {
+        terminates by equation_count - equation_index {
         match equation_index < equation_count {
             false -> queue_len,
             true ->
@@ -2040,8 +1986,7 @@ public machine propagate_closed_equations_csr(
         requires cursor <= end_pos
         requires queue_len <= equation_count
         ensures result <= equation_count
-        terminates by end_pos - cursor
-    {
+        terminates by end_pos - cursor {
         match cursor < end_pos {
             false -> queue_len,
             true -> {
@@ -2131,8 +2076,7 @@ public machine propagate_closed_equations_csr(
         requires queue_head <= queue_len
         requires queue_len <= equation_count
         ensures result <= equation_count
-        terminates by equation_count - queue_head
-    {
+        terminates by equation_count - queue_head {
         match queue_head >= queue_len {
             true -> queue_len,
             false -> {

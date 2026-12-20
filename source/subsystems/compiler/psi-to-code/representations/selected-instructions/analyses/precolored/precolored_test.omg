@@ -31,8 +31,7 @@ public trait PrecoloredTests {
 public data PrecoloredTestFn = machine(bufs: @mutable PrecoloredTestBufs) crashes? Trap;
 
 public machine with_precolored_bufs<const Test: PrecoloredTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: PrecoloredTestBufs;
     Test(@mutable bufs);
 }
@@ -40,8 +39,7 @@ public machine with_precolored_bufs<const Test: PrecoloredTestFn>()
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         _ -> {
@@ -54,8 +52,7 @@ public machine test_fixed_precolored_intervals_derivation_and_ordering(
     bufs: @mutable PrecoloredTestBufs
 )
     satisfies PrecoloredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.frags[0u64] = |fpi|::LiveFragmentRow { virtual_register: 1u32, block: 0u32, start: 0u32, end: 10u32 };
     bufs.cand_pool[0u64] = 3u16;
     bufs.cand_pool[1u64] = 1u16;
@@ -209,8 +206,7 @@ public machine test_split_requirements_partition_and_unique_transition(
     bufs: @mutable PrecoloredTestBufs
 )
     satisfies PrecoloredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Span 0: [0, 4) -> [1, 2]; Span 1: [4, 7) -> [2]; Span 2: [7, 10) -> [3] (cut at 7!)
     bufs.cand_pool[0u64] = 1u16;
     bufs.cand_pool[1u64] = 2u16;
@@ -357,8 +353,7 @@ public machine test_segment_homes_placement_avoids_stranding_and_coalesces(
     bufs: @mutable PrecoloredTestBufs
 )
     satisfies PrecoloredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 3 views with disjoint footprints
     bufs.view_masks[0u64] = 1u64;
     bufs.view_masks[1u64] = 2u64;
@@ -522,8 +517,7 @@ public machine test_flat_csr_affinity_adjacency(
     bufs: @mutable PrecoloredTestBufs
 )
     satisfies PrecoloredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let _touch: u16 = bufs.cand_pool[0u64];
     // 4 domains; sorted undirected edges (0, 2), (0, 3), (2, 3) -> domain 1 has degree 0,
     // domains 0, 2, 3 each have degree 2 (total incident = 6).
@@ -603,8 +597,7 @@ public machine test_wired_segment_placement_and_split_requirements(
     bufs: @mutable PrecoloredTestBufs
 )
     satisfies PrecoloredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.view_masks[0u64] = 2u64;
     bufs.view_masks[1u64] = 1u64;
     // Positive + negative twin for wired `precolored_segment_placement`.
@@ -627,8 +620,7 @@ public machine test_wired_all_precolored_entrypoints(
     bufs: @mutable PrecoloredTestBufs
 )
     satisfies PrecoloredTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable c: |fpi|::FixedConstraintRow;
     c.site_tag = 99u8;
     let rp: |fpi|::ResolvedPoint = |entry|::precolored_resolve_point(c, @bufs.frags[..0], 0u64);

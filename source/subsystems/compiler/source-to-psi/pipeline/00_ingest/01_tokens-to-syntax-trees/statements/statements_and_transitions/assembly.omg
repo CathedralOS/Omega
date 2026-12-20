@@ -45,8 +45,7 @@ machine location(
     first: |input|::ParserCursor,
     rest: |input|::ParserCursor
 ) -> |spans|::SyntaxSourceSpan
-    crashes? Trap
-{
+    crashes? Trap {
     let span: |input|::SourceSpan = |input|::cursor_source_span_until(stream, first, rest);
     |spans|::SyntaxSourceSpan {
         source_id: span.source_id as u64,
@@ -76,8 +75,7 @@ public machine parse_machine_body(
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Result
-    crashes? Trap
-{
+    crashes? Trap {
     let first: |ir|::Checkpoint = table.statements.assembly.used;
     let index: u64 = first.graphs as u64;
     let slot: u64 = table.statements.count as u64;
@@ -146,8 +144,7 @@ machine read_contract(
     owner: ContractOwner,
     remaining: u64
 ) -> Result
-    terminates by remaining
-{
+    terminates by remaining {
     let code: u8 = |input|::cursor_code(stream, cursor);
     let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
     let clause: u32 = |rules|::classify_assembly_clause_word(|text|::spelling(source, |tokens|::stream_span(stream, cursor.pos)));
@@ -217,8 +214,7 @@ machine register_bindings(
     stack: @mutable |refs|::Stack,
     remaining: u64
 ) -> Result
-    terminates by remaining
-{
+    terminates by remaining {
     let equal: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_EQUAL;
     transition |input|::take_identifier(stream, cursor, generation) {
         |input|::IdentifierResult::Refused { refusal } -> Result::Identifier { refusal: refusal },
@@ -269,8 +265,7 @@ machine read_blocks(
     remaining: u64
 ) -> Result
     terminates by remaining
-    crashes? Trap
-{
+    crashes? Trap {
     let index: u64 = table.statements.assembly.used.blocks as u64;
     let active: u64 = open.arena_index as u64;
     let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
@@ -409,8 +404,7 @@ machine instructions(
     remaining: u64
 ) -> Result
     terminates by remaining
-    crashes? Trap
-{
+    crashes? Trap {
     let slot: u64 = table.statements.assembly.used.instructions as u64;
     let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
     transition {
@@ -493,8 +487,7 @@ machine operands(
     stack: @mutable |refs|::Stack,
     remaining: u64
 ) -> Result
-    terminates by remaining
-{
+    terminates by remaining {
     let slot: u64 = table.statements.assembly.used.operands as u64;
     transition remaining == 0 || slot >= table.statements.assembly.operands.length {
         true -> Result::Incomplete,

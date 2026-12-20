@@ -187,8 +187,7 @@ public machine widening_load_into(
     has_destination: bool,
     destination_width: u8
 ) -> WideningAppendResult
-    requires dag_len >= 1u64 && dag_len <= dag.length
-{
+    requires dag_len >= 1u64 && dag_len <= dag.length {
     let input: u64 = dag_len - 1u64;
     match !has_destination || bytes == destination_width {
         true -> WideningAppendResult { ok: true, new_len: dag_len, result_idx: input },
@@ -243,8 +242,7 @@ public machine widening_normalize_into(
     bits: u8,
     signed: bool
 ) -> WideningAppendResult
-    requires dag_len <= dag.length && input < dag_len
-{
+    requires dag_len <= dag.length && input < dag_len {
     let n_kind: u8 = dag[input].node_kind;
     let n_bytes: u8 = dag[input].lane_bytes;
     let n_wop: u8 = dag[input].widen_op;
@@ -293,8 +291,7 @@ public machine widening_try_fuse(
     lhs: u64,
     rhs: u64
 ) -> WideningFuseResult
-    requires dag_len <= dag.length && lhs < dag_len && rhs < dag_len
-{
+    requires dag_len <= dag.length && lhs < dag_len && rhs < dag_len {
     let no_fuse: WideningFuseResult = WideningFuseResult {
         matched: false,
         widen_op: WIDEN_OP_EXTEND,
@@ -368,8 +365,7 @@ machine maybe_collapse_u8_to_word(
     idx: u64,
     in0: u64
 )
-    requires idx < dag.length
-{
+    requires idx < dag.length {
     transition in0 < idx {
         true ->
             match dag[in0].node_kind == NODE_WIDENING && dag[in0].widen_op == WIDEN_OP_EXTEND && dag[in0].extension == EXT_UNSIGNED_BYTE {
@@ -392,8 +388,7 @@ machine select_forward_pass(
     allow_fused: bool
 ) -> bool
     requires dag_len <= dag.length && idx <= dag_len
-    terminates by dag_len - idx
-{
+    terminates by dag_len - idx {
     transition idx < dag_len {
         false -> true,
         true -> {
@@ -456,8 +451,7 @@ machine clear_live_loop(
     idx: u64
 )
     requires dag_len <= live.length && idx <= dag_len
-    terminates by dag_len - idx
-{
+    terminates by dag_len - idx {
     transition idx < dag_len {
         false -> {},
         true -> {
@@ -472,8 +466,7 @@ machine mark_live_if_in_bounds(
     dag_len: u64,
     live: @mutable [bool]
 )
-    requires dag_len <= live.length
-{
+    requires dag_len <= live.length {
     transition target < dag_len {
         true -> {
             live[target] = true;
@@ -487,8 +480,7 @@ machine mark_node_inputs_live(
     dag_len: u64,
     live: @mutable [bool]
 )
-    requires dag_len <= live.length
-{
+    requires dag_len <= live.length {
     match node.node_kind == NODE_BINARY {
         true -> {
             mark_live_if_in_bounds(node.in0, dag_len, live);
@@ -529,8 +521,7 @@ machine backward_liveness_loop(
     live_count: u64
 ) -> BackwardLivenessResult
     requires dag_len <= dag.length && dag_len <= live.length && remaining <= dag_len && live_count <= dag_len - remaining
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true -> BackwardLivenessResult { ok: true, live_count: live_count },
         false -> {
@@ -555,8 +546,7 @@ machine lookup_pos_if_in_bounds(
     dag_len: u64,
     positions: @[u64]
 ) -> u64
-    requires dag_len <= positions.length
-{
+    requires dag_len <= positions.length {
     transition target < dag_len {
         true -> positions[target],
         false -> target
@@ -573,8 +563,7 @@ machine compact_live_dag_loop(
 ) -> u64
     requires dag_len <= dag.length && dag_len <= live.length && dag_len <= positions.length
     requires idx <= dag_len && retained <= idx
-    terminates by dag_len - idx
-{
+    terminates by dag_len - idx {
     transition idx < dag_len {
         false -> retained,
         true ->
@@ -632,8 +621,7 @@ public machine widening_select_into(
     pos_scratch: @mutable [u64]
 ) -> WideningSelectResult
     requires dag_len >= 1u64 && dag_len <= dag.length && root < dag_len
-    requires dag_len <= live_scratch.length && dag_len <= pos_scratch.length
-{
+    requires dag_len <= live_scratch.length && dag_len <= pos_scratch.length {
     match is_raw_narrow_load(@dag[root], width) {
         true -> WideningSelectResult { ok: false, new_len: dag_len, new_root: 0u64 },
         false ->

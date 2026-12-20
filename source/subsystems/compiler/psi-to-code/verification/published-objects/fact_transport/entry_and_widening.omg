@@ -70,8 +70,7 @@ public machine observed_entry_length(
     inst: ObservedLengthInst,
     elements: bool
 ) -> OptObservedLength
-    reaches none
-{
+    reaches none {
     let expected_kind: u8 = match elements {
         true -> LENGTH_KIND_ELEMENT_VIEW,
         false -> LENGTH_KIND_BYTE_SEQUENCE
@@ -117,8 +116,7 @@ public machine find_fixed_view_shape(
     params: @[StructuralParamContract],
     place: u64
 ) -> OptFixedShape
-    reaches none
-{
+    reaches none {
     scan(params, place, 0u64, 0u64, 0u64)
 
     machine scan(
@@ -130,8 +128,7 @@ public machine find_fixed_view_shape(
     ) -> OptFixedShape
         requires idx <= ps.length && (matches == 0u64 || first_idx < ps.length)
         terminates by ps.length - idx
-        reaches none
-    {
+        reaches none {
         match idx >= ps.length {
             true ->
                 match matches != 1u64 {
@@ -232,8 +229,7 @@ public machine check_hoisted_length(
     param_contracts: @[StructuralParamContract]
 ) -> OptHoistedPair
     requires at < entry_insts.length
-    reaches none
-{
+    reaches none {
     let load: SelectedEntryInst = entry_insts[at];
     match !load.is_load64 || load.byte_offset != 8u64 || load.use_count != 1u8 || load.def_count != 1u8 {
         true -> OptHoistedPair { has: false, place: 0u64, vreg_id: 0u64 },
@@ -281,8 +277,7 @@ public machine check_hoisted_length(
     ) -> u64
         requires idx <= vs.length
         terminates by vs.length - idx
-        reaches none
-    {
+        reaches none {
         match idx >= vs.length {
             true -> vs.length,
             false ->
@@ -303,8 +298,7 @@ public machine check_hoisted_length(
     ) -> bool
         requires idx <= rows.length
         terminates by rows.length - idx
-        reaches none
-    {
+        reaches none {
         match idx >= rows.length {
             true -> seen == 1u64,
             false -> {
@@ -326,8 +320,7 @@ public machine check_hoisted_length(
         row: SelectedEntryInst,
         vid: u64
     ) -> bool
-        reaches none
-    {
+        reaches none {
         (row.use_count >= 1u8 && row.use0 == vid) || (row.use_count >= 2u8 && row.use1 == vid)
     }
 
@@ -335,8 +328,7 @@ public machine check_hoisted_length(
         row: SelectedEntryInst,
         vid: u64
     ) -> bool
-        reaches none
-    {
+        reaches none {
         (row.def_count >= 1u8 && row.def0 == vid) || (row.def_count >= 2u8 && row.def1 == vid)
     }
 
@@ -348,8 +340,7 @@ public machine check_hoisted_length(
     ) -> bool
         requires limit <= rows.length && idx <= limit
         terminates by limit - idx
-        reaches none
-    {
+        reaches none {
         match idx >= limit {
             true -> false,
             false ->
@@ -369,8 +360,7 @@ public machine check_hoisted_length(
     ) -> bool
         requires idx <= rows.length
         terminates by rows.length - idx
-        reaches none
-    {
+        reaches none {
         match idx >= rows.length {
             true -> false,
             false -> {
@@ -399,8 +389,7 @@ public machine collect_hoisted_entry_lengths(
     forwarded_out: @mutable [ForwardedLengthRow]
 ) -> HoistedCollectResult
     ensures result.hoisted_count <= hoisted_out.length && result.forwarded_count <= forwarded_out.length
-    reaches none
-{
+    reaches none {
     match selected_entry_source_block != legalized_entry_block {
         true -> HoistedCollectResult { hoisted_count: 0u64, forwarded_count: 0u64 },
         false ->
@@ -439,8 +428,7 @@ public machine collect_hoisted_entry_lengths(
         requires at <= einsts.length && h_len <= h_out.length && f_len <= f_out.length
         ensures result.hoisted_count <= h_out.length && result.forwarded_count <= f_out.length
         terminates by einsts.length - at
-        reaches none
-    {
+        reaches none {
         match at >= einsts.length {
             true -> HoistedCollectResult { hoisted_count: h_len, forwarded_count: f_len },
             false -> {
@@ -508,8 +496,7 @@ public machine collect_hoisted_entry_lengths(
         requires idx <= linsts.length && h_len <= h_out.length && f_len <= f_out.length
         ensures result.hoisted_count <= h_out.length && result.forwarded_count <= f_out.length
         terminates by linsts.length - idx
-        reaches none
-    {
+        reaches none {
         match idx >= linsts.length {
             true -> HoistedCollectResult { hoisted_count: h_len, forwarded_count: f_len },
             false -> {
@@ -609,8 +596,7 @@ public machine int_type_eq(
     a: IntegerTypeTag,
     b: IntegerTypeTag
 ) -> bool
-    reaches none
-{
+    reaches none {
     a.is_integer == b.is_integer && a.signed == b.signed && a.bits == b.bits && a.is_address == b.is_address
 }
 
@@ -620,8 +606,7 @@ public machine can_widen_integer_type(
     source: IntegerTypeTag,
     target: IntegerTypeTag
 ) -> bool
-    reaches none
-{
+    reaches none {
     source.is_integer && target.is_integer && !source.is_address && !target.is_address && source.bits >= 1u16 && source.bits < target.bits && target.bits <= 64u16
         && (source.signed == target.signed || (!source.signed && target.signed))
 }
@@ -630,8 +615,7 @@ public machine can_widen_integer_type(
 public machine check_integer_widening(
     row: WideningInstRow
 ) -> OptWideningMatch
-    reaches none
-{
+    reaches none {
     let ok: bool = row.kind == CONV_KIND_INTEGER_WIDEN && row.has_result && row.ownership_len == 0u64 && row.operand != row.result_value && can_widen_integer_type(
         row.source_type,
         row.result_type
@@ -658,8 +642,7 @@ machine digest_is_zero(
 ) -> bool
     requires d.length == 32u64 && idx <= 32u64
     terminates by 32u64 - idx
-    reaches none
-{
+    reaches none {
     match idx >= 32u64 {
         true -> true,
         false ->
@@ -677,8 +660,7 @@ machine digest_eq(
 ) -> bool
     requires a.length == 32u64 && b.length == 32u64 && idx <= 32u64
     terminates by 32u64 - idx
-    reaches none
-{
+    reaches none {
     match idx >= 32u64 {
         true -> true,
         false ->
@@ -714,8 +696,7 @@ public machine collect_widening_and_exact_cast_aliases(
     aliases_out: @mutable [WideningAliasRow]
 ) -> u64
     ensures result <= aliases_out.length
-    reaches none
-{
+    reaches none {
     match requires_entry_integer_normalization || exact_uses.length == 0u64 {
         true -> 0u64,
         false -> {
@@ -733,8 +714,7 @@ public machine collect_widening_and_exact_cast_aliases(
     ) -> OptDef
         requires idx <= ds.length && (matches == 0u64 || first_idx < ds.length)
         terminates by ds.length - idx
-        reaches none
-    {
+        reaches none {
         match idx >= ds.length {
             true ->
                 match matches == 1u64 {
@@ -786,8 +766,7 @@ public machine collect_widening_and_exact_cast_aliases(
         val: u64,
         expected_ty: IntegerTypeTag
     ) -> bool
-        reaches none
-    {
+        reaches none {
         let def: OptDef = unique_definition(ds, val, 0u64, 0u64, 0u64);
         match !def.has || !int_type_eq(def.scalar_type, expected_ty) {
             true -> false,
@@ -804,8 +783,7 @@ public machine collect_widening_and_exact_cast_aliases(
         ) -> bool
             requires idx <= us.length
             terminates by us.length - idx
-            reaches none
-        {
+            reaches none {
             match idx >= us.length {
                 true -> saw_any,
                 false -> {
@@ -830,8 +808,7 @@ public machine collect_widening_and_exact_cast_aliases(
     ) -> OptU64
         requires idx <= se.length
         terminates by se.length - idx
-        reaches none
-    {
+        reaches none {
         match idx >= se.length {
             true -> OptU64 { has: false, val: 0u64 },
             false ->
@@ -852,8 +829,7 @@ public machine collect_widening_and_exact_cast_aliases(
     ) -> bool
         requires digest.length == 32u64 && idx <= ev.length
         terminates by ev.length - idx
-        reaches none
-    {
+        reaches none {
         match idx >= ev.length {
             true -> false,
             false -> {
@@ -879,8 +855,7 @@ public machine collect_widening_and_exact_cast_aliases(
         requires idx <= rows.length && written <= out.length
         ensures result <= out.length
         terminates by rows.length - idx
-        reaches none
-    {
+        reaches none {
         match idx >= rows.length {
             true -> written,
             false -> {
@@ -942,8 +917,7 @@ public machine collect_widening_and_exact_cast_aliases(
         requires idx <= rows.length && written <= out.length
         ensures result <= out.length
         terminates by rows.length - idx
-        reaches none
-    {
+        reaches none {
         match idx >= rows.length {
             true -> written,
             false -> {

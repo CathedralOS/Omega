@@ -116,8 +116,7 @@ machine scan_has_nul(
     byte_index: u64
 ) -> bool
     requires byte_index <= bytes.length
-    terminates by bytes.length - byte_index
-{
+    terminates by bytes.length - byte_index {
     transition {
         byte_index >= bytes.length -> false,
         bytes[byte_index] == 0u8 -> true,
@@ -192,8 +191,7 @@ machine walk_capability_path_loop(
     requires path_bytes.length < 18446744073709551615u64
     requires segment_start <= cursor
     requires parent_hops <= cursor
-    terminates by path_bytes.length - cursor
-{
+    terminates by path_bytes.length - cursor {
     transition {
         cursor >= path_bytes.length ->
             match in_segment {
@@ -528,8 +526,7 @@ machine scan_acl_entry_tags_loop(
     entry_index: u64
 ) -> u8
     requires entry_index <= tags.length
-    terminates by tags.length - entry_index
-{
+    terminates by tags.length - entry_index {
     transition {
         entry_index >= tags.length -> ACL_RESULT_NO_ALLOW,
         _ -> {

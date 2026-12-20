@@ -59,8 +59,7 @@ machine find_frame_effects_loop(
     found: FrameEffectsLookup
 ) -> FrameEffectsLookup
     requires i <= functions.length && matches <= i
-    terminates by functions.length - i
-{
+    terminates by functions.length - i {
     match i < functions.length {
         false ->
             match matches == 1u64 {
@@ -139,8 +138,7 @@ machine windows_steps_loop(
     i: u64
 ) -> |pam_ad|::AdapterEffects
     requires i <= steps.length
-    terminates by steps.length - i
-{
+    terminates by steps.length - i {
     match i < steps.length {
         false -> acc,
         _ -> {

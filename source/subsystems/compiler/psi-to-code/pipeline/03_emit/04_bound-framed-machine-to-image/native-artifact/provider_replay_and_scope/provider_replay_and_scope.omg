@@ -41,8 +41,7 @@ machine req_slice_strictly_sorted_loop(
     index: u64
 ) -> bool
     requires start <= end && end <= reqs.length && index >= start && index <= end
-    terminates by end - index
-{
+    terminates by end - index {
     match index >= end {
         true -> true,
         false ->
@@ -64,8 +63,7 @@ machine req_slice_contains_binary(
     span: u64
 ) -> bool
     requires lo <= reqs.length && span <= reqs.length - lo
-    terminates by span
-{
+    terminates by span {
     let half: u64 = span >> 1u64;
     match half < span && half < reqs.length - lo {
         false -> false,
@@ -105,8 +103,7 @@ machine find_plan_by_report_binary(
 ) -> u64
     requires lo <= plans.length && span <= plans.length - lo
     ensures result <= plans.length
-    terminates by span
-{
+    terminates by span {
     let half: u64 = span >> 1u64;
     match half < span && half < plans.length - lo {
         false -> plans.length,
@@ -144,8 +141,7 @@ machine find_plan_by_report_loop(
     index: u64
 ) -> u64
     requires index <= plans.length
-    terminates by plans.length - index
-{
+    terminates by plans.length - index {
     match index >= plans.length {
         true -> plans.length,
         false ->
@@ -184,8 +180,7 @@ machine validate_plans_canonical_loop(
     prior_id: u64
 ) -> bool
     requires index <= plans.length
-    terminates by plans.length - index
-{
+    terminates by plans.length - index {
     match index >= plans.length {
         true -> true,
         false -> {
@@ -233,8 +228,7 @@ machine validate_executions_canonical_loop(
     index: u64
 ) -> bool
     requires index <= executions.length
-    terminates by executions.length - index
-{
+    terminates by executions.length - index {
     match index >= executions.length {
         true -> true,
         false -> {
@@ -276,8 +270,7 @@ machine executions_match_required_loop(
     index: u64
 ) -> bool
     requires executions.length == required.length && index <= executions.length
-    terminates by executions.length - index
-{
+    terminates by executions.length - index {
     match index >= executions.length {
         true -> true,
         false ->
@@ -315,8 +308,7 @@ machine d29_ref_occurs_before_loop(
     index: u64
 ) -> bool
     requires limit <= refs.length && index <= limit
-    terminates by limit - index
-{
+    terminates by limit - index {
     match index >= limit {
         true -> false,
         false ->
@@ -333,8 +325,7 @@ machine d29_refs_valid_strictly_sorted_loop(
     index: u64
 ) -> bool
     requires index <= refs.length
-    terminates by refs.length - index
-{
+    terminates by refs.length - index {
     match index >= refs.length {
         true -> true,
         false -> {
@@ -357,8 +348,7 @@ machine validate_d29_refs_loop(
     index: u64
 ) -> bool
     requires index <= refs.length
-    terminates by refs.length - index
-{
+    terminates by refs.length - index {
     match index >= refs.length {
         true -> true,
         false -> {
@@ -378,8 +368,7 @@ machine is_d29_op_binary(
     span: u64
 ) -> bool
     requires lo <= refs.length && span <= refs.length - lo
-    terminates by span
-{
+    terminates by span {
     let half: u64 = span >> 1u64;
     match half < span && half < refs.length - lo {
         false -> false,
@@ -417,8 +406,7 @@ machine is_d29_op_loop(
     index: u64
 ) -> bool
     requires index <= refs.length
-    terminates by refs.length - index
-{
+    terminates by refs.length - index {
     match index >= refs.length {
         true -> false,
         false ->
@@ -437,8 +425,7 @@ machine ops_strictly_sorted_loop(
     prev_op: u64
 ) -> bool
     requires index <= ops.length
-    terminates by ops.length - index
-{
+    terminates by ops.length - index {
     match index >= ops.length {
         true -> true,
         false -> {
@@ -466,8 +453,7 @@ machine op_dup_in_prefix_loop(
     index: u64
 ) -> bool
     requires limit <= ops.length && index <= limit
-    terminates by limit - index
-{
+    terminates by limit - index {
     match index >= limit {
         true -> false,
         false -> {
@@ -490,8 +476,7 @@ machine scan_scope_ops_loop(
     surviving: u64
 ) -> ScopeValidationResult
     requires index <= ops.length && surviving <= index
-    terminates by ops.length - index
-{
+    terminates by ops.length - index {
     match index >= ops.length {
         true -> ScopeValidationResult { ok: true, surviving_d29_count: surviving },
         false -> {
@@ -555,8 +540,7 @@ machine u64_strictly_increasing_loop(
     index: u64
 ) -> bool
     requires index >= 1u64 && index <= values.length
-    terminates by values.length - index
-{
+    terminates by values.length - index {
     match index >= values.length {
         true -> true,
         false ->
@@ -583,8 +567,7 @@ machine sorted_subset_advance(
 ) -> u64
     requires index <= superset.length
     ensures result <= superset.length
-    terminates by superset.length - index
-{
+    terminates by superset.length - index {
     match index >= superset.length {
         true -> index,
         false ->
@@ -602,8 +585,7 @@ machine sorted_subset_merge_loop(
     pi: u64
 ) -> bool
     requires si <= subset.length && pi <= superset.length
-    terminates by subset.length - si
-{
+    terminates by subset.length - si {
     match si >= subset.length {
         true -> true,
         false -> {
@@ -624,8 +606,7 @@ machine u64_in_prefix_loop(
     index: u64
 ) -> bool
     requires limit <= values.length && index <= limit
-    terminates by limit - index
-{
+    terminates by limit - index {
     match index >= limit {
         true -> false,
         false ->
@@ -642,8 +623,7 @@ machine validate_originals_loop(
     index: u64
 ) -> bool
     requires index <= originals.length
-    terminates by originals.length - index
-{
+    terminates by originals.length - index {
     match index >= originals.length {
         true -> true,
         false -> {

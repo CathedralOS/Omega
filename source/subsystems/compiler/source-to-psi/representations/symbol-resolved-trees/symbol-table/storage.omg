@@ -57,8 +57,7 @@ machine walk_lexical_parents(
     declared_owner: SymbolHandle,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     let index: u64 = current.arena_index as u64;
     transition remaining > 0u64 && index > 0u64 && index <= symbols.length && current.generation == declared_owner.generation {
         false -> false,
@@ -130,8 +129,7 @@ public machine sym_rows_insert_slice(
     meta: SymRowsMeta,
     node: SymbolNode
 ) -> SymRowsInsertResult
-    ensures result.meta.len <= rows.length || !result.ok
-{
+    ensures result.meta.len <= rows.length || !result.ok {
     let len: u64 = meta.len;
     match meta.generation > 0u32 && len < rows.length && len < SYM_HANDLE_MAX_INDEX {
         false -> SymRowsInsertResult { ok: false, handle: sym_handle_invalid(), meta: meta },

@@ -287,8 +287,7 @@ machine validate_rows_loop(
     i: u64
 ) -> u64
     requires n <= rows.length && i <= n
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             let rc: u64 = validate_explicit_row(rows[i]);
@@ -307,8 +306,7 @@ machine is_sorted_by_key(
     i: u64
 ) -> bool
     requires n <= rows.length && i <= n
-    terminates by n - i
-{
+    terminates by n - i {
     transition n > 0 && i < n - 1 {
         true ->
             match rows[i].mechanism.canonical_key <= rows[i + 1].mechanism.canonical_key {
@@ -325,8 +323,7 @@ machine sift_down_rows(
     root_index: u64
 )
     requires heap_len <= rows.length && root_index < heap_len
-    terminates by heap_len - root_index
-{
+    terminates by heap_len - root_index {
     let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
     transition root_index < remaining_after_root {
         true -> {
@@ -362,8 +359,7 @@ machine build_rows_heap(
     remaining: u64
 )
     requires n <= rows.length && remaining <= n
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
@@ -379,8 +375,7 @@ machine extract_rows_heap(
     heap_len: u64
 )
     requires heap_len <= rows.length
-    terminates by heap_len
-{
+    terminates by heap_len {
     transition heap_len > 1u64 {
         true -> {
             let last_index: u64 = heap_len - 1u64;
@@ -398,8 +393,7 @@ machine sort_rows_heapsort(
     rows: @mutable [PolicyRow],
     n: u64
 )
-    requires n <= rows.length
-{
+    requires n <= rows.length {
     match n <= 1u64 {
         true -> {},
         false -> {
@@ -419,8 +413,7 @@ machine has_duplicate_key(
     i: u64
 ) -> bool
     requires n <= rows.length && i <= n
-    terminates by n - i
-{
+    terminates by n - i {
     transition n > 0 && i < n - 1 {
         true ->
             match rows[i].mechanism.canonical_key == rows[i + 1].mechanism.canonical_key {
@@ -438,8 +431,7 @@ machine copy_rows_loop(
     i: u64
 )
     requires n <= src.length && n <= dst.length && i <= n
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             dst[i] = src[i];
@@ -456,8 +448,7 @@ machine compute_commitment_loop(
     acc: u64
 ) -> u64
     requires n <= rows.length && i <= n
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             let next_acc: u64 = acc ^ rows[i].mechanism.canonical_key ^ rows[i].disposition_mask;
@@ -558,8 +549,7 @@ machine binary_search_policy_row(
 ) -> u64
     requires lo <= hi && hi <= rows.length
     ensures result <= rows.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     transition lo < hi {
         true -> {
             let mid: u64 = lo + (hi - lo) / 2;
@@ -686,8 +676,7 @@ machine merge_reviewed_loop(
 ) -> MergeReviewedResult
     requires base_count <= base_rows.length && incoming_count <= incoming.length && idx <= incoming_count && cur_count <= buf.length
     ensures result.count <= buf.length
-    terminates by incoming_count - idx
-{
+    terminates by incoming_count - idx {
     transition idx < incoming_count {
         true -> {
             let row: PolicyRow = incoming[idx];
@@ -846,8 +835,7 @@ machine rev_order_is_sorted(
     n: u64
 ) -> bool
     requires i <= n && n <= arr.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true ->
             match i > 0 && rev_order_gt(arr[i - 1], arr[i]) {
@@ -864,8 +852,7 @@ machine sift_down_rev_order(
     root_index: u64
 )
     requires heap_len <= arr.length && root_index < heap_len
-    terminates by heap_len - root_index
-{
+    terminates by heap_len - root_index {
     let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
     transition root_index < remaining_after_root {
         true -> {
@@ -901,8 +888,7 @@ machine build_rev_order_heap(
     remaining: u64
 )
     requires n <= arr.length && remaining <= n
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
@@ -918,8 +904,7 @@ machine extract_rev_order_heap(
     heap_len: u64
 )
     requires heap_len <= arr.length
-    terminates by heap_len
-{
+    terminates by heap_len {
     transition heap_len > 1u64 {
         true -> {
             let last_index: u64 = heap_len - 1u64;
@@ -937,8 +922,7 @@ machine sort_rev_order_heapsort(
     arr: @mutable [ReviewedOrderEntry],
     n: u64
 )
-    requires n <= arr.length
-{
+    requires n <= arr.length {
     match n <= 1u64 {
         true -> {},
         false -> {
@@ -959,8 +943,7 @@ machine collect_non_base_reviewed(
 ) -> u64
     requires base_count <= base_rows.length && i <= reviewed_count && reviewed_count <= reviewed.length && out_i <= i && reviewed_count <= order_scratch.length
     ensures result <= reviewed_count && result <= order_scratch.length
-    terminates by reviewed_count - i
-{
+    terminates by reviewed_count - i {
     transition i < reviewed_count {
         true -> {
             let key: u64 = reviewed[i].mechanism.canonical_key;
@@ -985,8 +968,7 @@ machine compact_first_seen_order(
 ) -> u64
     requires i <= n && n <= arr.length && write_i <= i
     ensures result <= n && result <= arr.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             let entry: ReviewedOrderEntry = arr[i];
@@ -1022,8 +1004,7 @@ machine merge_sorted_policy_rows_loop(
         && added_count <= added_order.length
         && oi <= final_n
         && final_n <= out_rows.length
-    terminates by final_n - oi
-{
+    terminates by final_n - oi {
     transition oi < final_n {
         true ->
             match bi < base_count && ai < added_count {

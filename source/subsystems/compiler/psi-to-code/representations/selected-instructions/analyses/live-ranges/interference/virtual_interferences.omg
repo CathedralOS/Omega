@@ -88,8 +88,7 @@ machine partition_point_u64_le(
     span: u64
 ) -> u64
     requires lo <= arr.length && span <= arr.length - lo
-    terminates by span
-{
+    terminates by span {
     transition span > 0u64 {
         true -> {
             let half: u64 = span / 2u64;
@@ -121,8 +120,7 @@ machine bsearch_u32_index(
     span: u64
 ) -> u64
     requires lo <= arr.length && span <= arr.length - lo
-    terminates by span
-{
+    terminates by span {
     transition span > 0u64 {
         true -> {
             let half: u64 = span / 2u64;
@@ -160,8 +158,7 @@ machine run_ends_strictly_valid(
     prev_end: u64
 ) -> bool
     requires run_count <= run_ends.length && run <= run_count
-    terminates by run_count - run
-{
+    terminates by run_count - run {
     transition run < run_count {
         false -> prev_end == edge_count,
         true -> {
@@ -210,8 +207,7 @@ machine find_lower_run(
     run_count: u64,
     lower: u32
 ) -> u64
-    requires run_count <= lower_ids.length
-{
+    requires run_count <= lower_ids.length {
     let probe: u64 = lower as u64;
     transition probe < run_count {
         true ->
@@ -235,8 +231,7 @@ machine linear_contains_u32(
     idx: u64
 ) -> bool
     requires idx <= arr.length
-    terminates by arr.length - idx
-{
+    terminates by arr.length - idx {
     transition idx < arr.length {
         false -> false,
         true ->
@@ -257,8 +252,7 @@ machine vi_contains_linear_runs(
     run: u64
 ) -> bool
     requires run_count <= lower_ids.length && run_count <= run_ends.length && edge_count <= higher_ids.length && run <= run_count
-    terminates by run_count - run
-{
+    terminates by run_count - run {
     transition run < run_count {
         false -> false,
         true -> {
@@ -338,8 +332,7 @@ machine is_strictly_increasing_u32(
     idx: u64
 ) -> bool
     requires idx <= arr.length
-    terminates by arr.length - idx
-{
+    terminates by arr.length - idx {
     transition idx < arr.length {
         true -> {
             transition idx > 0u64 {
@@ -365,8 +358,7 @@ machine check_runs_strictly_sorted(
     prev_end: u64
 ) -> bool
     requires run_count <= lower_ids.length && run_count <= run_ends.length && edge_count <= higher_ids.length && run <= run_count
-    terminates by run_count - run
-{
+    terminates by run_count - run {
     transition run < run_count {
         true -> {
             let lower_ok: bool = match run > 0u64 {
@@ -411,8 +403,7 @@ machine is_non_decreasing_u32(
     element_index: u64
 ) -> bool
     requires element_index <= slice.length
-    terminates by slice.length - element_index
-{
+    terminates by slice.length - element_index {
     transition element_index < slice.length {
         true -> {
             transition element_index > 0u64 {
@@ -434,8 +425,7 @@ machine insert_u32_asc(
     key: u32
 )
     requires position < slice.length && slice.length <= SMALL_RUN_INSERTION_SORT_LIMIT
-    terminates by position
-{
+    terminates by position {
     transition position > 0u64 {
         true -> {
             let previous_value: u32 = slice[position - 1u64];
@@ -460,8 +450,7 @@ machine insertion_sort_u32_slice(
     element_index: u64
 )
     requires element_index <= slice.length && slice.length <= SMALL_RUN_INSERTION_SORT_LIMIT
-    terminates by slice.length - element_index
-{
+    terminates by slice.length - element_index {
     transition element_index < slice.length {
         true -> {
             transition element_index > 0u64 {
@@ -491,8 +480,7 @@ machine heap_sift_down_u32(
     heap_length: u64
 )
     requires heap_length <= slice.length && root_index < heap_length
-    terminates by heap_length - root_index
-{
+    terminates by heap_length - root_index {
     let tail_count: u64 = heap_length - root_index;
     transition tail_count > root_index + 1u64 {
         true -> {
@@ -527,8 +515,7 @@ machine heapify_u32_loop(
     remaining_parents: u64
 )
     requires remaining_parents <= slice.length
-    terminates by remaining_parents
-{
+    terminates by remaining_parents {
     transition remaining_parents > 0u64 {
         true -> {
             let parent_index: u64 = remaining_parents - 1u64;
@@ -545,8 +532,7 @@ machine heap_extract_u32_loop(
     heap_length: u64
 )
     requires heap_length <= slice.length
-    terminates by heap_length
-{
+    terminates by heap_length {
     transition heap_length > 1u64 {
         true -> {
             let last_index: u64 = heap_length - 1u64;
@@ -593,8 +579,7 @@ machine compact_run_dedup(
     last_val: u32
 ) -> u64
     requires end <= higher_ids.length && read_idx <= end && write_idx <= read_idx
-    terminates by end - read_idx
-{
+    terminates by end - read_idx {
     transition read_idx < end {
         true -> {
             let cur: u32 = higher_ids[read_idx];
@@ -625,8 +610,7 @@ machine dedup_runs_in_place_loop(
     write_idx: u64
 ) -> u64
     requires run_count <= run_ends.length && edge_count <= higher_ids.length && run <= run_count && prev_end <= edge_count && write_idx <= prev_end
-    terminates by run_count - run
-{
+    terminates by run_count - run {
     transition run < run_count {
         true -> {
             let end: u64 = run_ends[run];

@@ -1,11 +1,11 @@
 // Shifted register and extended register forms of SEL_OP_SHIFTED_ALU_RR.
 const ALL_ONES_U64: u64 = 18446744073709551615u64;
+
 public machine arithmetic_shr_u64(
     value: u64,
     shift: u64
 ) -> u64
-    requires shift < 64u64
-{
+    requires shift < 64u64 {
     match shift == 0u64 {
         true -> value,
         false ->

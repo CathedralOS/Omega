@@ -120,8 +120,7 @@ machine heapsort_subjects_slice(
     buf: @mutable [PolicySubjectEntry],
     count: u64
 )
-    requires count <= buf.length
-{
+    requires count <= buf.length {
     transition count <= 1u64 {
         true -> {},
         false -> {
@@ -136,8 +135,7 @@ machine heapsort_subjects_slice(
         root_index: u64
     )
         requires heap_size <= heap_buf.length && root_index < heap_size
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         transition root_index < remaining_after_root {
             false -> {},
@@ -173,8 +171,7 @@ machine heapsort_subjects_slice(
         remaining: u64
     )
         requires heap_size <= heap_buf.length && remaining <= heap_size
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> {},
             false -> {
@@ -190,8 +187,7 @@ machine heapsort_subjects_slice(
         heap_size: u64
     )
         requires heap_size <= heap_buf.length
-        terminates by heap_size
-    {
+        terminates by heap_size {
         transition heap_size <= 1u64 {
             true -> {},
             false -> {
@@ -212,8 +208,7 @@ machine has_duplicate_subject_slice(
     idx: u64
 ) -> bool
     requires len <= buf.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         false -> false,
         true -> {
@@ -242,8 +237,7 @@ machine lower_bound_subject(
 ) -> u64
     requires len <= buf.length && lo <= len && span <= len - lo
     ensures result <= len
-    terminates by span
-{
+    terminates by span {
     transition span == 0u64 {
         true -> lo,
         false -> {
@@ -279,8 +273,7 @@ machine collect_subjects_slice(
     dst: @mutable [PolicySubjectEntry]
 ) -> CollectSubjectsResult
     requires src.length <= dst.length, idx <= src.length, req_count <= idx
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     transition idx < src.length {
         false -> CollectSubjectsResult {
                 err: DEC_OK,
@@ -316,8 +309,7 @@ machine heapsort_decisions_slice(
     buf: @mutable [PolicyDecisionEntry],
     count: u64
 )
-    requires count <= buf.length
-{
+    requires count <= buf.length {
     transition count <= 1u64 {
         true -> {},
         false -> {
@@ -332,8 +324,7 @@ machine heapsort_decisions_slice(
         root_index: u64
     )
         requires heap_size <= heap_buf.length && root_index < heap_size
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         transition root_index < remaining_after_root {
             false -> {},
@@ -369,8 +360,7 @@ machine heapsort_decisions_slice(
         remaining: u64
     )
         requires heap_size <= heap_buf.length && remaining <= heap_size
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> {},
             false -> {
@@ -386,8 +376,7 @@ machine heapsort_decisions_slice(
         heap_size: u64
     )
         requires heap_size <= heap_buf.length
-        terminates by heap_size
-    {
+        terminates by heap_size {
         transition heap_size <= 1u64 {
             true -> {},
             false -> {
@@ -408,8 +397,7 @@ machine has_duplicate_decision_slice(
     idx: u64
 ) -> bool
     requires len <= buf.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         false -> false,
         true -> {
@@ -441,8 +429,7 @@ machine collect_valid_decisions_slice(
     sorted_out: @mutable [PolicyDecisionEntry]
 ) -> CollectDecisionsResult
     requires decisions.length <= sorted_out.length, idx <= decisions.length
-    terminates by decisions.length - idx
-{
+    terminates by decisions.length - idx {
     transition idx < decisions.length {
         false -> CollectDecisionsResult { err: DEC_OK, is_strictly_asc: is_asc },
         true -> {
@@ -495,8 +482,7 @@ machine verify_all_required_covered_loop(
 ) -> DecisionResolutionResult
     requires subj_len <= subjects.length, sidx <= subj_len, dec_len <= sorted_decs.length, didx <= dec_len
     ensures result.decision_count <= dec_len
-    terminates by subj_len - sidx
-{
+    terminates by subj_len - sidx {
     transition sidx < subj_len {
         false -> DecisionResolutionResult { err: DEC_OK, decision_count: dec_len, all_accepted: all_acc },
         true -> {
@@ -539,8 +525,7 @@ public machine resolve_package_policy_decisions_into(
     sorted_subjects_scratch: @mutable [PolicySubjectEntry],
     sorted_decisions_out: @mutable [PolicyDecisionEntry]
 ) -> DecisionResolutionResult
-    ensures result.decision_count <= sorted_decisions_out.length
-{
+    ensures result.decision_count <= sorted_decisions_out.length {
     transition comparison_fp != expected_fp {
         true -> DecisionResolutionResult {
                 err: ERR_WRONG_COMPARISON,
@@ -634,8 +619,7 @@ public machine resolve_package_policy_decisions(
     sorted_subjects_scratch: @mutable [PolicySubjectEntry; 16],
     sorted_decisions_out: @mutable [PolicyDecisionEntry; 16]
 ) -> DecisionResolutionResult
-    requires subj_len <= raw_subjects.length, dec_len <= decisions.length
-{
+    requires subj_len <= raw_subjects.length, dec_len <= decisions.length {
     resolve_package_policy_decisions_into(
         expected_fp,
         comparison_fp,
@@ -720,8 +704,7 @@ machine role_seen_loop(
     idx: u64
 ) -> bool
     requires len <= seen.length, idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         true -> {
             match cmp_role_key(seen[idx], k) == 0i8 {
@@ -742,8 +725,7 @@ machine find_group_loop(
 ) -> u64
     requires len <= groups.length, idx <= len
     ensures result <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         true -> {
             let g: ConsumerGroup = groups[idx];
@@ -800,8 +782,7 @@ machine validate_bindings_slice_loop(
 ) -> BindingsValidationResult
     requires inputs.length <= seen_roles.length, idx <= inputs.length, seen_len <= idx, group_len <= groups_out.length
     ensures result.group_count <= groups_out.length
-    terminates by inputs.length - idx
-{
+    terminates by inputs.length - idx {
     transition idx < inputs.length {
         false -> BindingsValidationResult { err: BIND_OK, group_count: group_len },
         true -> {
@@ -902,8 +883,7 @@ machine clear_index_slots(
     idx: u64
 )
     requires idx <= slots.length
-    terminates by slots.length - idx
-{
+    terminates by slots.length - idx {
     transition idx < slots.length {
         false -> {},
         true -> {
@@ -919,8 +899,7 @@ machine role_index_insert_or_dup(
     role_slots: @mutable [u64],
     rk: RoleKey
 ) -> u8
-    requires seen_len < seen_roles.length
-{
+    requires seen_len < seen_roles.length {
     transition role_slots.length == 0u64 {
         true -> ERR_CAPACITY,
         false -> probe(seen_roles, seen_len, role_slots, rk, hash_role_key(rk) % role_slots.length, role_slots.length)
@@ -935,8 +914,7 @@ machine role_index_insert_or_dup(
         remaining: u64
     ) -> u8
         requires seen_len < seen_roles.length && slot < role_slots.length && remaining <= role_slots.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> ERR_CAPACITY,
             false -> {
@@ -983,8 +961,7 @@ machine group_index_find_or_insert(
     purpose: u8
 ) -> GroupInsertResult
     requires group_len <= groups_out.length
-    ensures result.next_group_len <= groups_out.length
-{
+    ensures result.next_group_len <= groups_out.length {
     transition group_slots.length == 0u64 {
         true -> GroupInsertResult { err: ERR_CAPACITY, next_group_len: group_len },
         false ->
@@ -1012,8 +989,7 @@ machine group_index_find_or_insert(
     ) -> GroupInsertResult
         requires group_len <= groups_out.length && slot < group_slots.length && remaining <= group_slots.length
         ensures result.next_group_len <= groups_out.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> GroupInsertResult { err: ERR_CAPACITY, next_group_len: group_len },
             false -> {
@@ -1086,8 +1062,7 @@ machine validate_bindings_indexed_loop(
 ) -> BindingsValidationResult
     requires inputs.length <= seen_roles.length, idx <= inputs.length, seen_len <= idx, group_len <= groups_out.length
     ensures result.group_count <= groups_out.length
-    terminates by inputs.length - idx
-{
+    terminates by inputs.length - idx {
     transition idx < inputs.length {
         false -> BindingsValidationResult { err: BIND_OK, group_count: group_len },
         true -> {
@@ -1151,8 +1126,7 @@ public machine semantic_bindings_by_consumer_indexed(
     groups_out: @mutable [ConsumerGroup],
     group_slots: @mutable [u64]
 ) -> BindingsValidationResult
-    ensures result.group_count <= groups_out.length
-{
+    ensures result.group_count <= groups_out.length {
     transition inputs.length == 0u64 {
         true -> BindingsValidationResult { err: BIND_OK, group_count: 0 },
         false -> {
@@ -1188,8 +1162,7 @@ public machine semantic_bindings_by_consumer_into(
     seen_roles_scratch: @mutable [RoleKey],
     groups_out: @mutable [ConsumerGroup]
 ) -> BindingsValidationResult
-    ensures result.group_count <= groups_out.length
-{
+    ensures result.group_count <= groups_out.length {
     transition inputs.length <= seen_roles_scratch.length {
         true -> validate_bindings_slice_loop(inputs, product_target, has_exec_profile, exec_profile, 0u64, 0u64, 0u64, seen_roles_scratch, groups_out),
         false -> BindingsValidationResult { err: ERR_CAPACITY, group_count: 0 }
@@ -1205,8 +1178,7 @@ public machine semantic_bindings_by_consumer(
     seen_roles_scratch: @mutable [RoleKey; 16],
     groups_out: @mutable [ConsumerGroup; 16]
 ) -> BindingsValidationResult
-    requires in_len <= inputs.length
-{
+    requires in_len <= inputs.length {
     semantic_bindings_by_consumer_into(
         @inputs[0u64..in_len],
         product_target,

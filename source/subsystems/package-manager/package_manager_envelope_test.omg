@@ -16,8 +16,7 @@ public trait PackageManagerEnvelopeTests {
 machine require_ok(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         false -> {
@@ -28,8 +27,7 @@ machine require_ok(
 
 public machine test_validate_package_manager_envelope()
     satisfies PackageManagerEnvelopeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ok: |env|::PackageManagerEnvelopeResult = |env|::validate_package_manager_envelope(true);
     require_ok(ok.status == |env|::PM_SUB_ENVELOPE_OK);
     require_ok(ok.checked_subpackages == 93u64);
@@ -135,8 +133,7 @@ public machine test_validate_package_manager_envelope()
 
 public machine test_wired_all_package_manager_submodules()
     satisfies PackageManagerEnvelopeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_ok(|env|::verify_all_package_manager_submodules_wired(1u16, true));
     // Negative twins: zero ordinal fails foreign locator; out-of-range walk root fails CSR walk.
     require_ok(!|env|::verify_all_package_manager_submodules_wired(0u16, true));
@@ -145,8 +142,7 @@ public machine test_wired_all_package_manager_submodules()
 
 public machine test_package_manager_entrypoints_wiring()
     satisfies PackageManagerEnvelopeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let disabled: |env|::PackageManagerEnvelopeResult = |pm_ep|::pm_validate_envelope(false);
     require_ok(disabled.status == |env|::PM_ENVELOPE_ERR_DISABLED && disabled.checked_subpackages == 0u64);
 

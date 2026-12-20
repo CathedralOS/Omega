@@ -212,8 +212,7 @@ public machine establish(
     map: @mutable |storage|::TypeMap,
     input: @mutable |codec|::CanonicalPublishInput
 ) -> bool
-    requires slot < program.insts.length
-{
+    requires slot < program.insts.length {
     establish_with_window(typed, program, slot, producer, places, map, input, false)
 }
 
@@ -226,8 +225,7 @@ public machine establish_for_subslice(
     map: @mutable |storage|::TypeMap,
     input: @mutable |codec|::CanonicalPublishInput
 ) -> bool
-    requires slot < program.insts.length
-{
+    requires slot < program.insts.length {
     establish_with_window(typed, program, slot, producer, places, map, input, true)
 }
 
@@ -241,8 +239,7 @@ machine establish_with_window(
     input: @mutable |codec|::CanonicalPublishInput,
     allow_window: bool
 ) -> bool
-    requires slot < program.insts.length
-{
+    requires slot < program.insts.length {
     let inst: |ir|::LoweredInst = program.insts[slot];
     let base: u64 = inst.arg_a as u64;
     let at: u64 = base -| 1;
@@ -393,8 +390,7 @@ machine release_arguments(
     input: @mutable |codec|::CanonicalPublishInput,
     producer: u64
 ) -> u64
-    terminates by count
-{
+    terminates by count {
     transition {
         count == 0 -> producer,
         start >= program.args.length -> 0,
@@ -430,8 +426,7 @@ public machine finish_block(
     producer: u64,
     pending: u64
 ) -> u64
-    terminates by end
-{
+    terminates by end {
     transition {
         pending == 0 -> producer,
         end <= first || end > places.length -> 0,

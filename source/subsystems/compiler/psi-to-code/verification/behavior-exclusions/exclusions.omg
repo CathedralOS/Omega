@@ -118,8 +118,7 @@ public machine sorted_u64_contains(
     count: u64,
     needle: u64
 ) -> bool
-    requires count <= items.length
-{
+    requires count <= items.length {
     bsearch(items, 0u64, count, needle)
 
     machine bsearch(
@@ -130,8 +129,7 @@ public machine sorted_u64_contains(
     ) -> bool
         requires low_index <= items.length
         requires remaining_span <= items.length - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
@@ -228,8 +226,7 @@ machine u64_slice_strictly_sorted(
     arr: @[u64],
     count: u64
 ) -> bool
-    requires count <= arr.length
-{
+    requires count <= arr.length {
     match count <= 1u64 {
         true -> true,
         _ -> scan(arr, 1u64, count)
@@ -241,8 +238,7 @@ machine u64_slice_strictly_sorted(
         n: u64
     ) -> bool
         requires i >= 1u64 && i <= n && n <= xs.length
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true ->
                 match xs[i - 1u64] < xs[i] {
@@ -259,8 +255,7 @@ machine lower_bound_u64(
     count: u64,
     value: u64
 ) -> u64
-    requires count <= arr.length
-{
+    requires count <= arr.length {
     search(arr, value, 0u64, count)
 
     machine search(
@@ -270,8 +265,7 @@ machine lower_bound_u64(
         span: u64
     ) -> u64
         requires lo <= xs.length && span <= xs.length - lo
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
@@ -351,8 +345,7 @@ public machine insert_sorted_unique_u64_into(
     )
         requires pos <= k
         requires k < xs.length
-        terminates by k - pos
-    {
+        terminates by k - pos {
         transition k > pos {
             true -> {
                 let prev: u64 = k - 1u64;
@@ -410,8 +403,7 @@ machine count_sorted_union_u64_bounded(
     cap: u64
 ) -> UnionCountResult
     requires dst_n <= dst.length && rhs_n <= rhs.length && dst_n <= cap
-    ensures !result.ok || result.total <= cap
-{
+    ensures !result.ok || result.total <= cap {
     walk(dst, dst_n, rhs, rhs_n, 0u64, 0u64, 0u64, cap)
 
     machine walk(
@@ -426,8 +418,7 @@ machine count_sorted_union_u64_bounded(
     ) -> UnionCountResult
         requires a_n <= a.length && b_n <= b.length && i <= a_n && j <= b_n && acc <= limit
         ensures !result.ok || result.total <= limit
-        terminates by limit - acc
-    {
+        terminates by limit - acc {
         transition i < a_n && j < b_n {
             true ->
                 match acc < limit {
@@ -467,8 +458,7 @@ machine copy_u64_offset(
     n: u64
 )
     requires i <= n && n <= src.length && dst_start <= dst.length && n <= dst.length - dst_start
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             dst[dst_start + i] = src[i];
@@ -488,8 +478,7 @@ machine merge_sorted_union_backward_u64(
     rhs_n: u64,
     total: u64
 )
-    requires dst_n <= dst.length && rhs_n <= rhs.length && total <= dst.length && total >= dst_n
-{
+    requires dst_n <= dst.length && rhs_n <= rhs.length && total <= dst.length && total >= dst_n {
     match rhs_n == 0u64 {
         true -> {},
         _ ->
@@ -515,8 +504,7 @@ machine merge_sorted_union_backward_u64(
         w: u64
     )
         requires i <= arr.length && j <= src.length && w <= arr.length && w >= i
-        terminates by w
-    {
+        terminates by w {
         transition w > 0u64 && j > 0u64 {
             true ->
                 match i > 0u64 {
@@ -740,8 +728,7 @@ public machine service_for_exclusion(
         found_id: u64
     ) -> ServiceLookupResult
         requires i <= services.length
-        terminates by services.length - i
-    {
+        terminates by services.length - i {
         transition i < services.length {
             true -> {
                 let row: ServiceDeclRow = services[i];

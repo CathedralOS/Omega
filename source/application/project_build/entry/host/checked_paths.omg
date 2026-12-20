@@ -76,8 +76,7 @@ machine append_files(
     index: u64
 ) -> bool
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     transition {
         index == count -> true,
         index >= files.length || index >= executable.length -> false,
@@ -136,8 +135,7 @@ machine find(
     index: u64
 ) -> Lookup
     requires index <= table.count
-    terminates by table.count - index
-{
+    terminates by table.count - index {
     let all: |views|::FieldSpan = |views|::FieldSpan { offset: 0, length: 32 };
     transition {
         index == table.count -> Lookup::Missing,

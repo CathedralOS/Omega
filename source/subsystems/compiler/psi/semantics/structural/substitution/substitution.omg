@@ -39,8 +39,7 @@ machine bsearch_arg_step(
     span: u64,
     value_id: u32
 ) -> u64
-    terminates by span
-{
+    terminates by span {
     transition span == 0u64 {
         true -> args.length,
         false -> {
@@ -96,8 +95,7 @@ machine check_bound_loop(
     max_depth: u64
 ) -> bool
     requires sp <= stack.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition sp == 0u64 {
         true -> true,
         false -> {
@@ -270,8 +268,7 @@ machine copy_u32_step(
 )
     requires src_idx <= src.length
     requires dst_idx <= dst.length
-    terminates by src.length - src_idx
-{
+    terminates by src.length - src_idx {
     transition src_idx == src.length {
         true -> {},
         false -> {

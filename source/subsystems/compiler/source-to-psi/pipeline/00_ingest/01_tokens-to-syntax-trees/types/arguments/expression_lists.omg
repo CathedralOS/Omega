@@ -101,8 +101,7 @@ machine collect(
     parser: @mutable |refs|::Stack,
     remaining: u64
 ) -> Result
-    terminates by remaining
-{
+    terminates by remaining {
     let operand: |expressions|::Step = |expressions|::Step::Operand { cursor: cursor, depth: 0 };
     let checkpoint: |trees|::OperandCheckpoint = |trees|::operand_checkpoint(table);
     let parsed: |expressions|::ExpressionResult = match |refs|::statement_operand(source, stream, generation, table, parser, operand) {

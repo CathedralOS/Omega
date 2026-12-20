@@ -89,8 +89,7 @@ machine imported(
     index: u64
 ) -> bool
     requires index <= aliases.length
-    terminates by aliases.length - index
-{
+    terminates by aliases.length - index {
     transition {
         index == aliases.length -> false,
         aliases[index].importer == importer && aliases[index].scope == scope && aliases[index].name != 0 && aliases[index].same_instance -> true,

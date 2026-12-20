@@ -60,8 +60,7 @@ public machine collect_cohort_call_and_binary_operands(
         output_operands: @mutable [u32],
         output_count: u64
     ) -> u64
-        terminates by remaining_count
-    {
+        terminates by remaining_count {
         transition remaining_count == 0u64 || argument_offset >= call_arguments.length || output_count >= output_operands.length {
             true -> output_count,
             false -> {
@@ -79,8 +78,7 @@ public machine collect_cohort_call_and_binary_operands(
         output_count: u64
     ) -> u64
         requires expression_index <= expressions.length
-        terminates by expressions.length - expression_index
-    {
+        terminates by expressions.length - expression_index {
         transition expression_index >= expressions.length {
             true -> output_count,
             false -> {
@@ -118,8 +116,7 @@ public machine peel_recast_storage_root(
     root_expression: u32,
     remaining_steps: u32
 ) -> u32
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     let slot: u64 = root_expression as u64;
     transition remaining_steps == 0u32 || slot >= expressions.length {
         true -> root_expression,
@@ -152,8 +149,7 @@ public machine validate_package_construction(
         field_index: u64
     ) -> bool
         requires field_index <= fields.length
-        terminates by fields.length - field_index
-    {
+        terminates by fields.length - field_index {
         transition field_index >= fields.length {
             true -> true,
             false -> {
@@ -173,8 +169,7 @@ public machine validate_package_construction(
         witness_index: u64
     ) -> u32
         requires witness_index <= witnesses.length
-        terminates by witnesses.length - witness_index
-    {
+        terminates by witnesses.length - witness_index {
         transition witness_index >= witnesses.length {
             true -> PACKAGE_VALIDATION_OK,
             false -> {

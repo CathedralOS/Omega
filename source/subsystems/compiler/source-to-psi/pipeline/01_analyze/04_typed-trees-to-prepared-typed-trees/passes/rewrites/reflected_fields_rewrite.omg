@@ -70,8 +70,7 @@ machine scan_field_queries(
 ) -> FieldQueryLookup
     requires cursor <= machines.length
     requires match_count <= cursor
-    terminates by machines.length - cursor
-{
+    terminates by machines.length - cursor {
     transition cursor == machines.length {
         true ->
             match match_count == 1u64 {
@@ -126,8 +125,7 @@ public machine plan_record_close_emission(
     has_lexical_owner: bool,
     included_field_count: u64
 ) -> RecordClosePlan
-    requires included_field_count <= MAX_INCLUDED_FIELDS
-{
+    requires included_field_count <= MAX_INCLUDED_FIELDS {
     let static_ok: bool = static_arg_count == 2u64 || static_arg_count == 3u64;
     transition static_ok {
         false -> RecordClosePlan {
@@ -199,8 +197,7 @@ machine emit_replacement_stmts(
     requires reloc_count <= out_len
     ensures result.new_out_len <= out.length
     ensures result.new_reloc_count <= result.new_out_len
-    terminates by replacement.length - cursor
-{
+    terminates by replacement.length - cursor {
     transition cursor == replacement.length {
         true -> EmitReplacementResult { ok: true, new_out_len: out_len, new_reloc_count: reloc_count },
         false -> {
@@ -241,8 +238,7 @@ machine splice_body_loop(
     requires cursor <= original_stmts.length
     requires out_len <= out.length
     requires reloc_count <= out_len
-    terminates by original_stmts.length - cursor
-{
+    terminates by original_stmts.length - cursor {
     transition cursor == original_stmts.length {
         true -> SplicePlanResult {
                 ok: true,

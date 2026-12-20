@@ -90,8 +90,7 @@ machine digit_count_loop(
     value: u64,
     digits: u64
 ) -> u64
-    terminates by value
-{
+    terminates by value {
     transition (value >= 10u64 && digits < 20u64) {
         true -> {
             digit_count_loop(value / 10u64, digits + 1u64)
@@ -111,8 +110,7 @@ public machine decimal_digit_count(
 machine hex_nibble(
     n: u8
 ) -> u8
-    requires n < 16u8
-{
+    requires n < 16u8 {
     transition (n < 10u8) {
         true -> {
             n + 48u8
@@ -130,8 +128,7 @@ machine write_hex_digest_loop(
     idx: u64
 ) -> u64
     requires idx <= 32u64
-    terminates by 32u64 - idx
-{
+    terminates by 32u64 - idx {
     transition (idx < 32u64 && dst <= 62u64) {
         true -> {
             let b: u8 = raw[idx];
@@ -162,8 +159,7 @@ machine write_decimal_rev(
     val: u64
 ) -> u64
     requires pos < 20u64
-    terminates by pos
-{
+    terminates by pos {
     let digit: u8 = ((val % 10u64) as u8) + 48u8;
     out[pos] = digit;
     transition (pos > 0u64) {
@@ -267,8 +263,7 @@ machine measure_decisions_slice_loop(
     max_bytes: u64
 ) -> LengthCheckOutcome
     requires count <= decisions.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx < count) {
         true -> {
             let cur: PolicyDecisionRow = decisions[idx];
@@ -488,8 +483,7 @@ machine verify_recovered_order_slice_loop(
     count: u64
 ) -> u64
     requires count <= decisions.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx < count) {
         true -> {
             let cur: PolicyDecisionRow = decisions[idx];
@@ -619,8 +613,7 @@ machine parse_decimal_slice_loop(
     acc: u64
 ) -> DecimalParseOutcome
     requires idx <= bytes.length
-    terminates by bytes.length - idx
-{
+    terminates by bytes.length - idx {
     transition (idx < bytes.length) {
         true -> {
             let b: u8 = bytes[idx];

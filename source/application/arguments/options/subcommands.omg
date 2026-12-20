@@ -84,8 +84,7 @@ machine bytes_equal_loop(
 ) -> bool
     requires left.length == right.length
     requires index <= left.length
-    terminates by left.length - index
-{
+    terminates by left.length - index {
     match index < left.length {
         false -> true,
         true ->
@@ -126,8 +125,7 @@ machine is_trimmed_non_empty_loop(
     index: u64
 ) -> bool
     requires index <= bytes.length
-    terminates by bytes.length - index
-{
+    terminates by bytes.length - index {
     match index < bytes.length {
         false -> false,
         true ->

@@ -13,8 +13,7 @@ machine assert_eq_u64(
     actual: u64,
     expected: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match actual == expected {
         true -> {},
         false -> {
@@ -26,8 +25,7 @@ machine assert_eq_u64(
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -38,8 +36,7 @@ machine assert_true(
 
 public machine test_carrier_casts_and_quotient_fast_path()
     satisfies Stage05TypingConversionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let base: |c|::CarrierCastInput = |c|::CarrierCastInput {
         has_semantic_domain: false,
         target_valid: true,
@@ -184,8 +181,7 @@ public machine test_carrier_casts_and_quotient_fast_path()
 
 public machine test_domain_issuance_removal_and_establishment()
     satisfies Stage05TypingConversionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let routes: [|c|::IssuanceRoute; 2] = [
         |c|::IssuanceRoute {
             kind: |c|::ROUTE_EXACT_MACHINE,
@@ -275,8 +271,7 @@ public machine test_domain_issuance_removal_and_establishment()
 
 public machine test_scalar_applications_and_subject_constant_checks()
     satisfies Stage05TypingConversionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let zero_app: |cv|::ScalarApplicationRow = |cv|::ScalarApplicationRow {
         kind: 0u64,
         subject_or_entry: 0u64,
@@ -420,8 +415,7 @@ public machine test_scalar_applications_and_subject_constant_checks()
 
 public machine test_selects_callable_and_leaf_agreement()
     satisfies Stage05TypingConversionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Scalar root fast path -> false.
     let scalar_only: [|cv|::ConstNodeRow; 1] = [|cv|::ConstNodeRow { kind: |cv|::CONST_INTEGER, child_start: 0u64, child_len: 0u64 }];
     mutable flags1: [bool; 1] = [false];
@@ -488,8 +482,7 @@ public machine test_selects_callable_and_leaf_agreement()
 
 public machine test_wired_all_typing_conversions_entrypoints()
     satisfies Stage05TypingConversionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // casts.omg through facade
     let empty_routes: [|c|::IssuanceRoute; 0] = [];
     assert_eq_u64(|ep|::check_domain_issuance(|c|::ISSUANCE_UNRESTRICTED, 1u64, 1u64, @empty_routes[..]).status, |c|::STATUS_OK);

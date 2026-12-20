@@ -35,6 +35,7 @@ machine darwin_arm64_scalar_signature(
         true -> result(signature, plan),
         _ -> false
     }
+
     machine result(
         signature: @|abi|::BoundarySignature,
         plan: @mutable |abi|::BoundaryEntryPlan
@@ -45,6 +46,7 @@ machine darwin_arm64_scalar_signature(
             _ -> darwin_arm64_scalar_parameters(signature, plan, 0, 0, 32)
         }
     }
+
     machine result_index(
         signature: @|abi|::BoundarySignature,
         plan: @mutable |abi|::BoundaryEntryPlan
@@ -54,6 +56,7 @@ machine darwin_arm64_scalar_signature(
             _ -> false
         }
     }
+
     machine result_shape(
         signature: @|abi|::BoundarySignature,
         plan: @mutable |abi|::BoundaryEntryPlan,
@@ -64,6 +67,7 @@ machine darwin_arm64_scalar_signature(
             _ -> false
         }
     }
+
     machine result_integer(
         signature: @|abi|::BoundarySignature,
         plan: @mutable |abi|::BoundaryEntryPlan,
@@ -74,6 +78,7 @@ machine darwin_arm64_scalar_signature(
             _ -> false
         }
     }
+
     machine result_place(
         signature: @|abi|::BoundarySignature,
         plan: @mutable |abi|::BoundaryEntryPlan,
@@ -109,8 +114,7 @@ machine darwin_arm64_scalar_parameters(
     remaining: u64
 ) -> bool
     requires stack <= 256
-    terminates by remaining
-{
+    terminates by remaining {
     let next_stack: u64 = darwin_arm64_scalar_parameter(signature, plan, ordinal, stack);
     transition {
         ordinal == signature.parameter_count -> (next_stack <= 256),
@@ -127,13 +131,13 @@ machine darwin_arm64_scalar_parameter(
     ordinal: u64,
     stack: u64
 ) -> u64
-    requires stack <= 256
-{
+    requires stack <= 256 {
     transition {
         ordinal == signature.parameter_count -> stack,
         ordinal < signature.parameter_count && ordinal < 32 -> root(signature, plan, ordinal, stack, signature.parameters[ordinal]),
         _ -> 257
     }
+
     machine root(
         signature: @|abi|::BoundarySignature,
         plan: @mutable |abi|::BoundaryEntryPlan,
@@ -141,61 +145,60 @@ machine darwin_arm64_scalar_parameter(
         stack: u64,
         root: u64
     ) -> u64
-        requires ordinal < 32, stack <= 256
-    {
+        requires ordinal < 32, stack <= 256 {
         transition root < signature.shape_count && root < 256 {
             true -> shape(plan, ordinal, stack, @signature.shapes[root]),
             _ -> 257
         }
     }
+
     machine shape(
         plan: @mutable |abi|::BoundaryEntryPlan,
         ordinal: u64,
         stack: u64,
         shape: @|abi|::ValueShape
     ) -> u64
-        requires ordinal < 32, stack <= 256
-    {
+        requires ordinal < 32, stack <= 256 {
         transition shape.class {
             |abi|::ValueClass::Integer -> integer(plan, ordinal, stack, shape),
             |abi|::ValueClass::Reference -> reference(plan, ordinal, stack, shape),
             _ -> 257
         }
     }
+
     machine integer(
         plan: @mutable |abi|::BoundaryEntryPlan,
         ordinal: u64,
         stack: u64,
         shape: @|abi|::ValueShape
     ) -> u64
-        requires ordinal < 32, stack <= 256
-    {
+        requires ordinal < 32, stack <= 256 {
         transition darwin_arm64_integer_shape(shape) {
             true -> place(plan, ordinal, stack, shape),
             _ -> 257
         }
     }
+
     machine reference(
         plan: @mutable |abi|::BoundaryEntryPlan,
         ordinal: u64,
         stack: u64,
         shape: @|abi|::ValueShape
     ) -> u64
-        requires ordinal < 32, stack <= 256
-    {
+        requires ordinal < 32, stack <= 256 {
         transition shape.byte_size == 8 && shape.alignment == 8 {
             true -> place(plan, ordinal, stack, shape),
             _ -> 257
         }
     }
+
     machine place(
         plan: @mutable |abi|::BoundaryEntryPlan,
         ordinal: u64,
         stack: u64,
         shape: @|abi|::ValueShape
     ) -> u64
-        requires ordinal < 32, stack <= 256
-    {
+        requires ordinal < 32, stack <= 256 {
         plan.call.parameters[ordinal].shape = |abi|::AbiValueShape {
             class: |abi|::AbiValueClass::Integer,
             byte_size: shape.byte_size,
@@ -207,27 +210,27 @@ machine darwin_arm64_scalar_parameter(
             _ -> stack_shape(plan, ordinal, stack, shape)
         }
     }
+
     machine register_shape(
         plan: @mutable |abi|::BoundaryEntryPlan,
         ordinal: u64,
         stack: u64,
         shape: @|abi|::ValueShape
     ) -> u64
-        requires ordinal < 8
-    {
+        requires ordinal < 8 {
         transition shape.byte_size == 4 || shape.byte_size == 8 {
             true -> register(plan, ordinal, stack, shape.byte_size),
             _ -> 257
         }
     }
+
     machine register(
         plan: @mutable |abi|::BoundaryEntryPlan,
         ordinal: u64,
         stack: u64,
         size: u64
     ) -> u64
-        requires ordinal < 8
-    {
+        requires ordinal < 8 {
         plan.call.parameters[ordinal].locations[0] = |abi|::ValueLocation::Register {
             register: |abi|::MachineRegister::Aarch64X { index: ordinal },
             value_byte_offset: 0,
@@ -235,19 +238,20 @@ machine darwin_arm64_scalar_parameter(
         };
         stack
     }
+
     machine stack_shape(
         plan: @mutable |abi|::BoundaryEntryPlan,
         ordinal: u64,
         stack: u64,
         shape: @|abi|::ValueShape
     ) -> u64
-        requires ordinal < 32, stack <= 256
-    {
+        requires ordinal < 32, stack <= 256 {
         transition shape.alignment > 0 && shape.alignment <= 8 && shape.byte_size <= 8 {
             true -> stack_place(plan, ordinal, stack, shape.byte_size, shape.alignment),
             _ -> 257
         }
     }
+
     machine stack_place(
         plan: @mutable |abi|::BoundaryEntryPlan,
         ordinal: u64,
@@ -255,8 +259,7 @@ machine darwin_arm64_scalar_parameter(
         size: u64,
         alignment: u64
     ) -> u64
-        requires ordinal < 32, stack <= 256, alignment > 0 && alignment <= 8, size <= 8
-    {
+        requires ordinal < 32, stack <= 256, alignment > 0 && alignment <= 8, size <= 8 {
         let offset: u64 = ((stack + alignment - 1) / alignment) * alignment;
         plan.call.parameters[ordinal].locations[0] = |abi|::ValueLocation::Stack {
             stack_byte_offset: offset,

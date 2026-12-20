@@ -554,8 +554,7 @@ machine suffix_at(
         acc: u64
     ) -> u64
         requires byte_index <= end, end <= source.length
-        terminates by end - byte_index
-    {
+        terminates by end - byte_index {
         transition byte_index < end {
             true -> {
                 let next: ParsedInt = accumulate_radix_byte(acc, 10, source[byte_index]);
@@ -615,8 +614,7 @@ public machine integer_suffix(
         end: u64
     ) -> IntegerSuffix
         requires byte_index <= end, end <= source.length
-        terminates by byte_index
-    {
+        terminates by byte_index {
         transition byte_index > 0 && byte_index - 1 > start && end - byte_index < 21 {
             true ->
                 match is_digit(source[byte_index - 1]) {
@@ -664,12 +662,12 @@ public machine parse_int_span(
         len > 0 && start <= source.length && len <= source.length - start -> check_prefix(source, start, start + len),
         _ -> ParsedInt { val: 0, suf_kind: INT_SUF_NONE, ok: false }
     }
+
     machine parse_single_digit(
         source: @[u8],
         start: u64
     ) -> ParsedInt
-        requires start < source.length
-    {
+        requires start < source.length {
         let first_byte: u8 = source[start];
         transition first_byte >= 48 && first_byte <= 57 {
             true -> ParsedInt {
@@ -680,12 +678,12 @@ public machine parse_int_span(
             _ -> ParsedInt { val: 0, suf_kind: INT_SUF_NONE, ok: false }
         }
     }
+
     machine parse_two_digits(
         source: @[u8],
         start: u64
     ) -> ParsedInt
-        requires start < 1000000000, start + 2 <= source.length
-    {
+        requires start < 1000000000, start + 2 <= source.length {
         let first_byte: u8 = source[start];
         let second_byte: u8 = source[start + 1];
         transition first_byte >= 48 && first_byte <= 57 && second_byte >= 48 && second_byte <= 57 {
@@ -697,31 +695,32 @@ public machine parse_int_span(
             _ -> check_prefix(source, start, start + 2)
         }
     }
+
     machine check_prefix(
         source: @[u8],
         start: u64,
         end: u64
     ) -> ParsedInt
-        requires start < end, end <= source.length
-    {
+        requires start < end, end <= source.length {
         transition start + 1 < end && source[start] == 48 {
             true -> pick_radix(source, start, end),
             _ -> scan_int_digits(source, start, end, 10, 0, false)
         }
     }
+
     machine pick_radix(
         source: @[u8],
         start: u64,
         end: u64
     ) -> ParsedInt
-        requires start < end, start + 1 < end, end <= source.length
-    {
+        requires start < end, start + 1 < end, end <= source.length {
         let radix: u64 = |numbers|::prefix_radix(source[start + 1]);
         transition radix == 10 {
             true -> scan_int_digits(source, start, end, 10, 0, false),
             _ -> scan_int_digits(source, start + 2, end, radix, 0, false)
         }
     }
+
     machine scan_int_digits(
         source: @[u8],
         byte_index: u64,
@@ -731,8 +730,7 @@ public machine parse_int_span(
         has_digit: bool
     ) -> ParsedInt
         requires byte_index <= end, end <= source.length
-        terminates by end - byte_index
-    {
+        terminates by end - byte_index {
         transition byte_index < end {
             true -> {
                 let byte: u8 = source[byte_index];
@@ -747,6 +745,7 @@ public machine parse_int_span(
             _ -> ParsedInt { val: acc, suf_kind: INT_SUF_NONE, ok: has_digit }
         }
     }
+
     machine finish_suffix(
         source: @[u8],
         byte_index: u64,
@@ -754,8 +753,7 @@ public machine parse_int_span(
         acc: u64,
         has_digit: bool
     ) -> ParsedInt
-        requires byte_index < end, end <= source.length
-    {
+        requires byte_index < end, end <= source.length {
         let suffix_kind: u8 = compact_suffix(suffix_at(source, byte_index, end));
         transition has_digit && suffix_kind != INT_SUF_NONE {
             true -> ParsedInt { val: acc, suf_kind: suffix_kind, ok: true },
@@ -779,8 +777,7 @@ machine float_suffix_error(
     byte_index: u64,
     end: u64
 ) -> u16
-    requires byte_index < end, end <= source.length
-{
+    requires byte_index < end, end <= source.length {
     transition {
         parse_float_suffix_kind(source, byte_index, end - byte_index) != FLT_SUF_NONE -> 0,
         end >= 4 && end - byte_index == 4 && (source[byte_index] == 114 || source[byte_index] == 82) && source[end - 3] == 101 && source[end - 2] == 97 && source[end - 1] == 108 ->
@@ -803,13 +800,13 @@ public machine parse_float_span(
         ok: parsed.ok
     }
 }
+
 public machine classify_keyword(
     source: @[u8],
     start: u64,
     len: u64
 ) -> u16
-    requires len >= 2, len <= 10, start < 1000000000, start + 2 <= source.length, start + len <= source.length
-{
+    requires len >= 2, len <= 10, start < 1000000000, start + 2 <= source.length, start + len <= source.length {
     let first_byte: u8 = source[start];
     let second_byte: u8 = source[start + 1];
     transition len {
@@ -823,6 +820,7 @@ public machine classify_keyword(
         9 -> classify_len9_keyword(source, start, first_byte, second_byte),
         _ -> classify_len10_keyword(source, start, first_byte, second_byte)
     }
+
     machine classify_len2_keyword(
         first_byte: u8,
         second_byte: u8
@@ -841,14 +839,14 @@ public machine classify_keyword(
             _ -> TOK_IDENT
         }
     }
+
     machine classify_len3_keyword(
         source: @[u8],
         start: u64,
         first_byte: u8,
         second_byte: u8
     ) -> u16
-        requires start < 1000000000, start + 2 <= source.length
-    {
+        requires start < 1000000000, start + 2 <= source.length {
         transition first_byte {
             97 ->
                 match second_byte == 115 && start + 3 <= source.length && source[start + 2] == 109 {
@@ -868,14 +866,14 @@ public machine classify_keyword(
             _ -> TOK_IDENT
         }
     }
+
     machine classify_len4_keyword(
         source: @[u8],
         start: u64,
         first_byte: u8,
         second_byte: u8
     ) -> u16
-        requires start < 1000000000, start + 2 <= source.length
-    {
+        requires start < 1000000000, start + 2 <= source.length {
         transition first_byte {
             100 ->
                 match second_byte == 97 && start + 4 <= source.length && source[start + 2] == 116 && source[start + 3] == 97 {
@@ -905,14 +903,14 @@ public machine classify_keyword(
             _ -> TOK_IDENT
         }
     }
+
     machine classify_len5_keyword(
         source: @[u8],
         start: u64,
         first_byte: u8,
         second_byte: u8
     ) -> u16
-        requires start < 1000000000, start + 2 <= source.length
-    {
+        requires start < 1000000000, start + 2 <= source.length {
         transition first_byte {
             102 ->
                 match second_byte == 97 && start + 5 <= source.length && source[start + 2] == 108 && source[start + 3] == 115 && source[start + 4] == 101 {
@@ -943,27 +941,27 @@ public machine classify_keyword(
             _ -> TOK_IDENT
         }
     }
+
     machine classify_len5_c_keyword(
         source: @[u8],
         start: u64,
         second_byte: u8
     ) -> u16
-        requires start < 1000000000
-    {
+        requires start < 1000000000 {
         transition {
             second_byte == 111 && start + 5 <= source.length && source[start + 2] == 110 && source[start + 3] == 115 && source[start + 4] == 116 -> TOK_CONST,
             second_byte == 114 && start + 5 <= source.length && source[start + 2] == 97 && source[start + 3] == 115 && source[start + 4] == 104 -> TOK_CRASH,
             _ -> TOK_IDENT
         }
     }
+
     machine classify_len6_keyword(
         source: @[u8],
         start: u64,
         first_byte: u8,
         second_byte: u8
     ) -> u16
-        requires start < 1000000000, start + 2 <= source.length
-    {
+        requires start < 1000000000, start + 2 <= source.length {
         transition first_byte {
             112 ->
                 match second_byte == 117 && start + 6 <= source.length && source[start + 2] == 98 && source[start + 3] == 108 && source[start + 4] == 105
@@ -986,14 +984,14 @@ public machine classify_keyword(
             _ -> TOK_IDENT
         }
     }
+
     machine classify_len7_keyword(
         source: @[u8],
         start: u64,
         first_byte: u8,
         second_byte: u8
     ) -> u16
-        requires start < 1000000000, start + 2 <= source.length
-    {
+        requires start < 1000000000, start + 2 <= source.length {
         transition first_byte {
             109 -> classify_len7_m_keyword(source, start, second_byte),
             101 ->
@@ -1029,13 +1027,13 @@ public machine classify_keyword(
             _ -> TOK_IDENT
         }
     }
+
     machine classify_len7_m_keyword(
         source: @[u8],
         start: u64,
         second_byte: u8
     ) -> u16
-        requires start < 1000000000
-    {
+        requires start < 1000000000 {
         transition {
             second_byte == 97 && start + 7 <= source.length && source[start + 2] == 99 && source[start + 3] == 104 && source[start + 4] == 105 && source[start + 5] == 110 && source[start + 6] == 101 ->
                 TOK_MACHINE,
@@ -1044,14 +1042,14 @@ public machine classify_keyword(
             _ -> TOK_IDENT
         }
     }
+
     machine classify_len8_keyword(
         source: @[u8],
         start: u64,
         first_byte: u8,
         second_byte: u8
     ) -> u16
-        requires start < 1000000000, start + 2 <= source.length
-    {
+        requires start < 1000000000, start + 2 <= source.length {
         transition first_byte {
             99 ->
                 match second_byte == 108 && start + 8 <= source.length && source[start + 2] == 111 && source[start + 3] == 98 && source[start + 4] == 98
@@ -1080,28 +1078,28 @@ public machine classify_keyword(
             _ -> TOK_IDENT
         }
     }
+
     machine classify_len9_keyword(
         source: @[u8],
         start: u64,
         first_byte: u8,
         second_byte: u8
     ) -> u16
-        requires start < 1000000000, start + 2 <= source.length
-    {
+        requires start < 1000000000, start + 2 <= source.length {
         match first_byte == 115 && second_byte == 97 && start + 9 <= source.length && source[start + 2] == 116 && source[start + 3] == 105 && source[start + 4] == 115
                 && source[start + 5] == 102 && source[start + 6] == 105 && source[start + 7] == 101 && source[start + 8] == 115 {
             true -> TOK_SATISFIES,
             _ -> TOK_IDENT
         }
     }
+
     machine classify_len10_keyword(
         source: @[u8],
         start: u64,
         first_byte: u8,
         second_byte: u8
     ) -> u16
-        requires start < 1000000000, start + 2 <= source.length
-    {
+        requires start < 1000000000, start + 2 <= source.length {
         transition {
             first_byte == 116 && second_byte == 114 && start + 10 <= source.length && source[start + 2] == 97 && source[start + 3] == 110 && source[start + 4] == 115 && source[start + 5] == 105 && source[start + 6] == 116 && source[start + 7] == 105 && source[start + 8] == 111 && source[start + 9] == 110 ->
                 TOK_TRANSITION,
@@ -1183,8 +1181,7 @@ machine ident_simd_stops(
     source: @[u8],
     byte_index: u64
 ) -> u32
-    requires byte_index < 1000000000, byte_index + 16 <= source.length
-{
+    requires byte_index < 1000000000, byte_index + 16 <= source.length {
     let window: @[u8] = @source[byte_index..byte_index + 16];
     let chunk_vec: [u8; 16] = [
         window[0],
@@ -1286,8 +1283,7 @@ machine ident_end(
 ) -> u64
     requires byte_index <= source.length
     ensures result >= byte_index && result <= source.length
-    terminates by source.length - byte_index
-{
+    terminates by source.length - byte_index {
     transition {
         byte_index < 1000000000 && byte_index + 16 <= source.length -> {
             let stops: u32 = ident_simd_stops(source, byte_index);
@@ -1331,8 +1327,7 @@ machine scan(
         count: u64
     ) -> ScanResult
         requires byte_index <= source.length
-        terminates by source.length - byte_index
-    {
+        terminates by source.length - byte_index {
         transition byte_index < source.length {
             true -> {
                 let step: LexStep = scan_one(source, byte_index, tokens, count);
@@ -1401,8 +1396,7 @@ machine scan(
         tokens: @[Token],
         count: u64
     ) -> LexStep
-        requires byte_index < source.length
-    {
+        requires byte_index < source.length {
         let byte: u8 = source[byte_index];
         let byte_class: u8 = BYTE_CLASS[byte as u64];
         transition {
@@ -1425,8 +1419,7 @@ machine scan(
         byte_index: u64
     ) -> u64
         requires byte_index <= source.length
-        ensures result >= byte_index && result <= source.length
-    {
+        ensures result >= byte_index && result <= source.length {
         transition byte_index < source.length {
             true -> {
                 let byte: u8 = source[byte_index];
@@ -1443,8 +1436,7 @@ machine scan(
         source: @[u8],
         byte_index: u64
     ) -> u32
-        requires byte_index < 1000000000, byte_index + 16 <= source.length
-    {
+        requires byte_index < 1000000000, byte_index + 16 <= source.length {
         let window: @[u8] = @source[byte_index..byte_index + 16];
         let chunk_vec: [u8; 16] = [
             window[0],
@@ -1493,8 +1485,7 @@ machine scan(
     ) -> u64
         requires byte_index <= source.length
         ensures result >= byte_index && result <= source.length
-        terminates by source.length - byte_index
-    {
+        terminates by source.length - byte_index {
         transition {
             byte_index < 1000000000 && byte_index + 16 <= source.length -> {
                 let stops: u32 = ws_simd_stops(source, byte_index);
@@ -1527,8 +1518,7 @@ machine scan(
         start: u64,
         end: u64
     ) -> LexStep
-        requires start < end, end <= source.length
-    {
+        requires start < end, end <= source.length {
         let len: u64 = end - start;
         let first_byte: u8 = source[start];
         let kind: u16 = match len >= 2 && len <= 10 && first_byte >= 97 && first_byte <= 122 && start < 1000000000 {
@@ -1553,13 +1543,13 @@ machine scan(
             },
             _ -> false
         }
+
         machine walk_use_path_prefix(
             tokens: @[Token],
             token_index: u64
         ) -> bool
             requires token_index < tokens.length
-            terminates by token_index
-        {
+            terminates by token_index {
             transition token_index > 0 {
                 true -> {
                     let kind: u16 = tokens[token_index].kind;
@@ -1582,8 +1572,7 @@ machine scan(
         tokens: @[Token],
         count: u64
     ) -> LexStep
-        requires byte_index < source.length
-    {
+        requires byte_index < source.length {
         transition {
             is_in_use_path(tokens, count) -> emit_ident_step(source, byte_index, ident_end(source, byte_index + 1)),
             _ -> emit_number(source, byte_index)
@@ -1597,8 +1586,7 @@ machine scan(
         start: u64,
         byte_index: u64
     ) -> LexStep
-        requires start <= byte_index, byte_index <= source.length
-    {
+        requires start <= byte_index, byte_index <= source.length {
         transition byte_index < source.length {
             true -> {
                 let tick_byte: u8 = source[byte_index];
@@ -1621,14 +1609,14 @@ machine scan(
             _ -> fail_step(start)
         }
     }
+
     machine tick_cont_end(
         source: @[u8],
         byte_index: u64
     ) -> u64
         requires byte_index <= source.length
         ensures result >= byte_index && result <= source.length
-        terminates by source.length - byte_index
-    {
+        terminates by source.length - byte_index {
         transition byte_index < source.length {
             true -> {
                 let tick_byte: u8 = source[byte_index];
@@ -1649,8 +1637,7 @@ machine scan(
         source: @[u8],
         start: u64
     ) -> LexStep
-        requires start < source.length
-    {
+        requires start < source.length {
         let number: |numbers|::NumericSpan = |numbers|::scan_number(source, start);
         let suffix_start: u64 = number.suffix_start;
         let end: u64 = number.end_offset;
@@ -1688,8 +1675,7 @@ machine scan(
         source: @[u8],
         byte_index: u64
     ) -> u32
-        requires byte_index < 1000000000, byte_index + 16 <= source.length
-    {
+        requires byte_index < 1000000000, byte_index + 16 <= source.length {
         let window: @[u8] = @source[byte_index..byte_index + 16];
         let chunk_vec: [u8; 16] = [
             window[0],
@@ -1738,8 +1724,7 @@ machine scan(
     ) -> u64
         requires byte_index <= source.length
         ensures result >= byte_index && result <= source.length
-        terminates by source.length - byte_index
-    {
+        terminates by source.length - byte_index {
         transition byte_index < 1000000000 && byte_index + 16 <= source.length {
             true -> {
                 let mask: u32 = str_simd_mask(source, byte_index);
@@ -1766,8 +1751,7 @@ machine scan(
         byte_index: u64
     ) -> LexStep
         requires start <= byte_index, byte_index <= source.length
-        terminates by source.length - byte_index
-    {
+        terminates by source.length - byte_index {
         let special_pos: u64 = str_simd_find_special(source, byte_index);
         transition special_pos >= byte_index && special_pos < source.length {
             true -> {
@@ -1830,8 +1814,7 @@ machine scan(
         source: @[u8],
         byte_index: u64
     ) -> LexStep
-        requires byte_index < source.length
-    {
+        requires byte_index < source.length {
         transition byte_index + 1 < source.length {
             true -> {
                 let next_byte: u8 = source[byte_index + 1];
@@ -1852,8 +1835,7 @@ machine scan(
         source: @[u8],
         byte_index: u64
     ) -> u32
-        requires byte_index < 1000000000, byte_index + 16 <= source.length
-    {
+        requires byte_index < 1000000000, byte_index + 16 <= source.length {
         let window: @[u8] = @source[byte_index..byte_index + 16];
         let chunk_vec: [u8; 16] = [
             window[0],
@@ -1887,8 +1869,7 @@ machine scan(
     ) -> u64
         requires byte_index <= source.length
         ensures result >= byte_index && result <= source.length
-        terminates by source.length - byte_index
-    {
+        terminates by source.length - byte_index {
         transition {
             byte_index < 1000000000 && byte_index + 16 <= source.length -> {
                 let mask: u32 = line_simd_mask(source, byte_index);
@@ -1925,8 +1906,7 @@ machine scan(
         depth: u64
     ) -> LexStep
         requires byte_index <= source.length, depth > 0
-        terminates by source.length - byte_index
-    {
+        terminates by source.length - byte_index {
         transition byte_index < source.length && byte_index + 1 < source.length {
             true -> {
                 let first_byte: u8 = source[byte_index];
@@ -1958,8 +1938,7 @@ machine scan(
         source: @[u8],
         byte_index: u64
     ) -> LexStep
-        requires byte_index < source.length
-    {
+        requires byte_index < source.length {
         let byte: u8 = source[byte_index];
         transition byte {
             58 -> check_two(source, byte_index, 58, TOK_COLON2, TOK_COLON),
@@ -1997,8 +1976,7 @@ machine scan(
         kind2: u16,
         kind1: u16
     ) -> LexStep
-        requires byte_index < source.length
-    {
+        requires byte_index < source.length {
         transition byte_index + 1 < source.length {
             true -> {
                 transition source[byte_index + 1] == second {
@@ -2018,8 +1996,7 @@ machine scan(
         kind_bang: u16,
         kind_plain: u16
     ) -> LexStep
-        requires byte_index < source.length, byte_index + 1 < source.length
-    {
+        requires byte_index < source.length, byte_index + 1 < source.length {
         let next_byte: u8 = source[byte_index + 1];
         transition next_byte {
             37 -> emit_step(byte_index, byte_index + 2, kind_pct),
@@ -2033,8 +2010,7 @@ machine scan(
         source: @[u8],
         byte_index: u64
     ) -> LexStep
-        requires byte_index < source.length
-    {
+        requires byte_index < source.length {
         transition byte_index + 1 < source.length {
             true -> {
                 let next_byte: u8 = source[byte_index + 1];
@@ -2061,8 +2037,7 @@ machine scan(
         kind_bang: u16,
         kind_plain: u16
     ) -> LexStep
-        requires byte_index < source.length
-    {
+        requires byte_index < source.length {
         transition byte_index + 1 < source.length {
             true -> {
                 let next_byte: u8 = source[byte_index + 1];
@@ -2093,8 +2068,7 @@ machine scan(
         source: @[u8],
         byte_index: u64
     ) -> LexStep
-        requires byte_index < source.length
-    {
+        requires byte_index < source.length {
         transition byte_index + 1 < source.length {
             true -> {
                 transition {

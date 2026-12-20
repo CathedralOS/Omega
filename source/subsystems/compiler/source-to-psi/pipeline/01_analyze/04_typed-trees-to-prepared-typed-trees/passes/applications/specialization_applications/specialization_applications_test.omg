@@ -14,8 +14,7 @@ machine assert_equal_u32(
     actual: u32,
     expected: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition actual == expected {
         true -> {},
         false -> {
@@ -28,8 +27,7 @@ machine assert_equal_u64(
     actual: u64,
     expected: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition actual == expected {
         true -> {},
         false -> {
@@ -42,8 +40,7 @@ machine assert_equal_bool(
     actual: bool,
     expected: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition actual == expected {
         true -> {},
         false -> {
@@ -55,8 +52,7 @@ machine assert_equal_bool(
 // 1. Single-pass width substitution matches both const-substituted and named-parameter integer families.
 public machine test_single_pass_width_substitution()
     satisfies Stage04SpecializationApplicationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable operands: [|width_and_value_substitution|::IntegerWidthOperand; 2];
     operands[0u64] = |width_and_value_substitution|::IntegerWidthOperand {
         parameter_symbol: 10u32,
@@ -134,8 +130,7 @@ public machine test_single_pass_width_substitution()
 
 public machine test_width_substitution_skips_default_handles()
     satisfies Stage04SpecializationApplicationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let operands: [|width_and_value_substitution|::IntegerWidthOperand; 1] = [|width_and_value_substitution|::IntegerWidthOperand { has_const_type_reference: true, has_valid_positive_width: true, bit_width: 13,.. }];
     let rows: [|width_and_value_substitution|::IntegerFamilyTypeRow; 1] = [|width_and_value_substitution|::IntegerFamilyTypeRow { type_reference_handle: 500, is_integer_family_generic: true, family_symbol: 1,.. }];
     mutable matches: [|width_and_value_substitution|::WidthSubstitutionMatch; 1];
@@ -151,8 +146,7 @@ public machine test_width_substitution_skips_default_handles()
 // 2. Zero width triggers invalid width refusal during single-pass scan.
 public machine test_zero_width_refusal_and_requirement_binder_gating()
     satisfies Stage04SpecializationApplicationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable operands: [|width_and_value_substitution|::IntegerWidthOperand; 1];
     operands[0u64] = |width_and_value_substitution|::IntegerWidthOperand {
         parameter_symbol: 10u32,
@@ -199,8 +193,7 @@ public machine test_zero_width_refusal_and_requirement_binder_gating()
 // 3. Sorted provider rows deduplicate exact triples and locate requirement partitions via binary search.
 public machine test_provider_dedup_and_requirement_partition()
     satisfies Stage04SpecializationApplicationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable rows: [|provider_method_dispatch|::ProviderMethodRow; 4];
     rows[0u64] = |provider_method_dispatch|::ProviderMethodRow {
         requirement_symbol: 10u32,
@@ -232,8 +225,7 @@ public machine test_provider_dedup_and_requirement_partition()
 // 4. Prepared (member, requirement) binary search skips already-prepared pairs accurately.
 public machine test_prepared_member_requirement_fast_skip()
     satisfies Stage04SpecializationApplicationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable prepared: [|provider_method_dispatch|::PreparedMemberPair; 3];
     prepared[0u64] = |provider_method_dispatch|::PreparedMemberPair { member_symbol: 50u32, closed_requirement_symbol: 10u32 };
     prepared[1u64] = |provider_method_dispatch|::PreparedMemberPair { member_symbol: 50u32, closed_requirement_symbol: 25u32 };
@@ -248,8 +240,7 @@ public machine test_prepared_member_requirement_fast_skip()
 //    interface/witness eligibility, and early-stopping embedded type-expression checks.
 public machine test_template_tree_validation_and_early_refusals()
     satisfies Stage04SpecializationApplicationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let root_binders: [u32; 2] = [10u32, 20u32];
     let child_binders: [|declaration_copy|::TemplateBinderSpec; 2] = [
         |declaration_copy|::TemplateBinderSpec { symbol: 10u32, kind: |declaration_copy|::COPY_PARAM_CONST },
@@ -333,8 +324,7 @@ public machine test_template_tree_validation_and_early_refusals()
 //    conformance / machine operands once, and rejects duplicate source coordinates.
 public machine test_copied_symbol_rebinding_and_operand_partition()
     satisfies Stage04SpecializationApplicationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let bound: [u32; 2] = [10u32, 30u32];
     let src_type_params: [u32; 3] = [10u32, 20u32, 30u32];
     let operands: [|declaration_copy|::CopyOperandSpec; 3] = [
@@ -394,8 +384,7 @@ public machine test_copied_symbol_rebinding_and_operand_partition()
 //    explicit proof requirements, generated copies, and remaining-arg trimming.
 public machine test_application_routes_require_a_machine_declaration()
     satisfies Stage04SpecializationApplicationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable facts: |application_dispatch|::ApplicationSiteFacts = |application_dispatch|::ApplicationSiteFacts {
         application_valid: true,
         entered_valid: true,
@@ -420,8 +409,7 @@ public machine test_application_routes_require_a_machine_declaration()
 
 public machine test_application_site_routing_and_forwarded_binder_shifting()
     satisfies Stage04SpecializationApplicationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let missing_contract_arguments: |application_dispatch|::ApplicationSiteFacts = |application_dispatch|::ApplicationSiteFacts {
         is_static_machine_contract: true,
         contract_parameter_count: 2u32,
@@ -489,8 +477,7 @@ public machine test_application_site_routing_and_forwarded_binder_shifting()
 
 public machine test_forwarded_machine_binders_follow_trimmed_arguments()
     satisfies Stage04SpecializationApplicationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let symbols: [u32; 5] = [100, 200, 0, 300, 100];
     let parameters: [u32; 3] = [100, 200, 300];
     mutable forwarded: [|argument_and_overload_substitution|::ForwardedMachineBinder; 5];
@@ -543,8 +530,7 @@ public machine test_forwarded_machine_binders_follow_trimmed_arguments()
 
 public machine test_bound_arguments_require_valid_distinct_declarations()
     satisfies Stage04SpecializationApplicationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let missing: [u32; 1] = [0];
     let unbound: [|application_dispatch|::BoundArgEntry; 1] = [|application_dispatch|::BoundArgEntry { parameter_symbol: 0, identity: 111,.. }];
     let invalid: |application_dispatch|::BoundCheckResult = |application_dispatch|::match_bound_arguments(
@@ -574,8 +560,7 @@ public machine test_bound_arguments_require_valid_distinct_declarations()
 //    to reordered lookup when permuted, and rejects open/mismatched/duplicate binders.
 public machine test_bound_arguments_positional_and_reordered_matching()
     satisfies Stage04SpecializationApplicationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let parameters: [u32; 2] = [10u32, 20u32];
     let requested: [|application_dispatch|::BoundArgEntry; 2] = [
         |application_dispatch|::BoundArgEntry { parameter_symbol: 10u32, is_open: false, identity: 111u64 },
@@ -668,8 +653,7 @@ public machine test_bound_arguments_positional_and_reordered_matching()
 
 public machine test_forwarded_machine_binders_keep_positions_and_report_required_capacity()
     satisfies Stage04SpecializationApplicationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let argument_symbols: [u32; 4] = [20, 0, 40, 20];
     let machine_parameters: [u32; 3] = [20, 0, 20];
     mutable forwarded: [|argument_and_overload_substitution|::ForwardedMachineBinder; 4];
@@ -695,8 +679,7 @@ public machine test_forwarded_machine_binders_keep_positions_and_report_required
 
 public machine test_requirement_dispatch_skips_default_targets_and_uses_the_first_selection()
     satisfies Stage04SpecializationApplicationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let selections: [|argument_and_overload_substitution|::RequirementSelectionSpec; 3] = [
         |argument_and_overload_substitution|::RequirementSelectionSpec { placeholder_symbol: 10, realization_state: 100 },
         |argument_and_overload_substitution|::RequirementSelectionSpec { placeholder_symbol: 10, realization_state: 101 },
@@ -717,8 +700,7 @@ public machine test_requirement_dispatch_skips_default_targets_and_uses_the_firs
 //    collection short-circuits when no machine operands exist.
 public machine test_requirement_selection_indexing_and_forwarded_machine_binders()
     satisfies Stage04SpecializationApplicationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let selections: [|argument_and_overload_substitution|::RequirementSelectionSpec; 2] = [
         |argument_and_overload_substitution|::RequirementSelectionSpec { placeholder_symbol: 10u32, realization_state: 100u32 },
         |argument_and_overload_substitution|::RequirementSelectionSpec { placeholder_symbol: 20u32, realization_state: 200u32 }
@@ -764,8 +746,7 @@ public machine test_requirement_selection_indexing_and_forwarded_machine_binders
 
 public machine test_closed_overload_rejects_a_missing_formal_symbol()
     satisfies Stage04SpecializationApplicationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let formals: [|argument_and_overload_substitution|::FormalParamType; 1] = [|argument_and_overload_substitution|::FormalParamType { symbol: 0, type_identity: 1001 }];
     let operands: [|argument_and_overload_substitution|::OverloadOperandSpec; 1] = [|argument_and_overload_substitution|::OverloadOperandSpec { is_plain_name: true,.. }];
     let candidates: [|argument_and_overload_substitution|::OverloadCandidateSpec; 1] = [|argument_and_overload_substitution|::OverloadCandidateSpec { machine_symbol: 501, param_len: 1,.. }];
@@ -785,8 +766,7 @@ public machine test_closed_overload_rejects_a_missing_formal_symbol()
 
 public machine test_closed_overload_ignores_missing_machines_and_invalid_parameter_spans()
     satisfies Stage04SpecializationApplicationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let formals: [|argument_and_overload_substitution|::FormalParamType; 0] = [];
     let operands: [|argument_and_overload_substitution|::OverloadOperandSpec; 1] = [|argument_and_overload_substitution|::OverloadOperandSpec { is_plain_name: true, is_reserved_result: true,.. }];
     let candidates: [|argument_and_overload_substitution|::OverloadCandidateSpec; 4] = [
@@ -824,8 +804,7 @@ public machine test_closed_overload_ignores_missing_machines_and_invalid_paramet
 //     generic/owned candidates, and short-circuits immediately on ambiguity.
 public machine test_closed_overload_selection_and_ambiguity_short_circuit()
     satisfies Stage04SpecializationApplicationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let formals: [|argument_and_overload_substitution|::FormalParamType; 1] = [|argument_and_overload_substitution|::FormalParamType { symbol: 10u32, type_identity: 1001u64 }];
     let operands: [|argument_and_overload_substitution|::OverloadOperandSpec; 2] = [
         |argument_and_overload_substitution|::OverloadOperandSpec {
@@ -913,8 +892,7 @@ public machine test_closed_overload_selection_and_ambiguity_short_circuit()
 //     falls back on permuted copied binders, and refuses changed binder properties or duplicates.
 public machine test_remaining_arguments_positional_fast_path_and_fallback()
     satisfies Stage04SpecializationApplicationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let original: [|application_dispatch|::OriginalBinderSpec; 3] = [
         |application_dispatch|::OriginalBinderSpec { symbol: 10u32, kind: 1u8, bounds_hash: 100u64 },
         |application_dispatch|::OriginalBinderSpec { symbol: 20u32, kind: 1u8, bounds_hash: 200u64 },
@@ -975,8 +953,7 @@ public machine test_remaining_arguments_positional_fast_path_and_fallback()
 
 public machine test_remaining_arguments_require_valid_distinct_binders()
     satisfies Stage04SpecializationApplicationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let original: [|application_dispatch|::OriginalBinderSpec; 3] = [
         |application_dispatch|::OriginalBinderSpec { symbol: 30, .. },
         |application_dispatch|::OriginalBinderSpec { symbol: 10, .. },
@@ -1025,8 +1002,7 @@ public machine test_remaining_arguments_require_valid_distinct_binders()
 // 12. Borrowed-key application index probe resolves hash collisions and distinguishes requirements/args.
 public machine test_borrowed_application_key_index_probe()
     satisfies Stage04SpecializationApplicationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty: u32 = |application_dispatch|::APP_BUCKET_EMPTY;
     let buckets: [u32; 4] = [empty, 0u32, 1u32, empty];
     let entries: [|application_dispatch|::StoredAppKey; 2] = [
@@ -1110,8 +1086,7 @@ public machine test_borrowed_application_key_index_probe()
 //     without allocating staging tables, while flagging compound/const-expr and cycle nodes.
 public machine test_type_ref_embedded_expr_prefilter()
     satisfies Stage04SpecializationApplicationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let none_idx: u32 = |declaration_copy|::TY_CHILD_NONE;
     let nodes: [|declaration_copy|::TypeRefNodeSpec; 6] = [
         |declaration_copy|::TypeRefNodeSpec {
@@ -1156,8 +1131,7 @@ public machine test_type_ref_embedded_expr_prefilter()
 //     moves originals directly in `generate`, and skips lifetime cloning without an application.
 public machine test_batched_state_parameter_copy_and_originals_mode()
     satisfies Stage04SpecializationApplicationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let root_gen: |declaration_copy|::BatchedStateCopyPlan = |declaration_copy|::plan_batched_state_parameters_copy(true, 2u64, 3u64, true, false);
     assert_equal_u64(root_gen.total_state_params, 5u64);
     assert_equal_u64(root_gen.promoted_prefix_len, 2u64);
@@ -1175,8 +1149,7 @@ public machine test_batched_state_parameter_copy_and_originals_mode()
 //     detects authored applications, operand matches, const expressions, and nested apps.
 public machine test_static_arguments_need_replacement_prefilter()
     satisfies Stage04SpecializationApplicationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let missing_parameter: [u32; 1] = [0];
     let missing_argument: [|argument_and_overload_substitution|::StaticArgReplacementSpec; 1] = [|argument_and_overload_substitution|::StaticArgReplacementSpec { .. }];
     assert_equal_bool(|argument_and_overload_substitution|::static_arguments_need_replacement(@missing_argument[..], @missing_parameter[..]), false);
@@ -1221,8 +1194,7 @@ public machine test_static_arguments_need_replacement_prefilter()
 //     folds multi-depth nested projections across rounds, and stops on quiescence.
 public machine test_tracked_value_projection_fold_rounds()
     satisfies Stage04SpecializationApplicationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let nodes: [|argument_and_overload_substitution|::ProjectionNodeSpec; 5] = [
         |argument_and_overload_substitution|::ProjectionNodeSpec { handle: 1u32, is_projection: false, folds_on_round: 0u32 },
         |argument_and_overload_substitution|::ProjectionNodeSpec { handle: 2u32, is_projection: true, folds_on_round: 1u32 },
@@ -1245,8 +1217,7 @@ public machine test_tracked_value_projection_fold_rounds()
 //     and cheap-first open-application deferral short-circuits on callbacks and operands.
 public machine test_callable_parameter_gates_and_open_application_deferral()
     satisfies Stage04SpecializationApplicationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_equal_bool(|application_dispatch|::machine_has_callable_parameters(0u64, 0u64), false);
     assert_equal_bool(|application_dispatch|::machine_has_callable_parameters(1u64, 0u64), true);
     assert_equal_bool(|application_dispatch|::machine_has_callable_parameters(0u64, 1u64), true);
@@ -1264,8 +1235,7 @@ public machine test_callable_parameter_gates_and_open_application_deferral()
 
 public machine test_wired_all_specialization_applications_entrypoints()
     satisfies Stage04SpecializationApplicationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. application_dispatch.omg
     assert_equal_bool(|sae|::spec_app_should_defer_open_application(true, false, false), true);
     assert_equal_bool(|sae|::spec_app_should_defer_open_application(false, false, false), false);
@@ -1304,8 +1274,7 @@ machine init_app_index_4200(
     idx: u64
 )
     requires buckets.length == 4200u64 && entries.length == 4200u64 && stored_args.length == 4200u64 && query_args.length == 4200u64 && idx <= 4200u64
-    terminates by 4200u64 - idx
-{
+    terminates by 4200u64 - idx {
     transition idx < 4200u64 {
         false -> {},
         true -> {
@@ -1332,8 +1301,7 @@ machine init_proj_nodes_4200(
     idx: u64
 )
     requires nodes.length == 4200u64 && idx <= 4200u64
-    terminates by 4200u64 - idx
-{
+    terminates by 4200u64 - idx {
     transition idx < 4200u64 {
         false -> {},
         true -> {
@@ -1369,8 +1337,7 @@ machine init_decl_copy_4200(
         && type_nodes.length == 4200u64
         && refs.length == 4200u64
         && idx <= 4200u64
-    terminates by 4200u64 - idx
-{
+    terminates by 4200u64 - idx {
     transition idx < 4200u64 {
         false -> {},
         true -> {
@@ -1409,8 +1376,7 @@ machine init_decl_copy_4200(
 
 public machine test_specialization_applications_above_4096()
     satisfies Stage04SpecializationApplicationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. `probe_application_key_index` beyond old 4,096 bucket/entry/query_args caps.
     mutable buckets: [u32; 4200];
     mutable entries: [|application_dispatch|::StoredAppKey; 4200];

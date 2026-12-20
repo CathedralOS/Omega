@@ -41,8 +41,7 @@ machine sift_down_u32(
     heap_size: u64
 )
     requires heap_size <= values.length && root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -78,8 +77,7 @@ machine build_u32_heap(
     value_count: u64
 )
     requires value_count <= values.length && remaining_roots <= value_count
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -95,8 +93,7 @@ machine drain_u32_heap(
     heap_size: u64
 )
     requires heap_size <= values.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -114,8 +111,7 @@ machine sort_u32_heapsort(
     values: @mutable [u32],
     value_count: u64
 )
-    requires value_count <= values.length
-{
+    requires value_count <= values.length {
     match value_count <= 1u64 {
         true -> {},
         false -> {
@@ -132,8 +128,7 @@ machine dedup_u32_iter(
     write_idx: u64
 ) -> u64
     requires len <= buf.length && read_idx <= len && write_idx <= read_idx && write_idx > 0u64
-    terminates by len - read_idx
-{
+    terminates by len - read_idx {
     transition (read_idx >= len) {
         true -> write_idx,
         false -> {
@@ -155,8 +150,7 @@ machine has_worker_with_prep_iter(
     idx: u64
 ) -> bool
     requires idx <= workers.length
-    terminates by workers.length - idx
-{
+    terminates by workers.length - idx {
     transition (idx >= workers.length) {
         true -> false,
         false -> {
@@ -175,8 +169,7 @@ machine count_workers_for_owner_iter(
     count: u64
 ) -> u64
     requires idx <= workers.length && count <= idx
-    terminates by workers.length - idx
-{
+    terminates by workers.length - idx {
     transition (idx >= workers.length) {
         true -> count,
         false -> {
@@ -196,8 +189,7 @@ machine seed_worker_homes_iter(
     written: u64
 ) -> OwnerHomesOutcome
     requires idx <= workers.length && written <= out_homes.length
-    terminates by workers.length - idx
-{
+    terminates by workers.length - idx {
     transition (idx >= workers.length) {
         true -> OwnerHomesOutcome { status: PREP_OK, homes_len: written, steps_len: 0u64 },
         false -> {
@@ -237,8 +229,7 @@ machine process_boundaries_iter(
     steps_len: u64
 ) -> OwnerHomesOutcome
     requires idx <= boundaries.length && homes_len <= out_homes.length && steps_len <= out_step_boundaries.length
-    terminates by boundaries.length - idx
-{
+    terminates by boundaries.length - idx {
     transition (idx >= boundaries.length) {
         true -> OwnerHomesOutcome { status: PREP_OK, homes_len: homes_len, steps_len: steps_len },
         false -> {
@@ -370,8 +361,7 @@ public machine compute_owner_homes(
     initial_homes_len: u64,
     out_step_boundaries: @mutable [u32]
 ) -> OwnerHomesOutcome
-    requires initial_homes_len <= out_homes.length
-{
+    requires initial_homes_len <= out_homes.length {
     let seeded: OwnerHomesOutcome = seed_worker_homes_iter(workers, 0u64, out_homes, initial_homes_len);
     transition (seeded.status != PREP_OK || seeded.homes_len > out_homes.length) {
         true -> seeded,

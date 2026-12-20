@@ -65,8 +65,7 @@ public data HostSpawnOutcome [copy] {
 
 public machine host_clock_now(
 ) -> HostClockSnapshot
-    reaches |sys_time|::TimeHost
-{
+    reaches |sys_time|::TimeHost {
     let ticks: u64 = |sys_time|::TimeHost::monotonic_ticks();
     let frequency: u64 = |sys_time|::TimeHost::monotonic_ticks_per_second();
     HostClockSnapshot { monotonic_ticks: ticks, ticks_per_second: frequency }
@@ -76,8 +75,7 @@ public machine host_elapsed_nanoseconds(
     start_snapshot: HostClockSnapshot,
     end_snapshot: HostClockSnapshot
 ) -> u64
-    reaches none
-{
+    reaches none {
     let rate: u64 = match end_snapshot.ticks_per_second > 0u64 {
         true -> end_snapshot.ticks_per_second,
         false -> start_snapshot.ticks_per_second
@@ -119,8 +117,7 @@ public machine host_elapsed_nanoseconds(
 
 public machine host_wall_clock_unix_seconds(
 ) -> u64
-    reaches |sys_time|::TimeHost
-{
+    reaches |sys_time|::TimeHost {
     let raw_units: u64 = |sys_time|::TimeHost::wall_clock_raw();
     let units_per_second: u64 = |sys_time|::TimeHost::wall_clock_units_per_second();
     let epoch_offset_seconds: u64 = |sys_time|::TimeHost::wall_clock_epoch_offset_seconds();
@@ -141,8 +138,7 @@ public machine host_sleep_bounded(
 )
     blocks?
     terminates?
-    reaches |sys_time|::TimeHost
-{
+    reaches |sys_time|::TimeHost {
     blocks? |sys_time|::TimeHost::sleep(milliseconds);
 }
 
@@ -155,8 +151,7 @@ public machine default_host_launch_policy(
     aggregate_ceiling: u64,
     requested_timeout_ms: u64
 ) -> HostLaunchPolicy
-    reaches none
-{
+    reaches none {
     HostLaunchPolicy {
         limits: limits,
         stdout_ceiling: stdout_ceiling,
@@ -173,8 +168,7 @@ public machine register_bounded_grant(
     limits: |bp|::BoundedProcessLimits,
     timeout_ms: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     let limits_status: u8 = |bp|::validate_process_limits(limits);
     match limits_status != |bp|::PREP_OK {
         true -> HOST_SPAWN_ERR_INVALID_LIMITS,
@@ -195,8 +189,7 @@ public machine grant_bounded_read_path(
     logical_path: @[u8],
     read_path: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     |sys_launch|::add_read_grant(table, logical_path, read_path)
 }
 
@@ -205,8 +198,7 @@ public machine grant_bounded_write_path(
     logical_path: @[u8],
     write_path: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     |sys_launch|::add_write_grant(table, logical_path, write_path)
 }
 
@@ -218,8 +210,7 @@ public machine delegate_bounded_subset(
     remap_to: @[u8],
     child_timeout_ms: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     |sys_launch|::delegate_subset(parent_table, child_table, logical_path, remap_from, remap_to, child_timeout_ms)
 }
 
@@ -230,8 +221,7 @@ machine scan_arguments_budget(
 ) -> u64
     requires argument_index <= arguments.length
     terminates by arguments.length - argument_index
-    reaches none
-{
+    reaches none {
     transition argument_index < arguments.length {
         false -> accumulated_bytes,
         true -> {
@@ -256,8 +246,7 @@ public machine admit_bounded_launch(
     arguments: @[@[u8]],
     policy: @HostLaunchPolicy
 ) -> HostLaunchAdmission
-    reaches none
-{
+    reaches none {
     let limits_status: u8 = |bp|::validate_process_limits(policy.limits);
     match limits_status != |bp|::PREP_OK {
         true -> HostLaunchAdmission {
@@ -315,8 +304,7 @@ public machine admit_bounded_launch(
         requested_timeout_ms: u64
     ) -> HostLaunchAdmission
         requires grant_index < |sys_launch|::LAUNCH_MAX_GRANTS
-        reaches none
-    {
+        reaches none {
         let grant_ceiling_ms: u64 = grant_table.grants[grant_index].timeout_ms;
         match requested_timeout_ms == 0u64 {
             true -> HostLaunchAdmission {
@@ -344,8 +332,7 @@ public machine admit_bounded_launch(
 machine empty_exit_status(
     abnormal: bool
 ) -> |bp|::BoundedProcessExitStatus
-    reaches none
-{
+    reaches none {
     |bp|::BoundedProcessExitStatus {
         success: false,
         has_code: false,
@@ -360,8 +347,7 @@ machine failed_spawn_outcome(
     status: u8,
     elapsed_ns: u64
 ) -> HostSpawnOutcome
-    reaches none
-{
+    reaches none {
     HostSpawnOutcome {
         status: status,
         exit_status: empty_exit_status(false),
@@ -378,8 +364,7 @@ machine failed_spawn_outcome(
 
 machine completed_container_state(
 ) -> |cwj|::ContainerLifecycleState
-    reaches none
-{
+    reaches none {
     mutable state: |cwj|::ContainerLifecycleState = |cwj|::container_init();
     |cwj|::container_mark_closed(@mutable state);
     |cwj|::container_mark_reaped(@mutable state);
@@ -391,8 +376,7 @@ public machine classify_run_result(
     run_result: |sys_launch|::RunResult,
     elapsed_ns: u64
 ) -> HostSpawnOutcome
-    reaches none
-{
+    reaches none {
     match run_result {
         |sys_launch|::RunResult::Exited { status } -> {
             let signed_code: i32 = match status <= 2147483647u32 {
@@ -459,8 +443,7 @@ public machine classify_captured_result(
     policy: @HostLaunchPolicy,
     measured_elapsed_ns: u64
 ) -> HostSpawnOutcome
-    reaches none
-{
+    reaches none {
     let effective_elapsed_ns: u64 = match captured.elapsed_ns > 0u64 {
         true -> captured.elapsed_ns,
         false -> measured_elapsed_ns
@@ -502,8 +485,7 @@ public machine spawn_bounded_program(
 ) -> HostSpawnOutcome
     blocks?
     terminates?
-    reaches |launch_authority|::ProgramLaunch + |sys_time|::TimeHost
-{
+    reaches |launch_authority|::ProgramLaunch + |sys_time|::TimeHost {
     let admission: HostLaunchAdmission = admit_bounded_launch(table, logical_path, arguments, policy);
     match admission.status != HOST_SPAWN_OK {
         true -> failed_spawn_outcome(admission.status, 0u64),
@@ -531,8 +513,7 @@ public machine spawn_bounded_captured(
 ) -> HostSpawnOutcome
     blocks?
     terminates?
-    reaches |launch_authority|::ProgramLaunch + |sys_time|::TimeHost
-{
+    reaches |launch_authority|::ProgramLaunch + |sys_time|::TimeHost {
     let admission: HostLaunchAdmission = admit_bounded_launch(table, logical_path, arguments, policy);
     match admission.status != HOST_SPAWN_OK {
         true -> failed_spawn_outcome(admission.status, 0u64),

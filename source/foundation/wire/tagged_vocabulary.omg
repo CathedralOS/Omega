@@ -93,8 +93,7 @@ public machine vocabulary_validate(
         variant_index: u64
     ) -> VocabularyValidationResult
         requires variant_index <= variant_table.length
-        terminates by variant_table.length - variant_index
-    {
+        terminates by variant_table.length - variant_index {
         transition variant_index < variant_table.length {
             true -> {
                 let entry: TaggedVariant = variant_table[variant_index];
@@ -153,8 +152,7 @@ public machine vocabulary_from_tag(
         variant_index: u64
     ) -> TagLookupResult
         requires variant_index <= variant_table.length
-        terminates by variant_table.length - variant_index
-    {
+        terminates by variant_table.length - variant_index {
         transition variant_index < variant_table.length {
             true -> {
                 let entry: TaggedVariant = variant_table[variant_index];
@@ -198,8 +196,7 @@ public machine vocabulary_from_tag_table(
         tag_index: u64
     ) -> TagLookupResult
         requires tag_table.length <= 256u64 && tag_index <= tag_table.length
-        terminates by tag_table.length - tag_index
-    {
+        terminates by tag_table.length - tag_index {
         transition tag_index < tag_table.length {
             true ->
                 match tag_table[tag_index] == target_tag {
@@ -247,8 +244,7 @@ public machine vocabulary_name_for_tag(
         variant_index: u64
     ) -> NameLookupResult
         requires variant_index <= variant_table.length
-        terminates by variant_table.length - variant_index
-    {
+        terminates by variant_table.length - variant_index {
         transition variant_index < variant_table.length {
             true -> {
                 let entry: TaggedVariant = variant_table[variant_index];
@@ -291,8 +287,7 @@ public machine vocabulary_copy_name(
         requires byte_index <= byte_count
         requires base_offset <= source_pool.length && byte_count <= source_pool.length - base_offset
         requires byte_count <= target_bytes.length
-        terminates by byte_count - byte_index
-    {
+        terminates by byte_count - byte_index {
         transition byte_index < byte_count {
             true -> {
                 target_bytes[byte_index] = source_pool[base_offset + byte_index];
@@ -300,6 +295,7 @@ public machine vocabulary_copy_name(
             },
             _ -> done()
         }
+
         machine done() {
         }
     }
@@ -324,8 +320,7 @@ machine label_matches(
     ) -> bool
         requires byte_index <= wanted_bytes.length
         requires base_offset <= pool_bytes.length && wanted_bytes.length <= pool_bytes.length - base_offset
-        terminates by wanted_bytes.length - byte_index
-    {
+        terminates by wanted_bytes.length - byte_index {
         transition byte_index < wanted_bytes.length {
             true ->
                 match pool_bytes[base_offset + byte_index] == wanted_bytes[byte_index] {
@@ -351,8 +346,7 @@ public machine vocabulary_from_name(
         variant_index: u64
     ) -> TagLookupResult
         requires variant_index <= variant_table.length
-        terminates by variant_table.length - variant_index
-    {
+        terminates by variant_table.length - variant_index {
         transition variant_index < variant_table.length {
             true -> {
                 let entry: TaggedVariant = variant_table[variant_index];

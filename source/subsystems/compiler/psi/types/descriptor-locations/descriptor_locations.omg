@@ -194,8 +194,7 @@ machine path_eq_step(
 ) -> bool
     requires segment_index <= segment_count
     requires segment_count <= 8u64
-    terminates by segment_count - segment_index
-{
+    terminates by segment_count - segment_index {
     transition segment_index == segment_count {
         true -> true,
         false -> {
@@ -234,8 +233,7 @@ machine path_is_canonical_step(
 ) -> bool
     requires segment_index <= segment_count
     requires segment_count <= 8u64
-    terminates by segment_count - segment_index
-{
+    terminates by segment_count - segment_index {
     transition segment_index == segment_count {
         true -> true,
         false -> {
@@ -264,8 +262,7 @@ machine path_is_captured_step(
 ) -> bool
     requires segment_index <= segment_count
     requires segment_count <= 8u64
-    terminates by segment_count - segment_index
-{
+    terminates by segment_count - segment_index {
     transition segment_index == segment_count {
         true -> true,
         false -> {
@@ -300,8 +297,7 @@ machine copy_suffix_step(
     requires source_length <= source_path.length
     requires destination_index <= destination_path.length
     ensures result <= destination_path.length
-    terminates by source_length - source_index
-{
+    terminates by source_length - source_index {
     transition source_index == source_length || destination_index == destination_path.length {
         true -> destination_index,
         false -> {
@@ -341,8 +337,7 @@ machine fields_intersect_step(
 ) -> bool
     requires pair_index <= pair_count
     requires pair_count <= overlaps.length
-    terminates by pair_count - pair_index
-{
+    terminates by pair_count - pair_index {
     transition pair_index == pair_count {
         true -> false,
         false -> {
@@ -387,8 +382,7 @@ machine may_overlap_step(
     requires right_len <= right.length
     requires segment_index <= left_len
     requires segment_index <= right_len
-    terminates by left_len - segment_index
-{
+    terminates by left_len - segment_index {
     transition segment_index == left_len || segment_index == right_len {
         true -> true,
         false -> {
@@ -450,7 +444,6 @@ public machine may_overlap(
 ) -> bool
     requires overlaps_len <= overlaps.length
     requires left_len <= left.length
-    requires right_len <= right.length
-{
+    requires right_len <= right.length {
     may_overlap_step(overlaps, overlaps_len, left, left_len, right, right_len, 0u64)
 }

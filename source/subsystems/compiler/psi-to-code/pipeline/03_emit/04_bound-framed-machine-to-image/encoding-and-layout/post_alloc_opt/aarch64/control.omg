@@ -94,8 +94,7 @@ public machine flags_unused_along_straight_path(
         ret_at_end: bool
     ) -> bool
         requires idx <= ws.length
-        terminates by budget
-    {
+        terminates by budget {
         transition budget == 0u64 {
             true -> false,
             false -> {

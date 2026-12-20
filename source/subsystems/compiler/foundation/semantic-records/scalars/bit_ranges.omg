@@ -39,8 +39,7 @@ public machine bit_width_mask_u64(
 machine bit_at_pos(
     pos: u64
 ) -> u64
-    requires pos < 64u64
-{
+    requires pos < 64u64 {
     1u64 << pos
 }
 
@@ -48,8 +47,7 @@ machine bit_at_pos(
 machine active_bit_width(
     x: u64
 ) -> u64
-    ensures result <= 64u64
-{
+    ensures result <= 64u64 {
     loop_w(x, 0u64)
 
     machine loop_w(
@@ -58,8 +56,7 @@ machine active_bit_width(
     ) -> u64
         requires bit_count <= 64u64
         ensures result <= 64u64
-        terminates by 64u64 - bit_count
-    {
+        terminates by 64u64 - bit_count {
         transition rem > 0u64 && bit_count < 64u64 {
             true -> loop_w(rem >> 1u64, bit_count + 1u64),
             _ -> bit_count
@@ -150,8 +147,7 @@ public machine unsigned_bitwise_bounds(
         right_low: u64,
         right_high: u64
     ) -> OptUnsignedBounds
-        requires width >= 1u64 && width <= 64u64
-    {
+        requires width >= 1u64 && width <= 64u64 {
         let mask: u64 = bit_width_mask_u64(width);
         match left_low <= left_high && left_high <= mask && right_low <= right_high && right_high <= mask {
             false -> OptUnsignedBounds { some: false, low: 0u64, high: 0u64 },
@@ -179,8 +175,7 @@ public machine signed_admits(
     width: u64,
     v: i64
 ) -> bool
-    requires width >= 1u64 && width <= 64u64
-{
+    requires width >= 1u64 && width <= 64u64 {
     match width == 64u64 {
         true -> true,
         _ -> {
@@ -195,8 +190,7 @@ public machine sign_extend_u64(
     bits: u64,
     width: u64
 ) -> i64
-    requires width >= 1u64 && width <= 64u64
-{
+    requires width >= 1u64 && width <= 64u64 {
     let mask: u64 = bit_width_mask_u64(width);
     let sign_bit: u64 = bit_at_pos(width - 1u64);
     let extended: u64 = match (bits & sign_bit) != 0u64 {
@@ -228,8 +222,7 @@ public machine signed_bitwise_bounds(
         right_low: i64,
         right_high: i64
     ) -> OptSignedBounds
-        requires width >= 1u64 && width <= 64u64
-    {
+        requires width >= 1u64 && width <= 64u64 {
         let ok_l: bool = signed_admits(width, left_low) && signed_admits(width, left_high) && left_low <= left_high;
         let ok_r: bool = signed_admits(width, right_low) && signed_admits(width, right_high) && right_low <= right_high;
         match ok_l && ok_r {

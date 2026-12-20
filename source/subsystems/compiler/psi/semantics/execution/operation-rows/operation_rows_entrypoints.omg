@@ -30,7 +30,6 @@ public machine operation_rows_exact_semantic_row_in(
     rows: @[|operations|::OperationSemanticRow],
     len: u64
 ) -> |operations|::OperationRowLookup
-    requires len <= rows.length
-{
+    requires len <= rows.length {
     |operations|::exact_operation_semantic_row_in(tag, rows, len)
 }

@@ -44,8 +44,7 @@ machine binary_search_u64_loop(
     span: u64
 ) -> bool
     requires count <= values.length
-    terminates by span
-{
+    terminates by span {
     transition span > 0u64 {
         true -> {
             let half: u64 = span / 2u64;
@@ -88,8 +87,7 @@ machine is_sorted_u64_loop(
 ) -> bool
     requires count <= values.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             transition idx > 0u64 {
@@ -115,8 +113,7 @@ machine advance_to_ge_loop(
     requires count <= values.length
     requires pos <= count
     ensures result <= count
-    terminates by count - pos
-{
+    terminates by count - pos {
     transition pos < count {
         true -> {
             transition values[pos] < target {
@@ -138,8 +135,7 @@ machine contains_unsorted_loop(
     requires ret_len <= retained.length
     requires reb_len <= rebound.length
     requires idx <= reb_len
-    terminates by reb_len - idx
-{
+    terminates by reb_len - idx {
     transition idx < reb_len {
         true -> {
             transition binary_search_u64_loop(retained, ret_len, rebound[idx], 0u64, ret_len) {
@@ -163,8 +159,7 @@ machine contains_sorted_loop(
     requires ret_pos <= ret_len
     requires reb_len <= rebound.length
     requires reb_idx <= reb_len
-    terminates by reb_len - reb_idx
-{
+    terminates by reb_len - reb_idx {
     transition reb_idx < reb_len {
         true -> {
             let target: u64 = rebound[reb_idx];
@@ -191,8 +186,7 @@ public machine contains_rebound_premises(
     reb_len: u64
 ) -> bool
     requires ret_len <= retained.length
-    requires reb_len <= rebound.length
-{
+    requires reb_len <= rebound.length {
     transition !is_sorted_u64_loop(retained, ret_len, 0u64) {
         true -> false,
         false -> {
@@ -217,8 +211,7 @@ machine merged_fits_in_cap(
     requires li <= left_len
     requires right_len <= right.length
     requires ri <= right_len
-    terminates by rem_cap
-{
+    terminates by rem_cap {
     transition li == left_len && ri == right_len {
         true -> true,
         false -> {
@@ -268,8 +261,7 @@ machine merge_sorted_loop(
     requires ri <= right_len
     requires wi <= out.length
     ensures result <= out.length
-    terminates by out.length - wi
-{
+    terminates by out.length - wi {
     transition li < left_len {
         true -> {
             transition ri < right_len {
@@ -337,8 +329,7 @@ machine copy_u64_loop(
     requires count <= src.length
     requires count <= dst.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             dst[idx] = src[idx];
@@ -359,8 +350,7 @@ public machine extend_canonical_premises(
     requires ret_len <= retained.length
     requires add_len <= additional.length
     requires scratch.length <= retained.length
-    ensures result <= retained.length
-{
+    ensures result <= retained.length {
     transition !is_sorted_u64_loop(@retained[..], ret_len, 0u64) || !is_sorted_u64_loop(additional, add_len, 0u64) {
         true -> 0u64,
         false -> {
@@ -401,8 +391,7 @@ machine retain_common_loop(
     requires inc_len <= incoming.length
     requires inc_pos <= inc_len
     ensures result <= ret_len
-    terminates by ret_len - read_idx
-{
+    terminates by ret_len - read_idx {
     transition read_idx < ret_len {
         true -> {
             let v: u64 = retained[read_idx];
@@ -433,8 +422,7 @@ public machine retain_common_premises(
 ) -> u64
     requires ret_len <= retained.length
     requires inc_len <= incoming.length
-    ensures result <= ret_len
-{
+    ensures result <= ret_len {
     transition ret_len == 0u64 || inc_len == 0u64 || !is_sorted_u64_loop(@retained[..], ret_len, 0u64) || !is_sorted_u64_loop(incoming, inc_len, 0u64) {
         true -> 0u64,
         false -> retain_common_loop(retained, ret_len, 0u64, 0u64, incoming, inc_len, 0u64)
@@ -461,8 +449,7 @@ machine retain_captured_loop(
     requires common_len <= common.length
     requires cpos <= common_len
     ensures result <= inc_len
-    terminates by inc_len - read_idx
-{
+    terminates by inc_len - read_idx {
     transition read_idx < inc_len {
         true -> {
             let v: u64 = incoming[read_idx];
@@ -494,8 +481,7 @@ public machine retain_captured_premises(
     requires inc_len <= incoming.length
     requires local_len <= local.length
     requires common_len <= common.length
-    ensures result <= inc_len
-{
+    ensures result <= inc_len {
     transition inc_len == 0u64 || (local_len == 0u64 && common_len == 0u64) || !is_sorted_u64_loop(@incoming[..], inc_len, 0u64) || !is_sorted_u64_loop(
             local,
             local_len,
@@ -516,8 +502,7 @@ machine retain_non_overlapping_obs_loop(
     requires idx <= obs_count
     requires kept <= idx
     ensures result <= obs_count
-    terminates by obs_count - idx
-{
+    terminates by obs_count - idx {
     transition idx < obs_count {
         true -> {
             transition obs_overlaps[idx] {
@@ -542,8 +527,7 @@ machine retain_quals_loop(
     requires write_idx <= read_idx
     requires ci_len <= content_independent.length
     ensures result <= qual_len
-    terminates by qual_len - read_idx
-{
+    terminates by qual_len - read_idx {
     transition read_idx < qual_len {
         true -> {
             let d: u64 = quals[read_idx];
@@ -573,8 +557,7 @@ machine retain_proj_loop(
     requires write_idx <= read_idx
     requires ci_len <= content_independent.length
     ensures result <= proj_len
-    terminates by proj_len - read_idx
-{
+    terminates by proj_len - read_idx {
     transition read_idx < proj_len {
         true -> {
             let row: ProjectedQualRow = proj[read_idx];
@@ -605,8 +588,7 @@ machine retain_quals_if_ci(
 ) -> u64
     requires qual_len <= quals.length
     requires ci_len <= content_independent.length
-    ensures result <= qual_len
-{
+    ensures result <= qual_len {
     transition ci_len == 0u64 {
         true -> 0u64,
         false -> retain_quals_loop(quals, qual_len, 0u64, 0u64, content_independent, ci_len)
@@ -628,8 +610,7 @@ public machine retire_contract(
     requires ci_len <= content_independent.length
     requires obs_count <= obs_overlaps.length
     requires qual_len <= quals.length
-    requires proj_len <= proj.length
-{
+    requires proj_len <= proj.length {
     transition write_path_len == 0u64 {
         true -> RetireCounts { obs_kept: 0u64, quals_kept: 0u64, proj_kept: 0u64 },
         false -> {
@@ -693,8 +674,7 @@ machine last_referent_loop(
     last_pos: u64
 ) -> u64
     requires idx <= steps.length
-    terminates by steps.length - idx
-{
+    terminates by steps.length - idx {
     transition idx < steps.length {
         true -> {
             let step: u8 = steps[idx];

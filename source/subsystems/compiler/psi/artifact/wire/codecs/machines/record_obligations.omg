@@ -37,8 +37,7 @@ machine overlaps(
     count: u64,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0 || remaining > domains.rows.length -> false,
         _ -> {
@@ -142,8 +141,7 @@ public machine join_stores(
         owner: u64,
         left: u64
     ) -> u64
-        terminates by left
-    {
+        terminates by left {
         transition {
             left == 0 || left > rows.length -> rows.length,
             _ -> {
@@ -196,8 +194,7 @@ public machine proves(
         fields: @mutable [|predicates|::Field],
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         let at: u64 = prior.length -| remaining;
         let store: |scalar|::ScalarOperation = match at < prior.length {
             true -> prior[at],
@@ -225,8 +222,7 @@ public machine proves(
         index: u64
     ) -> bool
         requires index <= fields.length
-        terminates by fields.length - index
-    {
+        terminates by fields.length - index {
         let slot: u64 = op.data_domain.first +| index;
         transition {
             index == fields.length -> true,
@@ -325,8 +321,7 @@ machine preserved(
         fields: @mutable [|predicates|::Field],
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         let start: u64 = domain.first -| first;
         let span: |inputs|::RequirementSpan = domain.clauses;
         transition {
@@ -366,8 +361,7 @@ machine preserved(
         index: u64
     ) -> bool
         requires index <= writes.length
-        terminates by writes.length - index
-    {
+        terminates by writes.length - index {
         transition {
             index == writes.length -> false,
             writes[index].value.ty.tag != 0 -> true,
@@ -386,8 +380,7 @@ machine standing(
     index: u64
 ) -> bool
     requires index <= fields.length
-    terminates by fields.length - index
-{
+    terminates by fields.length - index {
     let slot: u64 = domain.first +| index;
     transition {
         index == fields.length -> true,
@@ -419,8 +412,7 @@ machine standing(
         index: u64
     ) -> bool
         requires index <= key.ids.length
-        terminates by key.ids.length - index
-    {
+        terminates by key.ids.length - index {
         let source: u64 = prefix +| index;
         transition {
             source == key.depth -> {

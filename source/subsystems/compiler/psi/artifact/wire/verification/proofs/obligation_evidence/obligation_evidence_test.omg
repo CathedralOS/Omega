@@ -9,8 +9,7 @@ public trait ObligationEvidenceTests {
 public data ObligationEvidenceTestFn = machine() crashes? Trap;
 
 public machine run_obligation_evidence_test<const Test: ObligationEvidenceTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
@@ -18,20 +17,19 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    reaches none
-{
+    reaches none {
     transition cond {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass()
-        reaches none
-    {
+        reaches none {
     }
+
     machine fail()
         crashes? Trap
-        reaches none
-    {
+        reaches none {
         crash Trap;
     }
 }
@@ -45,8 +43,7 @@ machine make_seal(
     fingerprint: u64,
     expected_fingerprint: u64
 ) -> |oe|::ObligationEvidenceSeal
-    reaches none
-{
+    reaches none {
     |oe|::ObligationEvidenceSeal {
         machine_id: machine_id,
         obligation_id: obligation_id,
@@ -61,8 +58,7 @@ machine make_seal(
 public machine test_weighted_seal_ranges()
     satisfies ObligationEvidenceTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     mutable seals: [|oe|::ObligationEvidenceSeal; 128];
 
     // Empty bundle produces 0 ranges.
@@ -100,8 +96,7 @@ public machine test_weighted_seal_ranges()
     )
         requires seals.length >= 70, i <= 70
         terminates by 70u64 - i
-        reaches none
-    {
+        reaches none {
         transition i < 70 {
             true -> {
                 seals[i] = make_seal(1, i + 1, 1, 0, 0, 1, 1);
@@ -115,8 +110,7 @@ public machine test_weighted_seal_ranges()
 public machine test_validate_and_fingerprint_positive_and_negative()
     satisfies ObligationEvidenceTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     mutable table: |oe|::ModuleEvidenceTable;
     table.module_identity = 9001;
     table.machine_count = 2;
@@ -217,8 +211,7 @@ public machine test_validate_and_fingerprint_positive_and_negative()
 public machine test_projection_scope_and_dormant_validation()
     satisfies ObligationEvidenceTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     mutable table: |oe|::ModuleEvidenceTable;
     table.module_identity = 42;
     table.machine_count = 2;
@@ -292,8 +285,7 @@ public machine test_projection_scope_and_dormant_validation()
 public machine test_unbounded_obligation_evidence_csr_slices()
     satisfies ObligationEvidenceTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     // Build 40 machines (> MAX_MACHINES = 32) in reverse machine_id order:
     // machine slot 0 has machine_id = 1040 with 80 sites & 80 goals (> 64 each),
     // machine slots 1..39 have machine_id = 1039..1001 with 2 sites & 2 goals each.
@@ -500,8 +492,7 @@ public machine test_unbounded_obligation_evidence_csr_slices()
     )
         requires sites.length >= 80, goals.length >= 80, i <= 80
         terminates by 80u64 - i
-        reaches none
-    {
+        reaches none {
         transition i < 80 {
             true -> {
                 let rev: u64 = 79 - i;
@@ -526,8 +517,7 @@ public machine test_unbounded_obligation_evidence_csr_slices()
     )
         requires machines.length == 40, sites.length == 158, goals.length == 158, slot >= 1, slot <= 40
         terminates by 40u64 - slot
-        reaches none
-    {
+        reaches none {
         transition slot < 40 {
             true -> {
                 let mid: u64 = 1040 - slot;
@@ -565,8 +555,7 @@ public machine test_unbounded_obligation_evidence_csr_slices()
     )
         requires seals.length >= 158, idx <= 158
         terminates by 158u64 - idx
-        reaches none
-    {
+        reaches none {
         transition idx < 158 {
             true -> {
                 let rev: u64 = 157 - idx;
@@ -595,8 +584,7 @@ public machine test_unbounded_obligation_evidence_csr_slices()
     )
         requires i <= buf.length
         terminates by buf.length - i
-        reaches none
-    {
+        reaches none {
         transition i < buf.length {
             true -> {
                 buf[i] = 999999;
@@ -615,8 +603,7 @@ public machine test_unbounded_obligation_evidence_csr_slices()
         crashes? Trap
         requires count <= ranges.length, i <= count
         terminates by count - i
-        reaches none
-    {
+        reaches none {
         transition i < count {
             true -> {
                 let r: |oe|::SealRange = ranges[i];
@@ -635,8 +622,7 @@ public machine test_unbounded_obligation_evidence_csr_slices()
     )
         requires dst.length >= 36, i <= 36
         terminates by 36u64 - i
-        reaches none
-    {
+        reaches none {
         transition i < 36 {
             true -> {
                 dst[i] = 1005 + i;
@@ -652,8 +638,7 @@ public machine test_unbounded_obligation_evidence_csr_slices()
     )
         requires dst.length == 40, i <= 40
         terminates by 40u64 - i
-        reaches none
-    {
+        reaches none {
         transition i < 40 {
             true -> {
                 dst[i] = 1001 + i;
@@ -667,8 +652,7 @@ public machine test_unbounded_obligation_evidence_csr_slices()
 public machine test_sorted_zero_scratch_validation_fingerprint_and_projection()
     satisfies ObligationEvidenceTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     // 3 machines in ascending machine_id order (10, 20, 30), 2 sites & 2 goals each.
     mutable machines: [|oe|::MachineEvidenceSpan; 3];
     mutable sites: [|oe|::ExecutionSite; 6];
@@ -879,8 +863,7 @@ public machine test_sorted_zero_scratch_validation_fingerprint_and_projection()
 public machine test_heapsort_machine_and_seal_orders_reverse()
     satisfies ObligationEvidenceTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     mutable table: |oe|::ModuleEvidenceTable;
     table.module_identity = 505;
     table.machine_count = 24;
@@ -912,8 +895,7 @@ public machine test_heapsort_machine_and_seal_orders_reverse()
     )
         requires idx <= 24u64
         terminates by 24u64 - idx
-        reaches none
-    {
+        reaches none {
         transition idx < 24u64 {
             false -> {},
             true -> {
@@ -945,8 +927,7 @@ public machine test_heapsort_machine_and_seal_orders_reverse()
     )
         requires idx <= 48u64
         terminates by 48u64 - idx
-        reaches none
-    {
+        reaches none {
         transition idx < 48u64 {
             false -> {},
             true -> {

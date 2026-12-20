@@ -33,8 +33,7 @@ machine digests_equal_loop(
     byte_index: u64
 ) -> bool
     requires byte_index <= DIGEST_BYTE_COUNT
-    terminates by DIGEST_BYTE_COUNT - byte_index
-{
+    terminates by DIGEST_BYTE_COUNT - byte_index {
     transition byte_index < DIGEST_BYTE_COUNT {
         false -> true,
         true ->

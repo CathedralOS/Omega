@@ -60,8 +60,7 @@ machine rooted_in_name(
     table: @|values|::ExpressionTable,
     handle: |spans|::PageHandle
 ) -> bool
-    terminates by handle.arena_index
-{
+    terminates by handle.arena_index {
     let id: u64 = handle.arena_index as u64;
     transition id > 0 && id <= table.nodes.length {
         false -> false,
@@ -121,8 +120,7 @@ machine projections(
     end: u64
 ) -> bool
     requires index <= end
-    terminates by end - index
-{
+    terminates by end - index {
     transition {
         index == end -> true,
         index >= table.expressions.match_fields.length -> false,

@@ -840,8 +840,7 @@ public machine requirement_id(
         member: u32,
         n: u64
     ) -> u64
-        terminates by n
-    {
+        terminates by n {
         transition {
             n == 0 || n > members.length -> 0,
             members[n - 1] == member -> n,
@@ -869,8 +868,7 @@ public machine lookup_boundary_result_range(
         slot_one_based: u64,
         budget: u64
     ) -> BoundaryResultRange
-        terminates by budget
-    {
+        terminates by budget {
         transition slot_one_based == 0u64 || budget == 0u64 || slot_one_based > MAX_BOUNDARY_RESULT_RANGES {
             true -> BoundaryResultRange { .. },
             false -> {
@@ -889,8 +887,7 @@ public machine lookup_boundary_result_range(
         remaining: u64
     ) -> BoundaryResultRange
         requires remaining <= MAX_BOUNDARY_RESULT_RANGES
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> BoundaryResultRange { .. },
             false -> {
@@ -919,8 +916,7 @@ public machine lookup_requirement_crash_ceiling(
         remaining: u64
     ) -> RequirementCrashCeiling
         requires remaining <= MAX_LOWERED_MACHINES
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> RequirementCrashCeiling { .. },
             false -> {
@@ -973,8 +969,7 @@ public machine record_machine_requirement(
         requirement_member: u32
     )
         requires slot <= limit && limit <= MAX_LOWERED_MACHINES
-        terminates by limit - slot
-    {
+        terminates by limit - slot {
         transition slot < limit {
             true -> {
                 program.machine_requirement[slot] = requirement_member;
@@ -1005,8 +1000,7 @@ public machine record_machine_result_lifetime(
         param_mask: u64
     )
         requires slot <= limit && limit <= MAX_LOWERED_MACHINES
-        terminates by limit - slot
-    {
+        terminates by limit - slot {
         transition slot < limit {
             true -> {
                 program.machine_result_lifetime_binder[slot] = true;
@@ -1084,8 +1078,7 @@ public machine has_native_binding(
         entry_index: u64
     ) -> bool
         requires entry_index <= rows.length
-        terminates by rows.length - entry_index
-    {
+        terminates by rows.length - entry_index {
         transition {
             entry_index == rows.length -> false,
             rows[entry_index].requirement_member == requirement_member -> true,
@@ -1164,8 +1157,7 @@ public machine record_native_binding(
         byte_index: u64
     )
         requires byte_index <= source.length, start <= destination.length, source.length <= destination.length - start
-        terminates by source.length - byte_index
-    {
+        terminates by source.length - byte_index {
         transition byte_index == source.length {
             true -> {},
             false -> {
@@ -1362,8 +1354,7 @@ public machine rebuild_comparison_index(
         limit: u64
     )
         requires slot <= limit && limit <= MAX_PARAMETER_COMPARISONS
-        terminates by limit - slot
-    {
+        terminates by limit - slot {
         transition slot < limit {
             false -> {},
             true -> {
@@ -1489,8 +1480,7 @@ public machine find_predicate_summary(
         limit: u64
     ) -> PredicateSummary
         requires index <= limit && limit <= MAX_PREDICATE_SUMMARIES
-        terminates by limit - index
-    {
+        terminates by limit - index {
         transition index >= limit || target_sym == 0u32 {
             true -> PredicateSummary { .. },
             false -> {
@@ -1591,8 +1581,7 @@ public machine rebuild_field_bound_index(
         limit: u64
     )
         requires slot <= limit && limit <= MAX_FIELD_BOUNDS
-        terminates by limit - slot
-    {
+        terminates by limit - slot {
         transition slot < limit {
             false -> {},
             true -> {
@@ -1738,8 +1727,7 @@ public machine rebuild_param_field_bound_index(
         limit: u64
     )
         requires slot <= limit && limit <= MAX_PARAMETER_FIELD_BOUNDS
-        terminates by limit - slot
-    {
+        terminates by limit - slot {
         transition slot < limit {
             false -> {},
             true -> {
@@ -1922,8 +1910,7 @@ public machine rebuild_crash_route_index(
         limit: u64
     )
         requires slot <= limit && limit <= MAX_CRASH_ROUTES
-        terminates by limit - slot
-    {
+        terminates by limit - slot {
         transition slot < limit {
             false -> {},
             true -> {
@@ -2077,8 +2064,7 @@ public machine rebuild_guard_index(
         limit: u64
     )
         requires slot <= limit && limit <= MAX_ENTRY_GUARDS
-        terminates by limit - slot
-    {
+        terminates by limit - slot {
         transition slot < limit {
             false -> {},
             true -> {
@@ -2160,8 +2146,7 @@ public machine next_guard_for_machine(
 machine boundary_member_bucket(
     member: u32
 ) -> u64
-    ensures result < BOUNDARY_MEMBER_BUCKETS
-{
+    ensures result < BOUNDARY_MEMBER_BUCKETS {
     (member as u64) & BOUNDARY_MEMBER_BUCKET_MASK
 }
 
@@ -2224,8 +2209,7 @@ public machine rebuild_boundary_requires_index(
         limit: u64
     )
         requires slot <= limit && limit <= MAX_BOUNDARY_REQUIRES
-        terminates by limit - slot
-    {
+        terminates by limit - slot {
         transition slot < limit {
             false -> {},
             true -> {
@@ -2359,8 +2343,7 @@ public machine rebuild_boundary_crash_index(
         limit: u64
     )
         requires slot <= limit && limit <= MAX_CRASH_ROUTES
-        terminates by limit - slot
-    {
+        terminates by limit - slot {
         transition slot < limit {
             false -> {},
             true -> {
@@ -2486,8 +2469,7 @@ public machine rebuild_boundary_result_range_index(
         limit: u64
     )
         requires slot <= limit && limit <= MAX_BOUNDARY_RESULT_RANGES
-        terminates by limit - slot
-    {
+        terminates by limit - slot {
         transition slot < limit {
             false -> {},
             true -> {
@@ -2570,8 +2552,7 @@ machine mix_machine_spec_u64(
 machine machine_spec_bucket(
     spec_id: u32
 ) -> u64
-    ensures result < MACHINE_SPEC_BUCKETS
-{
+    ensures result < MACHINE_SPEC_BUCKETS {
     mix_machine_spec_u64(spec_id as u64) & MACHINE_SPEC_MASK
 }
 
@@ -2586,8 +2567,7 @@ machine machine_spec_bucket_entry(
     epoch: u16,
     bucket: u64
 ) -> u16
-    requires bucket < buckets.length
-{
+    requires bucket < buckets.length {
     let word: u32 = buckets[bucket];
     transition (word >> 16u32) == (epoch as u32) {
         true -> (word & 65535u32) as u16,
@@ -2615,8 +2595,7 @@ machine insert_machine_spec_bucket(
     start_bucket: u64,
     machine_id: u32
 )
-    requires buckets.length == MACHINE_SPEC_BUCKETS && start_bucket < MACHINE_SPEC_BUCKETS
-{
+    requires buckets.length == MACHINE_SPEC_BUCKETS && start_bucket < MACHINE_SPEC_BUCKETS {
     place(buckets, epoch, machine_id, start_bucket, 0u64)
 
     machine place(
@@ -2627,8 +2606,7 @@ machine insert_machine_spec_bucket(
         steps: u64
     )
         requires buckets.length == MACHINE_SPEC_BUCKETS && bucket < MACHINE_SPEC_BUCKETS && steps <= MACHINE_SPEC_BUCKETS
-        terminates by MACHINE_SPEC_BUCKETS - steps
-    {
+        terminates by MACHINE_SPEC_BUCKETS - steps {
         transition steps == MACHINE_SPEC_BUCKETS {
             true -> {},
             false -> {
@@ -2663,8 +2641,7 @@ public machine rebuild_machine_spec_index(
         limit: u64
     )
         requires first <= limit && limit <= MAX_LOWERED_MACHINES
-        terminates by limit - first
-    {
+        terminates by limit - first {
         transition {
             first == limit -> {},
             limit - first <= MACHINE_PAGE_ROWS -> reindex(program, first, limit),
@@ -2682,8 +2659,7 @@ public machine rebuild_machine_spec_index(
         limit: u64
     )
         requires slot <= limit && limit <= MAX_LOWERED_MACHINES
-        terminates by limit - slot
-    {
+        terminates by limit - slot {
         transition slot < limit {
             false -> {},
             true -> {
@@ -2921,8 +2897,7 @@ public machine append_bytes(
         index: u64
     )
         requires index <= source.length && source.length <= destination.length
-        terminates by source.length - index
-    {
+        terminates by source.length - index {
         transition index < source.length {
             false -> {},
             true -> {
@@ -3000,8 +2975,7 @@ public machine find_local_by_sym(
         sym_id: u32
     ) -> u32
         requires offset <= count && base <= MAX_LOWERED_LOCALS && count <= MAX_LOWERED_LOCALS - base
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset < count {
             true -> {
                 let slot: u64 = base + offset;
@@ -3050,8 +3024,7 @@ public machine stored_callee(
         before: u64,
         read: LoweredInst
     ) -> u32
-        terminates by before
-    {
+        terminates by before {
         transition {
             before == 0 || before <= start || before > program.insts.length -> MACHINE_NONE,
             _ -> {
@@ -3092,8 +3065,7 @@ public machine find_machine_by_spec(
         steps: u64
     ) -> u32
         requires limit <= MAX_LOWERED_MACHINES && bucket < MACHINE_SPEC_BUCKETS && steps <= MACHINE_SPEC_BUCKETS
-        terminates by MACHINE_SPEC_BUCKETS - steps
-    {
+        terminates by MACHINE_SPEC_BUCKETS - steps {
         transition steps == MACHINE_SPEC_BUCKETS {
             true -> MACHINE_NONE,
             false -> {
@@ -3119,8 +3091,7 @@ public machine find_machine_by_spec(
         spec_id: u32
     ) -> u32
         requires slot <= limit && limit <= MAX_LOWERED_MACHINES
-        terminates by limit - slot
-    {
+        terminates by limit - slot {
         transition slot < limit {
             true -> {
                 transition program.machines[slot].spec_id == spec_id {
@@ -3230,8 +3201,7 @@ public machine payload_for(
         end: u64
     ) -> SourceRecord
         requires index <= end && end <= program.cases.length
-        terminates by end - index
-    {
+        terminates by end - index {
         transition index == end {
             true -> SourceRecord::Absent,
             false -> {

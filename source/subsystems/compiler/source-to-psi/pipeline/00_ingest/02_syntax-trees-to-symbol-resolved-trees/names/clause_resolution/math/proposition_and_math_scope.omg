@@ -109,8 +109,7 @@ machine lookup_innermost_local(
     binder_len: u64,
     name_hash: u64
 ) -> u32
-    requires binder_len <= binders.length
-{
+    requires binder_len <= binders.length {
     lookup_step(binders, binder_len, name_hash)
 
     machine lookup_step(
@@ -119,8 +118,7 @@ machine lookup_innermost_local(
         name_hash: u64
     ) -> u32
         requires remaining <= binders.length
-        terminates by remaining
-    {
+        terminates by remaining {
         match remaining == 0u64 {
             true -> PROP_ABSENT,
             false -> {
@@ -141,8 +139,7 @@ machine lookup_innermost_any_binder(
     binder_len: u64,
     name_hash: u64
 ) -> u32
-    requires binder_len <= binders.length
-{
+    requires binder_len <= binders.length {
     lookup_step(binders, binder_len, name_hash)
 
     machine lookup_step(
@@ -151,8 +148,7 @@ machine lookup_innermost_any_binder(
         name_hash: u64
     ) -> u32
         requires remaining <= binders.length
-        terminates by remaining
-    {
+        terminates by remaining {
         match remaining == 0u64 {
             true -> PROP_ABSENT,
             false -> {
@@ -179,8 +175,7 @@ machine lookup_owner_child_for_name(
         name_hash: u64
     ) -> u32
         requires idx <= owner_children.length
-        terminates by owner_children.length - idx
-    {
+        terminates by owner_children.length - idx {
         match idx == owner_children.length {
             true -> PROP_ABSENT,
             false -> {
@@ -209,8 +204,7 @@ machine lookup_owner_child_for_call(
         name_hash: u64
     ) -> u32
         requires idx <= owner_children.length
-        terminates by owner_children.length - idx
-    {
+        terminates by owner_children.length - idx {
         match idx == owner_children.length {
             true -> PROP_ABSENT,
             false -> {
@@ -238,8 +232,7 @@ machine lookup_free_target(
         name_hash: u64
     ) -> FreeTargetRow
         requires idx <= free_targets.length
-        terminates by free_targets.length - idx
-    {
+        terminates by free_targets.length - idx {
         match idx == free_targets.length {
             true -> FreeTargetRow {
                     name_hash: 0u64,
@@ -265,8 +258,7 @@ machine push_prop_item(
     role: u32
 ) -> u64
     requires work_len <= worklist.length
-    ensures result <= worklist.length
-{
+    ensures result <= worklist.length {
     match expr_index != PROP_ABSENT && work_len < worklist.length {
         true -> {
             worklist[work_len] = PropWorkItem { expr_index: expr_index, role: role };
@@ -295,8 +287,7 @@ machine push_expr_span_items(
     work_len: u64
 ) -> u64
     requires work_len <= worklist.length
-    ensures result <= worklist.length
-{
+    ensures result <= worklist.length {
     let start: u64 = span_start as u64;
     let count: u64 = span_count as u64;
     push_step(child_handles, start, count, 0u64, role, worklist, work_len)
@@ -312,8 +303,7 @@ machine push_expr_span_items(
     ) -> u64
         requires start <= 4294967295u64 && count <= 4294967295u64 && offset <= count && work_len <= worklist.length
         ensures result <= worklist.length
-        terminates by count - offset
-    {
+        terminates by count - offset {
         match offset == count {
             true -> work_len,
             false -> {
@@ -336,8 +326,7 @@ machine push_match_patterns(
     work_len: u64
 ) -> u64
     requires start <= 4294967295u64 && count <= 4294967295u64 && work_len <= worklist.length
-    ensures result <= worklist.length
-{
+    ensures result <= worklist.length {
     push_pat_step(patterns, start, count, 0u64, worklist, work_len)
 
     machine push_pat_step(
@@ -350,8 +339,7 @@ machine push_match_patterns(
     ) -> u64
         requires start <= 4294967295u64 && count <= 4294967295u64 && offset <= count && work_len <= worklist.length
         ensures result <= worklist.length
-        terminates by count - offset
-    {
+        terminates by count - offset {
         match offset == count {
             true -> work_len,
             false -> {
@@ -382,8 +370,7 @@ machine push_match_arms(
     work_len: u64
 ) -> u64
     requires start <= 4294967295u64 && count <= 4294967295u64 && work_len <= worklist.length
-    ensures result <= worklist.length
-{
+    ensures result <= worklist.length {
     push_arm_step(arms, patterns, start, count, 0u64, worklist, work_len)
 
     machine push_arm_step(
@@ -397,8 +384,7 @@ machine push_match_arms(
     ) -> u64
         requires start <= 4294967295u64 && count <= 4294967295u64 && offset <= count && work_len <= worklist.length
         ensures result <= worklist.length
-        terminates by count - offset
-    {
+        terminates by count - offset {
         match offset == count {
             true -> work_len,
             false -> {
@@ -435,8 +421,7 @@ public machine resolve_proposition_expression_tree(
     worklist: @mutable [PropWorkItem],
     step_budget: u64
 ) -> u64
-    requires local_binder_len <= local_binders.length
-{
+    requires local_binder_len <= local_binders.length {
     let seeded: u64 = push_prop_item(worklist, 0u64, root_expr, PROP_ROLE_VALUE);
     drain(
         owner_is_trait,
@@ -470,8 +455,7 @@ public machine resolve_proposition_expression_tree(
         budget: u64
     ) -> u64
         requires local_binder_len <= local_binders.length && work_len <= worklist.length
-        terminates by budget
-    {
+        terminates by budget {
         match work_len == 0u64 || budget == 0u64 {
             true -> visited,
             false -> {
@@ -658,8 +642,7 @@ public machine resolve_mathematical_type_scope(
     worklist: @mutable [MathWorkStep],
     step_budget: u64
 ) -> u64
-    requires initial_scope_len <= scope.length
-{
+    requires initial_scope_len <= scope.length {
     let seeded: u64 = match worklist.length > 0u64 {
         true -> {
             worklist[0u64] = MathWorkStep {
@@ -680,8 +663,7 @@ public machine resolve_mathematical_type_scope(
         step: MathWorkStep
     ) -> u64
         requires work_len <= worklist.length
-        ensures result <= worklist.length
-    {
+        ensures result <= worklist.length {
         match work_len < worklist.length {
             true -> {
                 worklist[work_len] = step;
@@ -702,8 +684,7 @@ public machine resolve_mathematical_type_scope(
         budget: u64
     ) -> u64
         requires scope_len <= scope.length && work_len <= worklist.length
-        terminates by budget
-    {
+        terminates by budget {
         match work_len == 0u64 || budget == 0u64 {
             true -> resolved_count,
             false -> {

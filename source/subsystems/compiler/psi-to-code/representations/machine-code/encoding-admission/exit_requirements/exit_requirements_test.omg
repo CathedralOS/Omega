@@ -8,16 +8,14 @@ public trait ExitRequirementsTests {
 public data ExitRequirementsTestFn = machine() crashes? Trap;
 
 public machine run_exit_requirements_test<const Test: ExitRequirementsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -28,8 +26,7 @@ machine assert_true(
 
 public machine test_return_views_and_aggregate_evidence()
     satisfies ExitRequirementsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(!|er|::needs_special_exit_box(false, false, false, |er|::KIND_ORDINARY, false));
     assert_true(|er|::needs_special_exit_box(false, false, false, |er|::KIND_RETURN_SCALAR, false));
     assert_true(|er|::needs_special_exit_box(false, false, false, |er|::KIND_CRASH, false));
@@ -106,8 +103,7 @@ public machine test_return_views_and_aggregate_evidence()
 
 public machine test_traps_and_temporary_stack_validation()
     satisfies ExitRequirementsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let crash_res: |er|::TrapCheckResult = |er|::prepare_trap(|er|::TrapCheckInput {
         architecture: |er|::ARCH_X86_64,
         instruction_kind: |er|::KIND_PRIVILEGED_CRASH,

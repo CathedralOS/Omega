@@ -37,8 +37,7 @@ machine find_transfer_step(
 ) -> u64
     requires transfer_index <= transfer_count
     requires transfer_count <= transfers.length
-    terminates by transfer_count - transfer_index
-{
+    terminates by transfer_count - transfer_index {
     transition transfer_index == transfer_count {
         true -> transfer_count,
         false -> {
@@ -56,8 +55,7 @@ public machine find_claim_transfer(
     transfer_count: u64,
     claim: u64
 ) -> u64
-    requires transfer_count <= transfers.length
-{
+    requires transfer_count <= transfers.length {
     find_transfer_step(transfers, 0u64, transfer_count, claim)
 }
 
@@ -70,8 +68,7 @@ machine find_receipt_step(
 ) -> u64
     requires receipt_index <= receipt_count
     requires receipt_count <= receipts.length
-    terminates by receipt_count - receipt_index
-{
+    terminates by receipt_count - receipt_index {
     transition receipt_index == receipt_count {
         true -> receipt_count,
         false -> {
@@ -90,7 +87,6 @@ public machine find_completion_receipt(
     claim: u64,
     argument_index: u32
 ) -> u64
-    requires receipt_count <= receipts.length
-{
+    requires receipt_count <= receipts.length {
     find_receipt_step(receipts, 0u64, receipt_count, claim, argument_index)
 }

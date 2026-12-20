@@ -22,8 +22,7 @@ public machine completed(
     executed: u64,
     failed: u64
 ) -> Totals
-    requires ordinal < previous.unmatched.length
-{
+    requires ordinal < previous.unmatched.length {
     mutable next: Totals = previous;
     next.executed = previous.executed +| executed;
     next.failed = previous.failed +| failed;

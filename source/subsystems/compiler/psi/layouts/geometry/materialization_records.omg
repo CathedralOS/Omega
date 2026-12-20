@@ -97,8 +97,7 @@ public machine mr_field_key(
     has_identity: bool,
     member_identity: u64
 ) -> FieldIdentityKey
-    reaches none
-{
+    reaches none {
     match has_identity {
         true -> FieldIdentityKey { is_numbered: true, number: member_identity, name_id: 0u32 },
         _ -> FieldIdentityKey { is_numbered: false, number: 0u64, name_id: name_id }
@@ -109,8 +108,7 @@ public machine mr_key_eq(
     left: FieldIdentityKey,
     right: FieldIdentityKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     left.is_numbered == right.is_numbered && left.number == right.number && left.name_id == right.name_id
 }
 
@@ -119,8 +117,7 @@ machine field_key_less_than(
     left: FieldIdentityKey,
     right: FieldIdentityKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition left.is_numbered != right.is_numbered {
         true -> left.is_numbered,
         _ -> {
@@ -145,8 +142,7 @@ machine supplied_by_key_lower_bound_slice(
     requires lower_bound <= upper_bound && upper_bound <= by_key.length
     ensures result >= lower_bound, result <= upper_bound
     reaches none
-    terminates by upper_bound - lower_bound
-{
+    terminates by upper_bound - lower_bound {
     match lower_bound == upper_bound {
         true -> lower_bound,
         false -> {
@@ -176,8 +172,7 @@ machine u32_lower_bound(
     requires lower_bound <= upper_bound && upper_bound <= values.length
     ensures result >= lower_bound, result <= upper_bound
     reaches none
-    terminates by upper_bound - lower_bound
-{
+    terminates by upper_bound - lower_bound {
     match lower_bound == upper_bound {
         true -> lower_bound,
         false -> {
@@ -205,8 +200,7 @@ machine shift_supplied_by_key_slice(
 )
     requires insert_index <= shift_index && shift_index < by_key.length
     reaches none
-    terminates by shift_index - insert_index
-{
+    terminates by shift_index - insert_index {
     transition shift_index > insert_index {
         true -> {
             by_key[shift_index] = by_key[shift_index - 1u64];
@@ -224,8 +218,7 @@ machine shift_supplied_by_name_slice(
 )
     requires insert_index <= shift_index && shift_index < by_name_id.length && shift_index < by_name_payload.length
     reaches none
-    terminates by shift_index - insert_index
-{
+    terminates by shift_index - insert_index {
     transition shift_index > insert_index {
         true -> {
             by_name_id[shift_index] = by_name_id[shift_index - 1u64];
@@ -247,8 +240,7 @@ machine index_supplied_fields_slice_at(
     requires spec_index <= specs.length
     requires current_count <= by_key.length && current_count <= by_name_id.length && current_count <= by_name_payload.length
     reaches none
-    terminates by specs.length - spec_index
-{
+    terminates by specs.length - spec_index {
     transition spec_index < specs.length {
         true -> {
             let member_spec: LayoutMemberSpec = specs[spec_index];
@@ -301,8 +293,7 @@ public machine mr_index_supplied_fields_slice(
     by_name_id: @mutable [u32],
     by_name_payload: @mutable [u32]
 ) -> SuppliedIndexResult
-    reaches none
-{
+    reaches none {
     index_supplied_fields_slice_at(specs, by_key, by_name_id, by_name_payload, 0u64, 0u64)
 }
 
@@ -310,8 +301,7 @@ public machine mr_index_supplied_fields(
     specs: @[LayoutMemberSpec],
     table: @mutable SuppliedFieldsTable
 ) -> u8
-    reaches none
-{
+    reaches none {
     let res: SuppliedIndexResult = mr_index_supplied_fields_slice(
         specs,
         @mutable table.by_key[..],
@@ -329,8 +319,7 @@ machine clear_coverage_flags_slice(
 )
     requires field_count <= covered.length && field_index <= field_count
     reaches none
-    terminates by field_count - field_index
-{
+    terminates by field_count - field_index {
     transition field_index < field_count {
         true -> {
             covered[field_index] = false;
@@ -348,8 +337,7 @@ machine mark_layout_entry_coverage_slice(
 ) -> u8
     requires entry_index <= layout_entries.length && by_key.length <= covered.length
     reaches none
-    terminates by layout_entries.length - entry_index
-{
+    terminates by layout_entries.length - entry_index {
     transition entry_index < layout_entries.length {
         true -> {
             let entry: LayoutMemberSpec = layout_entries[entry_index];
@@ -379,8 +367,7 @@ machine verify_all_supplied_covered_slice(
 ) -> u8
     requires field_count <= covered.length && field_index <= field_count
     reaches none
-    terminates by field_count - field_index
-{
+    terminates by field_count - field_index {
     transition field_index < field_count {
         true -> {
             transition !covered[field_index] {
@@ -398,8 +385,7 @@ public machine mr_validate_supplied_coverage_slice(
     by_key: @[SuppliedFieldEntry],
     covered: @mutable [bool]
 ) -> u8
-    reaches none
-{
+    reaches none {
     let field_count: u64 = by_key.length;
     transition field_count <= covered.length {
         true -> {
@@ -418,8 +404,7 @@ public machine mr_validate_supplied_coverage(
     layout_entries: @[LayoutMemberSpec],
     table: @mutable SuppliedFieldsTable
 ) -> u8
-    reaches none
-{
+    reaches none {
     let field_count: u64 = table.len;
     transition field_count <= MR_MAX_FIELDS {
         true -> mr_validate_supplied_coverage_slice(layout_entries, @table.by_key[0u64..field_count], @mutable table.covered[..]),
@@ -436,8 +421,7 @@ machine member_identity_key_lower_bound_slice(
     requires lower_bound <= upper_bound && upper_bound <= keys.length
     ensures result >= lower_bound, result <= upper_bound
     reaches none
-    terminates by upper_bound - lower_bound
-{
+    terminates by upper_bound - lower_bound {
     match lower_bound == upper_bound {
         true -> lower_bound,
         false -> {
@@ -466,8 +450,7 @@ machine shift_member_identity_keys_slice(
 )
     requires insert_index <= shift_index && shift_index < keys.length && shift_index < key_names.length
     reaches none
-    terminates by shift_index - insert_index
-{
+    terminates by shift_index - insert_index {
     transition shift_index > insert_index {
         true -> {
             keys[shift_index] = keys[shift_index - 1u64];
@@ -486,8 +469,7 @@ machine shift_member_identity_names_slice(
 )
     requires insert_index <= shift_index && shift_index < names.length && shift_index < name_keys.length
     reaches none
-    terminates by shift_index - insert_index
-{
+    terminates by shift_index - insert_index {
     transition shift_index > insert_index {
         true -> {
             names[shift_index] = names[shift_index - 1u64];
@@ -512,8 +494,7 @@ machine validate_member_identities_slice_at(
     requires keys_len <= keys.length && keys_len <= key_names.length
     requires names_len <= names.length && names_len <= name_keys.length
     reaches none
-    terminates by entries.length - entry_index
-{
+    terminates by entries.length - entry_index {
     transition entry_index < entries.length {
         true -> {
             let member_entry: LayoutMemberSpec = entries[entry_index];
@@ -622,8 +603,7 @@ public machine mr_validate_member_identities_slice(
     names: @mutable [u32],
     name_keys: @mutable [FieldIdentityKey]
 ) -> MemberIdentityCounts
-    reaches none
-{
+    reaches none {
     validate_member_identities_slice_at(entries, keys, key_names, names, name_keys, 0u64, 0u64, 0u64)
 }
 
@@ -631,8 +611,7 @@ public machine mr_validate_member_identities(
     entries: @[LayoutMemberSpec],
     scratch: @mutable MemberIdentityScratch
 ) -> u8
-    reaches none
-{
+    reaches none {
     let res: MemberIdentityCounts = mr_validate_member_identities_slice(
         entries,
         @mutable scratch.keys[..],
@@ -649,8 +628,7 @@ public machine mr_low_mask(
     width: u16
 ) -> u64
     requires width <= 64u16
-    reaches none
-{
+    reaches none {
     |sf|::low_mask(width)
 }
 
@@ -658,8 +636,7 @@ public machine mr_validate_scalar_value(
     width_bits: u16,
     value: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     match |sf|::validate_scalar_value(width_bits, value) {
         0u8 -> MR_OK,
         1u8 -> MR_ERR_INVALID_WIDTH,
@@ -672,8 +649,7 @@ public machine mr_validate_repeated_aggregate(
     element_align: u64,
     element_count: u64
 ) -> AggregateExtentResult
-    reaches none
-{
+    reaches none {
     let checked: |sf|::RepeatedSchemaResult = |sf|::validate_repeated_aggregate_schema(element_byte_size, element_align, element_count);
     let status: u8 = match checked.error {
         0u8 -> MR_OK,
@@ -694,8 +670,7 @@ public machine mr_materializer_scalar_window(
     width: u64,
     access_width_bits: u16
 ) -> ScalarWindowResult
-    reaches none
-{
+    reaches none {
     let placement: |sf|::LayoutPlacementReport = match placement_kind == MR_PLACE_AT {
         true -> |sf|::placement_at(container_byte_offset),
         false -> |sf|::placement_bits(container_byte_offset, container_width, destination_lsb, source_lsb, width)
@@ -726,8 +701,7 @@ public machine mr_validate_fragment(
     source_lsb: u16,
     width: u16
 ) -> u8
-    reaches none
-{
+    reaches none {
     match |sf|::validate_fragment(materialization_len, container_byte_offset, container_width_bits, destination_lsb, source_lsb, width) {
         0u8 -> MR_OK,
         11u8 -> MR_ERR_INVALID_CONTAINER,
@@ -761,8 +735,7 @@ machine planned_row_less_than(
     left: PlannedEntryRow,
     right: PlannedEntryRow
 ) -> bool
-    reaches none
-{
+    reaches none {
     match field_key_less_than(left.key, right.key) {
         true -> true,
         false ->
@@ -782,8 +755,7 @@ machine planned_is_non_decreasing_slice(
     requires len <= rows.length
     requires len >= 2u64
     requires idx <= len - 1u64
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx < len - 1u64 {
         false -> true,
         true ->
@@ -803,8 +775,7 @@ machine planned_sift_down_slice(
     requires heap_len <= rows.length
     requires heap_len <= 4294967296u64
     requires root < heap_len
-    terminates by heap_len - root
-{
+    terminates by heap_len - root {
     let left: u64 = root + root + 1u64;
     match left < heap_len {
         false -> {},
@@ -840,8 +811,7 @@ machine planned_build_heap_slice(
     requires heap_len <= rows.length
     requires heap_len <= 4294967296u64
     requires next_root <= heap_len
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root > 0u64 {
         true -> {
             let root: u64 = next_root - 1u64;
@@ -859,8 +829,7 @@ machine planned_extract_heap_slice(
     reaches none
     requires end_len <= rows.length
     requires end_len <= 4294967296u64
-    terminates by end_len
-{
+    terminates by end_len {
     match end_len > 1u64 {
         true -> {
             let last: u64 = end_len - 1u64;
@@ -883,8 +852,7 @@ machine planned_fill_rows_slice(
     requires layout.length <= rows.length
     requires layout.length <= 4294967296u64
     requires idx <= layout.length
-    terminates by layout.length - idx
-{
+    terminates by layout.length - idx {
     match idx < layout.length {
         true -> {
             let entry: LayoutMemberSpec = layout[idx];
@@ -906,8 +874,7 @@ public machine mr_planned_entries_by_key_slice(
     layout: @[LayoutMemberSpec],
     rows: @mutable [PlannedEntryRow]
 ) -> u8
-    reaches none
-{
+    reaches none {
     let n: u64 = layout.length;
     match n > rows.length || n > 4294967296u64 {
         true -> MR_ERR_OVERFLOW,
@@ -934,8 +901,7 @@ public machine mr_planned_entries_by_key(
     layout: @[LayoutMemberSpec],
     table: @mutable PlannedEntriesTable
 ) -> u8
-    reaches none
-{
+    reaches none {
     let n: u64 = layout.length;
     match n > MR_MAX_FIELDS {
         true -> MR_ERR_OVERFLOW,
@@ -962,8 +928,7 @@ machine planned_bound_slice(
     reaches none
     requires lo <= rows.length
     requires span <= rows.length - lo
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> lo,
         false -> {
@@ -1001,8 +966,7 @@ public machine mr_planned_entries_range_slice(
     rows: @[PlannedEntryRow],
     target: FieldIdentityKey
 ) -> PlannedEntryRange
-    reaches none
-{
+    reaches none {
     let n: u64 = rows.length;
     match n == 0u64 {
         true -> PlannedEntryRange { found: false, start: 0u64, end: 0u64 },
@@ -1052,8 +1016,7 @@ public machine mr_planned_entries_range(
     table: @PlannedEntriesTable,
     target: FieldIdentityKey
 ) -> PlannedEntryRange
-    reaches none
-{
+    reaches none {
     let n: u64 = table.len;
     match n == 0u64 || n > MR_MAX_FIELDS {
         true -> PlannedEntryRange { found: false, start: 0u64, end: 0u64 },

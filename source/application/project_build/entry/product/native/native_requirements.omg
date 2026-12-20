@@ -181,8 +181,7 @@ machine arguments(
     offset: u32
 ) -> bool
     requires offset <= range.count
-    terminates by range.count - offset
-{
+    terminates by range.count - offset {
     let pos: u64 = offset as u64;
     let at: u64 = ((range.start.arena_index as u64) -| 1) + pos;
     let arg: u64 = (first as u64) + pos;
@@ -305,8 +304,7 @@ machine directories(
     count: u64
 ) -> bool
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     transition {
         index == count -> writer.ok,
         index >= starts.length || index >= lengths.length -> false,
@@ -379,8 +377,7 @@ machine fixed_rows(
     offset: u32
 ) -> bool
     requires offset <= range.count
-    terminates by range.count - offset
-{
+    terminates by range.count - offset {
     let at: u64 = ((range.start.arena_index as u64) -| 1) + (offset as u64);
     transition {
         offset == range.count -> schema.reach_count != 0,
@@ -448,8 +445,7 @@ machine local_service(
         target: u32,
         end: u64
     ) -> bool
-        terminates by end
-    {
+        terminates by end {
         transition {
             end == 0 -> true,
             end > product.boundary_parents.length || product.boundary_parents[end - 1].child == target -> false,
@@ -466,8 +462,7 @@ machine insert(
     index: u64
 ) -> bool
     requires index <= schema.reach_paths.length
-    terminates by schema.reach_paths.length - index
-{
+    terminates by schema.reach_paths.length - index {
     let count: u64 = schema.reach_count;
     transition {
         index > count || count >= schema.reach_paths.length || entry.start > text.length || entry.len > text.length - entry.start -> false,
@@ -495,8 +490,7 @@ machine insert(
         index: u64
     ) -> bool
         requires index <= schema.reach_paths.length
-        terminates by schema.reach_paths.length - index
-    {
+        terminates by schema.reach_paths.length - index {
         transition {
             index >= schema.reach_paths.length -> false,
             index == schema.reach_count -> {
@@ -518,8 +512,7 @@ machine insert(
         index: u64
     ) -> u8
         requires index <= left.length
-        terminates by left.length - index
-    {
+        terminates by left.length - index {
         transition {
             index == left.length && index == right.length -> 0,
             index == left.length -> 1,

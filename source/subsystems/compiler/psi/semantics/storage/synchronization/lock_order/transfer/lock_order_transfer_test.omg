@@ -8,8 +8,7 @@ public trait LockOrderTransferTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -19,16 +18,14 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_repeated_fields_do_not_hide_a_borrowed_child()
     satisfies LockOrderTransferTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Only three declarations. Repeated fields must leave space for a distinct last child.
     let owned: |lot|::OwnedField = |lot|::OwnedField {
         kind: |lot|::FIELD_STRUCTURAL,
@@ -83,8 +80,7 @@ public machine test_repeated_fields_do_not_hide_a_borrowed_child()
         index: u64
     )
         requires index <= fields.length
-        terminates by fields.length - index
-    {
+        terminates by fields.length - index {
         transition index < fields.length {
             true -> {
                 fields[index] = owned;
@@ -97,8 +93,7 @@ public machine test_repeated_fields_do_not_hide_a_borrowed_child()
 
 public machine test_purely_owned_and_sorted_set_ops()
     satisfies LockOrderTransferTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Types:
     // 1: owned leaf
     // 2: fixed array of 1
@@ -208,8 +203,7 @@ public machine test_purely_owned_and_sorted_set_ops()
 
 public machine test_must_execute_without_crash_and_rpo()
     satisfies LockOrderTransferTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Diamond CFG: 0 -> {1, 2}, 1 -> 3, 2 -> 3, 3 -> return (bypass_exit=true)
     let blocks: [|lot|::BlockSpec; 4] = [
         |lot|::BlockSpec {
@@ -317,8 +311,7 @@ public machine test_must_execute_without_crash_and_rpo()
 
 public machine test_rpo_repeated_edges_keep_the_first_successor()
     satisfies LockOrderTransferTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Entry 1 reaches 2 once, then 0 through 32 parallel edges.
     let leaf: |lot|::BlockSpec = |lot|::BlockSpec {
         reachable: true,
@@ -365,8 +358,7 @@ public machine test_rpo_repeated_edges_keep_the_first_successor()
 
 public machine test_fast_held_store_inserts_and_linear_merge()
     satisfies LockOrderTransferTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let zero_held: |lot|::HeldLock = |lot|::HeldLock { resource_id: 0u64, condition: 0u64 };
     mutable held: [|lot|::HeldLock; 6] = [
         zero_held,
@@ -447,8 +439,7 @@ public machine test_fast_held_store_inserts_and_linear_merge()
 // held. If the buffer is full, a different condition cannot look stable.
 public machine test_held_join_conditions_and_capacity()
     satisfies LockOrderTransferTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let a: |lot|::HeldLock = |lot|::HeldLock { resource_id: 9, condition: 0 };
     let b: |lot|::HeldLock = |lot|::HeldLock { resource_id: 9, condition: 1 };
     let left: [|lot|::HeldLock; 1] = [a];
@@ -496,16 +487,15 @@ public machine test_held_join_conditions_and_capacity()
 // conditions on the same cell. Exercise all 64 x 64 predecessor pairs.
 public machine test_held_join_all_subsets()
     satisfies LockOrderTransferTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     check_pair(0)
+
     machine check_pair(
         pair: u64
     )
         requires pair <= 4096
         crashes? Trap
-        terminates by 4096u64 - pair
-    {
+        terminates by 4096u64 - pair {
         transition pair < 4096 {
             true -> {
                 let x: u64 = pair & 63;
@@ -527,6 +517,7 @@ public machine test_held_join_all_subsets()
             _ -> {}
         }
     }
+
     machine fill(
         items: @mutable [|lot|::HeldLock],
         bits: u64,
@@ -535,8 +526,7 @@ public machine test_held_join_all_subsets()
     ) -> u64
         requires i <= 6, n <= items.length
         ensures result <= items.length
-        terminates by 6u64 - i
-    {
+        terminates by 6u64 - i {
         transition {
             i >= 6 || n >= items.length -> n,
             (bits & 1) == 0 -> fill(items, bits >> 1, i + 1, n),
@@ -546,14 +536,14 @@ public machine test_held_join_all_subsets()
             }
         }
     }
+
     machine agrees(
         items: @[|lot|::HeldLock],
         expected: @[|lot|::HeldLock],
         n: u64
     ) -> bool
         requires n <= items.length, n <= expected.length
-        terminates by n
-    {
+        terminates by n {
         transition {
             n == 0 -> true,
             items[n - 1].resource_id != expected[n - 1].resource_id || items[n - 1].condition != expected[n - 1].condition -> false,
@@ -564,8 +554,7 @@ public machine test_held_join_all_subsets()
 
 public machine test_lock_order_transfer_unbounded_slices()
     satisfies LockOrderTransferTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. structural_type_is_purely_owned_into over 72 types (> 32 MAX_TYPES and > 64 bitset bits):
     // Type 1: OwnedLeaf; Types 2..71: Record chain i -> i-1; Type 72: FixedArray of Type 71.
     mutable types: [|lot|::OwnedType; 72] = zero_value::<[|lot|::OwnedType; 72]>();
@@ -668,8 +657,7 @@ public machine test_lock_order_transfer_unbounded_slices()
         idx: u64
     )
         requires types.length == 72u64 && fields.length == 70u64 && idx <= 72u64
-        terminates by 72u64 - idx
-    {
+        terminates by 72u64 - idx {
         transition idx < 72u64 {
             true -> {
                 match idx == 0u64 {
@@ -726,8 +714,7 @@ public machine test_lock_order_transfer_unbounded_slices()
     )
         requires
         blocks.length == 32u64 && succs.length == 32u64 && idx <= 32u64
-        terminates by 32u64 - idx
-    {
+        terminates by 32u64 - idx {
         transition idx < 32u64 {
             true -> {
                 match idx < 19u64 {

@@ -16,33 +16,31 @@ public trait ObjectFileTests {
 public data ObjectFileTestFn = machine() crashes? Trap;
 
 public machine run_object_file_test<const Test: ObjectFileTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
     }
+
     machine ok() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_target_matrix_and_symbol_names()
     satisfies ObjectFileTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buf: [u8; 128];
 
     // Canonical format tags match target_profile.omg (ELF=0, MACHO=1, COFF=2, WASM_MODULE=3, WASM_COMPONENT=4).
@@ -129,8 +127,7 @@ public machine test_target_matrix_and_symbol_names()
 
 public machine test_validate_relocation_free_object()
     satisfies ObjectFileTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let text_name: [u8; 5] = ".text";
     let pool: [u8; 72] = "__omega_terminal_machine_7__omega_terminal_normalized_foreign_import_9_0";
     // "__omega_terminal_machine_7" is 26 bytes [0..26].
@@ -306,8 +303,7 @@ public machine test_validate_relocation_free_object()
 
 public machine test_object_plan_origins_bindings_and_relocations()
     satisfies ObjectFileTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. SemanticOperation and SemanticEdge keep disjoint identities; unknown site/resolution tags fail closed.
     let op_origin: |op|::RelocationOrigin = |op|::invocation_relocation_origin(|op|::INVALID_SYMBOL_HANDLE, |op|::INVOCATION_SITE_OPERATION, 7u64);
     let edge_origin: |op|::RelocationOrigin = |op|::invocation_relocation_origin(|op|::INVALID_SYMBOL_HANDLE, |op|::INVOCATION_SITE_CLEANUP, 7u64);
@@ -437,8 +433,7 @@ public machine test_object_plan_origins_bindings_and_relocations()
 
 public machine test_wired_published_object_entrypoints()
     satisfies ObjectFileTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Positive + fail-closed collision check for retained entry storage symbol name.
     let other_pool: [u8; 5] = "alpha";
     let other_spans: [|pub_sec|::NameSpan; 1] = [|pub_sec|::NameSpan { start: 0u64, len: 5u64 }];
@@ -481,8 +476,7 @@ public machine test_wired_published_object_entrypoints()
 
 public machine test_wired_object_file_direct_modules_entrypoints()
     satisfies ObjectFileTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. target_matrix via facade: positive policy + section match and fail-closed mismatch.
     let pol: |tm|::ObjectTargetPolicy = |ofe|::object_target_policy_for(|tm|::ARCH_X86_64, |tm|::FMT_ELF);
     require_true(pol.text_section_alignment == 16u64 && pol.entry_symbol == |tm|::ENTRY_MAIN);
@@ -661,8 +655,7 @@ machine fill_bindings_80_scrambled(
         && func_refs.length >= 80u64
         && expected_refs.length >= 80u64
         && cursor_index <= 80u64
-    terminates by 80u64 - cursor_index
-{
+    terminates by 80u64 - cursor_index {
     transition cursor_index == 80u64 {
         true -> {},
         false -> {
@@ -687,8 +680,7 @@ machine fill_bindings_80_scrambled(
 
 public machine test_check_bindings_heapsort_80_imports_and_refs()
     satisfies ObjectFileTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable encoded_digests: [[u8; 32]; 80];
     mutable symbol_digests: [[u8; 32]; 80];
     mutable scratch_enc: [[u8; 32]; 80];

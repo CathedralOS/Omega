@@ -198,8 +198,7 @@ machine verify_partial_paths_syntax(
     path_index: u64
 ) -> bool
     requires path_index <= paths.length
-    terminates by paths.length - path_index
-{
+    terminates by paths.length - path_index {
     transition path_index == paths.length {
         true -> true,
         false -> {
@@ -491,8 +490,7 @@ machine pack_legacy_claim_paths_csr(
     requires count <= spans.length
     requires pool.length == 16u64
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> {},
         false -> {
@@ -697,8 +695,7 @@ machine continue_affine_stage9_10(
     input: @AffineVerificationInput,
     prior_verified: u64
 ) -> |refusals|::PillarVerifyOutcome
-    requires prior_verified <= 64u64
-{
+    requires prior_verified <= 64u64 {
     match legacy_affine_stage9_10(input) {
         |refusals|::PillarVerifyOutcome::Refused { reason } -> |refusals|::PillarVerifyOutcome::Refused { reason: reason },
         |refusals|::PillarVerifyOutcome::Admitted { verified_subpackages } ->
@@ -713,8 +710,7 @@ machine continue_affine_stage8(
     input: @AffineVerificationInput,
     prior_verified: u64
 ) -> |refusals|::PillarVerifyOutcome
-    requires prior_verified <= 48u64
-{
+    requires prior_verified <= 48u64 {
     match legacy_affine_stage8(input) {
         |refusals|::PillarVerifyOutcome::Refused { reason } -> |refusals|::PillarVerifyOutcome::Refused { reason: reason },
         |refusals|::PillarVerifyOutcome::Admitted { verified_subpackages } ->
@@ -729,8 +725,7 @@ machine continue_affine_stage6_7(
     input: @AffineVerificationInput,
     prior_verified: u64
 ) -> |refusals|::PillarVerifyOutcome
-    requires prior_verified <= 32u64
-{
+    requires prior_verified <= 32u64 {
     match legacy_affine_stage6_7(input) {
         |refusals|::PillarVerifyOutcome::Refused { reason } -> |refusals|::PillarVerifyOutcome::Refused { reason: reason },
         |refusals|::PillarVerifyOutcome::Admitted { verified_subpackages } ->
@@ -745,8 +740,7 @@ machine continue_affine_stage3_5(
     input: @AffineVerificationInput,
     prior_verified: u64
 ) -> |refusals|::PillarVerifyOutcome
-    requires prior_verified <= 16u64
-{
+    requires prior_verified <= 16u64 {
     match legacy_affine_stage3_5(input) {
         |refusals|::PillarVerifyOutcome::Refused { reason } -> |refusals|::PillarVerifyOutcome::Refused { reason: reason },
         |refusals|::PillarVerifyOutcome::Admitted { verified_subpackages } ->

@@ -39,8 +39,7 @@ public machine return_to_firmware(
     session_token: |session|::EfiBootSession in |session|::EfiBootSession::Active,
     status: u64
 ) -> |session|::EfiReturn in |session|::EfiReturn::PreExitReturn
-    reaches none
-{
+    reaches none {
     |session|::return_to_firmware(session_token, status)
 }
 
@@ -93,17 +92,20 @@ public boundary trait UefiFirmwareBootstrap {
         system_table: @|tables|::EfiSystemTable
     ) -> EfiImageMapping
         reaches |boot|::UefiBootServices;
+
     machine allocate_initial_storage(
         system_table: @|tables|::EfiSystemTable,
         pages: u64
     ) -> EfiStorageAllocation
         reaches |boot|::UefiBootServices;
+
     machine release_initial_storage(
         system_table: @|tables|::EfiSystemTable,
         base: address,
         pages: u64
     ) -> u64
         reaches |boot|::UefiBootServices;
+
     machine with_console_output(
         system_table: @|tables|::EfiSystemTable,
         image: |storage|::Extent in |storage|::Extent::Granted,
@@ -174,8 +176,7 @@ machine uefi_x86_64_plan(
         image: u64,
         initial_storage: u64
     ) -> |abi|::BoundaryPlanResult
-        requires image < 256 && initial_storage < 256
-    {
+        requires image < 256 && initial_storage < 256 {
         mutable output: |abi|::BoundaryEntryPlan;
         output.call.parameter_count = 2;
 
@@ -250,8 +251,7 @@ machine uefi_x86_64_plan(
         system_table: u64,
         status: u64
     ) -> |abi|::BoundaryPlanResult
-        requires image_handle < 256 && system_table < 256 && status < 256
-    {
+        requires image_handle < 256 && system_table < 256 && status < 256 {
         mutable output: |abi|::BoundaryEntryPlan;
         output.call.parameter_count = 2;
 

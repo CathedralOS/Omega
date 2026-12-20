@@ -11,8 +11,7 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     match condition {
         true -> {},
         _ -> {
@@ -23,8 +22,7 @@ machine require_true(
 
 public machine test_native_export_const_callable_and_callback_contracts()
     satisfies CompilerDriverNativeExportDataTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let valid_const: |contracts_mod|::ExportedDataConstCheck = |contracts_mod|::ExportedDataConstCheck {
         has_const_declaration: true,
         carrier_valid: true,
@@ -116,8 +114,7 @@ public machine test_native_export_const_callable_and_callback_contracts()
 
 public machine test_layout_byte_encoder_endianness_and_bitfields()
     satisfies CompilerDriverNativeExportDataTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buffer: |encoder_mod|::ExportedByteBuffer = |encoder_mod|::ExportedByteBuffer {
         length: 16u64,
         bytes: [
@@ -173,8 +170,7 @@ public machine test_layout_byte_encoder_endianness_and_bitfields()
 
 public machine test_wired_all_native_export_data_entrypoints()
     satisfies CompilerDriverNativeExportDataTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // layout_byte_encoder.omg through facade
     mutable buf: |encoder_mod|::ExportedByteBuffer;
     buf.length = 4u64;
@@ -190,8 +186,7 @@ public machine test_wired_all_native_export_data_entrypoints()
 
 public machine test_layout_byte_encoder_slices_above_sixteen_bytes()
     satisfies CompilerDriverNativeExportDataTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable wide: [u8; 40];
     wide[24u64] = 238u8;
     wide[25u64] = 238u8;

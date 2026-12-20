@@ -9,8 +9,7 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    ensures cond
-{
+    ensures cond {
     match cond {
         true -> {},
         false -> {
@@ -21,8 +20,7 @@ machine require_true(
 
 public machine test_byte_view_and_seq_field_stores()
     satisfies ByteSequencesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|bs|::validate_structural_byte_view_field_store(true, 1u64, 2u64, true, true, false, false, true) == |bs|::ERR_OK);
     require_true(|bs|::validate_structural_byte_view_field_store(true, 1u64, 1u64, true, true, false, false, true) == |bs|::ERR_VIEW_STORE_UNIT_DISTINCT);
     require_true(|bs|::validate_structural_byte_view_field_store(true, 1u64, 2u64, false, false, true, true, true) == |bs|::ERR_OK);
@@ -121,8 +119,7 @@ public machine test_byte_view_and_seq_field_stores()
 
 public machine test_subslice_length_read_and_write()
     satisfies ByteSequencesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|bs|::validate_byte_sequence_subslice(
         true,
         |bs|::MULT_AFFINE,

@@ -40,13 +40,13 @@ public machine forwarded_callback(
             }
         }
     }
+
     machine only_inputs(
         program: @|ir|::LoweredProgram,
         start: u64,
         end: u64
     ) -> bool
-        terminates by end
-    {
+        terminates by end {
         transition {
             end == start -> true,
             end == 0 || end > program.insts.length -> false,
@@ -175,8 +175,7 @@ public machine covers_site(
         slot_one_based: u64,
         budget: u64
     ) -> bool
-        terminates by budget
-    {
+        terminates by budget {
         transition slot_one_based == 0u64 || budget == 0u64 || slot_one_based > program.crash_routes.length || slot_one_based > program.crash_conditions.length {
             true -> false,
             false -> {
@@ -216,8 +215,7 @@ public machine covers_site(
         positive: @|bounds|::BlockSet,
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0 && remaining <= program.crash_routes.length {
             false -> false,
             true -> {
@@ -247,8 +245,7 @@ public machine covers_site(
         positive: @|bounds|::BlockSet,
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0 && remaining <= branches.length {
             false -> false,
             true -> {
@@ -301,8 +298,7 @@ machine excludes_element(
         slot_one_based: u64,
         budget: u64
     ) -> bool
-        terminates by budget
-    {
+        terminates by budget {
         transition slot_one_based == 0u64 || budget == 0u64 || slot_one_based > program.param_field_bounds.length {
             true -> false,
             false -> {
@@ -334,8 +330,7 @@ machine excludes_element(
         literal: u64,
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0 && remaining <= program.param_field_bounds.length {
             false -> false,
             true -> {
@@ -375,8 +370,7 @@ machine forwards_element(
         slot_one_based: u64,
         budget: u64
     ) -> bool
-        terminates by budget
-    {
+        terminates by budget {
         transition slot_one_based == 0u64 || budget == 0u64 || slot_one_based > program.crash_routes.length || slot_one_based > program.crash_conditions.length {
             true -> false,
             false -> {
@@ -413,8 +407,7 @@ machine forwards_element(
         endpoint: u64,
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0 && remaining <= program.crash_routes.length {
             false -> false,
             true -> {
@@ -490,8 +483,7 @@ public machine covered_call(
         budget: u64,
         seen: bool
     ) -> bool
-        terminates by budget
-    {
+        terminates by budget {
         transition slot_one_based == 0u64 || budget == 0u64 || slot_one_based > program.boundary_crashes.length {
             true -> seen,
             false -> {
@@ -531,8 +523,7 @@ public machine covered_call(
         budget: u64,
         seen: bool
     ) -> bool
-        terminates by budget
-    {
+        terminates by budget {
         transition slot_one_based == 0u64 || budget == 0u64 || slot_one_based > program.crash_routes.length || slot_one_based > program.crash_conditions.length {
             true -> seen,
             false -> {
@@ -580,8 +571,7 @@ public machine covered_call(
         remaining: u64,
         seen: bool
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 -> seen,
             remaining > program.crash_routes.length || remaining > program.boundary_crashes.length -> false,
@@ -657,8 +647,7 @@ machine known_nan(
     id: u32,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     let value: |ir|::LoweredInst = instruction(program, id);
     let origin: u32 = |value_origins|::resolve_immutable_local_init(program, block, id);
     transition {
@@ -668,6 +657,7 @@ machine known_nan(
         origin != 0 && origin < id && remaining > 0 -> known_nan(program, block, origin, remaining - 1),
         _ -> false
     }
+
     machine zero(
         program: @|ir|::LoweredProgram,
         id: u32,

@@ -176,8 +176,7 @@ public machine is_pointer_overwritten(
         op_count: u64
     ) -> bool
         requires operand_index <= op_count && op_count <= MAX_ADDR_OPERANDS_PER_INST
-        terminates by op_count - operand_index
-    {
+        terminates by op_count - operand_index {
         transition operand_index < op_count {
             false -> false,
             true -> {
@@ -213,8 +212,7 @@ public machine is_direct_load_through_pointer(
         saw_matching_base: bool
     ) -> bool
         requires operand_index <= op_count && op_count <= MAX_ADDR_OPERANDS_PER_INST
-        terminates by op_count - operand_index
-    {
+        terminates by op_count - operand_index {
         transition operand_index < op_count {
             false -> saw_matching_base,
             true -> {
@@ -319,8 +317,7 @@ public machine analyze_confined_address_reads_with_scratch(
         block_count: u64
     )
         requires block_index <= block_count && block_count <= visited.length
-        terminates by block_count - block_index
-    {
+        terminates by block_count - block_index {
         transition block_index < block_count {
             false -> {},
             true -> {
@@ -340,8 +337,7 @@ public machine analyze_confined_address_reads_with_scratch(
         out_result: @mutable ConfinedReadsResult
     ) -> BlockScanOutcome
         requires inst_index <= inst_count && inst_count <= MAX_ADDR_INSTS_PER_BLOCK
-        terminates by inst_count - inst_index
-    {
+        terminates by inst_count - inst_index {
         transition inst_index < inst_count {
             false -> BlockScanOutcome { escaped: false, killed: false, remaining_budget: budget },
             true -> {
@@ -436,8 +432,7 @@ public machine analyze_confined_address_reads_with_scratch(
         requires max_pending <= pending_blocks.length && max_pending <= pending_starts.length
         requires pending_count <= max_pending
         ensures result.pending_count <= max_pending
-        terminates by succ_count - succ_index
-    {
+        terminates by succ_count - succ_index {
         transition succ_index < succ_count {
             false -> EnqueueOutcome { ok: true, pending_count: pending_count },
             true -> {
@@ -512,8 +507,7 @@ public machine analyze_confined_address_reads_with_scratch(
         blocks.length && block_count <= visited.length
         requires max_pending <= pending_blocks.length && max_pending <= pending_starts.length
         requires pending_count <= max_pending && remaining_pops <= max_pending
-        terminates by remaining_pops
-    {
+        terminates by remaining_pops {
         transition pending_count == 0u64 {
             true -> true,
             false -> {
@@ -622,8 +616,7 @@ public machine analyze_confined_address_reads(
     step_budget: u64,
     out_result: @mutable ConfinedReadsResult
 )
-    requires block_count <= MAX_ADDR_BLOCKS
-{
+    requires block_count <= MAX_ADDR_BLOCKS {
     mutable pending_blocks: [u64; 17];
     mutable pending_starts: [u64; 17];
     mutable visited: [bool; 16];
@@ -716,8 +709,7 @@ machine csr_zero_u8(
     idx: u64
 )
     requires limit <= buf.length && idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx < limit {
         true -> {
             buf[idx] = 0u8;
@@ -745,8 +737,7 @@ machine csr_is_pointer_overwritten(
         pointer: CsrAddressOperand
     ) -> bool
         requires start <= operands.length && count <= operands.length - start && idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             false -> false,
             true -> {
@@ -783,8 +774,7 @@ machine csr_is_direct_load_through_pointer(
         found_base: bool
     ) -> bool
         requires start <= operands.length && count <= operands.length - start && idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             false -> found_base,
             true -> {
@@ -821,8 +811,7 @@ machine csr_scan_origin_block(
 ) -> CsrOriginScanOutcome
     requires block_start <= insts.length && block_count <= insts.length - block_start && local_idx <= block_count && read_count <= out_reads.length
     ensures result.read_count <= out_reads.length
-    terminates by block_count - local_idx
-{
+    terminates by block_count - local_idx {
     transition local_idx < block_count {
         false -> CsrOriginScanOutcome {
                 status: CSR_ADDR_CONFINED,
@@ -956,8 +945,7 @@ machine csr_scan_successor_block(
     remaining_budget: u64
 ) -> CsrBlockScanOutcome
     requires block_start <= insts.length && block_count <= insts.length - block_start && local_idx <= block_count
-    terminates by block_count - local_idx
-{
+    terminates by block_count - local_idx {
     transition local_idx < block_count {
         false -> CsrBlockScanOutcome {
                 status: CSR_ADDR_CONFINED,
@@ -1015,8 +1003,7 @@ machine csr_enqueue_successors(
     pending_count: u64
 ) -> CsrEnqueueOutcome
     requires (use_inline_visited || block_count <= visited.length) && pending_count <= pending.length
-    ensures result.pending_count <= pending.length
-{
+    ensures result.pending_count <= pending.length {
     match block.terminator_kind == (TERM_RETURN_UNIT_OR_SCALAR as u64) {
         true -> CsrEnqueueOutcome {
                 status: CSR_ADDR_CONFINED,
@@ -1066,8 +1053,7 @@ machine csr_enqueue_successors(
             && (use_inline_visited || block_count <= visited.length)
             && pending_count <= pending.length
         ensures result.pending_count <= pending.length
-        terminates by edge_count - idx
-    {
+        terminates by edge_count - idx {
         transition idx < edge_count {
             false -> CsrEnqueueOutcome {
                     status: CSR_ADDR_CONFINED,
@@ -1211,8 +1197,7 @@ machine csr_drain_pending_blocks(
     remaining_pops: u64
 ) -> u64
     requires (use_inline_visited || blocks.length <= visited.length) && pending_count <= pending.length
-    terminates by remaining_pops
-{
+    terminates by remaining_pops {
     transition pending_count > 0u64 {
         false -> CSR_ADDR_CONFINED,
         true ->
@@ -1313,8 +1298,7 @@ public machine analyze_confined_address_reads_csr(
     visited: @mutable [u8],
     pending: @mutable [u64]
 ) -> CsrConfinedReadsResult
-    ensures result.read_count <= out_reads.length
-{
+    ensures result.read_count <= out_reads.length {
     match origin_block >= blocks.length {
         true -> CsrConfinedReadsResult { read_count: 0u64, status: CSR_ADDR_ESCAPED },
         false -> {

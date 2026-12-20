@@ -293,8 +293,7 @@ machine scan_source_call_sites(
         accumulated: SiteScanOutcome
     ) -> SiteScanOutcome
         requires site_index <= sites.length
-        terminates by sites.length - site_index
-    {
+        terminates by sites.length - site_index {
         transition site_index >= sites.length {
             true -> accumulated,
             false -> {
@@ -343,8 +342,7 @@ machine find_emitted_invocation(
         emitted_index: u64
     ) -> EmittedLookupOutcome
         requires emitted_index <= rows.length
-        terminates by rows.length - emitted_index
-    {
+        terminates by rows.length - emitted_index {
         transition emitted_index >= rows.length {
             true -> {
                 mutable empty_row: EmittedModuleInvocationRow;
@@ -548,8 +546,7 @@ machine scan_reach_parameter_origin(
         accumulated: OriginScanOutcome
     ) -> OriginScanOutcome
         requires parameter_index <= rows.length
-        terminates by rows.length - parameter_index
-    {
+        terminates by rows.length - parameter_index {
         transition parameter_index >= rows.length {
             true -> accumulated,
             false -> {
@@ -591,8 +588,7 @@ machine scan_member_instance(
         accumulated: InstanceScanOutcome
     ) -> InstanceScanOutcome
         requires instance_index <= rows.length
-        terminates by rows.length - instance_index
-    {
+        terminates by rows.length - instance_index {
         transition instance_index >= rows.length {
             true -> accumulated,
             false -> {
@@ -640,8 +636,7 @@ machine sort_and_dedup_u32_slice(
         idx: u64
     ) -> bool
         requires limit <= slots.length && idx <= limit
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         transition idx >= limit {
             true -> true,
             false ->
@@ -658,8 +653,7 @@ machine sort_and_dedup_u32_slice(
         heap_len: u64
     )
         requires heap_len <= slots.length && root < heap_len
-        terminates by heap_len - root
-    {
+        terminates by heap_len - root {
         let remaining_after_root: u64 = (heap_len - root) - 1u64;
         transition root < remaining_after_root {
             true -> {
@@ -699,8 +693,7 @@ machine sort_and_dedup_u32_slice(
         limit: u64
     )
         requires limit <= slots.length && idx <= limit
-        terminates by idx
-    {
+        terminates by idx {
         transition idx > 0u64 {
             true -> {
                 let parent: u64 = idx - 1u64;
@@ -716,8 +709,7 @@ machine sort_and_dedup_u32_slice(
         end: u64
     )
         requires end <= slots.length
-        terminates by end
-    {
+        terminates by end {
         transition end > 1u64 {
             true -> {
                 let last: u64 = end - 1u64;
@@ -738,8 +730,7 @@ machine sort_and_dedup_u32_slice(
         unique_count: u64
     ) -> u64
         requires scan_index <= slots.length
-        terminates by slots.length - scan_index
-    {
+        terminates by slots.length - scan_index {
         transition scan_index >= limit || scan_index >= slots.length {
             true -> unique_count,
             false -> {
@@ -815,8 +806,7 @@ public machine resolve_generic_service_reach(
         member_count: u64
     ) -> GenericReachResolutionResult
         requires requirement_index <= requirements.length
-        terminates by requirements.length - requirement_index
-    {
+        terminates by requirements.length - requirement_index {
         transition requirement_index >= requirements.length {
             true -> GenericReachResolutionResult {
                     status: PRODUCTION_OK,
@@ -985,8 +975,7 @@ public machine collect_declared_boundary_requirements(
         declared_count: u64
     ) -> BoundaryRequirementCollectionResult
         requires row_index <= rows.length
-        terminates by rows.length - row_index
-    {
+        terminates by rows.length - row_index {
         transition row_index >= rows.length {
             true -> BoundaryRequirementCollectionResult { status: PRODUCTION_OK, declared_count: declared_count },
             false -> {
@@ -1136,8 +1125,7 @@ public machine verify_requirement_review(
     ) -> u64
         requires low_index <= reviews.length
         requires remaining_span <= reviews.length - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span == 0u64 {
             true -> low_index,
             false -> {
@@ -1172,8 +1160,7 @@ public machine verify_requirement_review(
         scan_index: u64
     ) -> RequirementReviewResult
         requires scan_index <= reviews.length
-        terminates by reviews.length - scan_index
-    {
+        terminates by reviews.length - scan_index {
         transition scan_index >= reviews.length {
             true -> RequirementReviewResult { status: PRODUCTION_OK, metadata_digest: expected_digest },
             false -> {
@@ -1210,8 +1197,7 @@ machine find_unsafe_atom(
     ) -> u32
         requires low_index <= identities.length
         requires remaining_span <= identities.length - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span == 0u64 {
             true -> ABSENT_INDEX,
             false -> {
@@ -1276,8 +1262,7 @@ public machine classify_unsafe_services(
         matched_unsafe_count: u64
     ) -> UnsafeServicesResult
         requires service_index <= services.length && services.length <= atoms_out.length && matched_unsafe_count <= service_index
-        terminates by services.length - service_index
-    {
+        terminates by services.length - service_index {
         transition service_index >= services.length {
             true -> UnsafeServicesResult {
                     status: PRODUCTION_OK,
@@ -1360,8 +1345,7 @@ public machine resolve_build_backing(
         accumulated: BackingScanOutcome
     ) -> BackingScanOutcome
         requires conformance_index <= rows.length
-        terminates by rows.length - conformance_index
-    {
+        terminates by rows.length - conformance_index {
         transition conformance_index >= rows.length {
             true -> accumulated,
             false -> {

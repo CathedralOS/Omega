@@ -19,8 +19,7 @@ machine parameter(
     name: @[u8],
     index: u32
 ) -> u32
-    crashes? Trap
-{
+    crashes? Trap {
     let id: u32 = |fixtures|::declare_symbol(resolved, |symbols|::KIND_GENERIC_PARAM, owner, name);
     |fixtures|::require_ok(id > 0 && (id as u64) <= typed.sym_types.length && (id as u64) <= resolved.symbol_decl_index.length);
     |symbols|::set_symbol_decl_index(resolved, id, index);
@@ -35,8 +34,7 @@ machine application(
     b: u32,
     c: u32
 ) -> u32
-    crashes? Trap
-{
+    crashes? Trap {
     let first: u32 = pool.args_count;
     |fixtures|::require_ok(|types|::append_type_arg(pool, a));
     |fixtures|::require_ok(|types|::append_type_arg(pool, b));
@@ -52,8 +50,7 @@ machine locator(
     index: u32,
     start: u32
 ) -> u32
-    crashes? Trap
-{
+    crashes? Trap {
     let owner: u32 = |fixtures|::declare_symbol(resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, name);
     let slot: u64 = (owner as u64) -| 1;
     |fixtures|::require_ok(owner > 0 && slot < program.records.length && slot < typed.data_parameters.length && slot < resolved.type_parameters.length);
@@ -76,8 +73,7 @@ machine payload(
     name: @[u8],
     label: @[u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let owner: u32 = |types|::type_data_a(@typed.pool, receiver);
     let variant: u32 = |fixtures|::declare_symbol(resolved, |symbols|::KIND_VARIANT, owner, name);
     let field: u32 = |fixtures|::declare_symbol(resolved, |symbols|::KIND_FIELD, variant, label);
@@ -93,8 +89,7 @@ machine payload(
 
 public machine test_zero_requires_the_exact_constant_application()
     satisfies ConstantStorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: |fixtures|::CanonicalPsiartTestBufs;
     mutable resolved: |symbols|::ResolvedSyntaxSideTable;
     mutable typed: |types|::TypedSyntaxSideTable;
@@ -132,8 +127,7 @@ public machine test_zero_requires_the_exact_constant_application()
 
 public machine test_locator_widths_authenticate_nested_application_and_array()
     satisfies ConstantStorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: |fixtures|::CanonicalPsiartTestBufs;
     mutable resolved: |symbols|::ResolvedSyntaxSideTable;
     mutable typed: |types|::TypedSyntaxSideTable;

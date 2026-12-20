@@ -14,8 +14,7 @@ public trait OpaqueIdentityTests {
 machine marker(
     vm: @mutable |st|::InterpreterState
 ) -> |st|::PlaceBinding
-    crashes? Trap
-{
+    crashes? Trap {
     vm.frame_depth = 1;
     |fixtures|::require_ok(|st|::bind_opaque_result(vm, 8, 40, 7001));
     let original: |st|::PlaceLookupResult = |st|::frame_get_place(vm, 8);
@@ -28,8 +27,7 @@ public machine test_returned_identity_is_neither_scalar_nor_storage_root(
 )
     satisfies OpaqueIdentityTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     let home: |st|::PlaceBinding = marker(@mutable bufs.vm);
     |fixtures|::require_ok(home.root_id != 7001 && home.type_id == 40 && home.access == |tags|::ACCESS_OWNED);
     |fixtures|::require_ok(!|st|::cell_get(@bufs.vm, home.root_id, home.path).found);
@@ -52,8 +50,7 @@ public machine test_nested_identity_is_retired_on_whole_field_replacement(
 )
     satisfies OpaqueIdentityTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     let home: |st|::PlaceBinding = marker(@mutable bufs.vm);
     let empty: |st|::PathKey = |st|::empty_path();
     let root: u64 = |st|::fresh_root_id(@mutable bufs.vm);
@@ -80,8 +77,7 @@ public machine test_refused_identity_does_not_bind_or_allocate(
 )
     satisfies OpaqueIdentityTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     |fixtures|::require_ok(!|st|::bind_opaque_result(@mutable bufs.vm, 8, 40, 7001));
     let home: |st|::PlaceBinding = marker(@mutable bufs.vm);
     |fixtures|::require_ok(!|st|::bind_opaque_result(@mutable bufs.vm, 8, 40, 7002));

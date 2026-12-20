@@ -243,8 +243,7 @@ machine chain_slice_eq(
     requires b_start <= b.length
     requires len <= b.length - b_start
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx < len {
         false -> true,
         true ->
@@ -308,8 +307,7 @@ machine call_pair_reused_before(
 ) -> bool
     requires limit <= pairs.length
     requires idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     match idx < limit {
         false -> false,
         true ->
@@ -325,8 +323,7 @@ machine audit_call_pairs_step(
     idx: u64
 ) -> u8
     requires idx <= pairs.length
-    terminates by pairs.length - idx
-{
+    terminates by pairs.length - idx {
     match idx < pairs.length {
         false -> AUDIT_OK,
         true -> {
@@ -416,8 +413,7 @@ machine formal_view_repeated_before(
 ) -> bool
     requires limit <= formals.length
     requires idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     match idx < limit {
         false -> false,
         true ->
@@ -443,8 +439,7 @@ machine find_unique_actual_use(
     found_vreg: u32
 ) -> ActualUseHit
     requires idx <= uses.length
-    terminates by uses.length - idx
-{
+    terminates by uses.length - idx {
     match idx < uses.length {
         false -> ActualUseHit {
                 count: count,
@@ -476,8 +471,7 @@ machine audit_formals_step(
 ) -> u64
     requires idx <= formals.length
     requires formals.length <= has_direct_copy_for_formal.length
-    terminates by formals.length - idx
-{
+    terminates by formals.length - idx {
     match idx < formals.length {
         false -> expected_transfer_count,
         true -> {
@@ -582,8 +576,7 @@ machine slot_prefix_matches(
 ) -> bool
     requires prior.length <= after.length
     requires idx <= prior.length
-    terminates by prior.length - idx
-{
+    terminates by prior.length - idx {
     match idx < prior.length {
         false -> true,
         true -> {
@@ -604,8 +597,7 @@ machine count_slot_id_in(
     acc: u64
 ) -> u64
     requires idx <= slots.length
-    terminates by slots.length - idx
-{
+    terminates by slots.length - idx {
     match idx < slots.length {
         false -> acc,
         true ->
@@ -625,8 +617,7 @@ machine verify_callee_local_slots(
     requires base_idx <= after.length
     requires callee_locals.length <= after.length - base_idx
     requires idx <= callee_locals.length
-    terminates by callee_locals.length - idx
-{
+    terminates by callee_locals.length - idx {
     match idx < callee_locals.length {
         false -> true,
         true -> {
@@ -649,8 +640,7 @@ machine verify_outgoing_arg_slots(
     requires base_idx <= after.length
     requires outgoing.length <= after.length - base_idx
     requires idx <= outgoing.length
-    terminates by outgoing.length - idx
-{
+    terminates by outgoing.length - idx {
     match idx < outgoing.length {
         false -> true,
         true -> {
@@ -713,8 +703,7 @@ machine find_matching_outgoing_arg(
     requires idx <= outgoing.length
     requires found_count == 0u64 || found_idx < outgoing.length
     ensures result.count != 1u64 || result.index < outgoing.length
-    terminates by outgoing.length - idx
-{
+    terminates by outgoing.length - idx {
     match idx < outgoing.length {
         false -> OutgoingMatchHit { count: found_count, index: found_idx },
         true -> {
@@ -748,8 +737,7 @@ machine find_intersecting_outgoing_store(
     exact_ok: bool
 ) -> StoreMatchHit
     requires idx <= stores.length
-    terminates by stores.length - idx
-{
+    terminates by stores.length - idx {
     match idx < stores.length {
         false -> StoreMatchHit { count: found_count, exact_match: exact_ok },
         true -> {

@@ -11,8 +11,7 @@ machine require_true(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         false -> {
@@ -23,8 +22,7 @@ machine require_true(
 
 public machine test_visibility_and_stratum_rules()
     satisfies SourceInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let files: [|si|::SourceFileMeta; 3] = [
         |si|::SourceFileMeta {
             source_id: 0u64,
@@ -71,8 +69,7 @@ public machine test_visibility_and_stratum_rules()
 
 public machine test_package_instance_and_rejoin_rules()
     satisfies SourceInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let prod_a: |si|::SourceFileMeta = |si|::SourceFileMeta {
         source_id: 0u64,
         dependency_scope: |si|::SCOPE_PRODUCT,
@@ -120,8 +117,7 @@ public machine test_package_instance_and_rejoin_rules()
 
 public machine test_sorted_toolchain_identities_and_root_bijection()
     satisfies SourceInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let zero_id: |si|::ToolchainIdentityRow = |si|::ToolchainIdentityRow { source_id: 0u64, digest_tag: 0u64 };
     mutable ids: [|si|::ToolchainIdentityRow; 5] = [zero_id, zero_id, zero_id, zero_id, zero_id];
     let l1: u64 = |si|::insert_selected_toolchain_identity(@mutable ids[..], 0u64, |si|::ToolchainIdentityRow { source_id: 2u64, digest_tag: 20u64 });
@@ -145,8 +141,7 @@ public machine test_sorted_toolchain_identities_and_root_bijection()
 
 public machine test_finalize_kept_packages_and_two_pointer_filter()
     satisfies SourceInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let files: [|si|::SourceFileMeta; 5] = [
         |si|::SourceFileMeta {
             source_id: 0u64,
@@ -216,8 +211,7 @@ public machine test_finalize_kept_packages_and_two_pointer_filter()
 
 public machine test_selected_file_scope_and_stratum_matrix()
     satisfies SourceInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let product: u8 = |provenance|::DEP_SCOPE_PRODUCT;
     let build: u8 = |provenance|::DEP_SCOPE_BUILD;
     compare_visibility(product, product, true, true, true);
@@ -234,8 +228,7 @@ machine compare_visibility(
     current: bool,
     dependency: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let source: |custody|::SourceFile = |custody|::SourceFile { dependency_scope: importer, .. };
     mutable file: |custody|::SourceFile = |custody|::SourceFile { dependency_scope: target, .. };
     file.source_id.index = 1;
@@ -251,8 +244,7 @@ machine compare_visibility(
 
 public machine test_selected_file_private_access_uses_whole_package_identity()
     satisfies SourceInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable source: |custody|::SourceFile = |custody|::SourceFile { package_root: |custody|::TextSpan { start: 0, len: 3 }, .. };
     mutable file: |custody|::SourceFile = source;
     file.source_id.index = 1;
@@ -275,8 +267,7 @@ public machine test_selected_file_private_access_uses_whole_package_identity()
 
 public machine test_selected_ids_watermark_and_sparse_kept_packages()
     satisfies SourceInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Build selected_ids from explicit flags and maintain sorted order with O(1) append + dedup.
     let flags: [bool; 6] = [false, true, false, true, false, true];
     mutable sel_ids: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
@@ -368,8 +359,7 @@ public machine test_selected_ids_watermark_and_sparse_kept_packages()
 
 public machine test_checked_instance_index_probing_latest_and_full_refusal()
     satisfies SourceInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let k0: |si|::CheckedInstanceKey = |si|::CheckedInstanceKey {
         dependency_scope: |si|::SCOPE_PRODUCT,
         origin: |si|::ORIGIN_USER,
@@ -422,8 +412,7 @@ public machine test_checked_instance_index_probing_latest_and_full_refusal()
 
 public machine test_toolchain_source_identities_matching_and_error_scoping()
     satisfies SourceInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let core_root_id: u64 = 10u64;
     let contract_root_id: u64 = 20u64;
     let user_root_id: u64 = 30u64;

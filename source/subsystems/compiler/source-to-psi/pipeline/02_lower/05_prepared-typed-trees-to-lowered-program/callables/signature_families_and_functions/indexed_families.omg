@@ -5,6 +5,7 @@ public machine fam_domain_integer(
 ) -> u64 {
     1u64
 }
+
 public machine fam_domain_data(
 ) -> u64 {
     2u64
@@ -14,18 +15,22 @@ public machine term_kind_index(
 ) -> u64 {
     1u64
 }
+
 public machine term_kind_payload(
 ) -> u64 {
     2u64
 }
+
 public machine term_kind_literal(
 ) -> u64 {
     3u64
 }
+
 public machine term_kind_binary(
 ) -> u64 {
     4u64
 }
+
 public machine term_kind_name(
 ) -> u64 {
     5u64
@@ -35,10 +40,12 @@ public machine rank_none(
 ) -> u64 {
     0u64
 }
+
 public machine rank_index(
 ) -> u64 {
     1u64
 }
+
 public machine rank_evidence(
 ) -> u64 {
     2u64
@@ -48,38 +55,47 @@ public machine fam_ok(
 ) -> u64 {
     0u64
 }
+
 public machine fam_err_requires_shape(
 ) -> u64 {
     1u64
 }
+
 public machine fam_err_missing_payload_field(
 ) -> u64 {
     2u64
 }
+
 public machine fam_err_empty_case_constraints(
 ) -> u64 {
     3u64
 }
+
 public machine fam_err_invalid_child_term(
 ) -> u64 {
     4u64
 }
+
 public machine fam_err_undeclared_family(
 ) -> u64 {
     5u64
 }
+
 public machine fam_err_invalid_case(
 ) -> u64 {
     6u64
 }
+
 public machine fam_err_arity_mismatch(
 ) -> u64 {
     7u64
 }
+
 public machine fam_err_missing_ranked_index(
 ) -> u64 {
     8u64
 }
+
 public machine fam_err_empty_ensures(
 ) -> u64 {
     9u64
@@ -246,8 +262,7 @@ machine eval_family_term_loop(
     top: @mutable u64,
     steps_left: u64
 ) -> bool
-    terminates by steps_left
-{
+    terminates by steps_left {
     let cur_top: u64 = $top;
     match cur_top == 0u64 {
         true -> true,
@@ -307,8 +322,7 @@ machine count_data_values_loop(
     acc: u64
 ) -> u64
     requires idx <= values.length
-    terminates by values.length - idx
-{
+    terminates by values.length - idx {
     match idx < count && idx < values.length {
         true -> {
             let next_acc: u64 = match values[idx].domain_kind == fam_domain_data() && acc < 1000u64 {
@@ -327,8 +341,7 @@ machine all_payload_have_fields_loop(
     idx: u64
 ) -> bool
     requires idx <= values.length
-    terminates by values.length - idx
-{
+    terminates by values.length - idx {
     match idx < count && idx < values.length {
         true ->
             match values[idx].has_field {
@@ -348,8 +361,7 @@ machine check_case_children_loop(
     idx: u64
 ) -> bool
     requires idx <= 4u64
-    terminates by 4u64 - idx
-{
+    terminates by 4u64 - idx {
     match idx < case_spec.child_count && idx < 4u64 && idx < rank_valid.length {
         true -> {
             let term_id: u64 = case_spec.child_terms[idx];
@@ -451,8 +463,7 @@ machine declare_cases_loop(
     idx: u64
 ) -> bool
     requires idx <= 4u64
-    terminates by 4u64 - idx
-{
+    terminates by 4u64 - idx {
     match idx < family.case_count && idx < 4u64 {
         true ->
             match step_declare_case(family, terms, term_count, idx, out_cases, status, total_data_inputs) {
@@ -508,8 +519,7 @@ machine find_declared_family_loop(
     idx: u64
 ) -> u64
     requires idx <= families.length
-    terminates by families.length - idx
-{
+    terminates by families.length - idx {
     match idx < family_count && idx < families.length {
         true ->
             match families[idx].valid && families[idx].record_id == record_id {
@@ -580,8 +590,7 @@ machine collect_evidence_constructions_loop(
     idx: u64
 ) -> bool
     requires idx <= 4u64
-    terminates by 4u64 - idx
-{
+    terminates by 4u64 - idx {
     match idx < used.construction_count && idx < 4u64 {
         true ->
             match step_evidence_construction(families, family_count, used, idx, emitted, status) {
@@ -635,8 +644,7 @@ machine count_unsigned_values_loop(
     acc: u64
 ) -> u64
     requires idx <= values.length
-    terminates by values.length - idx
-{
+    terminates by values.length - idx {
     match idx < count && idx < values.length {
         true -> {
             let v: FamilyValueSpec = values[idx];
@@ -662,8 +670,7 @@ machine step_cited_children_loop(
     cur: u64
 ) -> bool
     requires cur <= 4u64
-    terminates by 4u64 - cur
-{
+    terminates by 4u64 - cur {
     match cur < 4u64 {
         true ->
             match thm_case.cited[cur] {
@@ -773,8 +780,7 @@ machine lower_family_cases_loop(
     idx: u64
 ) -> bool
     requires idx <= 4u64
-    terminates by 4u64 - idx
-{
+    terminates by 4u64 - idx {
     match idx < theorem.case_count && idx < fam.case_count && idx < 4u64 {
         true ->
             match step_family_theorem_case(fam, source, theorem, index_unsigned, idx, natural_bounds, descent_bounds, vocab_loaded, vocab_loads, status) {
@@ -791,8 +797,7 @@ machine check_theorem_ensures_loop(
     idx: u64
 ) -> bool
     requires idx <= 4u64
-    terminates by 4u64 - idx
-{
+    terminates by 4u64 - idx {
     match idx < theorem.ensures_count && idx < 4u64 {
         true ->
             match theorem.ensures_has_components[idx] {

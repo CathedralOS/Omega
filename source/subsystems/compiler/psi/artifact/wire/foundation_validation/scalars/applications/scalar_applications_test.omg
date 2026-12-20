@@ -9,8 +9,7 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    ensures cond
-{
+    ensures cond {
     match cond {
         true -> {},
         false -> {
@@ -21,8 +20,7 @@ machine require_true(
 
 public machine test_catalog_subjects_and_observations()
     satisfies ScalarApplicationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let apps_ok: [|sa|::ScalarAppSpec; 2] = [
         |sa|::ScalarAppSpec {
             kind: |sa|::APP_LAYOUT_OBS,
@@ -94,8 +92,7 @@ public machine test_catalog_subjects_and_observations()
 
 public machine test_pending_conditions_ranges_and_operator_demands()
     satisfies ScalarApplicationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let pending_raw: [u64; 4] = [20u64, 5u64, 12u64, 20u64];
     mutable scratch: [u64; 4];
     let preds: [u64; 2] = [100u64, 200u64];
@@ -147,8 +144,7 @@ public machine test_pending_conditions_ranges_and_operator_demands()
 
 public machine test_sealed_operation_proofs_for_target_ranges()
     satisfies ScalarApplicationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Mirrors Rust `#19807` (`scalar_applications.rs::tests`): an omitted target
     // scalar range is refused on a standalone semantic module, accepted when the
     // exact `(machine_id, obligation_id)` pair is sealed, and refused for wrong
@@ -300,8 +296,7 @@ public machine test_sealed_operation_proofs_for_target_ranges()
 
 public machine test_pending_and_sealed_heapsorts_72()
     satisfies ScalarApplicationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable pending72: [u64; 72];
     mutable scratch_u64: [u64; 72];
     mutable seals72: [|sa|::SealedOperationCoord; 72];
@@ -380,8 +375,7 @@ public machine test_pending_and_sealed_heapsorts_72()
         i: u64
     )
         requires dst.length == 72u64 && i <= 72u64
-        terminates by 72u64 - i
-    {
+        terminates by 72u64 - i {
         transition i < 72u64 {
             false -> {},
             true -> {
@@ -400,8 +394,7 @@ public machine test_pending_and_sealed_heapsorts_72()
         i: u64
     )
         requires dst.length == 72u64 && i <= 72u64
-        terminates by 72u64 - i
-    {
+        terminates by 72u64 - i {
         transition i < 72u64 {
             false -> {},
             true -> {
@@ -424,8 +417,7 @@ public machine test_pending_and_sealed_heapsorts_72()
         i: u64
     )
         requires hashes.length == 12u64 && ranges.length == 24u64 && i <= 24u64
-        terminates by 24u64 - i
-    {
+        terminates by 24u64 - i {
         transition i < 24u64 {
             false -> {},
             true -> {

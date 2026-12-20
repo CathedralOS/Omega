@@ -133,8 +133,7 @@ machine validate_segments_loop(
 ) -> bool
     requires byte_count <= path.length
     requires byte_index <= byte_count
-    terminates by byte_count - byte_index
-{
+    terminates by byte_count - byte_index {
     match byte_index == byte_count {
         true -> (segment_length > 0u64) && !(all_dots_in_segment && segment_length <= 2u64),
         false -> {
@@ -360,8 +359,7 @@ machine compare_byte_slices(
 ) -> u8
     requires start <= pool.length
     requires len <= pool.length - start
-    reaches none
-{
+    reaches none {
     let common: u64 = match len <= needle.length {
         true -> len,
         false -> needle.length
@@ -380,8 +378,7 @@ machine compare_byte_slices(
         requires l <= p.length - s
         requires limit <= l && limit <= n.length
         requires idx <= limit
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         transition idx < limit {
             false ->
                 match l < n.length {
@@ -415,8 +412,7 @@ public machine search_grant_path(
     grants: @[GrantPathSlice],
     logical_path: @[u8]
 ) -> GrantSearchResult
-    reaches none
-{
+    reaches none {
     match grants.length == 0u64 {
         true -> GrantSearchResult { found: false, index: 0u64 },
         false -> {
@@ -471,8 +467,7 @@ public machine search_grant_path(
         requires limit_index <= g.length
         requires low_index <= limit_index
         requires span <= limit_index - low_index
-        terminates by span
-    {
+        terminates by span {
         match span == 0u64 {
             true -> GrantSearchResult { found: false, index: low_index },
             false -> {
@@ -517,8 +512,7 @@ public machine verify_pinned_executable_before_launch(
 ) -> u8
     requires pinned_digest.length == 32u64
     requires live_digest.length == 32u64
-    reaches none
-{
+    reaches none {
     match !is_regular_file {
         true -> PIN_VERIFY_ERR_NOT_REGULAR_FILE,
         false ->
@@ -538,8 +532,7 @@ public machine verify_pinned_executable_before_launch(
         idx: u64
     ) -> bool
         requires a.length == 32u64 && b.length == 32u64 && idx <= 32u64
-        terminates by 32u64 - idx
-    {
+        terminates by 32u64 - idx {
         transition idx < 32u64 {
             false -> true,
             true ->
@@ -557,8 +550,7 @@ public machine classify_writeback_output_entry(
     budget: @mutable StagingBudget,
     spec: WritebackOutputSpec
 ) -> u8
-    reaches none
-{
+    reaches none {
     match !spec.exists {
         true -> WRITEBACK_OUT_SKIP_NOT_FOUND,
         false ->
@@ -585,8 +577,7 @@ public machine compute_capture_drain_ceiling(
     stdout_cap: u64,
     stderr_cap: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     let sum: u64 = match stderr_cap > U64_MAX_VALUE - stdout_cap {
         true -> U64_MAX_VALUE,
         false -> stdout_cap + stderr_cap
@@ -602,8 +593,7 @@ public machine compute_capture_drain_ceiling(
 public machine classify_launch_outcome(
     input: LaunchOutcomeInput
 ) -> LaunchOutcomeSummary
-    reaches none
-{
+    reaches none {
     match input.run_status == RUN_STATUS_COMPLETED {
         true ->
             match !input.limits_reached_empty || input.abnormal_termination || !input.has_exit_code {
@@ -669,8 +659,7 @@ public machine validate_borrowed_argument_array(
     spec: BorrowedArgArraySpec,
     elements: @[BorrowedArgElement]
 ) -> u8
-    reaches none
-{
+    reaches none {
     let header_ok: bool = spec.storage_count == 1u64 && spec.is_structural && spec.argument_index == spec.expected_argument_index && spec.is_shared_borrow
         && spec.retained_value_count == 1u64 && spec.outer_is_elements && spec.outer_path_empty && spec.declared_length == elements.length;
     match !header_ok {
@@ -688,8 +677,7 @@ public machine validate_borrowed_argument_array(
         bytes_left: u64
     ) -> u8
         requires idx <= items.length
-        terminates by items.length - idx
-    {
+        terminates by items.length - idx {
         transition idx < items.length {
             false -> ARG_ARRAY_OK,
             true -> {
@@ -737,8 +725,7 @@ machine compare_two_pool_slices(
     left: GrantPathSlice,
     right: GrantPathSlice
 ) -> u8
-    reaches none
-{
+    reaches none {
     match left.start <= pool.length && left.len <= pool.length - left.start && right.start <= pool.length && right.len <= pool.length - right.start {
         false -> 1u8,
         true -> compare_byte_slices(pool, left.start, left.len, @pool[right.start..right.start + right.len])
@@ -753,8 +740,7 @@ machine sift_down_slices(
 )
     requires heap_len <= arr.length
     requires root <= heap_len
-    terminates by heap_len - root
-{
+    terminates by heap_len - root {
     transition root < heap_len && root < 9223372036854775807u64 {
         false -> {},
         true -> {
@@ -799,8 +785,7 @@ machine build_max_heap_slices(
 )
     requires count <= arr.length
     requires rem <= count
-    terminates by rem
-{
+    terminates by rem {
     transition rem > 0u64 {
         false -> {},
         true -> {
@@ -817,8 +802,7 @@ machine extract_heap_slices(
     end: u64
 )
     requires end <= arr.length
-    terminates by end
-{
+    terminates by end {
     transition end > 1u64 {
         false -> {},
         true -> {
@@ -843,8 +827,7 @@ machine copy_slice_bytes(
     requires src_start <= src.length && len <= src.length - src_start
     requires dst_start <= dst.length && len <= dst.length - dst_start
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         false -> {},
         true -> {
@@ -866,8 +849,7 @@ public machine build_flat_byte_paths(
     out_bytes: @mutable [u8],
     out_offsets: @mutable [u64]
 ) -> FlatBytePathsSummary
-    reaches none
-{
+    reaches none {
     let count: u64 = raw_ranges.length;
     transition count == 0u64 {
         true -> FlatBytePathsSummary {
@@ -956,8 +938,7 @@ public machine build_flat_byte_paths(
     ) -> FlatValidateOutcome
         requires ranges.length <= scratch.length
         requires idx <= ranges.length
-        terminates by ranges.length - idx
-    {
+        terminates by ranges.length - idx {
         transition idx < ranges.length {
             false -> FlatValidateOutcome {
                     status: FLAT_PATHS_OK,
@@ -1013,8 +994,7 @@ public machine build_flat_byte_paths(
         idx: u64
     ) -> u64
         requires idx <= sorted.length
-        terminates by sorted.length - idx
-    {
+        terminates by sorted.length - idx {
         transition idx < sorted.length {
             false -> sorted.length,
             true ->
@@ -1036,8 +1016,7 @@ public machine build_flat_byte_paths(
         requires sorted.length < offsets.length
         requires idx <= sorted.length
         requires cursor <= dst.length
-        terminates by sorted.length - idx
-    {
+        terminates by sorted.length - idx {
         transition idx < sorted.length {
             false -> cursor,
             true -> {
@@ -1060,8 +1039,7 @@ public machine build_flat_byte_paths(
 public machine flat_byte_paths_is_empty(
     offset_count: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     offset_count <= 1u64
 }
 
@@ -1072,8 +1050,7 @@ public machine flat_byte_paths_get_slice(
     byte_len: u64,
     index: u64
 ) -> GrantPathSlice
-    reaches none
-{
+    reaches none {
     match offset_count <= 1u64 || offset_count > offsets.length || index >= offset_count - 1u64 {
         true -> GrantPathSlice { start: 0u64, len: 0u64 },
         false -> {
@@ -1094,8 +1071,7 @@ public machine flat_byte_paths_contains(
     offset_count: u64,
     needle: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     match offset_count <= 1u64 || offset_count > offsets.length {
         true -> false,
         false -> bsearch_flat(bytes, offsets, offset_count - 1u64, needle, 0u64, offset_count - 1u64)
@@ -1111,8 +1087,7 @@ public machine flat_byte_paths_contains(
     ) -> bool
         requires count < offs.length
         requires lo <= hi && hi <= count
-        terminates by hi - lo
-    {
+        terminates by hi - lo {
         transition lo < hi {
             false -> false,
             true -> {

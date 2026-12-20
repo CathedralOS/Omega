@@ -113,8 +113,7 @@ public machine budget_default(
 public machine term_child_count(
     tag: u8
 ) -> u64
-    ensures result <= 4u64
-{
+    ensures result <= 4u64 {
     match tag {
         3u8 -> 2u64,
         4u8 -> 2u64,
@@ -316,8 +315,7 @@ public machine term_shift_slice(
     ) -> WorkPushResult
         requires arity <= 4u64 && rem <= arity && sp <= w_kind.length && w_handle.length == w_kind.length && w_scope.length == w_kind.length
         ensures result.next_sp <= w_kind.length
-        terminates by rem
-    {
+        terminates by rem {
         transition rem > 0u64 {
             true ->
                 match sp < w_kind.length {
@@ -349,8 +347,7 @@ public machine term_shift_slice(
         vsp: u64
     ) -> StepUpdateResult
         requires vsp <= vals.length
-        ensures result.next_vsp <= vals.length
-    {
+        ensures result.next_vsp <= vals.length {
         let arity: u64 = term_child_count(node.tag);
         match arity == 0u64 || vsp < arity {
             true -> StepUpdateResult {
@@ -426,8 +423,7 @@ public machine term_shift_slice(
         remaining_steps: u64
     ) -> TermOpResult
         requires wsp <= w_kind.length && w_handle.length == w_kind.length && w_scope.length == w_kind.length && vsp <= vals.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition wsp > 0u64 {
             true ->
                 match remaining_steps == 0u64 {
@@ -669,8 +665,7 @@ machine term_remap_slice(
         shift_steps: u64
     ) -> StepUpdateResult
         requires nwsp <= w_kind.length && w_handle.length == w_kind.length && w_scope.length == w_kind.length && vsp <= vals.length
-        ensures result.next_vsp <= vals.length
-    {
+        ensures result.next_vsp <= vals.length {
         match vsp >= vals.length {
             true -> StepUpdateResult {
                     status: KERNEL_ERR_STACK_OVERFLOW,
@@ -858,8 +853,7 @@ machine term_remap_slice(
     ) -> WorkPushResult
         requires arity <= 4u64 && rem <= arity && sp <= w_kind.length && w_handle.length == w_kind.length && w_scope.length == w_kind.length
         ensures result.next_sp <= w_kind.length
-        terminates by rem
-    {
+        terminates by rem {
         transition rem > 0u64 {
             true ->
                 match sp < w_kind.length {
@@ -894,8 +888,7 @@ machine term_remap_slice(
         vsp: u64
     ) -> StepUpdateResult
         requires vsp <= vals.length
-        ensures result.next_vsp <= vals.length
-    {
+        ensures result.next_vsp <= vals.length {
         let arity: u64 = term_child_count(node.tag);
         match arity == 0u64 || vsp < arity {
             true -> StepUpdateResult {
@@ -992,8 +985,7 @@ machine term_remap_slice(
         remaining_steps: u64
     ) -> TermOpResult
         requires wsp <= w_kind.length && w_handle.length == w_kind.length && w_scope.length == w_kind.length && vsp <= vals.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition wsp > 0u64 {
             true ->
                 match remaining_steps == 0u64 {
@@ -1358,8 +1350,7 @@ public machine weak_head_normalize_slice(
         remaining_work: u64
     ) -> TermOpResult
         requires fsp <= f_parent.length && f_slot.length == f_parent.length
-        terminates by remaining_work
-    {
+        terminates by remaining_work {
         transition remaining_work == 0u64 {
             true -> TermOpResult {
                     status: KERNEL_ERR_STEP_CEILING,
@@ -1513,8 +1504,7 @@ public machine weak_head_normalize_slice(
         remaining_work: u64
     ) -> TermOpResult
         requires fsp <= f_parent.length && f_slot.length == f_parent.length
-        terminates by remaining_work
-    {
+        terminates by remaining_work {
         transition remaining_work == 0u64 {
             true -> TermOpResult {
                     status: KERNEL_ERR_STEP_CEILING,
@@ -1831,8 +1821,7 @@ public machine assumption_closure_count_slice(
         slot_index: u64
     )
         requires limit <= buf.length && slot_index <= limit
-        terminates by limit - slot_index
-    {
+        terminates by limit - slot_index {
         transition slot_index < limit {
             true -> {
                 buf[slot_index] = 0u64;
@@ -1850,8 +1839,7 @@ public machine assumption_closure_count_slice(
     ) -> u64
         requires root_index <= roots.length && tsp <= t_stack.length
         ensures result <= t_stack.length
-        terminates by roots.length - root_index
-    {
+        terminates by roots.length - root_index {
         transition root_index < roots.length && tsp < t_stack.length {
             true -> {
                 t_stack[tsp] = roots[root_index];
@@ -1865,8 +1853,7 @@ public machine assumption_closure_count_slice(
         bits: @mutable [u64],
         idx: u64
     ) -> bool
-        requires idx / 64u64 < bits.length
-    {
+        requires idx / 64u64 < bits.length {
         let w: u64 = idx / 64u64;
         let b: u64 = idx % 64u64;
         let mask: u64 = 1u64 << b;
@@ -1889,8 +1876,7 @@ public machine assumption_closure_count_slice(
         remaining_steps: u64
     ) -> u64
         requires t_stack.length >= 2u64 && tsp <= t_stack.length && dsp <= d_stack.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition remaining_steps == 0u64 {
             true -> ASSUMPTION_CLOSURE_ERR,
             _ -> {
@@ -2023,8 +2009,7 @@ public machine assumption_closure_count_slice(
     ) -> u64
         requires slot <= arity && arity <= 4u64 && tsp <= t_stack.length
         ensures result <= t_stack.length
-        terminates by arity - slot
-    {
+        terminates by arity - slot {
         transition slot < arity && tsp < t_stack.length {
             true -> {
                 t_stack[tsp] = term_child_at(n, slot);

@@ -132,8 +132,7 @@ public machine stamp_row_change_fingerprints(
     rows: @mutable [|mrg|::PolicyRowChangeRecord],
     count: u64
 )
-    requires count <= rows.length
-{
+    requires count <= rows.length {
     stamp_loop(enc, package_fp, rows, count, 0u64)
 
     machine stamp_loop(
@@ -144,8 +143,7 @@ public machine stamp_row_change_fingerprints(
         i: u64
     )
         requires count <= rows.length && i <= count
-        terminates by count - i
-    {
+        terminates by count - i {
         transition i < count {
             true -> {
                 mutable empty_domain: [u8; 0];

@@ -163,8 +163,7 @@ machine negate_limbs_loop(
 ) -> u64
     requires count <= limbs.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> borrow,
         false -> {
@@ -208,8 +207,7 @@ machine add_sub_limbs_loop(
     requires count <= b.length
     requires count <= out.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> carry_or_borrow,
         false -> {
@@ -489,8 +487,7 @@ machine compare_limbs_down_loop(
     b_ext: u64,
     rem: u64
 ) -> u64
-    terminates by rem
-{
+    terminates by rem {
     match rem == 0u64 {
         true -> 0u64,
         false -> {
@@ -639,8 +636,7 @@ machine lookup_wide_pair_loop(
     rem: u64
 ) -> WidePairLookup
     requires count <= pairs.length && rem <= count
-    terminates by rem
-{
+    terminates by rem {
     match rem == 0u64 {
         true -> WidePairLookup {
                 found: false,
@@ -721,8 +717,7 @@ public machine wrapping_shl_u64(
     shift: u64
 ) -> u64
     requires shift < 64u64
-    terminates by shift
-{
+    terminates by shift {
     match shift == 0u64 {
         true -> value,
         false -> {
@@ -736,8 +731,7 @@ machine sar_u64_bits(
     x: u64,
     shift: u64
 ) -> u64
-    requires shift < 64u64
-{
+    requires shift < 64u64 {
     let logical: u64 = x >> shift;
     match (x & 9223372036854775808u64) == 0u64 || shift == 0u64 {
         true -> logical,

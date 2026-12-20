@@ -180,8 +180,7 @@ machine fixed_read_segments_step(
     idx: u64
 ) -> FixedSegmentsResult
     requires idx <= path.length
-    terminates by path.length - idx
-{
+    terminates by path.length - idx {
     match idx < path.length {
         false -> FixedSegmentsResult { valid: true, written: idx },
         true ->
@@ -234,8 +233,7 @@ machine extended_lineage_step(
     idx: u64
 ) -> ExtendedLineageResult
     requires base_len <= out.length && extra.length <= out.length - base_len && idx <= extra.length
-    terminates by extra.length - idx
-{
+    terminates by extra.length - idx {
     match idx < extra.length {
         false -> ExtendedLineageResult { status: BIND_OK, total_len: base_len + extra.length },
         true ->
@@ -277,8 +275,7 @@ machine position_of_case_step(
     idx: u64
 ) -> u64
     requires idx <= cases.length
-    terminates by cases.length - idx
-{
+    terminates by cases.length - idx {
     match idx < cases.length {
         false -> NOT_FOUND,
         true ->
@@ -305,8 +302,7 @@ machine clause_input_step(
     idx: u64
 ) -> ObservationOutcome
     requires idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     match idx < rows.length {
         false -> ObservationOutcome {
                 status: BIND_REFUSED,
@@ -449,8 +445,7 @@ machine lookup_case_name_step(
     idx: u64
 ) -> CaseAnswer
     requires idx <= names.length
-    terminates by names.length - idx
-{
+    terminates by names.length - idx {
     match idx < names.length {
         false -> CaseAnswer { kind: CASE_NONE, value_id: 0u64 },
         true ->
@@ -520,8 +515,7 @@ machine all_other_cases_excluded(
     idx: u64
 ) -> bool
     requires idx <= declared_cases.length
-    terminates by declared_cases.length - idx
-{
+    terminates by declared_cases.length - idx {
     match idx < declared_cases.length {
         false -> true,
         true ->

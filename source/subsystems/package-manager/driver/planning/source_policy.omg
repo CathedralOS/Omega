@@ -66,8 +66,7 @@ machine find_byte_from_loop(
 ) -> u64
     requires byte_index <= text.length
     ensures result >= byte_index && result <= text.length
-    terminates by text.length - byte_index
-{
+    terminates by text.length - byte_index {
     transition byte_index < text.length {
         false -> text.length,
         true ->
@@ -275,8 +274,7 @@ machine register_capture_spans_slice_loop(
 ) -> |acq_selection|::RequestInsertResult
     requires span_index <= spans.length
     requires registered_count <= entries.length
-    terminates by spans.length - span_index
-{
+    terminates by spans.length - span_index {
     transition span_index >= spans.length {
         true -> |acq_selection|::RequestInsertResult { status: |acq_selection|::REQ_OK, new_len: registered_count },
         false -> {

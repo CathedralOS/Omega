@@ -89,8 +89,7 @@ public machine invocation_site_encode_identity(
     out: @mutable [u8],
     pos: u64
 ) -> |cb|::WriteResult
-    requires pos <= out.length
-{
+    requires pos <= out.length {
     match site.kind <= INVOC_SITE_CLEANUP {
         false -> |cb|::WriteResult { ok: false, next_pos: pos },
         true -> write_site(site, out, pos)
@@ -101,8 +100,7 @@ public machine invocation_site_encode_identity(
         out: @mutable [u8],
         pos: u64
     ) -> |cb|::WriteResult
-        requires pos <= out.length
-    {
+        requires pos <= out.length {
         let w1: |cb|::WriteResult = |cb|::write_byte(out, pos, site.kind);
         match w1.ok && w1.next_pos <= out.length {
             false -> |cb|::WriteResult { ok: false, next_pos: pos },
@@ -115,8 +113,7 @@ public machine invocation_site_encode_identity(
         out: @mutable [u8],
         pos: u64
     ) -> |cb|::WriteResult
-        requires pos <= out.length
-    {
+        requires pos <= out.length {
         let w2: |cb|::WriteResult = |cb|::write_u64(out, pos, site.id);
         match w2.ok && w2.next_pos <= out.length {
             false -> |cb|::WriteResult { ok: false, next_pos: pos },
@@ -148,8 +145,7 @@ public machine calling_abi_validate(
         prev_ord: u32
     ) -> bool
         requires operand_index <= operands.length
-        terminates by operands.length - operand_index
-    {
+        terminates by operands.length - operand_index {
         transition operand_index < operands.length {
             true -> {
                 let op: CallingStaticOperandView = operands[operand_index];
@@ -186,8 +182,7 @@ public machine calling_signature_id_for_application(
         operand_index: u64
     )
         requires operand_index <= operands.length
-        terminates by operands.length - operand_index
-    {
+        terminates by operands.length - operand_index {
         transition operand_index < operands.length {
             true -> {
                 let op: CallingStaticOperandView = operands[operand_index];

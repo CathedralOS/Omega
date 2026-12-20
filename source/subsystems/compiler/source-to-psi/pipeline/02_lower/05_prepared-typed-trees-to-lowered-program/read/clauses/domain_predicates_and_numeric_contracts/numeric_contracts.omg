@@ -63,8 +63,7 @@ machine scan_numeric_contracts_loop(
     requires req_count <= 1000000u64
     requires ens_count <= 1000000u64
     requires route_count <= 1000000u64
-    terminates by contracts.length - idx
-{
+    terminates by contracts.length - idx {
     match idx >= contracts.length {
         true ->
             NumericScanResult {

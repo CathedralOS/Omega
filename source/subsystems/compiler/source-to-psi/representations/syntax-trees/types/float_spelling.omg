@@ -111,8 +111,7 @@ public machine source_range(
     owner: @|own|::SyntaxTextOwner,
     slab_len: u64
 ) -> |spans|::SyntaxSpan
-    ensures result.start <= result.end, result.end <= slab_len
-{
+    ensures result.start <= result.end, result.end <= slab_len {
     let entry: |own|::RetainedSourceEntry = |own|::owner_lookup(owner, sp.source_handle);
     let base: u64 = entry.text_offset as u64;
     let start: u64 = sp.span_start as u64;
@@ -195,8 +194,7 @@ public machine float_spelling_resolve_bytes(
         byte_index: u64
     )
         requires byte_index <= text.length && text.length <= FLOAT_SPELLING_MAX_BYTES
-        terminates by text.length - byte_index
-    {
+        terminates by text.length - byte_index {
         transition byte_index < text.length {
             true -> {
                 dst[byte_index] = text[byte_index];
@@ -225,8 +223,7 @@ machine bytes_eq_32(
         byte_index: u64
     ) -> bool
         requires byte_index <= len && len <= FLOAT_SPELLING_MAX_BYTES
-        terminates by len - byte_index
-    {
+        terminates by len - byte_index {
         transition byte_index < len {
             true -> {
                 transition a[byte_index] == b[byte_index] {
@@ -348,8 +345,7 @@ machine copy_digits(
     index: u64
 )
     requires base <= out.length && text.length <= out.length - base && index <= text.length
-    terminates by text.length - index
-{
+    terminates by text.length - index {
     transition index < text.length {
         true -> {
             out[base + index] = text[index];

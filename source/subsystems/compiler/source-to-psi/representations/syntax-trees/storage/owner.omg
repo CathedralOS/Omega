@@ -27,8 +27,7 @@ public data SyntaxTextOwner {
 public machine owner_init(
     owner: @mutable SyntaxTextOwner
 )
-    ensures owner.count == 0u64
-{
+    ensures owner.count == 0u64 {
     owner.count = 0u64;
 }
 
@@ -68,8 +67,7 @@ machine search_generation(
 ) -> u64
     requires low_index <= sources.length && remaining_span <= sources.length - low_index && sources.length <= MAX_RETAINED_SOURCES
     ensures result <= MAX_RETAINED_SOURCES
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span > 0u64 {
         true -> {
             let remaining_after_mid: u64 = remaining_span - 1u64;
@@ -123,8 +121,7 @@ machine copy_entries(
     index: u64
 )
     requires entries.length <= destination.length, index <= entries.length
-    terminates by entries.length - index
-{
+    terminates by entries.length - index {
     transition index < entries.length {
         true -> {
             destination[index] = entries[index];
@@ -182,8 +179,7 @@ public machine owner_merge_into(
         requires left_index <= left.length && left.length <= MAX_RETAINED_SOURCES
         requires right_index <= right.length && right.length <= MAX_RETAINED_SOURCES
         requires count <= MAX_RETAINED_SOURCES
-        terminates by left.length - left_index + (right.length - right_index)
-    {
+        terminates by left.length - left_index + (right.length - right_index) {
         transition {
             left_index == left.length && right_index == right.length -> count,
             count == MAX_RETAINED_SOURCES -> count + 1,
@@ -217,8 +213,7 @@ public machine validate_strict_generations(
     gens: @[u32],
     count: u64
 ) -> bool
-    requires count <= gens.length
-{
+    requires count <= gens.length {
     check(gens, 0u64, count, 0u32)
 
     machine check(
@@ -228,8 +223,7 @@ public machine validate_strict_generations(
         previous_generation: u32
     ) -> bool
         requires generation_index <= count && count <= gens.length
-        terminates by count - generation_index
-    {
+        terminates by count - generation_index {
         transition generation_index < count {
             true -> {
                 let current_generation: u32 = gens[generation_index];

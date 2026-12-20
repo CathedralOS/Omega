@@ -19,8 +19,7 @@ public machine join(
     right: u32,
     destination: u64
 ) -> u32
-    requires destination > 0 && destination <= |ir|::MAX_LOWERED_BLOCKS
-{
+    requires destination > 0 && destination <= |ir|::MAX_LOWERED_BLOCKS {
     match left == right {
         true -> left,
         false -> (|ir|::MAX_LOWERED_INSTS + destination) as u32
@@ -34,8 +33,7 @@ public machine record(
     slot: u64,
     op: u8
 )
-    requires slot < |ir|::MAX_LOWERED_INSTS
-{
+    requires slot < |ir|::MAX_LOWERED_INSTS {
     history.previous[slot] = history.latest;
     match {
         op == |ir|::OP_LOAD_LOCAL || op == |ir|::OP_PARAM || op == |ir|::OP_BLOCK_PARAM -> {},
@@ -86,8 +84,7 @@ public machine call_only_non_exclusive_params(
         count: u64
     ) -> bool
         requires offset <= count && start <= program.locals.length && count <= program.locals.length - start
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset < count {
             false -> true,
             true -> {
@@ -134,8 +131,7 @@ public machine write_target_local(
         val_id: u32,
         depth: u64
     ) -> u32
-        terminates by depth
-    {
+        terminates by depth {
         let direct: u32 = |bounds|::loaded_local(program, val_id);
         transition {
             direct != 0u32 -> direct,
@@ -168,8 +164,7 @@ public machine unchanged_with_types(
     field: u64,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     let id: u64 = effect as u64;
     transition {
         effect == prior -> true,
@@ -205,8 +200,7 @@ public machine unchanged(
     field: u64,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     let id: u64 = effect as u64;
     transition {
         effect == prior -> true,
@@ -264,8 +258,7 @@ public machine reaching_initializer(
         effect: u64,
         limit: u64
     ) -> u32
-        terminates by limit
-    {
+        terminates by limit {
         transition {
             effect == 0 || effect >= limit || effect > program.insts.length || effect > history.previous.length -> 0,
             _ -> {
@@ -318,8 +311,7 @@ machine reads_only(
         first: u64,
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 -> true,
             first >= program.insts.length -> false,
@@ -369,8 +361,7 @@ public machine selected_element(
     positive: @|bounds|::BlockSet,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     let input: u64 = argument as u64;
     transition remaining > 0 && remaining <= branches.length && input > 0 && input <= program.insts.length {
         false -> false,
@@ -405,8 +396,7 @@ machine same_path(
     field: u64,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     let a: u64 = left as u64;
     let b: u64 = right as u64;
     transition {
@@ -485,8 +475,7 @@ public machine interval(
         prior: |checks|::Interval
     ) -> |checks|::Interval
         requires slot <= branches.length
-        terminates by branches.length - slot
-    {
+        terminates by branches.length - slot {
         transition slot < branches.length && (slot < positive.limit || slot < negative.limit) {
             false -> prior,
             true -> {
@@ -522,8 +511,7 @@ public machine unchanged_subject(
     history: @History,
     subject: u32
 ) -> bool
-    terminates by subject
-{
+    terminates by subject {
     let id: u64 = subject as u64;
     transition {
         id == 0 || id > program.insts.length || id >(program.inst_count as u64) || !unmodified(history, subject) -> false,
@@ -617,8 +605,7 @@ public machine narrow_local_field(
         current: |checks|::Interval
     ) -> |checks|::Interval
         requires slot <= branches.length
-        terminates by branches.length - slot
-    {
+        terminates by branches.length - slot {
         transition slot < branches.length && (slot < positive.limit || slot < negative.limit) {
             false -> current,
             true -> {
@@ -711,8 +698,7 @@ public machine guarded_field_below_length(
         slot: u64
     ) -> bool
         requires slot <= branches.length
-        terminates by branches.length - slot
-    {
+        terminates by branches.length - slot {
         transition slot < branches.length && (slot < positive.limit || slot < negative.limit) {
             false -> false,
             true -> {

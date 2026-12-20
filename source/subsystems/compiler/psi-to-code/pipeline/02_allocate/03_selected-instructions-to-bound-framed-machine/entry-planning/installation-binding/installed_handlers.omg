@@ -84,8 +84,7 @@ machine copy_u64_into_step(
 )
     requires source_values.length <= destination_values.length
     requires entry_index <= source_values.length
-    terminates by source_values.length - entry_index
-{
+    terminates by source_values.length - entry_index {
     match entry_index < source_values.length {
         false -> {},
         true -> {
@@ -102,8 +101,7 @@ machine is_sorted_u64(
 ) -> bool
     requires value_count <= values.length
     requires entry_index >= 1u64 && entry_index <= value_count
-    terminates by value_count - entry_index
-{
+    terminates by value_count - entry_index {
     match entry_index < value_count {
         false -> true,
         true ->
@@ -121,8 +119,7 @@ machine sift_down_u64(
 )
     requires heap_count <= values.length
     requires root_index < heap_count
-    terminates by heap_count - root_index
-{
+    terminates by heap_count - root_index {
     let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -159,8 +156,7 @@ machine heapify_u64(
 )
     requires value_count <= values.length
     requires next_cursor <= value_count
-    terminates by next_cursor
-{
+    terminates by next_cursor {
     match next_cursor == 0u64 {
         true -> {},
         false -> {
@@ -176,8 +172,7 @@ machine extract_u64(
     heap_count: u64
 )
     requires heap_count <= values.length
-    terminates by heap_count
-{
+    terminates by heap_count {
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -195,8 +190,7 @@ machine sort_u64_into(
     source_values: @[u64],
     destination_values: @mutable [u64]
 )
-    requires source_values.length <= destination_values.length
-{
+    requires source_values.length <= destination_values.length {
     copy_u64_into_step(source_values, destination_values, 0u64);
     match source_values.length <= 1u64 {
         true -> {},
@@ -219,8 +213,7 @@ machine check_unique_equal_rosters_step(
 ) -> bool
     requires len <= a.length && len <= b.length
     requires entry_index <= len
-    terminates by len - entry_index
-{
+    terminates by len - entry_index {
     match entry_index < len {
         false -> true,
         true ->
@@ -243,8 +236,7 @@ machine binary_search_u64_step(
 ) -> bool
     requires lo <= hi
     requires hi <= sorted.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     match lo == hi {
         true -> false,
         false -> {
@@ -281,8 +273,7 @@ machine check_instructions_step(
 ) -> FaultExclusionResult
     requires machine_count <= sorted_machines.length
     requires inst_index <= insts.length
-    terminates by insts.length - inst_index
-{
+    terminates by insts.length - inst_index {
     match inst_index < insts.length {
         false -> FaultExclusionResult {
                 status: HANDLER_OK,

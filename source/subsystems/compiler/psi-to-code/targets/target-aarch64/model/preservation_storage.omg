@@ -59,8 +59,7 @@ machine copy_u8(
     byte_index: u64
 )
     requires pos <= dst.length && src.length <= dst.length - pos && byte_index <= src.length
-    terminates by src.length - byte_index
-{
+    terminates by src.length - byte_index {
     transition byte_index < src.length {
         true -> {
             dst[pos + byte_index] = src[byte_index];
@@ -77,8 +76,7 @@ machine copy_u16(
     unit_index: u64
 )
     requires pos <= dst.length && src.length <= dst.length - pos && unit_index <= src.length
-    terminates by src.length - unit_index
-{
+    terminates by src.length - unit_index {
     transition unit_index < src.length {
         true -> {
             dst[pos + unit_index] = src[unit_index];
@@ -94,8 +92,7 @@ machine append_u16_slice(
     src: @[u16]
 ) -> AppendU16Out
     requires pos <= dst.length
-    ensures result.next_pos <= dst.length
-{
+    ensures result.next_pos <= dst.length {
     transition src.length > dst.length - pos {
         true -> AppendU16Out { ok: false, next_pos: pos },
         _ -> {
@@ -124,8 +121,7 @@ machine push_group(
         && result.names <= name_pool_out.length
         && result.units <= unit_pool_out.length
         && result.groups <= 65535u64
-        && result.total_bytes <= 1000000u64
-{
+        && result.total_bytes <= 1000000u64 {
     transition !cur.ok || cur.groups >= groups_out.length || cur.groups >= 65535u64 || (view_id as u64) >= model_views.length {
         true -> GroupBuildCursor {
                 ok: false,
@@ -207,8 +203,7 @@ machine build_a64_groups(
     model_views: @[|rv|::RegisterView],
     model_unit_pool: @[u16]
 ) -> GroupBuildCursor
-    ensures result.groups <= groups_out.length && result.names <= name_pool_out.length && result.units <= unit_pool_out.length
-{
+    ensures result.groups <= groups_out.length && result.names <= name_pool_out.length && result.units <= unit_pool_out.length {
     let c0: GroupBuildCursor = GroupBuildCursor {
         ok: true,
         groups: 0u64,

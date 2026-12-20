@@ -212,8 +212,7 @@ machine lower_bound_u64(
 ) -> u64
     requires low <= high && high <= values.length
     ensures result <= high
-    terminates by high - low
-{
+    terminates by high - low {
     transition low == high {
         true -> low,
         false -> {
@@ -245,8 +244,7 @@ machine domain_contains_step(
 ) -> bool
     requires count <= domains.length
     requires cursor <= count
-    terminates by count - cursor
-{
+    terminates by count - cursor {
     transition cursor == count {
         true -> false,
         false -> {
@@ -291,8 +289,7 @@ machine domain_remove_in_place_step(
     requires read_cursor <= count
     requires write_cursor <= read_cursor
     ensures result <= count
-    terminates by count - read_cursor
-{
+    terminates by count - read_cursor {
     transition read_cursor < count {
         false -> write_cursor,
         true -> {
@@ -314,8 +311,7 @@ public machine domain_slice_remove(
     count: u64,
     target_domain: u64
 ) -> u64
-    ensures result <= domains.length
-{
+    ensures result <= domains.length {
     transition count <= domains.length {
         false -> 0u64,
         true -> domain_remove_in_place_step(domains, count, 0u64, target_domain, 0u64)
@@ -344,8 +340,7 @@ machine shift_u64_right(
 )
     requires cursor < buffer.length
     requires insert_index <= cursor
-    terminates by cursor - insert_index
-{
+    terminates by cursor - insert_index {
     transition cursor == insert_index {
         true -> {},
         false -> {
@@ -362,8 +357,7 @@ public machine domain_slice_insert_sorted(
     count: u64,
     new_domain: u64
 ) -> SliceCountOutcome
-    ensures result.count <= domains.length
-{
+    ensures result.count <= domains.length {
     transition count <= domains.length {
         false -> SliceCountOutcome { status: LIFECYCLE_ERR_MALFORMED, count: 0u64 },
         true -> {
@@ -414,8 +408,7 @@ machine lower_bound_transported(
 ) -> u64
     requires low <= high && high <= entries.length
     ensures result <= high
-    terminates by high - low
-{
+    terminates by high - low {
     transition low == high {
         true -> low,
         false -> {
@@ -446,8 +439,7 @@ machine shift_transported_right(
 )
     requires cursor < entries.length
     requires insert_index <= cursor
-    terminates by cursor - insert_index
-{
+    terminates by cursor - insert_index {
     transition cursor == insert_index {
         true -> {},
         false -> {
@@ -464,8 +456,7 @@ machine shift_transported_left(
 )
     requires last_index < entries.length
     requires cursor <= last_index
-    terminates by last_index - cursor
-{
+    terminates by last_index - cursor {
     transition cursor == last_index {
         true -> {},
         false -> {
@@ -484,8 +475,7 @@ public machine insert_transported_claim_slice(
     path_hash: u64,
     claim_id: u64
 ) -> SliceCountOutcome
-    ensures result.count <= entries.length
-{
+    ensures result.count <= entries.length {
     transition count <= entries.length {
         false -> SliceCountOutcome { status: LIFECYCLE_ERR_MALFORMED, count: 0u64 },
         true -> {
@@ -535,8 +525,7 @@ public machine remove_transported_claim_slice(
     count: u64,
     path_hash: u64
 ) -> SliceRemoveOutcome
-    ensures result.count <= entries.length
-{
+    ensures result.count <= entries.length {
     transition count <= entries.length {
         false -> SliceRemoveOutcome { status: LIFECYCLE_ERR_MALFORMED, claim_id: 0u64, count: 0u64 },
         true -> {
@@ -609,8 +598,7 @@ public machine insert_received_claim_slice(
     count: u64,
     claim_id: u64
 ) -> SliceCountOutcome
-    ensures result.count <= claim_ids.length
-{
+    ensures result.count <= claim_ids.length {
     transition count <= claim_ids.length {
         false -> SliceCountOutcome { status: LIFECYCLE_ERR_MALFORMED, count: 0u64 },
         true -> {
@@ -679,8 +667,7 @@ machine find_vacant_resident_slot(
     requires limit <= residents.length
     requires cursor <= limit
     ensures result <= limit
-    terminates by limit - cursor
-{
+    terminates by limit - cursor {
     transition cursor == limit {
         true -> limit,
         false -> {
@@ -891,8 +878,7 @@ machine insert_claims_batch_slice(
     requires count <= source_claims.length
     requires cursor <= count
     ensures result.count <= transported_scratch.length
-    terminates by count - cursor
-{
+    terminates by count - cursor {
     transition cursor == count {
         true -> SliceCountOutcome { status: LIFECYCLE_OK, count: transported_count },
         false -> {
@@ -921,8 +907,7 @@ machine drain_active_result_claims_slice(
     requires count <= result_claim_path_hashes.length
     requires count <= result_claim_active.length
     requires cursor <= count
-    terminates by count - cursor
-{
+    terminates by count - cursor {
     transition cursor == count {
         true -> {
             transition transported_count != 0u64 {
@@ -1011,8 +996,7 @@ public machine reject_access_transfer_plan_with_scratch(
 ) -> RejectionCheckOutcome
     requires transported_input_count <= transported_inputs.length
     requires result_claim_count <= result_claim_path_hashes.length
-    requires result_claim_count <= result_claim_active.length
-{
+    requires result_claim_count <= result_claim_active.length {
     let valid_rejection_tag: bool = rejection_tag == REJECTION_INCOMPATIBLE_SUPPLY || rejection_tag == REJECTION_OUT_OF_RANGE || rejection_tag == REJECTION_MISALIGNED;
     transition has_loan_completions {
         true -> RejectionCheckOutcome {
@@ -1112,8 +1096,7 @@ public machine reject_access_transfer_plan(
 ) -> RejectionCheckOutcome
     requires transported_input_count <= transported_inputs.length
     requires result_claim_count <= result_claim_path_hashes.length
-    requires result_claim_count <= result_claim_active.length
-{
+    requires result_claim_count <= result_claim_active.length {
     mutable transported_scratch: [TransportedClaim; 16];
     mutable received_scratch: [u64; 16];
     reject_access_transfer_plan_with_scratch(

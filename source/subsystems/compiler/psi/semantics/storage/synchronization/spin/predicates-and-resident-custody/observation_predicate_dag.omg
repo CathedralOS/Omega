@@ -246,8 +246,7 @@ machine eval_guard_slice(
     active_len: u64,
     g: Guard
 ) -> u64
-    requires active_len <= answers.length
-{
+    requires active_len <= answers.length {
     let idx: u64 = g.node;
     transition (idx < active_len) {
         false -> OBS_UNPROVED,
@@ -266,8 +265,7 @@ machine eval_compound_node_slice(
     active_len: u64,
     n: PredNode
 ) -> u64
-    requires active_len <= answers.length
-{
+    requires active_len <= answers.length {
     transition (n.kind == NODE_BOTH) {
         true -> obs_and(eval_guard_slice(answers, active_len, n.a), eval_guard_slice(answers, active_len, n.b)),
         false -> obs_select(eval_guard_slice(answers, active_len, n.a), eval_guard_slice(answers, active_len, n.b), eval_guard_slice(answers, active_len, n.c))
@@ -280,8 +278,7 @@ machine init_leaves_slice_loop(
     answers: @mutable [u64]
 )
     requires idx <= nodes.length && nodes.length < answers.length
-    terminates by nodes.length - idx
-{
+    terminates by nodes.length - idx {
     transition (idx < nodes.length) {
         false -> {},
         true -> {
@@ -299,8 +296,7 @@ machine reduce_nodes_slice_loop(
     answers: @mutable [u64]
 )
     requires idx <= nodes.length && nodes.length < answers.length && active_len == nodes.length + 1u64
-    terminates by nodes.length - idx
-{
+    terminates by nodes.length - idx {
     transition (idx < nodes.length) {
         false -> {},
         true -> {
@@ -375,8 +371,7 @@ machine stable_tests_in_bounds(
     active_len: u64
 ) -> bool
     requires tidx <= tests.length
-    terminates by tests.length - tidx
-{
+    terminates by tests.length - tidx {
     transition (tidx < tests.length) {
         false -> true,
         true -> {
@@ -397,8 +392,7 @@ machine apply_stable_point_slice(
     answers: @mutable [u64]
 )
     requires tidx <= tests.length && active_len <= answers.length
-    terminates by tests.length - tidx
-{
+    terminates by tests.length - tidx {
     transition (tidx < tests.length) {
         false -> {},
         true -> {
@@ -434,8 +428,7 @@ machine eval_point_slice(
     answers: @mutable [u64],
     word_val: u64
 ) -> u64
-    requires nodes.length < answers.length && active_len == nodes.length + 1u64
-{
+    requires nodes.length < answers.length && active_len == nodes.length + 1u64 {
     apply_stable_point_slice(tests, 0u64, word_val, active_len, answers);
     reduce_nodes_slice_loop(nodes, 0u64, active_len, answers);
     eval_guard_slice(@answers[..], active_len, retry)
@@ -472,8 +465,7 @@ machine test_pivots_slice_loop(
     uniform: u64
 ) -> u64
     requires tidx <= tests.length && nodes.length < answers.length && active_len == nodes.length + 1u64
-    terminates by tests.length - tidx
-{
+    terminates by tests.length - tidx {
     transition (uniform == OBS_UNPROVED || tidx == tests.length) {
         true -> uniform,
         false -> {

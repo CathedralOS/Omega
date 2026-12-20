@@ -122,8 +122,7 @@ public machine with_terminal_authority_policy(
     program: NativeProgram,
     policy_id: u64
 ) -> NativeProgram
-    reaches none
-{
+    reaches none {
     NativeProgram {
         policy_source: program.policy_source,
         terminal_artifact_id: program.terminal_artifact_id,
@@ -151,8 +150,7 @@ public machine with_terminal_authority_permission_policy(
     program: NativeProgram,
     policy_id: u64
 ) -> NativeProgram
-    reaches none
-{
+    reaches none {
     NativeProgram {
         policy_source: program.policy_source,
         terminal_artifact_id: program.terminal_artifact_id,
@@ -178,8 +176,7 @@ public machine with_terminal_authority_permission_policy(
 public machine check_target(
     program: NativeProgram
 ) -> u64
-    reaches none
-{
+    reaches none {
     match program.target_inputs_valid {
         true -> FACADE_OK,
         false -> FACADE_ERR_TARGET_INPUTS
@@ -189,16 +186,14 @@ public machine check_target(
 public machine native_realization_proposal_id(
     program: NativeProgram
 ) -> u64
-    reaches none
-{
+    reaches none {
     program.realization_proposal_id
 }
 
 public machine semantic_module_id(
     program: NativeProgram
 ) -> u64
-    reaches none
-{
+    reaches none {
     program.semantic_module_id
 }
 
@@ -208,8 +203,7 @@ public machine collect_component_descriptions(
     output: @mutable [ComponentDescriptionEntry]
 ) -> u64
     reaches none
-    ensures result <= output.length && result <= MAX_SUPPLIER_DESCRIPTIONS
-{
+    ensures result <= output.length && result <= MAX_SUPPLIER_DESCRIPTIONS {
     let clamped_suppliers: u64 = match program.supplier_count <= MAX_SUPPLIER_DESCRIPTIONS {
         true -> program.supplier_count,
         false -> MAX_SUPPLIER_DESCRIPTIONS
@@ -229,8 +223,7 @@ public machine collect_component_descriptions(
     )
         requires count <= output.length && count <= MAX_SUPPLIER_DESCRIPTIONS && supplier_index <= count
         reaches none
-        terminates by count - supplier_index
-    {
+        terminates by count - supplier_index {
         transition supplier_index < count {
             true -> {
                 output[supplier_index] = ComponentDescriptionEntry {
@@ -251,8 +244,7 @@ public machine build_native_compile_request(
     retain_native_stage_inputs: bool,
     default_authority_policy_id: u64
 ) -> NativeCompileRequestSummary
-    reaches none
-{
+    reaches none {
     match !program.image_request_valid {
         true ->
             NativeCompileRequestSummary {
@@ -304,8 +296,7 @@ public machine emit_native_program_with_timings(
     compile_succeeds: bool,
     emitted_image_id: u64
 ) -> NativeEmission
-    reaches none
-{
+    reaches none {
     let retain_inputs: bool = validators.validator_count > 0u64;
     let request: NativeCompileRequestSummary = build_native_compile_request(program, private_entry_ram_count, retain_inputs, default_authority_policy_id);
     // `clock.report(timings)` runs before returning any error from `finish`.
@@ -366,8 +357,7 @@ public machine emit_native_program(
     compile_succeeds: bool,
     emitted_image_id: u64
 ) -> NativeEmission
-    reaches none
-{
+    reaches none {
     emit_native_program_with_timings(program, private_entry_ram_count, validators, DEFAULT_TERMINAL_AUTHORITY_POLICY_ID, compile_succeeds, emitted_image_id)
 }
 
@@ -380,8 +370,7 @@ public machine emit_cohort_with_timings(
     failing_entry_index: u64,
     has_runtime_provisions: bool
 ) -> CohortEmissionResult
-    reaches none
-{
+    reaches none {
     let request: NativeCompileRequestSummary = build_native_compile_request(program, private_entry_ram_count, false, default_authority_policy_id);
     match !request.ok {
         true ->
@@ -407,8 +396,7 @@ public machine emit_cohort_with_timings(
     ) -> CohortEmissionResult
         requires entry_index <= entries.length
         reaches none
-        terminates by entries.length - entry_index
-    {
+        terminates by entries.length - entry_index {
         transition entry_index < entries.length {
             true -> {
                 transition has_failure && entry_index == failure_index {
@@ -448,8 +436,7 @@ public machine admit_runtime_program(
     admission_succeeds: bool
 ) -> RuntimeAdmissionResult
     requires initial_accounting_receipts <= 18446744073709551615u64 - emitted_scalar_receipts
-    reaches none
-{
+    reaches none {
     let request: NativeCompileRequestSummary = build_native_compile_request(program, private_entry_ram_count, false, default_authority_policy_id);
     // If `image_request` fails before `finish` executes, no scalar receipts are produced.
     match !request.ok {
@@ -583,8 +570,7 @@ machine sum_observation_stages(
 ) -> u64
     requires stage_index <= |compile_body_and_observations|::NATIVE_STAGE_COUNT
     reaches none
-    terminates by |compile_body_and_observations|::NATIVE_STAGE_COUNT - stage_index
-{
+    terminates by |compile_body_and_observations|::NATIVE_STAGE_COUNT - stage_index {
     transition stage_index < |compile_body_and_observations|::NATIVE_STAGE_COUNT {
         false -> running_total,
         true -> {
@@ -613,8 +599,7 @@ machine failed_driver_outcome(
     total_accounting_receipts: u64,
     body_observation: @|compile_body_and_observations|::NativeObservationRecord
 ) -> CanonicalDriverOutcome
-    reaches none
-{
+    reaches none {
     CanonicalDriverOutcome {
         ok: false,
         status: status,
@@ -661,8 +646,7 @@ machine finish_runtime_route(
     body_observation: @mutable |compile_body_and_observations|::NativeObservationRecord,
     install_observation: @mutable |installation_inputs|::PipelineObservation
 ) -> CanonicalDriverOutcome
-    reaches none
-{
+    reaches none {
     let adapter_action: u64 = |driver_dispatch|::decide_runtime_adapter_action(config.is_contained);
     match config.foreign_adapter_count > 0u64 && adapter_action == |driver_dispatch|::ADAPTER_ACTION_REFUSE_CONTAINED {
         true ->
@@ -781,8 +765,7 @@ machine finish_native_emission_route(
     body_observation: @mutable |compile_body_and_observations|::NativeObservationRecord,
     install_observation: @mutable |installation_inputs|::PipelineObservation
 ) -> CanonicalDriverOutcome
-    reaches none
-{
+    reaches none {
     let bridge_cost: u64 = |image_and_callables|::bridge_entry_stack_cost(config.has_bridge, config.bridge_frame_bytes, config.bridge_call_stack_bias);
     let should_parallelize: bool = |image_and_callables|::should_parallelize_private_bodies(config.worker_count, config.private_body_count);
     let cohort_rejected: bool = route == |driver_dispatch|::PRODUCE_ROUTE_NATIVE_COHORT && |image_and_callables|::cohort_image_rejects_entry(
@@ -972,8 +955,7 @@ machine finish_native_emission_route(
 machine route_refusal_status(
     route: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     match route == |driver_dispatch|::PRODUCE_REFUSE_CONTAINED_COMPONENTS {
         true -> ORCH_ERR_CONTAINED_COMPONENTS,
         false ->
@@ -1013,8 +995,7 @@ machine dispatch_admitted_route(
     body_observation: @mutable |compile_body_and_observations|::NativeObservationRecord,
     install_observation: @mutable |installation_inputs|::PipelineObservation
 ) -> CanonicalDriverOutcome
-    reaches none
-{
+    reaches none {
     let entry_action: u64 = |driver_dispatch|::decide_admit_realization_entry_action(
         config.inputs_config.is_shared_library_root,
         config.has_program_entry,
@@ -1167,8 +1148,7 @@ public machine orchestrate_native_driver(
     private_references: @[|image_and_callables|::PrivateReferenceRow],
     cohort_entries: @[u64]
 ) -> CanonicalDriverOutcome
-    reaches none
-{
+    reaches none {
     let budget: |driver_dispatch|::NativeOptimizationBudgetSpec = |driver_dispatch|::native_optimization_budget_spec();
     mutable body_observation: |compile_body_and_observations|::NativeObservationRecord;
     |compile_body_and_observations|::observation_reset(@mutable body_observation, |compile_body_and_observations|::UNIT_APPLICATION);
@@ -1431,8 +1411,7 @@ public machine review_side_table_providers(
     closed_providers: @[|inputs_and_suppliers|::SideTableProviderChoiceRow],
     output: @mutable |inputs_and_suppliers|::SideTableProviderReviewResult
 )
-    reaches none
-{
+    reaches none {
     |inputs_and_suppliers|::review_side_table_providers_plan(spec, closed_providers, output);
 }
 
@@ -1446,8 +1425,7 @@ public machine prepare_side_table_source_cohort_program(
     supplier_catalog: @[|inputs_and_suppliers|::SupplierNodeSpec],
     output: @mutable SideTableCohortPrepareResult
 )
-    reaches none
-{
+    reaches none {
     output.ok = false;
     output.status = SIDE_TABLE_PREP_OK;
     output.detail_code = 0u64;
@@ -1573,8 +1551,7 @@ public machine collect_component_descriptions_slice(
     output: @mutable [ComponentDescriptionEntry]
 ) -> u64
     reaches none
-    ensures result <= output.length && result <= supplier_package_ids.length && result <= supplier_component_ids.length
-{
+    ensures result <= output.length && result <= supplier_package_ids.length && result <= supplier_component_ids.length {
     let pair_len: u64 = match supplier_package_ids.length <= supplier_component_ids.length {
         true -> supplier_package_ids.length,
         false -> supplier_component_ids.length
@@ -1595,8 +1572,7 @@ public machine collect_component_descriptions_slice(
     )
         requires count <= pkg_ids.length && count <= comp_ids.length && count <= dst.length && idx <= count
         reaches none
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             true -> {
                 dst[idx] = ComponentDescriptionEntry {
@@ -1642,8 +1618,7 @@ machine dispatch_admitted_route_with_scratch(
     body_observation: @mutable |compile_body_and_observations|::NativeObservationRecord,
     install_observation: @mutable |installation_inputs|::PipelineObservation
 ) -> CanonicalDriverOutcome
-    reaches none
-{
+    reaches none {
     let entry_action: u64 = |driver_dispatch|::decide_admit_realization_entry_action(
         config.inputs_config.is_shared_library_root,
         config.has_program_entry,
@@ -1843,8 +1818,7 @@ public machine orchestrate_native_driver_csr(
     demand_queued: @mutable [bool],
     demand_pending: @mutable [u64]
 ) -> CanonicalDriverOutcome
-    reaches none
-{
+    reaches none {
     let budget: |driver_dispatch|::NativeOptimizationBudgetSpec = |driver_dispatch|::native_optimization_budget_spec();
     mutable body_observation: |compile_body_and_observations|::NativeObservationRecord;
     |compile_body_and_observations|::observation_reset(@mutable body_observation, |compile_body_and_observations|::UNIT_APPLICATION);
@@ -2102,8 +2076,7 @@ public machine review_side_table_providers_with_scratch(
     independent_packages_out: @mutable [u64]
 ) -> |inputs_and_suppliers|::SideTableProviderReviewSummary
     reaches none
-    ensures result.independent_package_count <= independent_packages_out.length
-{
+    ensures result.independent_package_count <= independent_packages_out.length {
     |inputs_and_suppliers|::review_side_table_providers_plan_with_scratch(spec, closed_providers, independent_packages_out)
 }
 
@@ -2119,8 +2092,7 @@ public machine prepare_side_table_source_cohort_program_csr(
     verified_suppliers_out: @mutable [u64]
 ) -> SideTableCohortPrepareSummary
     reaches none
-    ensures result.verified_supplier_count <= verified_suppliers_out.length
-{
+    ensures result.verified_supplier_count <= verified_suppliers_out.length {
     let uses_cohort: bool = config.cohort_extra_root_count > 0u64;
     let demand: |inputs_and_suppliers|::SideTableDemandSummary = |inputs_and_suppliers|::evaluate_side_table_provider_demand_with_scratch(
         config.reach_succeeded,

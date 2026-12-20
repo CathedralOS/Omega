@@ -8,25 +8,24 @@ public trait SynchronousCallsTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
     }
+
     machine ok() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_closure_and_service_reach()
     satisfies SynchronousCallsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Services:
     // 1: base service (no parents)
     // 2: child service (parent = bit 1)
@@ -274,8 +273,7 @@ public machine test_closure_and_service_reach()
 
 public machine test_installed_bounds_and_condition_demand()
     satisfies SynchronousCallsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Row 0 depends on Row 1; Row 1 has fixed service bit 1 (2); Row 0 adds bit 2 (4) -> resolved {6, 2}
     let fixed: [u64; 2] = [4u64, 2u64];
     let deps_acyclic: [u64; 2] = [2u64, 0u64];

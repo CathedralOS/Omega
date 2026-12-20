@@ -28,8 +28,7 @@ public trait LiteralFoldTests {
 public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap;
 
 public machine with_bufs<const Test: TestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: TestBufs;
     Test(@mutable bufs);
 }
@@ -37,8 +36,7 @@ public machine with_bufs<const Test: TestFn>()
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         _ -> {
@@ -51,8 +49,7 @@ public machine test_pair_predicates_and_equality_only_dfs(
     bufs: @mutable TestBufs
 )
     satisfies LiteralFoldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|pp|::equality_sensing_reader(|pp|::KIND_MAT_BOOL_EQ));
     require_true(|pp|::equality_sensing_reader(|pp|::KIND_BRANCH_ZERO));
     require_true(!|pp|::equality_sensing_reader(|pp|::KIND_BRANCH_LT));
@@ -200,8 +197,7 @@ public machine test_reg_use_summaries_and_sole_use(
     bufs: @mutable TestBufs
 )
     satisfies LiteralFoldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let zero_sum: |ar|::RegUseSummary = |ar|::RegUseSummary {
         defs: 0u32,
         has_use: false,
@@ -289,8 +285,7 @@ public machine test_sorted_lower_id_settlement_shift_and_usage(
     bufs: @mutable TestBufs
 )
     satisfies LiteralFoldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Sorted removed IDs: [2, 5, 9, 12]
     bufs.removed[0u64] = 2u32;
     bufs.removed[1u64] = 5u32;
@@ -323,8 +318,7 @@ public machine test_literal_fold_fail_closed_and_not_equal_parity(
     bufs: @mutable TestBufs
 )
     satisfies LiteralFoldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. MaterializeBooleanNotEqual is an equality-sensing reader (parity with predicates.rs).
     require_true(|pp|::equality_sensing_reader(|pp|::KIND_MAT_BOOL_NE));
 
@@ -439,8 +433,7 @@ public machine test_entry_spill_disqualification_and_redensify_spill_vregs(
     bufs: @mutable TestBufs
 )
     satisfies LiteralFoldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Entry-defined / SpillAddress / LocalStorageSlotId::Spill registers are disqualified,
     //    while an ordinary single-def single-use literal register remains foldable.
     bufs.sum_ops[0u64] = |ar|::SummaryOperand {
@@ -499,8 +492,7 @@ public machine test_catalog_pair_rules_and_scalar_materialization(
     bufs: @mutable TestBufs
 )
     satisfies LiteralFoldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.removed[0u64] = 0u32;
 
     // 1. Catalog structure: 8 structural rows (0..7) + 23 pair-rule rows (8..30) = 31 rows, 86 total pair rules.
@@ -604,8 +596,7 @@ public machine test_admitted_pair_selection_and_fixed_point_driver(
     bufs: @mutable TestBufs
 )
     satisfies LiteralFoldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.removed[0u64] = 0u32;
 
     // 1. Target constraint rows for ExactAddImm (Use+Def), CompareImm/CompareZero (Use, non-empty implicit_defs), Materialize (Def).
@@ -815,8 +806,7 @@ public machine test_candidate_admission_derivation_and_apply_redensify(
     bufs: @mutable TestBufs
 )
     satisfies LiteralFoldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.removed[0u64] = 0u32;
     // 1. Select admitted pairs for EXACT_ADD | COMPARE.
     let keys: |drv|::ImmediateConstraintKeys = |drv|::ImmediateConstraintKeys {
@@ -1366,8 +1356,7 @@ public machine test_wired_all_literal_fold_entrypoints(
     bufs: @mutable TestBufs
 )
     satisfies LiteralFoldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let _s: @mutable [|ar|::RegUseSummary; 5] = @mutable bufs.summaries;
 
     // 1. actions_and_rewrite.omg (fail-closed empty summaries)
@@ -1393,8 +1382,7 @@ public machine test_apply_actions_heapsort_unsorted_40_actions_and_dup_refusal(
     bufs: @mutable TestBufs
 )
     satisfies LiteralFoldTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.removed[0u64] = 0u32;
     let keys: |drv|::ImmediateConstraintKeys = |drv|::ImmediateConstraintKeys {
         add_i64_immediate: 10u32,
@@ -1530,8 +1518,7 @@ public machine test_apply_actions_heapsort_unsorted_40_actions_and_dup_refusal(
         k: u64
     )
         requires k <= 40u64 && insts.length == 80u64 && ops.length == 160u64 && vregs.length == 81u64
-        terminates by 40u64 - k
-    {
+        terminates by 40u64 - k {
         transition k < 40u64 {
             false -> {},
             true -> {
@@ -1666,8 +1653,7 @@ public machine test_apply_actions_heapsort_unsorted_40_actions_and_dup_refusal(
         idx: u64
     )
         requires idx <= 40u64 && actions.length == 40u64
-        terminates by 40u64 - idx
-    {
+        terminates by 40u64 - idx {
         transition idx < 40u64 {
             false -> {},
             true -> {
@@ -1705,8 +1691,7 @@ public machine test_apply_actions_heapsort_unsorted_40_actions_and_dup_refusal(
     )
         requires k <= 40u64 && insts.length == 80u64 && vregs.length == 81u64 && rem_insts.length == 40u64 && rem_vregs.length == 40u64
         terminates by 40u64 - k
-        crashes? Trap
-    {
+        crashes? Trap {
         transition k < 40u64 {
             false -> {},
             true -> {

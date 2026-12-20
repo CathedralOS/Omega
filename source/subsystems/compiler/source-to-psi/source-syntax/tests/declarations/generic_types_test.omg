@@ -15,8 +15,7 @@ public trait GenericTypeTests {
 machine check(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match ok {
         true -> {},
         false -> {
@@ -27,8 +26,7 @@ machine check(
 
 public machine test_static_names_commit_the_qualifier_with_the_complete_path()
     satisfies GenericTypeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("data Envelope = | wire | :: Packet /* gap */ ::; use wire.omg;", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.tables.type_references.used == 0 && file.roots.qualifiers.used == 0);
@@ -51,8 +49,7 @@ public machine test_static_names_commit_the_qualifier_with_the_complete_path()
 
 public machine test_static_name_capacity_and_reuse()
     satisfies GenericTypeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("data Envelope = Packet::;", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.tables.type_references.used == 0);
@@ -83,8 +80,7 @@ public machine test_static_name_capacity_and_reuse()
         index: u64
     )
         requires index <= source.length
-        terminates by source.length - index
-    {
+        terminates by source.length - index {
         transition index < source.length {
             true -> {
                 let prefix: [u8; 14] = "data Row = Key";
@@ -102,8 +98,7 @@ public machine test_static_name_capacity_and_reuse()
 
 public machine test_type_nodes_fill_across_declarations()
     satisfies GenericTypeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|types|::TYPE_NODE_CAPACITY >= 768);
     // Each alias adds seven slices and one name. The last unit type
@@ -130,8 +125,7 @@ public machine test_type_nodes_fill_across_declarations()
     ) -> u64
         requires start <= output.length
         ensures result <= output.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0 {
             true -> start,
             false -> {
@@ -144,8 +138,7 @@ public machine test_type_nodes_fill_across_declarations()
 
 public machine test_nested_applications_keep_order_and_qualifiers()
     satisfies GenericTypeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "data Row = |p|::Map<'a, A, |p|::Vec<B>, Slice<C>, 42, true>; use p.omg;";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -174,8 +167,7 @@ public machine test_nested_applications_keep_order_and_qualifiers()
 
 public machine test_parenthesized_static_applications_keep_their_display_spelling()
     satisfies GenericTypeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     applied(@mutable file, "data Packet = Layout<(Selector::<Width>)>; use wire.omg;", 39, "Selector::<Width>", true);
     applied(@mutable file, "data Packet = Layout<(|wire|::Selector::<Width>::Value)>; use wire.omg;", 54, "|wire|::Selector::<Width>::Value", true);
@@ -204,8 +196,7 @@ public machine test_parenthesized_static_applications_keep_their_display_spellin
         expected: @[u8],
         borrowed: bool
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         check(|syntax|::parse_text(source, file) in |syntax|::ParseResult::Complete);
         let slot: u64 = file.roots.tables.type_references.used;
         let count: u64 = file.roots.tables.type_references.count;
@@ -235,8 +226,7 @@ public machine test_parenthesized_static_applications_keep_their_display_spellin
 
 public machine test_parenthesized_static_applications_restore_short_name_storage()
     satisfies GenericTypeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "data Packet = Layout<(Selector::<Width,Height>)>;";
     let expected: @[u8] = "Selector::<Width, Height>";
@@ -265,8 +255,7 @@ public machine test_parenthesized_static_applications_restore_short_name_storage
 
 public machine test_parenthesized_static_names_keep_paths_and_inner_spans()
     satisfies GenericTypeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "data Packet = Layout<(Limit), ((Limits /* gap */ ::Size)), (|wire|::Width), (Limits.maximum)>; use wire.omg;";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -296,8 +285,7 @@ public machine test_parenthesized_static_names_keep_paths_and_inner_spans()
 
 public machine test_qualified_static_arguments_distinguish_members_from_types()
     satisfies GenericTypeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "data Packet = Layout<|wire| /* gap */ ::Limits.maximum, |wire|::Byte, |wire|::Frame<u8>>; use wire.omg;";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -316,8 +304,7 @@ public machine test_qualified_static_arguments_distinguish_members_from_types()
 
 public machine test_selected_types_keep_applications_on_their_own_names()
     satisfies GenericTypeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "data Row = Pair<L, |p|::Visitor<'a, Context>::Group<U>::visit in D, R>; use p.omg;";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -381,8 +368,7 @@ public machine test_selected_types_keep_applications_on_their_own_names()
 
 public machine test_selected_types_use_type_argument_delimiters()
     satisfies GenericTypeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("data Step = Visitor<'a>::visit<Context>;", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.type_references.count == 1 && file.roots.tables.type_references.lifetime_count == 0);
@@ -408,8 +394,7 @@ public machine test_selected_types_use_type_argument_delimiters()
 
 public machine test_domain_chain_can_fill_the_constraint_page()
     satisfies GenericTypeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     mutable source: [u8; 8192];
     let prefix: u64 = |src|::append_bytes(@mutable source[..], 0, "data Packet { value: Payload in First");
@@ -445,8 +430,7 @@ public machine test_domain_chain_can_fill_the_constraint_page()
     ) -> u64
         requires start <= output.length
         ensures result <= output.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0 {
             true -> start,
             false -> {
@@ -459,8 +443,7 @@ public machine test_domain_chain_can_fill_the_constraint_page()
 
 public machine test_nested_domains_share_argument_storage()
     satisfies GenericTypeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "data A = T in D & E<B in F<1>, C> & G;";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -481,8 +464,7 @@ public machine test_nested_domains_share_argument_storage()
 
 public machine test_nested_domains_and_generics_keep_their_own_arguments()
     satisfies GenericTypeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "data A = Pair<L, T in D & E<B, U in F<Slice<C>>, V> & G, R>;";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -506,8 +488,7 @@ public machine test_nested_domains_and_generics_keep_their_own_arguments()
 
 public machine test_nested_type_arguments_keep_their_own_closing_handles()
     satisfies GenericTypeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "data Packet { value: Envelope<'request, Header, Slice<Buffer<'storage>>, Footer>; }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -545,8 +526,7 @@ public machine test_nested_type_arguments_keep_their_own_closing_handles()
 
 public machine test_argument_positions_and_failed_parse_reuse()
     satisfies GenericTypeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine f(x: @Pair<some A, T>) {}", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.type_references.nodes[0] in |types|::TypeReferenceNode::SomeOpening);
@@ -562,8 +542,7 @@ public machine test_argument_positions_and_failed_parse_reuse()
 
 public machine test_static_argument_expression_probe()
     satisfies GenericTypeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("data A = W<N.x, Box<1>>;", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.count == 3 && file.roots.tables.type_references.argument_count == 3);
@@ -583,8 +562,7 @@ public machine test_static_argument_expression_probe()
 
 public machine test_angles_close_lists_and_grouped_shifts_stay_operators()
     satisfies GenericTypeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("data A = Outer<Inner<N + 1>>;", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.type_references.argument_count == 2 && file.roots.tables.expressions.count == 3);
@@ -603,8 +581,7 @@ public machine test_angles_close_lists_and_grouped_shifts_stay_operators()
 
 public machine test_type_arguments_accumulate_across_declarations()
     satisfies GenericTypeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     mutable source: [u8; 4096];
     let used: u64 = write_aliases(@mutable source[..], 0, 65);
@@ -621,8 +598,7 @@ public machine test_type_arguments_accumulate_across_declarations()
     ) -> u64
         requires start <= out.length
         ensures result <= out.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0 {
             true -> start,
             false -> {
@@ -635,8 +611,7 @@ public machine test_type_arguments_accumulate_across_declarations()
 
 public machine test_equality_owns_type_operands()
     satisfies GenericTypeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine f<T>() requires T == Box<u8> /* suffix */ {}", @mutable file) in |syntax|::ParseResult::Complete);
     match file.roots.tables.expressions.nodes[1] {
@@ -655,8 +630,7 @@ public machine test_equality_owns_type_operands()
 
 public machine test_grouped_and_qualified_type_operands()
     satisfies GenericTypeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine f<T>() requires (Box<u8>) != T {}", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.nodes[0] in |values|::ExpressionNode::TypeExpression);
@@ -666,8 +640,7 @@ public machine test_grouped_and_qualified_type_operands()
 
 public machine test_type_operands_do_not_consume_comparisons()
     satisfies GenericTypeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine f<T>() requires T == call<u8>() {}", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("machine f<T>() requires T == f(Box<u8>) {}", @mutable file) in |syntax|::ParseResult::Parse);
@@ -678,8 +651,7 @@ public machine test_type_operands_do_not_consume_comparisons()
 
 public machine test_type_probe_leaves_range_and_case_facts()
     satisfies GenericTypeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("data D requires (self in D::A) || (self in D::B) { case A; case B; }", @mutable file) in |syntax|::ParseResult::Complete);
     check(|syntax|::parse_text("machine f(x: u64) terminates by x in 0..=10 {}", @mutable file) in |syntax|::ParseResult::Complete);

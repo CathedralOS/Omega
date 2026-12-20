@@ -122,8 +122,7 @@ machine collect_incoming_loop(
 ) -> IncomingResult
     requires idx <= edges.length
     requires out_len <= out_values.length
-    terminates by edges.length - idx
-{
+    terminates by edges.length - idx {
     match idx >= edges.length {
         true ->
             match out_len == 0u64 {
@@ -207,8 +206,7 @@ machine inspect_view_origins_loop(
     requires idx <= origins.length
     requires redirect_count <= idx
     requires ceiling_count <= idx
-    terminates by origins.length - idx
-{
+    terminates by origins.length - idx {
     match idx >= origins.length {
         true ->
             match !stays_on_container && (redirect_count > 0u64 || ceiling_count > 0u64) {
@@ -357,8 +355,7 @@ machine check_return_types_loop(
     idx: u64
 ) -> u32
     requires idx <= return_types.length
-    terminates by return_types.length - idx
-{
+    terminates by return_types.length - idx {
     match idx >= return_types.length {
         true -> ERR_OK,
         false ->

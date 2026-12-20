@@ -58,8 +58,7 @@ public machine lex_unit_reusing(
     machine first_token_offset(
         source: @[u8]
     ) -> u64
-        ensures result <= source.length
-    {
+        ensures result <= source.length {
         match source.length >= 3 && source[0] == 0xEF && source[1] == 0xBB && source[2] == 0xBF {
             true -> 3,
             false -> 0
@@ -77,8 +76,7 @@ public machine lex_unit_reusing(
         ends: u64
     ) -> LexResult
         requires position <= source.length, source.length <= 4294967295u64, index <= |tokens_ir|::COMPACT_MAX_TOKENS
-        terminates by |tokens_ir|::COMPACT_MAX_TOKENS - index
-    {
+        terminates by |tokens_ir|::COMPACT_MAX_TOKENS - index {
         transition {
             source.length >= 128u64 && position <= source.length - 128u64 && index < |tokens_ir|::COMPACT_MAX_TOKENS && |arm|::cpu_supports(|arm|::Feature::Neon) -> {
                 let bits: u64 = match ends == 0u64 {
@@ -112,8 +110,7 @@ public machine lex_unit_reusing(
         ends: u64
     ) -> LexResult
         requires source.length <= 4294967295u64, source.length >= 128u64, origin <= source.length - 128u64, origin + 63u64 <= source.length - 8u64, position <= source.length - 8u64, index <= |tokens_ir|::COMPACT_MAX_TOKENS
-        terminates by |tokens_ir|::COMPACT_MAX_TOKENS - index
-    {
+        terminates by |tokens_ir|::COMPACT_MAX_TOKENS - index {
         transition {
             index >= |tokens_ir|::COMPACT_MAX_TOKENS -> slow(source, position, tokens, index, 0u64),
             _ -> {
@@ -165,8 +162,7 @@ public machine lex_unit_reusing(
         ends: u64
     ) -> LexResult
         requires position < source.length, source.length <= 4294967295u64, index <= |tokens_ir|::COMPACT_MAX_TOKENS
-        terminates by |tokens_ir|::COMPACT_MAX_TOKENS - index
-    {
+        terminates by |tokens_ir|::COMPACT_MAX_TOKENS - index {
         let mask: u64 = match ends == 0u64 && |arm|::cpu_supports(|arm|::Feature::Neon) && source.length - position >= 64u64 {
             true -> |scan|::run_ends(source, position),
             false -> ends
@@ -4789,8 +4785,7 @@ machine secondary_kind(
     second: u8,
     width: u64
 ) -> u8
-    requires pos < source.length, source.length <= 4294967295u64, width < 64u64
-{
+    requires pos < source.length, source.length <= 4294967295u64, width < 64u64 {
     transition {
         first >= 48u8 && first <= 57u8 && width <= 3u64 && pos + width < source.length && source[pos + width] != 46u8 -> {
             let number: u8 = |tokens_ir|::INT_BASE + |tokens_ir|::NUM_BASE_DECIMAL * 4u8;
@@ -4829,8 +4824,7 @@ machine push(
     start: u64,
     end: u64
 ) -> LexResult
-    requires start <= 4294967295u64
-{
+    requires start <= 4294967295u64 {
     let ok: bool = |tokens_ir|::stream_push_raw(tokens, code, start as u32);
     LexResult {
         status: match ok {
@@ -4847,8 +4841,7 @@ machine scan_token(
     start: u64,
     tokens: @mutable |tokens_ir|::CompactTokenStream
 ) -> LexResult
-    requires start < source.length, source.length <= 4294967295u64
-{
+    requires start < source.length, source.length <= 4294967295u64 {
     let first: u8 = source[start];
     let byte_class: u8 = |tables|::BYTE_CLASS[first as u64];
     let position: u64 = start + 1u64;
@@ -4943,8 +4936,7 @@ machine whitespace_end(
 ) -> u64
     requires position <= source.length
     ensures result >= position, result <= source.length
-    terminates by source.length - position
-{
+    terminates by source.length - position {
     transition position < source.length && |tables|::BYTE_CLASS[source[position] as u64] == 2u8 {
         true -> whitespace_end(source, position + 1u64),
         false -> position
@@ -4956,8 +4948,7 @@ machine raw_quote_end(
     position: u64
 ) -> u64
     requires position <= source.length
-    terminates by source.length - position
-{
+    terminates by source.length - position {
     transition {
         position < source.length && source[position] == 35u8 -> raw_quote_end(source, position + 1u64),
         position < source.length && source[position] == 34u8 -> position + 1u64,
@@ -4970,8 +4961,7 @@ public machine block_comment_end(
     source: @[u8],
     position: u64
 ) -> u64
-    requires position >= 2u64, position <= source.length
-{
+    requires position >= 2u64, position <= source.length {
     nested(source, position, 1u64)
 
     machine nested(
@@ -4980,8 +4970,7 @@ public machine block_comment_end(
         depth: u64
     ) -> u64
         requires position <= source.length, depth <= position, depth > 0u64
-        terminates by source.length - position
-    {
+        terminates by source.length - position {
         let hit: u64 = |scan|::find_blk_cmt_stop_simd(source, position, source.length);
         transition hit < source.length && hit + 1u64 < source.length {
             false -> 0u64,
@@ -5013,8 +5002,7 @@ public machine error_message(
     error: LexResult,
     output: @mutable [u8]
 ) -> u64
-    ensures result <= output.length
-{
+    ensures result <= output.length {
     transition {
         error.status == OUTSIDE_LEXICAL_PROFILE -> |src|::append_bytes(output, 0, "token is not valid in Omega syntax"),
         error.status == UNTERMINATED_BLOCK_COMMENT -> |src|::append_bytes(output, 0, "unterminated block comment"),

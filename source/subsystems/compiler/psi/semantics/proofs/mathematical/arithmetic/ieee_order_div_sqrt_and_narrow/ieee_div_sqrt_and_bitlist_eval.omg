@@ -153,8 +153,7 @@ machine wrapping_shl_u64_loop(
     value: u64,
     remaining_shifts: u64
 ) -> u64
-    terminates by remaining_shifts
-{
+    terminates by remaining_shifts {
     match remaining_shifts == 0u64 {
         true -> value,
         false -> wrapping_shl_u64_loop(wrapping_shl1_u64(value), remaining_shifts - 1u64)
@@ -275,8 +274,7 @@ machine bit_len_u64_step(
     bits: u8,
     remaining: u8
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     match value == 0u64 || remaining == 0u8 {
         true -> bits,
         false ->
@@ -302,8 +300,7 @@ machine u128_div_rem_step(
     remainder: Uint128,
     remaining_steps: u8
 ) -> Uint128DivRem
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     match remaining_steps == 0u8 || bit_index >= 128u8 {
         true -> Uint128DivRem { ok: true, quotient: quotient, remainder: remainder },
         false -> {
@@ -373,8 +370,7 @@ machine u128_isqrt_step(
     current_root: u64,
     remaining_steps: u8
 ) -> u64
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     match remaining_steps == 0u8 || bit_index >= 64u8 {
         true -> current_root,
         false -> {

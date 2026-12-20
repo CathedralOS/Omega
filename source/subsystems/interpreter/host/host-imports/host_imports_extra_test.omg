@@ -22,8 +22,7 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     match condition {
         true -> {},
         false -> {
@@ -34,8 +33,7 @@ machine require_true(
 
 public machine test_sorted_structural_types_lookup()
     satisfies InterpreterHostImportsExtraTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Dense 1-based IDs hit the O(1) direct-slot fast path for interior elements.
     let dense_ids: [u64; 6] = [1u64, 2u64, 3u64, 4u64, 5u64, 6u64];
     let first_hit: |hid|::StructuralTypeLookupResult = |hid|::lookup_sorted_structural_type(@dense_ids[..], 1u64);
@@ -58,8 +56,7 @@ public machine test_sorted_structural_types_lookup()
 
 public machine test_boundary_selections_and_exact_foreign_call_policy()
     satisfies InterpreterHostImportsExtraTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Component foreign calls, internal boundaries, and AccessorScalarAccess are skipped.
     require_true(|hid|::classify_host_boundary_provision(|hid|::REALIZATION_COMPONENT_FOREIGN, false, false) == |hid|::SELECTION_SKIP);
     require_true(|hid|::classify_host_boundary_provision(|hid|::REALIZATION_NORMALIZED_FOREIGN_CALL, true, false) == |hid|::SELECTION_SKIP);
@@ -145,8 +142,7 @@ public machine test_boundary_selections_and_exact_foreign_call_policy()
 
 public machine test_c_library_symbol_matching_and_host_context()
     satisfies InterpreterHostImportsExtraTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|hid|::host_supplies_target(|hid|::DISPATCH_TARGET_LINUX_X64, |hid|::DISPATCH_TARGET_LINUX_X64));
     require_true(!|hid|::host_supplies_target(|hid|::DISPATCH_TARGET_LINUX_X64, |hid|::DISPATCH_TARGET_LINUX_ARM64));
     require_true(!|hid|::host_supplies_target(|hid|::DISPATCH_TARGET_WASM32_WASI, |hid|::DISPATCH_TARGET_WASM32_WASI));
@@ -287,8 +283,7 @@ public machine test_c_library_symbol_matching_and_host_context()
 
 public machine test_builtin_routing_and_priority_dispatch_table()
     satisfies InterpreterHostImportsExtraTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Builtin realization routing.
     let write_line: |hid|::BuiltinRoutingResult = |hid|::route_builtin_realization(|hid|::REALIZATION_LINUX_WRITE_LINE, true);
     require_true(write_line.route == |hid|::BUILTIN_ROUTE_BUFFERED_OUTPUT && write_line.output_kind == |hid|::OUTPUT_KIND_LINE);
@@ -421,8 +416,7 @@ machine fill_completed_shapes_loop(
 )
     requires step <= limit && limit <= 48u64
     crashes? Trap
-    terminates by limit - step
-{
+    terminates by limit - step {
     transition step == limit {
         true -> {},
         false -> {
@@ -442,8 +436,7 @@ machine verify_completed_shapes_loop(
 )
     requires step <= limit && limit <= 48u64
     crashes? Trap
-    terminates by limit - step
-{
+    terminates by limit - step {
     transition step == limit {
         true -> {},
         false -> {
@@ -458,8 +451,7 @@ machine verify_completed_shapes_loop(
 
 public machine test_completed_shape_table_rehash_and_overwrite()
     satisfies InterpreterHostImportsExtraTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable shapes: |nps|::CompletedShapeTable = |nps|::completed_shape_table_empty();
     fill_completed_shapes_loop(@mutable shapes, 0u64, 30u64);
     require_true(shapes.use_slots && shapes.entry_count == 30u64);
@@ -474,8 +466,7 @@ machine fill_original_homes_loop(
 )
     requires step <= limit && limit <= 48u64
     crashes? Trap
-    terminates by limit - step
-{
+    terminates by limit - step {
     transition step == limit {
         true -> {},
         false -> {
@@ -495,8 +486,7 @@ machine verify_original_homes_loop(
 )
     requires step <= limit && limit <= 48u64
     crashes? Trap
-    terminates by limit - step
-{
+    terminates by limit - step {
     transition step == limit {
         true -> {},
         false -> {
@@ -511,8 +501,7 @@ machine verify_original_homes_loop(
 
 public machine test_original_home_table_rehash_and_overwrite()
     satisfies InterpreterHostImportsExtraTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable homes: |npoh|::OriginalHomeTable = |npoh|::original_home_table_empty();
     fill_original_homes_loop(@mutable homes, 0u64, 30u64);
     require_true(homes.use_slots && homes.entry_count == 30u64);
@@ -522,8 +511,7 @@ public machine test_original_home_table_rehash_and_overwrite()
 
 public machine test_host_imports_dispatch_fail_closed()
     satisfies InterpreterHostImportsExtraTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Unknown filesystem_kind fails closed.
     let bad_ctx: |hid|::HostContextInitResult = |hid|::validate_host_context_init(99u8, false, false);
     require_true(bad_ctx.status == |hid|::HOST_CONTEXT_ERR_INVALID_FILESYSTEM_KIND);
@@ -568,8 +556,7 @@ public machine test_host_imports_dispatch_fail_closed()
 
 public machine test_linux_topology_allowlist_and_fd_slots()
     satisfies InterpreterHostImportsExtraTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Exact sysfs CPU topology paths accepted.
     require_true(|topo|::is_allowed_linux_cpu_topology_path("/sys/devices/system/cpu/online"));
     require_true(|topo|::is_allowed_linux_cpu_topology_path("/sys/devices/system/cpu/cpu0/topology/thread_siblings_list"));
@@ -634,8 +621,7 @@ public machine test_linux_topology_allowlist_and_fd_slots()
 
 public machine test_hosted_process_identity_getpid_admission()
     satisfies InterpreterHostImportsExtraTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Windows PE msvcrt.dll::_getpid () -> i32 admits on matching host.
     require_true(|proc|::admit_hosted_process_identity_import(
         |proc|::HOST_PROC_TARGET_WINDOWS_X64,
@@ -717,8 +703,7 @@ public machine test_hosted_process_identity_getpid_admission()
 
 public machine test_windows_stdio_and_adapter_synchronization_classification()
     satisfies InterpreterHostImportsExtraTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. `windows_stdio_uses_host_descriptor` distinguishes captured/private state from live descriptor I/O (#19941).
     require_true(!|fs_stdio|::windows_stdio_uses_host_descriptor(|fs_stdio|::WINDOWS_STDIO_OP_WRITE_FILE, false));
     require_true(|fs_stdio|::windows_stdio_uses_host_descriptor(|fs_stdio|::WINDOWS_STDIO_OP_WRITE_FILE, true));
@@ -763,8 +748,7 @@ public machine test_windows_stdio_and_adapter_synchronization_classification()
 
 public machine test_serial_resolution_and_row_allowlist()
     satisfies InterpreterHostImportsExtraTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Exhaustive sweep of `resolution_valid` across all 256 fact values for host (0) and guest (u64::MAX) targets.
     verify_resolution_sweep(0u64);
 
@@ -810,8 +794,7 @@ public machine test_serial_resolution_and_row_allowlist()
     )
         requires fact_u64 <= 256u64
         terminates by 256u64 - fact_u64
-        crashes? Trap
-    {
+        crashes? Trap {
         match fact_u64 == 256u64 {
             true -> {},
             false -> {
@@ -829,8 +812,7 @@ public machine test_serial_resolution_and_row_allowlist()
 
 public machine test_serial_projection_sparse_cycles_and_live_catalog()
     satisfies InterpreterHostImportsExtraTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let max_u64: u64 = 18446744073709551615u64;
     let empty_cat: [u64; 0] = [];
     mutable id_slots: [|ser|::IdSlot; 4];
@@ -1069,8 +1051,7 @@ public machine test_serial_projection_sparse_cycles_and_live_catalog()
 
 public machine test_program_launch_grant_search_pin_writeback_and_outcomes()
     satisfies InterpreterHostImportsExtraTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. search_grant_path: endpoint fast paths, interior bsearch, insertion points.
     // Pool: "/bin/a" (0..6), "/bin/c" (6..12), "/bin/e" (12..18), "/bin/g" (18..24)
     let pool: @[u8] = "/bin/a/bin/c/bin/e/bin/g";
@@ -1381,8 +1362,7 @@ public machine test_program_launch_grant_search_pin_writeback_and_outcomes()
 
 public machine test_macos_gui_symbol_selection_and_admission()
     satisfies InterpreterHostImportsExtraTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Exact Mach-O dylib/framework symbol selection (mirrors Rust unit test).
     require_true(|mgui|::select_macos_gui_symbol(
         |mgui|::MACOS_TARGET_ARM64,
@@ -1611,8 +1591,7 @@ public machine test_macos_gui_symbol_selection_and_admission()
 
 public machine test_macos_gui_execution_slot_and_operand_validation()
     satisfies InterpreterHostImportsExtraTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let u64_op: |mgui|::MacosScalarOperand = |mgui|::MacosScalarOperand {
         kind: |mgui|::MACOS_SCALAR_U64,
         is_unsigned_int: true,
@@ -1689,8 +1668,7 @@ public machine test_macos_gui_execution_slot_and_operand_validation()
 
 public machine test_clock_admission_selection_and_live_host_policy()
     satisfies InterpreterHostImportsExtraTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Syscall, Darwin Mach-O, and Windows PE selection (mirrors clock/{admission,windows}.rs).
     let lx_ts: |clk|::ClockSelectResult = |clk|::select_clock_implementation(true, |clk|::CLOCK_TARGET_LINUX_X64, 228u64, |clk|::CLOCK_LOCATOR_NONE, "", "");
     require_true(lx_ts.matched && lx_ts.namespace == |clk|::CLOCK_NAMESPACE_LINUX && lx_ts.implementation == |clk|::CLOCK_IMPL_READ_TIMESPEC);
@@ -1828,8 +1806,7 @@ public machine test_clock_admission_selection_and_live_host_policy()
 
 public machine test_clock_selector_poll_timespec_and_windows_word_codecs()
     satisfies InterpreterHostImportsExtraTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Selector extraction preserves negative i32 bit patterns (mirrors clock.rs test).
     let neg_sel: |clk|::ClockSelectorExtractResult = |clk|::extract_clock_selector_bits(1u64, true, true, true, -1i64, 0u64);
     require_true(neg_sel.ok && neg_sel.selector_bits == 4294967295u64);
@@ -1939,8 +1916,7 @@ public machine test_clock_selector_poll_timespec_and_windows_word_codecs()
 
 public machine test_topology_admission_and_sysctl_codecs()
     satisfies InterpreterHostImportsExtraTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Operation selection across Darwin Mach-O, Linux ELF versioned (x64 & arm64), and Windows PE.
     require_true(|topo|::select_topology_operation(
         |topo|::TOPO_TARGET_MACOS_ARM64,
@@ -2068,8 +2044,7 @@ public machine test_topology_admission_and_sysctl_codecs()
 
 public machine test_wasm_intrinsic_admission_containment_and_buffers()
     satisfies InterpreterHostImportsExtraTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let grow_scalars: [u8; 1] = [|topo|::TOPO_SCALAR_U64];
     let grow_res: |topo|::WasmIntrinsicAdmitResult = |topo|::admit_wasm_intrinsic(
         "WasmMemory::grow_pages",
@@ -2145,8 +2120,7 @@ public machine test_wasm_intrinsic_admission_containment_and_buffers()
 
 public machine test_wasi_preview2_op_selection_and_return_codecs()
     satisfies InterpreterHostImportsExtraTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Representative module/name routing across all WASI Preview 2 + CABI memory interfaces.
     require_true(|wp2|::select_wasi_preview2_operation("__omega_cabi_mem", "read_u32") == |wp2|::WASI_P2_OP_CABI_READ_U32);
     require_true(|wp2|::select_wasi_preview2_operation("__omega_cabi_mem", "copy_bytes") == |wp2|::WASI_P2_OP_CABI_COPY_BYTES);
@@ -2202,8 +2176,7 @@ public machine test_wasi_preview2_op_selection_and_return_codecs()
 
 public machine test_wasi_preview1_and_wasm_host_normalization()
     satisfies InterpreterHostImportsExtraTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. WasmImportAdapter admission & synchronization classification (mirrors wasm/mod.rs unit test).
     let p1_read: |wp1|::WasmImportAdmitResult = |wp1|::admit_wasm_import_locator(true, true, "wasi_snapshot_preview1", "fd_read");
     require_true(p1_read.matched && p1_read.import_kind == |wp1|::WASM_IMPORT_KIND_WASI_P1 && p1_read.op == |wp1|::WASI_P1_OP_FD_READ && p1_read.synchronization == |wp1|::WASM_SYNC_DESCRIPTOR);
@@ -2258,8 +2231,7 @@ public machine test_wasi_preview1_and_wasm_host_normalization()
 
 public machine test_windows_network_and_gui_admission_and_helpers()
     satisfies InterpreterHostImportsExtraTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Windows GUI PE export selection (mirrors windows_gui.rs unit test).
     require_true(|wng|::select_windows_gui_operation(true, "user32.dll", "CreateWindowExA") == |wng|::WINDOWS_GUI_OP_CREATE_WINDOW_EX_A);
     require_true(|wng|::select_windows_gui_operation(true, "gdi32.dll", "StretchDIBits") == |wng|::WINDOWS_GUI_OP_STRETCH_DI_BITS);
@@ -2363,8 +2335,7 @@ public machine test_windows_network_and_gui_admission_and_helpers()
 
 public machine test_process_identity_and_cmdline_admission_and_codecs()
     satisfies InterpreterHostImportsExtraTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Linux process identity syscall admission (mirrors process.rs unit tests).
     let empty_u8: [u8; 0] = [];
     let getpid_ok: |proc|::ProcessAdmitResult = |proc|::admit_linux_process_identity_import(
@@ -2542,8 +2513,7 @@ public machine test_process_identity_and_cmdline_admission_and_codecs()
 
 public machine test_windows_stdio_and_descriptor_io_admission()
     satisfies InterpreterHostImportsExtraTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Canonical Core stdio service identity classification (mirrors windows_stdio.rs unit test).
     require_true(|fs_stdio|::classify_canonical_stdio_service(
         "trait-application(declaration(nominal\\(toolchain-owner\\,path\\(StandardInput\\)\\)),arguments(),lifetimes())",
@@ -2670,8 +2640,7 @@ machine fill_repeating_a_slash_loop(
     pos: u64
 )
     requires pos <= buf.length
-    terminates by buf.length - pos
-{
+    terminates by buf.length - pos {
     transition (pos >= buf.length) {
         true -> {},
         false -> {
@@ -2686,8 +2655,7 @@ machine fill_repeating_a_slash_loop(
 
 public machine test_wasi_rel_path_normalize_with_scratch_exceeds_64_segments()
     satisfies InterpreterHostImportsExtraTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 71 "a/" segments (142 bytes) + "x/../z" (6 bytes) -> peak depth 72, normalized length 144 ("/a" * 71 + "/z").
     mutable deep_raw: [u8; 148];
     fill_repeating_a_slash_loop(@mutable deep_raw[0..142], 0u64);

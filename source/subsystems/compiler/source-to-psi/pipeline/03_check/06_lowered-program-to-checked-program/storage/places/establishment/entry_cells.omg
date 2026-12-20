@@ -75,8 +75,7 @@ machine scan_crossings_step(
 ) -> CrossingSummary
     requires count <= steps.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false ->
             CrossingSummary {
@@ -163,8 +162,7 @@ machine all_writes_strictly_later_step(
     idx: u64
 ) -> bool
     requires idx <= writes.length
-    terminates by writes.length - idx
-{
+    terminates by writes.length - idx {
     match idx < writes.length {
         false -> true,
         true -> {

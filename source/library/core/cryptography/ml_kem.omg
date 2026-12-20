@@ -38,8 +38,7 @@ machine add_mod_q(
 ) -> u32
     requires left < 3329u32 && right < 3329u32
     ensures result < 3329u32
-    reaches none
-{
+    reaches none {
     let sum: u32 = left + right;
     match sum >= 3329u32 {
         true -> sum - 3329u32,
@@ -53,8 +52,7 @@ machine sub_mod_q(
 ) -> u32
     requires left < 3329u32 && right < 3329u32
     ensures result < 3329u32
-    reaches none
-{
+    reaches none {
     match left >= right {
         true -> left - right,
         false -> 3329u32 - (right - left)
@@ -67,8 +65,7 @@ machine mul_mod_q(
 ) -> u32
     requires left < 3329u32 && right < 3329u32
     ensures result < 3329u32
-    reaches none
-{
+    reaches none {
     (left * right) % 3329u32
 }
 
@@ -77,8 +74,7 @@ machine bit_rev7(
 ) -> u64
     requires value < 128u64
     ensures result < 128u64
-    reaches none
-{
+    reaches none {
     let b0: u64 = (value & 1u64) << 6u64;
     let b1: u64 = ((value >> 1u64) & 1u64) << 5u64;
     let b2: u64 = ((value >> 2u64) & 1u64) << 4u64;
@@ -94,8 +90,7 @@ machine pow_zeta(
 ) -> u32
     requires exponent < 256u64
     ensures result < 3329u32
-    reaches none
-{
+    reaches none {
     pow_loop(1u32, 17u32, exponent, 0u64)
 
     machine pow_loop(
@@ -107,8 +102,7 @@ machine pow_zeta(
         requires accumulator < 3329u32 && base < 3329u32 && step_index <= 8u64
         ensures result < 3329u32
         reaches none
-        terminates by step_index -> |nat|::Nat::IncreasingTo(8u64)
-    {
+        terminates by step_index -> |nat|::Nat::IncreasingTo(8u64) {
         transition step_index < 8u64 {
             true -> {
                 let next_acc: u32 = match (remaining & 1u64) == 1u64 {
@@ -125,8 +119,7 @@ machine pow_zeta(
 
 machine init_ntt_tables(
 ) -> NttTables
-    reaches none
-{
+    reaches none {
     mutable tables: NttTables;
     fill_loop(@mutable tables, 0u64);
     tables
@@ -137,8 +130,7 @@ machine init_ntt_tables(
     )
         requires entry_index <= 128u64
         reaches none
-        terminates by entry_index -> |nat|::Nat::IncreasingTo(128u64)
-    {
+        terminates by entry_index -> |nat|::Nat::IncreasingTo(128u64) {
         transition entry_index < 128u64 {
             true -> {
                 let reversed: u64 = bit_rev7(entry_index);
@@ -154,8 +146,7 @@ machine init_ntt_tables(
 machine zero_poly(
     poly: @mutable Poly
 )
-    reaches none
-{
+    reaches none {
     clear_loop(poly, 0u64)
 
     machine clear_loop(
@@ -164,8 +155,7 @@ machine zero_poly(
     )
         requires coeff_index <= 256u64
         reaches none
-        terminates by coeff_index -> |nat|::Nat::IncreasingTo(256u64)
-    {
+        terminates by coeff_index -> |nat|::Nat::IncreasingTo(256u64) {
         transition coeff_index < 256u64 {
             true -> {
                 poly.coeffs[coeff_index] = 0u16;
@@ -181,8 +171,7 @@ machine poly_add(
     right: @Poly,
     output: @mutable Poly
 )
-    reaches none
-{
+    reaches none {
     add_loop(left, right, output, 0u64)
 
     machine add_loop(
@@ -193,8 +182,7 @@ machine poly_add(
     )
         requires coeff_index <= 256u64
         reaches none
-        terminates by coeff_index -> |nat|::Nat::IncreasingTo(256u64)
-    {
+        terminates by coeff_index -> |nat|::Nat::IncreasingTo(256u64) {
         transition coeff_index < 256u64 {
             true -> {
                 let a: u32 = (left.coeffs[coeff_index] as u32) % 3329u32;
@@ -212,8 +200,7 @@ machine poly_sub(
     right: @Poly,
     output: @mutable Poly
 )
-    reaches none
-{
+    reaches none {
     sub_loop(left, right, output, 0u64)
 
     machine sub_loop(
@@ -224,8 +211,7 @@ machine poly_sub(
     )
         requires coeff_index <= 256u64
         reaches none
-        terminates by coeff_index -> |nat|::Nat::IncreasingTo(256u64)
-    {
+        terminates by coeff_index -> |nat|::Nat::IncreasingTo(256u64) {
         transition coeff_index < 256u64 {
             true -> {
                 let a: u32 = (left.coeffs[coeff_index] as u32) % 3329u32;
@@ -243,8 +229,7 @@ machine ntt(
     poly: @mutable Poly,
     tables: @NttTables
 )
-    reaches none
-{
+    reaches none {
     layer_loop(poly, tables, 128u64, 1u64, 0u64)
 
     machine layer_loop(
@@ -256,8 +241,7 @@ machine ntt(
     )
         requires half_len >= 1u64 && half_len <= 128u64 && zeta_cursor <= 128u64 && layer_index <= 7u64
         reaches none
-        terminates by layer_index -> |nat|::Nat::IncreasingTo(7u64)
-    {
+        terminates by layer_index -> |nat|::Nat::IncreasingTo(7u64) {
         transition layer_index < 7u64 && half_len >= 2u64 {
             true -> {
                 let next_cursor: u64 = block_loop(poly, tables, half_len, 0u64, zeta_cursor, 128u64);
@@ -278,8 +262,7 @@ machine ntt(
         requires half_len >= 2u64 && half_len <= 128u64 && start <= 256u64 && zeta_cursor <= 128u64
         ensures result <= 128u64
         reaches none
-        terminates by fuel
-    {
+        terminates by fuel {
         let step: u64 = half_len + half_len;
         transition fuel > 0u64 && start + step <= 256u64 && zeta_cursor < 128u64 {
             true -> {
@@ -300,8 +283,7 @@ machine ntt(
     )
         requires start <= 256u64 && half_len <= 128u64 && start + half_len + half_len <= 256u64 && offset <= half_len && zeta < 3329u32
         reaches none
-        terminates by half_len - offset
-    {
+        terminates by half_len - offset {
         transition offset < half_len {
             true -> {
                 let lo_index: u64 = start + offset;
@@ -328,8 +310,7 @@ machine inv_ntt(
     poly: @mutable Poly,
     tables: @NttTables
 )
-    reaches none
-{
+    reaches none {
     layer_loop(poly, tables, 2u64, 127u64, 0u64);
     scale_loop(poly, 0u64)
 
@@ -342,8 +323,7 @@ machine inv_ntt(
     )
         requires half_len >= 2u64 && half_len <= 256u64 && zeta_cursor < 128u64 && layer_index <= 7u64
         reaches none
-        terminates by layer_index -> |nat|::Nat::IncreasingTo(7u64)
-    {
+        terminates by layer_index -> |nat|::Nat::IncreasingTo(7u64) {
         transition layer_index < 7u64 && half_len <= 128u64 {
             true -> {
                 let next_cursor: u64 = block_loop(poly, tables, half_len, 0u64, zeta_cursor, 128u64);
@@ -364,8 +344,7 @@ machine inv_ntt(
         requires half_len >= 2u64 && half_len <= 128u64 && start <= 256u64 && zeta_cursor < 128u64
         ensures result < 128u64
         reaches none
-        terminates by fuel
-    {
+        terminates by fuel {
         let step: u64 = half_len + half_len;
         transition fuel > 0u64 && start + step <= 256u64 {
             true -> {
@@ -390,8 +369,7 @@ machine inv_ntt(
     )
         requires start <= 256u64 && half_len <= 128u64 && start + half_len + half_len <= 256u64 && offset <= half_len && zeta < 3329u32
         reaches none
-        terminates by half_len - offset
-    {
+        terminates by half_len - offset {
         transition offset < half_len {
             true -> {
                 let lo_index: u64 = start + offset;
@@ -417,8 +395,7 @@ machine inv_ntt(
     )
         requires coeff_index <= 256u64
         reaches none
-        terminates by coeff_index -> |nat|::Nat::IncreasingTo(256u64)
-    {
+        terminates by coeff_index -> |nat|::Nat::IncreasingTo(256u64) {
         transition coeff_index < 256u64 {
             true -> {
                 let value: u32 = (poly.coeffs[coeff_index] as u32) % 3329u32;
@@ -437,8 +414,7 @@ machine ntt_mul_accumulate(
     tables: @NttTables,
     accumulator: @mutable Poly
 )
-    reaches none
-{
+    reaches none {
     pair_loop(left, right, tables, accumulator, 0u64)
 
     machine pair_loop(
@@ -450,8 +426,7 @@ machine ntt_mul_accumulate(
     )
         requires pair_index <= 128u64
         reaches none
-        terminates by pair_index -> |nat|::Nat::IncreasingTo(128u64)
-    {
+        terminates by pair_index -> |nat|::Nat::IncreasingTo(128u64) {
         transition pair_index < 128u64 {
             true -> {
                 let idx0: u64 = 2u64 * pair_index;
@@ -483,8 +458,7 @@ machine sample_ntt(
 )
     requires rho.length == 32u64
     reaches none
-    terminates?
-{
+    terminates? {
     mutable sponge: |sha3|::Sponge = |sha3|::init_shake128();
     |sha3|::absorb(@mutable sponge, rho);
     |sha3|::absorb_byte(@mutable sponge, byte0);
@@ -499,8 +473,7 @@ machine sample_ntt(
     )
         requires sponge.rate > 0u64 && sponge.rate <= 200u64 && sponge.position <= sponge.rate && sponge.squeezing && filled <= 256u64
         reaches none
-        terminates?
-    {
+        terminates? {
         transition filled < 256u64 {
             true -> {
                 let first: u32 = |sha3|::squeeze_byte(sponge) as u32;
@@ -536,8 +509,7 @@ machine sample_poly_cbd2(
     output: @mutable Poly
 )
     requires sigma.length == 32u64
-    reaches none
-{
+    reaches none {
     mutable sponge: |sha3|::Sponge = |sha3|::init_shake256();
     |sha3|::absorb(@mutable sponge, sigma);
     |sha3|::absorb_byte(@mutable sponge, nonce);
@@ -553,8 +525,7 @@ machine sample_poly_cbd2(
     )
         requires pair_index <= 128u64
         reaches none
-        terminates by pair_index -> |nat|::Nat::IncreasingTo(128u64)
-    {
+        terminates by pair_index -> |nat|::Nat::IncreasingTo(128u64) {
         transition pair_index < 128u64 {
             true -> {
                 let raw: u32 = prf_bytes[pair_index] as u32;
@@ -577,8 +548,7 @@ machine compress_1(
 ) -> u32
     requires coeff < 3329u32
     ensures result < 2u32
-    reaches none
-{
+    reaches none {
     ((coeff * 4u32 + 3329u32) / 6658u32) & 1u32
 }
 
@@ -587,8 +557,7 @@ machine compress_4(
 ) -> u32
     requires coeff < 3329u32
     ensures result < 16u32
-    reaches none
-{
+    reaches none {
     ((coeff * 32u32 + 3329u32) / 6658u32) & 15u32
 }
 
@@ -597,16 +566,14 @@ machine compress_10(
 ) -> u32
     requires coeff < 3329u32
     ensures result < 1024u32
-    reaches none
-{
+    reaches none {
     ((coeff * 2048u32 + 3329u32) / 6658u32) & 1023u32
 }
 
 machine decompress_1(
     encoded: u32
 ) -> u16
-    reaches none
-{
+    reaches none {
     match (encoded & 1u32) == 1u32 {
         true -> 1665u16,
         false -> 0u16
@@ -616,8 +583,7 @@ machine decompress_1(
 machine decompress_4(
     encoded: u32
 ) -> u16
-    reaches none
-{
+    reaches none {
     let clamped: u32 = encoded & 15u32;
     (((clamped * 3329u32 + 8u32) >> 4u32) % 3329u32) as u16
 }
@@ -625,8 +591,7 @@ machine decompress_4(
 machine decompress_10(
     encoded: u32
 ) -> u16
-    reaches none
-{
+    reaches none {
     let clamped: u32 = encoded & 1023u32;
     (((clamped * 3329u32 + 512u32) >> 10u32) % 3329u32) as u16
 }
@@ -637,8 +602,7 @@ machine byte_encode_12(
     output: @mutable [u8]
 )
     requires output.length == 384u64
-    reaches none
-{
+    reaches none {
     pack_loop(poly, output, 0u64)
 
     machine pack_loop(
@@ -648,8 +612,7 @@ machine byte_encode_12(
     )
         requires output.length == 384u64 && pair_index <= 128u64
         reaches none
-        terminates by pair_index -> |nat|::Nat::IncreasingTo(128u64)
-    {
+        terminates by pair_index -> |nat|::Nat::IncreasingTo(128u64) {
         transition pair_index < 128u64 {
             true -> {
                 let c0: u32 = (poly.coeffs[2u64 * pair_index] as u32) % 3329u32;
@@ -672,8 +635,7 @@ machine byte_decode_12(
     strict_modulus: bool
 ) -> bool
     requires input.length == 384u64
-    reaches none
-{
+    reaches none {
     unpack_loop(input, poly, strict_modulus, 0u64, true)
 
     machine unpack_loop(
@@ -685,8 +647,7 @@ machine byte_decode_12(
     ) -> bool
         requires input.length == 384u64 && pair_index <= 128u64
         reaches none
-        terminates by pair_index -> |nat|::Nat::IncreasingTo(128u64)
-    {
+        terminates by pair_index -> |nat|::Nat::IncreasingTo(128u64) {
         transition pair_index < 128u64 {
             true -> {
                 let in_pos: u64 = 3u64 * pair_index;
@@ -711,8 +672,7 @@ machine encode_compressed_10(
     output: @mutable [u8]
 )
     requires output.length == 320u64
-    reaches none
-{
+    reaches none {
     pack_loop(poly, output, 0u64)
 
     machine pack_loop(
@@ -722,8 +682,7 @@ machine encode_compressed_10(
     )
         requires output.length == 320u64 && group_index <= 64u64
         reaches none
-        terminates by group_index -> |nat|::Nat::IncreasingTo(64u64)
-    {
+        terminates by group_index -> |nat|::Nat::IncreasingTo(64u64) {
         transition group_index < 64u64 {
             true -> {
                 let base_c: u64 = 4u64 * group_index;
@@ -750,8 +709,7 @@ machine decode_decompressed_10(
     poly: @mutable Poly
 )
     requires input.length == 320u64
-    reaches none
-{
+    reaches none {
     unpack_loop(input, poly, 0u64)
 
     machine unpack_loop(
@@ -761,8 +719,7 @@ machine decode_decompressed_10(
     )
         requires input.length == 320u64 && group_index <= 64u64
         reaches none
-        terminates by group_index -> |nat|::Nat::IncreasingTo(64u64)
-    {
+        terminates by group_index -> |nat|::Nat::IncreasingTo(64u64) {
         transition group_index < 64u64 {
             true -> {
                 let in_pos: u64 = 5u64 * group_index;
@@ -793,8 +750,7 @@ machine encode_compressed_4(
     output: @mutable [u8]
 )
     requires output.length == 128u64
-    reaches none
-{
+    reaches none {
     pack_loop(poly, output, 0u64)
 
     machine pack_loop(
@@ -804,8 +760,7 @@ machine encode_compressed_4(
     )
         requires output.length == 128u64 && pair_index <= 128u64
         reaches none
-        terminates by pair_index -> |nat|::Nat::IncreasingTo(128u64)
-    {
+        terminates by pair_index -> |nat|::Nat::IncreasingTo(128u64) {
         transition pair_index < 128u64 {
             true -> {
                 let t0: u32 = compress_4((poly.coeffs[2u64 * pair_index] as u32) % 3329u32);
@@ -824,8 +779,7 @@ machine decode_decompressed_4(
     poly: @mutable Poly
 )
     requires input.length == 128u64
-    reaches none
-{
+    reaches none {
     unpack_loop(input, poly, 0u64)
 
     machine unpack_loop(
@@ -835,8 +789,7 @@ machine decode_decompressed_4(
     )
         requires input.length == 128u64 && pair_index <= 128u64
         reaches none
-        terminates by pair_index -> |nat|::Nat::IncreasingTo(128u64)
-    {
+        terminates by pair_index -> |nat|::Nat::IncreasingTo(128u64) {
         transition pair_index < 128u64 {
             true -> {
                 let raw: u32 = input[pair_index] as u32;
@@ -855,8 +808,7 @@ machine decode_message_poly(
     poly: @mutable Poly
 )
     requires message.length == 32u64
-    reaches none
-{
+    reaches none {
     byte_loop(message, poly, 0u64)
 
     machine byte_loop(
@@ -866,8 +818,7 @@ machine decode_message_poly(
     )
         requires message.length == 32u64 && byte_index <= 32u64
         reaches none
-        terminates by byte_index -> |nat|::Nat::IncreasingTo(32u64)
-    {
+        terminates by byte_index -> |nat|::Nat::IncreasingTo(32u64) {
         transition byte_index < 32u64 {
             true -> {
                 bit_loop(message[byte_index], poly, byte_index * 8u64, 0u64);
@@ -885,8 +836,7 @@ machine decode_message_poly(
     )
         requires base_coeff <= 248u64 && bit_index <= 8u64
         reaches none
-        terminates by bit_index -> |nat|::Nat::IncreasingTo(8u64)
-    {
+        terminates by bit_index -> |nat|::Nat::IncreasingTo(8u64) {
         transition bit_index < 8u64 {
             true -> {
                 let bit: u32 = ((byte_value as u32) >>(bit_index as u32)) & 1u32;
@@ -903,8 +853,7 @@ machine encode_message_poly(
     poly: @Poly,
     message: @mutable [u8; 32]
 )
-    reaches none
-{
+    reaches none {
     byte_loop(poly, message, 0u64)
 
     machine byte_loop(
@@ -914,8 +863,7 @@ machine encode_message_poly(
     )
         requires byte_index <= 32u64
         reaches none
-        terminates by byte_index -> |nat|::Nat::IncreasingTo(32u64)
-    {
+        terminates by byte_index -> |nat|::Nat::IncreasingTo(32u64) {
         transition byte_index < 32u64 {
             true -> {
                 message[byte_index] = pack_byte(poly, byte_index * 8u64, 0u64, 0u32);
@@ -933,8 +881,7 @@ machine encode_message_poly(
     ) -> u8
         requires base_coeff <= 248u64 && bit_index <= 8u64
         reaches none
-        terminates by bit_index -> |nat|::Nat::IncreasingTo(8u64)
-    {
+        terminates by bit_index -> |nat|::Nat::IncreasingTo(8u64) {
         transition bit_index < 8u64 {
             true -> {
                 let bit: u32 = compress_1((poly.coeffs[base_coeff + bit_index] as u32) % 3329u32);
@@ -953,8 +900,7 @@ machine copy_bytes(
     count: u64
 )
     requires src_offset <= source.length && source.length - src_offset >= count && dst_offset <= destination.length && destination.length - dst_offset >= count
-    reaches none
-{
+    reaches none {
     copy_loop(source, src_offset, destination, dst_offset, count, 0u64)
 
     machine copy_loop(
@@ -971,8 +917,7 @@ machine copy_bytes(
             && destination.length - dst_offset >= count
             && byte_index <= count
         reaches none
-        terminates by count - byte_index
-    {
+        terminates by count - byte_index {
         transition byte_index < count {
             true -> {
                 destination[dst_offset + byte_index] = source[src_offset + byte_index];
@@ -992,8 +937,7 @@ machine slices_diff_mask(
     count: u64
 ) -> u8
     requires left_offset <= left.length && left.length - left_offset >= count && right_offset <= right.length && right.length - right_offset >= count
-    reaches none
-{
+    reaches none {
     diff_loop(left, left_offset, right, right_offset, count, 0u64, 0u8)
 
     machine diff_loop(
@@ -1011,8 +955,7 @@ machine slices_diff_mask(
             && right.length - right_offset >= count
             && byte_index <= count
         reaches none
-        terminates by count - byte_index
-    {
+        terminates by count - byte_index {
         transition byte_index < count {
             true -> {
                 let diff: u8 = left[left_offset + byte_index] ^ right[right_offset + byte_index];
@@ -1031,8 +974,7 @@ machine k_pke_keygen(
     dk_pke: @mutable [u8; 1152]
 )
     reaches none
-    terminates?
-{
+    terminates? {
     // (rho, sigma) = G(d || k) where k = 3 for ML-KEM-768.
     mutable g_input: [u8; 33];
     copy_bytes(@seed_d[..], 0u64, @mutable g_input[..], 0u64, 32u64);
@@ -1082,8 +1024,7 @@ machine k_pke_keygen(
     )
         requires rho.length == 32u64 && row_index <= 3u64
         reaches none
-        terminates?
-    {
+        terminates? {
         transition row_index < 3u64 {
             true -> {
                 zero_poly(@mutable t_vec.polys[row_index]);
@@ -1108,8 +1049,7 @@ machine k_pke_keygen(
     )
         requires rho.length == 32u64 && row_index < 3u64 && col_index <= 3u64
         reaches none
-        terminates?
-    {
+        terminates? {
         transition col_index < 3u64 {
             true -> {
                 sample_ntt(rho, col_index as u8, row_index as u8, a_entry);
@@ -1132,8 +1072,7 @@ machine k_pke_encrypt(
 ) -> bool
     requires ek_pke.length == 1184u64 && message.length == 32u64 && randomness.length == 32u64
     reaches none
-    terminates?
-{
+    terminates? {
     mutable t_vec: PolyVec;
     let ok0: bool = byte_decode_12(ek_pke[0..384], @mutable t_vec.polys[0], true);
     let ok1: bool = byte_decode_12(ek_pke[384..768], @mutable t_vec.polys[1], true);
@@ -1194,8 +1133,7 @@ machine k_pke_encrypt(
     )
         requires rho.length == 32u64 && row_index <= 3u64
         reaches none
-        terminates?
-    {
+        terminates? {
         transition row_index < 3u64 {
             true -> {
                 zero_poly(@mutable u_vec.polys[row_index]);
@@ -1221,8 +1159,7 @@ machine k_pke_encrypt(
     )
         requires rho.length == 32u64 && row_index < 3u64 && col_index <= 3u64
         reaches none
-        terminates?
-    {
+        terminates? {
         transition col_index < 3u64 {
             true -> {
                 sample_ntt(rho, row_index as u8, col_index as u8, a_entry);
@@ -1242,8 +1179,7 @@ machine k_pke_decrypt(
     message: @mutable [u8; 32]
 )
     requires dk_pke.length == 1152u64
-    reaches none
-{
+    reaches none {
     mutable u_vec: PolyVec;
     decode_decompressed_10(@ciphertext[0..320], @mutable u_vec.polys[0]);
     decode_decompressed_10(@ciphertext[320..640], @mutable u_vec.polys[1]);
@@ -1281,8 +1217,7 @@ public machine keygen_internal(
     dk: @mutable [u8; 2400]
 )
     reaches none
-    terminates?
-{
+    terminates? {
     let tables: NttTables = init_ntt_tables();
     mutable dk_pke: [u8; 1152];
     k_pke_keygen(seed_d, @tables, ek, @mutable dk_pke);
@@ -1305,8 +1240,7 @@ public machine encaps_internal(
     shared_secret: @mutable [u8; 32]
 ) -> bool
     reaches none
-    terminates?
-{
+    terminates? {
     let tables: NttTables = init_ntt_tables();
     mutable ek_hash: [u8; 32];
     |sha3|::sha3_256(@ek[..], @mutable ek_hash);
@@ -1337,8 +1271,7 @@ public machine decaps(
     shared_secret: @mutable [u8; 32]
 ) -> bool
     reaches none
-    terminates?
-{
+    terminates? {
     // FIPS 203 Section 7.3 decapsulation key hash check: H(dk[1152..2336]) == dk[2336..2368].
     mutable expected_hash: [u8; 32];
     |sha3|::sha3_256(@dk[1152..2336], @mutable expected_hash);
@@ -1392,8 +1325,7 @@ public machine decaps(
     )
         requires k_prime.length == 32u64 && k_bar.length == 32u64 && byte_index <= 32u64
         reaches none
-        terminates by byte_index -> |nat|::Nat::IncreasingTo(32u64)
-    {
+        terminates by byte_index -> |nat|::Nat::IncreasingTo(32u64) {
         transition byte_index < 32u64 {
             true -> {
                 let inv_mask: u8 = mask ^ 0xffu8;

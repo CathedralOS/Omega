@@ -108,8 +108,7 @@ public machine push_newline(
         remaining_count: u64
     ) -> u64
         requires remaining_count <= output_bytes.length
-        terminates by remaining_count
-    {
+        terminates by remaining_count {
         transition remaining_count > 0 && output_bytes[remaining_count - 1] == 32 {
             true -> trim_spaces(output_bytes, remaining_count - 1),
             _ -> remaining_count
@@ -132,6 +131,7 @@ public machine push_indent(
             out_buffer.overflow = true;
         }
     }
+
     machine fill_spaces(
         output_bytes: @mutable [u8],
         base: u64,
@@ -139,8 +139,7 @@ public machine push_indent(
         cursor_index: u64
     )
         requires cursor_index <= count, base <= output_bytes.length, count <= output_bytes.length - base
-        terminates by count - cursor_index
-    {
+        terminates by count - cursor_index {
         transition cursor_index < count {
             true -> {
                 output_bytes[base + cursor_index] = 32;
@@ -249,6 +248,7 @@ public machine emit_leading_comments_and_blank(
         },
         _ -> {}
     }
+
     machine emit_leading_comment_loop(
         source_bytes: @[u8],
         comments: @[|stream|::Comment],
@@ -262,8 +262,7 @@ public machine emit_leading_comments_and_blank(
         out_buffer: @mutable OutBuf
     )
         requires comment_index <= item_count
-        terminates by item_count - comment_index
-    {
+        terminates by item_count - comment_index {
         transition comment_index < item_count && base <= comments.length && comment_index < comments.length - base {
             true -> {
                 let comment_record: |stream|::Comment = comments[base + comment_index];
@@ -307,6 +306,7 @@ public machine emit_inline_comments_before(
         },
         _ -> {}
     }
+
     machine emit_inline_comment_loop(
         source_bytes: @[u8],
         comments: @[|stream|::Comment],
@@ -317,8 +317,7 @@ public machine emit_inline_comments_before(
         out_buffer: @mutable OutBuf
     )
         requires comment_index <= item_count
-        terminates by item_count - comment_index
-    {
+        terminates by item_count - comment_index {
         transition comment_index < item_count && base <= comments.length && comment_index < comments.length - base {
             true -> {
                 let lb: u8 = last_byte(output_bytes, out_buffer);
@@ -383,8 +382,7 @@ public machine emit_eof_comments(
         out_buffer: @mutable OutBuf
     )
         requires comment_index <= item_count
-        terminates by item_count - comment_index
-    {
+        terminates by item_count - comment_index {
         transition comment_index < item_count && base <= comments.length && comment_index < comments.length - base {
             true -> {
                 let comment_record: |stream|::Comment = comments[base + comment_index];
@@ -541,6 +539,7 @@ public machine format_inline_tokens(
             format_inline_token_loop(source_bytes, tokens, token_count, comments, generic_close, rules, start, start, end, 0, indent, output_bytes, out_buffer),
         _ -> {}
     }
+
     machine format_inline_token_loop(
         source_bytes: @[u8],
         tokens: @[|stream|::CodeToken],
@@ -557,8 +556,7 @@ public machine format_inline_tokens(
         out_buffer: @mutable OutBuf
     )
         requires cursor_index <= end
-        terminates by end - cursor_index
-    {
+        terminates by end - cursor_index {
         transition cursor_index < end && !out_buffer.overflow {
             true -> {
                 emit_token_in_expr(
@@ -630,6 +628,7 @@ public machine emit_range_tokens(
             ),
         _ -> prev1_in
     }
+
     machine emit_range_token_loop(
         source_bytes: @[u8],
         tokens: @[|stream|::CodeToken],
@@ -646,8 +645,7 @@ public machine emit_range_tokens(
         out_buffer: @mutable OutBuf
     ) -> u64
         requires cursor_index <= to_index
-        terminates by to_index - cursor_index
-    {
+        terminates by to_index - cursor_index {
         transition cursor_index < to_index && !out_buffer.overflow {
             true -> {
                 emit_token_in_expr(
@@ -771,6 +769,7 @@ public machine emit_inline_list_items(
         output_bytes,
         out_buffer
     )
+
     machine emit_inline_list_item_loop(
         source_bytes: @[u8],
         tokens: @[|stream|::CodeToken],
@@ -787,8 +786,7 @@ public machine emit_inline_list_items(
         out_buffer: @mutable OutBuf
     )
         requires token_index <= item_count
-        terminates by item_count - token_index
-    {
+        terminates by item_count - token_index {
         transition token_index < item_count && base <= scratch.length && token_index < scratch.length - base && !out_buffer.overflow {
             true -> {
                 let current_item: |scan_mod|::ListItem = scratch[base + token_index];
@@ -847,13 +845,13 @@ public machine redundant_import_alias_start(
         true -> check_redundant_alias_tokens(source_bytes, tokens, item_end - 1),
         _ -> 0
     }
+
     machine check_redundant_alias_tokens(
         source_bytes: @[u8],
         tokens: @[|stream|::CodeToken],
         semi: u64
     ) -> u64
-        requires semi >= 6, semi < tokens.length
-    {
+        requires semi >= 6, semi < tokens.length {
         let alias_idx: u64 = semi - 1;
         let as_idx: u64 = semi - 2;
         let omg_idx: u64 = semi - 3;
@@ -927,8 +925,7 @@ public machine format_use_item(
         out_buffer: @mutable OutBuf
     )
         requires cursor_index <= item_end
-        terminates by item_end - cursor_index
-    {
+        terminates by item_end - cursor_index {
         transition cursor_index < item_end && !out_buffer.overflow {
             true -> {
                 let skipped: bool = skip_as1 > 0 && (cursor_index == skip_as1 - 1 || cursor_index == skip_as1);
@@ -1093,8 +1090,7 @@ public machine format_clause(
         out_buffer: @mutable OutBuf
     )
         requires token_index <= end
-        terminates by end - token_index
-    {
+        terminates by end - token_index {
         transition token_index < end && !out_buffer.overflow {
             true -> {
                 let token_kind: u8 = |scan_mod|::tok_kind(tokens, token_index);
@@ -1199,8 +1195,7 @@ public machine emit_clauses_loop(
     out_buffer: @mutable OutBuf
 )
     requires comment_index <= item_count
-    terminates by item_count - comment_index
-{
+    terminates by item_count - comment_index {
     transition comment_index < item_count && base <= scratch.length && comment_index < scratch.length - base && !out_buffer.overflow {
         true -> {
             let current_item: |scan_mod|::ListItem = scratch[base + comment_index];
@@ -1318,8 +1313,7 @@ public machine format_machine_params(
         out_buffer: @mutable OutBuf
     )
         requires token_index <= item_count
-        terminates by item_count - token_index
-    {
+        terminates by item_count - token_index {
         transition token_index < item_count && base <= scratch.length && token_index < scratch.length - base && !out_buffer.overflow {
             true -> {
                 let current_item: |scan_mod|::ListItem = scratch[base + token_index];
@@ -1397,6 +1391,7 @@ public machine format_asm_body(
             ),
         _ -> {}
     }
+
     machine format_asm_body_loop(
         source_bytes: @[u8],
         tokens: @[|stream|::CodeToken],
@@ -1413,8 +1408,7 @@ public machine format_asm_body(
         out_buffer: @mutable OutBuf
     )
         requires current_position <= end
-        terminates by end - current_position
-    {
+        terminates by end - current_position {
         transition current_position < end && !out_buffer.overflow {
             true -> {
                 emit_leading_comments_and_blank(source_bytes, tokens, comments, rules, current_position, indent, !first, output_bytes, out_buffer);
@@ -1482,6 +1476,7 @@ public machine range_has_ident(
         true -> scan_range_for_ident_loop(source_bytes, tokens, from_index, to_index, name),
         _ -> false
     }
+
     machine scan_range_for_ident_loop(
         source_bytes: @[u8],
         tokens: @[|stream|::CodeToken],
@@ -1490,8 +1485,7 @@ public machine range_has_ident(
         name: @[u8]
     ) -> bool
         requires cursor_index <= to_index
-        terminates by to_index - cursor_index
-    {
+        terminates by to_index - cursor_index {
         transition cursor_index < to_index {
             true ->
                 match |scan_mod|::is_ident(source_bytes, tokens, cursor_index, name) {
@@ -1516,14 +1510,14 @@ public machine any_blank_in_range(
         true -> scan_range_for_blank_loop(tokens, from_index, limit_index),
         _ -> false
     }
+
     machine scan_range_for_blank_loop(
         tokens: @[|stream|::CodeToken],
         cursor_index: u64,
         limit_index: u64
     ) -> bool
         requires cursor_index <= limit_index, limit_index <= tokens.length
-        terminates by limit_index - cursor_index
-    {
+        terminates by limit_index - cursor_index {
         transition cursor_index < limit_index {
             true -> {
                 transition (tokens[cursor_index].flags & |stream|::FLAG_BLANK_BEFORE) != 0 {

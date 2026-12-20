@@ -72,8 +72,7 @@ public data PrivateCallbackTargetOutcome [copy] {
 public machine validate_exported_data_const(
     check: ExportedDataConstCheck
 ) -> u8
-    reaches none
-{
+    reaches none {
     match !check.has_const_declaration {
         true -> EXPORT_MISSING_CONST_DECL,
         false ->
@@ -106,8 +105,7 @@ public machine needs_data_only_shared_library_anchor(
     export_constant_count: u64,
     callback_binding_count: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     export_machines_empty && export_constant_count > 0u64 && callback_binding_count == 0u64
 }
 
@@ -116,8 +114,7 @@ public machine check_foreign_callable_contract(
     check: ForeignCallableCheck,
     crash_causes: @[u8]
 ) -> u8
-    reaches none
-{
+    reaches none {
     match !check.lowered_machine_present {
         true -> FOREIGN_CALLABLE_MISSING_LOWERED,
         false ->
@@ -141,8 +138,7 @@ public machine check_foreign_callable_contract(
     ) -> bool
         reaches none
         requires cause_index <= crash_causes.length
-        terminates by crash_causes.length - cause_index
-    {
+        terminates by crash_causes.length - cause_index {
         match cause_index == crash_causes.length {
             true -> false,
             false ->
@@ -159,8 +155,7 @@ public machine check_foreign_callable_contract(
 public machine resolve_private_callback_target(
     demand: PrivateCallbackDemandCheck
 ) -> PrivateCallbackTargetOutcome
-    reaches none
-{
+    reaches none {
     match demand.has_slot_binding && !demand.slot_selection_matches {
         true -> PrivateCallbackTargetOutcome {
                 status: CALLBACK_SLOT_SELECTION_MISMATCH,

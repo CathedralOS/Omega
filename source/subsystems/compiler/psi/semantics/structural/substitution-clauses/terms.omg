@@ -37,8 +37,7 @@ machine bsearch_comp_name_step(
     span: u64,
     key: u64
 ) -> u64
-    terminates by span
-{
+    terminates by span {
     transition span == 0u64 {
         true -> rows.length,
         false -> {
@@ -79,8 +78,7 @@ machine comp_names_strictly_sorted(
     idx: u64
 ) -> bool
     requires idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     transition rows.length <= 1u64 {
         true -> true,
         false -> {
@@ -118,8 +116,7 @@ machine parts_tags_valid_step(
     idx: u64
 ) -> bool
     requires idx <= parts.length
-    terminates by parts.length - idx
-{
+    terminates by parts.length - idx {
     transition idx == parts.length {
         true -> true,
         false -> {
@@ -143,8 +140,7 @@ machine connective_step(
     decided: bool
 ) -> ConnectiveResult
     requires idx <= parts.length
-    terminates by parts.length - idx
-{
+    terminates by parts.length - idx {
     transition idx == parts.length {
         true -> {
             transition has_unbound {

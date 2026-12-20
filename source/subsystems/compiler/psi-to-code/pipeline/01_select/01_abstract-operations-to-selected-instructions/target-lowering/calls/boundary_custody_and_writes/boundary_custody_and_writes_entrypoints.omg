@@ -42,8 +42,7 @@ public machine boundary_custody_lower_establish_scalar_array_into(
     elem_resolved: @[bool],
     elem_scalars: @[u8]
 ) -> u8
-    requires elem_resolved.length == elem_scalars.length
-{
+    requires elem_resolved.length == elem_scalars.length {
     |odl|::lower_establish_scalar_array_into(counts, homes, ops, header, elem_resolved, elem_scalars)
 }
 
@@ -57,8 +56,7 @@ public machine boundary_custody_lower_abstract_operation_into(
     array_elem_resolved: @[bool],
     array_elem_scalars: @[u8]
 ) -> u8
-    requires array_elem_resolved.length == array_elem_scalars.length
-{
+    requires array_elem_resolved.length == array_elem_scalars.length {
     |odl|::lower_abstract_operation_into(counts, homes, views, scalars, ops, spec, array_elem_resolved, array_elem_scalars)
 }
 

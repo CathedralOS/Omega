@@ -366,8 +366,7 @@ machine count_linear_parameters_slice_loop(
     requires scan_index <= parameter_count
     requires parameter_count <= parameters.length
     requires accumulated <= scan_index
-    terminates by parameter_count - scan_index
-{
+    terminates by parameter_count - scan_index {
     match scan_index < parameter_count {
         false -> accumulated,
         true -> {
@@ -387,8 +386,7 @@ machine any_lending_argument_slice_loop(
 ) -> bool
     requires scan_index <= argument_count
     requires argument_count <= arguments.length
-    terminates by argument_count - scan_index
-{
+    terminates by argument_count - scan_index {
     match scan_index < argument_count {
         false -> false,
         true ->
@@ -406,8 +404,7 @@ machine any_lending_legacy_argument_loop(
 ) -> bool
     requires scan_index <= argument_count
     requires argument_count <= arguments.length
-    terminates by argument_count - scan_index
-{
+    terminates by argument_count - scan_index {
     match scan_index < argument_count {
         false -> false,
         true ->
@@ -441,8 +438,7 @@ machine count_entry_claims_for_place_slice(
     requires scan_index <= entry_claim_count
     requires entry_claim_count <= entry_claims.length
     requires summary.match_count <= scan_index
-    terminates by entry_claim_count - scan_index
-{
+    terminates by entry_claim_count - scan_index {
     match scan_index < entry_claim_count {
         false -> summary,
         true -> {
@@ -479,8 +475,7 @@ machine count_receipts_for_argument_slice(
     requires scan_index <= completion_receipt_count
     requires completion_receipt_count <= completion_receipts.length
     requires summary.match_count <= scan_index
-    terminates by completion_receipt_count - scan_index
-{
+    terminates by completion_receipt_count - scan_index {
     match scan_index < completion_receipt_count {
         false -> summary,
         true -> {
@@ -516,8 +511,7 @@ machine find_live_claim_slot_slice(
 ) -> u64
     requires scan_index <= live_claim_count
     requires live_claim_count <= live_claims.length
-    terminates by live_claim_count - scan_index
-{
+    terminates by live_claim_count - scan_index {
     match scan_index < live_claim_count {
         false -> live_claims.length,
         true -> {
@@ -541,8 +535,7 @@ machine has_overlapping_other_live_claim_slice(
 ) -> bool
     requires scan_index <= live_claim_count
     requires live_claim_count <= live_claims.length
-    terminates by live_claim_count - scan_index
-{
+    terminates by live_claim_count - scan_index {
     match scan_index < live_claim_count {
         false -> false,
         true -> {
@@ -576,8 +569,7 @@ machine find_membership_destination_slice(
 ) -> u64
     requires scan_index <= membership_map_count
     requires membership_map_count <= membership_maps.length
-    terminates by membership_map_count - scan_index
-{
+    terminates by membership_map_count - scan_index {
     match scan_index < membership_map_count {
         false -> membership_maps.length,
         true -> {
@@ -605,8 +597,7 @@ machine insert_sorted_unique_u64_slice_loop(
     requires base_offset <= buffer.length
     requires current_count <= buffer.length - base_offset
     requires scan_offset <= current_count
-    terminates by current_count - scan_offset
-{
+    terminates by current_count - scan_offset {
     match scan_offset < current_count {
         false ->
             match current_count < buffer.length - base_offset {
@@ -657,8 +648,7 @@ machine remap_qualifications_slice_loop(
     requires qual_offset <= source_count
     requires out_start <= out_qualifications.length
     requires out_count <= out_qualifications.length - out_start
-    terminates by source_count - qual_offset
-{
+    terminates by source_count - qual_offset {
     match qual_offset < source_count {
         false -> RemapSliceOutcome { status: ARG_PREP_OK, count: out_count },
         true -> {
@@ -706,8 +696,7 @@ machine copy_affine_frontier_slice_loop(
     requires scan_index <= source_count
     requires source_count <= source_places.length
     requires source_count <= out_places.length
-    terminates by source_count - scan_index
-{
+    terminates by source_count - scan_index {
     match scan_index < source_count {
         false -> {},
         true -> {
@@ -727,8 +716,7 @@ machine remove_affine_place_slice_loop(
     requires scan_index <= active_count
     requires active_count <= places.length
     requires write_index <= scan_index
-    terminates by active_count - scan_index
-{
+    terminates by active_count - scan_index {
     match scan_index < active_count {
         false -> write_index,
         true -> {
@@ -753,8 +741,7 @@ machine count_active_live_claims_slice_loop(
     requires scan_index <= live_claim_count
     requires live_claim_count <= live_claims.length
     requires accumulated <= scan_index
-    terminates by live_claim_count - scan_index
-{
+    terminates by live_claim_count - scan_index {
     match scan_index < live_claim_count {
         false -> accumulated,
         true -> {
@@ -775,8 +762,7 @@ machine check_prior_byte_overlap_slice_loop(
 ) -> bool
     requires scan_index <= prior_count
     requires prior_count <= byte_inputs.length
-    terminates by prior_count - scan_index
-{
+    terminates by prior_count - scan_index {
     match scan_index < prior_count {
         false -> false,
         true -> {
@@ -798,8 +784,7 @@ machine validate_byte_input_overlaps_slice_loop(
 ) -> bool
     requires scan_index <= byte_input_count
     requires byte_input_count <= byte_inputs.length
-    terminates by byte_input_count - scan_index
-{
+    terminates by byte_input_count - scan_index {
     match scan_index < byte_input_count {
         false -> true,
         true -> {
@@ -822,8 +807,7 @@ machine place_already_bound_slice_loop(
 ) -> bool
     requires scan_index <= bound_count
     requires bound_count <= places.length
-    terminates by bound_count - scan_index
-{
+    terminates by bound_count - scan_index {
     match scan_index < bound_count {
         false -> false,
         true ->
@@ -875,8 +859,7 @@ machine prepare_component_arguments_slice_loop(
     requires completion_receipt_count <= completion_receipts.length
     requires live_claim_count <= live_claims.length
     requires membership_map_count <= membership_maps.length
-    terminates by argument_count - argument_index
-{
+    terminates by argument_count - argument_index {
     match summary.status != ARG_PREP_OK || argument_index >= argument_count {
         true -> {},
         false -> {
@@ -1430,8 +1413,7 @@ machine install_byte_inputs_slice_loop(
     requires scan_index <= byte_input_count
     requires byte_input_count <= byte_inputs.length
     requires entry_parameter_count <= entry_parameters.length
-    terminates by byte_input_count - scan_index
-{
+    terminates by byte_input_count - scan_index {
     match scan_index < byte_input_count {
         false -> ARG_PREP_OK,
         true -> {
@@ -1490,8 +1472,7 @@ machine install_opaque_inputs_slice_loop(
     requires opaque_argument_count <= opaque_argument_indices.length
     requires prepared_count <= prepared_arguments.length
     requires entry_parameter_count <= entry_parameters.length
-    terminates by opaque_argument_count - scan_index
-{
+    terminates by opaque_argument_count - scan_index {
     match scan_index < opaque_argument_count {
         false -> ARG_PREP_OK,
         true -> {
@@ -1637,8 +1618,7 @@ machine prepare_component_arguments_legacy_loop(
     requires request.completion_receipt_count <= MAX_ENTRY_CLAIMS
     requires request.live_claim_count <= MAX_LIVE_CLAIMS
     requires request.membership_map_count <= MAX_MEMBERSHIP_MAPS
-    terminates by MAX_COMPONENT_ARGUMENTS - argument_index
-{
+    terminates by MAX_COMPONENT_ARGUMENTS - argument_index {
     match result.status != ARG_PREP_OK || argument_index >= request.argument_count || argument_index >= MAX_COMPONENT_ARGUMENTS {
         true -> {},
         false -> {
@@ -2053,8 +2033,7 @@ machine project_legacy_prepared_args_loop(
     requires scan_index <= prepared.prepared_count
     requires prepared.prepared_count <= MAX_COMPONENT_ARGUMENTS
     requires prepared.prepared_count <= out_slices.length
-    terminates by prepared.prepared_count - scan_index
-{
+    terminates by prepared.prepared_count - scan_index {
     match scan_index < prepared.prepared_count {
         false -> {},
         true -> {

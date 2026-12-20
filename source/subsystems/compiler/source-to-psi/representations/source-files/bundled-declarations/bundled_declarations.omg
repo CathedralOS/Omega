@@ -16,8 +16,7 @@ machine bytes_eq(
     a: @[u8],
     b: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition a.length != b.length {
         true -> false,
         _ -> cmp(a, b, 0u64)
@@ -30,8 +29,7 @@ machine bytes_eq(
     ) -> bool
         requires a.length == b.length, idx <= a.length
         reaches none
-        terminates by a.length - idx
-    {
+        terminates by a.length - idx {
         transition {
             idx >= a.length -> true,
             a[idx] != b[idx] -> false,
@@ -44,8 +42,7 @@ machine digest_eq(
     a: [u8; 32],
     b: [u8; 32]
 ) -> bool
-    reaches none
-{
+    reaches none {
     cmp(a, b, 0u64)
 
     machine cmp(
@@ -55,8 +52,7 @@ machine digest_eq(
     ) -> bool
         requires i <= 32u64
         reaches none
-        terminates by 32u64 - i
-    {
+        terminates by 32u64 - i {
         transition {
             i >= 32u64 -> true,
             a[i] != b[i] -> false,
@@ -90,8 +86,7 @@ public machine recognize_core_file(
     source: @[u8],
     expected_bytes: @[u8]
 ) -> |bf|::BundledFileResult
-    reaches none
-{
+    reaches none {
     let matched: |bf|::BundledFileResult = |bf|::bundled_file_from_core_relative_path(relative_path);
     match matched.found && bytes_eq(source, expected_bytes) {
         true -> matched,
@@ -129,8 +124,7 @@ public machine classify_core_vocabulary(
     source: @[u8],
     expected_bytes: @[u8]
 ) -> |cv|::CoreVocabularyResult
-    reaches none
-{
+    reaches none {
     let bf_res: |bf|::BundledFileResult = |bf|::bundled_file_from_core_relative_path(file);
     match bf_res.found {
         true -> {
@@ -174,8 +168,7 @@ public machine classify_core_source(
     source: @[u8],
     expected_bytes: @[u8]
 ) -> |cv|::CoreSourceResult
-    reaches none
-{
+    reaches none {
     let bf_res: |bf|::BundledFileResult = |bf|::bundled_file_from_core_relative_path(file);
     match bf_res.found {
         true -> {
@@ -199,8 +192,7 @@ public machine classify_sealed_intrinsic(
     source: @[u8],
     expected_bytes: @[u8]
 ) -> |si|::SealedIntrinsicResult
-    reaches none
-{
+    reaches none {
     let bf_res: |bf|::BundledFileResult = |bf|::bundled_file_from_core_relative_path(file);
     match bf_res.found {
         true -> {
@@ -258,8 +250,7 @@ public machine classify_sealed_intrinsic_by_digest(
 
 public machine float_operations_path(
 ) -> @[u8]
-    reaches none
-{
+    reaches none {
     "float/float_operations.omg"
 }
 
@@ -268,8 +259,7 @@ public const HOSTED_EXIT_COORD_COUNT: u64 = 3u64;
 public machine hosted_process_exit_file(
     index: u64
 ) -> @[u8]
-    reaches none
-{
+    reaches none {
     match index {
         0u64 -> "process/process_exit_native.omg",
         1u64 -> "process/process_exit.omg",
@@ -281,8 +271,7 @@ public machine hosted_process_exit_file(
 public machine hosted_process_exit_declaration(
     index: u64
 ) -> @[u8]
-    reaches none
-{
+    reaches none {
     match index {
         0u64 -> "ProcessExitPrimitive",
         1u64 -> "ProcessExit",
@@ -294,8 +283,7 @@ public machine hosted_process_exit_declaration(
 public machine hosted_process_exit_bundled_file(
     index: u64
 ) -> |bf|::BundledFileResult
-    reaches none
-{
+    reaches none {
     match index {
         0u64 -> |bf|::BundledFileResult { found: true, file: |bf|::BF_CORE_PROCESS_EXIT_NATIVE },
         1u64 -> |bf|::BundledFileResult { found: true, file: |bf|::BF_CORE_PROCESS_EXIT },

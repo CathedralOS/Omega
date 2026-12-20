@@ -8,8 +8,7 @@ public trait BuildSourceAcquisitionTests {
 machine assert_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -20,8 +19,7 @@ machine assert_true(
 
 public machine test_descent_retention_and_custody()
     satisfies BuildSourceAcquisitionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let root: |bsa|::SourceCoordinate = |bsa|::SourceCoordinate {
         lineage_id: 1u64,
         navigation_id: 0u64,
@@ -126,8 +124,7 @@ public machine test_descent_retention_and_custody()
 
 public machine test_git_capture_declaration_and_entry_policies()
     satisfies BuildSourceAcquisitionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     match |bsa|::evaluate_capture_git(|bsa|::GitSelectionKind::Root, true, true, true, true, true, true) {
         |bsa|::GitCaptureStatus::SelectionMismatch -> {},
         _ -> {
@@ -225,8 +222,7 @@ public machine test_git_capture_declaration_and_entry_policies()
 
 public machine test_sorted_retained_source_table_fast_path_and_custody()
     satisfies BuildSourceAcquisitionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable entries: [|bsa|::SourceCoordinate; 16];
     mutable count: u64 = 0u64;
 
@@ -334,8 +330,7 @@ machine fill_sources(
     next: u64
 )
     requires next <= entries.length
-    terminates by entries.length - next
-{
+    terminates by entries.length - next {
     transition next < entries.length {
         true -> {
             entries[next] = |bsa|::SourceCoordinate { lineage_id: next, .. };
@@ -347,8 +342,7 @@ machine fill_sources(
 
 public machine test_retained_source_table_crosses_old_closure_limit()
     satisfies BuildSourceAcquisitionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable entries: [|bsa|::SourceCoordinate; 2049];
     fill_sources(@mutable entries[..], 0);
     let extra: |bsa|::SourceCoordinate = |bsa|::SourceCoordinate { lineage_id: 3000, .. };
@@ -367,8 +361,7 @@ public machine test_retained_source_table_crosses_old_closure_limit()
 
 public machine test_fail_closed_unsorted_table_and_resolution_drift()
     satisfies BuildSourceAcquisitionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let a: |bsa|::SourceCoordinate = |bsa|::SourceCoordinate {
         lineage_id: 1u64,
         navigation_id: 0u64,
@@ -418,8 +411,7 @@ public machine test_fail_closed_unsorted_table_and_resolution_drift()
 
 public machine test_pre_captured_retention_and_parallel_wave_rules()
     satisfies BuildSourceAcquisitionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let dep_a: |bsa|::SourceCoordinate = |bsa|::SourceCoordinate {
         lineage_id: 10u64,
         navigation_id: 1u64,

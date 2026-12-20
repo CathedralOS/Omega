@@ -23,8 +23,7 @@ public data SignatureTestBuffers {
 public data SignatureTestFunction = machine(test_buffers: @mutable SignatureTestBuffers) crashes? Trap;
 
 public machine with_signature_test_buffers<const Test: SignatureTestFunction>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable test_buffers: SignatureTestBuffers;
     Test(@mutable test_buffers);
 }
@@ -39,8 +38,7 @@ public trait FunctionSignatureAndAbiTests {
 machine require_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -121,8 +119,7 @@ public machine test_scalar_and_internal_value_shapes(
     test_buffers: @mutable SignatureTestBuffers
 )
     satisfies FunctionSignatureAndAbiTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let boolean_shape: |abi_shapes|::ValueShapeResult = |abi_shapes|::fixed_native_scalar_shape(make_boolean_descriptor());
     require_true(boolean_shape.valid && boolean_shape.shape.byte_size == 1u32 && boolean_shape.shape.alignment == 1u16 && boolean_shape.shape.value_class == |abi_shapes|::VALUE_CLASS_INTEGER);
 
@@ -223,8 +220,7 @@ public machine test_structural_signature_opaque_borrow_and_vector128(
     test_buffers: @mutable SignatureTestBuffers
 )
     satisfies FunctionSignatureAndAbiTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Mirrors Rust `native_region_geometry_tests.rs::an_opaque_formal_transports_only_its_borrowed_pointer`.
     let catalog: [|abi_shapes|::StructuralTypeLayoutEntry; 3] = [
         // 1: Opaque
@@ -456,8 +452,7 @@ public machine test_structural_type_lookup_geometry_and_error_mapping(
     test_buffers: @mutable SignatureTestBuffers
 )
     satisfies FunctionSignatureAndAbiTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // permits_extended_arguments positive and negative twins.
     require_true(|abi_shapes|::permits_extended_arguments(true, true, false));
     require_true(!|abi_shapes|::permits_extended_arguments(true, true, true));
@@ -671,8 +666,7 @@ public machine test_prepare_function_signature_and_scalar_abis(
     test_buffers: @mutable SignatureTestBuffers
 )
     satisfies FunctionSignatureAndAbiTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Positive: collect_integer_parameters filters out bool/callable/float and preserves indices.
     let mixed_scalars: [|signature_preparation|::ScalarParameterInput; 4] = [
         |signature_preparation|::ScalarParameterInput { value_id: 10u32, scalar_type: make_boolean_descriptor() },
@@ -846,8 +840,7 @@ public machine test_function_contract_instructions_and_plan_retention(
     test_buffers: @mutable SignatureTestBuffers
 )
     satisfies FunctionSignatureAndAbiTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Mirrors Rust `function_contract.rs::tests::decomposition_keeps_its_instruction_slot_and_annotations`.
     let nodes: [|signature_preparation|::OptimizationNodeSummary; 3] = [
         |signature_preparation|::OptimizationNodeSummary {
@@ -978,8 +971,7 @@ public machine test_unsupported_scalar_boundary_calls(
     test_buffers: @mutable SignatureTestBuffers
 )
     satisfies FunctionSignatureAndAbiTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Positive: all 8 allowed builtin realizations and NormalizedForeignCall permit scalar arguments.
     require_true(|signature_preparation|::realization_allows_scalar_boundary_arguments(|signature_preparation|::REALIZATION_FAMILY_NORMALIZED_FOREIGN_CALL, 0u8));
     require_true(|signature_preparation|::realization_allows_scalar_boundary_arguments(
@@ -1121,8 +1113,7 @@ public machine test_direct_signature_preparation_borrowed_layouts_and_contracts(
     test_buffers: @mutable SignatureTestBuffers
 )
     satisfies FunctionSignatureAndAbiTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. lookup_borrowed_storage_layout: positive found + negative not-found + negative layout_count > layouts.length.
     let borrowed_layouts: [|abi_shapes|::BorrowedStorageLayoutEntry; 2] = [
         |abi_shapes|::BorrowedStorageLayoutEntry {
@@ -1930,8 +1921,7 @@ public machine test_wired_function_signature_and_abi_entrypoints(
     test_buffers: @mutable SignatureTestBuffers
 )
     satisfies FunctionSignatureAndAbiTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_shape: |abi_shapes|::ValueShape = |ep|::fn_sig_empty_value_shape();
     require_true(empty_shape.value_class == |abi_shapes|::VALUE_CLASS_NONE);
     test_buffers.prepared_structurals[0u64].place_id = 77u32;

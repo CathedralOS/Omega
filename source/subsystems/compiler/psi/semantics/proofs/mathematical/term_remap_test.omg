@@ -10,8 +10,7 @@ public trait TermRemapTests {
 machine seed(
     nodes: @mutable [|tw|::TermNode]
 )
-    requires nodes.length >= 6
-{
+    requires nodes.length >= 6 {
     nodes[0] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 3u32, .. };
     nodes[1] = |tw|::TermNode { tag: |tw|::TERM_PAIR, c0: 0u32, c1: 0u32, .. };
     nodes[2] = |tw|::TermNode { tag: |tw|::TERM_PAIR, c0: 1u32, c1: 1u32, .. };
@@ -22,8 +21,7 @@ machine seed(
 
 public machine relocation_preserves_shared_pairs()
     satisfies TermRemapTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable nodes: [|tw|::TermNode; 12];
     seed(@mutable nodes[..]);
     let result: |tw|::TermOpResult = |tw|::term_relocate_constants(@mutable nodes[..], 6u32, 5u32, 1u32);
@@ -37,8 +35,7 @@ public machine relocation_preserves_shared_pairs()
 
 public machine substitution_preserves_shared_pairs()
     satisfies TermRemapTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable nodes: [|tw|::TermNode; 12];
     seed(@mutable nodes[..]);
     nodes[0] = |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: 0u32, .. };
@@ -55,8 +52,7 @@ public machine substitution_preserves_shared_pairs()
 
 public machine unchanged_graph_needs_no_slots()
     satisfies TermRemapTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable nodes: [|tw|::TermNode; 6];
     seed(@mutable nodes[..]);
     nodes[0] = |tw|::TermNode { tag: |tw|::TERM_TWO_ZERO, .. };
@@ -71,8 +67,7 @@ public machine unchanged_graph_needs_no_slots()
 
 public machine substitution_distinguishes_binder_depth()
     satisfies TermRemapTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable nodes: [|tw|::TermNode; 4];
     nodes[0] = |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: 0u32, .. };
     nodes[1] = |tw|::TermNode { tag: |tw|::TERM_LAMBDA, c0: 0u32, c1: 0u32, .. };
@@ -88,8 +83,7 @@ public machine substitution_distinguishes_binder_depth()
 
 public machine relocation_is_local_to_query()
     satisfies TermRemapTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable nodes: [|tw|::TermNode; 3];
     nodes[0] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 3u32, .. };
     let first: |tw|::TermOpResult = |tw|::term_relocate_constants(@mutable nodes[..], 1u32, 0u32, 1u32);
@@ -105,8 +99,7 @@ public machine relocation_is_local_to_query()
 
 public machine relocation_refuses_overflow()
     satisfies TermRemapTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable nodes: [|tw|::TermNode; 2];
     nodes[0] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 4294967295u32, .. };
     let result: |tw|::TermOpResult = |tw|::term_relocate_constants(@mutable nodes[..], 1u32, 0u32, 1u32);
@@ -120,8 +113,7 @@ public machine relocation_refuses_overflow()
 
 public machine appended_rows_cannot_validate_bad_input_edges()
     satisfies TermRemapTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable nodes: [|tw|::TermNode; 6];
     nodes[0] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 3u32, .. };
     // Remapping the first child appends row 2. The input has no such child.
@@ -137,8 +129,7 @@ public machine appended_rows_cannot_validate_bad_input_edges()
 
 public machine relocation_continues_when_memo_overflow_is_full()
     satisfies TermRemapTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable nodes: [|tw|::TermNode; 134];
     nodes[64] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: 3u32, .. };
     chain(@mutable nodes[..], 65u64);
@@ -155,8 +146,7 @@ public machine relocation_continues_when_memo_overflow_is_full()
         index: u64
     )
         requires nodes.length >= 99u64 && index >= 65u64 && index <= 99u64
-        terminates by 99u64 - index
-    {
+        terminates by 99u64 - index {
         transition index < 99u64 {
             true -> {
                 nodes[index] = |tw|::TermNode { tag: |tw|::TERM_FST, c0: (index - 1u64) as u32, .. };
@@ -169,8 +159,7 @@ public machine relocation_continues_when_memo_overflow_is_full()
 
 public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
     satisfies TermRemapTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     test_deep_shift_and_relocate();
     test_deep_substitute_with_nested_shift();
     test_deep_whnf_focus_stack();
@@ -182,8 +171,7 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
         idx: u64
     )
         requires idx <= buf.length
-        terminates by buf.length - idx
-    {
+        terminates by buf.length - idx {
         transition idx < buf.length {
             true -> {
                 buf[idx] = val;
@@ -199,8 +187,7 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
         idx: u64
     )
         requires idx <= buf.length
-        terminates by buf.length - idx
-    {
+        terminates by buf.length - idx {
         transition idx < buf.length {
             true -> {
                 buf[idx] = val;
@@ -216,8 +203,7 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
         idx: u64
     )
         requires idx <= buf.length
-        terminates by buf.length - idx
-    {
+        terminates by buf.length - idx {
         transition idx < buf.length {
             true -> {
                 buf[idx] = val;
@@ -233,8 +219,7 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
         end_excl: u64
     )
         requires start >= 1u64 && start <= end_excl && end_excl <= nodes.length && end_excl <= 4294967295u64
-        terminates by end_excl - start
-    {
+        terminates by end_excl - start {
         transition start < end_excl {
             true -> {
                 nodes[start] = |tw|::TermNode { tag: |tw|::TERM_FST, c0: (start - 1u64) as u32, .. };
@@ -251,8 +236,7 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
         snd_handle: u32
     )
         requires start >= 1u64 && start <= end_excl && end_excl <= nodes.length && end_excl <= 4294967295u64
-        terminates by end_excl - start
-    {
+        terminates by end_excl - start {
         transition start < end_excl {
             true -> {
                 nodes[start] = |tw|::TermNode {
@@ -272,8 +256,7 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
         cur: u32,
         steps: u64
     ) -> u32
-        terminates by steps
-    {
+        terminates by steps {
         transition steps > 0u64 {
             true ->
                 match (cur as u64) < nodes.length && nodes[cur as u64].tag == |tw|::TERM_FST {
@@ -287,8 +270,7 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
     machine assert_true(
         ok: bool
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         match ok {
             true -> {},
             false -> {
@@ -298,8 +280,7 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
     }
 
     machine test_deep_shift_and_relocate()
-        crashes? Trap
-    {
+        crashes? Trap {
         mutable nodes: [|tw|::TermNode; 180];
         nodes[0] = |tw|::TermNode { tag: |tw|::TERM_VARIABLE, payload: 0u32, .. };
         build_fst_chain(@mutable nodes[..], 1u64, 81u64);
@@ -359,8 +340,7 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
     }
 
     machine test_deep_substitute_with_nested_shift()
-        crashes? Trap
-    {
+        crashes? Trap {
         mutable nodes: [|tw|::TermNode; 400];
         nodes[0] = |tw|::TermNode { tag: |tw|::TERM_TWO, .. };
         // Argument: 80-deep FST chain over VAR(0), handle 81.
@@ -422,8 +402,7 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
     }
 
     machine test_deep_whnf_focus_stack()
-        crashes? Trap
-    {
+        crashes? Trap {
         mutable nodes: [|tw|::TermNode; 200];
         nodes[0] = |tw|::TermNode { tag: |tw|::TERM_TWO_ZERO, .. };
         nodes[1] = |tw|::TermNode { tag: |tw|::TERM_TWO_ONE, .. };
@@ -490,8 +469,7 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
     }
 
     machine test_unbounded_assumption_closure()
-        crashes? Trap
-    {
+        crashes? Trap {
         // 270 declarations (> 256 legacy bitset cap) and 306 term nodes (> 256 cap).
         mutable nodes: [|tw|::TermNode; 306];
         mutable decls: [|tw|::Declaration; 270];
@@ -549,8 +527,7 @@ public machine unbounded_shift_substitute_relocate_whnf_and_closure_slices()
             idx: u64
         )
             requires nodes.length >= 271u64 && decls.length == 270u64 && idx <= 270u64
-            terminates by 270u64 - idx
-        {
+            terminates by 270u64 - idx {
             transition idx < 270u64 {
                 true -> {
                     nodes[idx + 1u64] = |tw|::TermNode { tag: |tw|::TERM_CONSTANT, payload: idx as u32, .. };

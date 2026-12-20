@@ -96,8 +96,7 @@ machine present(
 ) -> i32
     reaches |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
-    terminates?
-{
+    terminates? {
     transition outputs_arg_index == 0 {
         true -> execution_result(event, target),
         false -> {
@@ -157,8 +156,7 @@ machine execution_result(
     ev: |engine|::RunEvent,
     target: u8
 ) -> i32
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     transition ev {
         |engine|::RunEvent::NoTargetEntry -> {
             |err|::ErrorConsole::write_line("Psi compile FAILED:");
@@ -234,8 +232,7 @@ machine cpu_observations(
     target: u8,
     contained: bool
 ) -> |vmst|::CpuFeatureObservations
-    reaches none
-{
+    reaches none {
     match |host_cpu|::admits_host_observations(|hosted|::HostTarget::profile(), target, contained) {
         true -> |vmst|::CpuFeatureObservations::Observed { features: |host_cpu|::capture() },
         false -> |vmst|::CpuFeatureObservations::Absent
@@ -247,8 +244,7 @@ machine cpu_observations(
 machine run_target(
     target_arg_index: u64
 ) -> u8
-    reaches |process|::ProcessArguments + |process|::StandardError
-{
+    reaches |process|::ProcessArguments + |process|::StandardError {
     mutable text: [u8; 4096];
     transition target_arg_index == 0 {
         true -> |hosted|::HostTarget::profile(),
@@ -292,8 +288,7 @@ machine run_in_scratch(
 ) -> i32
     reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
-    terminates?
-{
+    terminates? {
     transition !|exec_policy|::validate_work_budget(options.has_work_budget, options.work_budget) {
         true -> {
             |err|::ErrorConsole::write_line("Psi execution FAILED: --psi-work-budget requires a positive u64");
@@ -447,8 +442,7 @@ machine run_in_scratch_slots(
 ) -> i32
     reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
-    terminates?
-{
+    terminates? {
     transition slots.length > 0u64 {
         false -> {
             |err|::ErrorConsole::write_line("Psi execution FAILED: execution workspace initialization failed");
@@ -470,8 +464,7 @@ public machine run_artifact(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let raw_size: u64 = size_of::<RunScratch>();
     let alloc_bytes: u64 = |vmem|::page_round_up_4k(raw_size);
     transition alloc_bytes >= raw_size && alloc_bytes > 0u64 {
@@ -526,8 +519,7 @@ machine read_guest(
 ) -> bool
     reaches |process|::ProcessArguments
     requires first <= end
-    terminates by end - first
-{
+    terminates by end - first {
     let start: u64 = guest.used;
     transition {
         first == end -> true,
@@ -567,8 +559,7 @@ data SourceRunScratch {
 machine source_failure(
     reason: @[u8]
 ) -> i32
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     |err|::ErrorConsole::write_line("Psi compile FAILED:");
     |err|::ErrorConsole::write("  error: ");
     |err|::ErrorConsole::write_line(reason);
@@ -592,8 +583,7 @@ machine compile_and_run(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     |bound|::begin(@mutable scratch.bound);
     transition !|project|::parse_initial_source(
             |project|::SourceCommand::Run,
@@ -710,8 +700,7 @@ machine run_cli_entry(
     reaches |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     let slot: |targets|::EntrySlotInfo = scratch.bound.slot;
     let first: u64 = options.guest_first;
     let end: u64 = options.guest_end;
@@ -782,8 +771,7 @@ machine execute_source(
 ) -> i32
     reaches |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
-    terminates?
-{
+    terminates? {
     transition {
         !published.ok || published.written == 0 || published.written > MAX_RUN_ARTIFACT_BYTES ->
             source_failure("could not compile the selected program entry to checked Psi"),
@@ -819,8 +807,7 @@ machine run_source_in_slots(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let host: u8 = |hosted|::HostTarget::profile();
     let windows: bool = host == |targets|::PROFILE_WINDOWS_X64 || host == |targets|::PROFILE_WINDOWS_ARM64;
     mutable resolved: [u8; 8192];
@@ -899,8 +886,7 @@ machine run_build_with_slabs(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     transition blocks? |project|::retain_build(
             |project|::SourceCommand::Run,
             display_path,
@@ -1020,8 +1006,7 @@ public machine run_source(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     transition !|exec_policy|::validate_work_budget(options.has_work_budget, options.work_budget) {
         true -> {
             |err|::ErrorConsole::write_line("Psi execution FAILED: --psi-work-budget requires a positive u64");

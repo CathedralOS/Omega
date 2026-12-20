@@ -76,8 +76,7 @@ machine walk_thread_copy_chain_loop(
     cur_reg: u64
 ) -> u64
     requires scan <= insts.length
-    terminates by scan
-{
+    terminates by scan {
     match scan == 0u64 {
         true -> 0u64,
         false -> {
@@ -100,8 +99,7 @@ machine resolve_thread_reg_loop(
     cur_reg: u64
 ) -> u64
     requires scan <= insts.length
-    terminates by scan
-{
+    terminates by scan {
     match scan == 0u64 {
         true -> cur_reg,
         false -> {
@@ -127,8 +125,7 @@ public machine thread_boolean_join_predecessor(
     join_when_false: u64,
     join_pred_count: u64
 ) -> ThreadResult
-    requires len <= insts.length
-{
+    requires len <= insts.length {
     let after_copies: u64 = walk_thread_copy_chain_loop(insts, uses, len, arg_reg);
     let mat_reg: u64 = resolve_thread_reg_loop(insts, uses, len, arg_reg);
     match after_copies == 0u64 || after_copies > len {
@@ -188,8 +185,7 @@ machine walk_fuse_copy_chain_loop(
     requires scan <= insts.length
     requires copy_count <= insts.length - scan
     requires dead_copies <= copy_count
-    terminates by scan
-{
+    terminates by scan {
     match scan == 0u64 {
         true -> ChainWalk {
                 scan: 0u64,
@@ -275,8 +271,7 @@ public machine fuse_materialized_boolean_branch(
     when_false: u64,
     max_settlement_idx: u64
 ) -> FuseResult
-    requires len <= insts.length
-{
+    requires len <= insts.length {
     let is_zero_or_nz: bool = term_kind == TERM_COND_NONZERO || term_kind == TERM_COND_ZERO;
     match !both_semantic || !is_zero_or_nz || len == 0u64 {
         true -> no_fuse(len, term_kind, when_true, when_false),

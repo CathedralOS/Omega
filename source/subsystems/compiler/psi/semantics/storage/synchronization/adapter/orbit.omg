@@ -34,8 +34,7 @@ public data DecBool [copy] {
 public machine word_mask(
     width: u64
 ) -> u64
-    requires width >= 1u64 && width <= 64u64
-{
+    requires width >= 1u64 && width <= 64u64 {
     match width == 64u64 {
         true -> 18446744073709551615u64,
         _ -> (1u64 << width) - 1u64
@@ -46,8 +45,7 @@ public machine sign_bit(
     width: u64,
     is_signed: bool
 ) -> u64
-    requires width >= 1u64 && width <= 64u64
-{
+    requires width >= 1u64 && width <= 64u64 {
     match is_signed {
         true -> 1u64 << (width - 1u64),
         _ -> 0u64
@@ -127,8 +125,7 @@ public machine highest_bit_u64(
         bit: u64
     ) -> u64
         requires bit <= 63u64
-        terminates by bit
-    {
+        terminates by bit {
         let m: u64 = 1u64 << bit;
         let hit: bool = (x & m) != 0u64;
         transition !hit && bit > 0u64 {
@@ -246,8 +243,7 @@ public machine orbit_trip(
     has_initial: bool,
     initial: u64
 ) -> TripResult
-    requires width >= 1u64 && width <= 64u64
-{
+    requires width >= 1u64 && width <= 64u64 {
     let word: u64 = word_mask(width);
     let sign: u64 = sign_bit(width, is_signed);
     let step: u64 = operand & word;

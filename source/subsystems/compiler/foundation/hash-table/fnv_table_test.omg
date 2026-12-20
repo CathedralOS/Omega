@@ -10,8 +10,7 @@ public data FnvTableTestBufs {
 public data FnvTableTestFn = machine(bufs: @mutable FnvTableTestBufs) crashes? Trap;
 
 public machine with_fnv_table_bufs<const Test: FnvTableTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: FnvTableTestBufs;
     Test(@mutable bufs);
 }
@@ -26,8 +25,7 @@ public trait FnvTableTests {
 machine require_ok(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -40,8 +38,7 @@ public machine test_fnv_table_insert_lookup_dedup_and_dirty_reset(
     bufs: @mutable FnvTableTestBufs
 )
     satisfies FnvTableTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let pool: @[u8] = "alpha_beta_gamma_alpha_delta_epsilon_zeta_eta";
     mutable state: |ht|::FnvTableState = |ht|::fnv_table_init();
 
@@ -112,8 +109,7 @@ public machine test_fnv_table_grow_rehash_and_fail_closed(
     bufs: @mutable FnvTableTestBufs
 )
     satisfies FnvTableTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let pool: @[u8] = "k0k1k2k3k4k5k6k7";
     mutable state: |ht|::FnvTableState = |ht|::fnv_table_init();
 

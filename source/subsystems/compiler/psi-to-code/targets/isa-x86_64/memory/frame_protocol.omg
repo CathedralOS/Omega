@@ -125,8 +125,7 @@ machine i32_to_u32_bits(
 machine i32_disp8_byte(
     d: i32
 ) -> u8
-    requires d >= -128i32 && d <= 127i32
-{
+    requires d >= -128i32 && d <= 127i32 {
     transition d >= 0i32 {
         true -> {
             d as u8
@@ -175,8 +174,7 @@ machine u32_to_i32_signed(
 public machine xmm_register_code_of_view(
     view_id: u16
 ) -> OptRegCode
-    ensures result.code < 16u8
-{
+    ensures result.code < 16u8 {
     transition view_id >= |pm|::VIEW_XMM0_BASE && view_id < |pm|::VIEW_XMM0_BASE + 16u16 {
         true -> OptRegCode { some: true, code: (view_id - |pm|::VIEW_XMM0_BASE) as u8 },
         _ -> OptRegCode { some: false, code: 0u8 }
@@ -187,8 +185,7 @@ public machine xmm_register_code_of_view(
 public machine gpr_register_code_of_view(
     view_id: u16
 ) -> OptRegCode
-    ensures result.code < 16u8
-{
+    ensures result.code < 16u8 {
     match view_id {
         |pm|::VIEW_RAX -> OptRegCode { some: true, code: 0u8 },
         |pm|::VIEW_RCX -> OptRegCode { some: true, code: 1u8 },
@@ -217,8 +214,7 @@ machine append_signed_modrm_fixed(
     disp: i32
 ) -> u64
     requires buf.length >= 6u64 && pos <= buf.length - 6u64 && reg < 16u8 && base < 16u8
-    ensures result <= pos + 6u64
-{
+    ensures result <= pos + 6u64 {
     let low_reg: u8 = reg & 7u8;
     let low_base: u8 = base & 7u8;
     transition disp == 0i32 && low_base != 5u8 {
@@ -291,8 +287,7 @@ machine encode_xmm_memory_into_fixed(
     vex_xmm: bool
 ) -> u64
     requires buf.length >= 12u64 && number < 16u8 && base < 16u8 && (byte_size == 4u8 || byte_size == 8u8 || byte_size == 16u8)
-    ensures result <= 12u64
-{
+    ensures result <= 12u64 {
     let op: u8 = match load {
         true -> 16u8,
         _ -> 17u8
@@ -368,8 +363,7 @@ public machine encode_memory_signed(
     load: bool,
     vex_xmm: bool
 ) -> SmallEncoded
-    requires base < 16u8
-{
+    requires base < 16u8 {
     transition !|af|::digest32_eq(model_identity, canonical_model_identity) {
         true -> small_err(ISA_FRAME_ERR_MODEL_MISMATCH),
         _ -> {
@@ -408,8 +402,7 @@ public machine encode_memory_signed(
         byte_size: u8,
         load: bool
     ) -> SmallEncoded
-        requires reg < 16u8 && base < 16u8
-    {
+        requires reg < 16u8 && base < 16u8 {
         mutable buf: [u8; 24];
         let p0: u64 = match byte_size == 2u8 && !load {
             true -> {
@@ -615,8 +608,7 @@ public machine decode_address_step(
     reg: u8,
     base: u8
 ) -> DecodedAddressStep
-    requires reg < 16u8 && base < 16u8
-{
+    requires reg < 16u8 && base < 16u8 {
     let exp_rex: u8 = 72u8 | ((reg >> 3u8) << 2u8) | (base >> 3u8);
     transition bytes.length < 3u64 || bytes[0u64] != exp_rex || bytes[1u64] != 141u8 {
         true -> DecodedAddressStep { some: false, displacement: 0i32, consumed: 0u64 },
@@ -646,8 +638,7 @@ public machine decode_address_step(
         low_base: u8,
         pos: u64
     ) -> DecodedAddressStep
-        requires pos <= 4u64 && pos <= bytes.length
-    {
+        requires pos <= 4u64 && pos <= bytes.length {
         transition mode == 0u8 {
             true -> {
                 transition low_base == 5u8 {
@@ -820,8 +811,7 @@ machine append_fixed_to_slice(
     count: u64
 ) -> u64
     requires pos <= dst.length && count <= src.length && count <= dst.length - pos
-    ensures result == pos + count && result <= dst.length
-{
+    ensures result == pos + count && result <= dst.length {
     copy_loop(dst, pos, src, 0u64, count)
 
     machine copy_loop(
@@ -833,8 +823,7 @@ machine append_fixed_to_slice(
     ) -> u64
         requires pos <= dst.length && i <= count && count <= src.length && count <= dst.length - pos
         ensures result == pos + count && result <= dst.length
-        terminates by count - i
-    {
+        terminates by count - i {
         transition i < count {
             true -> {
                 dst[pos + i] = src[i];
@@ -856,8 +845,7 @@ machine append_stack_adjust(
     subtract: bool
 ) -> AppendResult
     requires pos <= out.length && step_count <= steps.length
-    ensures result.next_len <= out.length && result.next_steps <= steps.length
-{
+    ensures result.next_len <= out.length && result.next_steps <= steps.length {
     transition amount == 0u64 {
         true -> AppendResult { ok: true, next_len: pos, next_steps: step_count },
         _ -> {
@@ -927,8 +915,7 @@ machine append_gpr_slot(
     load: bool
 ) -> u64
     requires pos <= out.length && reg < 16u8
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     let rex: u8 = 72u8 | ((reg >> 3u8) << 2u8);
     let op: u8 = match load {
         true -> 139u8,
@@ -1053,8 +1040,7 @@ public machine encode_system_v_amd64_frame_protocol(
     ) -> AppendResult
         requires pos <= out.length && step_count <= steps.length
         ensures result.next_len <= out.length && result.next_steps <= steps.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> AppendResult { ok: true, next_len: pos, next_steps: step_count },
             _ -> {
@@ -1092,8 +1078,7 @@ public machine encode_system_v_amd64_frame_protocol(
         load: bool
     ) -> AppendResult
         requires pos <= out.length && step_count <= steps.length
-        ensures result.next_len <= out.length && result.next_steps <= steps.length
-    {
+        ensures result.next_len <= out.length && result.next_steps <= steps.length {
         transition slot.offset_bytes > 2147483647u64 {
             true -> AppendResult { ok: false, next_len: pos, next_steps: step_count },
             _ -> {
@@ -1156,8 +1141,7 @@ public machine encode_system_v_amd64_frame_protocol(
     ) -> AppendResult
         requires slot_index <= slots.length && pos <= out.length && step_count <= steps.length
         ensures result.next_len <= out.length && result.next_steps <= steps.length
-        terminates by slots.length - slot_index
-    {
+        terminates by slots.length - slot_index {
         transition slot_index < slots.length {
             true -> {
                 let r: AppendResult = emit_one_slot(slots[slot_index], out, pos, steps, step_count, false);
@@ -1180,8 +1164,7 @@ public machine encode_system_v_amd64_frame_protocol(
     ) -> AppendResult
         requires remaining_slots <= slots.length && pos <= out.length && step_count <= steps.length
         ensures result.next_len <= out.length && result.next_steps <= steps.length
-        terminates by remaining_slots
-    {
+        terminates by remaining_slots {
         transition remaining_slots > 0u64 {
             true -> {
                 let r: AppendResult = emit_one_slot(slots[remaining_slots - 1u64], out, pos, steps, step_count, true);

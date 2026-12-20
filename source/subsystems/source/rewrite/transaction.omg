@@ -70,16 +70,14 @@ public data RewriteTransactionState [copy] {
 public machine is_control_or_delimiter_byte(
     byte: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     byte == 0u8 || byte == 9u8 || byte == 10u8 || byte == 13u8
 }
 
 public machine validate_manifest_target_path(
     target_path: @[u8]
 ) -> u8
-    reaches none
-{
+    reaches none {
     transition target_path.length == 0u64 {
         true -> TXN_ERR_INVALID_TARGET_PATH,
         _ -> scan_target_byte(target_path, 0u64)
@@ -91,8 +89,7 @@ public machine validate_manifest_target_path(
     ) -> u8
         requires byte_index <= target_path.length
         reaches none
-        terminates by target_path.length - byte_index
-    {
+        terminates by target_path.length - byte_index {
         transition byte_index < target_path.length {
             true -> {
                 transition is_control_or_delimiter_byte(target_path[byte_index]) {
@@ -108,8 +105,7 @@ public machine validate_manifest_target_path(
 public machine validate_backup_name(
     backup_name: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition backup_name.length == 0u64 {
         true -> false,
         _ -> {
@@ -131,8 +127,7 @@ public machine validate_backup_name(
     ) -> bool
         requires byte_index <= backup_name.length
         reaches none
-        terminates by backup_name.length - byte_index
-    {
+        terminates by backup_name.length - byte_index {
         transition byte_index < backup_name.length {
             true -> {
                 let current_byte: u8 = backup_name[byte_index];
@@ -152,8 +147,7 @@ public machine verify_no_concurrent_edit(
     current_bytes: @[u8],
     original_bytes: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     |st|::source_bytes_eq(
         current_bytes,
         |st|::SourceByteRange { start: 0u64, end: current_bytes.length },
@@ -180,8 +174,7 @@ public machine matches_original_chunk(
 machine ascii_decimal_digit(
     value: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     (48u64 + (value % 10u64)) as u8
 }
 
@@ -191,8 +184,7 @@ public machine format_backup_name(
     output: @mutable [u8],
     write_offset: u64
 ) -> ManifestWriteResult
-    reaches none
-{
+    reaches none {
     transition backup_index > MAX_BACKUP_INDEX {
         true -> ManifestWriteResult {
                 status: TXN_ERR_BACKUP_INDEX_RANGE,
@@ -237,8 +229,7 @@ public machine append_manifest_entry(
     output: @mutable [u8],
     write_offset: u64
 ) -> ManifestWriteResult
-    reaches none
-{
+    reaches none {
     let path_status: u8 = validate_manifest_target_path(target_path);
     transition path_status != TXN_OK {
         true -> ManifestWriteResult { status: path_status, next_offset: write_offset },
@@ -290,8 +281,7 @@ machine find_line_end(
     requires scan_index <= manifest_bytes.length
     ensures result >= scan_index && result <= manifest_bytes.length
     reaches none
-    terminates by manifest_bytes.length - scan_index
-{
+    terminates by manifest_bytes.length - scan_index {
     transition scan_index < manifest_bytes.length {
         true -> {
             transition manifest_bytes[scan_index] == 10u8 {
@@ -311,8 +301,7 @@ machine find_tab_in_range(
     requires scan_index <= line_end && line_end <= manifest_bytes.length
     ensures result >= scan_index && result <= line_end
     reaches none
-    terminates by line_end - scan_index
-{
+    terminates by line_end - scan_index {
     transition scan_index < line_end {
         true -> {
             transition manifest_bytes[scan_index] == 9u8 {
@@ -334,8 +323,7 @@ machine manifest_has_duplicate_entry(
 ) -> bool
     requires entry_count <= existing_entries.length && entry_index <= entry_count
     reaches none
-    terminates by entry_count - entry_index
-{
+    terminates by entry_count - entry_index {
     transition entry_index < entry_count {
         false -> false,
         true -> {
@@ -358,8 +346,7 @@ public machine parse_manifest_entries_slice(
     manifest_bytes: @[u8],
     out_entries: @mutable [ManifestEntryRow]
 ) -> ManifestParseSliceResult
-    reaches none
-{
+    reaches none {
     mutable parse_state: ManifestParseSliceResult = ManifestParseSliceResult { status: TXN_OK, entry_count: 0u64 };
     let status: u8 = parse_lines_from(manifest_bytes, 0u64, out_entries, @mutable parse_state);
     parse_state.status = match status == TXN_OK && parse_state.entry_count == 0u64 {
@@ -376,8 +363,7 @@ public machine parse_manifest_entries_slice(
     ) -> u8
         requires line_start <= manifest_bytes.length
         reaches none
-        terminates by manifest_bytes.length - line_start
-    {
+        terminates by manifest_bytes.length - line_start {
         transition line_start < manifest_bytes.length {
             false -> TXN_OK,
             true -> {
@@ -461,8 +447,7 @@ public machine parse_manifest_entries(
     manifest_bytes: @[u8],
     table: @mutable ManifestEntryTable
 ) -> u8
-    reaches none
-{
+    reaches none {
     let outcome: ManifestParseSliceResult = parse_manifest_entries_slice(manifest_bytes, @mutable table.entries[..]);
     table.entry_count = outcome.entry_count;
     outcome.status
@@ -477,8 +462,7 @@ public machine transaction_begin_commit(
     all_originals_match: bool,
     file_count: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     state.total_files = file_count;
     state.staged_backups = 0u64;
     state.applied_writes = 0u64;
@@ -529,8 +513,7 @@ public machine transaction_finish_staging(
     staged_count: u64,
     manifest_synced: bool
 ) -> u8
-    reaches none
-{
+    reaches none {
     transition state.phase != PHASE_STAGING_BACKUPS {
         true -> TXN_ERR_INVALID_PHASE,
         _ -> {
@@ -555,8 +538,7 @@ public machine transaction_apply_write_step(
     write_succeeded: bool,
     rollback_succeeded: bool
 ) -> u8
-    reaches none
-{
+    reaches none {
     transition state.phase != PHASE_APPLYING_WRITES {
         true -> TXN_ERR_INVALID_PHASE,
         _ -> {

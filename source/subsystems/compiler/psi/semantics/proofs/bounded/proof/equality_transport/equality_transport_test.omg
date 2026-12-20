@@ -9,8 +9,7 @@ machine require_true(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         _ -> {
@@ -21,8 +20,7 @@ machine require_true(
 
 public machine test_simplify_two_expr_and_pick_split_atom()
     satisfies EqualityTransportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable a: |et|::TransportArena;
     |et|::arena_init(@mutable a);
     let tz: u32 = a.two_zero;
@@ -75,8 +73,7 @@ public machine test_simplify_two_expr_and_pick_split_atom()
 
 public machine test_substitution_preserves_raw_float_projection()
     satisfies EqualityTransportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable arena: |et|::TransportArena;
     |et|::arena_init(@mutable arena);
     let source: u32 = |et|::arena_intern(
@@ -174,8 +171,7 @@ machine order_status(
     middle: u32,
     right: u32
 ) -> u8
-    reaches none
-{
+    reaches none {
     let lower: u32 = |et|::arena_intern(arena, |et|::TermRow { kind: |et|::TK_LT, carrier: |et|::CARRIER_INT, a: left, b: middle, c: 0u32, int_val: 0i64 });
     let upper: u32 = |et|::arena_intern(arena, |et|::TermRow { kind: |et|::TK_LE, carrier: |et|::CARRIER_INT, a: middle, b: right, c: 0u32, int_val: 0i64 });
     let hypotheses: [|et|::CtxEntry; 2] = [
@@ -189,8 +185,7 @@ machine order_status(
 
 public machine test_replacement_context_binder_depth_shift()
     satisfies EqualityTransportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable a: |et|::TransportArena;
     |et|::arena_init(@mutable a);
 
@@ -241,8 +236,7 @@ public machine test_replacement_context_binder_depth_shift()
 
 public machine test_saturate_ctx_sigma_not_cmp_and_order_refutations()
     satisfies EqualityTransportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable a: |et|::TransportArena;
     |et|::arena_init(@mutable a);
     let tz: u32 = a.two_zero;
@@ -326,8 +320,7 @@ public machine test_saturate_ctx_sigma_not_cmp_and_order_refutations()
 
 public machine test_closed_equations_csr_worklist_and_transitivity_window()
     satisfies EqualityTransportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Incremental Boolean transitivity pair window skips old-old pairs.
     require_true(|et|::transitivity_second_start(0u64, 0u64) == 1u64);
     require_true(|et|::transitivity_second_start(1u64, 5u64) == 5u64);
@@ -364,8 +357,7 @@ machine intern_dummy_atoms_loop(
     count: u32
 )
     requires idx <= count && count <= 1000000u32
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> {},
         false -> {
@@ -394,8 +386,7 @@ machine build_left_case_two_chain(
     c_term: u32,
     rem: u32
 ) -> u32
-    terminates by rem
-{
+    terminates by rem {
     match rem == 0u32 {
         true -> cur,
         false -> {
@@ -423,8 +414,7 @@ machine build_left_sigma_chain(
     tag_base: u32,
     depth: u32
 ) -> u32
-    requires tag_base <= 1000000u32 && depth <= 1000000u32
-{
+    requires tag_base <= 1000000u32 && depth <= 1000000u32 {
     build_step(header, terms, base_type, tag_base, depth, 1u32)
 
     machine build_step(
@@ -436,8 +426,7 @@ machine build_left_sigma_chain(
         step_index: u32
     ) -> u32
         requires tag_base <= 1000000u32 && depth <= 1000000u32 && step_index >= 1u32 && step_index <= depth + 1u32
-        terminates by depth + 1u32 - step_index
-    {
+        terminates by depth + 1u32 - step_index {
         match step_index > depth {
             true -> current_type,
             false -> {
@@ -477,8 +466,7 @@ machine dirty_bool_loop(
     idx: u64
 )
     requires idx <= arr.length
-    terminates by arr.length - idx
-{
+    terminates by arr.length - idx {
     match idx >= arr.length {
         true -> {},
         false -> {
@@ -490,8 +478,7 @@ machine dirty_bool_loop(
 
 public machine test_equality_transport_unbounded_slices()
     satisfies EqualityTransportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Fail-closed header init on undersized term slice (< 2 builtins).
     mutable tiny_h: |et|::TransportArenaHeader;
     mutable tiny_terms: [|et|::TermRow; 1];

@@ -54,8 +54,7 @@ public machine create_pool(
 ) -> StripPool
     reaches |vmem|::OsPageMemory
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let slot_bytes: u64 = size_of::<|strip_state|::StripWorkerSlot>();
     let r0: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> = alloc_slot(slot_bytes);
     let r1: |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> = alloc_slot(slot_bytes);
@@ -82,8 +81,7 @@ public machine create_pool(
     ) -> |run|::Run<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot> in |run|::Run::Live<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>
         reaches |vmem|::OsPageMemory
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         transition |vmem|::VirtualMemoryHost::try_allocate(slot_bytes) {
             |vmem|::VirtualMemoryResult::Ok { extent } -> |run|::Run::initialize_zeroed::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory,
             |strip_state|::StripWorkerSlot>(move extent), _ -> {
@@ -99,8 +97,7 @@ public machine destroy_pool(
 )
     reaches |vmem|::OsPageMemory
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let { s0, s1, s2, s3, s4, s5, s6, s7, max_workers as _ } = move pool;
     free_slot(move s0);
     free_slot(move s1);
@@ -116,8 +113,7 @@ public machine destroy_pool(
     )
         reaches |vmem|::OsPageMemory
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         let ext: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<|strip_state|::StripWorkerSlot in |strip_state|::StripSlotMemory, |strip_state|::StripWorkerSlot>(move r);
         |vmem|::VirtualMemoryHost::deallocate(move ext);
     }
@@ -151,8 +147,7 @@ public machine dispatch_strips(
     terminates?
     reaches |core_wait|::WaitWake
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let workers: u64 = clamp_workers(requested_workers, total_units);
     let base_units: u64 = total_units / workers;
     let rem_units: u64 = total_units % workers;
@@ -223,8 +218,7 @@ public machine dispatch_strips(
     ) -> u64
         requires units > 0u64
         ensures result >= 1u64 && result <= 8u64 && result <= units
-        reaches none
-    {
+        reaches none {
         let lo: u64 = match req == 0u64 {
             true -> 1u64,
             false -> req
@@ -250,12 +244,12 @@ public machine dispatch_strips(
     )
         requires workers >= 1u64, workers <= 8u64, idx <= workers
         terminates by 2 * (workers - idx) + 1
-        reaches none
-    {
+        reaches none {
         transition idx < workers {
             true -> step(starts, counts, workers, base_units, rem_units, idx, pos),
             false -> noop()
         }
+
         machine step(
             starts: @mutable [u64; 8],
             counts: @mutable [u64; 8],
@@ -267,8 +261,7 @@ public machine dispatch_strips(
         )
             requires workers >= 1u64, workers <= 8u64, idx < workers
             terminates by 2 * (workers - idx)
-            reaches none
-        {
+            reaches none {
             let extra: u64 = match idx < rem_units {
                 true -> 1u64,
                 false -> 0u64
@@ -289,12 +282,12 @@ public machine dispatch_strips(
     )
         requires n <= 1048576u64, src_off <= src.length, n <= src.length - src_off, i <= n
         terminates by 2 * (n - i) + 1
-        reaches none
-    {
+        reaches none {
         transition i < n {
             true -> step(dst, src, src_off, n, i),
             false -> noop()
         }
+
         machine step(
             dst: @mutable [u8; 1048576],
             src: @[u8],
@@ -304,8 +297,7 @@ public machine dispatch_strips(
         )
             requires n <= 1048576u64, src_off <= src.length, n <= src.length - src_off, i < n
             terminates by 2 * (n - i)
-            reaches none
-        {
+            reaches none {
             dst[i] = src[src_off + i];
             copy_bytes_in(dst, src, src_off, n, i + 1u64)
         }
@@ -320,12 +312,12 @@ public machine dispatch_strips(
     )
         requires n <= 1048576u64, dst_off <= dst.length, n <= dst.length - dst_off, i <= n
         terminates by 2 * (n - i) + 1
-        reaches none
-    {
+        reaches none {
         transition i < n {
             true -> step(dst, dst_off, src, n, i),
             false -> noop()
         }
+
         machine step(
             dst: @mutable [u8],
             dst_off: u64,
@@ -335,8 +327,7 @@ public machine dispatch_strips(
         )
             requires n <= 1048576u64, dst_off <= dst.length, n <= dst.length - dst_off, i < n
             terminates by 2 * (n - i)
-            reaches none
-        {
+            reaches none {
             dst[dst_off + i] = src[i];
             copy_bytes_out(dst, dst_off, src, n, i + 1u64)
         }
@@ -346,8 +337,7 @@ public machine dispatch_strips(
         a: u64,
         b: u64
     ) -> CheckedProduct
-        reaches none
-    {
+        reaches none {
         transition a == 0u64 || b == 0u64 {
             true -> CheckedProduct { ok: true, value: 0u64 },
             false -> {
@@ -371,8 +361,7 @@ public machine dispatch_strips(
         job_kind: u64,
         params: [u64; 16]
     ) -> bool
-        reaches none
-    {
+        reaches none {
         slot.worker_id = wid;
         slot.worker_count = workers;
         slot.strip_start = strip_start;
@@ -397,8 +386,7 @@ public machine dispatch_strips(
             slot: @mutable |strip_state|::StripWorkerSlot,
             err: u64
         ) -> bool
-            reaches none
-        {
+            reaches none {
             slot.in_len = 0u64;
             slot.out_cap = 0u64;
             slot.status = err;
@@ -413,8 +401,7 @@ public machine dispatch_strips(
             out_bytes: u64
         ) -> bool
             requires in_bytes <= 1048576u64, in_off <= input.length, in_bytes <= input.length - in_off
-            reaches none
-        {
+            reaches none {
             slot.in_len = in_bytes;
             slot.out_cap = out_bytes;
             slot.status = 0u64;
@@ -438,8 +425,7 @@ public machine dispatch_strips(
         terminates?
         reaches |core_wait|::WaitWake
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         transition wid < workers && sl.length > 0u64 {
             true -> launch_active(@mutable sl[0u64], wid, workers, strip_start, strip_count, input, in_stride, out_stride, job_kind, params),
             false -> 0u64
@@ -460,8 +446,7 @@ public machine dispatch_strips(
             terminates?
             reaches |core_wait|::WaitWake
             crashes? Trap
-            crashes? Abort
-        {
+            crashes? Abort {
             transition prepare_slot(slot, wid, workers, strip_start, strip_count, input, in_stride, out_stride, job_kind, params) {
                 false -> 0u64,
                 true -> {
@@ -478,8 +463,7 @@ public machine dispatch_strips(
             slot: @mutable |strip_state|::StripWorkerSlot
         ) -> u64
             reaches none
-            terminates?
-        {
+            terminates? {
             |strip_state|::run_strip_worker(slot);
             0u64
         }
@@ -498,8 +482,7 @@ public machine dispatch_strips(
         params: [u64; 16]
     )
         reaches none
-        terminates?
-    {
+        terminates? {
         transition wid < workers && sl.length > 0u64 {
             true -> run_active(@mutable sl[0u64], wid, workers, strip_start, strip_count, input, in_stride, out_stride, job_kind, params),
             false -> noop()
@@ -518,8 +501,7 @@ public machine dispatch_strips(
             params: [u64; 16]
         )
             reaches none
-            terminates?
-        {
+            terminates? {
             transition prepare_slot(slot, wid, workers, strip_start, strip_count, input, in_stride, out_stride, job_kind, params) {
                 false -> noop(),
                 true -> |strip_state|::run_strip_worker(slot)
@@ -541,8 +523,7 @@ public machine dispatch_strips(
         status: @mutable u64
     )
         requires wid < 8u64
-        reaches none
-    {
+        reaches none {
         transition wid < workers && sl.length > 0u64 {
             true -> gather_active(@sl[0u64], wid, strip_start, out_stride, pack_output, output, lens, offs, cursor, status),
             false -> noop()
@@ -561,8 +542,7 @@ public machine dispatch_strips(
             status: @mutable u64
         )
             requires wid < 8u64
-            reaches none
-        {
+            reaches none {
             let prev_st: u64 = $status;
             let base_st: u64 = match prev_st != 0u64 {
                 true -> prev_st,
@@ -594,8 +574,7 @@ public machine dispatch_strips(
                 status: @mutable u64
             )
                 requires wid < 8u64
-                reaches none
-            {
+                reaches none {
                 lens[wid] = 0u64;
                 offs[wid] = 0u64;
                 $status = match base_st != 0u64 {
@@ -618,8 +597,7 @@ public machine dispatch_strips(
                 status: @mutable u64
             )
                 requires wid < 8u64, rlen <= 1048576u64
-                reaches none
-            {
+                reaches none {
                 transition dst_off <= output.length && rlen <= output.length - dst_off && rlen <= 18446744073709551615u64 - cur {
                     true -> {
                         lens[wid] = rlen;
@@ -635,7 +613,6 @@ public machine dispatch_strips(
     }
 
     machine noop()
-        reaches none
-    {
+        reaches none {
     }
 }

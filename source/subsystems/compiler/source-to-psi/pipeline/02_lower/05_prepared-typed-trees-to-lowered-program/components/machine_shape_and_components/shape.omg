@@ -122,8 +122,7 @@ machine select_served_loop(
     first_non_violation_code: u64
 ) -> ServedResult
     requires idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     match idx >= rows.length {
         true ->
             match has_non_violation {
@@ -195,8 +194,7 @@ machine scan_params_range_loop(
 ) -> ParamScanResult
     requires cur <= end && end <= params.length
     requires type_count <= 1000000u64
-    terminates by end - cur
-{
+    terminates by end - cur {
     match cur >= end {
         true -> ParamScanResult {
                 all_proof: all_proof,
@@ -225,8 +223,7 @@ machine check_enclosing_eligible_loop(
     end: u64
 ) -> bool
     requires cur <= end && end <= params.length
-    terminates by end - cur
-{
+    terminates by end - cur {
     match cur >= end {
         true -> true,
         false ->

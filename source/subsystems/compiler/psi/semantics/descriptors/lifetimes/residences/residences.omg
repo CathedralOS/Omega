@@ -40,8 +40,7 @@ machine occ_index(
 ) -> u64
     requires pos < 8u64
     requires loc < 4u64
-    ensures result < 64u64
-{
+    ensures result < 64u64 {
     transition kind == RES_ADDRESS_CONTENTS {
         true -> {
             pos * 8u64 + 4u64 + loc
@@ -64,8 +63,7 @@ machine occ_kind(
 machine bit_u64(
     idx: u64
 ) -> u64
-    requires idx < 64u64
-{
+    requires idx < 64u64 {
     1u64 << idx
 }
 
@@ -73,8 +71,7 @@ machine has_bit(
     mask: u64,
     idx: u64
 ) -> bool
-    requires idx < 64u64
-{
+    requires idx < 64u64 {
     ((mask >> idx) & 1u64) == 1u64
 }
 
@@ -100,8 +97,7 @@ machine keep_self_flag(
     residence_loc: u64,
     defined_loc_mask: u64
 ) -> bool
-    requires loc < 4u64
-{
+    requires loc < 4u64 {
     transition kind == RES_STORAGE {
         true -> {
             at_entry || pos != birth_pos || loc != residence_loc
@@ -124,8 +120,7 @@ machine apply_derivs_step(
     requires idx <= end
     requires end <= derivs.length
     requires loc < 4u64
-    terminates by end - idx
-{
+    terminates by end - idx {
     // Returns packed (out_addr_mask << 4) | out_storage_mask (each 4 bits for locs 0..4).
     transition idx == end {
         true -> {
@@ -170,8 +165,7 @@ machine compute_step_outputs(
     init_st: u64,
     init_ad: u64
 ) -> u64
-    requires loc < 4u64
-{
+    requires loc < 4u64 {
     transition st.derivs_start <= derivs.length {
         false -> {
             ((init_ad & 15u64) << 4u64) | (init_st & 15u64)
@@ -195,8 +189,7 @@ machine record_transition(
     pending_mask: u64
 ) -> u64
     requires dst_occ < 64u64
-    requires preds.length == 64u64
-{
+    requires preds.length == 64u64 {
     preds[dst_occ] = preds[dst_occ] | src_bit;
     or_if(!has_bit(visited_mask, dst_occ), pending_mask, bit_u64(dst_occ))
 }
@@ -211,8 +204,7 @@ machine push_edge_binding(
     pending_mask: u64
 ) -> u64
     requires edge.target_pos < 8u64
-    requires preds.length == 64u64
-{
+    requires preds.length == 64u64 {
     transition edge.has_binding && edge.binding_src_loc == loc {
         false -> pending_mask,
         true -> {
@@ -266,8 +258,7 @@ machine push_edge_outputs_for_kind(
     requires src_occ < 64u64
     requires loc <= 4u64
     requires preds.length == 64u64
-    terminates by 4u64 - loc
-{
+    terminates by 4u64 - loc {
     transition loc == 4u64 {
         true -> pending_mask,
         false -> {
@@ -300,8 +291,7 @@ machine push_edge_survival(
 ) -> u64
     requires edge.target_pos < 8u64
     requires loc < 4u64
-    requires preds.length == 64u64
-{
+    requires preds.length == 64u64 {
     transition has_bit(edge.killed_loc_mask, loc) {
         true -> pending_mask,
         false -> record_transition(occ_index(edge.target_pos, kind, loc), src_bit, visited_mask, preds, pending_mask)
@@ -323,8 +313,7 @@ machine apply_edges_step(
     requires end <= edges.length
     requires src_occ < 64u64
     requires preds.length == 64u64
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx == end {
         true -> pending_mask,
         false -> {
@@ -347,8 +336,7 @@ machine dispatch_step_edges(
     rest_pending: u64
 ) -> u64
     requires occ < 64u64
-    requires preds.length == 64u64
-{
+    requires preds.length == 64u64 {
     transition (out_st | out_ad) == 0u64 {
         true -> rest_pending,
         false -> {
@@ -370,8 +358,7 @@ machine lowest_set_bit(
     idx: u64
 ) -> u64
     requires idx <= 64u64
-    terminates by 64u64 - idx
-{
+    terminates by 64u64 - idx {
     transition idx == 64u64 {
         true -> 64u64,
         false -> {
@@ -393,8 +380,7 @@ machine backward_live_step(
     budget: u64
 ) -> u64
     requires preds.length == 64u64
-    terminates by budget
-{
+    terminates by budget {
     transition pending_occ == 0u64 {
         true -> live_pos,
         false -> {
@@ -432,8 +418,7 @@ machine collect_edge_targets(
 ) -> u64
     requires idx <= end
     requires end <= edges.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx == end {
         true -> acc,
         false -> {
@@ -476,8 +461,7 @@ machine escape_live_step(
     live_pos: u64,
     budget: u64
 ) -> u64
-    terminates by budget
-{
+    terminates by budget {
     transition pending_pos == 0u64 {
         true -> live_pos,
         false -> {
@@ -521,8 +505,7 @@ machine forward_step(
     budget: u64
 ) -> u64
     requires preds.length == 64u64
-    terminates by budget
-{
+    terminates by budget {
     transition pending_mask == 0u64 {
         true -> {
             transition obs_mask == 0u64 {
@@ -657,8 +640,7 @@ machine init_pending_from_birth_edges(
     requires idx <= end
     requires end <= edges.length
     requires residence_loc < 4u64
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx == end {
         true -> acc,
         false -> {
@@ -684,8 +666,7 @@ machine compute_initial_pending(
     at_entry: bool
 ) -> InitialPendingResult
     requires birth_pos < 8u64
-    requires residence_loc < 4u64
-{
+    requires residence_loc < 4u64 {
     transition at_entry {
         true -> InitialPendingResult {
                 mask: bit_u64(occ_index(birth_pos, RES_STORAGE, residence_loc)),
@@ -831,8 +812,7 @@ machine zero_u64_slice_loop(
     write_cursor: u64
 )
     requires count <= buffer.length && write_cursor <= count
-    terminates by count - write_cursor
-{
+    terminates by count - write_cursor {
     match write_cursor < count {
         false -> {},
         true -> {
@@ -853,8 +833,7 @@ machine count_predecessor_degrees_loop(
     requires edge_cursor <= edge_count
     requires node_count < pred_offsets.length
     requires edge_count <= 1000000000u64
-    terminates by edge_count - edge_cursor
-{
+    terminates by edge_count - edge_cursor {
     match edge_cursor < edge_count {
         false -> {},
         true -> {
@@ -891,8 +870,7 @@ machine prefix_sum_offsets_loop(
     requires node_count < offsets.length
     requires node_count <= write_cursors.length
     requires node_cursor <= node_count
-    terminates by node_count - node_cursor
-{
+    terminates by node_count - node_cursor {
     match node_cursor < node_count {
         false -> {},
         true -> {
@@ -921,8 +899,7 @@ machine scatter_node_predecessors_loop(
 )
     requires edge_cursor <= edge_end && edge_end <= edge_targets.length
     requires node_count <= write_cursors.length
-    terminates by edge_end - edge_cursor
-{
+    terminates by edge_end - edge_cursor {
     match edge_cursor < edge_end {
         false -> {},
         true -> {
@@ -957,8 +934,7 @@ machine scatter_all_predecessors_loop(
     requires node_count < edge_target_offsets.length
     requires node_count <= write_cursors.length
     requires source_node <= node_count
-    terminates by node_count - source_node
-{
+    terminates by node_count - source_node {
     match source_node < node_count {
         false -> {},
         true -> {
@@ -989,8 +965,7 @@ public machine build_flow_predecessors_csr(
     requires node_count < edge_target_offsets.length
     requires node_count < pred_offsets.length
     requires node_count <= write_cursors.length
-    requires edge_targets.length <= 1000000000u64
-{
+    requires edge_targets.length <= 1000000000u64 {
     let edge_count: u64 = edge_target_offsets[node_count];
     match edge_count <= edge_targets.length {
         false -> 0u64,
@@ -1014,8 +989,7 @@ machine init_bool_slice_false(
 )
     requires limit <= flags.length
     requires item_index <= limit
-    terminates by limit - item_index
-{
+    terminates by limit - item_index {
     transition item_index == limit {
         true -> {},
         false -> {
@@ -1033,8 +1007,7 @@ machine init_u64_slice_value(
 )
     requires limit <= values.length
     requires item_index <= limit
-    terminates by limit - item_index
-{
+    terminates by limit - item_index {
     transition item_index == limit {
         true -> {},
         false -> {
@@ -1068,8 +1041,7 @@ machine push_reachable_edges_step(
     requires state.reachable_count <= node_count
     ensures result.stack_length <= stack.length
     ensures result.reachable_count <= node_count
-    terminates by edge_end - edge_index
-{
+    terminates by edge_end - edge_index {
     transition edge_index == edge_end {
         true -> state,
         false -> {
@@ -1132,8 +1104,7 @@ machine reachable_dfs_loop(
     requires state.stack_length <= stack.length
     requires state.reachable_count <= node_count
     ensures result.reachable_count <= node_count
-    terminates by budget
-{
+    terminates by budget {
     transition state.failed || state.stack_length == 0u64 {
         true -> state,
         false -> {
@@ -1202,8 +1173,7 @@ machine sift_down_u64_prefix(
 )
     requires heap_count <= items.length
     requires root_index < heap_count
-    terminates by heap_count - root_index
-{
+    terminates by heap_count - root_index {
     let tail_count: u64 = heap_count - root_index;
     transition tail_count > root_index + 1u64 {
         true -> {
@@ -1240,8 +1210,7 @@ machine build_u64_prefix_heap(
 )
     requires heap_count <= items.length
     requires next_root <= heap_count
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -1257,8 +1226,7 @@ machine extract_u64_prefix_heap(
     heap_count: u64
 )
     requires heap_count <= items.length
-    terminates by heap_count
-{
+    terminates by heap_count {
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -1276,8 +1244,7 @@ machine sort_u64_prefix(
     items: @mutable [u64],
     item_count: u64
 )
-    requires item_count <= items.length
-{
+    requires item_count <= items.length {
     match item_count <= 1u64 {
         true -> {},
         false -> {
@@ -1297,8 +1264,7 @@ machine populate_remap_step(
     requires reachable_count <= reachable_nodes.length
     requires local_index <= reachable_count
     requires node_count <= remap.length
-    terminates by reachable_count - local_index
-{
+    terminates by reachable_count - local_index {
     transition local_index == reachable_count {
         true -> {},
         false -> {
@@ -1333,8 +1299,7 @@ machine emit_remapped_edges_for_node(
     requires node_count <= remap.length
     requires written_edges <= local_targets.length
     ensures result.written_edges <= local_targets.length
-    terminates by edge_end - edge_index
-{
+    terminates by edge_end - edge_index {
     transition edge_index == edge_end {
         true -> EmitEdgesResult { written_edges: written_edges, ok: true },
         false -> {
@@ -1376,8 +1341,7 @@ machine emit_remapped_subgraph_step(
     requires node_count <= remap.length
     requires written_edges <= local_targets.length
     ensures result.written_edges <= local_targets.length
-    terminates by reachable_count - local_index
-{
+    terminates by reachable_count - local_index {
     transition local_index == reachable_count {
         true -> EmitEdgesResult { written_edges: written_edges, ok: true },
         false -> {
@@ -1449,8 +1413,7 @@ public machine compact_reachable_flow_subgraph(
     requires node_count <= reachable_nodes.length
     requires node_count <= remap.length
     requires node_count < local_offsets.length
-    requires 1u64 <= stack.length
-{
+    requires 1u64 <= stack.length {
     match birth_node < node_count {
         false -> CompactSubgraphResult { ok: false, reachable_count: 0u64, edge_count: 0u64 },
         true -> {

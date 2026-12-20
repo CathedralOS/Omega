@@ -412,8 +412,7 @@ machine skip_ops_for_index(
     seen: @mutable u64,
     remaining: u64
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -502,8 +501,7 @@ machine index_machine_blocks_loop(
     vm: @mutable |st|::InterpreterState,
     remaining: u64
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true -> INIT_OK,
         false -> {
@@ -539,8 +537,7 @@ machine index_all_machines(
     idx: u64
 ) -> u8
     requires idx <= machines.length
-    terminates by machines.length - idx
-{
+    terminates by machines.length - idx {
     transition idx >= machines.length {
         true -> INIT_OK,
         false -> {
@@ -700,8 +697,7 @@ machine index_field_list_loop(
     vm: @mutable |st|::InterpreterState,
     remaining: u64
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true -> INIT_OK,
         false -> {
@@ -760,8 +756,7 @@ machine index_case_list_loop(
     remaining: u64
 ) -> u8
     requires slot < vm.zero_shapes.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true -> INIT_OK,
         false -> {
@@ -804,8 +799,7 @@ machine index_case_list(
     vm: @mutable |st|::InterpreterState,
     slot: u64
 ) -> u8
-    requires slot < vm.zero_shapes.length
-{
+    requires slot < vm.zero_shapes.length {
     let cnt: |wire|::ReadU32Result = |wire|::read_u32(reader, semantic);
     match cnt.status != |codec|::CODEC_OK {
         true -> INIT_ERR_MALFORMED,
@@ -819,8 +813,7 @@ machine index_one_structural_type(
     vm: @mutable |st|::InterpreterState,
     slot: u64
 ) -> u8
-    requires slot < vm.zero_shapes.length
-{
+    requires slot < vm.zero_shapes.length {
     let tag: u8 = row.header.shape.shape_tag;
     let tid: u64 = row.header.type_id;
     mutable r: |wire|::WireReader = |wire|::WireReader { offset: row.header.shape.offset };
@@ -899,8 +892,7 @@ machine index_structural_types_loop(
     idx: u64
 ) -> u8
     requires idx <= stypes.length
-    terminates by stypes.length - idx
-{
+    terminates by stypes.length - idx {
     transition idx >= stypes.length {
         true -> INIT_OK,
         false -> {
@@ -933,8 +925,7 @@ machine find_structural_row_loop(
     idx: u64
 ) -> |st|::IndexLookupResult
     requires idx <= stypes.length
-    terminates by stypes.length - idx
-{
+    terminates by stypes.length - idx {
     transition idx >= stypes.length {
         true -> |st|::IndexLookupResult { found: false, index: 0u64 },
         false ->
@@ -1114,8 +1105,7 @@ machine establish_zero_cases(
         remaining: u64
     ) -> bool
         requires depth < frames.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0 {
             true -> false,
             false -> {
@@ -1165,8 +1155,7 @@ machine unwrap_ref_type_loop(
     type_id: u64,
     fuel: u64
 ) -> u64
-    terminates by fuel
-{
+    terminates by fuel {
     transition fuel == 0u64 || type_id == 0u64 {
         true -> type_id,
         false -> {
@@ -1230,8 +1219,7 @@ machine bind_value_decl_params_loop(
     total: u64
 ) -> bool
     requires idx <= total
-    terminates by total - idx
-{
+    terminates by total - idx {
     transition idx >= total {
         true -> true,
         false -> {
@@ -1292,8 +1280,7 @@ machine bind_struct_param_rows_loop(
     total: u64
 ) -> bool
     requires idx <= total
-    terminates by total - idx
-{
+    terminates by total - idx {
     transition idx >= total {
         true -> true,
         false -> {
@@ -1633,8 +1620,7 @@ machine linux_cli_element(
         found: u64
     ) -> u64
         requires index <= inputs.length, found <= inputs.length
-        terminates by inputs.length - index
-    {
+        terminates by inputs.length - index {
         transition {
             index >= inputs.length || found >= inputs.length -> found,
             inputs[index].machine_id == id -> access_inputs(inputs, id, index + 1, found + 1),
@@ -1853,8 +1839,7 @@ machine eval_scalar_ids_loop(
     total: u64
 ) -> bool
     requires idx <= total
-    terminates by total - idx
-{
+    terminates by total - idx {
     transition idx >= total {
         true -> true,
         false -> {
@@ -1885,8 +1870,7 @@ machine eval_path_segments_loop(
     cur_type: u64,
     remaining: u64
 ) -> PathRead
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true -> PathRead { status: |codec|::CODEC_OK, path: acc, type_id: cur_type },
         false -> {
@@ -2028,8 +2012,7 @@ machine eval_canonical_path(
         expected: |vals|::ScalarVal
     ) -> PathRead
         requires index <= segments.length
-        terminates by segments.length - index
-    {
+        terminates by segments.length - index {
         let invalid: PathRead = PathRead { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, .. };
         let owner: u64 = unwrap_ref_type_loop(stypes, current, 8);
         let depth: u64 = (place.path.len as u64) + (path.len as u64);
@@ -2244,8 +2227,7 @@ machine eval_structural_arguments_loop(
     total: u64
 ) -> bool
     requires idx <= total
-    terminates by total - idx
-{
+    terminates by total - idx {
     transition idx >= total {
         true -> true,
         false -> {
@@ -2418,8 +2400,7 @@ machine declared_field_slot(
         index: u64
     ) -> u64
         requires index <= |st|::MAX_FIELD_MAP
-        terminates by |st|::MAX_FIELD_MAP - index
-    {
+        terminates by |st|::MAX_FIELD_MAP - index {
         transition {
             index >= |st|::MAX_FIELD_MAP || index >= vm.field_map_count -> |st|::MAX_FIELD_MAP,
             vm.field_owner_types[index] == owner_type && vm.field_case_ids[index] == case_id && vm.field_ids[index] == field_id -> index,
@@ -2439,8 +2420,7 @@ machine exec_record_fields_loop(
     common_fields: u64,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true -> true,
         false -> {
@@ -2538,8 +2518,7 @@ machine exec_scalar_case_fields_loop(
     case_id: u64,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true -> true,
         false -> {
@@ -2577,8 +2556,7 @@ machine exec_scalar_array_loop(
     total: u64
 ) -> bool
     requires idx <= total
-    terminates by total - idx
-{
+    terminates by total - idx {
     transition idx >= total {
         true -> true,
         false -> {
@@ -2744,8 +2722,7 @@ machine literal_type(
         remaining: u64,
         found: u64
     ) -> u64
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0 {
             true ->
                 match reader.offset == prefix.length {
@@ -2832,8 +2809,7 @@ machine exec_op_payload(
     pres_ty: u64,
     multiplicity: u8
 ) -> OpOutcome
-    requires fidx < |st|::MAX_CALL_DEPTH
-{
+    requires fidx < |st|::MAX_CALL_DEPTH {
     match tag {
         // 1: IntegerConstant
         1u8 -> {
@@ -3652,8 +3628,7 @@ machine structural_window(
     binding: |st|::PlaceBinding,
     access: u8
 ) -> |elem_views|::ElementViewMeta
-    requires binding.offset <= |elem_views|::U64_MAX_EV - binding.len
-{
+    requires binding.offset <= |elem_views|::U64_MAX_EV - binding.len {
     |elem_views|::ElementViewMeta {
         collection_identity: binding.root_id,
         collection_type: binding.type_id,
@@ -4960,8 +4935,7 @@ machine exec_struct_array_elements_loop(
     total_elements: u64
 ) -> bool
     requires element_index <= total_elements
-    terminates by total_elements - element_index
-{
+    terminates by total_elements - element_index {
     transition element_index >= total_elements {
         true -> true,
         false -> {
@@ -5031,8 +5005,7 @@ machine convert_f16_lanes_loop(
     lane_count: u64
 ) -> bool
     requires lane_index <= lane_count
-    terminates by lane_count - lane_index
-{
+    terminates by lane_count - lane_index {
     transition lane_index >= lane_count {
         true -> true,
         false -> {
@@ -5618,8 +5591,7 @@ machine representation_backing_layout(
     cells: u64,
     remaining: u64
 ) -> |st|::ScalarViewLayout
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true -> |st|::plain_layout(),
         false -> {
@@ -5670,8 +5642,7 @@ machine resolve_field_layouts_loop(
     changed: bool
 ) -> bool
     requires idx <= |st|::MAX_FIELD_MAP
-    terminates by |st|::MAX_FIELD_MAP - idx
-{
+    terminates by |st|::MAX_FIELD_MAP - idx {
     transition idx >= vm.field_map_count || idx >= |st|::MAX_FIELD_MAP {
         true -> changed,
         false -> {
@@ -5705,8 +5676,7 @@ machine resolve_field_layouts(
     vm: @mutable |st|::InterpreterState,
     remaining: u64
 )
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true -> {},
         false -> {
@@ -6115,8 +6085,7 @@ machine exec_call_op(
     has_pres: bool,
     pres_id: u64
 ) -> OpOutcome
-    requires fidx < |st|::MAX_CALL_DEPTH
-{
+    requires fidx < |st|::MAX_CALL_DEPTH {
     let has_scalars: bool = tag != 41u8;
     let has_structs: bool = tag != 33u8;
     let callee_id: |wire|::ReadU64Result = match tag == 139u8 {
@@ -6313,8 +6282,7 @@ machine stage_request(
     calls: @[|requests|::Site],
     pending: @mutable |requests|::Pending
 ) -> OpOutcome
-    requires fidx < |st|::MAX_CALL_DEPTH
-{
+    requires fidx < |st|::MAX_CALL_DEPTH {
     mutable r: |wire|::WireReader = |wire|::WireReader { offset: site.payload };
     let boundary: |wire|::ReadU64Result = |wire|::read_id(@mutable r, semantic);
     let key: |requests|::Site = |requests|::Site {
@@ -6426,8 +6394,7 @@ machine call_provider(
     has_pres: bool,
     pres_id: u64
 ) -> OpOutcome
-    requires fidx < |st|::MAX_CALL_DEPTH
-{
+    requires fidx < |st|::MAX_CALL_DEPTH {
     vm.frames[fidx].has_scalar_result = has_sres;
     vm.frames[fidx].result_value_id = sres_id;
     vm.frames[fidx].has_struct_result = has_pres;
@@ -6453,8 +6420,7 @@ machine exec_boundary_call_op(
     has_pres: bool,
     pres_id: u64
 ) -> OpOutcome
-    requires fidx < |st|::MAX_CALL_DEPTH
-{
+    requires fidx < |st|::MAX_CALL_DEPTH {
     let bid: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
     let counts: CallCounts = match bid.status == |codec|::CODEC_OK {
         true -> evaluate_boundary_arguments(r, semantic, stypes, vm),
@@ -6678,8 +6644,7 @@ machine eval_case_field_payloads_loop(
     total: u64
 ) -> bool
     requires idx <= total
-    terminates by total - idx
-{
+    terminates by total - idx {
     transition idx >= total {
         true -> true,
         false -> {
@@ -6714,8 +6679,7 @@ machine exec_structural_case_arms(
     active_case: u64,
     remaining: u64
 ) -> OpOutcome
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true -> yield_op(RunEvent::Malformed { code: 115u8 }),
         false -> {
@@ -7075,8 +7039,7 @@ machine digest_matches_hex_loop(
     idx: u64
 ) -> bool
     requires hex.length == 64u64, idx <= 32u64
-    terminates by 32u64 - idx
-{
+    terminates by 32u64 - idx {
     transition idx >= 32u64 {
         true -> true,
         false -> {
@@ -7095,8 +7058,7 @@ public machine verify_trusted_manifest(
     summary: @|mi|::ModuleSummary,
     hex: @[u8]
 ) -> bool
-    requires hex.length == 64u64
-{
+    requires hex.length == 64u64 {
     mutable enc: |digest|::DomainDigestEncoder;
     mutable manifest: |loading|::TerminalArtifactManifest;
     |mi|::derive_manifest(artifact, summary, @mutable enc, @mutable manifest) && digest_matches_hex_loop(@manifest.identity, hex, 0u64)
@@ -7117,8 +7079,7 @@ public machine execute_compilation(
     tables: @mutable |catalog|::ModuleCatalogTables,
     vm: @mutable |st|::InterpreterState
 ) -> RunEvent
-    terminates?
-{
+    terminates? {
     mutable input: EntryInput = EntryInput { .. };
     mutable empty: [|views|::FieldSpan; 1];
     let calls: [|requests|::Site; 0] = [];
@@ -7157,8 +7118,7 @@ public machine execute_compilation_capturing(
     stdout_buffer: @mutable [u8],
     stderr_buffer: @mutable [u8]
 ) -> CapturedExecution
-    terminates?
-{
+    terminates? {
     mutable input: EntryInput = EntryInput { .. };
     mutable empty: [|views|::FieldSpan; 1];
     let calls: [|requests|::Site; 0] = [];
@@ -7215,8 +7175,7 @@ machine has_process_exit_boundary(
     boundary_index: u64
 ) -> bool
     requires boundary_index <= boundaries.length
-    terminates by boundaries.length - boundary_index
-{
+    terminates by boundaries.length - boundary_index {
     transition boundary_index == boundaries.length {
         true -> false,
         false ->
@@ -7238,8 +7197,7 @@ machine copy_captured_bytes(
     requires byte_count <= destination.length - destination_offset
     requires byte_count <= source.length
     requires byte_index <= byte_count
-    terminates by byte_count - byte_index
-{
+    terminates by byte_count - byte_index {
     transition byte_index < byte_count {
         false -> {},
         true -> {
@@ -7260,8 +7218,7 @@ machine capture_stream_loop(
     stderr_buffer: @mutable [u8],
     current: CapturedExecution
 ) -> CapturedExecution
-    terminates?
-{
+    terminates? {
     mutable next: CapturedExecution = current;
     match current.event {
         RunEvent::WriteStdout { length } -> {
@@ -7321,8 +7278,7 @@ public machine execute_linux_cli_compilation(
     tables: @mutable |catalog|::ModuleCatalogTables,
     vm: @mutable |st|::InterpreterState
 ) -> RunEvent
-    terminates?
-{
+    terminates? {
     vm.waiting.call.available = false;
     let name: |views|::FieldSpan = |views|::FieldSpan { offset: 0, length: target.length };
     transition |views|::view_bytes_equal(target, name, "linux_arm64") || |views|::view_bytes_equal(target, name, "linux_x86_64") {
@@ -7369,8 +7325,7 @@ public machine execute_record_compilation(
     tables: @mutable |catalog|::ModuleCatalogTables,
     vm: @mutable |st|::InterpreterState
 ) -> RecordInvocation
-    terminates?
-{
+    terminates? {
     mutable empty: [|views|::FieldSpan; 1];
     execute_record_with_contents(
         artifact,
@@ -7406,8 +7361,7 @@ public machine execute_record_with_contents(
     tables: @mutable |catalog|::ModuleCatalogTables,
     vm: @mutable |st|::InterpreterState
 ) -> RecordInvocation
-    terminates?
-{
+    terminates? {
     let calls: [|requests|::Site; 0] = [];
     match start_record_with_requests(
             artifact,
@@ -7453,8 +7407,7 @@ public machine start_record_with_requests(
     tables: @mutable |catalog|::ModuleCatalogTables,
     vm: @mutable |st|::InterpreterState
 ) -> RecordStart
-    terminates?
-{
+    terminates? {
     mutable input: EntryInput = EntryInput { record_type: receiver_type_id, contents: fields, .. };
     vm.waiting.call.available = false;
     let event: RunEvent = match receiver_type_id == 0 {
@@ -7574,8 +7527,7 @@ public machine resume_verified_response(
     tables: @|catalog|::ModuleCatalogTables,
     vm: @mutable |st|::InterpreterState
 ) -> RecordStart
-    terminates?
-{
+    terminates? {
     let empty: [|aggregates|::Field; 0] = [];
     resume_reply_with_binding(artifact, calls, $binding, response, @empty[..], "", tables, vm)
 }
@@ -7587,8 +7539,7 @@ public machine resume_record_with_requests(
     tables: @|catalog|::ModuleCatalogTables,
     vm: @mutable |st|::InterpreterState
 ) -> RecordStart
-    terminates?
-{
+    terminates? {
     resume_record_response(artifact, calls, |requests|::Response::Opaque { reply: reply }, tables, vm)
 }
 
@@ -7633,8 +7584,7 @@ public machine resume_record_response(
     tables: @|catalog|::ModuleCatalogTables,
     vm: @mutable |st|::InterpreterState
 ) -> RecordStart
-    terminates?
-{
+    terminates? {
     let empty: [|aggregates|::Field; 0] = [];
     resume_reply(artifact, calls, response, @empty[..], "", tables, vm)
 }
@@ -7650,8 +7600,7 @@ public machine resume_record_with_fields(
     tables: @|catalog|::ModuleCatalogTables,
     vm: @mutable |st|::InterpreterState
 ) -> RecordStart
-    terminates?
-{
+    terminates? {
     let response: |requests|::Response = |requests|::Response::Fields { serial: serial, result_type: result_type };
     resume_reply(artifact, calls, response, fields, bytes, tables, vm)
 }
@@ -7666,8 +7615,7 @@ machine resume_reply_with_binding(
     tables: @|catalog|::ModuleCatalogTables,
     vm: @mutable |st|::InterpreterState
 ) -> RecordStart
-    terminates?
-{
+    terminates? {
     let call: |requests|::Pending = vm.waiting.call;
     vm.waiting.call.available = false;
     let depth: u64 = vm.frame_depth;
@@ -7704,8 +7652,7 @@ machine resume_reply(
     tables: @|catalog|::ModuleCatalogTables,
     vm: @mutable |st|::InterpreterState
 ) -> RecordStart
-    terminates?
-{
+    terminates? {
     let call: |requests|::Pending = vm.waiting.call;
     let depth: u64 = vm.frame_depth;
     let summary: |mi|::ModuleSummary = vm.waiting.summary;
@@ -7752,8 +7699,7 @@ machine execute_bound(
     calls: @[|requests|::Site],
     vm: @mutable |st|::InterpreterState
 ) -> BoundStart
-    terminates?
-{
+    terminates? {
     vm.waiting.call.available = false;
     match |mi|::read_for_execution(artifact, |closed|::default_load_limits(), identities, declaration_scratch, metadata, tables) {
         |mi|::ModuleInspection::Module { summary } -> {
@@ -7804,8 +7750,7 @@ machine same_fingerprint(
     index: u64
 ) -> bool
     requires index <= 32
-    terminates by 32 - index
-{
+    terminates by 32 - index {
     transition {
         index == 32 -> true,
         left[index] != right[index] -> false,
@@ -7825,8 +7770,7 @@ machine execute_selected(
     calls: @[|requests|::Site],
     vm: @mutable |st|::InterpreterState
 ) -> RunEvent
-    terminates?
-{
+    terminates? {
     let dispatch: |report|::ExecutionCalls = |report|::execution_calls(semantic, selected, tables, calls.length);
     transition {
         dispatch in |report|::ExecutionCalls::Refused -> RunEvent::SynchronizationRefused,
@@ -7862,8 +7806,7 @@ machine step_until_event(
     calls: @[|requests|::Site],
     pending: @mutable |requests|::Pending
 ) -> RunEvent
-    terminates?
-{
+    terminates? {
     transition vm.frame_depth > 0u64 && vm.frame_depth <= |st|::MAX_CALL_DEPTH {
         false -> RunEvent::Malformed { code: 120u8 },
         true -> {
@@ -7895,8 +7838,7 @@ public machine execute_artifact(
     tables: @mutable |catalog|::ModuleCatalogTables,
     vm: @mutable |st|::InterpreterState
 ) -> RunEvent
-    terminates?
-{
+    terminates? {
     vm.waiting.call.available = false;
     match |mi|::read_for_execution(artifact, limits, identities, declaration_scratch, metadata, tables) {
         |mi|::ModuleInspection::Module { summary } -> {

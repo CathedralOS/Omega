@@ -108,8 +108,7 @@ data TargetLookup [copy] {
 machine failed_result(
     status: u8
 ) -> MultiFileCompileResult
-    reaches none
-{
+    reaches none {
     MultiFileCompileResult {
         status: status,
         written: 0u64,
@@ -122,8 +121,7 @@ machine failed_result(
 machine make_package_identity(
     package_index: u32
 ) -> |provenance|::PackageKeyIdentity
-    reaches none
-{
+    reaches none {
     mutable digest: [u8; 32];
     digest[0u64] = (package_index & 255u32) as u8;
     digest[1u64] = ((package_index >> 8u32) & 255u32) as u8;
@@ -137,8 +135,7 @@ machine make_source_file(
     entry: MultiFileEntry,
     source_id: u64
 ) -> |custody|::SourceFile
-    reaches none
-{
+    reaches none {
     |custody|::SourceFile {
         source_id: |source_text|::source_id_new(source_id),
         path: |custody|::TextSpan { start: entry.path_start, len: entry.path_len },
@@ -159,8 +156,7 @@ machine bytes_equal(
 ) -> bool
     requires byte_index <= left.length
     reaches none
-    terminates by left.length - byte_index
-{
+    terminates by left.length - byte_index {
     transition {
         left.length != right.length -> false,
         byte_index == left.length -> true,
@@ -174,8 +170,7 @@ machine exact_path_matches_components(
     source: @[u8],
     components: @[|syntax_ids|::Identifier]
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition path.length < 4u64 || components.length == 0u64 {
         true -> false,
         false -> {
@@ -196,8 +191,7 @@ machine exact_path_matches_components(
     ) -> bool
         requires cursor <= path.length && remaining <= components.length
         reaches none
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> cursor == 0u64,
             false -> {
@@ -239,8 +233,7 @@ machine find_product_edge_target(
 ) -> TargetLookup
     requires edge_index <= product_edges.length
     reaches none
-    terminates by product_edges.length - edge_index
-{
+    terminates by product_edges.length - edge_index {
     transition edge_index == product_edges.length {
         true -> TargetLookup {
                 found: matched_count == 1u64,
@@ -280,8 +273,7 @@ machine find_file_in_package(
 ) -> TargetLookup
     requires file_index <= files.length
     reaches none
-    terminates by files.length - file_index
-{
+    terminates by files.length - file_index {
     transition file_index == files.length {
         true -> TargetLookup {
                 found: matched_count == 1u64,
@@ -310,8 +302,7 @@ machine find_loaded_slot(
     requires loaded_count <= loaded_catalog_indices.length && slot_index <= loaded_count
     ensures result <= loaded_count
     reaches none
-    terminates by loaded_count - slot_index
-{
+    terminates by loaded_count - slot_index {
     transition {
         slot_index == loaded_count -> loaded_count,
         loaded_catalog_indices[slot_index] == catalog_index -> slot_index,
@@ -340,8 +331,7 @@ machine demand_load_imports_for_page(
     ensures result.loaded_count <= loaded_catalog_indices.length && result.loaded_count >= 1u64 && result.loaded_count - 1u64 <= additional.length
     ensures result.import_count <= imports.length
     crashes? Trap
-    terminates by roots.import_count - import_ordinal
-{
+    terminates by roots.import_count - import_ordinal {
     transition import_ordinal == roots.import_count {
         true -> DemandLoadOutcome {
                 status: MULTI_FILE_OK,
@@ -487,8 +477,7 @@ machine demand_load_additional_worklist(
     ensures result.loaded_count >= 1u64 && result.loaded_count <= loaded_catalog_indices.length && result.loaded_count - 1u64 <= additional.length
     ensures result.import_count <= imports.length
     crashes? Trap
-    terminates by loaded_catalog_indices.length - worklist_cursor
-{
+    terminates by loaded_catalog_indices.length - worklist_cursor {
     transition worklist_cursor >= loaded_count {
         true -> DemandLoadOutcome {
                 status: MULTI_FILE_OK,
@@ -562,8 +551,7 @@ data RootImportHeader [copy] {
 machine read_root_import_header(
     roots: @|parser|::ParsedRootItems
 ) -> RootImportHeader
-    reaches none
-{
+    reaches none {
     RootImportHeader {
         valid: roots.import_count <= roots.imports.length,
         import_count: roots.import_count
@@ -579,8 +567,7 @@ machine resolve_import_from_roots(
     roots: @|parser|::ParsedRootItems,
     import_ordinal: u64
 ) -> TargetLookup
-    reaches none
-{
+    reaches none {
     let used_members: u64 = roots.used as u64;
     transition import_ordinal >= roots.imports.length || used_members > roots.members.length {
         true -> TargetLookup { found: false, ambiguous: false, catalog_index: 0u64 },
@@ -633,8 +620,7 @@ machine demand_load_page_at_slot(
     requires import_count <= imports.length
     ensures result.loaded_count >= 1u64 && result.loaded_count <= loaded_catalog_indices.length && result.loaded_count - 1u64 <= additional.length
     ensures result.import_count <= imports.length
-    crashes? Trap
-{
+    crashes? Trap {
     let header: RootImportHeader = read_root_import_header(@additional[additional_index].parsed.roots);
     transition !header.valid {
         true -> DemandLoadOutcome {
@@ -684,8 +670,7 @@ machine demand_load_page_at_slot(
         ensures result.loaded_count >= 1u64 && result.loaded_count <= loaded_catalog_indices.length && result.loaded_count - 1u64 <= additional.length
         ensures result.import_count <= imports.length
         crashes? Trap
-        terminates by total_imports - import_ordinal
-    {
+        terminates by total_imports - import_ordinal {
         transition import_ordinal == total_imports {
             true -> DemandLoadOutcome {
                     status: MULTI_FILE_OK,
@@ -828,8 +813,7 @@ machine resolve_import_from_page(
     root_ident: |syntax_ids|::Identifier,
     components: @[|syntax_ids|::Identifier]
 ) -> TargetLookup
-    reaches none
-{
+    reaches none {
     match root_ident.kind == |syntax_ids|::IDENT_KIND_MISSING {
         true -> find_file_in_package(source_arena, files, importer_package, importer_source, components, 0u64, 0u64, 0u64),
         false -> {
@@ -1001,8 +985,7 @@ machine find_root_nullary_entry(
     lowered: @|ir|::LoweredProgram,
     entry_name: @[u8]
 ) -> RootEntrySelection
-    reaches none
-{
+    reaches none {
     let machine_count: u64 = lowered.machine_count as u64;
     transition machine_count == 0u64 || machine_count > lowered.machines.length || entry_name.length == 0u64 {
         true -> RootEntrySelection {
@@ -1026,8 +1009,7 @@ machine find_root_nullary_entry(
     ) -> RootEntrySelection
         requires slot <= count && count <= lowered.machines.length
         reaches none
-        terminates by count - slot
-    {
+        terminates by count - slot {
         transition slot == count {
             true -> RootEntrySelection {
                     found: matches == 1u64,
@@ -1184,8 +1166,7 @@ public machine compile_multi_file_with_slices(
     publication: @mutable |stage07|::CanonicalPsiPublishWorkspace,
     output: @mutable [u8]
 ) -> MultiFileCompileResult
-    crashes? Trap
-{
+    crashes? Trap {
     checked.admitted = false;
     transition {
         entry_file_index >= files.length || loaded_catalog_indices.length == 0u64 || typed_pages.length == 0u64 || prepared_pages.length == 0u64 ->
@@ -1290,8 +1271,7 @@ public machine compile_multi_file_to_canonical_psiart_v4(
     workspace: @mutable MultiFileCompileWorkspace,
     output: @mutable [u8]
 ) -> MultiFileCompileResult
-    crashes? Trap
-{
+    crashes? Trap {
     compile_multi_file_with_slices(
         source_arena,
         files,
@@ -1325,8 +1305,7 @@ public machine compile_multi_file_scaled_to_canonical_psiart_v4(
     workspace: @mutable ScaledMultiFileCompileWorkspace,
     output: @mutable [u8]
 ) -> MultiFileCompileResult
-    crashes? Trap
-{
+    crashes? Trap {
     compile_multi_file_with_slices(
         source_arena,
         files,

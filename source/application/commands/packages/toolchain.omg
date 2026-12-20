@@ -44,8 +44,7 @@ machine scan(
     index: u64
 ) -> Location
     requires index <= input.length
-    terminates by input.length - index
-{
+    terminates by input.length - index {
     transition index == input.length {
         true -> Location::Missing,
         false -> {
@@ -89,8 +88,7 @@ machine read_override(
 ) -> Location
     reaches |auth|::FilesystemContentRead
     blocks?
-    terminates?
-{
+    terminates? {
     let limit: u64 = buffer.length;
     transition blocks? |fs|::Filesystem::read(file, buffer, limit) {
         |fs|::IoResult::Ok { count } -> {
@@ -118,8 +116,7 @@ machine explicit_root(
     requires |bytes|::no_nul(source)
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
-    terminates?
-{
+    terminates? {
     match blocks? |fs|::Filesystem::open(source as + |paths|::Path) {
         |fs|::OpenResult::Ok { file } -> {
             mutable buffer: [u8; 1024];
@@ -160,8 +157,7 @@ machine is_absolute_path(
 machine extended_drive_prefix_length(
     path: @[u8]
 ) -> u64
-    ensures result <= path.length
-{
+    ensures result <= path.length {
     transition path.length >= 7 && path[0] == 92 && path[1] == 92 && path[2] == 63 && path[3] == 92 && is_ascii_alpha(path[4]) && path[5] == 58
             && path[6] == 92 {
         true -> 4,
@@ -175,8 +171,7 @@ machine parent(
     windows: bool
 ) -> u64
     requires end <= path.length
-    terminates by end
-{
+    terminates by end {
     transition {
         end == 0 -> 0,
         is_separator(path[end - 1], windows) -> end - 1,
@@ -208,8 +203,7 @@ machine probe(
 ) -> Probe
     reaches |auth|::FilesystemMetadataQuery
     blocks?
-    terminates?
-{
+    terminates? {
     match blocks? |capture|::source_entry_metadata(path) {
         |fs|::MetadataResult::Ok { meta } ->
             match |fs|::metadata_is_dir(@meta) {
@@ -230,8 +224,7 @@ machine inspect(
 ) -> Probe
     reaches |auth|::FilesystemMetadataQuery
     blocks?
-    terminates?
-{
+    terminates? {
     mutable path: [u8; 4096];
     let end: u64 = join(base, suffix, @mutable path[..]);
     transition end > 0 && end < path.length {
@@ -247,8 +240,7 @@ machine development(
 ) -> Location
     reaches |auth|::FilesystemMetadataQuery
     blocks?
-    terminates?
-{
+    terminates? {
     let core_suffix: @[u8] = match windows {
         true -> "\\source\\library\\core",
         false -> "/source/library/core"
@@ -279,8 +271,7 @@ machine installed_from_executable(
 ) -> Location
     reaches |auth|::FilesystemMetadataQuery
     blocks?
-    terminates?
-{
+    terminates? {
     transition !is_absolute_path(executable, windows) {
         true -> Location::Invalid,
         false -> {
@@ -331,8 +322,7 @@ machine installed(
     requires |bytes|::no_nul(link)
     reaches |auth|::FilesystemMetadataQuery
     blocks?
-    terminates?
-{
+    terminates? {
     mutable executable: [u8; 4096];
     transition blocks? |fs|::Filesystem::read_link(link as + |paths|::Path, @mutable executable[..], 4096) {
         |fs|::IoResult::Ok { count } -> {
@@ -351,8 +341,7 @@ machine has_core(
     index: u64
 ) -> bool
     requires index <= entries.length
-    terminates by entries.length - index
-{
+    terminates by entries.length - index {
     transition index == entries.length {
         true -> false,
         false -> {
@@ -375,8 +364,7 @@ machine verify_captured(
 ) -> Snapshot
     reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
     blocks?
-    terminates?
-{
+    terminates? {
     transition !is_absolute_path(root, windows) {
         true -> Snapshot::RelativeRoot,
         false -> {
@@ -411,8 +399,7 @@ public machine capture_linux(
 ) -> Snapshot
     reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
     blocks?
-    terminates?
-{
+    terminates? {
     mutable path: [u8; 4096];
     let environment: @[u8] = "/proc/self/environ";
     let executable: @[u8] = "/proc/self/exe";
@@ -445,8 +432,7 @@ machine capture_environment(
 ) -> Snapshot
     reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
     blocks?
-    terminates?
-{
+    terminates? {
     mutable path: [u8; 4096];
     transition {
         expected.length != 0 && expected.length != 32 -> Snapshot::InvalidDigest,
@@ -490,8 +476,7 @@ public machine capture_windows(
 ) -> Snapshot
     reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
     blocks?
-    terminates?
-{
+    terminates? {
     blocks? capture_environment(true, expected, payload, scratch)
 }
 
@@ -502,8 +487,7 @@ public machine capture_darwin(
 ) -> Snapshot
     reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
     blocks?
-    terminates?
-{
+    terminates? {
     blocks? capture_environment(false, expected, payload, scratch)
 }
 
@@ -515,8 +499,7 @@ public machine capture_host(
 ) -> Snapshot
     reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
     blocks?
-    terminates?
-{
+    terminates? {
     transition {
         profile == |targets|::PROFILE_LINUX_X64 || profile == |targets|::PROFILE_LINUX_ARM64 -> blocks? capture_linux(expected, payload, scratch),
         profile == |targets|::PROFILE_WINDOWS_X64 || profile == |targets|::PROFILE_WINDOWS_ARM64 -> blocks? capture_windows(expected, payload, scratch),

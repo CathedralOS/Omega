@@ -67,8 +67,7 @@ machine lookup_field(
     index: u64
 ) -> NamedField
     requires index <= records.length
-    terminates by records.length - index
-{
+    terminates by records.length - index {
     transition {
         index == records.length -> NamedField::MissingRecord,
         records[index].header.type_id == owner -> in_record_fields(semantic, identities, records[index], name),
@@ -130,8 +129,7 @@ machine named_field_list(
     offset: u64,
     remaining: u64
 ) -> NamedField
-    terminates by remaining
-{
+    terminates by remaining {
     mutable field: |fields|::FieldDeclaration;
     transition {
         remaining == 0 -> NamedField::Absent,
@@ -181,8 +179,7 @@ public machine find_case(
         index: u64
     ) -> CaseLookup
         requires index <= rows.length
-        terminates by rows.length - index
-    {
+        terminates by rows.length - index {
         transition {
             index == rows.length -> CaseLookup::MissingType,
             rows[index].header.type_id != type_id -> lookup(bytes, rows, type_id, selected, index + 1),
@@ -213,8 +210,7 @@ machine select_case(
     selected: u64,
     remaining: u64
 ) -> CaseLookup
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0 {
         true -> CaseLookup::Absent,
         false -> {
@@ -243,8 +239,7 @@ machine select_case(
         bytes: @[u8],
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         mutable field: |fields|::FieldDeclaration;
         transition {
             remaining == 0 -> true,
@@ -328,8 +323,7 @@ machine remember_type(
         index: u64,
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 || index >= slots.length -> false,
             slots[index] == type_id -> true,
@@ -353,8 +347,7 @@ machine clear_type_ids(
     index: u64
 )
     requires index <= slots.length
-    terminates by slots.length - index
-{
+    terminates by slots.length - index {
     match index < slots.length {
         true -> {
             slots[index] = 0;
@@ -378,8 +371,7 @@ machine rows(
     previous_type: u64
 ) -> u8
     requires index <= count && count <= out.length
-    terminates by count - index
-{
+    terminates by count - index {
     match index == count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -766,8 +758,7 @@ machine storage_list(
     names: @mutable [|prefix|::IdentitySlot],
     remaining: u64
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0 -> |codec|::CODEC_OK,
         remaining > names.length -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
@@ -839,8 +830,7 @@ machine read_fields(
     remaining: u64,
     previous_field: u64
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -929,8 +919,7 @@ machine read_cases(
     remaining: u64,
     previous_case: u64
 ) -> u8
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0 {
         true -> |codec|::CODEC_OK,
         false -> {

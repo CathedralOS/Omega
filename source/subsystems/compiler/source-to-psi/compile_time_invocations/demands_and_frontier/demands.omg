@@ -27,8 +27,7 @@ public const EMPTY_SOURCE_SPAN: SourceSpan = SourceSpan { source_id: 0u64, start
 public machine symbol_key_is_valid(
     symbol: SymbolKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     symbol.arena_index != 0u32
 }
 
@@ -36,8 +35,7 @@ public machine symbol_key_equals(
     left: SymbolKey,
     right: SymbolKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     left.arena_index == right.arena_index && left.generation == right.generation
 }
 
@@ -45,8 +43,7 @@ public machine symbol_key_less(
     left: SymbolKey,
     right: SymbolKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     match left.arena_index != right.arena_index {
         true -> left.arena_index < right.arena_index,
         false -> left.generation < right.generation
@@ -63,8 +60,7 @@ public machine bounded_add_u64(
     left: u64,
     right: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     match left <= 18446744073709551615u64 - right {
         true -> left + right,
         false -> 18446744073709551615u64
@@ -78,8 +74,7 @@ machine find_symbol_insert_position(
 ) -> u64
     reaches none
     requires symbol_count <= symbols.length
-    ensures result <= symbol_count
-{
+    ensures result <= symbol_count {
     search_range(symbols, 0u64, symbol_count, symbol_count, target_symbol)
 
     machine search_range(
@@ -94,8 +89,7 @@ machine find_symbol_insert_position(
         requires low_index <= upper_bound
         requires remaining_span <= upper_bound - low_index
         ensures result <= upper_bound
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span == 0u64 {
             true -> low_index,
             false -> {
@@ -128,8 +122,7 @@ public machine sorted_symbol_contains(
     target_symbol: SymbolKey
 ) -> bool
     reaches none
-    requires symbol_count <= symbols.length
-{
+    requires symbol_count <= symbols.length {
     let candidate_position: u64 = find_symbol_insert_position(symbols, symbol_count, target_symbol);
     match candidate_position < symbol_count {
         false -> false,
@@ -145,8 +138,7 @@ machine shift_symbols_right(
     reaches none
     requires insert_position <= write_index
     requires write_index < symbols.length
-    terminates by write_index - insert_position
-{
+    terminates by write_index - insert_position {
     transition write_index > insert_position {
         false -> {},
         true -> {
@@ -163,8 +155,7 @@ public machine sorted_symbol_insert_unique(
 ) -> InsertSymbolOutcome
     reaches none
     requires current_count <= symbols.length
-    ensures result.next_count <= symbols.length
-{
+    ensures result.next_count <= symbols.length {
     let insert_position: u64 = find_symbol_insert_position(symbols, current_count, symbol);
     match insert_position < current_count && symbol_key_equals(symbols[insert_position], symbol) {
         true -> InsertSymbolOutcome {
@@ -194,8 +185,7 @@ public machine linear_symbol_contains(
     target_symbol: SymbolKey
 ) -> bool
     reaches none
-    requires symbol_count <= symbols.length
-{
+    requires symbol_count <= symbols.length {
     scan(symbols, symbol_count, 0u64, target_symbol)
 
     machine scan(
@@ -207,8 +197,7 @@ public machine linear_symbol_contains(
         reaches none
         requires symbol_count <= symbols.length
         requires entry_index <= symbol_count
-        terminates by symbol_count - entry_index
-    {
+        terminates by symbol_count - entry_index {
         transition entry_index < symbol_count {
             false -> false,
             true ->
@@ -225,8 +214,7 @@ public machine sort_symbols_in_place(
     symbol_count: u64
 )
     reaches none
-    requires symbol_count <= symbols.length
-{
+    requires symbol_count <= symbols.length {
     match symbol_count > 1u64 && !is_sorted(symbols, symbol_count, 1u64) {
         true -> {
             heapify(symbols, symbol_count / 2u64, symbol_count);
@@ -242,8 +230,7 @@ public machine sort_symbols_in_place(
     ) -> bool
         reaches none
         requires count <= buf.length && idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx >= count {
             true -> true,
             false ->
@@ -261,8 +248,7 @@ public machine sort_symbols_in_place(
     )
         reaches none
         requires heap_size <= symbols.length && root_index < heap_size
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         transition root_index < remaining_after_root {
             false -> {},
@@ -299,8 +285,7 @@ public machine sort_symbols_in_place(
     )
         reaches none
         requires symbol_count <= symbols.length && remaining_roots <= symbol_count
-        terminates by remaining_roots
-    {
+        terminates by remaining_roots {
         transition remaining_roots > 0u64 {
             true -> {
                 let parent_index: u64 = remaining_roots - 1u64;
@@ -317,8 +302,7 @@ public machine sort_symbols_in_place(
     )
         reaches none
         requires heap_size <= symbols.length
-        terminates by heap_size
-    {
+        terminates by heap_size {
         transition heap_size > 1u64 {
             true -> {
                 let last_index: u64 = heap_size - 1u64;
@@ -339,8 +323,7 @@ public machine sort_and_deduplicate_symbols(
 ) -> u64
     reaches none
     requires symbol_count <= symbols.length
-    ensures result <= symbol_count
-{
+    ensures result <= symbol_count {
     match symbol_count <= 1u64 {
         true -> symbol_count,
         false -> {
@@ -361,8 +344,7 @@ public machine sort_and_deduplicate_symbols(
         requires write_count <= read_index
         requires read_index <= symbol_count
         ensures result <= symbol_count
-        terminates by symbol_count - read_index
-    {
+        terminates by symbol_count - read_index {
         transition read_index < symbol_count {
             false -> write_count,
             true -> {
@@ -399,8 +381,7 @@ public data MachineVocabularyRow [copy] {
 machine vocabulary_is_reflection_callable(
     vocabulary: CoreVocabularyKind
 ) -> bool
-    reaches none
-{
+    reaches none {
     match vocabulary {
         CoreVocabularyKind::ReflectionCallable -> true,
         _ -> false
@@ -413,8 +394,7 @@ public machine collect_reflect_callable_targets(
     output_targets: @mutable [SymbolKey]
 ) -> u64
     reaches none
-    ensures result <= output_targets.length
-{
+    ensures result <= output_targets.length {
     walk_machines(machines, state_symbols, output_targets, 0u64, 0u64)
 
     machine append_states(
@@ -429,8 +409,7 @@ public machine collect_reflect_callable_targets(
         requires state_offset <= state_count
         requires written_count <= output_targets.length
         ensures result <= output_targets.length
-        terminates by state_count - state_offset
-    {
+        terminates by state_count - state_offset {
         transition state_offset < state_count {
             false -> written_count,
             true ->
@@ -456,8 +435,7 @@ public machine collect_reflect_callable_targets(
         requires machine_index <= machines.length
         requires written_count <= output_targets.length
         ensures result <= output_targets.length
-        terminates by machines.length - machine_index
-    {
+        terminates by machines.length - machine_index {
         transition machine_index < machines.length {
             false -> written_count,
             true -> {
@@ -533,8 +511,7 @@ public data LayoutStorageCandidateCounts [copy] {
 machine definition_is_layout_storage_data(
     definition: DataDefinitionIndexRow
 ) -> bool
-    reaches none
-{
+    reaches none {
     let is_layout_intrinsic: bool = match definition.sealed_intrinsic {
         SealedIntrinsicKind::LayoutStorageData -> true,
         _ -> false
@@ -554,8 +531,7 @@ public machine build_layout_storage_candidates(
 ) -> LayoutStorageCandidateCounts
     reaches none
     ensures result.layout_data_count <= layout_data_symbols.length
-    ensures result.instance_count <= instance_symbols.length
-{
+    ensures result.instance_count <= instance_symbols.length {
     let pass_one_outcome: LayoutStorageCandidateCounts = collect_layout_data(definitions, layout_data_symbols, 0u64, 0u64, false);
     match pass_one_outcome.layout_data_count == 0u64 {
         true -> LayoutStorageCandidateCounts {
@@ -588,8 +564,7 @@ public machine build_layout_storage_candidates(
         requires written_count <= layout_data_symbols.length
         ensures result.layout_data_count <= layout_data_symbols.length
         ensures result.instance_count == 0u64
-        terminates by definitions.length - definition_index
-    {
+        terminates by definitions.length - definition_index {
         transition definition_index < definitions.length {
             false -> LayoutStorageCandidateCounts {
                     layout_data_count: written_count,
@@ -629,8 +604,7 @@ public machine build_layout_storage_candidates(
         requires written_count <= instance_symbols.length
         ensures result.layout_data_count == layout_data_count
         ensures result.instance_count <= instance_symbols.length
-        terminates by definitions.length - definition_index
-    {
+        terminates by definitions.length - definition_index {
         transition definition_index < definitions.length {
             false -> LayoutStorageCandidateCounts {
                     layout_data_count: layout_data_count,
@@ -697,8 +671,7 @@ public machine build_layout_storage_candidates(
 public machine layout_candidates_is_empty(
     counts: LayoutStorageCandidateCounts
 ) -> bool
-    reaches none
-{
+    reaches none {
     counts.layout_data_count == 0u64
 }
 
@@ -706,8 +679,7 @@ public machine unconstrained_type_reference_index(
     type_references: @[TypeReferenceIndexRow],
     reference_index: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     peel_constraints(type_references, reference_index, type_references.length)
 
     machine peel_constraints(
@@ -716,8 +688,7 @@ public machine unconstrained_type_reference_index(
         remaining_steps: u64
     ) -> u64
         reaches none
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition remaining_steps > 0u64 && current_reference < type_references.length {
             false -> current_reference,
             true -> {
@@ -741,8 +712,7 @@ public machine layout_candidate_may_match(
 ) -> bool
     reaches none
     requires layout_data_count <= layout_data_symbols.length
-    requires instance_count <= instance_symbols.length
-{
+    requires instance_count <= instance_symbols.length {
     match layout_data_count == 0u64 || reference_index >= type_references.length {
         true -> false,
         false -> {
@@ -905,8 +875,7 @@ public data DeclarationSelectionOutcome [copy] {
 public machine demand_refusal_is_none(
     refusal: DemandRefusal
 ) -> bool
-    reaches none
-{
+    reaches none {
     match refusal {
         DemandRefusal::None -> true,
         _ -> false
@@ -917,8 +886,7 @@ machine dependency_scope_equals(
     left: DependencyScopeKind,
     right: DependencyScopeKind
 ) -> bool
-    reaches none
-{
+    reaches none {
     match left {
         DependencyScopeKind::Build ->
             match right {
@@ -936,8 +904,7 @@ machine dependency_scope_equals(
 machine source_origin_is_toolchain(
     origin: SourceOriginKind
 ) -> bool
-    reaches none
-{
+    reaches none {
     match origin {
         SourceOriginKind::User -> false,
         SourceOriginKind::Toolchain -> true,
@@ -948,8 +915,7 @@ machine source_origin_is_toolchain(
 machine source_origin_is_user(
     origin: SourceOriginKind
 ) -> bool
-    reaches none
-{
+    reaches none {
     match origin {
         SourceOriginKind::User -> true,
         _ -> false
@@ -960,8 +926,7 @@ machine u64_slice_contains(
     values: @[u64],
     target_value: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     scan(values, 0u64, target_value)
 
     machine scan(
@@ -971,8 +936,7 @@ machine u64_slice_contains(
     ) -> bool
         reaches none
         requires entry_index <= values.length
-        terminates by values.length - entry_index
-    {
+        terminates by values.length - entry_index {
         transition entry_index < values.length {
             false -> false,
             true ->
@@ -993,8 +957,7 @@ public machine source_subject_contains(
     has_build_entry: bool,
     build_entry_source_id: u64
 ) -> SubjectMembershipOutcome
-    reaches none
-{
+    reaches none {
     match metadata.is_valid && symbol_key_is_valid(metadata.symbol) {
         false -> SubjectMembershipOutcome {
                 refusal: DemandRefusal::InvalidSubjectDeclaration,
@@ -1035,8 +998,7 @@ public machine expand_selected_supplies(
 ) -> SupplyExpandOutcome
     reaches none
     requires current_count <= output_supplies.length
-    ensures result.next_count <= output_supplies.length
-{
+    ensures result.next_count <= output_supplies.length {
     walk_selections(selections, selection_start, selection_count, 0u64, operator_coordinates, output_supplies, current_count)
 
     machine append_coordinates(
@@ -1052,8 +1014,7 @@ public machine expand_selected_supplies(
         requires coordinate_offset <= coordinate_count
         requires written_count <= output_supplies.length
         ensures result.next_count <= output_supplies.length
-        terminates by coordinate_count - coordinate_offset
-    {
+        terminates by coordinate_count - coordinate_offset {
         transition coordinate_offset < coordinate_count {
             false -> SupplyExpandOutcome { refusal: DemandRefusal::None, next_count: written_count },
             true ->
@@ -1103,8 +1064,7 @@ public machine expand_selected_supplies(
         requires selection_offset <= selection_count
         requires written_count <= output_supplies.length
         ensures result.next_count <= output_supplies.length
-        terminates by selection_count - selection_offset
-    {
+        terminates by selection_count - selection_offset {
         transition selection_offset < selection_count {
             false -> SupplyExpandOutcome { refusal: DemandRefusal::None, next_count: written_count },
             true ->
@@ -1174,8 +1134,7 @@ public machine lookup_refusal_declaration(
     refusal_owners: @[RefusalOwnerRow],
     symbol: SymbolKey
 ) -> SymbolKey
-    reaches none
-{
+    reaches none {
     scan(refusal_owners, 0u64, symbol)
 
     machine scan(
@@ -1185,8 +1144,7 @@ public machine lookup_refusal_declaration(
     ) -> SymbolKey
         reaches none
         requires entry_index <= refusal_owners.length
-        terminates by refusal_owners.length - entry_index
-    {
+        terminates by refusal_owners.length - entry_index {
         transition entry_index < refusal_owners.length {
             false -> symbol,
             true -> {
@@ -1209,8 +1167,7 @@ machine find_conformance_header(
     conformance_headers: @[ConformanceHeaderRow],
     provider_symbol: SymbolKey
 ) -> OptionalIndex
-    reaches none
-{
+    reaches none {
     scan(conformance_headers, 0u64, provider_symbol)
 
     machine scan(
@@ -1220,8 +1177,7 @@ machine find_conformance_header(
     ) -> OptionalIndex
         reaches none
         requires entry_index <= conformance_headers.length
-        terminates by conformance_headers.length - entry_index
-    {
+        terminates by conformance_headers.length - entry_index {
         transition entry_index < conformance_headers.length {
             false -> OptionalIndex { found: false, entry_index: 0u64 },
             true ->
@@ -1237,8 +1193,7 @@ machine find_trait_requirements(
     trait_requirements: @[TraitRequirementRow],
     slot_symbol: SymbolKey
 ) -> OptionalIndex
-    reaches none
-{
+    reaches none {
     scan(trait_requirements, 0u64, slot_symbol)
 
     machine scan(
@@ -1248,8 +1203,7 @@ machine find_trait_requirements(
     ) -> OptionalIndex
         reaches none
         requires entry_index <= trait_requirements.length
-        terminates by trait_requirements.length - entry_index
-    {
+        terminates by trait_requirements.length - entry_index {
         transition entry_index < trait_requirements.length {
             false -> OptionalIndex { found: false, entry_index: 0u64 },
             true ->
@@ -1266,8 +1220,7 @@ machine find_supply_realization(
     provider_symbol: SymbolKey,
     requirement_symbol: SymbolKey
 ) -> OptionalIndex
-    reaches none
-{
+    reaches none {
     scan(supply_realizations, 0u64, provider_symbol, requirement_symbol)
 
     machine scan(
@@ -1278,8 +1231,7 @@ machine find_supply_realization(
     ) -> OptionalIndex
         reaches none
         requires entry_index <= supply_realizations.length
-        terminates by supply_realizations.length - entry_index
-    {
+        terminates by supply_realizations.length - entry_index {
         transition entry_index < supply_realizations.length {
             false -> OptionalIndex { found: false, entry_index: 0u64 },
             true -> {
@@ -1297,8 +1249,7 @@ machine find_dependency_slot(
     dependency_slots: @[DependencySlotRow],
     owner_symbol: SymbolKey
 ) -> OptionalIndex
-    reaches none
-{
+    reaches none {
     scan(dependency_slots, 0u64, owner_symbol)
 
     machine scan(
@@ -1308,8 +1259,7 @@ machine find_dependency_slot(
     ) -> OptionalIndex
         reaches none
         requires entry_index <= dependency_slots.length
-        terminates by dependency_slots.length - entry_index
-    {
+        terminates by dependency_slots.length - entry_index {
         transition entry_index < dependency_slots.length {
             false -> OptionalIndex { found: false, entry_index: 0u64 },
             true ->
@@ -1328,8 +1278,7 @@ machine supplied_methods_contains(
     machine_symbol: SymbolKey
 ) -> bool
     reaches none
-    requires method_count <= supplied_methods.length
-{
+    requires method_count <= supplied_methods.length {
     scan(supplied_methods, method_count, 0u64, requirement_symbol, machine_symbol)
 
     machine scan(
@@ -1342,8 +1291,7 @@ machine supplied_methods_contains(
         reaches none
         requires method_count <= supplied_methods.length
         requires entry_index <= method_count
-        terminates by method_count - entry_index
-    {
+        terminates by method_count - entry_index {
         transition entry_index < method_count {
             false -> false,
             true -> {
@@ -1382,8 +1330,7 @@ machine push_symbol_to_buffer(
 ) -> WorklistPushOutcome
     reaches none
     requires current_count <= buffer.length
-    ensures result.worklist_count <= buffer.length
-{
+    ensures result.worklist_count <= buffer.length {
     match current_count < buffer.length {
         false -> WorklistPushOutcome {
                 refusal: DemandRefusal::CapacityExceeded,
@@ -1404,8 +1351,7 @@ machine clear_bool_slice(
     flag_count: u64
 )
     reaches none
-    requires flag_count <= flags.length
-{
+    requires flag_count <= flags.length {
     walk(flags, flag_count, 0u64)
 
     machine walk(
@@ -1416,8 +1362,7 @@ machine clear_bool_slice(
         reaches none
         requires flag_count <= flags.length
         requires flag_index <= flag_count
-        terminates by flag_count - flag_index
-    {
+        terminates by flag_count - flag_index {
         transition flag_index < flag_count {
             false -> {},
             true -> {
@@ -1456,8 +1401,7 @@ public machine resolve_supplied_roots(
     requires supply_count <= supplies.length
     requires dependency_slots.length <= visited_slot_scratch.length
     requires machine_specializations.length <= visited_specialization_scratch.length
-    ensures result.selected_count <= selected_output.length
-{
+    ensures result.selected_count <= selected_output.length {
     clear_bool_slice(visited_slot_scratch, dependency_slots.length);
     clear_bool_slice(visited_specialization_scratch, machine_specializations.length);
     let copied_roots: WorklistPushOutcome = copy_initial_roots(initial_roots, initial_root_count, 0u64, worklist_scratch, 0u64);
@@ -1527,8 +1471,7 @@ public machine resolve_supplied_roots(
         requires root_index <= initial_root_count
         requires worklist_count <= worklist_scratch.length
         ensures result.worklist_count <= worklist_scratch.length
-        terminates by initial_root_count - root_index
-    {
+        terminates by initial_root_count - root_index {
         transition root_index < initial_root_count {
             false -> WorklistPushOutcome { refusal: DemandRefusal::None, worklist_count: worklist_count },
             true -> {
@@ -1553,8 +1496,7 @@ public machine resolve_supplied_roots(
         requires dependency_offset <= dependency_count
         requires worklist_count <= worklist_scratch.length
         ensures result.worklist_count <= worklist_scratch.length
-        terminates by dependency_count - dependency_offset
-    {
+        terminates by dependency_count - dependency_offset {
         transition dependency_offset < dependency_count {
             false -> WorklistPushOutcome { refusal: DemandRefusal::None, worklist_count: worklist_count },
             true ->
@@ -1602,8 +1544,7 @@ public machine resolve_supplied_roots(
         requires supplied_method_count <= supplied_method_scratch.length
         ensures result.worklist_count <= worklist_scratch.length
         ensures result.header_count == header_count
-        ensures result.supplied_method_count <= supplied_method_scratch.length
-    {
+        ensures result.supplied_method_count <= supplied_method_scratch.length {
         let pushed_requirement: WorklistPushOutcome = push_symbol_to_buffer(worklist_scratch, worklist_count, requirement_symbol);
         match demand_refusal_is_none(pushed_requirement.refusal) {
             false ->
@@ -1708,8 +1649,7 @@ public machine resolve_supplied_roots(
         ensures result.worklist_count <= worklist_scratch.length
         ensures result.header_count == header_count
         ensures result.supplied_method_count <= supplied_method_scratch.length
-        terminates by requirement_count - requirement_offset
-    {
+        terminates by requirement_count - requirement_offset {
         transition requirement_offset < requirement_count {
             false ->
                 SupplySeedProgress {
@@ -1786,8 +1726,7 @@ public machine resolve_supplied_roots(
         ensures result.worklist_count <= worklist_scratch.length
         ensures result.header_count <= header_scratch.length
         ensures result.supplied_method_count <= supplied_method_scratch.length
-        terminates by supply_count - supply_index
-    {
+        terminates by supply_count - supply_index {
         transition supply_index < supply_count {
             false ->
                 SupplySeedProgress {
@@ -1979,8 +1918,7 @@ public machine resolve_supplied_roots(
         requires selected_count <= selected_output.length
         ensures result.worklist_count <= worklist_scratch.length
         ensures result.selected_count <= selected_output.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition edge_offset < edge_count && remaining_steps > 0u64 {
             false ->
                 EdgeSplitProgress {
@@ -2148,8 +2086,7 @@ public machine resolve_supplied_roots(
         requires supplied_method_count <= supplied_method_scratch.length
         requires worklist_count <= worklist_scratch.length
         ensures result.worklist_count <= worklist_scratch.length
-        terminates by machine_specializations.length - specialization_index
-    {
+        terminates by machine_specializations.length - specialization_index {
         transition specialization_index < machine_specializations.length {
             false -> WorklistPushOutcome { refusal: DemandRefusal::None, worklist_count: worklist_count },
             true -> {
@@ -2216,8 +2153,7 @@ public machine resolve_supplied_roots(
         requires worklist_count <= worklist_scratch.length
         requires selected_count <= selected_output.length
         ensures result.selected_count <= selected_output.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition worklist_count > 0u64 && remaining_steps > 0u64 {
             false ->
                 DeclarationSelectionOutcome {
@@ -2403,8 +2339,7 @@ public machine resolve_supplied_roots(
         requires header_index <= header_count
         requires selected_count <= selected_output.length
         ensures result.selected_count <= selected_output.length
-        terminates by header_count - header_index
-    {
+        terminates by header_count - header_index {
         transition header_index < header_count {
             false -> DeclarationSelectionOutcome { refusal: DemandRefusal::None, selected_count: selected_count },
             true -> {
@@ -2463,8 +2398,7 @@ public machine registered_test_closure(
 ) -> DeclarationSelectionOutcome
     requires slots.length <= visited.length
     requires specializations.length <= visited_specializations.length
-    ensures result.selected_count <= output.length
-{
+    ensures result.selected_count <= output.length {
     let seeds: WorklistPushOutcome = gather(declarations, 0, roots, 0);
     transition {
         !demand_refusal_is_none(seeds.refusal) || seeds.worklist_count == 0 -> DeclarationSelectionOutcome { refusal: seeds.refusal, selected_count: 0 },
@@ -2510,8 +2444,7 @@ public machine registered_test_closure(
         requires index <= rows.length
         requires count <= symbols.length
         ensures result.worklist_count <= symbols.length
-        terminates by rows.length - index
-    {
+        terminates by rows.length - index {
         transition index < rows.length {
             false -> WorklistPushOutcome { refusal: DemandRefusal::None, worklist_count: count },
             true -> {
@@ -2577,8 +2510,7 @@ public machine demanded_declarations(
     reaches none
     requires dependency_slots.length <= visited_slot_scratch.length
     requires machine_specializations.length <= visited_specialization_scratch.length
-    ensures result.selected_count <= selected_output.length
-{
+    ensures result.selected_count <= selected_output.length {
     let tests: DeclarationSelectionOutcome = match has_subjects && (purpose in DependencyScopeKind::Product) {
         true ->
             registered_test_closure(
@@ -2692,8 +2624,7 @@ public machine demanded_declarations(
         requires source_index <= source_symbols.length
         requires destination_count <= destination_symbols.length
         ensures result.worklist_count <= destination_symbols.length
-        terminates by source_symbols.length - source_index
-    {
+        terminates by source_symbols.length - source_index {
         transition source_index < source_symbols.length {
             false -> WorklistPushOutcome {
                     refusal: DemandRefusal::None,
@@ -2721,8 +2652,7 @@ public machine demanded_declarations(
         requires range_offset <= range_count
         requires destination_count <= destination_symbols.length
         ensures result.worklist_count <= destination_symbols.length
-        terminates by range_count - range_offset
-    {
+        terminates by range_count - range_offset {
         transition range_offset < range_count {
             false -> WorklistPushOutcome {
                     refusal: DemandRefusal::None,
@@ -2757,8 +2687,7 @@ public machine demanded_declarations(
         requires binding_index <= bindings.length
         requires root_count <= root_scratch.length
         ensures result.worklist_count <= root_scratch.length
-        terminates by bindings.length - binding_index
-    {
+        terminates by bindings.length - binding_index {
         transition binding_index < bindings.length {
             false -> WorklistPushOutcome { refusal: DemandRefusal::None, worklist_count: root_count },
             true -> {
@@ -2804,8 +2733,7 @@ public machine demanded_declarations(
         requires declaration_index <= program_declarations.length
         requires root_count <= root_scratch.length
         ensures result.worklist_count <= root_scratch.length
-        terminates by program_declarations.length - declaration_index
-    {
+        terminates by program_declarations.length - declaration_index {
         transition declaration_index < program_declarations.length {
             false -> WorklistPushOutcome { refusal: DemandRefusal::None, worklist_count: root_count },
             true -> {
@@ -2853,8 +2781,7 @@ public machine demanded_declarations(
         requires supply_index <= request_supplies.length
         requires written_count <= supply_scratch.length
         ensures result.next_count <= supply_scratch.length
-        terminates by request_supplies.length - supply_index
-    {
+        terminates by request_supplies.length - supply_index {
         transition supply_index < request_supplies.length {
             false -> SupplyExpandOutcome { refusal: DemandRefusal::None, next_count: written_count },
             true ->
@@ -2888,8 +2815,7 @@ public machine demanded_declarations(
         requires supply_count <= supply_scratch.length
         ensures result.root_count <= root_scratch.length
         ensures result.supply_count <= supply_scratch.length
-        terminates by scopes.length - scope_index
-    {
+        terminates by scopes.length - scope_index {
         transition scope_index < scopes.length {
             false -> ScopeGatherOutcome {
                     refusal: DemandRefusal::None,
@@ -2976,8 +2902,7 @@ public machine scope_demanded_declarations(
     reaches none
     requires dependency_slots.length <= visited_slot_scratch.length
     requires machine_specializations.length <= visited_specialization_scratch.length
-    ensures result.selected_count <= selected_output.length
-{
+    ensures result.selected_count <= selected_output.length {
     let copied_entries: WorklistPushOutcome = copy_scope_entries(scope_entry_declarations, scope.entry_start, scope.entry_count, 0u64, root_scratch, 0u64);
     match demand_refusal_is_none(copied_entries.refusal) {
         false -> DeclarationSelectionOutcome { refusal: copied_entries.refusal, selected_count: 0u64 },
@@ -3031,8 +2956,7 @@ public machine scope_demanded_declarations(
         requires entry_offset <= entry_count
         requires written_count <= root_scratch.length
         ensures result.worklist_count <= root_scratch.length
-        terminates by entry_count - entry_offset
-    {
+        terminates by entry_count - entry_offset {
         transition entry_offset < entry_count {
             false -> WorklistPushOutcome { refusal: DemandRefusal::None, worklist_count: written_count },
             true ->

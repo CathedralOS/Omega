@@ -156,8 +156,7 @@ machine validate_step(
     seen: u64
 ) -> u8
     requires at <= rows.length
-    terminates by rows.length - at
-{
+    terminates by rows.length - at {
     transition at < rows.length {
         false ->
             match rows.length == 12 {

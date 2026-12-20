@@ -9,25 +9,24 @@ public trait BoundInstallationsTests {
 public data BoundInstallationsTestFn = machine() crashes? Trap;
 
 public machine run_bound_installations_test<const Test: BoundInstallationsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
     }
+
     machine ok() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -38,8 +37,7 @@ machine count_error_code_vectors(
 ) -> u32
     requires v <= 256u32
     requires acc <= 256u32
-    terminates by 256u32 - v
-{
+    terminates by 256u32 - v {
     transition v < 256u32 {
         true ->
             match |bi|::x86_vector_has_error_code(v) {
@@ -56,8 +54,7 @@ machine count_error_code_vectors(
 
 public machine test_vectors_installations_entries_and_stacks()
     satisfies BoundInstallationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Exactly 10 x86-64 vectors push hardware error codes: 8, 10..14, 17, 21, 29, 30.
     require_true(count_error_code_vectors(0u32, 0u32) == 10u32);
     require_true(|bi|::x86_vector_has_error_code(8u32) && |bi|::x86_vector_has_error_code(14u32) && |bi|::x86_vector_has_error_code(30u32));
@@ -142,8 +139,7 @@ public machine test_vectors_installations_entries_and_stacks()
 // Mirrors `a_helper_is_accepted_only_as_the_kind_admission_answered`.
 public machine test_helper_require_kind_and_refusal()
     satisfies BoundInstallationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty: [|bi|::BoundInterruptHelper; 0] = [];
     require_true(|bi|::require_helper(@empty[..], 1u64, 3u64, |bi|::INTERRUPT_OP_CONTEXT) == |bi|::REQUIRE_ERR_NO_ASSOCIATION);
 
@@ -179,8 +175,7 @@ machine fill_reversed_paired_48_entries(
     i: u64
 )
     requires i <= 48u64 && entries.length >= 48u64
-    terminates by 48u64 - i
-{
+    terminates by 48u64 - i {
     transition i < 48u64 {
         true -> {
             let rev: u64 = 47u64 - i;
@@ -204,8 +199,7 @@ machine check_stable_48_entries(
     i: u64
 ) -> bool
     requires i <= 48u64 && sorted.length >= 48u64
-    terminates by 48u64 - i
-{
+    terminates by 48u64 - i {
     transition i < 48u64 {
         true -> {
             let pair_idx: u64 = i / 2u64;
@@ -223,8 +217,7 @@ machine check_stable_48_entries(
 
 public machine test_collect_installation_entries_stable_merge_sort_48()
     satisfies BoundInstallationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable raw: [|bi|::BoundInterruptEntry; 48];
     fill_reversed_paired_48_entries(@mutable raw[..], 0u64);
 

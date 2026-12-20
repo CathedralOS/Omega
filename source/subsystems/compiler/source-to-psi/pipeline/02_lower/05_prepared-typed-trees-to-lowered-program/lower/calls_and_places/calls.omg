@@ -257,8 +257,7 @@ machine eval_arguments_loop(
     state: ArgLaneState
 ) -> ArgLaneState
     requires pos <= args.length
-    terminates by args.length - pos
-{
+    terminates by args.length - pos {
     match (pos < arg_count) && (pos < args.length) && (state.actual_count < 1000u64) && (state.scalar_count < 1000u64) && (state.structural_count < 1000u64)
             && (state.erased_count < 1000u64) && (state.proof_count < 1000u64) && (state.loan_count < 1000u64) && (state.exclusive_loan_count < 1000u64)
             && (state.home_count < 1000u64) {
@@ -550,8 +549,7 @@ machine sift_down_service_slice(
 )
     requires heap_length <= services.length
     requires root_index < heap_length
-    terminates by heap_length - root_index
-{
+    terminates by heap_length - root_index {
     let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -588,8 +586,7 @@ machine build_service_slice_heap(
 )
     requires heap_length <= services.length
     requires next_root <= heap_length
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -605,8 +602,7 @@ machine extract_service_slice_heap(
     heap_length: u64
 )
     requires heap_length <= services.length
-    terminates by heap_length
-{
+    terminates by heap_length {
     match heap_length <= 1u64 {
         true -> {},
         false -> {
@@ -638,8 +634,7 @@ machine sort_service_tail_heapsort(
     tail_start: u64,
     tail_end: u64
 )
-    requires tail_start <= tail_end && tail_end <= services.length
-{
+    requires tail_start <= tail_end && tail_end <= services.length {
     sort_service_slice_heapsort(@mutable services[tail_start..tail_end]);
 }
 
@@ -650,8 +645,7 @@ machine dedup_sorted_tail_loop(
     write_index: u64
 ) -> u64
     requires write_index >= 1u64 && write_index <= read_index && read_index <= tail_end && tail_end <= services.length
-    terminates by tail_end - read_index
-{
+    terminates by tail_end - read_index {
     transition read_index >= tail_end {
         true -> write_index,
         false -> {
@@ -673,8 +667,7 @@ public machine sort_and_dedup_service_tail(
     tail_start: u64,
     tail_end: u64
 ) -> u64
-    requires tail_start <= tail_end && tail_end <= services.length
-{
+    requires tail_start <= tail_end && tail_end <= services.length {
     match tail_end - tail_start <= 1u64 {
         true -> tail_end,
         false -> {
@@ -690,8 +683,7 @@ machine zero_callback_offsets_loop(
     slot_index: u64
 )
     requires limit <= buf.length && slot_index <= limit
-    terminates by limit - slot_index
-{
+    terminates by limit - slot_index {
     transition slot_index >= limit {
         true -> {},
         false -> {
@@ -709,8 +701,7 @@ machine count_owner_callbacks_loop(
     row_index: u64
 )
     requires raw_count <= raw_owners.length && owner_count < callback_offsets.length && row_index <= raw_count
-    terminates by raw_count - row_index
-{
+    terminates by raw_count - row_index {
     transition row_index >= raw_count {
         true -> {},
         false -> {
@@ -740,8 +731,7 @@ machine prefix_sum_callbacks_loop(
     running_total: u64
 ) -> u64
     requires owner_count < callback_offsets.length && owner_count <= write_cursors.length && owner_index <= owner_count
-    terminates by owner_count - owner_index
-{
+    terminates by owner_count - owner_index {
     transition owner_index >= owner_count {
         true -> running_total,
         false -> {
@@ -774,8 +764,7 @@ machine scatter_callbacks_loop(
     requires raw_count <= raw_owners.length && raw_count <= raw_sites.length && raw_count <= raw_params.length && raw_count <= raw_callees.length
     requires owner_count <= write_cursors.length
     requires row_index <= raw_count
-    terminates by raw_count - row_index
-{
+    terminates by raw_count - row_index {
     transition row_index >= raw_count {
         true -> {},
         false -> {
@@ -826,8 +815,7 @@ public machine pack_static_callback_spans(
     flat_callees: @mutable [u64]
 ) -> u64
     requires owner_count < callback_offsets.length && owner_count <= write_cursors.length
-    requires raw_count <= raw_owners.length && raw_count <= raw_sites.length && raw_count <= raw_params.length && raw_count <= raw_callees.length
-{
+    requires raw_count <= raw_owners.length && raw_count <= raw_sites.length && raw_count <= raw_params.length && raw_count <= raw_callees.length {
     zero_callback_offsets_loop(callback_offsets, owner_count + 1u64, 0u64);
     count_owner_callbacks_loop(owner_count, raw_owners, raw_count, callback_offsets, 0u64);
     let total_callbacks: u64 = prefix_sum_callbacks_loop(owner_count, callback_offsets, write_cursors, 0u64, 0u64);

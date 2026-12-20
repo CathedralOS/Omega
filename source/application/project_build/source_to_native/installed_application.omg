@@ -24,8 +24,7 @@ public machine publish(
     workspace: @mutable |stage|::CanonicalPsiPublishWorkspace,
     output: @mutable [u8]
 ) -> |frontend|::ApplicationPublication
-    crashes? Trap
-{
+    crashes? Trap {
     let failed: |frontend|::ApplicationPublication = |frontend|::ApplicationPublication { .. };
     let base: u64 = workspace.input.machine_count;
     let address_bits: |targets|::OptU32 = |targets|::profile_address_bits(slot.owner);

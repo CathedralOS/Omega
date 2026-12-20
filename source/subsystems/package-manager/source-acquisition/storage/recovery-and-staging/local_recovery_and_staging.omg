@@ -258,8 +258,7 @@ machine staged_entries_valid_and_sorted_slice_loop(
     idx: u64
 ) -> bool
     requires idx <= entries.length
-    terminates by entries.length - idx
-{
+    terminates by entries.length - idx {
     transition idx < entries.length {
         false -> true,
         true -> {
@@ -289,8 +288,7 @@ machine binary_search_entry_slice_loop(
     target_path_id: u64
 ) -> u64
     requires low_index <= entries.length && remaining_span <= entries.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> STAGE_INDEX_NOT_FOUND,
         false -> {

@@ -187,8 +187,7 @@ machine bytes_equal(
         byte_index: u64
     ) -> bool
         requires first_slice.length == second_slice.length && byte_index <= first_slice.length
-        terminates by first_slice.length - byte_index
-    {
+        terminates by first_slice.length - byte_index {
         transition byte_index < first_slice.length {
             true ->
                 match first_slice[byte_index] == second_slice[byte_index] {
@@ -219,8 +218,7 @@ machine bytes_equal_after_underscore(
         tail_index: u64
     ) -> bool
         requires full_symbol.length >= 1u64 && full_symbol.length - 1u64 == expected_tail.length && tail_index <= expected_tail.length
-        terminates by expected_tail.length - tail_index
-    {
+        terminates by expected_tail.length - tail_index {
         transition tail_index < expected_tail.length {
             true ->
                 match full_symbol[tail_index + 1u64] == expected_tail[tail_index] {
@@ -315,8 +313,7 @@ public machine lookup_sorted_structural_type(
         requires limit_index <= ids.length
         requires low_index <= limit_index
         requires span <= limit_index - low_index
-        terminates by span
-    {
+        terminates by span {
         match span == 0u64 {
             true -> StructuralTypeLookupResult {
                     found: false,
@@ -433,8 +430,7 @@ public machine validate_hosted_c_coordinate(
         byte_index: u64
     ) -> bool
         requires byte_index <= bytes.length
-        terminates by bytes.length - byte_index
-    {
+        terminates by bytes.length - byte_index {
         transition byte_index < bytes.length {
             false -> true,
             true ->
@@ -600,8 +596,7 @@ public machine detect_wasm_is_32bit(
         target_index: u64
     ) -> bool
         requires target_index <= targets.length
-        terminates by targets.length - target_index
-    {
+        terminates by targets.length - target_index {
         transition target_index < targets.length {
             false -> false,
             true -> {
@@ -728,8 +723,7 @@ public machine dispatch_foreign_host_import_slot(
     is_mapped_filesystem: bool,
     adapter_probes: @[u8]
 ) -> ForeignDispatchOutcome
-    requires adapter_probes.length == PROBE_TABLE_LENGTH
-{
+    requires adapter_probes.length == PROBE_TABLE_LENGTH {
     // Step 1: ProgramLauncher is checked BEFORE host provision lookup.
     match has_demanded_import && program_launcher_probe != PROBE_NONE && program_launcher_probe != PROBE_ADMITTED {
         true -> ForeignDispatchOutcome {
@@ -794,8 +788,7 @@ public machine dispatch_foreign_host_import_slot(
         requires probes.length == PROBE_TABLE_LENGTH
         requires pre_fs_limit == 9u64
         requires probe_index <= pre_fs_limit
-        terminates by pre_fs_limit - probe_index
-    {
+        terminates by pre_fs_limit - probe_index {
         transition probe_index < pre_fs_limit {
             true -> {
                 let probe_state: u8 = probes[probe_index];
@@ -868,8 +861,7 @@ public machine dispatch_foreign_host_import_slot(
     ) -> ForeignDispatchOutcome
         requires probes.length == PROBE_TABLE_LENGTH
         requires probe_index <= PROBE_TABLE_LENGTH
-        terminates by PROBE_TABLE_LENGTH - probe_index
-    {
+        terminates by PROBE_TABLE_LENGTH - probe_index {
         transition probe_index < PROBE_TABLE_LENGTH {
             true -> {
                 let probe_state: u8 = probes[probe_index];

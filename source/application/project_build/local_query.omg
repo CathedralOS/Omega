@@ -56,8 +56,7 @@ machine prepare(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let prefix: u64 = subject.prefix_len;
     let end: u64 = subject.path_len;
     let span: |custody|::TextSpan = subject.source.files[0].source;
@@ -100,8 +99,7 @@ machine answer(
     work: @mutable Workspace,
     execution: @mutable |activation|::InterpreterWorkspace
 ) -> |receiver|::Invocation
-    terminates?
-{
+    terminates? {
     let typed_pages: @[|typing|::TypedPage] = |run|::Run::as_slice::<|typing|::TypedPage in |page_slabs|::TypedSlabMemory, |typing|::TypedPage>(@scratch_slabs.typed_pages);
     answer_with_typed_pages(activation_id, serial, variant, length, entry, artifact, publication, author, joined, scratch, typed_pages, work, execution)
 }
@@ -121,8 +119,7 @@ machine answer_with_typed_pages(
     work: @mutable Workspace,
     execution: @mutable |activation|::InterpreterWorkspace
 ) -> |receiver|::Invocation
-    terminates?
-{
+    terminates? {
     transition joined {
         |pages|::Pages::Refused -> refuse(execution),
         |pages|::Pages::Joined { build, member, used } -> {
@@ -197,8 +194,7 @@ machine drive_step(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let entry: u64 = execution.published_entry;
     let written: u64 = execution.published_length;
     let selection: |inputs|::Request = |inputs|::request(entry, publication, execution, roots, build, build_slabs, @mutable work.imports);
@@ -252,8 +248,7 @@ machine drive_step_with_additional(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     transition selection {
         |inputs|::Request::Refused -> refuse(execution),
         |inputs|::Request::Local { serial as issued, source_id as file,.. } -> {
@@ -343,8 +338,7 @@ public machine drive(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     transition result {
         |receiver|::Invocation::Query { activation as id, serial, variant, length } -> {
             let next: |receiver|::Invocation = blocks? drive_step(

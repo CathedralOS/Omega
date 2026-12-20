@@ -8,8 +8,7 @@ public trait ReferenceCallResultsTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -20,8 +19,7 @@ machine assert_true(
 
 public machine test_projected_suffix_and_machine_origins()
     satisfies ReferenceCallResultsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // WithinRegion returns borrowed suffix even when endpoint != expected.
     let s1: |rcr|::SuffixPlanResult = |rcr|::projected_origin_suffix_plan(true, 10u32, 20u32, |rcr|::EXTENT_WITHIN_REGION, false, false, false);
     assert_true(s1.kind == |rcr|::SUFFIX_BORROWED);
@@ -106,8 +104,7 @@ public machine test_projected_suffix_and_machine_origins()
 
 public machine test_public_reference_origins_grouping()
     satisfies ReferenceCallResultsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let actual_accesses: [u8; 2] = [|rcr|::ACCESS_OWNED, |rcr|::ACCESS_SHARED_BORROW];
     let regions: [|rcr|::PublicRegionRow; 4] = [
         // Non-reference leaf (View) is skipped.
@@ -186,8 +183,7 @@ public machine test_public_reference_origins_grouping()
 
 public machine test_fail_closed_reference_call_results()
     satisfies ReferenceCallResultsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Unknown extent > EXTENT_PROJECTED fails closed in projected_origin_suffix_plan.
     let bad_ext: |rcr|::SuffixPlanResult = |rcr|::projected_origin_suffix_plan(true, 10u32, 10u32, 2u8, true, true, true);
     assert_true(bad_ext.kind == |rcr|::SUFFIX_REJECT);

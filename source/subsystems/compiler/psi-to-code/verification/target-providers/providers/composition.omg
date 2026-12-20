@@ -136,8 +136,7 @@ machine find_service_decl_loop(
     i: u64
 ) -> u64
     requires start <= services.length && len <= services.length - start && i <= len
-    terminates by len - i
-{
+    terminates by len - i {
     transition i < len {
         true -> {
             transition services[start + i].service_id == service_id {
@@ -159,8 +158,7 @@ machine find_schema_receiver_loop(
     i: u64
 ) -> u64
     requires start <= receivers.length && len <= receivers.length - start && i <= len
-    terminates by len - i
-{
+    terminates by len - i {
     transition i < len {
         true -> {
             transition receivers[start + i].application_id == application_id {
@@ -194,8 +192,7 @@ machine match_service_schema_loop(
     i: u64
 ) -> |si|::SynchronousEntryIdentity
     requires start <= schemas.length && len <= schemas.length - start && i <= len
-    terminates by len - i
-{
+    terminates by len - i {
     transition i < len {
         true -> {
             let sc: ServiceSchemaEntry = schemas[start + i];
@@ -317,8 +314,7 @@ machine u64_nondecreasing_loop(
     i: u64
 ) -> bool
     requires len <= arr.length && i <= len && i >= 1u64
-    terminates by len - i
-{
+    terminates by len - i {
     transition i < len {
         true -> {
             transition arr[i] < arr[i - 1u64] {
@@ -336,8 +332,7 @@ machine u64_strictly_sorted_loop(
     i: u64
 ) -> bool
     requires len <= arr.length && i <= len && i >= 1u64
-    terminates by len - i
-{
+    terminates by len - i {
     transition i < len {
         true -> {
             transition arr[i] <= arr[i - 1u64] {
@@ -355,8 +350,7 @@ machine sift_down_u64(
     heap_size: u64
 )
     requires heap_size <= arr.length && root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         true -> {
@@ -392,8 +386,7 @@ machine build_heap_u64(
     remaining_roots: u64
 )
     requires heap_size <= arr.length && remaining_roots <= heap_size
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     transition remaining_roots > 0u64 {
         true -> {
             let root_index: u64 = remaining_roots - 1u64;
@@ -409,8 +402,7 @@ machine drain_heap_u64(
     heap_size: u64
 )
     requires heap_size <= arr.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     transition heap_size > 1u64 {
         true -> {
             let last_index: u64 = heap_size - 1u64;
@@ -428,8 +420,7 @@ machine heapsort_u64(
     arr: @mutable [u64],
     len: u64
 )
-    requires len <= arr.length
-{
+    requires len <= arr.length {
     transition len > 1u64 {
         true -> {
             transition !u64_nondecreasing_loop(@arr[..], len, 1u64) {
@@ -451,8 +442,7 @@ machine dedup_sorted_u64_loop(
     write: u64
 ) -> u64
     requires len <= arr.length && read <= len && write <= read && write >= 1u64
-    terminates by len - read
-{
+    terminates by len - read {
     transition read < len {
         true -> {
             let cur: u64 = arr[read];
@@ -494,8 +484,7 @@ machine binary_search_u64_loop(
     target: u64
 ) -> bool
     requires low_index <= high_index && high_index <= arr.length
-    terminates by high_index - low_index
-{
+    terminates by high_index - low_index {
     transition low_index < high_index {
         true -> {
             let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
@@ -583,8 +572,7 @@ machine entries_nondecreasing_loop(
     i: u64
 ) -> bool
     requires len <= arr.length && i <= len && i >= 1u64
-    terminates by len - i
-{
+    terminates by len - i {
     transition i < len {
         true -> {
             transition |si|::entry_lt(arr[i], arr[i - 1u64]) {
@@ -602,8 +590,7 @@ machine entries_strictly_sorted_loop(
     i: u64
 ) -> bool
     requires len <= arr.length && i <= len && i >= 1u64
-    terminates by len - i
-{
+    terminates by len - i {
     transition i < len {
         true -> {
             transition !|si|::entry_lt(arr[i - 1u64], arr[i]) {
@@ -621,8 +608,7 @@ machine sift_down_entries(
     heap_size: u64
 )
     requires heap_size <= arr.length && root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         true -> {
@@ -658,8 +644,7 @@ machine build_heap_entries(
     remaining_roots: u64
 )
     requires heap_size <= arr.length && remaining_roots <= heap_size
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     transition remaining_roots > 0u64 {
         true -> {
             let root_index: u64 = remaining_roots - 1u64;
@@ -675,8 +660,7 @@ machine drain_heap_entries(
     heap_size: u64
 )
     requires heap_size <= arr.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     transition heap_size > 1u64 {
         true -> {
             let last_index: u64 = heap_size - 1u64;
@@ -694,8 +678,7 @@ machine heapsort_entries(
     arr: @mutable [|si|::SynchronousEntryIdentity],
     len: u64
 )
-    requires len <= arr.length
-{
+    requires len <= arr.length {
     transition len > 1u64 {
         true -> {
             transition !entries_nondecreasing_loop(@arr[..], len, 1u64) {
@@ -717,8 +700,7 @@ machine dedup_sorted_entries_loop(
     write: u64
 ) -> u64
     requires len <= arr.length && read <= len && write <= read && write >= 1u64
-    terminates by len - read
-{
+    terminates by len - read {
     transition read < len {
         true -> {
             let cur: |si|::SynchronousEntryIdentity = arr[read];
@@ -760,8 +742,7 @@ machine binary_search_entry_loop(
     target: |si|::SynchronousEntryIdentity
 ) -> bool
     requires low_index <= high_index && high_index <= arr.length
-    terminates by high_index - low_index
-{
+    terminates by high_index - low_index {
     transition low_index < high_index {
         true -> {
             let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
@@ -851,8 +832,7 @@ machine find_machine_node_loop(
     i: u64
 ) -> u64
     requires start <= machines.length && len <= machines.length - start && i <= len
-    terminates by len - i
-{
+    terminates by len - i {
     transition i < len {
         true -> {
             transition machines[start + i].machine_id == machine_id {
@@ -872,8 +852,7 @@ machine find_boundary_decl_loop(
     i: u64
 ) -> u64
     requires start <= boundaries.length && len <= boundaries.length - start && i <= len
-    terminates by len - i
-{
+    terminates by len - i {
     transition i < len {
         true -> {
             transition boundaries[start + i].boundary_id == boundary_id {
@@ -903,8 +882,7 @@ machine collect_service_entries_loop(
     out_entry_count: @mutable u64
 ) -> u8
     requires start <= svc_ids.length && len <= svc_ids.length - start && i <= len
-    terminates by len - i
-{
+    terminates by len - i {
     transition i < len {
         true -> {
             let sid: u64 = svc_ids[start + i];
@@ -962,8 +940,7 @@ machine collect_machine_boundaries_loop(
 ) -> u8
     requires b_start <= boundary_ids.length && b_len <= boundary_ids.length - b_start && bi <= b_len
     requires bdecl_start <= boundaries.length && bdecl_len <= boundaries.length - bdecl_start
-    terminates by b_len - bi
-{
+    terminates by b_len - bi {
     transition bi < b_len {
         true -> {
             let bid: u64 = boundary_ids[b_start + bi];
@@ -1055,8 +1032,7 @@ machine push_callees_loop(
 ) -> bool
     requires c_start <= callee_ids.length && c_len <= callee_ids.length - c_start && ci <= c_len
     requires m_start <= machines.length && m_len <= machines.length - m_start
-    terminates by c_len - ci
-{
+    terminates by c_len - ci {
     transition ci < c_len {
         true -> {
             let cid: u64 = callee_ids[c_start + ci];
@@ -1086,8 +1062,7 @@ machine init_zero_u8_loop(
     i: u64
 )
     requires n <= arr.length && i <= n
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             arr[i] = 0u8;
@@ -1129,8 +1104,7 @@ machine derive_inventory_dfs_loop(
     requires bdecl_start <= boundaries.length && bdecl_len <= boundaries.length - bdecl_start
     requires stack.length <= INVENTORY_DFS_MAX_STACK && stack_stride == stack.length + 1u64
     requires rem_unvisited <= INVENTORY_DFS_MAX_NODES && cur_top <= stack.length
-    terminates by stack_stride * rem_unvisited + cur_top
-{
+    terminates by stack_stride * rem_unvisited + cur_top {
     transition cur_top == 0u64 {
         true -> COMP_OK,
         _ -> {
@@ -1471,8 +1445,7 @@ machine find_independent_by_digest_loop(
     i: u64
 ) -> u64
     requires i <= independent.length
-    terminates by independent.length - i
-{
+    terminates by independent.length - i {
     transition i < independent.length {
         true -> {
             transition |si|::digest_eq(independent[i].plan_digest, digest) {
@@ -1492,8 +1465,7 @@ machine u64_in_slice_loop(
     i: u64
 ) -> bool
     requires start <= arr.length && len <= arr.length - start && i <= len
-    terminates by len - i
-{
+    terminates by len - i {
     transition i < len {
         true -> {
             transition arr[start + i] == val {
@@ -1542,8 +1514,7 @@ machine resolve_slot_index_loop(
     matched_plan: u64
 ) -> SlotResolution
     requires slot_count <= req_slots.length && i <= slot_count
-    terminates by slot_count - i
-{
+    terminates by slot_count - i {
     transition i < slot_count {
         true -> {
             let s: RequirementSlot = req_slots[i];
@@ -1583,8 +1554,7 @@ machine plan_rows_match_req_loop(
     ri: u64
 ) -> bool
     requires start <= rows.length && len <= rows.length - start && ri <= len
-    terminates by len - ri
-{
+    terminates by len - ri {
     transition ri < len {
         true -> {
             let r: |si|::PlanRowSpec = rows[start + ri];
@@ -1606,8 +1576,7 @@ machine resolve_selected_row_plan_loop(
     matched_plan: u64
 ) -> SlotResolution
     requires pi <= plans.length
-    terminates by plans.length - pi
-{
+    terminates by plans.length - pi {
     transition pi < plans.length {
         true -> {
             let p: |si|::ProviderPlanSpec = plans[pi];
@@ -1640,8 +1609,7 @@ machine resolve_requirement_slot(
     rows: @[|si|::PlanRowSpec],
     req_id: u64
 ) -> SlotResolution
-    requires slot_count <= req_slots.length
-{
+    requires slot_count <= req_slots.length {
     let from_idx: SlotResolution = resolve_slot_index_loop(req_slots, slot_count, plans.length, req_id, 0u64, false, 0u64);
     transition from_idx.status == SLOT_RES_INVALID || from_idx.status == SLOT_RES_CONFLICT {
         true -> from_idx,
@@ -1700,8 +1668,7 @@ machine append_inventory_slots_as_targets_loop(
 ) -> CompositionResult
     requires inv_slot_count <= inv_slots.length && i <= inv_slot_count
     requires req_slot_count <= req_slots.length
-    terminates by inv_slot_count - i
-{
+    terminates by inv_slot_count - i {
     transition i < inv_slot_count {
         true -> {
             let slot_req: u64 = inv_slots[i];
@@ -1792,8 +1759,7 @@ machine append_inventory_entries_loop(
     out_entry_count: @mutable u64
 ) -> u8
     requires inv_entry_count <= inv_entries.length && i <= inv_entry_count
-    terminates by inv_entry_count - i
-{
+    terminates by inv_entry_count - i {
     transition i < inv_entry_count {
         true -> {
             let e: |si|::SynchronousEntryIdentity = inv_entries[i];
@@ -1842,8 +1808,7 @@ machine index_fused_positions_loop(
     req_slot_count: @mutable u64
 ) -> u8
     requires pos_start <= proj_positions.length && pos_len <= proj_positions.length - pos_start && i <= pos_len
-    terminates by pos_len - i
-{
+    terminates by pos_len - i {
     transition i < pos_len {
         true -> {
             let c_idx: u64 = proj_positions[pos_start + i];
@@ -1897,8 +1862,7 @@ machine index_fused_proj_rows_loop(
     req_slot_count: @mutable u64
 ) -> u8
     requires proj_row_count <= proj_rows.length && ri <= proj_row_count
-    terminates by proj_row_count - ri
-{
+    terminates by proj_row_count - ri {
     transition ri < proj_row_count {
         true -> {
             let pr: |sel|::ProjectedRowSlice = proj_rows[ri];
@@ -1965,8 +1929,7 @@ machine index_independent_candidates_loop(
     req_slot_count: @mutable u64
 ) -> u8
     requires start <= ind_cands.length && len <= ind_cands.length - start && i <= len
-    terminates by len - i
-{
+    terminates by len - i {
     transition i < len {
         true -> {
             let st: u8 = add_req_slot(req_slots, req_slot_count, ind_cands[start + i].requirement_id, plan_index);
@@ -2011,8 +1974,7 @@ machine index_all_plans_slots_loop(
     req_slot_count: @mutable u64
 ) -> u8
     requires pi <= plans.length
-    terminates by plans.length - pi
-{
+    terminates by plans.length - pi {
     transition pi < plans.length {
         true -> {
             let plan: |si|::ProviderPlanSpec = plans[pi];
@@ -2166,8 +2128,7 @@ machine row_slice_has_checked_loop(
     i: u64
 ) -> bool
     requires start <= rows.length && len <= rows.length - start && i <= len
-    terminates by len - i
-{
+    terminates by len - i {
     transition i < len {
         true -> {
             transition rows[start + i].binding_kind == |si|::BINDING_CHECKED_ADAPTER {
@@ -2211,8 +2172,7 @@ machine build_independent_row_facts_loop(
 ) -> CompositionResult
     requires ic_start <= ind_cands.length && ic_len <= ind_cands.length - ic_start && ci <= ic_len
     requires req_slot_count <= req_slots.length
-    terminates by ic_len - ci
-{
+    terminates by ic_len - ci {
     transition ci < ic_len {
         true -> {
             let pair: IndependentCandidatePair = ind_cands[ic_start + ci];
@@ -2398,8 +2358,7 @@ machine build_fused_row_facts_loop(
 ) -> CompositionResult
     requires pos_start <= fused_positions.length && pos_len <= fused_positions.length - pos_start && pi <= pos_len
     requires req_slot_count <= req_slots.length
-    terminates by pos_len - pi
-{
+    terminates by pos_len - pi {
     transition pi < pos_len {
         true -> {
             let c_idx: u64 = fused_positions[pos_start + pi];
@@ -2560,8 +2519,7 @@ machine build_single_checked_row_facts(
     out_entries: @mutable [|si|::SynchronousEntryIdentity],
     out_entry_count: @mutable u64
 ) -> CompositionResult
-    requires req_slot_count <= req_slots.length
-{
+    requires req_slot_count <= req_slots.length {
     let ind_idx: u64 = find_independent_by_digest_loop(independent, plan.plan_digest, 0u64);
     transition ind_idx < independent.length {
         true -> {
@@ -2705,8 +2663,7 @@ machine build_checked_facts_plan_rows_loop(
 ) -> CompositionResult
     requires r_start <= rows.length && r_len <= rows.length - r_start && ri <= r_len
     requires req_slot_count <= req_slots.length
-    terminates by r_len - ri
-{
+    terminates by r_len - ri {
     transition ri < r_len {
         true -> {
             let global_row: u64 = r_start + ri;
@@ -2914,8 +2871,7 @@ machine build_checked_facts_all_plans_loop(
     out_entry_count: @mutable u64
 ) -> CompositionResult
     requires pi <= plans.length && req_slot_count <= req_slots.length
-    terminates by plans.length - pi
-{
+    terminates by plans.length - pi {
     transition pi < plans.length {
         true -> {
             let plan: |si|::ProviderPlanSpec = plans[pi];
@@ -3022,8 +2978,7 @@ machine validate_plan_row_spans_loop(
     pi: u64
 ) -> bool
     requires pi <= plans.length
-    terminates by plans.length - pi
-{
+    terminates by plans.length - pi {
     transition pi < plans.length {
         true -> {
             let p: |si|::ProviderPlanSpec = plans[pi];
@@ -3310,8 +3265,7 @@ machine digests_nondecreasing_loop(
     i: u64
 ) -> bool
     requires len <= arr.length && i <= len && i >= 1u64
-    terminates by len - i
-{
+    terminates by len - i {
     transition i < len {
         true -> {
             transition |si|::digest_lt(arr[i], arr[i - 1u64]) {
@@ -3329,8 +3283,7 @@ machine digests_strictly_sorted_loop(
     i: u64
 ) -> bool
     requires len <= arr.length && i <= len && i >= 1u64
-    terminates by len - i
-{
+    terminates by len - i {
     transition i < len {
         true -> {
             transition !|si|::digest_lt(arr[i - 1u64], arr[i]) {
@@ -3348,8 +3301,7 @@ machine sift_down_digests(
     heap_size: u64
 )
     requires heap_size <= arr.length && root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         true -> {
@@ -3385,8 +3337,7 @@ machine build_heap_digests(
     remaining_roots: u64
 )
     requires heap_size <= arr.length && remaining_roots <= heap_size
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     transition remaining_roots > 0u64 {
         true -> {
             let root_index: u64 = remaining_roots - 1u64;
@@ -3402,8 +3353,7 @@ machine drain_heap_digests(
     heap_size: u64
 )
     requires heap_size <= arr.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     transition heap_size > 1u64 {
         true -> {
             let last_index: u64 = heap_size - 1u64;
@@ -3421,8 +3371,7 @@ machine heapsort_digests(
     arr: @mutable [|si|::Digest32],
     len: u64
 )
-    requires len <= arr.length
-{
+    requires len <= arr.length {
     transition len > 1u64 {
         true -> {
             transition !digests_nondecreasing_loop(@arr[..], len, 1u64) {
@@ -3444,8 +3393,7 @@ machine dedup_sorted_digests_loop(
     write: u64
 ) -> u64
     requires len <= arr.length && read <= len && write <= read && write >= 1u64
-    terminates by len - read
-{
+    terminates by len - read {
     transition read < len {
         true -> {
             let cur: |si|::Digest32 = arr[read];
@@ -3487,8 +3435,7 @@ machine binary_search_digest_loop(
     target: |si|::Digest32
 ) -> bool
     requires low_index <= high_index && high_index <= arr.length
-    terminates by high_index - low_index
-{
+    terminates by high_index - low_index {
     transition low_index < high_index {
         true -> {
             let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
@@ -3578,8 +3525,7 @@ machine folded_candidate_corresponds_loop(
     ci: u64
 ) -> bool
     requires ci <= candidates.length
-    terminates by candidates.length - ci
-{
+    terminates by candidates.length - ci {
     transition ci < candidates.length {
         true -> {
             let c: |sel|::ProviderCandidateConformance = candidates[ci];
@@ -3630,8 +3576,7 @@ machine count_folded_row_matches_loop(
     acc: u64
 ) -> u64
     requires r_start <= rows.length && r_len <= rows.length - r_start && ri <= r_len
-    terminates by r_len - ri
-{
+    terminates by r_len - ri {
     transition ri < r_len {
         true -> {
             let row: |si|::PlanRowSpec = rows[r_start + ri];
@@ -3663,8 +3608,7 @@ machine match_folded_dep_plans_loop(
     out_count: @mutable u64
 ) -> u8
     requires pi <= plans.length
-    terminates by plans.length - pi
-{
+    terminates by plans.length - pi {
     transition pi < plans.length {
         true -> {
             let plan: |si|::ProviderPlanSpec = plans[pi];
@@ -3727,8 +3671,7 @@ machine matching_folded_deps_loop(
     out_count: @mutable u64
 ) -> u8
     requires di <= deps.length
-    terminates by deps.length - di
-{
+    terminates by deps.length - di {
     transition di < deps.length {
         true -> {
             let dep: FoldedConstantDependencySpec = deps[di];
@@ -3815,8 +3758,7 @@ machine find_schema_by_coords_loop(
     i: u64
 ) -> u64
     requires i <= schemas.length
-    terminates by schemas.length - i
-{
+    terminates by schemas.length - i {
     transition i < schemas.length {
         true -> {
             let s: ServiceSchemaEntry = schemas[i];
@@ -3837,8 +3779,7 @@ machine match_plan_service_schema_loop(
     match_count: u64
 ) -> u8
     requires si_idx <= provider_selections.length
-    terminates by provider_selections.length - si_idx
-{
+    terminates by provider_selections.length - si_idx {
     transition si_idx < provider_selections.length {
         true -> {
             let choice: ModuleProviderSelectionSpec = provider_selections[si_idx];
@@ -3896,8 +3837,7 @@ machine validate_schemas_plans_loop(
     pi: u64
 ) -> u8
     requires pi <= plans.length
-    terminates by plans.length - pi
-{
+    terminates by plans.length - pi {
     transition pi < plans.length {
         true -> {
             let st: u8 = match_plan_service_schema_loop(plans[pi], provider_selections, schemas, 0u64, 0u64);

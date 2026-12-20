@@ -13,8 +13,7 @@ use typed_invocation.omg as ti;
 public machine daf_driver_refusal_is_none(
     refusal: |cti|::DriverRefusalTag
 ) -> bool
-    reaches none
-{
+    reaches none {
     |cti|::driver_refusal_is_none(refusal)
 }
 
@@ -26,8 +25,7 @@ public machine daf_specialized_scope_entry_at_slices(
     scope_index: u64,
     entry_offset: u64
 ) -> |dem|::SymbolKey
-    reaches none
-{
+    reaches none {
     |cti|::specialized_scope_entry_at_slices(header, scopes, entry_counts, entries, scope_index, entry_offset)
 }
 
@@ -39,8 +37,7 @@ public machine daf_specialized_scope_contains_entry_slices(
     scope_index: u64,
     target_symbol: |dem|::SymbolKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     |cti|::specialized_scope_contains_entry_slices(header, scopes, entry_counts, entries, scope_index, target_symbol)
 }
 
@@ -59,8 +56,7 @@ public machine daf_extend_specialized_scopes_slices(
     output_entry_counts: @mutable [u64],
     output_entries: @mutable [|dem|::SymbolKey]
 ) -> |cti|::SpecializedScopeOutcome
-    reaches none
-{
+    reaches none {
     |cti|::extend_specialized_scopes_slices(
         program_identity,
         base_scopes,
@@ -153,8 +149,7 @@ public machine daf_evaluate_specialized_const_arguments_slices(
     round_demands_scratch: @mutable [|dv|::RoundDemandRow],
     batch_judgments_scratch: @mutable [|dv|::JudgedCallRecord]
 ) -> |cti|::SpecializedConstArgumentsOutcome
-    reaches none
-{
+    reaches none {
     |cti|::evaluate_specialized_const_arguments_slices(
         program_identity,
         base_scopes,
@@ -311,8 +306,7 @@ public machine daf_evaluate_specialized_layouts_slices(
     round_demands_scratch: @mutable [|dv|::RoundDemandRow],
     batch_judgments_scratch: @mutable [|dv|::JudgedCallRecord]
 ) -> |cti|::SpecializedLayoutsOutcome
-    reaches none
-{
+    reaches none {
     |cti|::evaluate_specialized_layouts_slices(
         program_identity,
         has_missing_closed_storage,
@@ -472,8 +466,7 @@ public machine daf_evaluate_demanded_values_with_timings_slices(
     round_demands_scratch: @mutable [|dv|::RoundDemandRow],
     batch_judgments_scratch: @mutable [|dv|::JudgedCallRecord]
 ) -> |cti|::EvaluationOrchestrationSummary
-    reaches none
-{
+    reaches none {
     |cti|::evaluate_demanded_values_with_timings_slices(
         request_entries,
         request_selected,
@@ -559,8 +552,7 @@ public machine daf_demand_order_needs_bounds(
     order: @|ord|::DemandOrderState,
     value_index: u64
 ) -> |ord|::NeedSliceBounds
-    reaches none
-{
+    reaches none {
     |ord|::demand_order_needs_bounds(order, value_index)
 }
 
@@ -583,8 +575,7 @@ public machine daf_demand_order_build_slices(
     waits_for_itself: @[bool],
     suppressed_edges: @[|ord|::EdgePolicyPair]
 ) -> u8
-    reaches none
-{
+    reaches none {
     |ord|::demand_order_build_slices(
         header,
         waiting_for,
@@ -611,8 +602,7 @@ public machine daf_demand_order_needs_bounds_slices(
     need_starts: @[u32],
     value_index: u64
 ) -> |ord|::NeedSliceBounds
-    reaches none
-{
+    reaches none {
     |ord|::demand_order_needs_bounds_slices(header, need_starts, value_index)
 }
 
@@ -625,8 +615,7 @@ public machine daf_demand_order_extract_cycle_slices(
     walk_path_scratch: @mutable [u32],
     output_cycle: @mutable [u32]
 ) -> |ord|::RoundOutcome
-    reaches none
-{
+    reaches none {
     |ord|::demand_order_extract_cycle_slices(header, need_starts, needs, settled, visit_steps_plus_one_scratch, walk_path_scratch, output_cycle)
 }
 
@@ -640,8 +629,7 @@ public machine daf_demand_order_next_round_slices(
     walk_path_scratch: @mutable [u32],
     output_positions: @mutable [u32]
 ) -> |ord|::RoundOutcome
-    reaches none
-{
+    reaches none {
     |ord|::demand_order_next_round_slices(header, need_starts, needs, settled, ready, visit_steps_plus_one_scratch, walk_path_scratch, output_positions)
 }
 
@@ -654,8 +642,7 @@ public machine daf_demand_order_settle_slices(
     ready: @mutable [u32],
     value_index: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     |ord|::demand_order_settle_slices(header, waiting_for, reader_starts, readers, settled, ready, value_index)
 }
 
@@ -663,8 +650,7 @@ public machine daf_demand_order_settle_slices(
 public machine daf_value_kind_waits_for_itself(
     kind: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     |dv|::value_kind_waits_for_itself(kind)
 }
 
@@ -685,8 +671,7 @@ public machine daf_compute_computation_reach_with_scratch(
     requires start_root_start <= start_roots.length
     requires start_root_count <= start_roots.length - start_root_start
     ensures result.source_count <= source_output.length
-    ensures result.executed_count <= executed_output.length
-{
+    ensures result.executed_count <= executed_output.length {
     |dv|::compute_computation_reach_with_scratch(
         dependency_slots,
         dependency_edges,
@@ -748,8 +733,7 @@ public machine daf_settle_in_demand_order_slices(
     round_demands_scratch: @mutable [|dv|::RoundDemandRow],
     batch_judgments_scratch: @mutable [|dv|::JudgedCallRecord]
 ) -> u8
-    reaches none
-{
+    reaches none {
     |dv|::settle_in_demand_order_slices(
         descriptors,
         holder_symbols,
@@ -802,16 +786,14 @@ public machine daf_settle_in_demand_order_slices(
 public machine daf_symbol_key_is_valid(
     symbol: |dem|::SymbolKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     |dem|::symbol_key_is_valid(symbol)
 }
 
 // 5. frontier.omg
 public machine daf_frontier_ok(
 ) -> |fr|::FrontierError
-    reaches none
-{
+    reaches none {
     |fr|::frontier_ok()
 }
 
@@ -821,8 +803,7 @@ public machine daf_deferred_refusal_table_contains_slices(
     declaration: |dem|::SymbolKey,
     request: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     |fr|::deferred_refusal_table_contains_slices(header, rows, declaration, request)
 }
 
@@ -834,8 +815,7 @@ public machine daf_record_deferred_refusal_row_slices(
     request: u8,
     span: |dem|::SourceSpan
 ) -> |fr|::FrontierError
-    reaches none
-{
+    reaches none {
     |fr|::record_deferred_refusal_row_slices(header, rows, refusal_owners, declaration, request, span)
 }
 
@@ -845,8 +825,7 @@ public machine daf_require_no_unevaluated_constant_use_with_scratch(
     unevaluated_symbols_scratch: @mutable [|dem|::SymbolKey],
     constant_owned_scratch: @mutable [|dem|::SymbolKey]
 ) -> |fr|::FrontierError
-    reaches none
-{
+    reaches none {
     |fr|::require_no_unevaluated_constant_use_with_scratch(constants, use_sites, unevaluated_symbols_scratch, constant_owned_scratch)
 }
 
@@ -858,8 +837,7 @@ public machine daf_require_no_recorded_work_with_scratch(
     unevaluated_symbols_scratch: @mutable [|dem|::SymbolKey],
     constant_owned_scratch: @mutable [|dem|::SymbolKey]
 ) -> |fr|::FrontierError
-    reaches none
-{
+    reaches none {
     |fr|::require_no_recorded_work_with_scratch(summary, constants, use_sites, designated_arguments, unevaluated_symbols_scratch, constant_owned_scratch)
 }
 
@@ -884,8 +862,7 @@ public machine daf_collect_declared_jobs_with_scratch(
     requires layout_data_count <= layout_data_symbols.length
     requires instance_count <= instance_symbols.length
     requires callable_target_count <= callable_targets.length
-    ensures result.job_count <= output_jobs.length
-{
+    ensures result.job_count <= output_jobs.length {
     |fr|::collect_declared_jobs_with_scratch(
         expressions,
         array_element_indices,
@@ -935,8 +912,7 @@ public machine daf_defer_declared_requests_slices(
     reaches none
     requires layout_data_count <= layout_data_symbols.length
     requires instance_count <= instance_symbols.length
-    requires callable_target_count <= callable_targets.length
-{
+    requires callable_target_count <= callable_targets.length {
     |fr|::defer_declared_requests_slices(
         header,
         rows,
@@ -991,8 +967,7 @@ public machine daf_refresh_evaluated_requests_slices(
     reaches none
     requires layout_data_count <= layout_data_symbols.length
     requires instance_count <= instance_symbols.length
-    requires callable_target_count <= callable_targets.length
-{
+    requires callable_target_count <= callable_targets.length {
     |fr|::refresh_evaluated_requests_slices(
         header,
         rows,
@@ -1046,8 +1021,7 @@ public machine daf_require_recorded_requests_slices(
     reaches none
     requires layout_data_count <= layout_data_symbols.length
     requires instance_count <= instance_symbols.length
-    requires callable_target_count <= callable_targets.length
-{
+    requires callable_target_count <= callable_targets.length {
     |fr|::require_recorded_requests_slices(
         header,
         rows,
@@ -1082,8 +1056,7 @@ public machine daf_authority_scope_add_package_slices(
     grants: @mutable [|fr|::AuthorityGrantEdge],
     package_identity: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     |fr|::authority_scope_add_package_slices(header, packages, grants, package_identity)
 }
 
@@ -1094,8 +1067,7 @@ public machine daf_authority_scope_grant_edge_slices(
     requester_identity: u64,
     owner_identity: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     |fr|::authority_scope_grant_edge_slices(header, packages, grants, requester_identity, owner_identity)
 }
 
@@ -1105,8 +1077,7 @@ public machine daf_authority_scope_allows_grant_slices(
     requester_identity: u64,
     owner_identity: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     |fr|::authority_scope_allows_grant_slices(header, grants, requester_identity, owner_identity)
 }
 
@@ -1118,8 +1089,7 @@ public machine daf_authority_scope_equals_slices(
     right_packages: @[u64],
     right_grants: @[|fr|::AuthorityGrantEdge]
 ) -> bool
-    reaches none
-{
+    reaches none {
     |fr|::authority_scope_equals_slices(left_header, left_packages, left_grants, right_header, right_packages, right_grants)
 }
 
@@ -1133,8 +1103,7 @@ public machine daf_pre_check_rejoin_source_authority_slices(
     current_packages: @[u64],
     current_grants: @[|fr|::AuthorityGrantEdge]
 ) -> u8
-    reaches none
-{
+    reaches none {
     |fr|::pre_check_rejoin_source_authority_slices(
         state,
         state_packages,
@@ -1155,16 +1124,14 @@ public machine daf_pre_check_same_pending_work_slices(
     right_packages: @[u64],
     right_grants: @[|fr|::AuthorityGrantEdge]
 ) -> bool
-    reaches none
-{
+    reaches none {
     |fr|::pre_check_same_pending_work_slices(left, left_packages, left_grants, right, right_packages, right_grants)
 }
 
 public machine daf_pre_check_require_rejoined_authorities_slices(
     continuations: @[|fr|::PreCheckAuthorityHeader]
 ) -> |fr|::FrontierError
-    reaches none
-{
+    reaches none {
     |fr|::pre_check_require_rejoined_authorities_slices(continuations)
 }
 
@@ -1172,7 +1139,6 @@ public machine daf_pre_check_require_rejoined_authorities_slices(
 public machine daf_typed_invocation_refusal_is_none(
     refusal: |ti|::TypedInvocationRefusal
 ) -> bool
-    reaches none
-{
+    reaches none {
     |ti|::typed_invocation_refusal_is_none(refusal)
 }

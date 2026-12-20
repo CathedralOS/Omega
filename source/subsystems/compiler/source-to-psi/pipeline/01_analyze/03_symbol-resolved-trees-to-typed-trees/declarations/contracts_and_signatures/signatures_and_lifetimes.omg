@@ -51,8 +51,7 @@ machine find_lifetime_parameter_ordinal(
 ) -> u64
     requires position <= parameters.length
     ensures result <= parameters.length
-    terminates by parameters.length - position
-{
+    terminates by parameters.length - position {
     transition {
         position == parameters.length -> parameters.length,
         parameters[position] == tag -> position,
@@ -76,8 +75,7 @@ machine copy_retained_prefix(
     remaining: u64
 )
     requires remaining <= regions.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0 {
         true -> {
             let slot: u64 = remaining - 1;
@@ -98,8 +96,7 @@ public machine bind_invocation_lifetime_slots(
     regions: @mutable [LifetimeIdentityRow]
 ) -> LifetimeBindResult
     requires parameters.length <= LIFETIME_ORDINAL_COUNT
-    requires tags.length <= regions.length
-{
+    requires tags.length <= regions.length {
     transition {
         signature_symbol == SIG_ABSENT || parameters.length == 0 -> LifetimeBindResult { .. },
         _ -> bind_slots(signature_symbol, parameters, tags, retained, regions, 0, false)
@@ -117,8 +114,7 @@ public machine bind_invocation_lifetime_slots(
         requires parameters.length <= LIFETIME_ORDINAL_COUNT
         requires tags.length <= regions.length
         requires slot <= tags.length
-        terminates by tags.length - slot
-    {
+        terminates by tags.length - slot {
         transition slot == tags.length {
             true ->
                 LifetimeBindResult {
@@ -194,8 +190,7 @@ public machine collect_enclosing_lexical_chain(
     start_machine_index: u32,
     parents: @mutable [u32]
 ) -> u64
-    ensures result <= parents.length
-{
+    ensures result <= parents.length {
     let start: u64 = start_machine_index as u64;
     let count: u64 = count_parents(machines, start, parents.length, 0);
     write_parents(machines, start, parents, count);
@@ -210,8 +205,7 @@ public machine collect_enclosing_lexical_chain(
         requires depth <= capacity
         requires depth <= machines.length
         ensures result <= capacity
-        terminates by machines.length - depth
-    {
+        terminates by machines.length - depth {
         transition {
             current >= machines.length || depth == machines.length -> 0,
             !machines[current].has_lexical_parent -> depth,
@@ -227,8 +221,7 @@ public machine collect_enclosing_lexical_chain(
         remaining: u64
     )
         requires remaining <= parents.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 || current >= machines.length -> {},
             _ -> {
@@ -325,8 +318,7 @@ public machine plan_application_arguments(
     bound_counts: @[u32],
     authored_count: u64
 ) -> StaticArgumentLayout
-    requires parameter_counts.length == bound_counts.length
-{
+    requires parameter_counts.length == bound_counts.length {
     count_arguments(parameter_counts, bound_counts, authored_count, 0, 0, 0)
 
     machine count_arguments(
@@ -339,8 +331,7 @@ public machine plan_application_arguments(
     ) -> StaticArgumentLayout
         requires parameter_counts.length == bound_counts.length
         requires ancestor <= parameter_counts.length
-        terminates by parameter_counts.length - ancestor
-    {
+        terminates by parameter_counts.length - ancestor {
         transition {
             ancestor == parameter_counts.length -> {
                 transition authored_count <= MAX_ARGUMENT_COUNT - captured_count {

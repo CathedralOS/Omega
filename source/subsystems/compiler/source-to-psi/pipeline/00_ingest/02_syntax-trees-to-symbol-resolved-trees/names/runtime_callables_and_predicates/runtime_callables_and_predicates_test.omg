@@ -11,8 +11,7 @@ machine assert_equal_u32(
     actual: u32,
     expected: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition actual == expected {
         true -> {},
         false -> {
@@ -24,8 +23,7 @@ machine assert_equal_u32(
 // 1. Runtime callable scope binding and defect refusals (missing owner, already bound).
 public machine test_runtime_callable_scope_binding_and_defect_refusal()
     satisfies Stage02RuntimeCallablesAndPredicatesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable scopes: [|runtime_callable_scopes_and_types|::CallableScopeRow; 3];
     scopes[0u64] = |runtime_callable_scopes_and_types|::CallableScopeRow {
         parent_scope_index: |runtime_callable_scopes_and_types|::CALLABLE_SCOPE_ABSENT,
@@ -85,8 +83,7 @@ public machine test_runtime_callable_scope_binding_and_defect_refusal()
 // 2. Nested callable contract parameter inheritance across machine + attached data and cycle refusal.
 public machine test_nested_callable_owner_parameter_inheritance_and_cycle_refusal()
     satisfies Stage02RuntimeCallablesAndPredicatesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Parameter pool: [10 (opened on inner), 20 (outer callable), 30 (machine), 40 (attached data)]
     mutable parameter_pool: [u32; 4];
     parameter_pool[0u64] = 10u32;
@@ -216,8 +213,7 @@ public machine test_nested_callable_owner_parameter_inheritance_and_cycle_refusa
 // 3. Static type-predicate operand classification and materialization with O(1) type-parameter bitmap.
 public machine test_type_predicate_operand_materialization_with_bitmap_lookup()
     satisfies Stage02RuntimeCallablesAndPredicatesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Expression 0: Name(symbol 5, TYPE_PARAMETER -- bit 5 set in bitmap -> type!)
     // Expression 1: Borrow(left_child = 2) -> `@[u64]`
     // Expression 2: SingleElementArray(left_child = 3) -> `[u64]`
@@ -283,8 +279,7 @@ public machine test_type_predicate_operand_materialization_with_bitmap_lookup()
 // 4. Mixed type-vs-value equality refusal including shadowed builtin parameter detection.
 public machine test_mixed_type_value_equality_refusal_and_builtin_shadowing()
     satisfies Stage02RuntimeCallablesAndPredicatesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Expression 0: TypeParameter `T` (symbol 5, bit 5 set)
     // Expression 1: Parameter named `i32` (symbol 9, kind PARAMETER, is_single_builtin_spelling = true)
     // Expression 2: `T == i32` -> refuses as PREDICATE_RETAIN_BUILTIN_SHADOWED_BY_VALUE with PARAMETER kind.
@@ -350,8 +345,7 @@ public machine test_mixed_type_value_equality_refusal_and_builtin_shadowing()
 
 public machine test_wired_runtime_callables_and_predicates_entrypoints()
     satisfies Stage02RuntimeCallablesAndPredicatesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable scopes: [|runtime_callable_scopes_and_types|::CallableScopeRow; 1];
     mutable pending: [|runtime_callable_scopes_and_types|::PendingContractScopeRow; 1];
     mutable contracts: [|runtime_callable_scopes_and_types|::RuntimeCallableContractRow; 1];

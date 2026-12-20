@@ -38,8 +38,7 @@ public machine tables_hm_insert_slices(
     key: |hm|::HandleKey,
     value: u64
 ) -> |hm|::HandleMapSliceInsertResult
-    ensures result.state.len <= rows.length || !result.ok
-{
+    ensures result.state.len <= rows.length || !result.ok {
     |hm|::hm_insert_slices(rows, state, slots, key, value)
 }
 
@@ -57,8 +56,7 @@ public machine tables_si_insert_sorted_unique_slice(
     c: |si|::FixedIntCarrier
 ) -> |si|::SpelledIntInsertResult
     requires len <= carriers.length
-    ensures result.new_len <= carriers.length
-{
+    ensures result.new_len <= carriers.length {
     |si|::si_insert_sorted_unique_slice(carriers, len, c)
 }
 
@@ -70,7 +68,6 @@ public machine tables_si_record_name_slice(
     len: u64
 ) -> |si|::SpelledIntRecordResult
     requires carrier_len <= carriers.length
-    ensures result.new_len <= carriers.length
-{
+    ensures result.new_len <= carriers.length {
     |si|::si_record_name_slice(carriers, carrier_len, family_heads, buf, len)
 }

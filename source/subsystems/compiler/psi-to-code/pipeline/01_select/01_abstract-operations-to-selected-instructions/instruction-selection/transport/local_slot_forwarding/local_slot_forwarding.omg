@@ -82,8 +82,7 @@ public machine propagate_known_zero_ext_widths(
         changed: bool
     ) -> bool
         requires edge_index <= edges.length
-        terminates by edges.length - edge_index
-    {
+        terminates by edges.length - edge_index {
         transition edge_index < edges.length {
             false -> changed,
             true -> {
@@ -115,8 +114,7 @@ public machine propagate_known_zero_ext_widths(
         remaining: u64
     ) -> u64
         requires rounds_done <= 1048576u64
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 && edges.length > 0u64 && rounds_done < 1048576u64 {
             false -> rounds_done,
             true -> {
@@ -157,8 +155,7 @@ public machine invalidate_tracked_range(
     ) -> u64
         requires count <= items.length
         requires write_index <= read_index && read_index <= count
-        terminates by count - read_index
-    {
+        terminates by count - read_index {
         transition read_index < count {
             false -> write_index,
             true -> {
@@ -202,8 +199,7 @@ machine exact_store(
         found: u64
     ) -> u64
         requires index <= count && count <= items.length
-        terminates by count - index
-    {
+        terminates by count - index {
         transition index == count {
             true -> found,
             false -> {
@@ -298,8 +294,7 @@ public machine is_range_covered_into(
         idx: u64
     ) -> bool
         requires count <= intervals.length && idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         match idx < count {
             false -> true,
             true -> {
@@ -322,8 +317,7 @@ public machine is_range_covered_into(
         root: u64
     )
         requires heap_len <= intervals.length && root < heap_len
-        terminates by heap_len - root
-    {
+        terminates by heap_len - root {
         let remaining_after_root: u64 = (heap_len - root) - 1u64;
         transition root < remaining_after_root {
             false -> {},
@@ -359,8 +353,7 @@ public machine is_range_covered_into(
         next_root: u64
     )
         requires heap_len <= intervals.length && next_root <= heap_len
-        terminates by next_root
-    {
+        terminates by next_root {
         transition next_root == 0u64 {
             true -> {},
             false -> {
@@ -376,8 +369,7 @@ public machine is_range_covered_into(
         heap_len: u64
     )
         requires heap_len <= intervals.length
-        terminates by heap_len
-    {
+        terminates by heap_len {
         transition heap_len <= 1u64 {
             true -> {},
             false -> {
@@ -395,8 +387,7 @@ public machine is_range_covered_into(
         intervals: @mutable [ClippedInterval],
         count: u64
     )
-        requires count <= intervals.length
-    {
+        requires count <= intervals.length {
         transition count <= 1u64 {
             true -> {},
             false ->
@@ -418,8 +409,7 @@ public machine is_range_covered_into(
         target_end: u32
     ) -> bool
         requires count <= intervals.length && interval_index <= count
-        terminates by count - interval_index
-    {
+        terminates by count - interval_index {
         transition interval_index < count {
             false -> {
                 covered_end >= target_end
@@ -453,8 +443,7 @@ public machine is_range_covered_into(
         clipped_count: u64
     ) -> bool
         requires write_index <= written.length && clipped_count <= clipped.length
-        terminates by written.length - write_index
-    {
+        terminates by written.length - write_index {
         transition write_index < written.length {
             false -> {
                 sort_intervals_nlogn(clipped, clipped_count);
@@ -557,8 +546,7 @@ public machine build_non_escaping_slot_read_csr(
     requires slot_count <= 4096u64 && slot_count <= escaped.length
     requires slot_count + 1u64 <= offsets_out.length && slot_count <= write_cursor_scratch.length
     requires raw_read_count <= raw_reads.length && raw_read_count <= 16384u64
-    requires raw_read_count <= read_ranges_out.length
-{
+    requires raw_read_count <= read_ranges_out.length {
     zero_offsets(offsets_out, slot_count + 1u64, 0u64);
     let kept_total: u64 = count_non_escaping(slot_count, escaped, raw_reads, raw_read_count, offsets_out, 0u64, 0u64);
     match kept_total == 0u64 {
@@ -576,8 +564,7 @@ public machine build_non_escaping_slot_read_csr(
         idx: u64
     )
         requires len <= offsets.length && idx <= len
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx < len {
             false -> {},
             true -> {
@@ -599,8 +586,7 @@ public machine build_non_escaping_slot_read_csr(
         requires slot_count <= 4096u64 && slot_count <= escaped.length && slot_count + 1u64 <= offsets.length
         requires raw_read_count <= raw_reads.length && raw_read_count <= 16384u64
         requires read_index <= raw_read_count && kept_acc <= read_index
-        terminates by raw_read_count - read_index
-    {
+        terminates by raw_read_count - read_index {
         transition read_index < raw_read_count {
             false -> kept_acc,
             true -> {
@@ -632,8 +618,7 @@ public machine build_non_escaping_slot_read_csr(
     )
         requires slot_count <= 4096u64 && slot_count + 1u64 <= offsets.length && slot_count <= write_cursor.length
         requires slot_index <= slot_count
-        terminates by slot_count - slot_index
-    {
+        terminates by slot_count - slot_index {
         transition slot_index < slot_count {
             false -> {
                 offsets[slot_count] = running_sum;
@@ -662,8 +647,7 @@ public machine build_non_escaping_slot_read_csr(
     )
         requires slot_count <= 4096u64 && slot_count <= escaped.length && slot_count <= write_cursor.length
         requires raw_read_count <= raw_reads.length && read_index <= raw_read_count
-        terminates by raw_read_count - read_index
-    {
+        terminates by raw_read_count - read_index {
         transition read_index < raw_read_count {
             false -> {},
             true -> {
@@ -717,8 +701,7 @@ public machine has_overlapping_slot_read_csr(
         write_end: u32
     ) -> bool
         requires cursor <= end_idx && end_idx <= read_ranges.length
-        terminates by end_idx - cursor
-    {
+        terminates by end_idx - cursor {
         transition cursor < end_idx {
             false -> false,
             true -> {

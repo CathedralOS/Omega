@@ -109,8 +109,7 @@ public machine mark_multi_def_vregs(
         multi_count: u64
     ) -> u64
         requires def_index <= defs.length
-        terminates by defs.length - def_index
-    {
+        terminates by defs.length - def_index {
         transition def_index < defs.length {
             false -> multi_count,
             true -> {
@@ -151,8 +150,7 @@ public machine mark_multi_def_vregs(
         multi_count: u64
     ) -> u64
         requires param_index <= params.length
-        terminates by params.length - param_index
-    {
+        terminates by params.length - param_index {
         transition param_index < params.length {
             false -> multi_count,
             true -> {
@@ -210,8 +208,7 @@ public machine propagate_local_slot_ptrs(
         remaining: u64,
         total_added: u64
     ) -> u64
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             false -> total_added,
             true -> {
@@ -239,8 +236,7 @@ public machine propagate_local_slot_ptrs(
         edge_index: u64
     )
         requires edge_index <= edges.length
-        terminates by edges.length - edge_index
-    {
+        terminates by edges.length - edge_index {
         transition edge_index < edges.length {
             false -> {},
             true -> {
@@ -307,8 +303,7 @@ public machine propagate_local_slot_ptrs(
         added: u64
     ) -> u64
         requires edge_index <= edges.length
-        terminates by edges.length - edge_index
-    {
+        terminates by edges.length - edge_index {
         transition edge_index < edges.length {
             false -> added,
             true -> {
@@ -430,8 +425,7 @@ public machine verify_local_slot_uses(
         newly_escaped: u64
     ) -> u64
         requires use_index <= uses.length
-        terminates by uses.length - use_index
-    {
+        terminates by uses.length - use_index {
         transition use_index < uses.length {
             false -> newly_escaped,
             true -> {
@@ -537,8 +531,7 @@ public machine clear_dead_edge_transfer_bindings(
         binding_index: u64
     ) -> bool
         requires binding_index <= bindings.length
-        terminates by bindings.length - binding_index
-    {
+        terminates by bindings.length - binding_index {
         transition binding_index < bindings.length {
             false -> false,
             true -> {
@@ -559,8 +552,7 @@ public machine clear_dead_edge_transfer_bindings(
         cleared: u64
     ) -> u64
         requires binding_index <= bindings.length
-        terminates by bindings.length - binding_index
-    {
+        terminates by bindings.length - binding_index {
         transition binding_index < bindings.length {
             false -> cleared,
             true -> {

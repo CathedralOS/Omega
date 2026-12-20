@@ -39,8 +39,7 @@ public machine bytes32_eq_loop(
     i: u64
 ) -> bool
     requires i <= 32u64
-    terminates by 32u64 - i
-{
+    terminates by 32u64 - i {
     transition i < 32u64 {
         true ->
             match a[i] != b[i] {
@@ -355,8 +354,7 @@ machine write_u64_unchecked(
     pos: u64,
     val: u64
 )
-    requires out.length >= 8u64 && pos <= out.length - 8u64
-{
+    requires out.length >= 8u64 && pos <= out.length - 8u64 {
     let b: [u8; 8] = |cb|::u64_to_le_bytes(val);
     out[pos] = b[0u64];
     out[pos + 1u64] = b[1u64];
@@ -373,8 +371,7 @@ machine write_u32_unchecked(
     pos: u64,
     val: u32
 )
-    requires out.length >= 4u64 && pos <= out.length - 4u64
-{
+    requires out.length >= 4u64 && pos <= out.length - 4u64 {
     let b: [u8; 4] = |cb|::u32_to_le_bytes(val);
     out[pos] = b[0u64];
     out[pos + 1u64] = b[1u64];
@@ -389,8 +386,7 @@ public machine encode_operator_occurrence_identity(
     operation_id: u64,
     operation_ordinal: u64
 ) -> EncodeResult
-    ensures result.len <= out.length
-{
+    ensures result.len <= out.length {
     match out.length >= 24u64 {
         true -> {
             write_u64_unchecked(out, 0u64, machine_id);
@@ -412,8 +408,7 @@ public machine encode_boundary_occurrence_identity(
     boundary_id: u64,
     operation_ordinal: u64
 ) -> EncodeResult
-    ensures result.len <= out.length
-{
+    ensures result.len <= out.length {
     match site_kind <= SITE_CLEANUP {
         true ->
             match site_kind == SITE_CLEANUP {
@@ -462,8 +457,7 @@ machine copy_seals_check_strict_slice_loop(
     dst: @mutable [SealedProviderEntry]
 ) -> bool
     requires n <= dst.length && n == src.length && i <= n
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             let cur: SealedProviderEntry = src[i];
@@ -482,8 +476,7 @@ machine insert_seal_shift_slice(
 ) -> u64
     requires j < dst.length
     ensures result < dst.length
-    terminates by j
-{
+    terminates by j {
     transition j > 0u64 && item.req_hash < dst[j - 1u64].req_hash {
         true -> {
             dst[j] = dst[j - 1u64];
@@ -499,8 +492,7 @@ machine sort_seals_slice_loop(
     n: u64
 )
     requires n <= dst.length && s <= n
-    terminates by n - s
-{
+    terminates by n - s {
     transition s < n {
         true -> {
             let item: SealedProviderEntry = dst[s];
@@ -520,8 +512,7 @@ machine dedup_seals_first_wins_slice(
 ) -> u64
     requires n <= dst.length && r <= n && w <= r
     ensures result <= n
-    terminates by n - r
-{
+    terminates by n - r {
     transition r < n {
         true -> {
             let cur: SealedProviderEntry = dst[r];
@@ -543,8 +534,7 @@ public machine build_sealed_provider_table_slice(
     src: @[SealedProviderEntry],
     dst: @mutable [SealedProviderEntry]
 ) -> SealedTableBuildResult
-    ensures result.count <= dst.length
-{
+    ensures result.count <= dst.length {
     let n: u64 = src.length;
     match n <= dst.length {
         true -> {
@@ -590,8 +580,7 @@ machine init_seal_order_loop(
     idx: u64
 )
     requires n <= order_scratch.length && idx <= n
-    terminates by n - idx
-{
+    terminates by n - idx {
     match idx < n {
         false -> {},
         true -> {
@@ -608,8 +597,7 @@ machine sift_down_seal_order(
     root_index: u64
 )
     requires heap_len <= order_scratch.length && root_index < heap_len
-    terminates by heap_len - root_index
-{
+    terminates by heap_len - root_index {
     let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -646,8 +634,7 @@ machine build_seal_order_heap(
     next_root: u64
 )
     requires heap_len <= order_scratch.length && next_root <= heap_len
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -664,8 +651,7 @@ machine extract_seal_order_heap(
     heap_len: u64
 )
     requires heap_len <= order_scratch.length
-    terminates by heap_len
-{
+    terminates by heap_len {
     match heap_len <= 1u64 {
         true -> {},
         false -> {
@@ -687,8 +673,7 @@ machine scatter_seals_by_order_loop(
     idx: u64
 ) -> bool
     requires n <= src.length && n <= dst.length && n <= order_scratch.length && idx <= n
-    terminates by n - idx
-{
+    terminates by n - idx {
     match idx < n {
         false -> true,
         true -> {
@@ -711,8 +696,7 @@ public machine build_sealed_provider_table_slice_with_scratch(
     dst: @mutable [SealedProviderEntry],
     order_scratch: @mutable [u64]
 ) -> SealedTableBuildResult
-    ensures result.count <= dst.length
-{
+    ensures result.count <= dst.length {
     let n: u64 = src.length;
     match n <= dst.length && n <= order_scratch.length {
         false -> SealedTableBuildResult { ok: false, count: 0u64 },
@@ -758,8 +742,7 @@ machine lookup_seal_slice_loop(
     span: u64
 ) -> SealLookup
     requires lo <= entries.length && span <= entries.length - lo
-    terminates by span
-{
+    terminates by span {
     transition span > 0u64 {
         true -> {
             let half: u64 = span >> 1u64;

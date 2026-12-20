@@ -171,8 +171,7 @@ machine find_view_by_id(
 ) -> ViewLookup
     requires idx <= views.length
     ensures !result.found || result.index < views.length
-    terminates by views.length - idx
-{
+    terminates by views.length - idx {
     match idx < views.length {
         false -> ViewLookup { found: false, index: 0u64 },
         true ->
@@ -189,8 +188,7 @@ machine all_class_views_fit_word(
     views: @[RegisterViewRow]
 ) -> bool
     requires idx <= class_view_ids.length
-    terminates by class_view_ids.length - idx
-{
+    terminates by class_view_ids.length - idx {
     match idx < class_view_ids.length {
         false -> true,
         true -> {
@@ -265,8 +263,7 @@ machine build_mask128_step(
     acc: UnitMask128
 ) -> UnitMask128
     requires idx <= units.length
-    terminates by units.length - idx
-{
+    terminates by units.length - idx {
     match idx < units.length && acc.all_fit {
         false -> acc,
         true -> build_mask128_step(units, idx + 1u64, mask128_or_unit(acc, units[idx]))
@@ -279,8 +276,7 @@ machine slice_contains_unit(
     target: u32
 ) -> bool
     requires idx <= units.length
-    terminates by units.length - idx
-{
+    terminates by units.length - idx {
     match idx < units.length {
         false -> false,
         true ->
@@ -299,8 +295,7 @@ machine view_units_clear_mask(
 ) -> bool
     requires end <= pool.length
     requires idx <= end
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx < end {
         false -> true,
         true -> {
@@ -321,8 +316,7 @@ machine view_units_clear_reserved(
 ) -> bool
     requires end <= pool.length
     requires idx <= end
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx < end {
         false -> true,
         true ->
@@ -344,8 +338,7 @@ machine view_units_clear_all_sets(
 ) -> bool
     requires end <= pool.length
     requires idx <= end
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx < end {
         false -> true,
         true -> {
@@ -370,8 +363,7 @@ machine any_surviving_home_fast(
     blocked_mask: UnitMask128
 ) -> bool
     requires idx <= class_view_ids.length
-    terminates by class_view_ids.length - idx
-{
+    terminates by class_view_ids.length - idx {
     match idx < class_view_ids.length {
         false -> false,
         true -> {
@@ -413,8 +405,7 @@ machine any_surviving_home_fallback(
     written: @[u32]
 ) -> bool
     requires idx <= class_view_ids.length
-    terminates by class_view_ids.length - idx
-{
+    terminates by class_view_ids.length - idx {
     match idx < class_view_ids.length {
         false -> false,
         true -> {

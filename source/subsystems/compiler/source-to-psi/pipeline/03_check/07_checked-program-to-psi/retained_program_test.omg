@@ -11,8 +11,7 @@ machine check(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     transition ok {
         true -> {},
         false -> {
@@ -25,8 +24,7 @@ machine seal(
     workspace: @mutable |stage|::CanonicalPsiPublishWorkspace,
     bytes: @mutable [u8]
 ) -> u64
-    crashes? Trap
-{
+    crashes? Trap {
     let written: |codec|::CanonicalPublishResult = |codec|::publish_canonical_psiart_v4(@workspace.input, @mutable workspace.scratch, bytes);
     check(written.ok && written.written != 0);
     written.written
@@ -37,8 +35,7 @@ public machine verify_progress(
     bytes: @mutable [u8],
     expected: @[u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     _ = seal(workspace, bytes);
     mutable encoded: [u8; 48];
     let end: u64 = |recursive_calls|::write(@workspace.input.recursion, @mutable encoded[..], 0, workspace.input.machine_count).next_pos;
@@ -52,8 +49,7 @@ public machine verify_progress(
     )
         requires slot <= encoded.length
         terminates by encoded.length - slot
-        crashes? Trap
-    {
+        crashes? Trap {
         transition slot < encoded.length {
             true -> {
                 // All test IDs and ordinals fit in the first byte of a
@@ -78,8 +74,7 @@ public machine verify_scalar(
     workspace: @mutable |stage|::CanonicalPsiPublishWorkspace,
     bytes: @mutable [u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let length: u64 = seal(workspace, bytes);
     mutable parameters: [|scalar|::ScalarValue; 16];
     mutable decoded: [|scalar|::ScalarOperation; 16];
@@ -103,8 +98,7 @@ public machine verify_scalar(
 public machine verify_published_envelope(
     bytes: @[u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let decoded: |artifact|::EnvelopeDecodeResult = |artifact|::envelope_decode_within(bytes, |closed|::default_load_limits());
     check(decoded.status == |artifact|::ENV_OK && decoded.slices.marker == |artifact|::PUBLISHED_ARTIFACT_FORMAT_MARKER);
     check(decoded.slices.has_publication && decoded.slices.semantic_len > 0 && decoded.slices.publication_len > 0);
@@ -114,8 +108,7 @@ public machine verify_structural(
     workspace: @mutable |stage|::CanonicalPsiPublishWorkspace,
     bytes: @mutable [u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let length: u64 = seal(workspace, bytes);
     transition length <= bytes.length {
         false -> {
@@ -134,8 +127,7 @@ public machine verify_parameter_result_bound(
     workspace: @|stage|::CanonicalPsiPublishWorkspace,
     bound: i128
 )
-    crashes? Trap
-{
+    crashes? Trap {
     check(workspace.input.machines[0].contract_require_count == 1 && workspace.input.machines[0].contract_ensure_count == 1);
     let premise: |facts|::ScalarContractProp = workspace.input.contract_requires[0];
     let conclusion: |facts|::ScalarContractProp = workspace.input.contract_ensures[0];
@@ -147,8 +139,7 @@ public machine verify_appended_guarantee(
     workspace: @mutable |stage|::CanonicalPsiPublishWorkspace,
     bytes: @mutable [u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // Only the appended literal producer can own this guarantee. Attaching
     // it to the existing unit entry or the forwarding call prevents sealing.
     let length: u64 = seal(workspace, bytes);

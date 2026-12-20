@@ -53,8 +53,7 @@ machine bsearch_db_type_step(
     span: u64,
     type_id: u32
 ) -> u64
-    terminates by span
-{
+    terminates by span {
     transition span == 0u64 {
         true -> types.length,
         false -> {
@@ -95,8 +94,7 @@ machine db_types_strictly_sorted(
     idx: u64
 ) -> bool
     requires idx <= types.length
-    terminates by types.length - idx
-{
+    terminates by types.length - idx {
     transition types.length <= 1u64 {
         true -> true,
         false -> {
@@ -130,8 +128,7 @@ machine clear_db_marks(
     idx: u64
 )
     requires count <= marks.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -148,8 +145,7 @@ machine sum_db_type_fields(
 ) -> u64
     requires idx <= types.length && acc <= MAX_DB_BUDGET_COMPONENT
     ensures result <= MAX_DB_BUDGET_COMPONENT
-    terminates by types.length - idx
-{
+    terminates by types.length - idx {
     transition idx < types.length {
         false -> acc,
         true -> {
@@ -176,8 +172,7 @@ machine zero_defaults_loop_3color(
     budget: u64
 ) -> bool
     requires sp <= stack.length && types.length <= marks.length
-    terminates by budget
-{
+    terminates by budget {
     transition budget == 0u64 {
         true -> false,
         false -> {
@@ -417,8 +412,7 @@ machine type_has_defaults_loop_3color(
     budget: u64
 ) -> u8
     requires sp <= stack.length && types.length <= marks.length
-    terminates by budget
-{
+    terminates by budget {
     transition budget == 0u64 {
         true -> DEF_CYCLE_ERR,
         false -> {

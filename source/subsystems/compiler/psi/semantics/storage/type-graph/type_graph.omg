@@ -45,8 +45,7 @@ public machine validate_sorted_unique_ids(
     row_ids: @[u64],
     num_types: u64
 ) -> GraphCheckResult
-    requires num_types <= row_ids.length
-{
+    requires num_types <= row_ids.length {
     match num_types == 0u64 {
         true -> GraphCheckResult { status: GRAPH_OK, offending_id: 0u64 },
         _ ->
@@ -66,8 +65,7 @@ public machine validate_sorted_unique_ids(
         i: u64
     ) -> GraphCheckResult
         requires num_types <= row_ids.length && i >= 1u64 && i <= num_types
-        terminates by num_types - i
-    {
+        terminates by num_types - i {
         transition i < num_types {
             true -> {
                 let prev: u64 = row_ids[i - 1u64];
@@ -88,8 +86,7 @@ machine find_row_validated(
     id: u64
 ) -> u64
     requires num_types <= row_ids.length
-    ensures result <= num_types
-{
+    ensures result <= num_types {
     match id >= 1u64 {
         false -> num_types,
         _ -> {
@@ -114,8 +111,7 @@ machine find_row_validated(
     ) -> u64
         requires num_types <= row_ids.length && lo <= hi && hi <= num_types
         ensures result <= num_types
-        terminates by hi - lo
-    {
+        terminates by hi - lo {
         transition lo < hi {
             true -> {
                 let mid: u64 = lo + ((hi - lo) / 2u64);
@@ -152,8 +148,7 @@ public machine find_row_unbounded(
     id: u64
 ) -> u64
     requires num_types <= row_ids.length
-    ensures result <= num_types
-{
+    ensures result <= num_types {
     match validate_sorted_unique_ids(row_ids, num_types).status == GRAPH_OK {
         false -> num_types,
         _ -> find_row_validated(row_ids, num_types, id)
@@ -169,8 +164,7 @@ public machine find_row(
     id: u64
 ) -> u64
     requires num_types <= MAX_TYPES && num_types <= row_ids.length
-    ensures result <= MAX_TYPES
-{
+    ensures result <= MAX_TYPES {
     let found: u64 = find_row_unbounded(row_ids, num_types, id);
     match found < num_types {
         true -> found,
@@ -194,8 +188,7 @@ machine clear_visits(
     idx: u64
 )
     requires count <= visits.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -211,8 +204,7 @@ machine clear_u64_prefix(
     idx: u64
 )
     requires count <= buf.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -259,8 +251,7 @@ public machine validate_acyclic_with_scratch(
             && num_types <= visits.length
             && root <= num_types
             && children.length <= 18446744073709551615u64 - num_types
-        terminates by num_types - root
-    {
+        terminates by num_types - root {
         transition {
             root == num_types -> GraphCheckResult { .. },
             visits[root].state == COMPLETE -> walk_roots(row_ids, num_types, offsets, children, visits, root + 1u64),
@@ -297,8 +288,7 @@ public machine validate_acyclic(
     requires num_types <= MAX_TYPES
         && num_types <= row_ids.length
         && num_types < child_offsets.length
-        && child_ids.length <= 18446744073709551615u64 - num_types
-{
+        && child_ids.length <= 18446744073709551615u64 - num_types {
     mutable visits: [TypeVisit; 64] = zero_value::<[TypeVisit; 64]>();
     validate_acyclic_with_scratch(row_ids, num_types, child_offsets, child_ids, @mutable visits[..])
 }
@@ -317,8 +307,7 @@ machine walk_owned_children(
     check_cycles: bool
 ) -> GraphCheckResult
     requires num_types <= row_ids.length && num_types < offsets.length && num_types <= visits.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         handle == 0u64 -> GraphCheckResult { .. },
         handle > num_types || remaining == 0u64 -> GraphCheckResult { status: GRAPH_ERR_INVALID_SPAN, .. },
@@ -408,8 +397,7 @@ public machine storage_reachable_from_with_scratch(
         row: u64
     )
         requires num_types <= visits.length && row <= num_types
-        terminates by num_types - row
-    {
+        terminates by num_types - row {
         transition row < num_types {
             false -> {},
             true -> {
@@ -446,8 +434,7 @@ public machine storage_reachable_from_with_scratch(
             && num_types <= visits.length
             && remaining <= roots.length
             && children.length <= 18446744073709551615u64 - num_types
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> {
                 write_reached_bits(@visits[..], num_types, out_bits, 0u64);
@@ -495,8 +482,7 @@ public machine storage_reachable_from(
     requires num_types <= MAX_TYPES
         && num_types <= row_ids.length
         && num_types < child_offsets.length
-        && child_ids.length <= 18446744073709551615u64 - num_types
-{
+        && child_ids.length <= 18446744073709551615u64 - num_types {
     mutable visits: [TypeVisit; 64] = zero_value::<[TypeVisit; 64]>();
     mutable out_bits: [u64; 1];
     let res: GraphCheckResult = storage_reachable_from_with_scratch(

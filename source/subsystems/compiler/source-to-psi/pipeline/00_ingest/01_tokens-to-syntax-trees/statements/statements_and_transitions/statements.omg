@@ -127,8 +127,7 @@ public machine finish_block_value(
     used: u32,
     generation: u32
 ) -> BlockValueResult
-    requires tail.arena_index == 0u32 || pending.length > 0u64
-{
+    requires tail.arena_index == 0u32 || pending.length > 0u64 {
     let count: u64 = match tail.arena_index != 0u32 {
         true -> pending.length - 1u64,
         false -> pending.length
@@ -158,8 +157,7 @@ public machine finish_block_value(
         index: u64
     )
         requires index <= source.length && source.length <= destination.length
-        terminates by source.length - index
-    {
+        terminates by source.length - index {
         transition index < source.length {
             true -> {
                 destination[index] = source[index];

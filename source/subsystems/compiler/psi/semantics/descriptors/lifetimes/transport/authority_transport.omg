@@ -16,8 +16,7 @@ public machine occ_key(
     loc_idx: u64
 ) -> u64
     requires pos_idx < 4294967296u64
-    requires loc_idx < 4294967296u64
-{
+    requires loc_idx < 4294967296u64 {
     (loc_idx << 32u64) | pos_idx
 }
 
@@ -75,8 +74,7 @@ machine loc_at(
     table: LocTable4,
     idx: u64
 ) -> SimpleLoc
-    requires idx < 4u64
-{
+    requires idx < 4u64 {
     transition (idx) {
         0u64 -> table.l0,
         1u64 -> table.l1,
@@ -89,8 +87,7 @@ machine deriv_at(
     derivs: DerivTable4,
     idx: u64
 ) -> DerivEdge
-    requires idx < 4u64
-{
+    requires idx < 4u64 {
     transition (idx) {
         0u64 -> derivs.d0,
         1u64 -> derivs.d1,
@@ -110,8 +107,7 @@ machine filter_defs_loop(
 ) -> |lsa|::LocSet128
     requires locs.len <= 4u64
     requires idx <= locs.len
-    terminates by locs.len - idx
-{
+    terminates by locs.len - idx {
     transition (idx >= locs.len) {
         true -> acc,
         false -> {
@@ -143,8 +139,7 @@ machine apply_may_derivs_loop(
 ) -> |lsa|::LocSet128
     requires derivs.len <= 4u64
     requires idx <= derivs.len
-    terminates by derivs.len - idx
-{
+    terminates by derivs.len - idx {
     transition (idx >= derivs.len) {
         true -> acc,
         false -> {
@@ -171,8 +166,7 @@ machine all_sources_present_loop(
 ) -> bool
     requires derivs.len <= 4u64
     requires idx <= derivs.len
-    terminates by derivs.len - idx
-{
+    terminates by derivs.len - idx {
     transition (idx >= derivs.len) {
         true -> any_source,
         false -> {
@@ -198,8 +192,7 @@ machine apply_must_derivs_loop(
 ) -> |lsa|::LocSet128
     requires derivs.len <= 4u64
     requires idx <= derivs.len
-    terminates by derivs.len - idx
-{
+    terminates by derivs.len - idx {
     transition (idx >= derivs.len) {
         true -> acc,
         false -> {
@@ -225,8 +218,7 @@ public machine transport_authority_step(
     may: bool
 ) -> |lsa|::LocSet128
     requires locs.len <= 4u64
-    requires derivs.len <= 4u64
-{
+    requires derivs.len <= 4u64 {
     let after_defs: |lsa|::LocSet128 = filter_defs_loop(locs, before, def_loc, has_def, invalidate_containers, 0u64, |lsa|::loc_set_empty());
     transition (may) {
         true -> apply_may_derivs_loop(before, derivs, 0u64, after_defs),
@@ -247,8 +239,7 @@ machine preds_of(
     g: PredGraph4,
     node: u64
 ) -> u64
-    requires node < 4u64
-{
+    requires node < 4u64 {
     transition (node) {
         0u64 -> g.p0_preds,
         1u64 -> g.p1_preds,
@@ -264,8 +255,7 @@ machine expand_preds_once(
     acc: u64
 ) -> u64
     requires node <= 4u64
-    terminates by 4u64 - node
-{
+    terminates by 4u64 - node {
     transition (node >= 4u64) {
         true -> acc,
         false -> {
@@ -285,8 +275,7 @@ machine popcount_mask4(
 ) -> u64
     requires bit <= 64u64 && acc <= bit
     ensures result <= 64u64
-    terminates by 64u64 - bit
-{
+    terminates by 64u64 - bit {
     transition (bit >= 64u64) {
         true -> acc,
         false -> {
@@ -305,8 +294,7 @@ machine backward_liveness_fixpoint(
     prev_bits: u64
 ) -> u64
     requires prev_bits <= 64u64
-    terminates by 64u64 - prev_bits
-{
+    terminates by 64u64 - prev_bits {
     let expanded: u64 = live | expand_preds_once(g, live, 0u64, 0u64);
     transition (expanded == live) {
         true -> live,

@@ -51,8 +51,7 @@ public machine find_type_index_slice(
     types: @[TypeContractDesc],
     id: u64
 ) -> u64
-    ensures result <= types.length
-{
+    ensures result <= types.length {
     let num_types: u64 = types.length;
     transition {
         num_types == 0u64 || id == 0u64 -> num_types,
@@ -75,8 +74,7 @@ public machine find_type_index_slice(
     ) -> u64
         requires first <= end && end <= types.length
         ensures result <= types.length
-        terminates by end - first
-    {
+        terminates by end - first {
         transition first == end {
             true -> types.length,
             false -> {
@@ -102,8 +100,7 @@ public machine find_type_index(
     id: u64
 ) -> u64
     requires num_types <= MAX_TYPES && num_types <= types.length
-    ensures result <= MAX_TYPES
-{
+    ensures result <= MAX_TYPES {
     let idx: u64 = find_type_index_slice(@types[0u64..num_types], id);
     match idx < num_types {
         true -> idx,
@@ -161,8 +158,7 @@ public machine solve_inhabitation_slice(
     ) -> SolveResult
         requires first_case.length > types.length
         requires index <= types.length && cursor <= max_cases
-        terminates by types.length - index
-    {
+        terminates by types.length - index {
         first_case[index] = cursor;
         transition index == types.length {
             true -> SolveResult { status: INHAB_OK, offending_id: 0u64, empty_type_mask: 0u64 },
@@ -195,8 +191,7 @@ public machine solve_inhabitation_slice(
         edge_index: u64
     ) -> SolveResult
         requires edge_index <= edges.length
-        terminates by edges.length - edge_index
-    {
+        terminates by edges.length - edge_index {
         transition edge_index == edges.length {
             true -> SolveResult { status: INHAB_OK, offending_id: 0u64, empty_type_mask: 0u64 },
             false -> {
@@ -236,8 +231,7 @@ public machine solve_inhabitation_slice(
         idx: u64
     )
         requires count <= buf.length && idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             true -> {
                 buf[idx] = 0u64;
@@ -264,8 +258,7 @@ public machine solve_inhabitation_slice(
         requires queue.length >= types.length
         requires first_link.length >= types.length
         requires previous_link.length >= edges.length
-        requires edges.length < 18446744073709551615u64
-    {
+        requires edges.length < 18446744073709551615u64 {
         clear_u64s(cases_left, types.length, 0u64);
         clear_u64s(first_link, types.length, 0u64);
         clear_u64s(previous_link, edges.length, 0u64);
@@ -300,8 +293,7 @@ public machine solve_inhabitation_slice(
         requires first_link.length >= num_types
         requires queue.length >= num_types
         requires queue_length <= num_types
-        ensures result <= num_types
-    {
+        ensures result <= num_types {
         transition {
             type_index >= num_types -> queue_length,
             type_empty[type_index] -> queue_length,
@@ -336,8 +328,7 @@ public machine solve_inhabitation_slice(
         requires first_link.length >= num_types
         requires queue.length >= num_types
         requires queue_length <= num_types
-        ensures result <= num_types
-    {
+        ensures result <= num_types {
         transition {
             owner >= num_types || case_index >= case_empty.length -> queue_length,
             case_empty[case_index] -> queue_length,
@@ -369,8 +360,7 @@ public machine solve_inhabitation_slice(
     ) -> u64
         requires first <= end && end <= case_empty.length
         ensures result <= remaining
-        terminates by end - first
-    {
+        terminates by end - first {
         transition first == end {
             true -> remaining,
             false -> {
@@ -397,8 +387,7 @@ public machine solve_inhabitation_slice(
         requires cases_left.length >= types.length
         requires first_case.length > types.length
         requires index <= types.length
-        terminates by types.length - index
-    {
+        terminates by types.length - index {
         transition index < types.length {
             true -> {
                 let row: TypeContractDesc = types[index];
@@ -426,8 +415,7 @@ public machine solve_inhabitation_slice(
         first_case: @[u64]
     ) -> u64
         requires edge.owner_idx < num_types && first_case.length > num_types
-        ensures result <= case_cap
-    {
+        ensures result <= case_cap {
         let first: u64 = first_case[edge.owner_idx];
         let end: u64 = first_case[edge.owner_idx + 1u64];
         let case_idx: u64 = edge.case_idx;
@@ -443,8 +431,7 @@ public machine solve_inhabitation_slice(
             miss: u64
         ) -> u64
             requires start <= limit && limit <= miss
-            ensures result <= miss
-        {
+            ensures result <= miss {
             transition offset >= limit - start {
                 true -> miss,
                 false -> start + offset
@@ -470,8 +457,7 @@ public machine solve_inhabitation_slice(
         requires first_link.length >= num_types
         requires queue.length >= num_types
         requires queue_length <= num_types
-        ensures result <= num_types
-    {
+        ensures result <= num_types {
         transition {
             edge.owner_idx >= num_types -> queue_length,
             type_empty[edge.owner_idx] -> queue_length,
@@ -513,8 +499,7 @@ public machine solve_inhabitation_slice(
         requires queue_length <= types.length
         requires edge_index < edges.length
         requires edges.length < 18446744073709551615u64
-        ensures result <= types.length
-    {
+        ensures result <= types.length {
         let num_types: u64 = types.length;
         let edge: OwnedFieldEdge = edges[edge_index];
         // Validation already checked every child. Resolve it again only
@@ -566,8 +551,7 @@ public machine solve_inhabitation_slice(
         requires edge_index <= edges.length
         requires edges.length < 18446744073709551615u64
         ensures result <= types.length
-        terminates by edges.length - edge_index
-    {
+        terminates by edges.length - edge_index {
         transition edge_index == edges.length {
             true -> queue_length,
             false -> {
@@ -610,8 +594,7 @@ public machine solve_inhabitation_slice(
         requires queue.length >= num_types
         requires queue_length <= num_types
         ensures result <= num_types
-        terminates by link
-    {
+        terminates by link {
         transition link == NO_LINK || link > edges.length {
             true -> queue_length,
             false -> {
@@ -670,8 +653,7 @@ public machine solve_inhabitation_slice(
         requires previous_link.length >= edges.length
         requires queue_length <= num_types
         requires cursor <= num_types
-        terminates by num_types - cursor
-    {
+        terminates by num_types - cursor {
         transition cursor < queue_length {
             true -> {
                 let child: u64 = queue[cursor];
@@ -718,8 +700,7 @@ public machine solve_inhabitation_slice(
         end: u64
     )
         requires first <= end && end <= case_empty.length
-        terminates by end - first
-    {
+        terminates by end - first {
         transition first < end {
             true -> {
                 case_empty[first] = true;
@@ -740,8 +721,7 @@ public machine solve_inhabitation_slice(
         requires type_empty.length >= num_types
         requires first_case.length > num_types
         requires index <= num_types
-        terminates by num_types - index
-    {
+        terminates by num_types - index {
         transition index == num_types {
             true -> mask,
             false -> {
@@ -773,8 +753,7 @@ public machine solve_inhabitation(
     num_edges: u64,
     out_case_empty: @mutable [bool]
 ) -> SolveResult
-    requires num_types <= MAX_TYPES && num_types <= types.length && num_edges <= MAX_EDGES && num_edges <= edges.length && out_case_empty.length == MAX_CASES
-{
+    requires num_types <= MAX_TYPES && num_types <= types.length && num_edges <= MAX_EDGES && num_edges <= edges.length && out_case_empty.length == MAX_CASES {
     mutable type_empty: [bool; 64];
     mutable first_case: [u64; 65];
     mutable cases_left: [u64; 64];

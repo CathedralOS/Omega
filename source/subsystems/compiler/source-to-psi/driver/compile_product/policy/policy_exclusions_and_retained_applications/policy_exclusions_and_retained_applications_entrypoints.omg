@@ -10,8 +10,7 @@ public machine enum_exclusion_occurrence_key_equal(
     left: |exclusions|::EnumExclusionOccurrenceKey,
     right: |exclusions|::EnumExclusionOccurrenceKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     |exclusions|::enum_exclusion_occurrence_key_equal(left, right)
 }
 
@@ -19,8 +18,7 @@ public machine enum_exclusion_occurrence_key_less(
     left: |exclusions|::EnumExclusionOccurrenceKey,
     right: |exclusions|::EnumExclusionOccurrenceKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     |exclusions|::enum_exclusion_occurrence_key_less(left, right)
 }
 
@@ -28,32 +26,28 @@ public machine has_enum_exclusion_occurrence(
     sorted_occurrences: @[|exclusions|::EnumExclusionOccurrenceKey],
     target_key: |exclusions|::EnumExclusionOccurrenceKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     |exclusions|::has_enum_exclusion_occurrence(sorted_occurrences, target_key)
 }
 
 public machine vocabulary_case_count(
     vocabulary_tag: u8
 ) -> u64
-    reaches none
-{
+    reaches none {
     |exclusions|::vocabulary_case_count(vocabulary_tag)
 }
 
 public machine validate_evaluated_case(
     event: |exclusions|::ExecutedEnumExclusionEvent
 ) -> u8
-    reaches none
-{
+    reaches none {
     |exclusions|::validate_evaluated_case(event)
 }
 
 public machine validate_service_exclusion_candidate(
     candidate: |exclusions|::ServiceExclusionCandidate
 ) -> u8
-    reaches none
-{
+    reaches none {
     |exclusions|::validate_service_exclusion_candidate(candidate)
 }
 
@@ -61,8 +55,7 @@ public machine admitted_exclusion_equal(
     left: |exclusions|::AdmittedBehaviorExclusion,
     right: |exclusions|::AdmittedBehaviorExclusion
 ) -> bool
-    reaches none
-{
+    reaches none {
     |exclusions|::admitted_exclusion_equal(left, right)
 }
 
@@ -70,8 +63,7 @@ public machine append_unique_exclusion(
     result_set: @mutable |exclusions|::BehaviorExclusionSet,
     entry: |exclusions|::AdmittedBehaviorExclusion
 ) -> u8
-    reaches none
-{
+    reaches none {
     |exclusions|::append_unique_exclusion(result_set, entry)
 }
 
@@ -80,8 +72,7 @@ public machine admit_service_exclusions(
     executed_events: @[|exclusions|::ExecutedServiceExclusionEvent],
     result_set: @mutable |exclusions|::BehaviorExclusionSet
 ) -> u8
-    reaches none
-{
+    reaches none {
     |exclusions|::admit_service_exclusions(declared_candidates, executed_events, result_set)
 }
 
@@ -91,8 +82,7 @@ public machine admit_enum_exclusions(
     executed_enum_events: @[|exclusions|::ExecutedEnumExclusionEvent],
     result_set: @mutable |exclusions|::BehaviorExclusionSet
 ) -> u8
-    reaches none
-{
+    reaches none {
     |exclusions|::admit_enum_exclusions(has_valid_build_activation, sorted_occurrences, executed_enum_events, result_set)
 }
 
@@ -101,8 +91,7 @@ public machine append_unique_exclusion_into(
     current_count: u64,
     entry: |exclusions|::AdmittedBehaviorExclusion
 ) -> |exclusions|::BehaviorExclusionOutcome
-    reaches none
-{
+    reaches none {
     |exclusions|::append_unique_exclusion_into(entries, current_count, entry)
 }
 
@@ -112,8 +101,7 @@ public machine admit_service_exclusions_into(
     out_entries: @mutable [|exclusions|::AdmittedBehaviorExclusion],
     initial_count: u64
 ) -> |exclusions|::BehaviorExclusionOutcome
-    reaches none
-{
+    reaches none {
     |exclusions|::admit_service_exclusions_into(declared_candidates, executed_events, out_entries, initial_count)
 }
 
@@ -124,8 +112,7 @@ public machine admit_enum_exclusions_into(
     out_entries: @mutable [|exclusions|::AdmittedBehaviorExclusion],
     initial_count: u64
 ) -> |exclusions|::BehaviorExclusionOutcome
-    reaches none
-{
+    reaches none {
     |exclusions|::admit_enum_exclusions_into(has_valid_build_activation, sorted_occurrences, executed_enum_events, out_entries, initial_count)
 }
 
@@ -134,8 +121,7 @@ public machine admit_enum_exclusions_into(
 public machine origin_is_toolchain(
     origin_kind: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     |retained|::origin_is_toolchain(origin_kind)
 }
 
@@ -143,8 +129,7 @@ public machine source_file_matches_ignoring_id(
     left: |retained|::SourceFileDescriptor,
     right: |retained|::SourceFileDescriptor
 ) -> bool
-    reaches none
-{
+    reaches none {
     |retained|::source_file_matches_ignoring_id(left, right)
 }
 
@@ -152,8 +137,7 @@ public machine expected_receiving_scope(
     original: |retained|::SourceFileDescriptor,
     target_scope: u8
 ) -> u8
-    reaches none
-{
+    reaches none {
     |retained|::expected_receiving_scope(original, target_scope)
 }
 
@@ -162,8 +146,7 @@ public machine continues_capture_in_scope(
     original: |retained|::SourceFileDescriptor,
     expected_scope: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     |retained|::continues_capture_in_scope(candidate, original, expected_scope)
 }
 
@@ -172,8 +155,7 @@ public machine canonicalize_application_sources(
     input_spans: @[|retained|::AnchorSpan],
     output: @mutable |retained|::CanonicalizedApplicationSources
 ) -> u8
-    reaches none
-{
+    reaches none {
     |retained|::canonicalize_application_sources(ambient_files, input_spans, output)
 }
 
@@ -182,8 +164,7 @@ public machine find_receiving_file(
     original: |retained|::SourceFileDescriptor,
     target_scope: u8
 ) -> |retained|::ReceivingFileLookup
-    reaches none
-{
+    reaches none {
     |retained|::find_receiving_file(receiving_files, original, target_scope)
 }
 
@@ -196,8 +177,7 @@ public machine reopen_retained_anchors(
     resolved_identity_id: u64,
     output: @mutable |retained|::ReopenedApplicationAnchors
 ) -> u8
-    reaches none
-{
+    reaches none {
     |retained|::reopen_retained_anchors(retained_files, retained_anchors, receiving_files, target_scope, expected_identity_id, resolved_identity_id, output)
 }
 
@@ -207,8 +187,7 @@ public machine canonicalize_application_sources_into(
     out_retained_files: @mutable [|retained|::SourceFileDescriptor],
     out_remapped_spans: @mutable [|retained|::AnchorSpan]
 ) -> |retained|::CanonicalizedApplicationSummary
-    reaches none
-{
+    reaches none {
     |retained|::canonicalize_application_sources_into(ambient_files, input_spans, out_retained_files, out_remapped_spans)
 }
 
@@ -221,8 +200,7 @@ public machine reopen_retained_anchors_into(
     resolved_identity_id: u64,
     out_reopened_anchors: @mutable [|retained|::AnchorSpan]
 ) -> |retained|::ReopenedAnchorsSummary
-    reaches none
-{
+    reaches none {
     |retained|::reopen_retained_anchors_into(
         retained_files,
         retained_anchors,

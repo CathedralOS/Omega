@@ -17,8 +17,7 @@ public trait CallTests {
 machine check(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match ok {
         true -> {},
         false -> {
@@ -29,8 +28,7 @@ machine check(
 
 public machine test_nested_call_arguments_and_statements()
     satisfies CallTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "machine process_batch() { _ = writer.append(encode(1), [2, 3]; proof, verified,); Queue::flush(); writer.append() }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -93,8 +91,7 @@ public machine test_nested_call_arguments_and_statements()
 
 public machine test_call_path_receiver_callable_and_compound_value()
     satisfies CallTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine process_batch() { Storage :: Block :: open()() }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.path_count == 3);
@@ -132,8 +129,7 @@ public machine test_call_path_receiver_callable_and_compound_value()
 
 public machine test_call_refusals_rewind_every_argument_page()
     satisfies CallTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine process_batch() { encode(validate(1; witness), [2,3]; source, self) }", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.tables.expressions.count == 0 && file.roots.tables.expressions.handle_count == 0);
@@ -149,8 +145,7 @@ public machine test_call_refusals_rewind_every_argument_page()
 
 public machine test_evidence_projections_retain_identifiers_without_a_path()
     satisfies CallTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "machine process_batch() { encode::<witness.key, | catalog | :: witness.key, Storage::Block>() } use catalog.omg;";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -190,8 +185,7 @@ public machine test_evidence_projections_retain_identifiers_without_a_path()
 
 public machine test_lifetime_only_application_keeps_the_next_operand_with_the_parent()
     satisfies CallTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "machine process_batch() { encode::<'request, 'response, Buffer<'storage,>, Footer>() }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -223,8 +217,7 @@ public machine test_lifetime_only_application_keeps_the_next_operand_with_the_pa
 
 public machine test_nested_static_arguments_keep_each_list_contiguous()
     satisfies CallTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "machine process_batch() { encode::<'outer, Header, Outer<'inner, Inner<Entry>, Key>, Tool::<Policy>, Footer>(record) }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -299,8 +292,7 @@ public machine test_nested_static_arguments_keep_each_list_contiguous()
 
 public machine test_nested_calls_keep_independent_static_and_runtime_arguments()
     satisfies CallTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "machine process_batch() { encode::<'source, 'index, Entry, 42, witness.key,>(validate::<|catalog|::Storage::load>(record); proof) } use catalog.omg;";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -357,8 +349,7 @@ public machine test_nested_calls_keep_independent_static_and_runtime_arguments()
 
 public machine test_generic_group_projects_tests_facet_only_with_machine_arguments()
     satisfies CallTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine process_batch() { builder::tests::group::<|test|::Checks::run>() }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.count == 4);
@@ -407,8 +398,7 @@ public machine test_generic_group_projects_tests_facet_only_with_machine_argumen
 
 public machine test_uninvoked_names_keep_arguments_and_source_spans()
     satisfies CallTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "machine process_batch() { register(Storage::encode::<'source, Entry, 2>, validate::<'index>) }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -470,8 +460,7 @@ public machine test_uninvoked_names_keep_arguments_and_source_spans()
 
 public machine test_static_paths_keep_qualified_heads_and_individual_members()
     satisfies CallTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "machine process_batch() { Owner::<| catalog | :: Storage :: load>::field :: value } use catalog.omg;";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -501,8 +490,7 @@ public machine test_static_paths_keep_qualified_heads_and_individual_members()
 
 public machine test_selected_members_keep_each_application_on_its_own_path()
     satisfies CallTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "machine process_batch() { consume(Storage::Owner::<'source, Entry>::Group::<'index, Key>::field::value, Buffer::<u32>::used) }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -556,8 +544,7 @@ public machine test_selected_members_keep_each_application_on_its_own_path()
 
 public machine test_applied_calls_keep_receiver_and_method_arguments_separate()
     satisfies CallTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "machine process_batch() { consume(Storage::Owner::<'source, Entry> /* gap */ ::run::<'index, Key>(record; proof), Parent::<u64>::read()) }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -619,8 +606,7 @@ public machine test_applied_calls_keep_receiver_and_method_arguments_separate()
 
 public machine test_chained_requirement_calls_retain_only_the_receiver_selection()
     satisfies CallTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "machine process_batch() { Storage::Owner::<'source, Entry>::Group::<'index, Key> /* gap */ ::run::<'output, Policy>(record; proof) }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -692,8 +678,7 @@ public machine test_chained_requirement_calls_retain_only_the_receiver_selection
 
 public machine test_static_call_requires_a_closed_list_before_the_call()
     satisfies CallTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine process_batch() { encode::<Outer<Entry>() }", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("machine process_batch() { encode::<Outer<Entry>; next>() }", @mutable file) in |syntax|::ParseResult::Parse);
@@ -710,8 +695,7 @@ public machine test_static_call_requires_a_closed_list_before_the_call()
 
 public machine test_invalid_static_call_blames_separator_and_rewinds()
     satisfies CallTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     match |syntax|::parse_text("machine process_batch() { encode::<'source, | catalog | :: Storage :: run, Entry,,>() }", @mutable file) {
         |syntax|::ParseResult::Parse { error } -> {
@@ -734,8 +718,7 @@ public machine test_invalid_static_call_blames_separator_and_rewinds()
 
 public machine test_zero_value_keeps_the_array_type_before_postfix_indexing()
     satisfies CallTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "machine first_byte() { zero_value::<[u8; 20]>()[0] }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -772,8 +755,7 @@ public machine test_zero_value_keeps_the_array_type_before_postfix_indexing()
 
 public machine test_zero_value_requires_one_type_and_an_empty_call()
     satisfies CallTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine clear_packet() { zero_value::<Header, Payload>() }", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("machine clear_packet() { zero_value::<[Byte; 3]>(packet) }", @mutable file) in |syntax|::ParseResult::Parse);
@@ -786,8 +768,7 @@ public machine test_zero_value_requires_one_type_and_an_empty_call()
 
 public machine test_contextual_prefixes_reuse_operand_handles()
     satisfies CallTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine transfer_packet() { move packet }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.count == 1 && file.roots.tables.expressions.spans[0].span.start == 33);
@@ -814,8 +795,7 @@ public machine test_contextual_prefixes_reuse_operand_handles()
 
 public machine test_call_modifiers_require_a_call_and_rewind()
     satisfies CallTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine await_packet() { blocks? wait().field }", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.tables.expressions.count == 0 && file.roots.tables.expressions.path_count == 0);
@@ -827,8 +807,7 @@ public machine test_call_modifiers_require_a_call_and_rewind()
 
 public machine test_static_arithmetic_keeps_the_selected_name_as_an_operand()
     satisfies CallTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "machine prepare_buffer() { allocate::<Header, Layout::<Entry>::size /* gap */ + 1, Trailer>() }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -865,8 +844,7 @@ public machine test_static_arithmetic_keeps_the_selected_name_as_an_operand()
 
 public machine test_static_operands_keep_called_members_on_their_receiver()
     satisfies CallTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "machine prepare_buffer() { allocate::<Header, Layout::<Entry> /* gap */ ::size::<Width>(), Trailer>() }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -906,8 +884,7 @@ public machine test_static_operands_keep_called_members_on_their_receiver()
 
 public machine test_static_paths_use_the_storage_of_their_final_operand()
     satisfies CallTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "use wire.omg; machine write_frame() { encode::<|wire|::Frame::Packet /* gap */ in Ready, |wire|::Width + 1, witness.key, Header>() }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -931,8 +908,7 @@ public machine test_static_paths_use_the_storage_of_their_final_operand()
 
 public machine test_call_retains_domain_and_reference_type_operands()
     satisfies CallTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "machine write_frame() { encode::<Packet in Ready, @mutable Buffer, Header, 3>() }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -958,8 +934,7 @@ public machine test_call_retains_domain_and_reference_type_operands()
 
 public machine test_call_type_operand_rewinds_before_qualified_retry()
     satisfies CallTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine write_frame() { encode::<Packet in Ready, @mutable>() }", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.tables.type_references.count == 0 && file.roots.tables.type_references.constraint_count == 0);
@@ -973,8 +948,7 @@ public machine test_call_type_operand_rewinds_before_qualified_retry()
 
 public machine test_bracket_call_operands_choose_type_or_retry_as_value()
     satisfies CallTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "use limits.omg; machine write_frame() { encode::<[Byte; 2], [first, last], [|limits|::Width][0], Header>(packet) }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -1018,8 +992,7 @@ public machine test_bracket_call_operands_choose_type_or_retry_as_value()
 
 public machine test_rejected_bracket_value_rewinds_the_entire_call()
     satisfies CallTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine write_frame() { encode::<[Byte] Header>() }", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("machine write_frame() { encode::<[Byte; 2][0]>() }", @mutable file) in |syntax|::ParseResult::Parse);
@@ -1035,8 +1008,7 @@ public machine test_rejected_bracket_value_rewinds_the_entire_call()
 
 public machine test_nested_static_type_waits_for_call_in_array_length()
     satisfies CallTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "machine prepare_buffer() { allocate::<Buffer<[Byte; encoded_size::<Pair<Entry>>()]>, Header>() }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -1065,8 +1037,7 @@ public machine test_nested_static_type_waits_for_call_in_array_length()
 
 public machine test_nested_static_list_retries_values_and_resumes_siblings()
     satisfies CallTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine prepare_buffer() { allocate::<Buffer<[Byte; 2]>, [width + ]>() }", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.tables.expressions.static_count == 0 && file.roots.tables.type_references.count == 0);
@@ -1092,8 +1063,7 @@ public machine test_nested_static_list_retries_values_and_resumes_siblings()
 
 public machine test_call_rewinds_an_inner_array_when_the_outer_list_is_full()
     satisfies CallTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine send_batch() {}", @mutable file) in |syntax|::ParseResult::Complete);
     let source: @[u8] = "send(1, [2, 3]); }";
@@ -1123,8 +1093,7 @@ public machine test_call_rewinds_an_inner_array_when_the_outer_list_is_full()
 
 public machine test_static_call_values_share_the_type_and_expression_pages()
     satisfies CallTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "machine prepare_buffer() { select::<Base + 4, Buffer<(8u64 + 9u64)>, 2>() }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -1148,8 +1117,7 @@ public machine test_static_call_values_share_the_type_and_expression_pages()
 
 public machine test_static_expression_suspends_parent_list_and_rewinds_refusals()
     satisfies CallTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine prepare_buffer() { select::<Header, (encoded_size::<Entry>() + 1), Trailer>() }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.static_count == 4);
@@ -1165,8 +1133,7 @@ public machine test_static_expression_suspends_parent_list_and_rewinds_refusals(
 
 public machine test_standalone_static_integers_need_no_expression_or_type_rows()
     satisfies CallTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "machine prepare_buffer() { reserve_bytes::<42 /* gap */,0xffu32>() }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -1191,8 +1158,7 @@ machine check_static_addition(
     left: u64,
     right: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     check(file.roots.tables.type_references.count == 1 && file.roots.tables.expressions.count == 5);
     match file.roots.tables.type_references.nodes[0] {
         |types|::TypeReferenceNode::ConstExpression { expression } -> check(expression.arena_index == 4),
@@ -1217,8 +1183,7 @@ machine check_static_addition(
 
 public machine test_static_addition_keeps_both_operands_and_the_operator()
     satisfies CallTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine prepare_buffer() { reserve_bytes::<42 + 1>() }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.static_count == 1);
@@ -1240,8 +1205,7 @@ public machine test_static_addition_keeps_both_operands_and_the_operator()
 
 public machine test_invalid_integer_arguments_rewind_the_entire_call()
     satisfies CallTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine prepare_buffer() { reserve_bytes::<42,0xffu0 /* gap */>() }", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.tables.expressions.static_count == 0 && file.roots.tables.expressions.count == 0);
@@ -1251,8 +1215,7 @@ public machine test_invalid_integer_arguments_rewind_the_entire_call()
 
 public machine test_static_integer_values_rewind_the_expression_probe()
     satisfies CallTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine prepare_buffer() { reserve_bytes::<(42), -7, (1 + 2)>() }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.static_count == 3);
@@ -1276,8 +1239,7 @@ public machine test_static_integer_values_rewind_the_expression_probe()
 
 public machine test_uninvoked_static_arguments_retain_values_and_selected_members()
     satisfies CallTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "machine select_field() { Layout::<width(header)>::Field::<offset(payload), @u8>::Value }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -1308,8 +1270,7 @@ public machine test_uninvoked_static_arguments_retain_values_and_selected_member
 
 public machine test_uninvoked_values_keep_their_expression_slots_in_literals_and_patterns()
     satisfies CallTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "machine make_packet() { Packet::<width(header)>::Data { value: 7 } }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -1332,8 +1293,7 @@ public machine test_uninvoked_values_keep_their_expression_slots_in_literals_and
 
 public machine test_uninvoked_value_argument_failure_rewinds_the_owner_chain()
     satisfies CallTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine select_field() { Layout::<width(header)>::Field::<offset(payload), 4 + >::Value }", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.tables.expressions.static_count == 0 && file.roots.tables.type_references.count == 0);
@@ -1345,8 +1305,7 @@ public machine test_uninvoked_value_argument_failure_rewinds_the_owner_chain()
 
 public machine test_rejected_member_arguments_identify_the_unconsumed_separator()
     satisfies CallTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let owner_separator: u64 = 31;
     let member_separator: u64 = 43;

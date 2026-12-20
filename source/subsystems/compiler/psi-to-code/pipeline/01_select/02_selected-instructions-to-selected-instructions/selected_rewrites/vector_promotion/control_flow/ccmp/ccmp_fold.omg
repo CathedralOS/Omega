@@ -18,8 +18,7 @@ machine clear_u8_val(
     elem_index: u64
 ) -> u64
     requires elem_index <= buf.length
-    terminates by buf.length - elem_index
-{
+    terminates by buf.length - elem_index {
     transition elem_index >= buf.length {
         true -> 0u64,
         false -> {
@@ -34,8 +33,7 @@ machine clear_chains_loop(
     chain_index: u64
 ) -> u64
     requires chain_index <= buf.length
-    terminates by buf.length - chain_index
-{
+    terminates by buf.length - chain_index {
     let empty_m: |cm|::ChainMeta = |cm|::ChainMeta {
         inst_id: 0u64,
         head_cond: |cm|::COND_NONE,
@@ -125,8 +123,7 @@ machine find_chain_meta(
     meta_index: u64
 ) -> u64
     requires meta_index <= metas.length
-    terminates by metas.length - meta_index
-{
+    terminates by metas.length - meta_index {
     transition meta_index >= meta_len || meta_index >= metas.length {
         true -> |cm|::EMPTY_IDX,
         false -> {
@@ -192,8 +189,7 @@ machine shift_left_loop(
     last: u64
 ) -> u64
     requires inst_index <= insts.length
-    terminates by insts.length - inst_index
-{
+    terminates by insts.length - inst_index {
     transition inst_index >= last || inst_index + 1u64 >= insts.length {
         true -> 0u64,
         false -> {
@@ -225,8 +221,7 @@ machine shift_right_loop(
     head_idx: u64,
     cur: u64
 ) -> u64
-    terminates by cur
-{
+    terminates by cur {
     transition cur <= head_idx || cur >= insts.length {
         true -> 0u64,
         false -> {
@@ -446,8 +441,7 @@ machine gap_flags_clean_loop(
 ) -> bool
     requires start <= end
     requires end <= insts.length
-    terminates by end - start
-{
+    terminates by end - start {
     transition start >= end {
         true -> true,
         false -> {
@@ -483,8 +477,7 @@ machine span_flags_clean_case_b_loop(
 ) -> bool
     requires start <= end
     requires end <= insts.length
-    terminates by end - start
-{
+    terminates by end - start {
     transition start >= end {
         true -> true,
         false -> {
@@ -533,8 +526,7 @@ machine range_avoids_write_vreg_loop(
 ) -> bool
     requires start <= end
     requires end <= insts.length
-    terminates by end - start
-{
+    terminates by end - start {
     transition start >= end {
         true -> true,
         false -> {
@@ -967,8 +959,7 @@ machine scan_one_select_loop(
     meta_len: u64
 ) -> StepOutcome
     requires inst_index <= insts.length
-    terminates by insts.length - inst_index
-{
+    terminates by insts.length - inst_index {
     transition inst_index >= inst_count || inst_index >= insts.length {
         true -> StepOutcome {
                 folded: false,
@@ -1023,8 +1014,7 @@ machine clear_bool_limit(
     limit: u64
 ) -> u64
     requires elem_index <= buf.length
-    terminates by buf.length - elem_index
-{
+    terminates by buf.length - elem_index {
     transition elem_index >= limit || elem_index >= buf.length {
         true -> 0u64,
         false -> {
@@ -1040,8 +1030,7 @@ machine has_later_kept(
     limit: u64
 ) -> bool
     requires flag_index <= delete_flags.length
-    terminates by delete_flags.length - flag_index
-{
+    terminates by delete_flags.length - flag_index {
     transition flag_index >= limit || flag_index >= delete_flags.length {
         true -> false,
         false -> {
@@ -1062,8 +1051,7 @@ machine cleanup_dead_mat_loop(
     use_counts: @[u64],
     delete_flags: @mutable [bool]
 ) -> u64
-    terminates by rem
-{
+    terminates by rem {
     transition rem == 0u64 {
         true -> 0u64,
         false -> {
@@ -1106,8 +1094,7 @@ machine compact_insts_loop(
     write_index: u64
 ) -> u64
     requires read_index <= insts.length
-    terminates by insts.length - read_index
-{
+    terminates by insts.length - read_index {
     transition read_index >= inst_count || read_index >= insts.length || read_index >= delete_flags.length {
         true -> write_index,
         false -> {
@@ -1255,8 +1242,7 @@ machine fixpoint_loop(
     max_rounds: u64
 ) -> BlockFoldResult
     requires round <= max_rounds
-    terminates by max_rounds - round
-{
+    terminates by max_rounds - round {
     transition round >= max_rounds || inst_count < 4u64 {
         true -> finish_block_fold(insts, inst_count, can_transfer_work, is_multi_def, use_counts, delete_flags, folds),
         false -> {
@@ -1373,8 +1359,7 @@ public machine count_ccmp_vreg_uses_and_multi_def_with_spills(
     is_multi_def: @mutable [bool]
 ) -> bool
     requires inst_count <= insts.length
-    requires use_counts.length == def_counts.length && def_counts.length == is_multi_def.length && is_multi_def.length == block_param_seen.length
-{
+    requires use_counts.length == def_counts.length && def_counts.length == is_multi_def.length && is_multi_def.length == block_param_seen.length {
     zero_all(use_counts, def_counts, block_param_seen, is_multi_def, 0u64);
     let ok0: bool = count_entry_origins(vregs, use_counts, def_counts, block_param_seen, 0u64, true);
     let ok1: bool = count_spill_vreg_uses(spill_slot_vregs, use_counts, 0u64, ok0);
@@ -1392,8 +1377,7 @@ public machine count_ccmp_vreg_uses_and_multi_def_with_spills(
         pos: u64
     )
         requires uses.length == defs.length && defs.length == multi.length && multi.length == seen_params.length && pos <= uses.length
-        terminates by uses.length - pos
-    {
+        terminates by uses.length - pos {
         transition pos < uses.length {
             false -> {},
             true -> {
@@ -1424,8 +1408,7 @@ public machine count_ccmp_vreg_uses_and_multi_def_with_spills(
         seen_params: @mutable [bool],
         vreg: u64
     ) -> bool
-        requires defs.length == seen_params.length
-    {
+        requires defs.length == seen_params.length {
         match vreg < defs.length {
             false -> false,
             true -> {
@@ -1450,8 +1433,7 @@ public machine count_ccmp_vreg_uses_and_multi_def_with_spills(
         all_ok: bool
     ) -> bool
         requires defs.length == seen_params.length && pos <= metas.length
-        terminates by metas.length - pos
-    {
+        terminates by metas.length - pos {
         transition pos < metas.length {
             false -> all_ok,
             true -> {
@@ -1480,8 +1462,7 @@ public machine count_ccmp_vreg_uses_and_multi_def_with_spills(
         all_ok: bool
     ) -> bool
         requires pos <= spill_vregs.length
-        terminates by spill_vregs.length - pos
-    {
+        terminates by spill_vregs.length - pos {
         transition pos < spill_vregs.length {
             false -> all_ok,
             true -> {
@@ -1523,8 +1504,7 @@ public machine count_ccmp_vreg_uses_and_multi_def_with_spills(
         all_ok: bool
     ) -> bool
         requires count <= rows.length && pos <= count
-        terminates by count - pos
-    {
+        terminates by count - pos {
         transition pos < count {
             false -> all_ok,
             true -> {
@@ -1546,8 +1526,7 @@ public machine count_ccmp_vreg_uses_and_multi_def_with_spills(
         all_ok: bool
     ) -> bool
         requires defs.length == seen_params.length && pos <= edges.length
-        terminates by edges.length - pos
-    {
+        terminates by edges.length - pos {
         transition pos < edges.length {
             false -> all_ok,
             true -> {
@@ -1577,8 +1556,7 @@ public machine count_ccmp_vreg_uses_and_multi_def_with_spills(
         pos: u64
     )
         requires defs.length == multi.length && pos <= defs.length
-        terminates by defs.length - pos
-    {
+        terminates by defs.length - pos {
         transition pos < defs.length {
             false -> {},
             true -> {
@@ -1600,8 +1578,7 @@ public machine count_ccmp_vreg_uses_and_multi_def(
     is_multi_def: @mutable [bool]
 ) -> bool
     requires inst_count <= insts.length
-    requires use_counts.length == def_counts.length && def_counts.length == is_multi_def.length && is_multi_def.length == block_param_seen.length
-{
+    requires use_counts.length == def_counts.length && def_counts.length == is_multi_def.length && is_multi_def.length == block_param_seen.length {
     let no_spills: [u64; 0] = [];
     count_ccmp_vreg_uses_and_multi_def_with_spills(
         vregs,

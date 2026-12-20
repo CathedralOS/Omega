@@ -42,8 +42,7 @@ machine boundaries(
     index: u64
 ) -> bool
     requires index <= rows.length
-    terminates by rows.length - index
-{
+    terminates by rows.length - index {
     transition index == rows.length {
         true -> true,
         false -> {
@@ -77,8 +76,7 @@ machine contracts(
     known: @[|services|::ServiceDeclarationRow],
     count: u64
 ) -> bool
-    terminates by count
-{
+    terminates by count {
     transition {
         count == 0 -> true,
         count > tables.callable_contracts.length -> false,
@@ -112,8 +110,7 @@ machine envelopes(
     machines: u64,
     count: u64
 ) -> bool
-    terminates by count
-{
+    terminates by count {
     transition {
         count == 0 -> true,
         count > tables.machine_envelopes.length -> false,
@@ -202,8 +199,7 @@ machine reach_ids(
     named: bool,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0 {
         true -> true,
         false -> {
@@ -234,8 +230,7 @@ machine entries(
     cursor: @mutable InvocationCursor,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0 {
         true -> !signature.named || cursor.services == signature.synchronous,
         false -> {
@@ -269,8 +264,7 @@ machine parameter(
     cursor: @mutable InvocationCursor,
     skip: u64
 ) -> bool
-    terminates by skip
-{
+    terminates by skip {
     let kind: |wire|::ReadU8Result = |wire|::read_u8(@mutable cursor.order, bytes);
     cursor.position = cursor.position +| 1;
     transition {
@@ -325,8 +319,7 @@ machine goal_count(
     total: u64
 ) -> u64
     requires index <= rows.length
-    terminates by rows.length - index
-{
+    terminates by rows.length - index {
     transition {
         index == rows.length -> total,
         _ -> {
@@ -372,8 +365,7 @@ machine unique_obligations(
     skip: u64
 ) -> bool
     requires skip <= total
-    terminates by total - skip
-{
+    terminates by total - skip {
     mutable ids: RetainedIds;
     ids.count = 0;
     transition {
@@ -392,8 +384,7 @@ machine retain_rows(
     ids: @mutable RetainedIds
 ) -> bool
     requires index <= rows.length
-    terminates by rows.length - index
-{
+    terminates by rows.length - index {
     transition {
         index == rows.length -> true,
         _ -> {
@@ -422,8 +413,7 @@ machine retain_ids(
     skip: u64,
     ids: @mutable RetainedIds
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0 -> true,
         _ -> {

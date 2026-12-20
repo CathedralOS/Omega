@@ -100,8 +100,7 @@ machine scan_acl_tags_slice_loop(
     idx: u64
 ) -> u64
     requires idx <= tags.length
-    terminates by tags.length - idx
-{
+    terminates by tags.length - idx {
     transition (idx >= tags.length) {
         true -> ACL_OK,
         false -> {
@@ -193,8 +192,7 @@ machine lock_wait_slice_loop(
     requires idx <=
     outcomes.length
     terminates by
-    outcomes.length - idx
-{
+    outcomes.length - idx {
     transition (idx >= outcomes.length) {
         true -> LockWaitOutcome {
                 status: LOCK_WAIT_TIMED_OUT,

@@ -82,8 +82,7 @@ machine bytes_slice_equal_loop(
 ) -> bool
     requires left.length == right.length
     requires byte_index <= left.length
-    terminates by left.length - byte_index
-{
+    terminates by left.length - byte_index {
     transition byte_index == left.length {
         true -> true,
         false -> {
@@ -100,8 +99,7 @@ machine bytes_slice_equal_loop(
 machine last_path_segment_start(
     qualified_path: @[u8]
 ) -> u64
-    ensures result <= qualified_path.length
-{
+    ensures result <= qualified_path.length {
     last_path_segment_loop(qualified_path, 0u64, 0u64)
 }
 
@@ -113,8 +111,7 @@ machine last_path_segment_loop(
     requires cursor <= qualified_path.length
     requires segment_start <= qualified_path.length
     ensures result <= qualified_path.length
-    terminates by qualified_path.length - cursor
-{
+    terminates by qualified_path.length - cursor {
     let next_cursor: u64 = cursor +| 1u64;
     transition cursor < qualified_path.length && next_cursor < qualified_path.length {
         false -> segment_start,
@@ -163,8 +160,7 @@ public machine select_helper_machine(
 ) -> HelperSelection
     requires machine_count <= machine_ids.length
     requires machine_count <= name_starts.length
-    requires machine_count <= name_lengths.length
-{
+    requires machine_count <= name_lengths.length {
     select_helper_loop(name_bytes, machine_ids, name_starts, name_lengths, machine_count, target_name, 0u64, 0u64, 0u64, 0u64)
 }
 
@@ -185,8 +181,7 @@ machine select_helper_loop(
     requires machine_count <= name_lengths.length
     requires machine_index <= machine_count
     requires match_count <= machine_index
-    terminates by machine_count - machine_index
-{
+    terminates by machine_count - machine_index {
     transition machine_index == machine_count {
         true -> {
             transition match_count {
@@ -269,8 +264,7 @@ machine find_local_block_slot(
     blocks.length - blocks_start
     requires slot_cursor <= blocks_count
     ensures result <= blocks_count
-    terminates by blocks_count - slot_cursor
-{
+    terminates by blocks_count - slot_cursor {
     transition slot_cursor == blocks_count {
         true -> blocks_count,
         false -> {
@@ -306,8 +300,7 @@ machine zero_tarjan_scratch_loop(
     requires blocks_count <= lowlink_scratch.length
     requires blocks_count <= flags_scratch.length
     requires slot_index <= blocks_count
-    terminates by blocks_count - slot_index
-{
+    terminates by blocks_count - slot_index {
     transition slot_index == blocks_count {
         true -> {},
         false -> {
@@ -332,8 +325,7 @@ machine sum_valid_machine_edges_loop(
     requires blocks_count <=
     blocks.length - blocks_start
     requires slot_index <= blocks_count
-    terminates by blocks_count - slot_index
-{
+    terminates by blocks_count - slot_index {
     transition slot_index == blocks_count {
         true -> accumulated_edges,
         false -> {
@@ -356,8 +348,7 @@ machine pop_tarjan_scc_loop(
     has_self_loop: bool
 ) -> TarjanPopOutcome
     requires tarjan_top <= tarjan_stack.length
-    terminates by tarjan_top
-{
+    terminates by tarjan_top {
     transition tarjan_top == 0u64 {
         true -> TarjanPopOutcome {
                 new_tarjan_top: 0u64,
@@ -397,8 +388,7 @@ machine mark_tarjan_cycle_members_loop(
 )
     requires stack_cursor <= stack_end
     requires stack_end <= tarjan_stack.length
-    terminates by stack_end - stack_cursor
-{
+    terminates by stack_end - stack_cursor {
     transition stack_cursor == stack_end {
         true -> {},
         false -> {
@@ -446,8 +436,7 @@ machine tarjan_cycle_dfs_loop(
     requires root_slot <= blocks_count
     requires dfs_top <= blocks_count
     requires tarjan_top <= blocks_count
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition dfs_top == 0u64 && root_slot == blocks_count {
         true -> CYCLE_OK,
         false -> {
@@ -758,8 +747,7 @@ machine collect_marked_cycle_blocks_loop(
     requires slot_index <= blocks_count
     requires out_start <= out_cycle_blocks.length
     requires out_written <= slot_index
-    terminates by blocks_count - slot_index
-{
+    terminates by blocks_count - slot_index {
     transition slot_index == blocks_count {
         true -> CycleDetectOutcome { status: CYCLE_OK, cycle_count: out_written },
         false -> {
@@ -821,8 +809,7 @@ public machine detect_machine_control_cycle_slices(
     blocks.length
     requires blocks_count <=
     blocks.length - blocks_start
-    requires out_start <= out_cycle_blocks.length
-{
+    requires out_start <= out_cycle_blocks.length {
     transition blocks_count == 0u64 {
         true -> CycleDetectOutcome { status: CYCLE_OK, cycle_count: 0u64 },
         false -> {
@@ -891,8 +878,7 @@ public machine detect_machine_control_cycle(
     blocks.length
     requires blocks_count <=
     blocks.length - blocks_start
-    requires out_start <= out_cycle_blocks.length
-{
+    requires out_start <= out_cycle_blocks.length {
     mutable disc_index_scratch: [u64; 16];
     mutable lowlink_scratch: [u64; 16];
     mutable flags_scratch: [u8; 16];
@@ -920,8 +906,7 @@ machine clear_summary_table_loop(
     slot_index: u64
 )
     requires slot_index <= summary_table.length
-    terminates by summary_table.length - slot_index
-{
+    terminates by summary_table.length - slot_index {
     transition slot_index == summary_table.length {
         true -> {},
         false -> {
@@ -964,8 +949,7 @@ machine run_partial_helpers_loop(
     requires machine_count <= machines.length
     requires machine_index <= machine_count
     requires out_count <= out_helpers.length
-    terminates by machine_count - machine_index
-{
+    terminates by machine_count - machine_index {
     transition machine_index == machine_count {
         true -> PartialHelpersResult {
                 count: out_count,
@@ -1151,8 +1135,7 @@ public machine analyze_complexity_program_slices(
     active_loops: @mutable [|paths|::LoopEntry],
     partial_helpers_out: @mutable [PartialHelperEntry]
 ) -> ComplexityReport
-    requires machine_count <= machines.length
-{
+    requires machine_count <= machines.length {
     let zero_bound: |work_algebra|::WorkBound = |work_algebra|::bound_units(0u64);
     transition !has_entry {
         true ->
@@ -1313,8 +1296,7 @@ public machine analyze_complexity_program(
     summary_table: @mutable [|lengths_and_summaries|::SummaryRecord],
     partial_helpers_out: @mutable [PartialHelperEntry]
 ) -> ComplexityReport
-    requires machine_count <= machines.length
-{
+    requires machine_count <= machines.length {
     mutable call_frames: [|paths|::CallFrameState; 16];
     mutable walk_frames: [|paths|::WalkFrame; 24];
     mutable active_loops: [|paths|::LoopEntry; 16];
@@ -1402,8 +1384,7 @@ machine append_bytes_loop(
     requires written <= out.length
     requires text_index <= text.length
     ensures result.written <= out.length
-    terminates by text.length - text_index
-{
+    terminates by text.length - text_index {
     transition text_index == text.length {
         true -> WriteCursor { ok: true, written: written },
         false -> {
@@ -1424,8 +1405,7 @@ machine append_bytes(
     text: @[u8]
 ) -> WriteCursor
     requires cursor.written <= out.length
-    ensures result.written <= out.length
-{
+    ensures result.written <= out.length {
     transition !cursor.ok || text.length > out.length - cursor.written {
         true -> WriteCursor { ok: false, written: cursor.written },
         false -> append_bytes_loop(out, cursor.written, text, 0u64)
@@ -1439,8 +1419,7 @@ machine format_u64_digits_loop(
 ) -> u64
     requires count <= 20u64
     ensures result <= 20u64
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 || count >= 20u64 {
         true -> count,
         false -> {
@@ -1459,8 +1438,7 @@ machine write_reversed_digits_loop(
     requires written <= out.length
     requires remaining_digits <= 20u64
     ensures result.written <= out.length
-    terminates by remaining_digits
-{
+    terminates by remaining_digits {
     transition remaining_digits == 0u64 {
         true -> WriteCursor { ok: true, written: written },
         false -> {
@@ -1481,8 +1459,7 @@ machine append_u64(
     value: u64
 ) -> WriteCursor
     requires cursor.written <= out.length
-    ensures result.written <= out.length
-{
+    ensures result.written <= out.length {
     transition !cursor.ok {
         true -> cursor,
         false -> {
@@ -1511,8 +1488,7 @@ machine append_entry_identity(
     name_lengths: @[u64]
 ) -> WriteCursor
     requires cursor.written <= out.length
-    ensures result.written <= out.length
-{
+    ensures result.written <= out.length {
     let after_name: WriteCursor = match machine_index < name_starts.length && machine_index < name_lengths.length {
         true -> {
             let start_offset: u64 = name_starts[machine_index];
@@ -1536,8 +1512,7 @@ machine append_bound_expression(
     bound: |work_algebra|::WorkBound
 ) -> WriteCursor
     requires cursor.written <= out.length
-    ensures result.written <= out.length
-{
+    ensures result.written <= out.length {
     transition |work_algebra|::bound_is_constant(bound) {
         true -> append_u64(out, cursor, bound.offset),
         false -> {
@@ -1567,8 +1542,7 @@ machine append_partial_helpers_loop(
     requires helper_count <= partial_helpers.length
     requires helper_index <= helper_count
     ensures result.written <= out.length
-    terminates by helper_count - helper_index
-{
+    terminates by helper_count - helper_index {
     transition helper_index == helper_count || !cursor.ok {
         true -> cursor,
         false -> {
@@ -1609,8 +1583,7 @@ public machine render_complexity_report(
     partial_helpers: @[PartialHelperEntry],
     out: @mutable [u8]
 ) -> RenderOutcome
-    ensures result.written_length <= out.length
-{
+    ensures result.written_length <= out.length {
     let bounded_helper_count: u64 = match report.partial_helper_count <= partial_helpers.length {
         true -> report.partial_helper_count,
         false -> partial_helpers.length
@@ -1709,8 +1682,7 @@ public machine render_complexity_review_line(
     review_code: u8,
     out: @mutable [u8]
 ) -> RenderOutcome
-    ensures result.written_length <= out.length
-{
+    ensures result.written_length <= out.length {
     let start_cursor: WriteCursor = WriteCursor { ok: true, written: 0u64 };
     let final_cursor: WriteCursor = match review_code == |work_algebra|::REVIEW_UNCHANGED {
         true -> append_bytes(out, start_cursor, "Unchanged advisory evidence\n"),

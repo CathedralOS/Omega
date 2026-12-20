@@ -46,8 +46,7 @@ public machine resolve_native_export(
     query: NativeExportQuery,
     candidates: @[NativeExportCandidate]
 ) -> NativeExportResolution
-    reaches none
-{
+    reaches none {
     let scope_count: u64 = count_scoped(candidates, 0u64, 0u64);
     match scope_count == 1u64 {
         true -> pick_single_scoped(candidates, 0u64),
@@ -95,8 +94,7 @@ public machine resolve_native_export(
     machine classify_winner(
         winner: NativeExportCandidate
     ) -> NativeExportResolution
-        reaches none
-    {
+        reaches none {
         match winner.kind == EXPORT_KIND_MACHINE {
             true -> NativeExportResolution { status: EXPORT_RESOLVE_MACHINE, symbol_id: winner.symbol_id },
             false ->
@@ -118,8 +116,7 @@ public machine resolve_native_export(
         reaches none
         requires candidate_index <= candidates.length
         requires matched_count <= candidates.length
-        terminates by candidates.length - candidate_index
-    {
+        terminates by candidates.length - candidate_index {
         match candidate_index == candidates.length {
             true -> matched_count,
             false -> {
@@ -140,8 +137,7 @@ public machine resolve_native_export(
     ) -> NativeExportResolution
         reaches none
         requires candidate_index <= candidates.length
-        terminates by candidates.length - candidate_index
-    {
+        terminates by candidates.length - candidate_index {
         match candidate_index == candidates.length {
             true -> NativeExportResolution { status: EXPORT_RESOLVE_MISSING, symbol_id: 0u64 },
             false -> {
@@ -163,8 +159,7 @@ public machine resolve_native_export(
         reaches none
         requires candidate_index <= candidates.length
         requires matched_count <= candidates.length
-        terminates by candidates.length - candidate_index
-    {
+        terminates by candidates.length - candidate_index {
         match candidate_index == candidates.length {
             true -> matched_count,
             false -> {
@@ -186,8 +181,7 @@ public machine resolve_native_export(
     ) -> NativeExportResolution
         reaches none
         requires candidate_index <= candidates.length
-        terminates by candidates.length - candidate_index
-    {
+        terminates by candidates.length - candidate_index {
         match candidate_index == candidates.length {
             true -> NativeExportResolution { status: EXPORT_RESOLVE_MISSING, symbol_id: 0u64 },
             false -> {
@@ -209,8 +203,7 @@ public machine resolve_native_export(
         reaches none
         requires candidate_index <= candidates.length
         requires matched_count <= candidates.length
-        terminates by candidates.length - candidate_index
-    {
+        terminates by candidates.length - candidate_index {
         match candidate_index == candidates.length {
             true -> matched_count,
             false -> {
@@ -232,8 +225,7 @@ public machine resolve_native_export(
     ) -> NativeExportResolution
         reaches none
         requires candidate_index <= candidates.length
-        terminates by candidates.length - candidate_index
-    {
+        terminates by candidates.length - candidate_index {
         match candidate_index == candidates.length {
             true -> NativeExportResolution { status: EXPORT_RESOLVE_MISSING, symbol_id: 0u64 },
             false -> {
@@ -255,8 +247,7 @@ public machine resolve_native_export(
         reaches none
         requires candidate_index <= candidates.length
         requires matched_count <= candidates.length
-        terminates by candidates.length - candidate_index
-    {
+        terminates by candidates.length - candidate_index {
         match candidate_index == candidates.length {
             true -> matched_count,
             false -> {
@@ -278,8 +269,7 @@ public machine resolve_native_export(
     ) -> NativeExportResolution
         reaches none
         requires candidate_index <= candidates.length
-        terminates by candidates.length - candidate_index
-    {
+        terminates by candidates.length - candidate_index {
         match candidate_index == candidates.length {
             true -> NativeExportResolution { status: EXPORT_RESOLVE_MISSING, symbol_id: 0u64 },
             false -> {

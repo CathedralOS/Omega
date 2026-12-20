@@ -10,8 +10,7 @@ public trait Stage00BitmaskIndexTests {
 machine assert_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -22,8 +21,7 @@ machine assert_true(
 
 public machine test_bitmask_cursor_and_chunk_range_clearing()
     satisfies Stage00BitmaskIndexTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Verify bit_range edge cases (empty, interior, full 64-bit).
     assert_true(|bmi|::bit_range(10u64, 10u64) == 0u64);
     assert_true(|bmi|::bit_range(0u64, 64u64) == 18446744073709551615u64);
@@ -61,8 +59,7 @@ public machine test_bitmask_cursor_and_chunk_range_clearing()
 
 public machine test_compute_byte_balanced_ranges_partitions_skewed_workloads()
     satisfies Stage00BitmaskIndexTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let lengths: [u64; 5] = [100u64, 10u64, 10u64, 40u64, 40u64];
     mutable ranges: [|bmi|::SourceRange; 4] = [
         |bmi|::SourceRange { first_source_index: 0u64, end_source_index: 0u64 },
@@ -98,8 +95,7 @@ public machine test_compute_byte_balanced_ranges_partitions_skewed_workloads()
 
 public machine test_ranges_include_ties_and_reserve_work_for_later_workers()
     satisfies Stage00BitmaskIndexTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable ranges: [|bmi|::SourceRange; 3];
     let tie: [u64; 3] = [2, 4, 2];
     let overshoot: [u64; 3] = [2, 4, 1];

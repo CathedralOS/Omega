@@ -7,8 +7,7 @@
 machine read_u32(
     bytes: @[u8]
 ) -> u32
-    requires bytes.length >= 4
-{
+    requires bytes.length >= 4 {
     (bytes[0] as u32) | ((bytes[1] as u32) << 8) | ((bytes[2] as u32) << 16) | ((bytes[3] as u32) << 24)
 }
 
@@ -22,8 +21,7 @@ machine table_crc(
     checksum: u32,
     remaining: u64
 ) -> u32
-    terminates by remaining
-{
+    terminates by remaining {
     transition position < bytes.length && remaining > 0 {
         true -> table_crc(bytes, position + 1, table_byte(bytes, position, checksum), remaining - 1),
         _ -> (checksum ^ 0xFFFFFFFF)
@@ -36,8 +34,7 @@ machine table_byte(
     position: u64,
     checksum: u32
 ) -> u32
-    requires position < bytes.length
-{
+    requires position < bytes.length {
     transition position >= 16 && position < 20 {
         true -> crc_bits(checksum, 8),
         _ -> crc_bits(checksum ^ (bytes[position] as u32), 8)
@@ -48,8 +45,7 @@ machine crc_bits(
     checksum: u32,
     remaining: u64
 ) -> u32
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0 {
         true -> bit(checksum, remaining),
         _ -> (checksum)
@@ -59,8 +55,7 @@ machine crc_bits(
         checksum: u32,
         remaining: u64
     ) -> u32
-        requires remaining > 0
-    {
+        requires remaining > 0 {
         transition (checksum & 1) == 1 {
             true -> crc_bits((checksum >> 1) ^ 0xEDB88320, remaining - 1),
             _ -> crc_bits(checksum >> 1, remaining - 1)

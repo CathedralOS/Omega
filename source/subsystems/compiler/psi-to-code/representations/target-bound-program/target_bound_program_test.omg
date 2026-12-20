@@ -49,8 +49,7 @@ public trait TargetBoundProgramTests {
 public data TbpTestFn = machine(bufs: @mutable TbpTestBufs) crashes? Trap;
 
 public machine with_tbp_bufs<const Test: TbpTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: TbpTestBufs;
     Test(@mutable bufs);
 }
@@ -58,8 +57,7 @@ public machine with_tbp_bufs<const Test: TbpTestFn>()
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         _ -> {
@@ -73,8 +71,7 @@ public machine test_provider_adapters_and_builtins(
     bufs: @mutable TbpTestBufs
 )
     satisfies TargetBoundProgramTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.adapter_inputs[0u64] = |pb|::AdapterPlanRowInput {
         is_checked_adapter: true,
         provider_plan_digest: 200u64,
@@ -160,8 +157,7 @@ public machine test_entry_settlement_and_physical_admission(
     bufs: @mutable TbpTestBufs
 )
     satisfies TargetBoundProgramTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Mirrors `calling_plans::replay_selects_the_exact_hosted_arrival_owner_and_method`.
     bufs.methods[0u64] = |es|::ServiceMethodRecord {
         owner_id: 2u32,
@@ -284,8 +280,7 @@ public machine test_execution_preparation_and_bound_reach(
     bufs: @mutable TbpTestBufs
 )
     satisfies TargetBoundProgramTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.workers[0u64] = |ep|::PreparedWorkerRecord {
         artifact_psi: 8000u64,
         preparation_boundary_id: 10u32,
@@ -502,8 +497,7 @@ public machine test_scalar_demand_borrow_transport_and_argument_storage(
     bufs: @mutable TbpTestBufs
 )
     satisfies TargetBoundProgramTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Borrowed opaque and borrowed slice formals do not require inline storage; owned or unknown access tags do.
     require_true(|sd|::transports_borrow_without_inline_storage(|sd|::SHAPE_OPAQUE_BORROW, |sd|::ACCESS_SHARED_BORROW));
     require_true(|sd|::transports_borrow_without_inline_storage(|sd|::SHAPE_BORROWED_SLICE, |sd|::ACCESS_MUTABLE_BORROW));
@@ -623,8 +617,7 @@ public machine test_scalar_demand_application_collection_and_scope_filter(
     bufs: @mutable TbpTestBufs
 )
     satisfies TargetBoundProgramTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.emitted_machines[0u64] = 7u32;
     bufs.emitted_machines[1u64] = 12u32;
     bufs.sd_extents[0u64] = 30u64;
@@ -713,8 +706,7 @@ public machine test_wired_reach_scope_and_proposal_entrypoints(
     bufs: @mutable TbpTestBufs
 )
     satisfies TargetBoundProgramTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Positive + fail-closed negative twin for execution-reach.
     |er|::reach_init(@mutable bufs.reach);
     bufs.reach.machine_count = 2u64;
@@ -772,8 +764,7 @@ public machine test_wired_all_target_bound_program_entrypoints(
     bufs: @mutable TbpTestBufs
 )
     satisfies TargetBoundProgramTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. proposal subpackage facade
     let mods: [u64; 2] = [1u64, 2u64];
     let bad_scope: [u64; 2] = [2u64, 1u64];

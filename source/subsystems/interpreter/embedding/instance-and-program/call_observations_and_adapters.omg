@@ -60,8 +60,7 @@ public machine count_prior_parameters_of_kind(
     target_kind: u8
 ) -> u64
     requires argument_position <= parameter_order.length
-    reaches none
-{
+    reaches none {
     scan_prefix(parameter_order, argument_position, target_kind, 0u64, 0u64)
 
     machine scan_prefix(
@@ -72,8 +71,7 @@ public machine count_prior_parameters_of_kind(
         matched_count: u64
     ) -> u64
         requires limit_index <= order.length && scan_index <= limit_index && matched_count <= scan_index
-        terminates by limit_index - scan_index
-    {
+        terminates by limit_index - scan_index {
         transition scan_index < limit_index {
             false -> matched_count,
             true ->
@@ -89,8 +87,7 @@ machine call_key_less_than(
     left: CallObservationKey,
     right: CallObservationKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     match left.caller_machine_id != right.caller_machine_id {
         true -> left.caller_machine_id < right.caller_machine_id,
         false ->
@@ -111,8 +108,7 @@ machine call_site_less_than(
     operation_id: u32,
     callee_machine_id: u32
 ) -> bool
-    reaches none
-{
+    reaches none {
     match entry.caller_machine_id != caller_machine_id {
         true -> entry.caller_machine_id < caller_machine_id,
         false ->
@@ -129,8 +125,7 @@ machine call_site_equals(
     operation_id: u32,
     callee_machine_id: u32
 ) -> bool
-    reaches none
-{
+    reaches none {
     entry.caller_machine_id == caller_machine_id && entry.operation_id == operation_id && entry.callee_machine_id == callee_machine_id
 }
 
@@ -139,8 +134,7 @@ public machine validate_sorted_observation_selectors(
     already_installed: bool,
     selectors: @[CallObservationKey]
 ) -> u8
-    reaches none
-{
+    reaches none {
     match already_installed {
         true -> OBSERVE_ERR_ALREADY_INSTALLED,
         false ->
@@ -159,8 +153,7 @@ public machine validate_sorted_observation_selectors(
         scan_index: u64
     ) -> bool
         requires scan_index >= 1u64 && scan_index <= entries.length
-        terminates by entries.length - scan_index
-    {
+        terminates by entries.length - scan_index {
         transition scan_index < entries.length {
             false -> true,
             true ->
@@ -182,8 +175,7 @@ public machine find_call_observation_range(
     operation_id: u32,
     callee_machine_id: u32
 ) -> CallObservationRange
-    reaches none
-{
+    reaches none {
     transition sorted_selectors.length == 0u64 {
         true -> CallObservationRange { start_index: 0u64, match_count: 0u64 },
         false -> {
@@ -231,8 +223,7 @@ public machine find_call_observation_range(
         low_index: u64,
         remaining_span: u64
     ) -> u64
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span == 0u64 {
             true -> low_index,
             false -> {
@@ -269,8 +260,7 @@ public machine find_call_observation_range(
         matched_count: u64
     ) -> u64
         requires scan_index <= entries.length && matched_count <= scan_index
-        terminates by entries.length - scan_index
-    {
+        terminates by entries.length - scan_index {
         transition scan_index < entries.length {
             false -> matched_count,
             true ->
@@ -290,8 +280,7 @@ public machine compute_observation_storage_charge(
     value_entry_bytes: u64,
     per_field_bytes: u64
 ) -> ObservationChargeResult
-    reaches none
-{
+    reaches none {
     match field_count > U64_MAXIMUM - 2u64 {
         true -> ObservationChargeResult {
                 status: OBSERVE_ERR_CHARGE_OVERFLOW,
@@ -343,8 +332,7 @@ public machine admit_plain_import_adapter(
     result_is_scalar: bool,
     result_is_unit: bool
 ) -> u8
-    reaches none
-{
+    reaches none {
     match !is_normal_completion {
         true -> ADAPTER_ERR_EXTERNAL_COMPLETION,
         false ->
@@ -369,8 +357,7 @@ public machine check_adapter_scalar_arguments(
     expected_scalar_types: @[u32],
     actual_scalar_types: @[u32]
 ) -> bool
-    reaches none
-{
+    reaches none {
     match expected_scalar_types.length != actual_scalar_types.length {
         true -> false,
         false -> compare_types(expected_scalar_types, actual_scalar_types, 0u64)
@@ -382,8 +369,7 @@ public machine check_adapter_scalar_arguments(
         argument_index: u64
     ) -> bool
         requires expected.length == actual.length && argument_index <= expected.length
-        terminates by expected.length - argument_index
-    {
+        terminates by expected.length - argument_index {
         transition argument_index < expected.length {
             false -> true,
             true ->
@@ -402,8 +388,7 @@ public machine check_adapter_scalar_arguments(
 public machine validate_inactive_case_preservation_path(
     steps: @[InactiveQualificationStep]
 ) -> u8
-    reaches none
-{
+    reaches none {
     walk_steps(steps, 0u64)
 
     machine walk_steps(
@@ -411,8 +396,7 @@ public machine validate_inactive_case_preservation_path(
         step_index: u64
     ) -> u8
         requires step_index <= path_steps.length
-        terminates by path_steps.length - step_index
-    {
+        terminates by path_steps.length - step_index {
         transition step_index < path_steps.length {
             false -> CASE_PRESERVE_OK,
             true -> {

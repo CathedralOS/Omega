@@ -14,8 +14,7 @@ machine insert(
     site: |roots|::Site,
     index: u64
 ) -> bool
-    terminates by index
-{
+    terminates by index {
     transition {
         index >= calls.length || site.machine_id == 0 || site.operation_id == 0 || site.boundary_id == 0 -> false,
         index != 0 && calls[index - 1].machine_id == site.machine_id && calls[index - 1].operation_id == site.operation_id -> false,
@@ -41,8 +40,7 @@ public machine collect(
     index: u64
 ) -> bool
     requires index <= roots.count
-    terminates by roots.count - index
-{
+    terminates by roots.count - index {
     transition {
         count > calls.length || roots.count > roots.rows.length -> false,
         index == roots.count -> true,
@@ -79,8 +77,7 @@ machine install(
     index: u64
 ) -> bool
     requires index <= rows.length
-    terminates by rows.length - index
-{
+    terminates by rows.length - index {
     transition index == rows.length {
         true -> true,
         false -> {

@@ -115,8 +115,7 @@ public machine loc_span_contains(
         idx: u64
     ) -> bool
         requires p_start <= segments.length && len <= segments.length - p_start && c_start <= segments.length && len <= segments.length - c_start && idx <= len
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx < len {
             false -> true,
             true ->
@@ -153,8 +152,7 @@ public machine loc_span_overlaps(
             && b_len <= segments.length - b_start
             && idx <= a_len
             && idx <= b_len
-        terminates by a_len - idx
-    {
+        terminates by a_len - idx {
         transition idx < a_len && idx < b_len {
             false -> true,
             true ->
@@ -205,8 +203,7 @@ public machine loc_span_transported_into(
         idx: u64
     )
         requires src_start <= src.length && len <= src.length - src_start && dst_start <= dst.length && len <= dst.length - dst_start && idx <= len
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx < len {
             false -> {},
             true -> {
@@ -223,8 +220,7 @@ public machine first_referent_crossing_span(
     segments: @[PathSeg],
     loc: LocSpan
 ) -> u64
-    ensures result <= loc.len
-{
+    ensures result <= loc.len {
     match loc.start <= segments.length && loc.len <= segments.length - loc.start {
         false -> loc.len,
         _ -> scan(segments, loc.start, loc.len, 0u64)
@@ -238,8 +234,7 @@ public machine first_referent_crossing_span(
     ) -> u64
         requires start <= segments.length && len <= segments.length - start && idx <= len
         ensures result <= len
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx < len {
             false -> len,
             true ->
@@ -319,8 +314,7 @@ public machine accept_transfer_survives_slice(
         wi: u64
     ) -> bool
         requires wi <= writes.length
-        terminates by writes.length - wi
-    {
+        terminates by writes.length - wi {
         transition wi < writes.length {
             false -> true,
             true -> {
@@ -342,8 +336,7 @@ public machine accept_transfer_survives_slice(
         idx: u64
     ) -> bool
         requires idx <= dep_indices.length
-        terminates by dep_indices.length - idx
-    {
+        terminates by dep_indices.length - idx {
         transition idx < dep_indices.length {
             false -> true,
             true -> {
@@ -399,8 +392,7 @@ public machine fact_survives_invalidation_slice(
         wi: u64
     ) -> bool
         requires wi <= writes.length
-        terminates by writes.length - wi
-    {
+        terminates by writes.length - wi {
         transition wi < writes.length {
             false -> true,
             true ->
@@ -420,8 +412,7 @@ public machine fact_survives_invalidation_slice(
         idx: u64
     ) -> bool
         requires idx <= dep_indices.length
-        terminates by dep_indices.length - idx
-    {
+        terminates by dep_indices.length - idx {
         transition idx < dep_indices.length {
             false -> true,
             true -> {
@@ -543,8 +534,7 @@ public machine loc_contains(
     ) -> bool
         requires parent.len <= MAX_PATH
         requires idx <= parent.len
-        terminates by parent.len - idx
-    {
+        terminates by parent.len - idx {
         transition idx < parent.len {
             false -> true,
             true ->
@@ -580,8 +570,7 @@ public machine loc_overlaps(
     ) -> bool
         requires min_len <= MAX_PATH
         requires idx <= min_len
-        terminates by min_len - idx
-    {
+        terminates by min_len - idx {
         transition idx < min_len {
             false -> true,
             true ->
@@ -634,8 +623,7 @@ public machine loc_transported(
         requires suffix_len <= MAX_PATH - src_len
         requires suffix_len <= MAX_PATH - dst_len
         requires i <= suffix_len
-        terminates by suffix_len - i
-    {
+        terminates by suffix_len - i {
         transition i < suffix_len {
             false -> acc,
             true -> {
@@ -661,8 +649,7 @@ public machine first_referent_crossing(
     ) -> u64
         requires loc.len <= MAX_PATH
         requires idx <= loc.len
-        terminates by loc.len - idx
-    {
+        terminates by loc.len - idx {
         transition idx < loc.len {
             false -> MAX_PATH,
             true ->
@@ -760,8 +747,7 @@ public machine accept_transfer_survives(
         wi: u64
     ) -> bool
         requires wi <= writes.length
-        terminates by writes.length - wi
-    {
+        terminates by writes.length - wi {
         transition wi < writes.length {
             false -> true,
             true -> {
@@ -782,8 +768,7 @@ public machine accept_transfer_survives(
         di: u64
     ) -> bool
         requires di <= dep_pool.length
-        terminates by dep_pool.length - di
-    {
+        terminates by dep_pool.length - di {
         transition di < dep_pool.length {
             false -> true,
             true ->
@@ -831,8 +816,7 @@ public machine fact_survives_invalidation(
         wi: u64
     ) -> bool
         requires wi <= writes.length
-        terminates by writes.length - wi
-    {
+        terminates by writes.length - wi {
         transition wi < writes.length {
             false -> true,
             true ->
@@ -851,8 +835,7 @@ public machine fact_survives_invalidation(
         di: u64
     ) -> bool
         requires di <= dep_pool.length
-        terminates by dep_pool.length - di
-    {
+        terminates by dep_pool.length - di {
         transition di < dep_pool.length {
             false -> true,
             true ->
@@ -887,8 +870,7 @@ public machine intersect_fact_sets(
         ri: u64
     ) -> u64
         requires ri <= right.length
-        terminates by right.length - ri
-    {
+        terminates by right.length - ri {
         transition ri < right.length {
             false -> right.length,
             true -> {
@@ -910,8 +892,7 @@ public machine intersect_fact_sets(
     ) -> IntersectSummary
         requires li <= left.length
         requires kept <= li
-        terminates by left.length - li
-    {
+        terminates by left.length - li {
         transition li < left.length {
             false -> IntersectSummary { kept_count: kept, changed: changed },
             true -> {
@@ -970,8 +951,7 @@ public machine domain_supplies_into(
         idx: u64
     ) -> bool
         requires len <= arr.length && idx <= len
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx < len {
             false -> false,
             true ->
@@ -993,8 +973,7 @@ public machine domain_supplies_into(
     ) -> DomainEdgeScanRes
         requires idx <= edges.length && count <= visited.length
         ensures result.count <= visited.length
-        terminates by edges.length - idx
-    {
+        terminates by edges.length - idx {
         transition idx < edges.length {
             false -> DomainEdgeScanRes { found: false, overflow: false, count: count },
             true -> {
@@ -1031,8 +1010,7 @@ public machine domain_supplies_into(
         count: u64
     ) -> DomainSupplyResult
         requires q_idx <= visited.length && count <= visited.length
-        terminates by visited.length - q_idx
-    {
+        terminates by visited.length - q_idx {
         transition q_idx < count && q_idx < visited.length {
             false -> DomainSupplyResult { ok: true, supplies: false },
             true -> {

@@ -99,7 +99,6 @@ public machine path_is_writable(
     steps: [|wto|::PathAccessStep; 8],
     len: u64
 ) -> bool
-    requires len <= 8u64
-{
+    requires len <= 8u64 {
     |wto|::path_is_writable(root_access, steps, len)
 }

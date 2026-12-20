@@ -23,8 +23,7 @@ public trait DependencyReachTests {
 machine expect(
     valid: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition valid {
         true -> {},
         false -> {
@@ -45,8 +44,7 @@ machine declare(
 
 public machine test_only_reached_crossings_must_satisfy_each_registered_ceiling()
     satisfies DependencyReachTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable graph: |packages|::Closure;
     mutable resolved: |symbols|::ResolvedSyntaxSideTable;
     mutable program: |ir|::LoweredProgram;
@@ -174,8 +172,7 @@ public machine test_only_reached_crossings_must_satisfy_each_registered_ceiling(
 
 public machine test_deferred_service_uses_the_issuing_import_and_dependency_owner()
     satisfies DependencyReachTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable graph: |packages|::Closure;
     graph.root.bytes[0] = 1;
     graph.packages[0] = graph.root;

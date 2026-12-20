@@ -8,8 +8,7 @@ public trait LockOrderChecksTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -19,16 +18,14 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_exclusive_acquisition_and_lock_initialization()
     satisfies LockOrderChecksTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Wait while != 0 (i.e. 0 is unlocked, 1 is locked): CAS(expected=0, replacement=1) -> valid lock!
     let wait_nonzero: |loc|::SpinCond = |loc|::SpinCond { positive: false, target: 0u64 };
     require_true(|loc|::check_exclusive_acquisition(|loc|::UPDATE_COMPARE_EXCHANGE, 0u64, 1u64, wait_nonzero));
@@ -106,8 +103,7 @@ public machine test_exclusive_acquisition_and_lock_initialization()
 
 public machine test_worker_protocol_composition_and_held_lock_deadlocks()
     satisfies LockOrderChecksTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let wait_zero: |loc|::SpinCond = |loc|::SpinCond { positive: true, target: 0u64 };
     let wait_one: |loc|::SpinCond = |loc|::SpinCond { positive: true, target: 1u64 };
     let empty_stores: [|loc|::InitialStoreRow; 0] = [];
@@ -282,8 +278,7 @@ public machine test_worker_protocol_composition_and_held_lock_deadlocks()
 
 public machine test_interleaved_waiters_hold_independent_locks()
     satisfies LockOrderChecksTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty: [|loc|::InitialStoreRow; 0] = [];
     let acquire: u8 = |loc|::EV_ACQUIRE_LOCK;
     let wait: u8 = |loc|::EV_WAIT_SIGNAL;
@@ -335,8 +330,7 @@ public machine test_interleaved_waiters_hold_independent_locks()
 
 public machine test_resource_zero_and_distinct_wait_conditions()
     satisfies LockOrderChecksTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let initial: [|loc|::InitialStoreRow; 1] = [|loc|::InitialStoreRow { resource: 0, value: 1 }];
     let wait: |loc|::ProtocolEventRow = |loc|::ProtocolEventRow {
         worker: 0,
@@ -362,8 +356,7 @@ public machine test_resource_zero_and_distinct_wait_conditions()
 
 public machine test_last_resource_handle_and_table_limits()
     satisfies LockOrderChecksTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty: [|loc|::InitialStoreRow; 0] = [];
     mutable events: [|loc|::ProtocolEventRow; 17];
     fill(@mutable events[..], |loc|::EV_WAIT_SIGNAL, 0);
@@ -379,8 +372,7 @@ public machine test_last_resource_handle_and_table_limits()
         index: u64
     )
         requires index <= events.length
-        terminates by events.length - index
-    {
+        terminates by events.length - index {
         transition index < events.length {
             true -> {
                 events[index] = |loc|::ProtocolEventRow {
@@ -401,8 +393,7 @@ public machine test_last_resource_handle_and_table_limits()
 
 public machine test_unbounded_worker_protocols_slice()
     satisfies LockOrderChecksTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_stores: [|loc|::InitialStoreRow; 0] = [];
 
     // Part 1: 12 workers (> MAX_WORKERS 8), 20 signals (> MAX_SIGNALS 16), 20 locks (> MAX_LOCKS 16).
@@ -561,8 +552,7 @@ public machine test_unbounded_worker_protocols_slice()
         offset: u64
     )
         requires start_res <= 1000u64 && len <= 1000u64 && offset <= len
-        terminates by len - offset
-    {
+        terminates by len - offset {
         transition offset < len {
             true -> {
                 push_ev(events, count, worker, kind, start_res + offset, value);
@@ -581,8 +571,7 @@ public machine test_unbounded_worker_protocols_slice()
         offset: u64
     )
         requires start_res <= 1000u64 && len <= 1000u64 && offset <= len
-        terminates by len - offset
-    {
+        terminates by len - offset {
         transition offset < len {
             true -> {
                 let idx: u64 = $count;
@@ -613,8 +602,7 @@ public machine test_unbounded_worker_protocols_slice()
         w: u64
     )
         requires w <= 10u64
-        terminates by 10u64 - w
-    {
+        terminates by 10u64 - w {
         transition w < 10u64 {
             true -> {
                 let lock_id: u64 = w + 1u64;

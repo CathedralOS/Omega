@@ -148,8 +148,7 @@ machine strictly_ascending_targets_loop(
     index: u64
 ) -> bool
     requires index <= targets.length
-    terminates by targets.length - index
-{
+    terminates by targets.length - index {
     transition targets.length > 1u64 && index < targets.length - 1u64 {
         false -> true,
         true -> {
@@ -170,8 +169,7 @@ machine copy_u64_loop(
 )
     requires src.length <= dst.length
     requires index <= src.length
-    terminates by src.length - index
-{
+    terminates by src.length - index {
     transition index < src.length {
         false -> {},
         true -> {
@@ -188,8 +186,7 @@ machine u64_prefix_is_nondecreasing(
 ) -> bool
     requires count <= values.length
     requires value_cursor >= 1u64 && value_cursor <= count
-    terminates by count - value_cursor
-{
+    terminates by count - value_cursor {
     transition value_cursor < count {
         false -> true,
         true ->
@@ -207,8 +204,7 @@ machine sift_down_u64(
 )
     requires heap_size <= values.length
     requires root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let tail_count: u64 = heap_size - root_index;
     transition tail_count > root_index + 1u64 {
         false -> {},
@@ -245,8 +241,7 @@ machine build_max_heap_u64(
 )
     requires heap_size <= values.length
     requires remaining_roots <= heap_size
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     transition remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -262,8 +257,7 @@ machine drain_max_heap_u64(
     heap_size: u64
 )
     requires heap_size <= values.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     transition heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -281,8 +275,7 @@ machine heapsort_u64_prefix(
     values: @mutable [u64],
     count: u64
 )
-    requires count <= values.length
-{
+    requires count <= values.length {
     transition count > 1u64 {
         false -> {},
         true -> {
@@ -304,8 +297,7 @@ machine has_duplicate_sorted_loop(
 ) -> bool
     requires count <= buf.length
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     transition count > 1u64 && index < count - 1u64 {
         false -> false,
         true -> {
@@ -334,8 +326,7 @@ machine merge_sorted_targets_loop(
     requires acc_index <= accepted.length
     requires out_count <= output.length
     terminates by req_count - req_index + accepted.length - acc_index
-    ensures result.count <= output.length
-{
+    ensures result.count <= output.length {
     transition req_index < req_count && acc_index < accepted.length {
         true -> {
             transition out_count < output.length {
@@ -401,8 +392,7 @@ public machine resolve_command_targets_into(
     scratch_req: @mutable [u64],
     output: @mutable [u64]
 ) -> TargetResolveOutcome
-    ensures result.count <= output.length
-{
+    ensures result.count <= output.length {
     transition requested.length > MAX_UNBOUNDED_TARGETS || accepted.length > MAX_UNBOUNDED_TARGETS {
         true -> TargetResolveOutcome { status: TARGET_RESOLVE_ERR_TOO_MANY, count: 0u64 },
         false -> {
@@ -453,8 +443,7 @@ public machine resolve_command_targets(
     host_target: u64,
     output: @mutable [u64]
 ) -> TargetResolveOutcome
-    ensures result.count <= output.length
-{
+    ensures result.count <= output.length {
     transition requested.length > MAX_COMMAND_TARGETS || accepted.length > MAX_COMMAND_TARGETS {
         true -> TargetResolveOutcome { status: TARGET_RESOLVE_ERR_TOO_MANY, count: 0u64 },
         false -> {
@@ -472,8 +461,7 @@ machine validate_reviews_loop(
 ) -> u8
     requires reviews.length == expected_targets.length
     requires index <= reviews.length
-    terminates by reviews.length - index
-{
+    terminates by reviews.length - index {
     transition index < reviews.length {
         false -> COMPLETE_REVIEWS_OK,
         true -> {
@@ -530,8 +518,7 @@ machine copy_bytes_into_loop(
     requires dst_offset <= dst.length
     requires src.length <= dst.length - dst_offset
     requires byte_index <= src.length
-    terminates by src.length - byte_index
-{
+    terminates by src.length - byte_index {
     transition byte_index < src.length {
         false -> {},
         true -> {
@@ -547,8 +534,7 @@ machine append_bytes(
     bytes: @[u8]
 ) -> WriteStep
     requires cursor <= output.length
-    ensures result.written <= output.length
-{
+    ensures result.written <= output.length {
     transition bytes.length <= output.length - cursor {
         false -> WriteStep { ok: false, written: cursor },
         true -> {
@@ -565,8 +551,7 @@ machine format_u64_digits_loop(
 ) -> u64
     requires pos <= 20u64
     terminates by pos
-    ensures result <= 20u64
-{
+    ensures result <= 20u64 {
     transition remaining == 0u64 || pos == 0u64 {
         true -> pos,
         false -> {
@@ -580,8 +565,7 @@ machine format_u64_digits_loop(
 machine format_u64_decimal(
     value: u64
 ) -> DecimalDigits
-    ensures result.start <= 20u64
-{
+    ensures result.start <= 20u64 {
     mutable digits: [u8; 20];
     transition value == 0u64 {
         true -> {
@@ -601,8 +585,7 @@ public machine format_published_footer(
     target_count: u64,
     output: @mutable [u8]
 ) -> FooterWriteOutcome
-    ensures result.written <= output.length
-{
+    ensures result.written <= output.length {
     let s1: WriteStep = append_bytes(output, 0u64, "\nPublished build.omg and omega.lock for ");
     transition s1.ok {
         false -> FooterWriteOutcome { ok: false, written: 0u64 },

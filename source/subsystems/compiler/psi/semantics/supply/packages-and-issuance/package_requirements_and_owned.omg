@@ -10,8 +10,7 @@ machine fields_identity_loop(
     requires len <= public_fields.length
     requires len <= supplied_fields.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx >= len) {
         true -> true,
         false -> {
@@ -30,8 +29,7 @@ public machine fields_are_identical(
     sup_len: u64
 ) -> bool
     requires pub_len <= public_fields.length
-    requires sup_len <= supplied_fields.length
-{
+    requires sup_len <= supplied_fields.length {
     transition (pub_len != sup_len) {
         true -> false,
         false -> fields_identity_loop(public_fields, supplied_fields, pub_len, 0u64)
@@ -47,8 +45,7 @@ machine find_field_pos_loop(
     requires len <= fields.length
     requires idx <= len
     ensures result <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx >= len) {
         true -> len,
         false -> {
@@ -71,8 +68,7 @@ public machine remap_self_field_id(
     sup_len: u64
 ) -> u64
     requires pub_len <= public_fields.length
-    requires sup_len <= supplied_fields.length
-{
+    requires sup_len <= supplied_fields.length {
     transition (root_place != 1u64) {
         true -> field_id,
         false -> {
@@ -103,8 +99,7 @@ machine clear_bool_prefix(
 )
     requires len <= buf.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx >= len) {
         true -> {},
         false -> {
@@ -127,8 +122,7 @@ machine find_unused_matching_clause_slice_loop(
     requires len <= used.length
     requires idx <= len
     ensures result <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx >= len) {
         true -> len,
         false -> {
@@ -159,8 +153,7 @@ machine match_clauses_slice_loop(
     requires pub_flen <= public_fields.length
     requires sup_flen <= supplied_fields.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx >= len) {
         true -> true,
         false -> {
@@ -199,8 +192,7 @@ public machine requirements_same_with_scratch(
     requires pub_clen <= public_clauses.length
     requires act_clen <= actual_clauses.length
     requires pub_flen <= public_fields.length
-    requires sup_flen <= supplied_fields.length
-{
+    requires sup_flen <= supplied_fields.length {
     transition (pub_clen != act_clen) {
         true -> false,
         false -> {
@@ -235,8 +227,7 @@ public machine requirements_same(
     requires act_clen <= actual_clauses.length
     requires pub_clen <= 16u64
     requires pub_flen <= public_fields.length
-    requires sup_flen <= supplied_fields.length
-{
+    requires sup_flen <= supplied_fields.length {
     mutable used: [bool; 16];
     requirements_same_with_scratch(public_clauses, pub_clen, actual_clauses, act_clen, public_fields, pub_flen, supplied_fields, sup_flen, @mutable used[..])
 }
@@ -263,8 +254,7 @@ machine follow_owned_origin_slice_loop(
     requires len <= nodes.length
     requires len <= seen.length
     requires rem_unseen <= len
-    terminates by rem_unseen
-{
+    terminates by rem_unseen {
     transition (rem_unseen == 0u64 || cur_place == 0u64 || cur_place > len) {
         true -> OwnedOriginResult { found: false, opening_id: 0u64 },
         false -> {
@@ -293,8 +283,7 @@ public machine follow_owned_origin_with_scratch(
     start_place: u64,
     seen: @mutable [bool]
 ) -> OwnedOriginResult
-    requires len <= nodes.length
-{
+    requires len <= nodes.length {
     transition (seen.length < len) {
         true -> OwnedOriginResult { found: false, opening_id: 0u64 },
         false -> {
@@ -310,8 +299,7 @@ public machine follow_owned_origin(
     start_place: u64
 ) -> OwnedOriginResult
     requires len <= nodes.length
-    requires len <= 16u64
-{
+    requires len <= 16u64 {
     mutable seen: [bool; 16];
     follow_owned_origin_with_scratch(nodes, len, start_place, @mutable seen[..])
 }
@@ -368,8 +356,7 @@ machine lender_clear_slots(
     slot_index: u64
 )
     requires slot_index <= slots.length
-    terminates by slots.length - slot_index
-{
+    terminates by slots.length - slot_index {
     transition slot_index < slots.length {
         false -> {},
         true -> {
@@ -388,8 +375,7 @@ machine lender_place_slot_slice(
     requires slots.length > 0u64
     requires slot_index < slots.length
     requires probes_done <= slots.length
-    terminates by slots.length - probes_done
-{
+    terminates by slots.length - probes_done {
     transition probes_done < slots.length {
         false -> {},
         true ->
@@ -416,8 +402,7 @@ machine lender_rebuild_slots_slice(
 )
     requires slots.length > 0u64
     requires entry_count <= entries.length && entry_index <= entry_count
-    terminates by entry_count - entry_index
-{
+    terminates by entry_count - entry_index {
     transition entry_index < entry_count {
         false -> {},
         true -> {
@@ -435,8 +420,7 @@ machine lender_linear_lookup(
     key: LenderKey
 ) -> u64
     requires len <= entries.length && entry_index <= len
-    terminates by len - entry_index
-{
+    terminates by len - entry_index {
     transition entry_index < len {
         false -> LENDER_EMPTY_SLOT,
         true ->
@@ -453,8 +437,7 @@ machine lender_slots_valid_slice(
     slot_index: u64
 ) -> bool
     requires slot_index <= slots.length
-    terminates by slots.length - slot_index
-{
+    terminates by slots.length - slot_index {
     transition slot_index < slots.length {
         false -> true,
         true -> {
@@ -472,8 +455,7 @@ machine lender_has_empty_slot_slice(
     slot_index: u64
 ) -> bool
     requires slot_index <= slots.length
-    terminates by slots.length - slot_index
-{
+    terminates by slots.length - slot_index {
     transition slot_index < slots.length {
         false -> false,
         true ->
@@ -496,8 +478,7 @@ machine lender_open_lookup_slice(
     requires slots.length > 0u64
     requires slot_index < slots.length
     requires probes_done <= slots.length
-    terminates by slots.length - probes_done
-{
+    terminates by slots.length - probes_done {
     transition probes_done < slots.length {
         false -> LENDER_EMPTY_SLOT,
         true -> {

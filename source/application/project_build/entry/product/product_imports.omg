@@ -88,10 +88,10 @@ public machine select_requirement(
 // A native formation retains the entire written operand. Only its verified
 // declaration path addresses a member on the selected Product page.
 public machine requirement_path<'page>(
-    source: @'page[u8],
+    source: @'page [u8],
     operand: |types|::ProductOperand,
     names: @|symbols|::NamePool
-) -> @'page[u8] {
+) -> @'page [u8] {
     let start: u64 = operand.written.start;
     let end: u64 = operand.written.end;
     transition {
@@ -113,8 +113,7 @@ public machine requirement_path<'page>(
         at: u64
     ) -> bool
         requires at <= text.length
-        terminates by text.length - at
-    {
+        terminates by text.length - at {
         transition {
             at >= text.length || text.length == 0 || text.length - at < 3 -> false,
             text[at] == 32 || text[at] == 9 || text[at] == 10 || text[at] == 13 -> arguments(text, at + 1),
@@ -124,10 +123,10 @@ public machine requirement_path<'page>(
 }
 
 public machine spelling<'page>(
-    source: @'page[u8],
+    source: @'page [u8],
     operand: |types|::ProductOperand,
     names: @|symbols|::NamePool
-) -> @'page[u8] {
+) -> @'page [u8] {
     let start: u64 = operand.written.start;
     let end: u64 = operand.written.end;
     transition {
@@ -221,7 +220,7 @@ public machine request_operand(
 
 public machine selected_path<'request>(
     selected: @'request |authored|::EntryImports
-) -> @'request[u8] {
+) -> @'request [u8] {
     transition {
         selected.count != 1 || selected.package_count != 0 -> "",
         _ ->
@@ -248,7 +247,7 @@ public machine selected_path<'request>(
 // A matching declaration in another file of the same package cannot supply it.
 // The caller also checks both package identities when describing the member.
 public machine query_alias<'pool>(
-    pool: @'pool[u8],
+    pool: @'pool [u8],
     build: @|custody|::SourceFile,
     page: @|custody|::SourceFile,
     generation: u32,
@@ -256,7 +255,7 @@ public machine query_alias<'pool>(
     members: @[|ids|::Identifier],
     operand: |types|::ProductOperands,
     names: @|symbols|::NamePool
-) -> @'pool[u8] {
+) -> @'pool [u8] {
     let first: u64 = build.source.start;
     let size: u64 = build.source.len;
     transition {
@@ -273,14 +272,14 @@ public machine query_alias<'pool>(
 // Rejoin an import selected by either a query or an executed registration
 // with the logical filename held in the same package.
 machine local_alias_pools<'pool>(
-    build_pool: @'pool[u8],
+    build_pool: @'pool [u8],
     product_pool: @[u8],
     build: @|custody|::SourceFile,
     page: @|custody|::SourceFile,
     items: @[|imports|::UseItem],
     selection: Selection,
     selected: @|authored|::EntryImports
-) -> @'pool[u8] {
+) -> @'pool [u8] {
     let first: u64 = build.source.start;
     let size: u64 = build.source.len;
     transition {
@@ -361,9 +360,9 @@ machine request(
 
 // The same qualifier must select the file and the member within it.
 public machine member<'text>(
-    path: @'text[u8],
+    path: @'text [u8],
     alias: @[u8]
-) -> @'text[u8] {
+) -> @'text [u8] {
     let n: u64 = alias.length;
     transition {
         n == 0 || path.length <= 4 || n >= path.length - 4 -> @path[..0],
@@ -380,8 +379,7 @@ machine find(
     i: u64
 ) -> u64
     requires i <= items.length
-    terminates by items.length - i
-{
+    terminates by items.length - i {
     transition i == items.length {
         true -> i,
         false -> {
@@ -407,8 +405,7 @@ machine collect(
     i: u64
 ) -> bool
     requires i <= roots.count
-    terminates by roots.count - i
-{
+    terminates by roots.count - i {
     transition {
         i == roots.count -> true,
         i >= roots.rows.length || i >= output.edges.length -> false,

@@ -19,8 +19,7 @@ public trait HomeLayoutTests {
 public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap;
 
 public machine with_bufs<const Test: TestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: TestBufs;
     Test(@mutable bufs);
 }
@@ -28,8 +27,7 @@ public machine with_bufs<const Test: TestFn>()
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         _ -> {
@@ -66,8 +64,7 @@ public machine nonzero_wrapper_and_restricted_test(
     bufs: @mutable TestBufs
 )
     satisfies HomeLayoutTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let f1_hash: u64 = |hl|::hash_path_step(0u64, 2u64, 1u32);
 
     // Props[0]: field(1) < 0; Props[1]: 0 < field(1); Props[2]: Disjunction(0, 1).
@@ -148,8 +145,7 @@ public machine zero_valid_and_bounded_test(
     bufs: @mutable TestBufs
 )
     satisfies HomeLayoutTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.cases[0u64] = |hl|::CaseDecl { id: 1u32, fields_start: 0u64, fields_len: 0u64 };
     bufs.cases[1u64] = |hl|::CaseDecl { id: 2u32, fields_start: 0u64, fields_len: 1u64 };
 
@@ -194,8 +190,7 @@ public machine implication_case_guard_and_cycle_test(
     bufs: @mutable TestBufs
 )
     satisfies HomeLayoutTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let sum_path_h: u64 = |hl|::hash_path_step(|hl|::hash_path_step(0u64, 1u64, 2u32), 2u64, 1u32);
 
     // Props[0]: CaseMembership(2); Props[1]: path == 0; Props[2]: Falsehood; Props[3]: (path == 0 -> Falsehood); Props[4]: CaseMembership(2) -> Props[3].
@@ -268,8 +263,7 @@ public machine path_hash_order_and_invalid_signum_test(
     bufs: @mutable TestBufs
 )
     satisfies HomeLayoutTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Reordered path steps and double-applied identical field IDs must remain distinct.
     let c2: u64 = |hl|::hash_path_step(0u64, 1u64, 2u32);
     let c2_f1: u64 = |hl|::hash_path_step(c2, 2u64, 1u32);

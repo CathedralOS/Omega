@@ -49,8 +49,7 @@ public machine deduplicate_sorted_provider_rows(
     ) -> u32
         requires row_index <= sorted_rows.length
         requires output_count <= output_rows.length
-        terminates by sorted_rows.length - row_index
-    {
+        terminates by sorted_rows.length - row_index {
         transition row_index >= sorted_rows.length {
             true -> clamp_u64_to_u32(output_count),
             false -> {
@@ -88,8 +87,7 @@ public machine find_provider_requirement_partition(
     ) -> u64
         requires low <= high
         requires high <= sorted_rows.length
-        terminates by high - low
-    {
+        terminates by high - low {
         match low == high {
             true -> low,
             false -> {
@@ -131,8 +129,7 @@ public machine is_member_requirement_prepared(
     ) -> bool
         requires low <= high
         requires high <= sorted_prepared.length
-        terminates by high - low
-    {
+        terminates by high - low {
         match low == high {
             true -> false,
             false -> {

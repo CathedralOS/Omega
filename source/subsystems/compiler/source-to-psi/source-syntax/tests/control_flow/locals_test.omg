@@ -19,8 +19,7 @@ public trait LocalTests {
 machine check(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match ok {
         true -> {},
         false -> {
@@ -32,8 +31,7 @@ machine check(
 machine binding(
     statement: |flow|::StatementNode
 ) -> |flow|::TableLocalData
-    crashes? Trap
-{
+    crashes? Trap {
     transition statement {
         |flow|::StatementNode::LocalData { value } -> value,
         _ -> {
@@ -44,8 +42,7 @@ machine binding(
 
 public machine test_typed_locals_share_statement_and_expression_pages()
     satisfies LocalTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine f() { let x: u8 = 1; mutable y: u8; y = x; y }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.statements.count == 4 && file.roots.tables.type_references.count == 2);
@@ -64,8 +61,7 @@ public machine test_typed_locals_share_statement_and_expression_pages()
 
 public machine test_local_relevance_and_qualified_initializer()
     satisfies LocalTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine f() { let x[erased,]: @mutable T = v; mutable y[]: [u8; N] = [1,2]; }", @mutable file) in |syntax|::ParseResult::Complete);
     let x: |flow|::TableLocalData = binding(file.roots.tables.statements.statements[0]);
@@ -83,8 +79,7 @@ public machine test_local_relevance_and_qualified_initializer()
 
 public machine test_local_diagnostics_and_reuse()
     satisfies LocalTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     refusal(@mutable file, "machine f() { let (x, x) = data_pair; }", 22, 23, "pattern binding `x` is introduced more than once in this pattern");
     refusal(
@@ -142,8 +137,7 @@ public machine test_local_diagnostics_and_reuse()
         end: u64,
         message: @[u8]
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         match |syntax|::parse_text(source, file) {
             |syntax|::ParseResult::Parse { error } -> {
                 check(error.start == start && error.end == end);
@@ -161,8 +155,7 @@ public machine test_local_diagnostics_and_reuse()
 
 public machine test_failed_sequence_preserves_earlier_type_and_expression_handles()
     satisfies LocalTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine first() { let n: u8 = 1; }", @mutable file) in |syntax|::ParseResult::Complete);
     let source: @[u8] = "let y: Box<T> = v; mutable z: [u8; N] = ; }";
@@ -177,8 +170,7 @@ public machine test_failed_sequence_preserves_earlier_type_and_expression_handle
 
 public machine test_proof_output_selectors_keep_the_call_and_both_lanes()
     satisfies LocalTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "machine inspect() { let (result; proof: checked, proof: verified,) = |support|::produce(1; fact); let (; ok: accepted) = produce(); let (total;) = produce(); } use support.omg;";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -206,8 +198,7 @@ public machine test_proof_output_selectors_keep_the_call_and_both_lanes()
     machine outputs(
         node: |flow|::StatementNode
     ) -> |flow|::TableProofOutputBindingStatement
-        crashes? Trap
-    {
+        crashes? Trap {
         transition node {
             |flow|::StatementNode::ProofOutputBindingStatement { value } -> value,
             _ -> {
@@ -219,8 +210,7 @@ public machine test_proof_output_selectors_keep_the_call_and_both_lanes()
 
 public machine test_failed_proof_output_sequence_restores_selector_page()
     satisfies LocalTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine inspect() { let (result;) = produce(); }", @mutable file) in |syntax|::ParseResult::Complete);
     let before: u64 = file.roots.tables.expressions.count;
@@ -245,8 +235,7 @@ public machine test_failed_proof_output_sequence_restores_selector_page()
 
 public machine test_positional_pattern_retries_in_the_last_free_field()
     satisfies LocalTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let capacity: u64 = file.roots.tables.expressions.match_fields.length;
     let last: u32 = (capacity - 1) as u32;
@@ -271,8 +260,7 @@ public machine test_positional_pattern_retries_in_the_last_free_field()
 
 public machine test_positional_binding_captures_computed_subject_once()
     satisfies LocalTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "machine f() { let (x, _, y, ..) = make(1); x } machine g() { let (k,) = p; }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -314,8 +302,7 @@ public machine test_positional_binding_captures_computed_subject_once()
         node: |values|::ExpressionNode,
         position: u32
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         match node {
             |values|::ExpressionNode::Member { value } -> {
                 check(value.receiver.arena_index == 4 && value.member.owned_len == 0);
@@ -330,8 +317,7 @@ public machine test_positional_binding_captures_computed_subject_once()
 
 public machine test_named_patterns_compare_only_bound_names_in_the_current_pattern()
     satisfies LocalTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "machine inspect() { let { item } = first; let { item as _, ignored as _, items, entry as item } = second; }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -344,8 +330,7 @@ public machine test_named_patterns_compare_only_bound_names_in_the_current_patte
 
 public machine test_named_binding_keeps_type_and_projects_the_original_member()
     satisfies LocalTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "machine f() { let |lib|::Pair<u8> { a as x, b as _, c, .., } = record.pair; x } use lib.omg;";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -372,8 +357,7 @@ public machine test_named_binding_keeps_type_and_projects_the_original_member()
 
 public machine test_pattern_refusal_rewinds_only_the_new_sequence()
     satisfies LocalTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine f() { let (x,) = p; }", @mutable file) in |syntax|::ParseResult::Complete);
     let bytes: u64 = file.roots.tables.statements.generated_names.owned_len;
@@ -395,8 +379,7 @@ public machine test_pattern_refusal_rewinds_only_the_new_sequence()
 
 public machine test_record_pattern_around_a_block_keeps_separate_statement_lists()
     satisfies LocalTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "machine f() { let (a, b) = match x { _ -> { let { y } = pair; y } }; a }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -424,8 +407,7 @@ machine write_statements(
 ) -> u64
     requires offset <= bytes.length
     ensures result <= bytes.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0 {
         true -> offset,
         false -> {
@@ -437,8 +419,7 @@ machine write_statements(
 
 public machine test_statement_handles_across_machine_bodies()
     satisfies LocalTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine a() { 0; } machine b() { 1; }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.statements.count == 2 && file.roots.tables.statements.handle_count == 2);
@@ -466,8 +447,7 @@ public machine test_statement_handles_across_machine_bodies()
 
 public machine test_large_nested_block_keeps_its_own_statement_range()
     satisfies LocalTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     mutable source: [u8; 360];
     let first: u64 = |src|::append_bytes(@mutable source[..], 0, "machine f() { 0; transition x { _ -> {");
@@ -482,8 +462,7 @@ public machine test_large_nested_block_keeps_its_own_statement_range()
 
 public machine test_operator_span_at_the_end_of_the_expression_page()
     satisfies LocalTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine a() { 0; }", @mutable file) in |syntax|::ParseResult::Complete);
     let source: @[u8] = "1 + 2; }";

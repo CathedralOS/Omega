@@ -135,8 +135,7 @@ machine mark_recursive_fields_loop(
     requires field_len <= out_hypotheses.length - hyp_offset
     requires rec_count <= pos
     ensures result <= field_len
-    terminates by field_len - pos
-{
+    terminates by field_len - pos {
     match pos >= field_len {
         true -> rec_count,
         false -> {
@@ -166,8 +165,7 @@ machine finalize_hypothesis_indices_loop(
     requires pos <= field_len
     requires hyp_offset <= out_hypotheses.length
     requires field_len <= out_hypotheses.length - hyp_offset
-    terminates by field_len - pos
-{
+    terminates by field_len - pos {
     match pos >= field_len {
         true -> {},
         false -> {
@@ -196,8 +194,7 @@ machine emit_case_operands_loop(
     requires payload_arity <= arity
     requires op_start <= out_operands.length
     requires payload_arity <= out_operands.length - op_start
-    terminates by payload_arity - pos
-{
+    terminates by payload_arity - pos {
     match pos >= payload_arity {
         true -> {},
         false -> {
@@ -224,8 +221,7 @@ machine build_named_cases_loop(
     requires script_count <= out_cases.length
     requires hyp_cursor <= out_hypotheses.length
     requires op_cursor <= out_operands.length
-    terminates by script_count - pos
-{
+    terminates by script_count - pos {
     match pos >= script_count {
         true ->
             NamedCasesResult {

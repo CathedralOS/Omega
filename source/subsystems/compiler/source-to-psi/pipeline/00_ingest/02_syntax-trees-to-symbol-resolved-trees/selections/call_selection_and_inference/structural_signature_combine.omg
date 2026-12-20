@@ -165,8 +165,7 @@ machine contains_u32_step(
     idx: u64
 ) -> bool
     requires idx <= values.length
-    terminates by values.length - idx
-{
+    terminates by values.length - idx {
     match idx >= values.length {
         true -> false,
         false -> {
@@ -187,8 +186,7 @@ machine intersect_u32_step(
 ) -> u64
     requires idx <= left.length && out_len <= out.length
     ensures result <= out.length
-    terminates by left.length - idx
-{
+    terminates by left.length - idx {
     match idx >= left.length {
         true -> out_len,
         false -> {
@@ -216,8 +214,7 @@ machine copy_u32_step(
 ) -> u64
     requires idx <= src.length && idx <= out.length
     ensures result <= out.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     match idx >= src.length {
         true -> idx,
         false -> {
@@ -473,8 +470,7 @@ machine slices_u64_equal_step(
     idx: u64
 ) -> bool
     requires left.length == right.length && idx <= left.length
-    terminates by left.length - idx
-{
+    terminates by left.length - idx {
     match idx >= left.length {
         true -> true,
         false -> {
@@ -526,8 +522,7 @@ machine contains_postcondition_step(
     idx: u64
 ) -> bool
     requires len <= clauses.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx >= len {
         true -> false,
         false -> {
@@ -552,8 +547,7 @@ machine append_unique_postconditions_step(
     changed: bool
 ) -> PostconditionMergeOutcome
     requires idx <= incoming.length && out_len <= out.length
-    terminates by incoming.length - idx
-{
+    terminates by incoming.length - idx {
     match idx >= incoming.length {
         true -> PostconditionMergeOutcome { changed: changed, total_count: out_len },
         false -> {
@@ -581,8 +575,7 @@ machine copy_postconditions_step(
 ) -> u64
     requires idx <= src.length && idx <= out.length
     ensures result <= out.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     match idx >= src.length {
         true -> idx,
         false -> {
@@ -615,8 +608,7 @@ machine binders_kinds_match_step(
     idx: u64
 ) -> bool
     requires left.length == right.length && idx <= left.length
-    terminates by left.length - idx
-{
+    terminates by left.length - idx {
     match idx >= left.length {
         true -> true,
         false -> {
@@ -638,8 +630,7 @@ machine binders_pair_matches_step(
     idx: u64
 ) -> bool
     requires left.length == right.length && idx <= left.length
-    terminates by left.length - idx
-{
+    terminates by left.length - idx {
     match idx >= left.length {
         true -> false,
         false -> {
@@ -664,8 +655,7 @@ machine peel_alias_step(
 ) -> u64
     requires index < arena.length
     ensures result < arena.length
-    terminates by steps
-{
+    terminates by steps {
     match steps == 0u64 {
         true -> index,
         false -> {
@@ -696,8 +686,7 @@ machine compare_type_ref_step(
     steps: u64
 ) -> TypeCompareOutcome
     requires left_idx < arena.length && right_idx < arena.length && left_binders.length == right_binders.length
-    terminates by steps
-{
+    terminates by steps {
     match steps == 0u64 {
         true -> TypeCompareOutcome::DeferredOrUnsupported,
         false -> {

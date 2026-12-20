@@ -137,8 +137,7 @@ machine inst_defines_vreg_loop(
 ) -> bool
     requires op_index <= op_end
     requires op_end <= operands.length
-    terminates by op_end - op_index
-{
+    terminates by op_end - op_index {
     transition op_index >= op_end {
         true -> false,
         _ -> {
@@ -158,8 +157,7 @@ machine last_def_before_loop(
     cursor: u64
 ) -> u64
     requires cursor <= insts.length
-    terminates by cursor
-{
+    terminates by cursor {
     transition cursor == 0u64 {
         true -> insts.length,
         _ -> {
@@ -233,8 +231,7 @@ machine base_redefined_in_window(
 ) -> bool
     requires inst_index <= end
     requires end <= insts.length
-    terminates by end - inst_index
-{
+    terminates by end - inst_index {
     transition inst_index >= end {
         true -> false,
         _ -> {
@@ -343,8 +340,7 @@ machine admit_address_fold_producer(
     requires producer_index < consumer_index
     requires consumer_index < insts.length
     requires operands.length >= 2u64
-    requires p_start <= operands.length - 2u64
-{
+    requires p_start <= operands.length - 2u64 {
     let p0: AfOperand = operands[p_start];
     let p1: AfOperand = operands[p_start + 1u64];
     let p_ok: bool = !prod.is_normalized_foreign_call && prod.kind == KIND_ADDRESS_OFFSET && prod.operands_len == 2u32 && p0.operand == 0u16 && p0.access == ACCESS_USE

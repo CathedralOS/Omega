@@ -48,8 +48,7 @@ machine clear_bool_flags_loop(
     flag_index: u64
 )
     requires flag_index <= flags.length
-    terminates by flags.length - flag_index
-{
+    terminates by flags.length - flag_index {
     transition flag_index < flags.length {
         false -> {},
         true -> {
@@ -68,8 +67,7 @@ machine subtree_has_generic_call_loop(
     requires call_offset <= subtree_calls.length
     requires call_count <= subtree_calls.length - call_offset
     requires call_index <= call_count
-    terminates by call_count - call_index
-{
+    terminates by call_count - call_index {
     transition call_index < call_count {
         false -> false,
         true ->
@@ -93,8 +91,7 @@ machine prescan_candidate_roots_loop(
     requires type_reference_index <= type_reference_count, type_reference_count <= type_references.length
     requires candidate_count <= type_reference_index
     ensures result <= type_reference_count
-    terminates by type_reference_count - type_reference_index
-{
+    terminates by type_reference_count - type_reference_index {
     transition type_reference_index < type_reference_count {
         false -> candidate_count,
         true -> {
@@ -151,8 +148,7 @@ machine emit_root_generic_calls_loop(
     requires call_index <= call_count
     requires site_count.written_count <= sites_out.length
     ensures result.written_count <= sites_out.length
-    terminates by call_count - call_index
-{
+    terminates by call_count - call_index {
     transition call_index < call_count {
         false -> site_count,
         true -> {
@@ -200,8 +196,7 @@ machine scan_authored_occurrences_loop(
     requires occurrence_index <= occurrence_count, occurrence_count <= occurrences.length
     requires site_count.written_count <= sites_out.length
     ensures result.output_counts.written_count <= sites_out.length
-    terminates by occurrence_count - occurrence_index
-{
+    terminates by occurrence_count - occurrence_index {
     transition occurrence_index < occurrence_count && visited_count < expected_roots {
         false -> TypeExpressionScanSummary {
                 candidate_root_count: expected_roots,
@@ -328,8 +323,7 @@ public machine collect_type_expression_call_sites(
 ) -> TypeExpressionScanSummary
     requires type_reference_count <= type_references.length
     requires occurrence_count <= occurrences.length
-    ensures result.output_counts.written_count <= sites_out.length
-{
+    ensures result.output_counts.written_count <= sites_out.length {
     clear_bool_flags_loop(checked_roots, 0u64);
     clear_bool_flags_loop(candidate_roots, 0u64);
     let candidate_count: u64 = prescan_candidate_roots_loop(

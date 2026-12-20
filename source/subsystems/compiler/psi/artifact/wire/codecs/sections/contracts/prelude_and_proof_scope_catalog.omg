@@ -403,8 +403,7 @@ machine read_string_list_stream(
         bytes: @[u8],
         remaining_items: u64
     ) -> u8
-        terminates by remaining_items
-    {
+        terminates by remaining_items {
         match remaining_items == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -424,8 +423,7 @@ machine digest_slice_is_nonzero(
     byte_index: u64
 ) -> bool
     requires byte_index <= 32u64
-    terminates by 32u64 - byte_index
-{
+    terminates by 32u64 - byte_index {
     transition {
         byte_index == 32u64 -> false,
         start > bytes.length || byte_index >= bytes.length - start -> false,
@@ -441,8 +439,7 @@ machine digest_slices_equal(
     byte_index: u64
 ) -> bool
     requires byte_index <= 32u64
-    terminates by 32u64 - byte_index
-{
+    terminates by 32u64 - byte_index {
     transition {
         byte_index == 32u64 -> true,
         first_start > bytes.length || second_start > bytes.length -> false,
@@ -550,8 +547,7 @@ machine read_sequence(
         remaining_ids: u64,
         previous_id: u64
     ) -> u8
-        terminates by remaining_ids
-    {
+        terminates by remaining_ids {
         match remaining_ids == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -602,8 +598,7 @@ machine find_association(
     owner: u32,
     target: CallableRef
 ) -> Association
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0 {
         true -> Association::Missing,
         false -> {
@@ -725,8 +720,7 @@ machine read_canonical_bigint(
         remaining_words: u64,
         last_word: u64
     ) -> u8
-        terminates by remaining_words
-    {
+        terminates by remaining_words {
         match remaining_words == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -764,8 +758,7 @@ machine bigint_less_or_equal(
         remaining_words: u64,
         both_negative: bool
     ) -> bool
-        terminates by remaining_words
-    {
+        terminates by remaining_words {
         match remaining_words == 0u64 {
             true -> true,
             false -> {
@@ -906,8 +899,7 @@ machine decode_machine_declaration_stream(
         parameter_count: u64
     ) -> u8
         requires parameter_index <= parameter_count
-        terminates by parameter_count - parameter_index
-    {
+        terminates by parameter_count - parameter_index {
         match parameter_index == parameter_count {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -997,8 +989,7 @@ machine decode_math_level_prefix(
         pending_operands: u64,
         remaining_bytes: u64
     ) -> u8
-        terminates by remaining_bytes
-    {
+        terminates by remaining_bytes {
         transition {
             pending_operands == 0u64 -> |codec|::CODEC_OK,
             remaining_bytes == 0u64 -> |codec|::CODEC_ERR_UNEXPECTED_END,
@@ -1179,8 +1170,7 @@ machine decode_mathematical_proof_evidence_slice(
         node_count: u64,
         remaining_roots: u64
     ) -> u8
-        terminates by remaining_roots
-    {
+        terminates by remaining_roots {
         match remaining_roots == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -1198,8 +1188,7 @@ machine decode_mathematical_proof_evidence_slice(
         bytes: @[u8],
         remaining_levels: u64
     ) -> u8
-        terminates by remaining_levels
-    {
+        terminates by remaining_levels {
         match remaining_levels == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -1220,8 +1209,7 @@ machine decode_mathematical_proof_evidence_slice(
         tracker: @mutable MathTwoRowTracker
     ) -> u8
         requires node_index <= node_count
-        terminates by node_count - node_index
-    {
+        terminates by node_count - node_index {
         match node_index == node_count {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -1290,8 +1278,7 @@ machine decode_mathematical_proof_evidence_slice(
         node_count: u64,
         remaining_declarations: u64
     ) -> u8
-        terminates by remaining_declarations
-    {
+        terminates by remaining_declarations {
         match remaining_declarations == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -1336,8 +1323,7 @@ machine decode_mathematical_proof_evidence_slice(
         bytes: @[u8],
         remaining_items: u64
     ) -> u8
-        terminates by remaining_items
-    {
+        terminates by remaining_items {
         match remaining_items == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -1386,8 +1372,7 @@ machine decode_theorem_instantiation_list(
         bytes: @[u8],
         remaining_items: u64
     ) -> u8
-        terminates by remaining_items
-    {
+        terminates by remaining_items {
         match remaining_items == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -1436,8 +1421,7 @@ machine decode_theorem_hypothesis(
         bytes: @[u8],
         remaining_items: u64
     ) -> u8
-        terminates by remaining_items
-    {
+        terminates by remaining_items {
         match remaining_items == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -1463,8 +1447,7 @@ machine decode_theorem_hypothesis(
         bytes: @[u8],
         remaining_items: u64
     ) -> u8
-        terminates by remaining_items
-    {
+        terminates by remaining_items {
         match remaining_items == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -1508,8 +1491,7 @@ public machine decode_theorem_parameters(
         bytes: @[u8],
         remaining_items: u64
     ) -> u8
-        terminates by remaining_items
-    {
+        terminates by remaining_items {
         match remaining_items == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -1543,8 +1525,7 @@ public machine decode_theorem_parameters(
         bytes: @[u8],
         remaining_items: u64
     ) -> u8
-        terminates by remaining_items
-    {
+        terminates by remaining_items {
         match remaining_items == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -1595,8 +1576,7 @@ public machine decode_theorem_applications(
         bytes: @[u8],
         remaining_items: u64
     ) -> u8
-        terminates by remaining_items
-    {
+        terminates by remaining_items {
         match remaining_items == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -1614,8 +1594,7 @@ public machine decode_theorem_applications(
         bytes: @[u8],
         remaining_items: u64
     ) -> u8
-        terminates by remaining_items
-    {
+        terminates by remaining_items {
         match remaining_items == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -1700,8 +1679,7 @@ public machine decode_theorem_citations(
         bytes: @[u8],
         remaining_items: u64
     ) -> u8
-        terminates by remaining_items
-    {
+        terminates by remaining_items {
         match remaining_items == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -1769,8 +1747,7 @@ public machine decode_indexed_theorems(
         has_previous: bool,
         previous_value: u32
     ) -> u8
-        terminates by remaining_items
-    {
+        terminates by remaining_items {
         match remaining_items == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -1791,8 +1768,7 @@ public machine decode_indexed_theorems(
         param_types_scratch: @mutable [u32],
         remaining_items: u64
     ) -> u8
-        terminates by remaining_items
-    {
+        terminates by remaining_items {
         match remaining_items == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -1863,8 +1839,7 @@ public machine decode_mathematical_carriers(
         identity_count: u64,
         remaining_items: u64
     ) -> u8
-        terminates by remaining_items
-    {
+        terminates by remaining_items {
         match remaining_items == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -1938,8 +1913,7 @@ public machine decode_identity_formations(
         bytes: @[u8],
         remaining_items: u64
     ) -> u8
-        terminates by remaining_items
-    {
+        terminates by remaining_items {
         match remaining_items == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -1963,8 +1937,7 @@ public machine decode_identity_formations(
         identity_count: u64,
         remaining_items: u64
     ) -> u8
-        terminates by remaining_items
-    {
+        terminates by remaining_items {
         match remaining_items == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -1986,8 +1959,7 @@ public machine decode_identity_formations(
         previous_declaration: u32,
         tracker: @mutable DeclarationMaxTracker
     ) -> u8
-        terminates by remaining_rows
-    {
+        terminates by remaining_rows {
         match remaining_rows == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -2054,8 +2026,7 @@ machine decode_operand_structural_path_stream(
         identity_count: u64,
         remaining_segments: u64
     ) -> u8
-        terminates by remaining_segments
-    {
+        terminates by remaining_segments {
         match remaining_segments == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -2195,8 +2166,7 @@ machine decode_domain_access_policy(
         identity_count: u64,
         remaining_callers: u64
     ) -> u8
-        terminates by remaining_callers
-    {
+        terminates by remaining_callers {
         match remaining_callers == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -2260,8 +2230,7 @@ machine decode_domain_access_policy(
         identity_count: u64,
         remaining_rules: u64
     ) -> u8
-        terminates by remaining_rules
-    {
+        terminates by remaining_rules {
         match remaining_rules == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -2284,8 +2253,7 @@ machine decode_domain_access_policy(
         remaining_flags: u64,
         any_set: bool
     ) -> |wire|::ReadBoolResult
-        terminates by remaining_flags
-    {
+        terminates by remaining_flags {
         match remaining_flags == 0u64 {
             true -> |wire|::ReadBoolResult { status: |codec|::CODEC_OK, value: any_set },
             false -> {
@@ -2365,8 +2333,7 @@ machine decode_domain_access_policy(
         identity_count: u64,
         remaining_rows: u64
     ) -> u8
-        terminates by remaining_rows
-    {
+        terminates by remaining_rows {
         match remaining_rows == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -2534,8 +2501,7 @@ public machine decode_scalar_qualifications(
         prev_decl: u32,
         prev_ident: u32
     ) -> u8
-        terminates by remaining_routes
-    {
+        terminates by remaining_routes {
         match remaining_routes == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -2582,8 +2548,7 @@ public machine decode_scalar_qualifications(
         has_previous: bool,
         previous_domain_id: u64
     ) -> u8
-        terminates by remaining_domains
-    {
+        terminates by remaining_domains {
         match remaining_domains == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -2688,8 +2653,7 @@ public machine decode_scalar_qualifications(
         prev_tag: u8,
         prev_route: u32
     ) -> u8
-        terminates by remaining_origins
-    {
+        terminates by remaining_origins {
         match remaining_origins == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -2723,8 +2687,7 @@ public machine decode_scalar_qualifications(
         prev_edge: u64,
         prev_domain: u64
     ) -> u8
-        terminates by remaining_returns
-    {
+        terminates by remaining_returns {
         match remaining_returns == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -2786,8 +2749,7 @@ public machine decode_scalar_qualifications(
         has_previous: bool,
         previous_set_id: u64
     ) -> u8
-        terminates by remaining_sets
-    {
+        terminates by remaining_sets {
         match remaining_sets == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -2825,8 +2787,7 @@ public machine decode_scalar_qualifications(
         has_previous: bool,
         previous_key_id: u64
     ) -> u8
-        terminates by remaining_rows
-    {
+        terminates by remaining_rows {
         match remaining_rows == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -2867,8 +2828,7 @@ public machine decode_scalar_qualifications(
         prev_edge: u64,
         prev_ordinal: u32
     ) -> u8
-        terminates by remaining_coercions
-    {
+        terminates by remaining_coercions {
         match remaining_coercions == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -2891,8 +2851,7 @@ public machine decode_scalar_qualifications(
         prev_machine: u64,
         prev_param: u64
     ) -> u8
-        terminates by remaining_ranges
-    {
+        terminates by remaining_ranges {
         match remaining_ranges == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -2932,8 +2891,7 @@ public machine decode_scalar_qualifications(
         prev_machine: u64,
         prev_param: u64
     ) -> u8
-        terminates by remaining_ranges
-    {
+        terminates by remaining_ranges {
         match remaining_ranges == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -3045,8 +3003,7 @@ public machine decode_quotient_catalog(
         bytes: @[u8],
         remaining_items: u64
     ) -> u8
-        terminates by remaining_items
-    {
+        terminates by remaining_items {
         match remaining_items == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -3065,8 +3022,7 @@ public machine decode_quotient_catalog(
         identity_count: u64,
         remaining_items: u64
     ) -> u8
-        terminates by remaining_items
-    {
+        terminates by remaining_items {
         match remaining_items == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -3100,8 +3056,7 @@ public machine decode_quotient_catalog(
         bytes: @[u8],
         remaining_items: u64
     ) -> u8
-        terminates by remaining_items
-    {
+        terminates by remaining_items {
         match remaining_items == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -3139,8 +3094,7 @@ public machine decode_quotient_catalog(
         bytes: @[u8],
         remaining_items: u64
     ) -> u8
-        terminates by remaining_items
-    {
+        terminates by remaining_items {
         match remaining_items == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -3235,8 +3189,7 @@ public machine decode_folded_constants(
         identity_count: u64,
         remaining_items: u64
     ) -> u8
-        terminates by remaining_items
-    {
+        terminates by remaining_items {
         match remaining_items == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -3496,8 +3449,7 @@ public machine decode_proof_scope(
         allow_zero: bool,
         remaining_items: u64
     ) -> u8
-        terminates by remaining_items
-    {
+        terminates by remaining_items {
         match remaining_items == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -3533,8 +3485,7 @@ public machine decode_proof_scope(
         remaining_decls: u64,
         header_callable: u32
     ) -> u8
-        terminates by remaining_decls
-    {
+        terminates by remaining_decls {
         match remaining_decls == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -3580,8 +3531,7 @@ public machine decode_proof_scope(
         bytes: @[u8],
         remaining_requests: u64
     ) -> u8
-        terminates by remaining_requests
-    {
+        terminates by remaining_requests {
         match remaining_requests == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -3673,8 +3623,7 @@ public machine decode_proof_scope(
         identity_count: u64,
         remaining_targets: u64
     ) -> u8
-        terminates by remaining_targets
-    {
+        terminates by remaining_targets {
         match remaining_targets == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -3710,8 +3659,7 @@ public machine decode_proof_scope(
         remaining_headers: u64,
         previous_decl: u32
     ) -> u8
-        terminates by remaining_headers
-    {
+        terminates by remaining_headers {
         match remaining_headers == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -3810,8 +3758,7 @@ public machine decode_proof_scope(
         seen: @mutable AssociationIndex
     ) -> u8
         requires index <= count
-        terminates by count - index
-    {
+        terminates by count - index {
         transition index == count {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -3854,8 +3801,7 @@ public machine decode_proof_scope(
         first: u64,
         remaining: u64
     ) -> u8
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             first == 0 -> |codec|::CODEC_OK,
             remaining == 0 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
@@ -3885,8 +3831,7 @@ public machine decode_proof_scope(
         remaining_machines: u64,
         owners: @mutable ProofMachineOwners
     ) -> u8
-        terminates by remaining_machines
-    {
+        terminates by remaining_machines {
         match remaining_machines == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -3922,8 +3867,7 @@ public machine decode_proof_scope(
         decl_count: u64,
         remaining_items: u64
     ) -> u8
-        terminates by remaining_items
-    {
+        terminates by remaining_items {
         match remaining_items == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -3950,8 +3894,7 @@ public machine decode_proof_scope(
         decl_count: u64,
         remaining_items: u64
     ) -> u8
-        terminates by remaining_items
-    {
+        terminates by remaining_items {
         match remaining_items == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -3990,8 +3933,7 @@ public machine decode_proof_scope(
         stack: @mutable |term_table|::TermTableStack,
         remaining_rows: u32
     ) -> u8
-        terminates by remaining_rows
-    {
+        terminates by remaining_rows {
         match remaining_rows == 0u32 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -4026,8 +3968,7 @@ public machine decode_proof_scope(
         decl_count: u64,
         remaining_calls: u64
     ) -> u8
-        terminates by remaining_calls
-    {
+        terminates by remaining_calls {
         match remaining_calls == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -4063,8 +4004,7 @@ public machine decode_proof_scope(
         remaining_summaries: u64,
         owners: @mutable ProofMachineOwners
     ) -> u8
-        terminates by remaining_summaries
-    {
+        terminates by remaining_summaries {
         match remaining_summaries == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -4096,8 +4036,7 @@ public machine decode_proof_scope(
         decl_count: u64,
         remaining_calls: u64
     ) -> u8
-        terminates by remaining_calls
-    {
+        terminates by remaining_calls {
         match remaining_calls == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -4124,8 +4063,7 @@ public machine decode_proof_scope(
         decl_count: u64,
         remaining_components: u64
     ) -> u8
-        terminates by remaining_components
-    {
+        terminates by remaining_components {
         match remaining_components == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -4214,8 +4152,7 @@ public machine decode_scalar_applications(
         bytes: @[u8],
         remaining_items: u64
     ) -> u8
-        terminates by remaining_items
-    {
+        terminates by remaining_items {
         match remaining_items == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -4317,8 +4254,7 @@ public machine decode_scalar_applications(
         remaining_steps: u64,
         stack_depth: u64
     ) -> u8
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         match remaining_steps == 0u64 {
             true ->
                 match stack_depth == 1u64 {
@@ -4366,8 +4302,7 @@ public machine decode_scalar_applications(
         bytes: @[u8],
         remaining_ranges: u64
     ) -> u8
-        terminates by remaining_ranges
-    {
+        terminates by remaining_ranges {
         match remaining_ranges == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -4421,8 +4356,7 @@ public machine decode_scalar_applications(
         node_is_boolean: @mutable [bool]
     ) -> u8
         requires node_index <= node_count && node_is_boolean.length >= PREDICATE_KIND_CAP
-        terminates by node_count - node_index
-    {
+        terminates by node_count - node_index {
         match node_index == node_count {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -4560,8 +4494,7 @@ public machine decode_scalar_applications(
         bytes: @[u8],
         remaining_predicates: u64
     ) -> u8
-        terminates by remaining_predicates
-    {
+        terminates by remaining_predicates {
         match remaining_predicates == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -4604,8 +4537,7 @@ public machine decode_scalar_applications(
         bytes: @[u8],
         remaining_completions: u64
     ) -> u8
-        terminates by remaining_completions
-    {
+        terminates by remaining_completions {
         match remaining_completions == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {

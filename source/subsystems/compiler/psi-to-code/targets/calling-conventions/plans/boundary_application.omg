@@ -189,8 +189,7 @@ machine has_duplicate_id(
     i: u64
 ) -> bool
     requires len <= params.length && i <= len
-    terminates by len - i
-{
+    terminates by len - i {
     transition i < len {
         true -> {
             transition params[i].identity == needle {
@@ -246,8 +245,7 @@ public machine close_native_parameter_telescope(
         i: u64
     ) -> u8
         requires src.length <= dst.length && i <= src.length
-        terminates by src.length - i
-    {
+        terminates by src.length - i {
         transition i < src.length {
             true -> {
                 let p: NativeParamGeometry = src[i];
@@ -273,8 +271,7 @@ public machine close_native_parameter_telescope(
         i: u64
     ) -> u8
         requires base <= dst.length && cbs.length <= dst.length - base && i <= cbs.length
-        terminates by cbs.length - i
-    {
+        terminates by cbs.length - i {
         transition i < cbs.length {
             true -> {
                 let cb: DirectCallbackInput = cbs[i];
@@ -298,8 +295,7 @@ public machine close_native_parameter_telescope(
         geometry_index: u64
     ) -> bool
         requires len <= arr.length && geometry_index >= 1u64 && geometry_index <= len
-        terminates by len - geometry_index
-    {
+        terminates by len - geometry_index {
         transition geometry_index < len {
             true ->
                 match arr[geometry_index - 1u64].native_ordinal <= arr[geometry_index].native_ordinal {
@@ -316,8 +312,7 @@ public machine close_native_parameter_telescope(
         heap_len: u64
     )
         requires heap_len <= arr.length && root < heap_len
-        terminates by heap_len - root
-    {
+        terminates by heap_len - root {
         let tail_count: u64 = heap_len - root;
         transition tail_count > root + 1u64 {
             true -> {
@@ -353,8 +348,7 @@ public machine close_native_parameter_telescope(
         remaining: u64
     )
         requires len <= arr.length && remaining <= len
-        terminates by remaining
-    {
+        terminates by remaining {
         match remaining == 0u64 {
             true -> {},
             _ -> {
@@ -370,8 +364,7 @@ public machine close_native_parameter_telescope(
         heap_len: u64
     )
         requires heap_len <= arr.length
-        terminates by heap_len
-    {
+        terminates by heap_len {
         match heap_len <= 1u64 {
             true -> {},
             _ -> {
@@ -389,8 +382,7 @@ public machine close_native_parameter_telescope(
         arr: @mutable [NativeParamGeometry],
         len: u64
     )
-        requires len <= arr.length
-    {
+        requires len <= arr.length {
         transition len > 1u64 && !is_ordinals_sorted(@arr[..], len, 1u64) {
             true -> {
                 heapify_ordinals(arr, len, len / 2u64);
@@ -406,8 +398,7 @@ public machine close_native_parameter_telescope(
         i: u64
     ) -> u8
         requires len <= arr.length && i <= len
-        terminates by len - i
-    {
+        terminates by len - i {
         transition i < len {
             true -> {
                 transition (arr[i].native_ordinal as u64) != i {
@@ -434,8 +425,7 @@ public machine extract_direct_callback_demands(
         w: u64
     ) -> u64
         requires i <= ps.length && w <= out.length
-        terminates by ps.length - i
-    {
+        terminates by ps.length - i {
         transition i < ps.length {
             true -> {
                 let p: NativeParamGeometry = ps[i];
@@ -461,8 +451,7 @@ machine clear_bools(
     i: u64
 )
     requires len <= buf.length && i <= len
-    terminates by len - i
-{
+    terminates by len - i {
     transition i < len {
         true -> {
             buf[i] = false;
@@ -481,8 +470,7 @@ machine has_false_bool(
     i: u64
 ) -> bool
     requires len <= buf.length && i <= len
-    terminates by len - i
-{
+    terminates by len - i {
     transition i < len {
         true -> {
             transition !buf[i] {
@@ -503,8 +491,7 @@ public machine validate_native_call_projection(
     dispatch_only_formal: u32,
     semantic_seen: @mutable [bool]
 ) -> NativeCallProjectionInfo
-    requires semantic_param_count <= semantic_seen.length
-{
+    requires semantic_param_count <= semantic_seen.length {
     transition has_dispatch_only && (dispatch_only_formal as u64) >= semantic_param_count {
         true ->
             NativeCallProjectionInfo {
@@ -530,8 +517,7 @@ public machine validate_native_call_projection(
         disp_native: u64
     ) -> NativeCallProjectionInfo
         requires sem_cnt <= seen.length && i <= ps.length
-        terminates by ps.length - i
-    {
+        terminates by ps.length - i {
         transition i < ps.length {
             true -> {
                 let p: NativeParamGeometry = ps[i];
@@ -617,8 +603,7 @@ public machine projection_operand_for_formal(
         i: u64
     ) -> |voc|::OptU32
         requires i <= ps.length
-        terminates by ps.length - i
-    {
+        terminates by ps.length - i {
         transition i < ps.length {
             true -> {
                 let p: NativeParamGeometry = ps[i];
@@ -670,8 +655,7 @@ public machine project_foreign_scalar_parameters(
     requires plan_param_count <= native_seen.length
         && plan_param_count <= out_has_scalar.length
         && plan_param_count <= out_scalar_tag.length
-        && formals.length <= scalar_seen.length
-{
+        && formals.length <= scalar_seen.length {
     transition rows.length != plan_param_count {
         true -> BA_ERR_SCALAR_COUNT_MISMATCH,
         _ -> {
@@ -697,8 +681,7 @@ public machine project_foreign_scalar_parameters(
         i: u64
     ) -> |tl|::OptU64Idx
         requires i <= fs.length
-        terminates by fs.length - i
-    {
+        terminates by fs.length - i {
         transition i < fs.length {
             true -> {
                 transition fs[i].formal_ordinal == target {
@@ -722,8 +705,7 @@ public machine project_foreign_scalar_parameters(
         i: u64
     ) -> u8
         requires cnt <= nseen.length && cnt <= ohas.length && cnt <= otag.length && fs.length <= sseen.length && i <= rs.length
-        terminates by rs.length - i
-    {
+        terminates by rs.length - i {
         transition i < rs.length {
             true -> {
                 let row: NativeParamGeometry = rs[i];
@@ -808,8 +790,7 @@ machine byte_ranges_eq(
         i: u64
     ) -> bool
         requires sa <= bs.length && sb <= bs.length && len <= bs.length - sa && len <= bs.length - sb && i <= len
-        terminates by len - i
-    {
+        terminates by len - i {
         transition i < len {
             true -> {
                 transition bs[sa + i] != bs[sb + i] {
@@ -910,8 +891,7 @@ public machine validate_callback_layout_path(
         i: u64
     ) -> bool
         requires len <= s.length && i <= len
-        terminates by len - i
-    {
+        terminates by len - i {
         transition i < len {
             true -> {
                 transition byte_ranges_eq(bs, s[i], needle) {
@@ -931,8 +911,7 @@ public machine validate_callback_layout_path(
         i: u64
     ) -> bool
         requires len <= a.length && b_start <= b.length && len <= b.length - b_start && i <= len
-        terminates by len - i
-    {
+        terminates by len - i {
         transition i < len {
             true -> {
                 transition a[i] != b[b_start + i] {
@@ -971,8 +950,7 @@ public machine validate_callback_layout_path(
             && bpath.length == 33u64
             && seen_len == i + 1u64
             && plen == i
-        terminates by fs.length - i
-    {
+        terminates by fs.length - i {
         transition i < fs.length {
             true -> {
                 let f: CallbackInlineFieldGeom = fs[i];
@@ -1072,8 +1050,7 @@ public machine validate_opaque_applications(
         j: u64
     ) -> bool
         requires j <= rs.length
-        terminates by rs.length - j
-    {
+        terminates by rs.length - j {
         transition j < rs.length {
             true -> {
                 transition opaque_row_eq(rs[j], target) {
@@ -1091,8 +1068,7 @@ public machine validate_opaque_applications(
         i: u64
     ) -> u8
         requires i <= rs.length
-        terminates by rs.length - i
-    {
+        terminates by rs.length - i {
         transition i < rs.length {
             true -> {
                 let r: OpaqueApplicationRow = rs[i];
@@ -1132,8 +1108,7 @@ public machine validate_callback_bindings(
         j: u64
     ) -> bool
         requires pos <= bs.length && j <= pos
-        terminates by pos - j
-    {
+        terminates by pos - j {
         transition j < pos {
             true -> {
                 let p: CallbackBindingRow = bs[j];
@@ -1152,8 +1127,7 @@ public machine validate_callback_bindings(
         i: u64
     ) -> u8
         requires i <= bs.length
-        terminates by bs.length - i
-    {
+        terminates by bs.length - i {
         transition i < bs.length {
             true -> {
                 let b: CallbackBindingRow = bs[i];
@@ -1182,8 +1156,7 @@ public machine validate_callback_bindings(
         acc: u64
     ) -> u64
         requires i <= ctx.length && acc <= i
-        terminates by ctx.length - i
-    {
+        terminates by ctx.length - i {
         transition i < ctx.length {
             true -> {
                 let c: |cm|::CallbackBinderRequirement = ctx[i];
@@ -1203,8 +1176,7 @@ public machine validate_callback_bindings(
         i: u64
     ) -> u8
         requires i <= bs.length
-        terminates by bs.length - i
-    {
+        terminates by bs.length - i {
         transition i < bs.length {
             true -> {
                 let b: CallbackBindingRow = bs[i];
@@ -1249,8 +1221,7 @@ public machine validate_candidate_parameter_shapes(
         w: u64
     ) -> CandidateParamResult
         requires i <= nps.length && w <= out.length
-        terminates by nps.length - i
-    {
+        terminates by nps.length - i {
         transition i < nps.length {
             true -> {
                 let p: NativeParamGeometry = nps[i];

@@ -41,8 +41,7 @@ machine copy_rule_bytes(
 ) -> RuleWriteResult
     requires offset <= output.length
     ensures result.written_length <= output.length
-    reaches none
-{
+    reaches none {
     let written: |cb|::WriteResult = |cb|::write_bytes(output, offset, source);
     match written.ok && written.next_pos <= output.length {
         true -> RuleWriteResult { ok: true, written_length: written.next_pos },
@@ -57,8 +56,7 @@ public machine write_rewrite_rule_name(
 ) -> RuleWriteResult
     requires offset <= output.length
     ensures result.written_length <= output.length
-    reaches none
-{
+    reaches none {
     match rule {
         0u8 -> copy_rule_bytes(@NAME_REDUNDANT_CALL_MARKERS[..], output, offset),
         1u8 -> copy_rule_bytes(@NAME_REDUNDANT_TERMINATES[..], output, offset),
@@ -75,8 +73,7 @@ public machine write_rewrite_rule_description(
 ) -> RuleWriteResult
     requires offset <= output.length
     ensures result.written_length <= output.length
-    reaches none
-{
+    reaches none {
     match rule {
         0u8 -> copy_rule_bytes(@DESC_REDUNDANT_CALL_MARKERS[..], output, offset),
         1u8 -> copy_rule_bytes(@DESC_REDUNDANT_TERMINATES[..], output, offset),
@@ -90,8 +87,7 @@ public machine write_rewrite_rule_roster_help(
     output: @mutable [u8]
 ) -> RuleWriteResult
     ensures result.written_length <= output.length
-    reaches none
-{
+    reaches none {
     let header_res: RuleWriteResult = copy_rule_bytes(@ROSTER_HEADER[..], output, 0u64);
     transition !header_res.ok {
         true -> header_res,
@@ -106,8 +102,7 @@ public machine write_rewrite_rule_roster_help(
         requires offset <= output.length && rule_index <= 4u8
         ensures result.written_length <= output.length
         reaches none
-        terminates by 4u8 - rule_index
-    {
+        terminates by 4u8 - rule_index {
         transition rule_index < 4u8 {
             true -> {
                 let indent_res: RuleWriteResult = copy_rule_bytes(@ROSTER_INDENT[..], output, offset);
@@ -143,24 +138,21 @@ machine rule_bytes_equal(
     left: @[u8],
     right: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     |st|::source_bytes_eq(left, |st|::SourceByteRange { start: 0u64, end: left.length }, right, |st|::SourceByteRange { start: 0u64, end: right.length })
 }
 
 public machine rewrite_rule_is_valid(
     rule: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     rule <= RULE_REDUNDANT_INVOKES
 }
 
 public machine rewrite_rule_from_name(
     name: @[u8]
 ) -> u8
-    reaches none
-{
+    reaches none {
     transition rule_bytes_equal(name, @NAME_REDUNDANT_CALL_MARKERS[..]) {
         true -> RULE_REDUNDANT_CALL_MARKERS,
         _ -> {

@@ -30,8 +30,7 @@ machine is_dense_ids_loop(
     slot_index: u64
 ) -> bool
     requires slot_index <= ids.length
-    terminates by ids.length - slot_index
-{
+    terminates by ids.length - slot_index {
     match slot_index >= ids.length {
         true -> true,
         false ->
@@ -68,8 +67,7 @@ machine block_slot_linear(
     slot_index: u64
 ) -> SlotLookup
     requires slot_index <= ids.length
-    terminates by ids.length - slot_index
-{
+    terminates by ids.length - slot_index {
     match slot_index >= ids.length {
         true -> SlotLookup { found: false, slot: 0u64 },
         false ->
@@ -109,8 +107,7 @@ public machine analyze_block_graph(
     requires block_ids.length <= unsafe_block.length
     requires block_ids.length <= visits.length
     requires edges.length <= successors.length
-    requires edges.length <= 18446744073709551615u64 - block_ids.length
-{
+    requires edges.length <= 18446744073709551615u64 - block_ids.length {
     let dense: bool = is_dense_block_ids(block_ids);
     reset_blocks(visits, in_cycle, unsafe_block, block_ids.length, 0u64);
     let all_known: bool = index_edges(block_ids, dense, edges, visits, successors, in_cycle, unsafe_block, 0u64, true);
@@ -128,8 +125,7 @@ machine reset_blocks(
 )
     requires count <= visits.length && count <= in_cycle.length && count <= unsafe_block.length
     requires slot <= count
-    terminates by count - slot
-{
+    terminates by count - slot {
     transition slot < count {
         true -> {
             visits[slot] = BlockVisit {
@@ -160,8 +156,7 @@ machine index_edges(
 ) -> bool
     requires block_ids.length <= visits.length && block_ids.length <= in_cycle.length && block_ids.length <= unsafe_block.length
     requires edge_index <= edges.length && edges.length <= successors.length
-    terminates by edges.length - edge_index
-{
+    terminates by edges.length - edge_index {
     transition edge_index < edges.length {
         true -> {
             let edge: FlowEdgeSpec = edges[edge_index];
@@ -218,8 +213,7 @@ machine finish_component(
     multiple: bool,
     remaining: u64
 ) -> u64
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 && head > 0u64 && head <= visits.length && head <= in_cycle.length {
         true -> {
             let member: u64 = head - 1u64;
@@ -246,8 +240,7 @@ machine visit_blocks(
     discovery: u64,
     steps: u64
 )
-    terminates by steps
-{
+    terminates by steps {
     transition current > 0u64 && current <= visits.length && steps > 0u64 {
         true -> {
             let block: u64 = current - 1u64;
@@ -327,8 +320,7 @@ machine mark_block_cycles(
     steps: u64
 )
     requires start <= count && count <= visits.length
-    terminates by count - start
-{
+    terminates by count - start {
     transition start < count {
         true -> {
             match visits[start].discovery == 0u64 {
@@ -350,8 +342,7 @@ machine clear_bools(
 )
     requires count <= flags.length
     requires slot <= count
-    terminates by count - slot
-{
+    terminates by count - slot {
     match slot >= count {
         true -> {},
         false -> {
@@ -368,8 +359,7 @@ machine any_bool_true(
 ) -> bool
     requires count <= flags.length
     requires slot <= count
-    terminates by count - slot
-{
+    terminates by count - slot {
     match slot >= count {
         true -> false,
         false ->
@@ -421,8 +411,7 @@ machine clear_live_slots(
     count: u64
 )
     requires count <= slots.length
-    terminates by count
-{
+    terminates by count {
     transition count > 0u64 {
         true -> {
             slots[count - 1u64] = LiveSlot { first_parent: 0u64, next_child: 0u64 };
@@ -445,8 +434,7 @@ machine index_live_parents(
 ) -> u64
     requires count <= live.length && count <= slots.length
     requires edge_index <= dependencies.length && dependencies.length <= previous_parent.length
-    terminates by dependencies.length - edge_index
-{
+    terminates by dependencies.length - edge_index {
     transition edge_index < dependencies.length {
         true -> {
             let edge: DepPair = dependencies[edge_index];
@@ -485,8 +473,7 @@ machine visit_live_parents(
 )
     requires count <= live.length && count <= slots.length
     requires dependencies.length <= previous_parent.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition head > 0u64 && head <= count && remaining > 0u64 {
         true -> {
             let child: u64 = head - 1u64;
@@ -533,8 +520,7 @@ public machine propagate_live_deps(
     previous_parent: @mutable [u64]
 )
     requires count <= live.length && count <= slots.length
-    requires dependencies.length <= previous_parent.length
-{
+    requires dependencies.length <= previous_parent.length {
     match count > 0u64 && dependencies.length > 0u64 {
         true -> {
             clear_live_slots(slots, count);
@@ -562,8 +548,7 @@ public machine order_reference_ends(
     requires count <= selected.length
     requires count <= in_degree.length
     requires count <= emitted.length
-    requires count <= out_order.length
-{
+    requires count <= out_order.length {
     match deps.length == 0u64 {
         true -> {
             let n: u64 = emit_selected_ascending(count, selected, out_order, 0u64, 0u64);
@@ -591,8 +576,7 @@ machine emit_selected_ascending(
     requires count <= out_order.length
     requires idx <= count
     requires out_len <= idx
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> out_len,
         false ->
@@ -615,8 +599,7 @@ machine prune_parents_step(
 ) -> bool
     requires count <= selected.length
     requires idx <= deps.length
-    terminates by deps.length - idx
-{
+    terminates by deps.length - idx {
     match idx >= deps.length {
         true -> removed,
         false -> {
@@ -639,8 +622,7 @@ machine prune_parents_rounds(
     rounds: u64
 )
     requires count <= selected.length
-    terminates by rounds
-{
+    terminates by rounds {
     match rounds == 0u64 {
         true -> {},
         false ->
@@ -658,8 +640,7 @@ machine clear_u64s(
 )
     requires len <= buf.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx >= len {
         true -> {},
         false -> {
@@ -679,8 +660,7 @@ machine count_in_degrees_loop(
     requires count <= selected.length
     requires count <= in_degree.length
     requires idx <= deps.length
-    terminates by deps.length - idx
-{
+    terminates by deps.length - idx {
     match idx >= deps.length {
         true -> {},
         false -> {
@@ -711,8 +691,7 @@ machine count_selected_loop(
     requires count <= selected.length
     requires idx <= count
     requires acc <= idx
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> acc,
         false -> {
@@ -736,8 +715,7 @@ machine find_smallest_ready(
     requires count <= in_degree.length
     requires count <= emitted.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> SlotLookup { found: false, slot: 0u64 },
         false ->
@@ -759,8 +737,7 @@ machine decrement_parents_loop(
     requires count <= selected.length
     requires count <= in_degree.length
     requires idx <= deps.length
-    terminates by deps.length - idx
-{
+    terminates by deps.length - idx {
     match idx >= deps.length {
         true -> {},
         false -> {
@@ -798,8 +775,7 @@ machine kahn_emit_loop(
     requires count <= emitted.length
     requires count <= out_order.length
     requires emitted_count <= count
-    terminates by steps_left
-{
+    terminates by steps_left {
     match emitted_count >= total_selected {
         true -> OrderResult { status: ERR_OK, emitted_count: emitted_count },
         false ->
@@ -835,8 +811,7 @@ machine heap_sift_up(
     child_slot: u64
 )
     requires child_slot < ready_heap.length
-    terminates by child_slot
-{
+    terminates by child_slot {
     transition child_slot == 0u64 {
         true -> {},
         false -> {
@@ -862,8 +837,7 @@ machine heap_sift_down(
 )
     requires heap_size <= ready_heap.length
     requires parent_slot < heap_size
-    terminates by heap_size - parent_slot
-{
+    terminates by heap_size - parent_slot {
     let tail_count: u64 = heap_size - parent_slot;
     transition tail_count > parent_slot + 1u64 {
         false -> {},
@@ -900,8 +874,7 @@ machine heap_push_slot(
 ) -> u64
     requires heap_size < ready_heap.length
     ensures result == heap_size + 1u64
-    ensures result <= ready_heap.length
-{
+    ensures result <= ready_heap.length {
     ready_heap[heap_size] = item_slot;
     heap_sift_up(ready_heap, heap_size);
     heap_size + 1u64
@@ -913,8 +886,7 @@ machine heap_pop_slot(
 ) -> HeapPopResult
     requires heap_size > 0u64
     requires heap_size <= ready_heap.length
-    ensures result.heap_size < heap_size
-{
+    ensures result.heap_size < heap_size {
     let smallest: u64 = ready_heap[0u64];
     let remaining_size: u64 = heap_size - 1u64;
     match remaining_size > 0u64 {
@@ -939,8 +911,7 @@ machine clear_release_slots(
     count: u64
 )
     requires count <= slots.length
-    terminates by count
-{
+    terminates by count {
     transition count > 0u64 {
         true -> {
             slots[count - 1u64] = ReleaseSlot { first_parent: 0u64, remaining_children: 0u64 };
@@ -960,8 +931,7 @@ machine index_release_parents(
 )
     requires count <= selected.length && count <= slots.length
     requires edge_index <= dependencies.length && dependencies.length <= previous_parent.length
-    terminates by dependencies.length - edge_index
-{
+    terminates by dependencies.length - edge_index {
     transition edge_index < dependencies.length {
         true -> {
             let edge: DepPair = dependencies[edge_index];
@@ -1008,8 +978,7 @@ machine seed_release_heap(
     requires count <= selected.length && count <= slots.length && count <= ready_heap.length
     requires heap_size <= slot && slot <= count
     ensures result <= ready_heap.length
-    terminates by count - slot
-{
+    terminates by count - slot {
     transition slot < count {
         true -> {
             let ready: bool = match selected[slot] {
@@ -1036,8 +1005,7 @@ machine update_release_parent(
     parent: u64,
     released: bool
 ) -> bool
-    requires parent < selected.length && parent < slots.length
-{
+    requires parent < selected.length && parent < slots.length {
     match selected[parent] {
         false -> false,
         true ->
@@ -1074,8 +1042,7 @@ machine update_release_parents(
     requires count <= selected.length && count <= slots.length && count <= ready_heap.length
     requires dependencies.length <= previous_parent.length && heap_size <= ready_heap.length
     ensures result <= ready_heap.length
-    terminates by link
-{
+    terminates by link {
     transition link > 0u64 && link <= dependencies.length {
         true -> {
             let edge_index: u64 = link - 1u64;
@@ -1114,8 +1081,7 @@ machine emit_ready_releases(
     requires count <= selected.length && count <= slots.length && count <= ready_heap.length && count <= out_order.length
     requires dependencies.length <= previous_parent.length
     requires heap_size <= ready_heap.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition heap_size > 0u64 && remaining_steps > 0u64 && emitted_count < count {
         true -> {
             let popped: HeapPopResult = heap_pop_slot(ready_heap, heap_size);
@@ -1175,8 +1141,7 @@ public machine order_reference_ends_heap(
 ) -> OrderResult
     requires count <= selected.length && count <= slots.length
     requires dependencies.length <= previous_parent.length
-    requires count <= ready_heap.length && count <= out_order.length
-{
+    requires count <= ready_heap.length && count <= out_order.length {
     match dependencies.length == 0u64 {
         true -> {
             let emitted_count: u64 = emit_selected_ascending(count, selected, out_order, 0u64, 0u64);
@@ -1262,8 +1227,7 @@ machine candidate_lower_bound(
     span: u64
 ) -> u64
     requires start <= entries.length && span <= entries.length - start
-    terminates by span
-{
+    terminates by span {
     transition span > 0u64 {
         true -> {
             let half: u64 = span / 2u64;
@@ -1294,8 +1258,7 @@ public machine candidates_find_position(
     target: PositionKey
 ) -> PositionLookup
     requires entry_count <= entries.length
-    ensures result.entry_index <= entry_count
-{
+    ensures result.entry_index <= entry_count {
     let entry_index: u64 = candidate_lower_bound(entries, target, 0u64, entry_count);
     match entry_index < entry_count {
         true -> PositionLookup {
@@ -1313,8 +1276,7 @@ machine shift_candidate_entries_right(
 )
     requires insert_index <= cursor
     requires cursor < entries.length
-    terminates by cursor - insert_index
-{
+    terminates by cursor - insert_index {
     transition cursor <= insert_index {
         true -> {},
         false -> {
@@ -1329,8 +1291,7 @@ public machine candidate_start(
     entries: @[CandidateEntry],
     index: u64
 ) -> u64
-    requires index <= entries.length
-{
+    requires index <= entries.length {
     match index > 0u64 {
         true -> entries[index - 1u64].candidate_end,
         false -> 0u64
@@ -1346,8 +1307,7 @@ machine move_candidate_tail(
     cursor: u64
 )
     requires cursor <= count
-    terminates by count - cursor
-{
+    terminates by count - cursor {
     transition cursor < count {
         true -> {
             let offset: u64 = match destination < source {
@@ -1372,8 +1332,7 @@ machine write_candidates(
     index: u64
 )
     requires index <= group.length && group.length == destination.length
-    terminates by group.length - index
-{
+    terminates by group.length - index {
     transition index < group.length {
         true -> {
             destination[index] = group[index];
@@ -1391,8 +1350,7 @@ machine candidate_ends_monotonic_bounded(
     max_end: u64
 ) -> bool
     requires count <= entries.length && index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     transition index < count {
         true -> {
             let end: u64 = entries[index].candidate_end;
@@ -1416,8 +1374,7 @@ machine rebase_candidate_ends(
     max_end: u64
 )
     requires count <= entries.length && index <= count && added <= max_end
-    terminates by count - index
-{
+    terminates by count - index {
     transition index < count {
         true -> {
             let end: u64 = entries[index].candidate_end;
@@ -1445,8 +1402,7 @@ machine candidate_write_position(
     target: PositionKey
 ) -> PositionLookup
     requires count <= entries.length
-    ensures result.entry_index <= count
-{
+    ensures result.entry_index <= count {
     transition count > 0u64 {
         true -> {
             let tail: u64 = count - 1u64;
@@ -1476,8 +1432,7 @@ public machine candidates_upsert_position(
     append: bool
 ) -> TableInsertResult
     requires entry_count <= entries.length
-    ensures result.entry_count <= entries.length
-{
+    ensures result.entry_count <= entries.length {
     let lookup: PositionLookup = candidate_write_position(@entries[..], entry_count, target);
     let index: u64 = lookup.entry_index;
     let refused: TableInsertResult = TableInsertResult {
@@ -1577,8 +1532,7 @@ public machine build_scc_caller_dag_csr(
         && scc_count <= caller_counts_and_cursors.length
         && scc_count < caller_offsets_out.length
         && edges.length <= caller_ids_out.length
-        && edges.length <= 1048576u64
-{
+        && edges.length <= 1048576u64 {
     zero_scc_buffers(scc_count, last_caller_seen, remaining_callees_out, caller_counts_and_cursors, 0u64);
     let unique_edges: u64 = count_scc_edges(scc_count, edges, last_caller_seen, remaining_callees_out, caller_counts_and_cursors, 0u64, 0u64);
     prefix_sum_caller_offsets(scc_count, caller_counts_and_cursors, caller_offsets_out, 0u64, 0u64);
@@ -1594,8 +1548,7 @@ public machine build_scc_caller_dag_csr(
         scc_index: u64
     )
         requires scc_count <= last_caller.length && scc_count <= rem_callees.length && scc_count <= caller_counts.length && scc_index <= scc_count
-        terminates by scc_count - scc_index
-    {
+        terminates by scc_count - scc_index {
         transition scc_index < scc_count {
             false -> {},
             true -> {
@@ -1613,8 +1566,7 @@ public machine build_scc_caller_dag_csr(
         scc_index: u64
     )
         requires scc_count <= last_caller.length && scc_index <= scc_count
-        terminates by scc_count - scc_index
-    {
+        terminates by scc_count - scc_index {
         transition scc_index < scc_count {
             false -> {},
             true -> {
@@ -1639,8 +1591,7 @@ public machine build_scc_caller_dag_csr(
             && edge_index <= edges.length
             && edges.length <= 1048576u64
             && unique_count <= edge_index
-        terminates by edges.length - edge_index
-    {
+        terminates by edges.length - edge_index {
         transition edge_index < edges.length {
             false -> unique_count,
             true -> {
@@ -1678,8 +1629,7 @@ public machine build_scc_caller_dag_csr(
         running_offset: u64
     )
         requires scc_count < offsets_out.length && scc_count <= cursors.length && scc_index <= scc_count && running_offset <= 1048576u64
-        terminates by scc_count - scc_index
-    {
+        terminates by scc_count - scc_index {
         transition scc_index < scc_count {
             false -> {
                 offsets_out[scc_count] = running_offset;
@@ -1706,8 +1656,7 @@ public machine build_scc_caller_dag_csr(
         edge_index: u64
     )
         requires scc_count <= last_caller.length && scc_count <= cursors.length && edge_index <= edges.length
-        terminates by edges.length - edge_index
-    {
+        terminates by edges.length - edge_index {
         transition edge_index < edges.length {
             false -> {},
             true -> {
@@ -1784,8 +1733,7 @@ machine hash_segment_key_slot(
     slot_count: u64
 ) -> u64
     requires slot_count > 0u64
-    ensures result < slot_count
-{
+    ensures result < slot_count {
     let mixed: u64 = (key.seg_len ^ key.seg0 ^ (key.seg1 >> 5u64) ^ ((key.seg1 & 31u64) << 7u64));
     let folded: u64 = mixed ^ (mixed >> 11u64) ^ (mixed >> 23u64) ^ (mixed >> 37u64);
     folded % slot_count
@@ -1796,8 +1744,7 @@ machine resolved_segment_next_slot(
     slot_count: u64
 ) -> u64
     requires slot_count > 0u64 && slot_index < slot_count
-    ensures result < slot_count
-{
+    ensures result < slot_count {
     match slot_index + 1u64 < slot_count {
         true -> slot_index + 1u64,
         false -> 0u64
@@ -1809,8 +1756,7 @@ machine resolved_segment_clear_slots(
     slot_index: u64
 )
     requires slot_index <= slots.length
-    terminates by slots.length - slot_index
-{
+    terminates by slots.length - slot_index {
     match slot_index < slots.length {
         false -> {},
         true -> {
@@ -1827,8 +1773,7 @@ machine resolved_segment_place_slot_slices(
     steps_remaining: u64
 ) -> bool
     requires slots.length > 0u64 && slot_index < slots.length && entry_index < slots.length
-    terminates by steps_remaining
-{
+    terminates by steps_remaining {
     match steps_remaining == 0u64 {
         true -> false,
         false ->
@@ -1849,8 +1794,7 @@ machine resolved_segment_promote_slices_loop(
     entry_index: u64
 ) -> bool
     requires count <= keys.length && count <= slots.length && slots.length > 0u64 && entry_index <= count
-    terminates by count - entry_index
-{
+    terminates by count - entry_index {
     match entry_index < count {
         false -> true,
         true -> {
@@ -1871,8 +1815,7 @@ machine resolved_segment_find_inline_slices(
 ) -> u64
     requires count <= keys.length && entry_index <= count
     ensures result <= count
-    terminates by count - entry_index
-{
+    terminates by count - entry_index {
     match entry_index < count {
         false -> count,
         true ->
@@ -1893,8 +1836,7 @@ machine resolved_segment_probe_slot_slices(
 ) -> u64
     requires entry_count <= keys.length && slots.length > 0u64 && slot_index < slots.length
     ensures result <= slots.length
-    terminates by steps_remaining
-{
+    terminates by steps_remaining {
     match steps_remaining == 0u64 {
         true -> slots.length,
         false -> {

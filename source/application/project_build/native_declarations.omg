@@ -36,8 +36,7 @@ public machine resolve(
     scratch_slabs: @|page_slabs|::PageSlabs,
     work: @mutable |contracts|::Storage
 ) -> Anchor
-    crashes? Trap
-{
+    crashes? Trap {
     let typed_pages: @[|typing|::TypedPage] = |run|::Run::as_slice::<|typing|::TypedPage in |page_slabs|::TypedSlabMemory, |typing|::TypedPage>(@scratch_slabs.typed_pages);
     resolve_with_typed_pages(package, row, names, scratch, typed_pages, work)
 }
@@ -50,8 +49,7 @@ machine resolve_with_typed_pages(
     typed_pages: @[|typing|::TypedPage],
     work: @mutable |contracts|::Storage
 ) -> Anchor
-    crashes? Trap
-{
+    crashes? Trap {
     let missing: Anchor = Anchor { .. };
     transition typed_pages.length == 0 {
         true -> missing,
@@ -118,10 +116,10 @@ machine requirement<'pool>(
     declaration: |sites|::Declaration,
     names: @|symbols|::NamePool,
     selected: @|authored|::EntryImports,
-    pool: @'pool[u8],
+    pool: @'pool [u8],
     file: |custody|::SourceFile,
     build: |custody|::SourceFile
-) -> @'pool[u8] {
+) -> @'pool [u8] {
     let empty: @[u8] = @pool[..0];
     let call: |syntax|::SyntaxSourceSpan = declaration.operand.source_span;
     let author: |syntax|::SyntaxSourceSpan = declaration.selecting_machine;
@@ -168,8 +166,7 @@ machine delimiter(
     at: u64
 ) -> u64
     requires at <= text.length
-    terminates by text.length - at
-{
+    terminates by text.length - at {
     transition {
         at >= text.length || text[at] == byte -> at,
         _ -> delimiter(text, byte, at + 1)

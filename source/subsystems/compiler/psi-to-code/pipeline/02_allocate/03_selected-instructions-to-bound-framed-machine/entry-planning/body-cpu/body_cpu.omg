@@ -291,8 +291,7 @@ machine find_function_pos_step(
 ) -> PosLookupResult
     requires lo <= positions.length
     requires span <= positions.length - lo
-    terminates by span
-{
+    terminates by span {
     match span > 0u64 {
         false -> PosLookupResult { found: false, roster_index: 0u64 },
         true -> {
@@ -343,8 +342,7 @@ machine push_u64_slice_step(
     requires end <= src.length
     requires cursor <= end
     requires dst_len <= dst.length
-    terminates by end - cursor
-{
+    terminates by end - cursor {
     match cursor < end {
         false -> PushTargetsResult { ok: true, new_len: dst_len },
         true -> {
@@ -454,8 +452,7 @@ machine scan_function_instrs_step(
     requires end <= instrs.length
     requires cursor <= end
     requires worklist_len <= worklist.length
-    terminates by end - cursor
-{
+    terminates by end - cursor {
     match cursor < end {
         false ->
             ScanInstrsResult {
@@ -714,8 +711,7 @@ machine plan_worklist_step(
     opaque_control: bool
 ) -> PlanBodyCpuResult
     requires worklist_len <= worklist.length
-    terminates by budget
-{
+    terminates by budget {
     match worklist_len == 0u64 {
         true ->
             PlanBodyCpuResult {
@@ -891,8 +887,7 @@ machine positions_strictly_sorted_loop(
     cursor: u64
 ) -> bool
     requires cursor <= positions.length
-    terminates by positions.length - cursor
-{
+    terminates by positions.length - cursor {
     match cursor < positions.length {
         false -> true,
         true ->

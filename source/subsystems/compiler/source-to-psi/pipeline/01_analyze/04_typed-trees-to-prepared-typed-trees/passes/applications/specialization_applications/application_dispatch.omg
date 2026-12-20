@@ -91,8 +91,7 @@ machine forwarded_parameter(
     remaining: u64
 ) -> u32
     requires first <= binders.length, remaining <= binders.length - first
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0 {
         false -> 0,
         true -> {
@@ -123,8 +122,7 @@ machine remap_binders_loop(
 ) -> u64
     requires source_positions.length <= 4294967295
     requires count <= destination, destination <= source_positions.length
-    terminates by source_positions.length - destination
-{
+    terminates by source_positions.length - destination {
     transition destination < source_positions.length {
         false -> count,
         true -> {
@@ -153,8 +151,7 @@ public machine remap_forwarded_machine_binders(
     source_positions: @[u32],
     retained: @mutable [|substitution|::ForwardedMachineBinder]
 ) -> u64
-    requires binders.length <= 4294967295
-{
+    requires binders.length <= 4294967295 {
     transition {
         trim.status != TRIM_OK || binders.length == 0 || trim.remaining_count == 0 -> 0,
         trim.remaining_count > source_positions.length || trim.remaining_count > 4294967295 -> 0,
@@ -175,8 +172,7 @@ machine shift_forwarded_machine_binders(
 ) -> u64
     requires binders.length <= 4294967295
     requires count <= position, position <= binders.length
-    terminates by binders.length - position
-{
+    terminates by binders.length - position {
     transition position < binders.length {
         false -> count,
         true -> {
@@ -210,8 +206,7 @@ machine same_binder_symbols(
 ) -> bool
     requires parameters.length == source_parameters.length, requested.length == parameters.length
     requires position <= parameters.length
-    terminates by parameters.length - position
-{
+    terminates by parameters.length - position {
     transition {
         position == parameters.length -> true,
         parameters[position] == 0 || parameters[position] != source_parameters[position] || parameters[position] != requested[position].parameter_symbol ->
@@ -227,8 +222,7 @@ machine bindings_are_positional(
 ) -> bool
     requires parameters.length == selected.length
     requires position <= parameters.length
-    terminates by parameters.length - position
-{
+    terminates by parameters.length - position {
     transition {
         position == parameters.length -> true,
         selected[position].parameter_symbol != parameters[position] -> false,
@@ -246,8 +240,7 @@ machine binding_position(
     remaining: u64
 ) -> u64
     requires first <= bindings.length, remaining <= bindings.length - first
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0 {
         false -> bindings.length,
         true -> {
@@ -283,8 +276,7 @@ machine binding_order(
     increasing: bool
 ) -> BindingOrder
     requires position <= bindings.length
-    terminates by bindings.length - position
-{
+    terminates by bindings.length - position {
     transition position < bindings.length {
         false -> BindingOrder { increasing: increasing, repeated: false },
         true -> {
@@ -306,8 +298,7 @@ machine check_bound_identities(
     position: u64
 ) -> u8
     requires requested.length == selected.length, position <= requested.length
-    terminates by requested.length - position
-{
+    terminates by requested.length - position {
     transition position < requested.length {
         false -> BOUND_OK,
         true -> {
@@ -405,8 +396,7 @@ machine enclosing_matches_prefix(
     position: u64
 ) -> bool
     requires enclosing.length <= original.length, position <= enclosing.length
-    terminates by enclosing.length - position
-{
+    terminates by enclosing.length - position {
     transition {
         position == enclosing.length -> true,
         original[position].symbol != enclosing[position] -> false,
@@ -422,8 +412,7 @@ machine copied_matches_suffix(
 ) -> bool
     requires prefix_length <= original.length, copied.length == original.length - prefix_length
     requires position <= copied.length
-    terminates by copied.length - position
-{
+    terminates by copied.length - position {
     transition {
         position == copied.length -> true,
         original[prefix_length + position].symbol != copied[position].generated_from -> false,
@@ -440,8 +429,7 @@ machine original_binder_position(
     remaining: u64
 ) -> u64
     requires first <= original.length, remaining <= original.length - first
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0 {
         false -> original.length,
         true -> {
@@ -479,8 +467,7 @@ machine original_binder_order(
     increasing: bool
 ) -> OriginalBinderOrder
     requires position <= original.length
-    terminates by original.length - position
-{
+    terminates by original.length - position {
     transition {
         position == original.length -> OriginalBinderOrder { status: TRIM_OK, increasing: increasing },
         original[position].symbol == 0 -> OriginalBinderOrder { status: TRIM_ERR_MISSING_BINDER, .. },
@@ -502,8 +489,7 @@ machine all_enclosing_present(
     position: u64
 ) -> bool
     requires position <= enclosing.length
-    terminates by enclosing.length - position
-{
+    terminates by enclosing.length - position {
     transition {
         position == enclosing.length -> true,
         original_binder_position(original, enclosing[position], increasing, 0, original.length) == original.length -> false,
@@ -523,8 +509,7 @@ machine resolve_copied_binders(
     requires original.length <= 4294967295
     requires prefix_length <= original.length
     requires copied.length <= positions.length, position <= copied.length
-    terminates by copied.length - position
-{
+    terminates by copied.length - position {
     transition position < copied.length {
         false -> TRIM_OK,
         true -> {
@@ -554,8 +539,7 @@ public machine plan_remaining_arguments_trim(
     out_positions: @mutable [u32]
 ) -> RemainingTrimResult
     requires original.length <= 4294967295
-    requires copied.length <= out_positions.length
-{
+    requires copied.length <= out_positions.length {
     transition {
         original.length != argument_count -> RemainingTrimResult { status: TRIM_ERR_ARITY, .. },
         enclosing.length > original.length -> RemainingTrimResult { status: TRIM_ERR_MISSING_BINDER, .. },
@@ -597,8 +581,7 @@ machine args_slice_equal(
     requires start <= stored_args.length
     requires query_args.length <= stored_args.length - start
     requires cursor <= query_args.length
-    terminates by query_args.length - cursor
-{
+    terminates by query_args.length - cursor {
     transition cursor == query_args.length {
         true -> true,
         false -> {
@@ -627,8 +610,7 @@ machine probe_app_buckets_loop(
     requires buckets.length > 0u64
     requires slot < buckets.length
     requires step <= buckets.length
-    terminates by buckets.length - step
-{
+    terminates by buckets.length - step {
     transition step == buckets.length {
         true -> AppProbeResult { found: false, entry_index: APP_BUCKET_EMPTY, probes: step },
         false -> {

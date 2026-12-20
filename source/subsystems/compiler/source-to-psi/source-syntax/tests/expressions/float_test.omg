@@ -12,8 +12,7 @@ public trait FloatTests {
 machine check(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match ok {
         true -> {},
         false -> {
@@ -24,8 +23,7 @@ machine check(
 
 public machine test_preserve_float_spelling_and_reset_owner()
     satisfies FloatTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "data A = [u8; /* start */ .1234567890_1234567890_1234567890E-1_2_f32 /* end */ ];";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -59,8 +57,7 @@ public machine test_preserve_float_spelling_and_reset_owner()
 
 public machine test_float_statements_and_return_values()
     satisfies FloatTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "machine f() -> f64 { 1.25f32; .5E+2_f64 }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);

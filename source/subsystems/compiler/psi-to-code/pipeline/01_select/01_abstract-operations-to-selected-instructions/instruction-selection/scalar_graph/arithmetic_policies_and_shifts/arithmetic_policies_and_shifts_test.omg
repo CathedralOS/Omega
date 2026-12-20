@@ -12,16 +12,14 @@ public trait ArithmeticPoliciesAndShiftsTests {
 public data ArithmeticPoliciesAndShiftsTestFn = machine() crashes? Trap;
 
 public machine run_arithmetic_policies_and_shifts_test<const Test: ArithmeticPoliciesAndShiftsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -32,8 +30,7 @@ machine assert_true(
 
 public machine test_conversion_and_float_result_policies()
     satisfies ArithmeticPoliciesAndShiftsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let t_bool: |aps|::ScalarTypeDesc = |aps|::ScalarTypeDesc { tag: |aps|::SCALAR_BOOL, signed: false, bits: 8u64 };
     let t_u8: |aps|::ScalarTypeDesc = |aps|::ScalarTypeDesc { tag: |aps|::SCALAR_INT, signed: false, bits: 8u64 };
     let t_i8: |aps|::ScalarTypeDesc = |aps|::ScalarTypeDesc { tag: |aps|::SCALAR_INT, signed: true, bits: 8u64 };
@@ -73,8 +70,7 @@ public machine test_conversion_and_float_result_policies()
 
 public machine test_conversion_carrier_boundaries()
     satisfies ArithmeticPoliciesAndShiftsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let unsigned_byte: |aps|::ScalarTypeDesc = integer(false, 8u64);
     let signed_byte: |aps|::ScalarTypeDesc = integer(true, 8u64);
     let unsigned_word: |aps|::ScalarTypeDesc = integer(false, 64u64);
@@ -112,8 +108,7 @@ public machine test_conversion_carrier_boundaries()
 
 public machine test_saturation_clamp()
     satisfies ArithmeticPoliciesAndShiftsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|aps|::clamp_saturating_word(1, true, 1) == 0);
     assert_true(|aps|::clamp_saturating_word(18446744073709551614u64, true, 1) == 18446744073709551615u64);
     assert_true(|aps|::clamp_saturating_word(16777230, false, 24) == 16777215);
@@ -132,8 +127,7 @@ public machine test_saturation_clamp()
 
 public machine test_ieee_float_comparisons()
     satisfies ArithmeticPoliciesAndShiftsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Binary32 bit patterns:
     // +0.0 = 0x00000000, -0.0 = 0x80000000
     // +1.0 = 0x3f800000 (1065353216), +2.0 = 0x40000000 (1073741824)
@@ -183,8 +177,7 @@ public machine test_ieee_float_comparisons()
 
 public machine test_immediate_folding_decoders_and_matchers()
     satisfies ArithmeticPoliciesAndShiftsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Bitwise AND mask width: AArch64 supports 1..=63, x86-64 supports 1..=31, Wasm none.
     let m8_arm: |imf|::DecodedImmediate = |imf|::bitwise_and_mask_width(255u64, |imf|::ARCH_AARCH64);
     let m32_arm: |imf|::DecodedImmediate = |imf|::bitwise_and_mask_width(4294967295u64, |imf|::ARCH_AARCH64);
@@ -226,8 +219,7 @@ public machine test_immediate_folding_decoders_and_matchers()
 
 public machine test_shift_constant_word_bounds()
     satisfies ArithmeticPoliciesAndShiftsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let minimum: |imf|::ConstantInteger = |imf|::ConstantInteger { is_negative: true, magnitude: 0x8000_0000_0000_0000u64 };
     let below_minimum: |imf|::ConstantInteger = |imf|::ConstantInteger { is_negative: true, magnitude: 0x8000_0000_0000_0001u64 };
     let negative_zero: |imf|::ConstantInteger = |imf|::ConstantInteger { is_negative: true, magnitude: 0u64 };
@@ -245,8 +237,7 @@ public machine test_shift_constant_word_bounds()
 
 public machine test_exact_add_subtract_immediate()
     satisfies ArithmeticPoliciesAndShiftsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let signed_word: |aps|::ScalarTypeDesc = |aps|::ScalarTypeDesc { tag: |aps|::SCALAR_INT, signed: true, bits: 32u64 };
     mutable capabilities: |imf|::ImmediateCapabilities = |imf|::ImmediateCapabilities {
         architecture: |imf|::ARCH_AARCH64,
@@ -295,8 +286,7 @@ public machine test_exact_add_subtract_immediate()
 
 public machine test_compare_immediate()
     satisfies ArithmeticPoliciesAndShiftsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable capabilities: |imf|::ImmediateCapabilities = |imf|::ImmediateCapabilities {
         architecture: |imf|::ARCH_AARCH64,
         add_i64_immediate: false,
@@ -372,8 +362,7 @@ public machine test_compare_immediate()
 
 public machine test_single_use_folded_constants()
     satisfies ArithmeticPoliciesAndShiftsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable candidate: |imf|::SingleUseConstantCandidate = |imf|::SingleUseConstantCandidate {
         constant_value_id: 65535u64,
         constant_operation_id: 100u64,
@@ -427,8 +416,7 @@ public machine test_single_use_folded_constants()
 
 public machine test_conversion_alias_plan_analysis()
     satisfies ArithmeticPoliciesAndShiftsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let t_u8: |aps|::ScalarTypeDesc = |aps|::ScalarTypeDesc { tag: |aps|::SCALAR_INT, signed: false, bits: 8u64 };
     let t_u64: |aps|::ScalarTypeDesc = |aps|::ScalarTypeDesc { tag: |aps|::SCALAR_INT, signed: false, bits: 64u64 };
 
@@ -677,8 +665,7 @@ machine int_kind_tag(
 
 public machine test_value_slots_saturation_and_shift_count_lowering()
     satisfies ArithmeticPoliciesAndShiftsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Exact Rust `value_slots::tests::sparse_values_do_not_expand_the_dense_prefix`.
     mutable vals: [u64; 6] = [1u64, 3u64, 65535u64, 65536u64, 4294967297u64, |imf|::U64_MAX];
     mutable handles: [u16; 16];
@@ -731,8 +718,7 @@ public machine test_value_slots_saturation_and_shift_count_lowering()
 
 public machine test_integer_arithmetic_emission_lowering()
     satisfies ArithmeticPoliciesAndShiftsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable st: |ial|::IntBuilderState = default_int_state(|imf|::ARCH_X86_64);
     mutable insts: [|ial|::IntInst; 48];
     mutable vregs: [|ial|::IntVreg; 64];
@@ -815,8 +801,7 @@ public machine test_integer_arithmetic_emission_lowering()
 
 public machine test_wired_all_arithmetic_policies_and_shifts_entrypoints()
     satisfies ArithmeticPoliciesAndShiftsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. arithmetic_policies_and_shifts.omg (64-bit word integer vs >64-bit wide integer)
     let t_u64: |aps|::ScalarTypeDesc = |aps|::ScalarTypeDesc { tag: |aps|::SCALAR_INT, signed: false, bits: 64u64 };
     let t_u128: |aps|::ScalarTypeDesc = |aps|::ScalarTypeDesc { tag: |aps|::SCALAR_INT, signed: false, bits: 128u64 };

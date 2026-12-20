@@ -11,8 +11,7 @@ machine require_true(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         _ -> {
@@ -23,8 +22,7 @@ machine require_true(
 
 public machine test_lifetime_partition_and_signature_scope_telescope()
     satisfies SignatureAndDeclarationValidationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Zero-allocation lifetime partition matching
     let args1: [u32; 5] = [7u32, 3u32, 7u32, 9u32, 3u32];
     let good_part1: [u32; 5] = [0u32, 1u32, 0u32, 2u32, 1u32];
@@ -129,8 +127,7 @@ public machine test_lifetime_partition_and_signature_scope_telescope()
 
 public machine test_boundary_realization_lookup_and_projected_borrows()
     satisfies SignatureAndDeclarationValidationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Boundary realization lookup with fail-fast schema_decl_id check + binary search
     let plans: [|dbv|::ProviderPlanHeader; 1] = [|dbv|::ProviderPlanHeader { schema_decl_id: 100u32, first_row: 0u64, row_count: 3u64 }];
     let rows: [|dbv|::ProviderRowKey; 3] = [
@@ -290,8 +287,7 @@ public machine test_boundary_realization_lookup_and_projected_borrows()
 
 public machine test_wired_signature_and_declaration_validation_entrypoints()
     satisfies SignatureAndDeclarationValidationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let retired: [u64; 1] = [100u64];
     let members_ok: [|dbv|::DataMemberCoordinate; 1] = [|dbv|::DataMemberCoordinate { name_id: 1u32, has_identity: true, identity: 200u64 }];
     let members_bad: [|dbv|::DataMemberCoordinate; 1] = [|dbv|::DataMemberCoordinate { name_id: 1u32, has_identity: true, identity: 100u64 }];

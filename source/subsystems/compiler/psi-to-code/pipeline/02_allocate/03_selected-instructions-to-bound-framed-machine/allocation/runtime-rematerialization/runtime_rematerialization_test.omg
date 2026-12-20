@@ -12,8 +12,7 @@ public trait Stage03RuntimeRematerializationTests {
 public data Stage03RuntimeRematerializationTestFn = machine() crashes? Trap;
 
 public machine run_runtime_rematerialization_test<const Test: Stage03RuntimeRematerializationTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
@@ -21,8 +20,7 @@ machine assert_true(
     cond: bool
 )
     ensures cond
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -172,8 +170,7 @@ machine mk_plain_inst(
 //    end-of-block rematerialization across terminator and successor bindings.
 public machine test_single_pure_constant_and_fixed_view_reuse()
     satisfies Stage03RuntimeRematerializationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let vreg: |adm|::VirtualRegInfo = |adm|::VirtualRegInfo {
         id: 0u64,
         origin_kind: |adm|::ORIGIN_INST_RESULT,
@@ -299,8 +296,7 @@ public machine test_single_pure_constant_and_fixed_view_reuse()
 //    and EdgeTransferContinuation retains_edge_address rejection.
 public machine test_local_frame_address_clobber_short_circuit_and_edge_address()
     satisfies Stage03RuntimeRematerializationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let vreg: |adm|::VirtualRegInfo = |adm|::VirtualRegInfo {
         id: 0u64,
         origin_kind: |adm|::ORIGIN_ABI_TRANSPORT,
@@ -448,8 +444,7 @@ public machine test_local_frame_address_clobber_short_circuit_and_edge_address()
 //    initializer-store preservation, and x86-64 live-unit short-circuit.
 public machine test_local_batch_with_headroom_and_csr_index()
     satisfies Stage03RuntimeRematerializationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let vregs: [|adm|::VirtualRegInfo; 3] = [
         |adm|::VirtualRegInfo {
             id: 0u64,
@@ -654,8 +649,7 @@ public machine test_local_batch_with_headroom_and_csr_index()
 // 4. Admission rejections: entry_fixed_view, tied operand, work budget, and non-dominated use.
 public machine test_admission_rejections_and_budget()
     satisfies Stage03RuntimeRematerializationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let base_vreg: |adm|::VirtualRegInfo = |adm|::VirtualRegInfo {
         id: 0u64,
         origin_kind: |adm|::ORIGIN_INST_RESULT,
@@ -814,8 +808,7 @@ public machine test_admission_rejections_and_budget()
 // 5. Incoming stack-argument load rematerialization across live flags (#13578).
 public machine test_incoming_frame_load_rematerialization_admission()
     satisfies Stage03RuntimeRematerializationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let incoming_vreg: |adm|::VirtualRegInfo = |adm|::VirtualRegInfo {
         id: 0u64,
         origin_kind: |adm|::ORIGIN_INST_RESULT,
@@ -928,8 +921,7 @@ public machine test_incoming_frame_load_rematerialization_admission()
 // 6. Incoming frame-address and byte-literal image-address rematerialization (#13608).
 public machine test_incoming_frame_and_byte_literal_address_rematerialization()
     satisfies Stage03RuntimeRematerializationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let address_register: |adm|::VirtualRegInfo = |adm|::VirtualRegInfo {
         id: 0u64,
         origin_kind: |adm|::ORIGIN_INST_RESULT,
@@ -1106,8 +1098,7 @@ public machine test_incoming_frame_and_byte_literal_address_rematerialization()
 
 public machine test_runtime_rematerialization_fail_closed_guards()
     satisfies Stage03RuntimeRematerializationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let reg: |adm|::VirtualRegInfo = |adm|::VirtualRegInfo {
         id: 0u64,
         origin_kind: |adm|::ORIGIN_INST_RESULT,
@@ -1456,8 +1447,7 @@ public machine test_runtime_rematerialization_fail_closed_guards()
 
 public machine test_runtime_rematerialization_oob_block_and_batch_id_fail_closed()
     satisfies Stage03RuntimeRematerializationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let reg: |adm|::VirtualRegInfo = |adm|::VirtualRegInfo {
         id: 0u64,
         origin_kind: |adm|::ORIGIN_INST_RESULT,
@@ -1737,8 +1727,7 @@ public machine test_runtime_rematerialization_oob_block_and_batch_id_fail_closed
 
 public machine test_borrowed_case_dispatch_pointer_refuses_rematerialization()
     satisfies Stage03RuntimeRematerializationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let reg: |adm|::VirtualRegInfo = |adm|::VirtualRegInfo {
         id: 0u64,
         origin_kind: |adm|::ORIGIN_INST_RESULT,
@@ -1828,8 +1817,7 @@ public machine test_borrowed_case_dispatch_pointer_refuses_rematerialization()
 
 public machine test_runtime_rematerialization_entrypoints_wiring()
     satisfies Stage03RuntimeRematerializationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|ep|::runtime_remat_sat_add_u64(10u64, 5u64) == 15u64);
     assert_true(|ep|::runtime_remat_is_pure_constant_class(|adm|::CLASS_MATERIALIZE_I64));
     assert_true(!|ep|::runtime_remat_is_pure_constant_class(|adm|::CLASS_INCOMING_FRAME_LOAD));

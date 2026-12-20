@@ -57,8 +57,7 @@ public machine parse_and_resolve_text(
     source: @[u8],
     workspace: @mutable Stage02Workspace
 ) -> ParseAndResolveResult
-    crashes? Trap
-{
+    crashes? Trap {
     let parse_result: |syntax|::ParseResult = |syntax|::parse_text(source, @mutable workspace.parsed);
     transition parse_result {
         |syntax|::ParseResult::Complete -> {
@@ -123,8 +122,7 @@ public machine parse_resolve_and_type_text(
     source: @[u8],
     workspace: @mutable Stage03Workspace
 ) -> ParseResolveAndTypeResult
-    crashes? Trap
-{
+    crashes? Trap {
     let parse_result: |syntax|::ParseResult = |syntax|::parse_text(source, @mutable workspace.parsed);
     transition parse_result {
         |syntax|::ParseResult::Complete -> {
@@ -187,8 +185,7 @@ public machine parse_through_prepare_text(
     source: @[u8],
     workspace: @mutable Stage04Workspace
 ) -> ParseThroughPrepareResult
-    crashes? Trap
-{
+    crashes? Trap {
     let parse_result: |syntax|::ParseResult = |syntax|::parse_text(source, @mutable workspace.parsed);
     transition parse_result {
         |syntax|::ParseResult::Complete -> {
@@ -266,8 +263,7 @@ public machine parse_through_lower_text(
     source: @[u8],
     workspace: @mutable Stage05Workspace
 ) -> ParseThroughLowerResult
-    crashes? Trap
-{
+    crashes? Trap {
     let parse_result: |syntax|::ParseResult = |syntax|::parse_text(source, @mutable workspace.parsed);
     transition parse_result {
         |syntax|::ParseResult::Complete -> {
@@ -357,8 +353,7 @@ public machine parse_through_check_text(
     source: @[u8],
     workspace: @mutable Stage06Workspace
 ) -> ParseThroughCheckResult
-    crashes? Trap
-{
+    crashes? Trap {
     let parse_result: |syntax|::ParseResult = |syntax|::parse_text(source, @mutable workspace.parsed);
     transition parse_result {
         |syntax|::ParseResult::Complete -> check_parsed_text(source, workspace),
@@ -375,8 +370,7 @@ public machine check_parsed_text(
     source: @[u8],
     workspace: @mutable Stage06Workspace
 ) -> ParseThroughCheckResult
-    crashes? Trap
-{
+    crashes? Trap {
     // A reused workspace can still hold a checked program. A refusal before
     // Stage 06 must leave no permission to publish that earlier program.
     workspace.verdict.admitted = false;
@@ -433,8 +427,7 @@ public machine compile_source_to_canonical_psiart_v4(
     publish_workspace: @mutable CanonicalPsiartWorkspace,
     output: @mutable [u8]
 ) -> CanonicalPsiartResult
-    crashes? Trap
-{
+    crashes? Trap {
     let check_res: ParseThroughCheckResult = parse_through_check_text(source, workspace);
     transition check_res {
         ParseThroughCheckResult::Complete ->
@@ -537,8 +530,7 @@ machine selected_import(
         index: u64
     ) -> bool
         requires index <= table.file_aliases.length
-        terminates by table.file_aliases.length - index
-    {
+        terminates by table.file_aliases.length - index {
         transition {
             index >= table.file_alias_count || index >= table.file_aliases.length -> false,
             _ -> {
@@ -565,8 +557,7 @@ machine direct_application(
     index: u64
 ) -> bool
     requires index <= roots.count
-    terminates by roots.count - index
-{
+    terminates by roots.count - index {
     transition {
         index == roots.count -> supported_helpers(roots, 0) && supported_statements(roots, workspace, 0),
         index >= roots.items.length -> false,
@@ -651,8 +642,7 @@ machine specialized_machine(
         found: bool
     ) -> bool
         requires index <= workspace.lowered.machines.length
-        terminates by workspace.lowered.machines.length - index
-    {
+        terminates by workspace.lowered.machines.length - index {
         transition {
             index == workspace.lowered.machine_count as u64 -> found,
             index >= workspace.lowered.machines.length -> false,
@@ -686,8 +676,7 @@ machine has_field_bounds(
     missing: u32
 ) -> bool
     requires offset <= program.field_bound_count
-    terminates by program.field_bound_count - offset
-{
+    terminates by program.field_bound_count - offset {
     // One requirement may contribute several bounds. As in explicit_bounds,
     // only rows owned by this declaration count toward its required minimum.
     // Check the remaining rows even after reaching that minimum.
@@ -773,8 +762,7 @@ machine supported_helpers(
     index: u64
 ) -> bool
     requires index <= roots.tables.nested_machines.items.length
-    terminates by roots.tables.nested_machines.items.length - index
-{
+    terminates by roots.tables.nested_machines.items.length - index {
     transition {
         index == roots.tables.nested_machines.used as u64 -> true,
         index >= roots.tables.nested_machines.items.length -> false,
@@ -841,8 +829,7 @@ machine has_abort_crash_clause(
     count: u64,
     ceiling: bool
 ) -> bool
-    terminates by count
-{
+    terminates by count {
     transition {
         count == 0 -> false,
         first == 0 || first > page.used as u64 || first > page.items.length -> !ceiling,
@@ -895,8 +882,7 @@ machine supported_conformance(
         count: u64
     ) -> bool
         requires offset <= count && base <= roots.conformances.items.length && count <= roots.conformances.items.length - base
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset == count {
             true -> true,
             false -> {
@@ -975,8 +961,7 @@ machine borrowed_result(
         remaining: u32,
         found: bool
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 -> found,
             slot >= program.blocks.length || slot >= program.block_count as u64 -> false,
@@ -1019,8 +1004,7 @@ machine supported_clauses(
     count: u64,
     allow_requires: bool
 ) -> bool
-    terminates by count
-{
+    terminates by count {
     transition {
         count == 0 -> true,
         first == 0 || first > page.used as u64 || first > page.items.length -> false,
@@ -1076,8 +1060,7 @@ machine local_receiver(
     receiver: u64,
     depth: u64
 ) -> bool
-    terminates by depth
-{
+    terminates by depth {
     transition depth == 0u64 || receiver == 0u64 || receiver > roots.tables.expressions.count || receiver > roots.tables.expressions.nodes.length
             || receiver > workspace.resolved.expr_syms.length || receiver > workspace.typed.expr_types.length {
         true -> false,
@@ -1271,8 +1254,7 @@ machine supported_statements(
     index: u64
 ) -> bool
     requires index <= roots.tables.statements.statements.length
-    terminates by roots.tables.statements.statements.length - index
-{
+    terminates by roots.tables.statements.statements.length - index {
     transition {
         index == roots.tables.statements.count as u64 -> supported_expressions(roots, @workspace.resolved, @workspace.typed, @workspace.prepared, 0),
         index >= roots.tables.statements.statements.length -> false,
@@ -1341,8 +1323,7 @@ machine scalar_index_parameters(
     first: u32,
     remaining: u32
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0 -> true,
         first == 0 -> false,
@@ -1382,8 +1363,7 @@ machine closed_domain_indices(
     first: u32,
     remaining: u32
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0 -> true,
         first == 0 -> false,
@@ -1504,8 +1484,7 @@ machine callable_alias_clause_fact(
     index: u64,
     expression: |values|::TableBinaryExpression
 ) -> bool
-    requires index < roots.tables.expressions.nodes.length
-{
+    requires index < roots.tables.expressions.nodes.length {
     let equality: bool = expression.operator in |values|::BinaryOperator::Equal || expression.operator in |values|::BinaryOperator::NotEqual;
     let logical: bool = expression.operator in |values|::BinaryOperator::And || expression.operator in |values|::BinaryOperator::Or;
     let order: bool = expression.operator in |values|::BinaryOperator::Less || expression.operator in |values|::BinaryOperator::LessOrEqual || expression.operator in |values|::BinaryOperator::Greater
@@ -1529,8 +1508,7 @@ machine callable_alias_clause_fact(
         root_index: u64
     ) -> bool
         requires root_index <= roots.count
-        terminates by roots.count - root_index
-    {
+        terminates by roots.count - root_index {
         transition {
             root_index == roots.count || root_index >= roots.items.length -> false,
             _ -> {
@@ -1593,8 +1571,7 @@ machine callable_alias_clause_fact(
         count: u64,
         target: u64
     ) -> bool
-        terminates by count
-    {
+        terminates by count {
         transition {
             count == 0 || first == 0 || first >(roots.signatures.used as u64) || first > roots.signatures.items.length -> false,
             _ -> {
@@ -1614,8 +1591,7 @@ machine callable_alias_clause_fact(
         target: u64,
         require_contract_clause: bool
     ) -> bool
-        terminates by count
-    {
+        terminates by count {
         transition {
             count == 0 || first == 0 || first > roots.clauses.used as u64 || first > roots.clauses.items.length -> false,
             _ -> {
@@ -1643,8 +1619,7 @@ machine callable_alias_clause_fact(
         target: u64,
         descend: bool
     ) -> bool
-        terminates by count
-    {
+        terminates by count {
         transition {
             count == 0 || first == 0 || first > roots.clauses.fact_count as u64 || first > roots.clauses.facts.length -> false,
             _ -> {
@@ -1682,8 +1657,7 @@ machine callable_alias_clause_fact(
             fuel: u64
         ) -> bool
             requires stack.length == 32 && count <= 32
-            terminates by fuel
-        {
+            terminates by fuel {
             transition {
                 count == 0 || fuel == 0 -> false,
                 _ -> {
@@ -1866,8 +1840,7 @@ machine supported_expressions(
     index: u64
 ) -> bool
     requires index <= roots.tables.expressions.nodes.length
-    terminates by roots.tables.expressions.nodes.length - index
-{
+    terminates by roots.tables.expressions.nodes.length - index {
     transition {
         index == roots.tables.expressions.count -> true,
         index >= roots.tables.expressions.nodes.length -> false,
@@ -2045,8 +2018,7 @@ public machine publish_checked_cli_application(
     publish_workspace: @mutable ApplicationPublicationWorkspace,
     output: @mutable [u8]
 ) -> ApplicationPublication
-    crashes? Trap
-{
+    crashes? Trap {
     let entries: [|tests|::Entry; 0] = [];
     let name_id: u32 = |rside|::lookup_name_id(@workspace.resolved.names, entry_name);
     let symbol: u32 = |rside|::lookup_lexical(@workspace.resolved, |rside|::ROOT_SYMBOL, name_id, |rside|::NS_VALUE);
@@ -2097,8 +2069,7 @@ public machine publish_checked_application(
     publish_workspace: @mutable ApplicationPublicationWorkspace,
     output: @mutable [u8]
 ) -> ApplicationPublication
-    crashes? Trap
-{
+    crashes? Trap {
     let entries: [|tests|::Entry; 0] = [];
     publish_direct(@entries[..], entry_name, target, workspace, publish_workspace, output)
 }
@@ -2115,8 +2086,7 @@ public machine publish_checked_test(
     publish_workspace: @mutable ApplicationPublicationWorkspace,
     output: @mutable [u8]
 ) -> ApplicationPublication
-    crashes? Trap
-{
+    crashes? Trap {
     mutable entries: [|tests|::Entry; |parser|::ROOT_ITEM_CAPACITY];
     let slot: u64 = (symbol as u64) -| 1;
     let refused: ApplicationPublication = ApplicationPublication { ok: false, .. };
@@ -2169,8 +2139,7 @@ machine publish_direct(
     publish_workspace: @mutable ApplicationPublicationWorkspace,
     output: @mutable [u8]
 ) -> ApplicationPublication
-    crashes? Trap
-{
+    crashes? Trap {
     let custody: |stage07_canonical|::CanonicalPublicationCustody = application_custody(@workspace.resolved, target);
     transition entry_name.length > 0 && target != 0 && direct_application(entries, @workspace.parsed.roots, workspace, 0) {
         true -> {
@@ -2211,8 +2180,7 @@ public machine publish_checked_build(
     publish_workspace: @mutable ApplicationPublicationWorkspace,
     output: @mutable [u8]
 ) -> BuildPublication
-    crashes? Trap
-{
+    crashes? Trap {
     transition host == 0 {
         true -> BuildPublication::Refused { status: |stage07_canonical|::CANONICAL_PUB_CUSTODY_REFUSED },
         false -> {

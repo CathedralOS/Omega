@@ -15,8 +15,7 @@ machine require_true(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         _ -> {
@@ -27,8 +26,7 @@ machine require_true(
 
 public machine test_ieee_float_parts_and_numeral_adoption()
     satisfies BoundedDenotationCoreTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // f32: +0.0, -0.0, +Inf, -Inf, qNaN, -1.0 (0xbf80_0000 = 3212836864)
     let pz: |ian|::IeeeFloatParts = |ian|::classify_f32_parts(0u32);
     require_true(
@@ -100,8 +98,7 @@ public machine test_ieee_float_parts_and_numeral_adoption()
 
 public machine test_transport_bitset_dfs_and_split_atom()
     satisfies BoundedDenotationCoreTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Shared DAG:
     // 0: Atom
     // 1: Apply2(0, 0) (node 0 visited ONCE via flat bitset!)
@@ -186,8 +183,7 @@ machine insert_packed_range(
 )
     crashes? Trap
     requires idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     match idx == limit {
         true -> {},
         false -> {
@@ -203,8 +199,7 @@ machine insert_packed_range(
 
 public machine test_flat_u64_set_inline_and_spill()
     satisfies BoundedDenotationCoreTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable set: |fsts|::FlatU64Set = |fsts|::flat_u64_set_new();
     require_true(set.table_len == 0u64 && !set.spilled);
     // Positive + negative twin for boundary keys 0 and u64::MAX while inline.
@@ -229,8 +224,7 @@ public machine test_flat_u64_set_inline_and_spill()
 
 public machine test_proof_dag_tier_and_identity_graph_failed_pairs()
     satisfies BoundedDenotationCoreTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Shared diamond DAG:
     // 0: Div (shared leaf)
     // 1: Bitwise -> child 0
@@ -309,8 +303,7 @@ public machine test_proof_dag_tier_and_identity_graph_failed_pairs()
 
 public machine test_vocabulary_core_laws_and_affine_witness()
     satisfies BoundedDenotationCoreTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // BinaryOp slots & checked i64 evaluation (including MIN/MAX overflow boundaries).
     require_true(|vds|::binary_op_slot(|vds|::BinaryOp::Add) == 0u64);
     require_true(|vds|::binary_op_slot(|vds|::BinaryOp::Sub) == 1u64);
@@ -369,8 +362,7 @@ public machine test_vocabulary_core_laws_and_affine_witness()
 
 public machine test_data_subjects_exhaustion_identity_and_theorem_bounds()
     satisfies BoundedDenotationCoreTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Payload carrier gating: Boolean, Float, fixed non-address Int ok; address & parametric Int rejected.
     require_true(|vds|::payload_carrier_supported(|vds|::SCALAR_CARRIER_BOOLEAN, false, false));
     require_true(|vds|::payload_carrier_supported(|vds|::SCALAR_CARRIER_IEEE_FLOAT, false, false));
@@ -435,8 +427,7 @@ public machine test_data_subjects_exhaustion_identity_and_theorem_bounds()
 
 public machine test_logical_table_hashcons_and_dag_denote()
     satisfies BoundedDenotationCoreTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable tbl: |lbd|::LogicalTable = |lbd|::logical_table_new();
 
     // Hash distinguishes Conjunction vs Disjunction vs Implication on identical child keys.
@@ -502,8 +493,7 @@ public machine test_logical_table_hashcons_and_dag_denote()
 
 public machine test_boolean_eval_first_atom_and_complement_match()
     satisfies BoundedDenotationCoreTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Arena layout:
     // 0: Two
     // 1: TwoZero
@@ -726,8 +716,7 @@ public machine test_boolean_eval_first_atom_and_complement_match()
 
 public machine test_cross_signed_naf_and_quot_bound_routes()
     satisfies BoundedDenotationCoreTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Cross-signedness equality & ordering: -1 < 0 == 0u < 42 == 42u < u64::MAX.
     let s_neg1: |bmr|::SignedOrUnsigned = |bmr|::SignedOrUnsigned { is_signed: true, signed_val: -1i64, unsigned_val: 0u64 };
     let s_42: |bmr|::SignedOrUnsigned = |bmr|::SignedOrUnsigned { is_signed: true, signed_val: 42i64, unsigned_val: 0u64 };
@@ -780,8 +769,7 @@ public machine test_cross_signed_naf_and_quot_bound_routes()
 
 public machine test_chain_propagation_and_multiple_remainder_poly()
     satisfies BoundedDenotationCoreTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Chain witness arity: 3 defs + 2 present literal axioms = 5 total defs.
     let lits: [bool; 3] = [true, false, true];
     require_true(|bmr|::validate_chain_witness_arity(true, 3u64, @lits[..], 5u64));
@@ -859,8 +847,7 @@ public machine test_chain_propagation_and_multiple_remainder_poly()
 
 public machine test_wired_all_bounded_denotation_core_entrypoints()
     satisfies BoundedDenotationCoreTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. bounds_and_multiple_remainder
     let s5: |bmr|::SignedOrUnsigned = |bmr|::SignedOrUnsigned { is_signed: true, signed_val: 5i64, unsigned_val: 0u64 };
     let u5: |bmr|::SignedOrUnsigned = |bmr|::SignedOrUnsigned { is_signed: false, signed_val: 0i64, unsigned_val: 5u64 };
@@ -890,8 +877,7 @@ public machine test_wired_all_bounded_denotation_core_entrypoints()
 
 public machine test_logical_and_boolean_denotation_unbounded_slices()
     satisfies BoundedDenotationCoreTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Wide 70-child Conjunction + shared 70-child Disjunction (> 64 logical keys, > 16 arity, > 64 work/val stacks):
     // Nodes 0..70: 70 distinct atoms (ids 100..170)
     // Node 70: Conjunction(0..70)
@@ -1268,8 +1254,7 @@ public machine test_logical_and_boolean_denotation_unbounded_slices()
         i: u64
     )
         requires nodes.length >= 70u64 && edges.length >= 70u64 && i <= 70u64
-        terminates by 70u64 - i
-    {
+        terminates by 70u64 - i {
         transition i < 70u64 {
             true -> {
                 nodes[i] = |lbd|::LogicalPropNode {
@@ -1290,8 +1275,7 @@ public machine test_logical_and_boolean_denotation_unbounded_slices()
         i: u64
     )
         requires bnodes.length >= 44u64 && i <= 40u64
-        terminates by 40u64 - i
-    {
+        terminates by 40u64 - i {
         transition i < 40u64 {
             true -> {
                 let prev: u32 = match i == 0u64 {
@@ -1317,8 +1301,7 @@ public machine test_logical_and_boolean_denotation_unbounded_slices()
         i: u64
     )
         requires bnodes.length >= 114u64 && i <= 70u64
-        terminates by 70u64 - i
-    {
+        terminates by 70u64 - i {
         transition i < 70u64 {
             true -> {
                 let prev: u32 = match i == 0u64 {
@@ -1344,8 +1327,7 @@ public machine test_logical_and_boolean_denotation_unbounded_slices()
         i: u64
     )
         requires bnodes.length >= 185u64 && i <= 70u64
-        terminates by 70u64 - i
-    {
+        terminates by 70u64 - i {
         transition i < 70u64 {
             true -> {
                 let prev: u32 = match i == 0u64 {
@@ -1371,8 +1353,7 @@ public machine test_logical_and_boolean_denotation_unbounded_slices()
         i: u64
     )
         requires bnodes.length >= 255u64 && i <= 70u64
-        terminates by 70u64 - i
-    {
+        terminates by 70u64 - i {
         transition i < 70u64 {
             true -> {
                 let head: u32 = match i == 0u64 {
@@ -1396,8 +1377,7 @@ public machine test_logical_and_boolean_denotation_unbounded_slices()
 
 public machine test_unbounded_flat_set_dag_scan_and_identity_bfs_past_caps()
     satisfies BoundedDenotationCoreTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. FlatU64Set slices past FLAT_U64_TABLE_CAP=128 (150 distinct keys into non-power-of-two 300 buckets).
     mutable keys150: [u64; 150];
     mutable buckets300: [u64; 300];
@@ -1545,8 +1525,7 @@ public machine test_unbounded_flat_set_dag_scan_and_identity_bfs_past_caps()
     ) -> |fsts|::FlatU64SetHeader
         requires step <= limit && limit <= 150u64
         terminates by limit - step
-        crashes? Trap
-    {
+        crashes? Trap {
         transition step == limit {
             true -> hdr,
             false -> {
@@ -1562,8 +1541,7 @@ public machine test_unbounded_flat_set_dag_scan_and_identity_bfs_past_caps()
         idx: u64
     )
         requires nodes.length == 140u64 && idx <= 140u64
-        terminates by 140u64 - idx
-    {
+        terminates by 140u64 - idx {
         transition idx == 140u64 {
             true -> {},
             false -> {
@@ -1596,8 +1574,7 @@ public machine test_unbounded_flat_set_dag_scan_and_identity_bfs_past_caps()
         idx: u64
     )
         requires edges.length == 70u64 && idx <= 70u64
-        terminates by 70u64 - idx
-    {
+        terminates by 70u64 - idx {
         transition idx == 70u64 {
             true -> {},
             false -> {

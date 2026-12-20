@@ -131,8 +131,7 @@ machine path_has_absent_field(
         segment_index: u64
     ) -> bool
         requires segment_index <= segments.length
-        terminates by segments.length - segment_index
-    {
+        terminates by segments.length - segment_index {
         transition segment_index < segments.length {
             false -> false,
             true -> {
@@ -156,8 +155,7 @@ machine content_segments_are_nonempty(
         segment_index: u64
     ) -> bool
         requires segment_index <= segments.length
-        terminates by segments.length - segment_index
-    {
+        terminates by segments.length - segment_index {
         transition segment_index < segments.length {
             false -> true,
             true -> {
@@ -185,8 +183,7 @@ machine projections_are_canonical(
         projection_index: u64
     ) -> bool
         requires projection_index <= projections.length
-        terminates by projections.length - projection_index
-    {
+        terminates by projections.length - projection_index {
         transition projection_index < projections.length {
             false -> true,
             true -> {
@@ -220,8 +217,7 @@ machine paths_equal(
         segment_index: u64
     ) -> bool
         requires left.length == right.length && segment_index <= left.length
-        terminates by left.length - segment_index
-    {
+        terminates by left.length - segment_index {
         transition segment_index < left.length {
             false -> true,
             true -> {
@@ -251,8 +247,7 @@ machine paired_entry_and_content_paths_match(
         segment_index: u64
     ) -> bool
         requires entry_path.length == content_segments.length && segment_index <= entry_path.length
-        terminates by entry_path.length - segment_index
-    {
+        terminates by entry_path.length - segment_index {
         transition segment_index < entry_path.length {
             false -> true,
             true -> {
@@ -349,8 +344,7 @@ machine sources_canonical_sorted_and_unique_claims(
         source_index: u64
     ) -> bool
         requires source_index <= sources.length
-        terminates by sources.length - source_index
-    {
+        terminates by sources.length - source_index {
         transition source_index < sources.length {
             false -> true,
             true -> {
@@ -372,8 +366,7 @@ machine sources_canonical_sorted_and_unique_claims(
         earlier_index: u64
     ) -> bool
         requires earlier_index <= target_index && target_index < sources.length
-        terminates by target_index - earlier_index
-    {
+        terminates by target_index - earlier_index {
         transition earlier_index < target_index {
             false -> false,
             true -> {
@@ -396,8 +389,7 @@ machine receipts_sorted_and_unique_claims(
         receipt_index: u64
     ) -> bool
         requires receipt_index <= receipts.length
-        terminates by receipts.length - receipt_index
-    {
+        terminates by receipts.length - receipt_index {
         transition receipt_index < receipts.length {
             false -> true,
             true -> {
@@ -419,8 +411,7 @@ machine receipts_sorted_and_unique_claims(
         earlier_index: u64
     ) -> bool
         requires earlier_index <= target_index && target_index < receipts.length
-        terminates by target_index - earlier_index
-    {
+        terminates by target_index - earlier_index {
         transition earlier_index < target_index {
             false -> false,
             true -> {
@@ -447,8 +438,7 @@ machine receipts_contain_pair(
         claim: u64
     ) -> bool
         requires receipt_index <= receipts.length
-        terminates by receipts.length - receipt_index
-    {
+        terminates by receipts.length - receipt_index {
         transition receipt_index < receipts.length {
             false -> false,
             true -> {
@@ -476,8 +466,7 @@ machine expected_subset_of_receipts(
         argument_index: u64
     ) -> bool
         requires argument_index <= arguments.length
-        terminates by arguments.length - argument_index
-    {
+        terminates by arguments.length - argument_index {
         transition argument_index < arguments.length {
             false -> true,
             true -> {
@@ -497,8 +486,7 @@ machine expected_subset_of_receipts(
         source_index: u64
     ) -> bool
         requires argument_index < arguments.length && source_index <= sources.length
-        terminates by sources.length - source_index
-    {
+        terminates by sources.length - source_index {
         transition source_index < sources.length {
             false -> true,
             true -> {
@@ -530,8 +518,7 @@ machine receipts_subset_of_expected(
         receipt_index: u64
     ) -> bool
         requires receipt_index <= receipts.length
-        terminates by receipts.length - receipt_index
-    {
+        terminates by receipts.length - receipt_index {
         transition receipt_index < receipts.length {
             false -> true,
             true -> {
@@ -557,8 +544,7 @@ machine receipts_subset_of_expected(
         source_index: u64
     ) -> bool
         requires source_index <= sources.length
-        terminates by sources.length - source_index
-    {
+        terminates by sources.length - source_index {
         transition source_index < sources.length {
             false -> false,
             true -> {
@@ -598,8 +584,7 @@ machine any_argument_has_absent_field(
         argument_index: u64
     ) -> bool
         requires argument_index <= arguments.length
-        terminates by arguments.length - argument_index
-    {
+        terminates by arguments.length - argument_index {
         transition argument_index < arguments.length {
             false -> false,
             true -> {
@@ -629,8 +614,7 @@ machine any_receipt_index_out_of_bounds(
         argument_count: u64
     ) -> bool
         requires receipt_index <= receipts.length
-        terminates by receipts.length - receipt_index
-    {
+        terminates by receipts.length - receipt_index {
         transition receipt_index < receipts.length {
             false -> false,
             true -> {
@@ -738,8 +722,7 @@ machine csr_zero_u64(
     idx: u64
 )
     requires limit <= buf.length && idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx < limit {
         true -> {
             buf[idx] = 0u64;
@@ -766,8 +749,7 @@ machine csr_path_has_absent_field(
         idx: u64
     ) -> bool
         requires start <= segments.length && len <= segments.length - start && idx <= len
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx < len {
             false -> false,
             true -> {
@@ -798,8 +780,7 @@ machine csr_content_segments_nonempty(
         idx: u64
     ) -> bool
         requires start <= segments.length && len <= segments.length - start && idx <= len
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx < len {
             false -> true,
             true -> {
@@ -831,8 +812,7 @@ machine csr_projections_canonical(
         idx: u64
     ) -> bool
         requires start <= projections.length && len <= projections.length - start && idx <= len
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx < len {
             false -> true,
             true -> {
@@ -876,8 +856,7 @@ machine csr_paths_equal(
             && right_start <= segments.length
             && len <= segments.length - right_start
             && idx <= len
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx < len {
             false -> true,
             true -> {
@@ -917,8 +896,7 @@ machine csr_paired_paths_match(
             && content_start <= segments.length
             && len <= segments.length - content_start
             && idx <= len
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx < len {
             false -> true,
             true -> {
@@ -979,8 +957,7 @@ machine csr_source_claims_unique_probe(
     claim: u64
 ) -> bool
     requires buckets.length > 0u64 && mask == buckets.length - 1u64 && slot < buckets.length && remaining <= buckets.length && src_idx < sources.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         false -> false,
         true -> {
@@ -1032,8 +1009,7 @@ machine csr_sources_valid_and_unique(
         idx: u64
     ) -> bool
         requires idx <= sources.length && buckets.length > 0u64 && mask == buckets.length - 1u64
-        terminates by sources.length - idx
-    {
+        terminates by sources.length - idx {
         transition idx < sources.length {
             false -> true,
             true -> {
@@ -1063,8 +1039,7 @@ machine csr_sources_valid_and_unique(
         idx: u64
     ) -> bool
         requires idx <= sources.length
-        terminates by sources.length - idx
-    {
+        terminates by sources.length - idx {
         transition idx < sources.length {
             false -> true,
             true -> {
@@ -1092,8 +1067,7 @@ machine csr_sources_valid_and_unique(
         scan: u64
     ) -> bool
         requires limit <= sources.length && scan <= limit
-        terminates by limit - scan
-    {
+        terminates by limit - scan {
         transition scan < limit {
             false -> false,
             true ->
@@ -1115,8 +1089,7 @@ machine csr_receipt_claims_probe_insert(
     claim: u64
 ) -> bool
     requires buckets.length > 0u64 && mask == buckets.length - 1u64 && slot < buckets.length && remaining <= buckets.length && rec_idx < receipts.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         false -> false,
         true -> {
@@ -1149,8 +1122,7 @@ machine csr_receipts_valid_and_indexed(
     use_hash: bool,
     buckets: @mutable [u64]
 ) -> bool
-    requires !use_hash || (buckets.length > 0u64 && receipts.length <= buckets.length / 2u64)
-{
+    requires !use_hash || (buckets.length > 0u64 && receipts.length <= buckets.length / 2u64) {
     match use_hash {
         true -> {
             csr_zero_u64(buckets, buckets.length, 0u64);
@@ -1166,8 +1138,7 @@ machine csr_receipts_valid_and_indexed(
         idx: u64
     ) -> bool
         requires idx <= receipts.length && buckets.length > 0u64 && mask == buckets.length - 1u64
-        terminates by receipts.length - idx
-    {
+        terminates by receipts.length - idx {
         transition idx < receipts.length {
             false -> true,
             true -> {
@@ -1195,8 +1166,7 @@ machine csr_receipts_valid_and_indexed(
         idx: u64
     ) -> bool
         requires idx <= receipts.length
-        terminates by receipts.length - idx
-    {
+        terminates by receipts.length - idx {
         transition idx < receipts.length {
             false -> true,
             true -> {
@@ -1219,8 +1189,7 @@ machine csr_receipts_valid_and_indexed(
         scan: u64
     ) -> bool
         requires limit <= receipts.length && scan <= limit
-        terminates by limit - scan
-    {
+        terminates by limit - scan {
         transition scan < limit {
             false -> false,
             true ->
@@ -1239,8 +1208,7 @@ machine csr_receipt_lookup_matches(
     claim: u64,
     expected_arg: u64
 ) -> bool
-    requires !use_hash || buckets.length > 0u64
-{
+    requires !use_hash || buckets.length > 0u64 {
     match use_hash {
         true -> {
             let mask: u64 = buckets.length - 1u64;
@@ -1263,8 +1231,7 @@ machine csr_receipt_lookup_matches(
         expected_arg: u64
     ) -> bool
         requires buckets.length > 0u64 && mask == buckets.length - 1u64 && slot < buckets.length && remaining <= buckets.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             false -> false,
             true -> {
@@ -1296,8 +1263,7 @@ machine csr_receipt_lookup_matches(
         idx: u64
     ) -> bool
         requires idx <= receipts.length
-        terminates by receipts.length - idx
-    {
+        terminates by receipts.length - idx {
         transition idx < receipts.length {
             false -> false,
             true ->
@@ -1349,8 +1315,7 @@ machine csr_verify_bijection_args(
     matched: u64
 ) -> CsrBijectionResult
     requires arg_idx <= arguments.length && (!use_hash || buckets.length > 0u64)
-    terminates by arguments.length - arg_idx
-{
+    terminates by arguments.length - arg_idx {
     transition arg_idx < arguments.length {
         false -> CsrBijectionResult { matched_count: matched, ok: 1u64 },
         true -> {
@@ -1374,8 +1339,7 @@ machine csr_verify_bijection_args(
         matched: u64
     ) -> CsrBijectionResult
         requires arg_idx < arguments.length && src_idx <= sources.length && (!use_hash || buckets.length > 0u64)
-        terminates by sources.length - src_idx
-    {
+        terminates by sources.length - src_idx {
         transition src_idx < sources.length {
             false -> CsrBijectionResult { matched_count: matched, ok: 1u64 },
             true ->
@@ -1455,8 +1419,7 @@ machine csr_any_argument_has_absent_field(
     idx: u64
 ) -> bool
     requires idx <= arguments.length
-    terminates by arguments.length - idx
-{
+    terminates by arguments.length - idx {
     transition idx < arguments.length {
         false -> false,
         true -> {
@@ -1475,8 +1438,7 @@ machine csr_any_receipt_index_out_of_bounds(
     idx: u64
 ) -> bool
     requires idx <= receipts.length
-    terminates by receipts.length - idx
-{
+    terminates by receipts.length - idx {
     transition idx < receipts.length {
         false -> false,
         true ->

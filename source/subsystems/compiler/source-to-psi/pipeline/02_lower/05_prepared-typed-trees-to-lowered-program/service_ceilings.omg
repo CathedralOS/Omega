@@ -19,8 +19,7 @@ public machine retain(
     slot: u64,
     program: @mutable |ir|::LoweredProgram
 )
-    requires slot < |ir|::MAX_LOWERED_MACHINES
-{
+    requires slot < |ir|::MAX_LOWERED_MACHINES {
     match {
         !|ir|::is_ok(program) -> {},
         !retain_row(types, resolved, typed, 0, declaration.service_reaches, slot, @mutable program.reach) || !retain_row(types, resolved, typed, machine_symbol, declaration.invokes, slot, @mutable program.entries) ->
@@ -38,8 +37,7 @@ machine retain_row(
     slot: u64,
     rows: @mutable |ir|::ServiceRows
 ) -> bool
-    requires slot < |ir|::MAX_LOWERED_MACHINES
-{
+    requires slot < |ir|::MAX_LOWERED_MACHINES {
     let first: u64 = span.start.arena_index as u64;
     let n: u64 = span.count as u64;
     let base: u64 = slot * |ir|::MAX_SERVICE_REACH;
@@ -70,8 +68,7 @@ machine collect(
     row: @mutable [u64],
     count: u64
 ) -> u64
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0 -> count,
         index >= types.arguments.length || index >= types.argument_count || count > row.length -> |ir|::MAX_SERVICE_REACH + 1,
@@ -117,8 +114,7 @@ public machine retain_requirements(
     offset: u32
 )
     requires offset <= span.count
-    terminates by span.count - offset
-{
+    terminates by span.count - offset {
     let start: u64 = span.start.arena_index as u64;
     let at: u64 = start + (offset as u64);
     transition {
@@ -193,8 +189,7 @@ machine propagate(
     ceilings: @[u64],
     count: u64
 ) -> bool
-    requires n <= |ir|::MAX_LOWERED_MACHINES
-{
+    requires n <= |ir|::MAX_LOWERED_MACHINES {
     transition count == 0 && !has_services(rows, n) {
         true -> true,
         false -> {
@@ -232,8 +227,7 @@ machine apply_authorship(
     include_boundaries: bool
 )
     requires n <= |ir|::MAX_LOWERED_MACHINES
-    terminates by n
-{
+    terminates by n {
     transition {
         n == 0 -> {},
         _ -> {
@@ -253,8 +247,7 @@ machine has_services(
     rows: @|ir|::ServiceRows,
     n: u64
 ) -> bool
-    terminates by n
-{
+    terminates by n {
     transition {
         n == 0 || n > rows.counts.length -> false,
         rows.counts[n - 1] > 0 -> true,
@@ -270,8 +263,7 @@ machine index_calls(
     slot: u64
 ) -> bool
     requires slot <= n
-    terminates by n - slot
-{
+    terminates by n - slot {
     transition {
         slot == n -> true,
         slot >= program.machines.length -> false,
@@ -299,8 +291,7 @@ machine index_calls(
 machine
     blocks (program: @|ir|::LoweredProgram, typed: @|types|::TypedSyntaxSideTable, calls: @mutable Calls, at: u64, remaining: u64)
     -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0 -> true,
         at >= program.blocks.length || at >= program.block_count as u64 -> false,
@@ -322,8 +313,7 @@ machine instructions(
     at: u64,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0 -> true,
         at >= program.insts.length || at >= program.inst_count as u64 -> false,
@@ -363,8 +353,7 @@ machine index_requirements(
     calls: @mutable Calls,
     n: u64
 ) -> bool
-    terminates by n
-{
+    terminates by n {
     transition {
         n == 0 -> true,
         n > calls.requirements.length -> false,

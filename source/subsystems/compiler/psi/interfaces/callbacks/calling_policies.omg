@@ -98,8 +98,7 @@ machine lookup_nonempty_identity(
     id_len: u64,
     index: u64
 ) -> bool
-    requires id_len <= identities.length
-{
+    requires id_len <= identities.length {
     transition index < id_len {
         false -> false,
         true -> {
@@ -114,8 +113,7 @@ machine identity_digest(
     id_len: u64,
     index: u64
 ) -> u64
-    requires id_len <= identities.length
-{
+    requires id_len <= identities.length {
     transition index < id_len {
         false -> 0u64,
         true -> identities[index].digest
@@ -135,8 +133,7 @@ machine check_and_hash_operands_step(
     requires operand_index <= end
     requires end <= operands.length
     requires id_len <= identities.length
-    terminates by end - operand_index
-{
+    terminates by end - operand_index {
     transition operand_index == end {
         true -> CallingAbiCoordinateResult { status: ABI_IDENTITY_OK, coordinate: hash },
         false -> {
@@ -174,8 +171,7 @@ public machine compute_calling_abi_coordinate(
 ) -> CallingAbiCoordinateResult
     requires decl.operands_start <= operands.length
     requires decl.operands_len <= operands.length - decl.operands_start
-    requires id_len <= identities.length
-{
+    requires id_len <= identities.length {
     let req_ok: bool = lookup_nonempty_identity(identities, id_len, decl.requirement_identity);
     let app_ok: bool = lookup_nonempty_identity(identities, id_len, decl.declaring_application);
     transition req_ok && app_ok {
@@ -198,8 +194,7 @@ public machine validate_calling_abi_identity(
 ) -> u8
     requires decl.operands_start <= operands.length
     requires decl.operands_len <= operands.length - decl.operands_start
-    requires id_len <= identities.length
-{
+    requires id_len <= identities.length {
     let computed: CallingAbiCoordinateResult = compute_calling_abi_coordinate(decl, operands, identities, id_len);
     transition computed.status != ABI_IDENTITY_OK {
         true -> computed.status,

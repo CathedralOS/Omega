@@ -38,8 +38,7 @@ public machine canonical(
     root: @[u8]
 ) -> bool
     reaches |auth|::FilesystemMetadataQuery
-    blocks?
-{
+    blocks? {
     transition |bytes|::no_nul(root) {
         false -> false,
         true -> blocks? checked_canonical(root)
@@ -51,8 +50,7 @@ machine checked_canonical(
 ) -> bool
     reaches |auth|::FilesystemMetadataQuery
     blocks?
-    requires |bytes|::no_nul(root)
-{
+    requires |bytes|::no_nul(root) {
     mutable actual: [u8; 4096];
     transition root.length < actual.length {
         false -> false,
@@ -79,8 +77,7 @@ public machine read_member<'library>(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let location: |packages|::Location = |packages|::location(graph, owner);
     let start: u64 = location.text.offset;
     let length: u64 = location.text.length;
@@ -119,8 +116,7 @@ machine normalize_windows_slashes(
     end: u64
 )
     requires index <= end && end <= path.length
-    terminates by end - index
-{
+    terminates by end - index {
     transition index < end {
         true -> {
             match path[index] == 47u8 {
@@ -147,8 +143,7 @@ machine read_local(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let length: u64 = root.length;
     mutable prefix: [u8; 12288];
     transition {
@@ -193,8 +188,7 @@ public machine read_file(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     mutable path: [u8; 12288];
     let start: u64 = |src|::append_bytes(@mutable path[..], 0, prefix);
     let end: u64 = |src|::append_bytes(@mutable path[..], start, name);
@@ -227,8 +221,7 @@ machine load(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     mutable executable: bool = false;
     let loaded: |input|::Result = blocks? |input|::read_source(path, @mutable executable);
     transition loaded {

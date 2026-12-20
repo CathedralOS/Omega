@@ -147,8 +147,7 @@ machine path_starts_with_step(
     requires full_start <= segments.length
     requires prefix_len <= segments.length - full_start
     requires offset <= prefix_len
-    terminates by prefix_len - offset
-{
+    terminates by prefix_len - offset {
     match offset < prefix_len {
         false -> true,
         true -> {
@@ -193,8 +192,7 @@ machine all_covering_lenders_write_only_step(
 ) -> bool
     requires lender_count <= lenders.length
     requires idx <= lender_count
-    terminates by lender_count - idx
-{
+    terminates by lender_count - idx {
     match idx < lender_count {
         false -> saw_covering,
         true -> {
@@ -218,8 +216,7 @@ public machine classify_write_log_effect(
     lender_count: u64,
     segments: @[|cln|::PathSeg]
 ) -> u64
-    requires lender_count <= lenders.length
-{
+    requires lender_count <= lenders.length {
     match entry.mutation_kind == MUT_RETAINED_MUTABLE_LOAN {
         true -> EFFECT_NONE,
         false ->

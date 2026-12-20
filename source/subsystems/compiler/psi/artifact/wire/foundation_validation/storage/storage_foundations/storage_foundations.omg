@@ -250,8 +250,7 @@ public machine validate_release_reference(
         idx: u64
     ) -> bool
         requires idx <= kinds.length
-        terminates by kinds.length - idx
-    {
+        terminates by kinds.length - idx {
         match idx >= kinds.length {
             true -> true,
             false -> {

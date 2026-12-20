@@ -12,8 +12,7 @@ public trait PsiSemanticsAccessRamTests {
 machine expect(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         false -> {
@@ -24,8 +23,7 @@ machine expect(
 
 public machine access_reference_and_scalar_correspondence_test()
     satisfies PsiSemanticsAccessRamTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let shared_ref: |arc|::AccessTypeRow = |arc|::AccessTypeRow {
         type_id: 1u64,
         shape: |arc|::AR_SHAPE_REFERENCE,
@@ -172,8 +170,7 @@ public machine access_reference_and_scalar_correspondence_test()
 
 public machine access_ram_region_resident_correspondence_test()
     satisfies PsiSemanticsAccessRamTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // FixedArray[4] of Record (type_id 20, byte_length 16)
     mutable types: [|arc|::AccessTypeRow; 2];
     types[0u64] = |arc|::AccessTypeRow {
@@ -318,8 +315,7 @@ public machine access_ram_region_resident_correspondence_test()
 
 public machine nested_ram_resident_test()
     satisfies PsiSemanticsAccessRamTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable types: [|arc|::AccessTypeRow; 33] = zero_value::<[|arc|::AccessTypeRow; 33]>();
     fill_arrays(@mutable types[..32u64], 0u64);
     let leaf: |arc|::AccessTypeRow = |arc|::AccessTypeRow {
@@ -378,8 +374,7 @@ public machine nested_ram_resident_test()
         index: u64
     )
         requires index <= types.length && types.length <= 32u64
-        terminates by types.length - index
-    {
+        terminates by types.length - index {
         transition index == types.length {
             true -> {},
             false -> {
@@ -418,8 +413,7 @@ machine invalid_prefix(
 
 public machine access_ram_origins_prefix_and_cycle_test()
     satisfies PsiSemanticsAccessRamTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let high: u64 = 4294967373u64;
     let steps: [|aro|::PrefixStep; 5] = [
         |aro|::PrefixStep { is_case: false, projected_type: 77u64 },
@@ -497,8 +491,7 @@ public machine access_ram_origins_prefix_and_cycle_test()
 
 public machine access_ram_origins_preserve_full_identities_and_reject_invalid_nodes()
     satisfies PsiSemanticsAccessRamTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let entry_machine: u64 = 4294967297u64;
     let carrier: u64 = 4294967338u64;
     mutable nodes: [|aro|::OriginNode; 3] = zero_value::<[|aro|::OriginNode; 3]>();
@@ -553,8 +546,7 @@ public machine access_ram_origins_preserve_full_identities_and_reject_invalid_no
 
 public machine access_ram_origins_follow_long_chains_and_detect_back_edges()
     satisfies PsiSemanticsAccessRamTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable nodes: [|aro|::OriginNode; 66] = zero_value::<[|aro|::OriginNode; 66]>();
     link_callers(@mutable nodes[..], 0);
     nodes[65] = |aro|::OriginNode {
@@ -586,8 +578,7 @@ public machine access_ram_origins_follow_long_chains_and_detect_back_edges()
         node_index: u64
     )
         requires node_index <= nodes.length
-        terminates by nodes.length - node_index
-    {
+        terminates by nodes.length - node_index {
         transition node_index < nodes.length {
             false -> {},
             true -> {
@@ -606,8 +597,7 @@ public machine access_ram_origins_follow_long_chains_and_detect_back_edges()
 
 public machine flat_access_origins_sort_and_validate_carriers()
     satisfies PsiSemanticsAccessRamTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let formation: |foi|::FlatAccessOrigin = |foi|::FlatAccessOrigin {
         kind: |aro|::ORIGIN_FORMATION,
         machine_id: 1u64,
@@ -660,8 +650,7 @@ public machine flat_access_origins_sort_and_validate_carriers()
 
 public machine callee_caller_ranges_handle_empty_and_singleton_spans()
     satisfies PsiSemanticsAccessRamTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let edges: [|foi|::CalleeCallerEdge; 4] = [
         |foi|::CalleeCallerEdge {
             callee_id: 1u64,
@@ -712,8 +701,7 @@ public machine callee_caller_ranges_handle_empty_and_singleton_spans()
 
 public machine flat_origins_keep_full_width_formation_ids()
     satisfies PsiSemanticsAccessRamTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let high: u64 = 4294967297u64;
     let first: |foi|::FlatAccessOrigin = |foi|::FlatAccessOrigin {
         kind: |aro|::ORIGIN_FORMATION,
@@ -799,8 +787,7 @@ public machine flat_origins_keep_full_width_formation_ids()
 
 public machine caller_range_keeps_cleanup_ordinals()
     satisfies PsiSemanticsAccessRamTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let edge: u64 = 18446744073709551615u64;
     let first: |foi|::CalleeCallerEdge = |foi|::CalleeCallerEdge {
         callee_id: 1,
@@ -827,8 +814,7 @@ public machine caller_range_keeps_cleanup_ordinals()
 
 public machine caller_ranges_keep_full_width_ids_and_insertion_points()
     satisfies PsiSemanticsAccessRamTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let high: u64 = 4294967297u64;
     let maximum: u64 = 18446744073709551615u64;
     let first: |foi|::CalleeCallerEdge = |foi|::CalleeCallerEdge {
@@ -880,8 +866,7 @@ public machine caller_ranges_keep_full_width_ids_and_insertion_points()
         start: u64,
         count: u64
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         let span: |foi|::CallerRange = |foi|::lookup_callee_caller_range(edges, edges.length, target);
         expect(span.start == start && span.count == count);
     }
@@ -889,8 +874,7 @@ public machine caller_ranges_keep_full_width_ids_and_insertion_points()
 
 public machine test_wired_all_access_ram_entrypoints()
     satisfies PsiSemanticsAccessRamTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     expect(|entry|::access_ram_admits_borrow(|arc|::AR_ACCESS_SHARED, |arc|::AR_ACCESS_MUTABLE));
     expect(!|entry|::access_ram_admits_borrow(|arc|::AR_ACCESS_MUTABLE, |arc|::AR_ACCESS_SHARED));
 

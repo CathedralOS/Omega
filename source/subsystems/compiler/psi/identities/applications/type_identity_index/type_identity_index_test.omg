@@ -9,8 +9,7 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    ensures cond
-{
+    ensures cond {
     match cond {
         true -> {},
         false -> {
@@ -21,8 +20,7 @@ machine require_true(
 
 public machine test_array_length_and_index_expressions()
     satisfies TypeIdentityIndexTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Array length forms
     require_true(|tii|::parse_array_length("literal(16)").status == |tii|::ERR_OK);
     require_true(|tii|::parse_array_length("const-parameter(N)").status == |tii|::ERR_OK);
@@ -54,8 +52,7 @@ public machine test_array_length_and_index_expressions()
 
 public machine test_match_patterns_and_static_applications()
     satisfies TypeIdentityIndexTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Match with multiple subjects, destructure, guarded, components, wildcard, and proof selectors.
     let m: @[u8] = "match(subjects(const-name(a),const-name(b)),arm(components(destructure(const-name(Pair),fields(field(name(x),bind),field(name(y),equal(integer(1)))),rest(closed),no-guard,proof-selectors(proof-selector(field(x),binding(b0)))),guarded(wildcard,boolean(true))),integer(10)),arm(wildcard,integer(0)))";
     require_true(|tii|::parse_index_expression(m).status == |tii|::ERR_OK);

@@ -136,8 +136,7 @@ machine find_unique_view_plan(
     requires idx <= plans.length
     requires found_count == 0u64 || found_idx < plans.length
     ensures result.count != 1u64 || result.index < plans.length
-    terminates by plans.length - idx
-{
+    terminates by plans.length - idx {
     match idx < plans.length {
         false -> UniqueHit { count: found_count, index: found_idx },
         true ->
@@ -164,8 +163,7 @@ machine find_unique_view_field(
     requires idx <= end
     requires found_count == 0u64 || found_idx < end
     ensures result.count != 1u64 || result.index < fields.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx < end {
         false -> UniqueHit { count: found_count, index: found_idx },
         true ->
@@ -305,8 +303,7 @@ machine bsearch_u64(
     requires low_index <= upper_bound
     requires remaining_span <= upper_bound - low_index
     ensures result.index <= upper_bound
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     match remaining_span > 0u64 {
         false -> UniqueHit { count: 0u64, index: low_index },
         true -> {
@@ -341,8 +338,7 @@ machine shift_right_u64(
 )
     requires pos <= cur
     requires cur < arr.length
-    terminates by cur - pos
-{
+    terminates by cur - pos {
     match cur > pos {
         false -> {},
         true -> {
@@ -358,8 +354,7 @@ public machine dense_machine_set_contains(
     overflow_len: u64,
     id: u64
 ) -> bool
-    requires overflow_len <= overflow.length
-{
+    requires overflow_len <= overflow.length {
     let word_idx: u64 = id >> 6u64;
     match word_idx < words.length {
         true -> (words[word_idx] & (1u64 << (id & 63u64))) != 0u64,
@@ -374,8 +369,7 @@ public machine dense_machine_set_insert(
     id: u64
 ) -> DenseSetInsertResult
     requires overflow_len <= overflow.length
-    ensures result.overflow_len <= overflow.length
-{
+    ensures result.overflow_len <= overflow.length {
     let word_idx: u64 = id >> 6u64;
     match word_idx < words.length {
         true -> {
@@ -424,8 +418,7 @@ machine quals_has_root_domain(
 ) -> bool
     requires end <= quals.length
     requires idx <= end
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx < end {
         false -> false,
         true -> {
@@ -446,8 +439,7 @@ machine quals_has_any_domain(
 ) -> bool
     requires end <= quals.length
     requires idx <= end
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx < end {
         false -> false,
         true ->
@@ -487,8 +479,7 @@ machine any_param_supplies_domain(
     domain_id: u64
 ) -> bool
     requires idx <= params.length
-    terminates by params.length - idx
-{
+    terminates by params.length - idx {
     match idx < params.length {
         false -> false,
         true ->
@@ -527,8 +518,7 @@ machine check_lifecycle_plans_step(
     saw_matching: bool
 ) -> bool
     requires idx <= plans.length
-    terminates by plans.length - idx
-{
+    terminates by plans.length - idx {
     match idx < plans.length {
         false -> saw_matching,
         true -> {
@@ -629,8 +619,7 @@ machine eval_domain_graph_step(
 ) -> bool
     requires domains.length <= visited.length
     requires sp <= stack.length
-    terminates by fuel
-{
+    terminates by fuel {
     match fuel == 0u64 {
         true -> false,
         false ->
@@ -923,8 +912,7 @@ machine zero_visited(
 )
     requires count <= visited.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> {},
         true -> {

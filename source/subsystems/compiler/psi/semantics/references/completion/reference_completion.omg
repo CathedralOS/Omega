@@ -95,8 +95,7 @@ machine ordered_prefix(
 ) -> u64
     requires count <= occurrences.length
     ensures result <= occurrences.length
-    terminates by occurrences.length - count
-{
+    terminates by occurrences.length - count {
     transition {
         count == occurrences.length -> count,
         count > 0u64 && occurrences[count - 1u64].identity >= occurrences[count].identity -> count,
@@ -112,8 +111,7 @@ machine find_occurrence(
     span: u64
 ) -> LookupU64
     requires begin <= occurrences.length && span <= occurrences.length - begin
-    terminates by span
-{
+    terminates by span {
     let missing: LookupU64 = LookupU64 { found: false, value: 0u64 };
     transition span > 0u64 {
         true -> {
@@ -148,8 +146,7 @@ machine unique_suffix(
     position: u64
 ) -> bool
     requires position <= occurrences.length
-    terminates by occurrences.length - position
-{
+    terminates by occurrences.length - position {
     transition position < occurrences.length {
         true -> {
             let previous: LookupU64 = find_occurrence(occurrences, occurrences[position].identity, ordered_count, 0u64, position);
@@ -180,8 +177,7 @@ machine push_parents_loop(
     requires occs.length <= closing.length && any_closing.length > 0u64
     requires rem <= parents.length && sp <= stack.length
     ensures result.sp <= stack.length
-    terminates by rem
-{
+    terminates by rem {
     match rem == 0u64 {
         true -> PushParentsResult { status: ERR_OK, sp: sp },
         false -> {
@@ -231,8 +227,7 @@ machine completion_dfs_loop(
 ) -> u64
     requires occs.length <= visited.length && occs.length <= closing.length && any_closing.length > 0u64
     requires sp <= stack.length && stack.length <= 1000000u64 && rem_unvisited <= 1000000u64
-    terminates by 1000001u64 * rem_unvisited + sp
-{
+    terminates by 1000001u64 * rem_unvisited + sp {
     match sp == 0u64 {
         true -> ERR_OK,
         false -> {
@@ -319,8 +314,7 @@ machine walk_roots_loop(
 ) -> u64
     requires occs.length <= visited.length && occs.length <= closing.length && any_closing.length > 0u64
     requires idx <= occs.length
-    terminates by occs.length - idx
-{
+    terminates by occs.length - idx {
     match idx < occs.length {
         false -> ERR_OK,
         true -> {
@@ -356,8 +350,7 @@ machine parents_contains_loop(
     off: u64
 ) -> bool
     requires start <= parents.length && len <= parents.length - start && off <= len
-    terminates by len - off
-{
+    terminates by len - off {
     match off < len {
         false -> false,
         true -> {
@@ -377,8 +370,7 @@ machine check_surviving_child_loop(
     idx: u64
 ) -> u64
     requires idx <= occs.length
-    terminates by occs.length - idx
-{
+    terminates by occs.length - idx {
     match idx < occs.length {
         false -> ERR_OK,
         true -> {
@@ -406,8 +398,7 @@ machine check_closing_children_loop(
     idx: u64
 ) -> u64
     requires idx <= occs.length && occs.length <= closing.length
-    terminates by occs.length - idx
-{
+    terminates by occs.length - idx {
     match idx < occs.length {
         false -> ERR_OK,
         true ->
@@ -432,8 +423,7 @@ machine clear_completion_marks(
     index: u64
 )
     requires index <= visited.length && visited.length == closing.length
-    terminates by visited.length - index
-{
+    terminates by visited.length - index {
     transition index < visited.length {
         true -> {
             visited[index] = 0u64;
@@ -484,8 +474,7 @@ machine slice_contains_referent_loop(
     off: u64
 ) -> bool
     requires start <= segs.length && len <= segs.length - start && off <= len
-    terminates by len - off
-{
+    terminates by len - off {
     match off < len {
         false -> false,
         true -> {
@@ -508,8 +497,7 @@ machine slice_starts_with_loop(
     requires path_start <= segs.length && prefix_len <= segs.length - path_start
     requires prefix_start <= segs.length && prefix_len <= segs.length - prefix_start
     requires off <= prefix_len
-    terminates by prefix_len - off
-{
+    terminates by prefix_len - off {
     match off < prefix_len {
         false -> true,
         true -> {
@@ -534,8 +522,7 @@ machine cleanup_disposes_loop(
     idx: u64
 ) -> bool
     requires path_start <= segs.length && path_len <= segs.length - path_start && idx <= actions.length
-    terminates by actions.length - idx
-{
+    terminates by actions.length - idx {
     match idx < actions.length {
         false -> false,
         true -> {
@@ -614,8 +601,7 @@ machine clear_disposal_marks(
     index: u64
 )
     requires index <= visited.length
-    terminates by visited.length - index
-{
+    terminates by visited.length - index {
     match index == visited.length {
         true -> {},
         false -> {
@@ -637,8 +623,7 @@ machine schedule_open_edges(
 ) -> DisposalProgress
     requires index <= edges.length && pending_count <= pending.length
     ensures result.pending_count <= pending.length
-    terminates by edges.length - index
-{
+    terminates by edges.length - index {
     match index == edges.length {
         true -> DisposalProgress {
                 valid: true,
@@ -674,8 +659,7 @@ machine schedule_block_edges(
     found_end: bool
 ) -> DisposalProgress
     requires count <= pending.length
-    ensures result.pending_count <= pending.length
-{
+    ensures result.pending_count <= pending.length {
     let start: u64 = block.edge_start;
     match {
         start > edges.length || block.edge_len > edges.length - start -> DisposalProgress { valid: false, pending_count: 0, found_end: false },
@@ -696,8 +680,7 @@ machine walk_disposal_blocks(
     remaining: u64
 ) -> bool
     requires pending_count <= pending.length
-    terminates by remaining
-{
+    terminates by remaining {
     match {
         pending_count == 0u64 -> found_end,
         remaining == 0u64 -> false,
@@ -775,8 +758,7 @@ machine retained_exact_suffix_loop(
 ) -> u64
     requires start <= segs.length && len <= segs.length - start && off <= len
     ensures result <= len
-    terminates by len - off
-{
+    terminates by len - off {
     match off < len {
         false -> off,
         true -> {

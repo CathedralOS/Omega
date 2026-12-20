@@ -125,8 +125,7 @@ machine fail_baseline(
     out: @mutable |prep|::BoundedOutput,
     code: u8
 )
-    reaches none
-{
+    reaches none {
     match !out.failed {
         true -> {
             out.failed = true;
@@ -142,8 +141,7 @@ machine push_span(
     pool: @[u8],
     span: |ren|::TextSpan
 )
-    reaches none
-{
+    reaches none {
     match !out.failed {
         true -> {
             transition span.start <= pool.length && span.len <= pool.length - span.start {
@@ -162,8 +160,7 @@ machine push_bool(
     buf: @mutable [u8],
     value: bool
 )
-    reaches none
-{
+    reaches none {
     match value {
         true -> {
             _ = |prep|::bounded_push(out, buf, "true");
@@ -181,8 +178,7 @@ machine push_nominal_id(
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
 )
-    reaches none
-{
+    reaches none {
     match !out.failed {
         true -> {
             transition ident.symbol_path.start <= pool.length && ident.symbol_path.len <= pool.length - ident.symbol_path.start {
@@ -211,8 +207,7 @@ machine push_service_id(
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
 )
-    reaches none
-{
+    reaches none {
     push_nominal_id(out, buf, @service.declaration, display_entries, pool);
     match service.has_application {
         true -> {
@@ -228,8 +223,7 @@ machine cmp_digest32(
     a: @[u8; 32],
     b: @[u8; 32]
 ) -> i8
-    reaches none
-{
+    reaches none {
     scan(a, b, 0u64)
 
     machine scan(
@@ -239,8 +233,7 @@ machine cmp_digest32(
     ) -> i8
         requires byte_index <= 32u64
         reaches none
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             true ->
                 match lhs[byte_index] < rhs[byte_index] {
@@ -261,8 +254,7 @@ public machine contains_sorted_digest32(
     digests: @[[u8; 32]],
     target: @[u8; 32]
 ) -> bool
-    reaches none
-{
+    reaches none {
     match digests.length == 0u64 {
         true -> false,
         false -> {
@@ -302,8 +294,7 @@ public machine contains_sorted_digest32(
     ) -> bool
         requires lo <= sorted.length && span <= sorted.length - lo
         reaches none
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             true -> {
                 let half: u64 = span / 2u64;
@@ -336,8 +327,7 @@ machine find_newline(
     requires pos <= bytes.length
     ensures pos <= result && result <= bytes.length
     reaches none
-    terminates by bytes.length - pos
-{
+    terminates by bytes.length - pos {
     transition pos < bytes.length {
         true -> {
             transition bytes[pos] == 10u8 {
@@ -359,8 +349,7 @@ machine emit_indented_lines(
 )
     requires pos <= text.length
     reaches none
-    terminates by remaining_lines
-{
+    terminates by remaining_lines {
     transition pos < text.length && remaining_lines > 0u64 && !out.failed {
         true -> {
             let nl: u64 = find_newline(text, pos);
@@ -432,8 +421,7 @@ public machine render_policy_baseline(
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
 )
-    reaches none
-{
+    reaches none {
     match !out.failed {
         true -> {
             // 1. Header + declaration counts.
@@ -576,8 +564,7 @@ public machine render_policy_baseline(
     )
         requires idx <= items.length
         reaches none
-        terminates by items.length - idx
-    {
+        terminates by items.length - idx {
         transition idx < items.length && !inner_out.failed {
             true -> {
                 let row: PublicTypeAliasRow = items[idx];
@@ -602,8 +589,7 @@ public machine render_policy_baseline(
     )
         requires idx <= items.length
         reaches none
-        terminates by items.length - idx
-    {
+        terminates by items.length - idx {
         transition idx < items.length && !inner_out.failed {
             true -> {
                 let row: MathematicalDefinitionRow = items[idx];
@@ -638,8 +624,7 @@ public machine render_policy_baseline(
     )
         requires idx <= all_domains.length
         reaches none
-        terminates by all_domains.length - idx
-    {
+        terminates by all_domains.length - idx {
         transition idx < all_domains.length && !inner_out.failed {
             true -> {
                 mutable dom: |psr|::DomainShapeRow = all_domains[idx];
@@ -689,8 +674,7 @@ public machine render_policy_baseline(
     )
         requires idx <= items.length
         reaches none
-        terminates by items.length - idx
-    {
+        terminates by items.length - idx {
         transition idx < items.length && !inner_out.failed {
             true -> {
                 _ = |prep|::bounded_push(inner_out, inner_buf, "  constant ");
@@ -717,8 +701,7 @@ public machine render_policy_baseline(
     )
         requires idx <= items.length
         reaches none
-        terminates by items.length - idx
-    {
+        terminates by items.length - idx {
         transition idx < items.length && !inner_out.failed {
             true -> {
                 |psr|::render_callable(inner_out, inner_buf, @items[idx], services, invocations, flows, installations, contracts, entries, inner_pool);
@@ -741,8 +724,7 @@ public machine render_policy_baseline(
     )
         requires idx <= reqs.length
         reaches none
-        terminates by reqs.length - idx
-    {
+        terminates by reqs.length - idx {
         transition idx < reqs.length && !inner_out.failed {
             true -> {
                 let req: TraitRequirementRow = reqs[idx];
@@ -824,8 +806,7 @@ public machine render_policy_baseline(
     )
         requires idx <= all_traits.length
         reaches none
-        terminates by all_traits.length - idx
-    {
+        terminates by all_traits.length - idx {
         transition idx < all_traits.length && !inner_out.failed {
             true -> {
                 let tr: PublicTraitRow = all_traits[idx];
@@ -866,8 +847,7 @@ public machine render_policy_baseline(
     )
         requires idx <= ops.length
         reaches none
-        terminates by ops.length - idx
-    {
+        terminates by ops.length - idx {
         transition idx < ops.length && !inner_out.failed {
             true -> {
                 let op: PublicOperatorRow = ops[idx];
@@ -896,8 +876,7 @@ public machine render_policy_baseline(
     )
         requires idx <= supplies.length
         reaches none
-        terminates by supplies.length - idx
-    {
+        terminates by supplies.length - idx {
         transition idx < supplies.length && !inner_out.failed {
             true -> {
                 let sup: ExternalSupplyRow = supplies[idx];
@@ -926,8 +905,7 @@ public machine render_policy_baseline(
     )
         requires idx <= bindings.length
         reaches none
-        terminates by bindings.length - idx
-    {
+        terminates by bindings.length - idx {
         transition idx < bindings.length && !inner_out.failed {
             true -> {
                 let row: PolicyNativeBindingRow = bindings[idx];
@@ -980,8 +958,7 @@ public machine render_policy_baseline(
     )
         requires idx <= perms.length
         reaches none
-        terminates by perms.length - idx
-    {
+        terminates by perms.length - idx {
         transition idx < perms.length && !inner_out.failed {
             true -> {
                 let perm: TerminalPermissionEntryRow = perms[idx];
@@ -1008,8 +985,7 @@ public machine render_policy_baseline(
     )
         requires idx <= methods.length
         reaches none
-        terminates by methods.length - idx
-    {
+        terminates by methods.length - idx {
         transition idx < methods.length && !inner_out.failed {
             true -> {
                 |psr|::render_service_method(inner_out, inner_buf, @methods[idx], services, invocations, entries, inner_pool);
@@ -1033,8 +1009,7 @@ public machine render_policy_baseline(
     )
         requires idx <= t_services.length
         reaches none
-        terminates by t_services.length - idx
-    {
+        terminates by t_services.length - idx {
         transition idx < t_services.length && !inner_out.failed {
             true -> {
                 let svc: TerminalPermissionServiceRow = t_services[idx];
@@ -1083,8 +1058,7 @@ public machine render_policy_baseline(
     )
         requires idx <= items.length
         reaches none
-        terminates by items.length - idx
-    {
+        terminates by items.length - idx {
         transition idx < items.length && !inner_out.failed {
             true -> {
                 let row: CarriedTypeDependencyRow = items[idx];
@@ -1109,8 +1083,7 @@ public machine render_policy_baseline(
     )
         requires idx <= items.length
         reaches none
-        terminates by items.length - idx
-    {
+        terminates by items.length - idx {
         transition idx < items.length && !inner_out.failed {
             true -> {
                 let row: BoundaryDemandRow = items[idx];
@@ -1135,8 +1108,7 @@ public machine render_policy_baseline(
     )
         requires idx <= items.length
         reaches none
-        terminates by items.length - idx
-    {
+        terminates by items.length - idx {
         transition idx < items.length && !inner_out.failed {
             true -> {
                 let row: BoundaryRealizationRow = items[idx];

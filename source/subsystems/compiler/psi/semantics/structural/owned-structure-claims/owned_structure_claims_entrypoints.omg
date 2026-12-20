@@ -16,8 +16,7 @@ public machine owned_structure_claims_intrinsic_claim_required(
 
 public machine owned_structure_claims_path_empty(
 ) -> |ctc|::ClaimPath4
-    ensures result.len == 0u64
-{
+    ensures result.len == 0u64 {
     |ctc|::path_empty()
 }
 
@@ -26,8 +25,7 @@ public machine owned_structure_claims_compare_claim_paths(
     b: |ctc|::ClaimPath4
 ) -> i8
     requires a.len <= 4u64
-    requires b.len <= 4u64
-{
+    requires b.len <= 4u64 {
     |fcc|::compare_claim_paths(a, b)
 }
 
@@ -86,8 +84,7 @@ public machine owned_structure_claims_canonicalize_claim_catalogue_csr(
     len: u64,
     maximum: u64
 ) -> |fcc|::CanonicalCatalogueResult
-    requires len <= paths.length
-{
+    requires len <= paths.length {
     |fcc|::canonicalize_claim_catalogue_csr(pool, paths, len, maximum)
 }
 
@@ -96,8 +93,7 @@ public machine owned_structure_claims_sorted_catalogue_has_overlap_csr(
     paths: @[|fcc|::ClaimPathSpan],
     len: u64
 ) -> bool
-    requires len <= paths.length
-{
+    requires len <= paths.length {
     |fcc|::sorted_catalogue_has_overlap_csr(pool, paths, len)
 }
 
@@ -107,7 +103,6 @@ public machine owned_structure_claims_catalogue_contains_path_csr(
     len: u64,
     target: @[u64]
 ) -> bool
-    requires len <= expected.length
-{
+    requires len <= expected.length {
     |fcc|::catalogue_contains_path_csr(pool, expected, len, target)
 }

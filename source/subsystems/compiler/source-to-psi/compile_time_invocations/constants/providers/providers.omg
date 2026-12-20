@@ -148,8 +148,7 @@ machine selections_contains_loop(
 ) -> bool
     requires len <= selections.length && idx <= len
     reaches none
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx == len {
         true -> false,
         false ->
@@ -167,8 +166,7 @@ machine sift_down_u64(
 )
     requires heap_size <= values.length && root_index < heap_size
     reaches none
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -205,8 +203,7 @@ machine build_u64_heap(
 )
     requires value_count <= values.length && remaining_roots <= value_count
     reaches none
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -223,8 +220,7 @@ machine drain_u64_heap(
 )
     requires heap_size <= values.length
     reaches none
-    terminates by heap_size
-{
+    terminates by heap_size {
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -243,8 +239,7 @@ machine sort_u64_heapsort(
     value_count: u64
 )
     requires value_count <= values.length
-    reaches none
-{
+    reaches none {
     match value_count <= 1u64 {
         true -> {},
         false -> {
@@ -263,8 +258,7 @@ machine dedup_u64_loop(
     requires len <= arr.length && read_idx <= len && write_idx <= len && write_idx >= 1u64
     ensures result <= len
     reaches none
-    terminates by len - read_idx
-{
+    terminates by len - read_idx {
     match read_idx == len {
         true -> write_idx,
         false -> {
@@ -306,8 +300,7 @@ machine sift_down_choices(
 )
     requires heap_size <= rows.length && root_index < heap_size
     reaches none
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -344,8 +337,7 @@ machine build_choices_heap(
 )
     requires row_count <= rows.length && remaining_roots <= row_count
     reaches none
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -362,8 +354,7 @@ machine drain_choices_heap(
 )
     requires heap_size <= rows.length
     reaches none
-    terminates by heap_size
-{
+    terminates by heap_size {
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -382,8 +373,7 @@ machine sort_choices_heapsort(
     row_count: u64
 )
     requires row_count <= rows.length
-    reaches none
-{
+    reaches none {
     match row_count <= 1u64 {
         true -> {},
         false -> {
@@ -404,8 +394,7 @@ machine dedup_choices_keep_last_loop(
     requires len <= arr.length && read_idx <= len && write_idx <= len && write_idx >= 1u64
     ensures result <= len
     reaches none
-    terminates by len - read_idx
-{
+    terminates by len - read_idx {
     match read_idx == len {
         true -> write_idx,
         false -> {
@@ -438,8 +427,7 @@ machine lookup_target_choice(
 ) -> ChoiceLookup
     requires lo <= arr.length && span <= arr.length - lo
     reaches none
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> ChoiceLookup {
                 found: false,
@@ -489,8 +477,7 @@ machine collect_requirements_loop(
     requires idx <= requirements.length && b_count <= boundaries.length && c_count <= choices.length && sel_count <= out_selections.length
     ensures result.boundary_count <= boundaries.length && result.choice_count <= choices.length && result.selection_count <= out_selections.length
     reaches none
-    terminates by requirements.length - idx
-{
+    terminates by requirements.length - idx {
     match idx == requirements.length {
         true ->
             CollectOutcome {
@@ -609,8 +596,7 @@ machine verify_other_targets_loop(
 ) -> AgreeOutcome
     requires target_idx <= target_count && choice_count <= choices.length
     reaches none
-    terminates by target_count - target_idx
-{
+    terminates by target_count - target_idx {
     match target_idx == target_count {
         true -> AgreeOutcome {
                 error: PROV_ERR_NONE,
@@ -642,8 +628,7 @@ machine verify_boundaries_loop(
 ) -> AgreeOutcome
     requires target_count >= 1u64 && b_count <= boundaries.length && b_idx <= b_count && choice_count <= choices.length
     reaches none
-    terminates by b_count - b_idx
-{
+    terminates by b_count - b_idx {
     match b_idx == b_count {
         true -> AgreeOutcome {
                 error: PROV_ERR_NONE,
@@ -755,8 +740,7 @@ public machine resolve_provider_choices(
     requirements: @[TargetRequirementRow],
     out_selections: @mutable [ProviderSelectionRow]
 ) -> ChoicesOutcome
-    requires target_count <= MAX_TARGETS && requirements.length <= MAX_REQUIREMENTS && out_selections.length <= MAX_SELECTIONS
-{
+    requires target_count <= MAX_TARGETS && requirements.length <= MAX_REQUIREMENTS && out_selections.length <= MAX_SELECTIONS {
     mutable boundaries: [u64; 256];
     mutable choices: [TargetBoundaryChoice; 256];
     resolve_provider_choices_slice(target_count, requirements, @mutable boundaries[..], @mutable choices[..], out_selections)
@@ -771,8 +755,7 @@ public machine merge_reached_selections(
     supplied_count: u64
 ) -> u64
     requires reached_count <= reached.length && supplied_count <= supplied.length
-    ensures result <= supplied.length && supplied_count <= result
-{
+    ensures result <= supplied.length && supplied_count <= result {
     merge_loop(reached, reached_count, 0u64, supplied, supplied_count)
 
     machine merge_loop(
@@ -785,8 +768,7 @@ public machine merge_reached_selections(
         requires reached_count <= reached.length && idx <= reached_count && count <= supplied.length
         ensures result <= supplied.length && count <= result
         reaches none
-        terminates by reached_count - idx
-    {
+        terminates by reached_count - idx {
         match idx == reached_count {
             true -> count,
             false -> {

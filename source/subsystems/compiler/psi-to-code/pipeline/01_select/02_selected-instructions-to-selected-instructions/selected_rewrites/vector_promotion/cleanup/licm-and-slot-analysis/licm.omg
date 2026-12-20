@@ -26,8 +26,7 @@ public data LoadHoistQuery [copy] {
 machine bit_mask_u64(
     bit_pos: u64
 ) -> u64
-    requires bit_pos < 64u64
-{
+    requires bit_pos < 64u64 {
     1u64 << bit_pos
 }
 
@@ -48,8 +47,7 @@ machine clear_u64_prefix(
     index: u64
 )
     requires count <= buf.length && index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     transition index < count {
         false -> {},
         true -> {
@@ -65,8 +63,7 @@ machine clear_bool_prefix(
     index: u64
 )
     requires count <= buf.length && index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     transition index < count {
         false -> {},
         true -> {
@@ -94,8 +91,7 @@ machine csr_predecessors_valid(
         p_end: u64
     ) -> bool
         requires cursor <= p_end && p_end <= preds.length
-        terminates by p_end - cursor
-    {
+        terminates by p_end - cursor {
         transition cursor < p_end {
             false -> true,
             true ->
@@ -114,8 +110,7 @@ machine csr_predecessors_valid(
         block_index: u64
     ) -> bool
         requires num_blocks <= pred_starts.length && num_blocks <= pred_ends.length && block_index <= num_blocks
-        terminates by num_blocks - block_index
-    {
+        terminates by num_blocks - block_index {
         transition block_index < num_blocks {
             false -> true,
             true -> {
@@ -143,8 +138,7 @@ public machine compute_dominators_64(
     reachable: @[bool],
     dom_bits: @mutable [u64]
 ) -> u64
-    requires num_blocks <= 64u64
-{
+    requires num_blocks <= 64u64 {
     let dom_len: u64 = dom_bits.length;
     clear_u64_prefix(dom_bits, dom_len, 0u64);
     let valid: bool = num_blocks <= dom_len && num_blocks <= reachable.length && (num_blocks == 0u64 || entry_idx < num_blocks) && csr_predecessors_valid(
@@ -181,8 +175,7 @@ public machine compute_dominators_64(
         block_index: u64
     )
         requires block_index <= dom_bits.length
-        terminates by dom_bits.length - block_index
-    {
+        terminates by dom_bits.length - block_index {
         transition block_index < num_blocks && block_index < dom_bits.length {
             false -> {},
             true -> {
@@ -209,8 +202,7 @@ public machine compute_dominators_64(
         acc: u64
     ) -> u64
         requires pred_index <= preds.length
-        terminates by preds.length - pred_index
-    {
+        terminates by preds.length - pred_index {
         transition pred_index < p_end && pred_index < preds.length {
             false -> acc,
             true -> {
@@ -241,8 +233,7 @@ public machine compute_dominators_64(
         p_end: u64
     ) -> bool
         requires pred_index <= preds.length
-        terminates by preds.length - pred_index
-    {
+        terminates by preds.length - pred_index {
         transition pred_index < p_end && pred_index < preds.length {
             false -> false,
             true -> {
@@ -271,8 +262,7 @@ public machine compute_dominators_64(
         changed: bool
     ) -> bool
         requires block_index <= dom_bits.length
-        terminates by dom_bits.length - block_index
-    {
+        terminates by dom_bits.length - block_index {
         transition block_index < num_blocks && block_index < dom_bits.length && block_index < pred_starts.length && block_index < pred_ends.length
                 && block_index < 64u64 {
             false -> changed,
@@ -319,8 +309,7 @@ public machine compute_dominators_64(
         max_iters: u64
     ) -> u64
         requires iters <= max_iters
-        terminates by max_iters - iters
-    {
+        terminates by max_iters - iters {
         transition iters < max_iters {
             false -> 0u64,
             true -> {
@@ -379,8 +368,7 @@ public machine mark_natural_loop(
         found: u64
     ) -> u64
         requires pred_index <= preds.length
-        terminates by preds.length - pred_index
-    {
+        terminates by preds.length - pred_index {
         transition pred_index < p_end && pred_index < preds.length {
             false -> found,
             true -> {
@@ -408,8 +396,7 @@ public machine mark_natural_loop(
         added: bool
     ) -> bool
         requires pred_index <= preds.length
-        terminates by preds.length - pred_index
-    {
+        terminates by preds.length - pred_index {
         transition pred_index < p_end && pred_index < preds.length {
             false -> added,
             true -> {
@@ -440,8 +427,7 @@ public machine mark_natural_loop(
         changed: bool
     ) -> bool
         requires block_index <= in_loop.length
-        terminates by in_loop.length - block_index
-    {
+        terminates by in_loop.length - block_index {
         transition block_index < num_blocks && block_index < in_loop.length && block_index < pred_starts.length && block_index < pred_ends.length {
             false -> changed,
             true ->
@@ -469,8 +455,7 @@ public machine mark_natural_loop(
         step: u64
     )
         requires step <= num_blocks
-        terminates by num_blocks - step
-    {
+        terminates by num_blocks - step {
         transition step < num_blocks {
             false -> {},
             true ->
@@ -488,8 +473,7 @@ public machine mark_natural_loop(
         acc: u64
     ) -> u64
         requires flag_index <= flags.length
-        terminates by flags.length - flag_index
-    {
+        terminates by flags.length - flag_index {
         transition flag_index < num_blocks && flag_index < flags.length {
             false -> acc,
             true -> {

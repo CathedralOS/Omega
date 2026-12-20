@@ -8,8 +8,7 @@ public trait PlainAffineWalkTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         false -> {
@@ -20,8 +19,7 @@ machine assert_true(
 
 public machine test_root_tracking_and_fast_paths()
     satisfies PlainAffineWalkTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Copyable owned root with no cleanup/reference/retirement needs no region when observe_copyable is false.
     let r_plain: |paw|::RootTracking = |paw|::classify_root_tracking(true, true, false, false, false, true, true, false, false, false, false);
     assert_true(!r_plain.tracked && r_plain.copyable_owned && !r_plain.needs_region);
@@ -46,8 +44,7 @@ public machine test_root_tracking_and_fast_paths()
 
 public machine test_successor_access_and_straight_line()
     satisfies PlainAffineWalkTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|paw|::validate_successor_access(false, |paw|::ACCESS_OWNED, |paw|::ACCESS_OWNED, |paw|::ACCESS_OWNED, true) == |paw|::SUCC_ERR_ARITY);
     assert_true(|paw|::validate_successor_access(true, |paw|::ACCESS_SHARED, |paw|::ACCESS_MUTABLE, |paw|::ACCESS_OWNED, true) == |paw|::SUCC_ERR_ACCESS_COVER);
     assert_true(|paw|::validate_successor_access(true, |paw|::ACCESS_OWNED, |paw|::ACCESS_SHARED, |paw|::ACCESS_SHARED, true) == |paw|::SUCC_ERR_BORROW_CLAIMS_OWNED);
@@ -70,8 +67,7 @@ public machine test_successor_access_and_straight_line()
 
 public machine test_must_execute_completion_effect()
     satisfies PlainAffineWalkTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Diamond CFG: 0 -> {1, 2}, 1 -> 3, 2 -> 3.
     // Bits: 0=1, 1=2, 2=4, 3=8.
     let diamond: [u64; 8] = [6u64, 8u64, 8u64, 0u64, 0u64, 0u64, 0u64, 0u64];
@@ -96,8 +92,7 @@ public machine test_must_execute_completion_effect()
 
 public machine test_plain_affine_walk_unbounded_csr_slices()
     satisfies PlainAffineWalkTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Straight-line CFG beyond the 8-block legacy cap (32 blocks).
     mutable jumps32: [bool; 32] = zero_value::<[bool; 32]>();
     mutable no_succs32: [bool; 32] = zero_value::<[bool; 32]>();
@@ -224,8 +219,7 @@ public machine test_plain_affine_walk_unbounded_csr_slices()
         val: bool
     )
         requires end <= buf.length && idx <= end
-        terminates by end - idx
-    {
+        terminates by end - idx {
         match idx >= end {
             true -> {},
             false -> {
@@ -243,8 +237,7 @@ public machine test_plain_affine_walk_unbounded_csr_slices()
     )
         crashes? Trap
         requires end <= buf.length && idx <= end
-        terminates by end - idx
-    {
+        terminates by end - idx {
         match idx >= end {
             true -> {},
             false -> {
@@ -262,8 +255,7 @@ public machine test_plain_affine_walk_unbounded_csr_slices()
         edge_pos: u64
     )
         requires cur <= end && end <= 1000u64 && end < offsets.length && edge_pos <= 1000u64
-        terminates by end - cur
-    {
+        terminates by end - cur {
         match cur >= end || edge_pos >= targets.length || edge_pos >= 1000u64 {
             true -> {},
             false -> {

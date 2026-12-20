@@ -57,8 +57,7 @@ machine any_valid_symbol(
     idx: u64
 ) -> bool
     requires idx <= symbols.length
-    terminates by symbols.length - idx
-{
+    terminates by symbols.length - idx {
     match idx < symbols.length {
         false -> false,
         true ->
@@ -121,8 +120,7 @@ machine contains_retained_view(
 ) -> bool
     requires len <= views.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx < len {
         false -> false,
         true -> {
@@ -144,8 +142,7 @@ public machine retain_signature_view_insert(
     sig_id: u64
 ) -> RetainResult
     requires cur_len <= views.length
-    ensures result.new_len <= views.length
-{
+    ensures result.new_len <= views.length {
     match contains_retained_view(@views[..], cur_len, owner, sig_id, 0u64) {
         true -> RetainResult { inserted: false, new_len: cur_len },
         false ->
@@ -167,8 +164,7 @@ machine rigid_has_symbol(
 ) -> bool
     requires len <= rigid.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx < len {
         false -> false,
         true ->
@@ -187,8 +183,7 @@ machine rigid_has_same_origin_name(
 ) -> bool
     requires len <= rigid.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx < len {
         false -> false,
         true -> {
@@ -207,8 +202,7 @@ machine bound_has_symbol(
     idx: u64
 ) -> bool
     requires idx <= bound_symbols.length
-    terminates by bound_symbols.length - idx
-{
+    terminates by bound_symbols.length - idx {
     match idx < bound_symbols.length {
         false -> false,
         true ->
@@ -232,8 +226,7 @@ machine enclosing_const_loop(
     requires idx <= const_scope.length
     requires rigid_len <= rigid.length
     ensures result <= rigid.length
-    terminates by const_scope.length - idx
-{
+    terminates by const_scope.length - idx {
     match idx < const_scope.length {
         false -> rigid_len,
         true -> {
@@ -286,8 +279,7 @@ public machine collect_enclosing_const_binders(
 ) -> EnclosingBindersResult
     requires rigid_len <= rigid.length
     requires first_enclosing <= rigid_len
-    ensures result.new_rigid_len <= rigid.length
-{
+    ensures result.new_rigid_len <= rigid.length {
     match !has_view_owner || const_scope.length == 0u64 {
         true -> EnclosingBindersResult {
                 skipped_conformance_lookup: true,
@@ -315,8 +307,7 @@ machine lookup_remap(
     idx: u64
 ) -> u64
     requires idx <= remap.length
-    terminates by remap.length - idx
-{
+    terminates by remap.length - idx {
     match idx < remap.length {
         false -> id,
         true ->
@@ -333,8 +324,7 @@ machine remap_ids_loop(
     idx: u64
 )
     requires idx <= ids.length
-    terminates by ids.length - idx
-{
+    terminates by ids.length - idx {
     match idx < ids.length {
         false -> {},
         true -> {

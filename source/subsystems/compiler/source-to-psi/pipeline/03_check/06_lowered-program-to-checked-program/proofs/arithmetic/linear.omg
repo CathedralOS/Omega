@@ -281,8 +281,7 @@ public machine can_exact_cast_carrier(
 machine none_i64(
 ) -> OptionalI64
     ensures !result.present
-    ensures result.value == 0i64
-{
+    ensures result.value == 0i64 {
     OptionalI64 { present: false, value: 0i64 }
 }
 
@@ -290,16 +289,14 @@ machine some_i64(
     output_value: i64
 ) -> OptionalI64
     ensures result.present
-    ensures result.value == output_value
-{
+    ensures result.value == output_value {
     OptionalI64 { present: true, value: output_value }
 }
 
 machine none_u64(
 ) -> OptionalU64
     ensures !result.present
-    ensures result.value == 0u64
-{
+    ensures result.value == 0u64 {
     OptionalU64 { present: false, value: 0u64 }
 }
 
@@ -307,8 +304,7 @@ machine some_u64(
     output_value: u64
 ) -> OptionalU64
     ensures result.present
-    ensures result.value == output_value
-{
+    ensures result.value == output_value {
     OptionalU64 { present: true, value: output_value }
 }
 
@@ -360,8 +356,7 @@ public machine checked_neg_i64(
 public machine checked_abs_i64(
     input_value: i64
 ) -> OptionalI64
-    ensures result.value >= 0i64
-{
+    ensures result.value >= 0i64 {
     match input_value >= 0i64 {
         true -> some_i64(input_value),
         false ->
@@ -381,8 +376,7 @@ machine checked_mul_positive_step(
     requires current_left >= 1i64
     requires current_right >= 1i64
     requires accumulator >= 0i64
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     match remaining_steps == 0u64 {
         true -> none_i64(),
         false -> {
@@ -418,8 +412,7 @@ machine checked_mul_negative_step(
     requires current_left <= -1i64
     requires current_right >= 1i64
     requires accumulator <= 0i64
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     match remaining_steps == 0u64 {
         true -> none_i64(),
         false -> {
@@ -529,8 +522,7 @@ machine gcd_nonnegative_step(
     requires first_value >= 0i64
     requires second_value >= 0i64
     ensures result >= 0i64
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     match second_value == 0i64 || remaining_steps == 0u64 {
         true -> first_value,
         false -> {
@@ -546,8 +538,7 @@ public machine gcd_nonnegative_i64(
 ) -> i64
     requires first_value >= 0i64
     requires second_value >= 0i64
-    ensures result >= 0i64
-{
+    ensures result >= 0i64 {
     gcd_nonnegative_step(first_value, second_value, MAX_EUCLIDEAN_STEPS)
 }
 
@@ -570,8 +561,7 @@ machine atom_lookup_step(
     requires atom_count <= atoms.length
     requires scan_index <= atom_count
     ensures result.next_atom_count == atom_count
-    terminates by atom_count - scan_index
-{
+    terminates by atom_count - scan_index {
     match scan_index < atom_count {
         false -> AtomInternResult {
                 succeeded: false,
@@ -596,8 +586,7 @@ public machine atom_interner_lookup(
     candidate: AtomDescriptor
 ) -> AtomInternResult
     requires atom_count <= atoms.length
-    ensures result.next_atom_count == atom_count
-{
+    ensures result.next_atom_count == atom_count {
     atom_lookup_step(atoms, atom_count, candidate, 0u64)
 }
 
@@ -607,8 +596,7 @@ public machine atom_interner_intern(
     candidate: AtomDescriptor
 ) -> AtomInternResult
     requires atom_count <= atoms.length
-    ensures result.next_atom_count <= atoms.length
-{
+    ensures result.next_atom_count <= atoms.length {
     let existing: AtomInternResult = atom_lookup_step(@atoms[..], atom_count, candidate, 0u64);
     match existing.succeeded {
         true -> existing,
@@ -642,8 +630,7 @@ public machine atom_overlay_intern(
 ) -> AtomInternResult
     requires base_count <= base_atoms.length
     requires extra_count <= extra_atoms.length
-    ensures result.next_atom_count <= extra_atoms.length
-{
+    ensures result.next_atom_count <= extra_atoms.length {
     let base_found: AtomInternResult = atom_lookup_step(base_atoms, base_count, candidate, 0u64);
     match base_found.succeeded {
         true -> AtomInternResult {
@@ -693,8 +680,7 @@ public machine atom_overlay_intern(
 public machine linear_form_zero(
 ) -> LinearForm
     ensures result.term_count == 0u64
-    ensures result.constant == 0i64
-{
+    ensures result.constant == 0i64 {
     mutable zero_form: LinearForm;
     zero_form.term_count = 0u64;
     zero_form.constant = 0i64;
@@ -705,8 +691,7 @@ public machine linear_form_constant(
     constant_value: i64
 ) -> LinearForm
     ensures result.term_count == 0u64
-    ensures result.constant == constant_value
-{
+    ensures result.constant == constant_value {
     mutable constant_form: LinearForm;
     constant_form.term_count = 0u64;
     constant_form.constant = constant_value;
@@ -717,8 +702,7 @@ public machine linear_form_atom(
     atom_id: u64
 ) -> LinearForm
     ensures result.term_count == 1u64
-    ensures result.constant == 0i64
-{
+    ensures result.constant == 0i64 {
     mutable atom_form: LinearForm;
     atom_form.term_count = 1u64;
     atom_form.constant = 0i64;
@@ -729,8 +713,7 @@ public machine linear_form_atom(
 machine linear_form_failed(
 ) -> LinearFormResult
     ensures !result.succeeded
-    ensures result.form.term_count == 0u64
-{
+    ensures result.form.term_count == 0u64 {
     LinearFormResult { succeeded: false, form: linear_form_zero() }
 }
 
@@ -743,8 +726,7 @@ machine linear_form_copy_terms_step(
     requires active_count <= MAX_FORM_TERMS
     requires source_form.term_count == active_count
     requires term_index <= active_count
-    terminates by active_count - term_index
-{
+    terminates by active_count - term_index {
     match term_index < active_count {
         false -> {},
         true -> {
@@ -759,8 +741,7 @@ machine linear_form_zero_tail_step(
     term_index: u64
 )
     requires term_index <= MAX_FORM_TERMS
-    terminates by MAX_FORM_TERMS - term_index
-{
+    terminates by MAX_FORM_TERMS - term_index {
     match term_index < MAX_FORM_TERMS {
         false -> {},
         true -> {
@@ -773,8 +754,7 @@ machine linear_form_zero_tail_step(
 public machine linear_form_copy(
     source_form: @LinearForm
 ) -> LinearForm
-    ensures result.term_count <= MAX_FORM_TERMS
-{
+    ensures result.term_count <= MAX_FORM_TERMS {
     mutable copied_form: LinearForm = linear_form_zero();
     match source_form.term_count <= MAX_FORM_TERMS {
         false -> copied_form,
@@ -792,8 +772,7 @@ machine linear_form_assign(
     destination_form: @mutable LinearForm,
     source_form: @LinearForm
 )
-    requires source_form.term_count <= MAX_FORM_TERMS
-{
+    requires source_form.term_count <= MAX_FORM_TERMS {
     let active_count: u64 = source_form.term_count;
     destination_form.constant = source_form.constant;
     linear_form_copy_terms_step(source_form, destination_form, active_count, 0u64);
@@ -810,8 +789,7 @@ machine copy_uses_step(
     requires equation_count <= destination_uses.length
     requires equation_count <= source_uses.length
     requires equation_index <= equation_count
-    terminates by equation_count - equation_index
-{
+    terminates by equation_count - equation_index {
     match equation_index < equation_count {
         false -> {},
         true -> {
@@ -841,8 +819,7 @@ machine linear_form_equals_step(
     requires left_form.term_count <= MAX_FORM_TERMS
     requires right_form.term_count == left_form.term_count
     requires term_index <= left_form.term_count
-    terminates by left_form.term_count - term_index
-{
+    terminates by left_form.term_count - term_index {
     match term_index < left_form.term_count {
         false -> true,
         true -> {
@@ -876,8 +853,7 @@ machine linear_form_find_slot_step(
     requires form.term_count == active_count
     requires slot_index <= active_count
     ensures result.slot_index <= active_count
-    terminates by active_count - slot_index
-{
+    terminates by active_count - slot_index {
     match slot_index < active_count {
         false -> AtomSearchResult { found: false, slot_index: slot_index },
         true -> {
@@ -919,8 +895,7 @@ machine linear_form_shift_left_step(
     requires active_count <= MAX_FORM_TERMS
     requires active_count >= 1u64
     requires current_index < active_count
-    terminates by active_count - current_index
-{
+    terminates by active_count - current_index {
     match current_index + 1u64 < active_count {
         false -> {
             form.terms[current_index] = LinearTerm { atom_id: 0u64, coefficient: 0i64 };
@@ -939,8 +914,7 @@ machine linear_form_shift_right_step(
 )
     requires shift_index < MAX_FORM_TERMS
     requires insert_index <= shift_index
-    terminates by shift_index - insert_index
-{
+    terminates by shift_index - insert_index {
     match shift_index > insert_index {
         false -> {},
         true -> {
@@ -957,8 +931,7 @@ public machine linear_form_add_atom(
     target_atom: u64,
     coefficient: i64
 ) -> LinearFormResult
-    ensures result.form.term_count <= MAX_FORM_TERMS
-{
+    ensures result.form.term_count <= MAX_FORM_TERMS {
     match form.term_count <= MAX_FORM_TERMS {
         false -> linear_form_failed(),
         true ->
@@ -1014,8 +987,7 @@ machine linear_form_scale_step(
     requires active_count <= MAX_FORM_TERMS
     requires source_form.term_count == active_count
     requires term_index <= active_count
-    terminates by active_count - term_index
-{
+    terminates by active_count - term_index {
     match term_index < active_count {
         false -> true,
         true -> {
@@ -1040,8 +1012,7 @@ public machine linear_form_scale(
     form: @LinearForm,
     factor: i64
 ) -> LinearFormResult
-    ensures result.form.term_count <= MAX_FORM_TERMS
-{
+    ensures result.form.term_count <= MAX_FORM_TERMS {
     match form.term_count <= MAX_FORM_TERMS {
         false -> linear_form_failed(),
         true ->
@@ -1093,8 +1064,7 @@ machine linear_form_merge_step(
     requires right_index <= right_count
     requires write_index <= MAX_FORM_TERMS
     ensures result.value <= MAX_FORM_TERMS
-    terminates by left_count - left_index + right_count - right_index
-{
+    terminates by left_count - left_index + right_count - right_index {
     match left_index < left_count && right_index < right_count {
         true -> {
             let left_term: LinearTerm = left_form.terms[left_index];
@@ -1284,8 +1254,7 @@ public machine linear_form_add_scaled(
     other_form: @LinearForm,
     factor: i64
 ) -> LinearFormResult
-    ensures result.form.term_count <= MAX_FORM_TERMS
-{
+    ensures result.form.term_count <= MAX_FORM_TERMS {
     match target_form.term_count <= MAX_FORM_TERMS && other_form.term_count <= MAX_FORM_TERMS {
         false -> linear_form_failed(),
         true ->
@@ -1333,8 +1302,7 @@ public machine linear_form_add(
     left_form: @LinearForm,
     right_form: @LinearForm
 ) -> LinearFormResult
-    ensures result.form.term_count <= MAX_FORM_TERMS
-{
+    ensures result.form.term_count <= MAX_FORM_TERMS {
     linear_form_add_scaled(left_form, right_form, 1i64)
 }
 
@@ -1342,16 +1310,14 @@ public machine linear_form_subtract(
     left_form: @LinearForm,
     right_form: @LinearForm
 ) -> LinearFormResult
-    ensures result.form.term_count <= MAX_FORM_TERMS
-{
+    ensures result.form.term_count <= MAX_FORM_TERMS {
     linear_form_add_scaled(left_form, right_form, -1i64)
 }
 
 public machine linear_form_negate(
     form: @LinearForm
 ) -> LinearFormResult
-    ensures result.form.term_count <= MAX_FORM_TERMS
-{
+    ensures result.form.term_count <= MAX_FORM_TERMS {
     linear_form_scale(form, -1i64)
 }
 
@@ -1362,8 +1328,7 @@ machine expr_normalize_failed(
 ) -> ExprNormalizeResult
     ensures !result.succeeded
     ensures result.form.term_count == 0u64
-    ensures result.next_atom_count == atom_count
-{
+    ensures result.next_atom_count == atom_count {
     ExprNormalizeResult {
         succeeded: false,
         form: linear_form_zero(),
@@ -1409,8 +1374,7 @@ machine expr_combine_linear_binary(
     left_form: @LinearForm,
     right_form: @LinearForm
 ) -> LinearFormResult
-    ensures result.form.term_count <= MAX_FORM_TERMS
-{
+    ensures result.form.term_count <= MAX_FORM_TERMS {
     match node_kind == LINEAR_EXPR_ADD {
         true -> linear_form_add_scaled(left_form, right_form, 1i64),
         false ->
@@ -1494,8 +1458,7 @@ machine normalize_expr_workstack_step(
     requires result_form.term_count <= MAX_FORM_TERMS
     ensures result.form.term_count <= MAX_FORM_TERMS
     ensures result.next_atom_count <= atoms.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     match remaining_steps == 0u64 {
         true -> expr_normalize_failed(atom_count),
         false -> {
@@ -2092,8 +2055,7 @@ public machine linear_form_from_expr_slice(
     requires node_count <= nodes.length
     requires atom_count <= atoms.length
     ensures result.form.term_count <= MAX_FORM_TERMS
-    ensures result.next_atom_count <= atoms.length
-{
+    ensures result.next_atom_count <= atoms.length {
     match frames.length == 0u64 || step_budget == 0u64 {
         true -> expr_normalize_failed(atom_count),
         false -> {
@@ -2113,8 +2075,7 @@ public machine linear_form_from_expr(
     requires node_count <= nodes.length
     requires atom_count <= atoms.length
     ensures result.form.term_count <= MAX_FORM_TERMS
-    ensures result.next_atom_count <= atoms.length
-{
+    ensures result.next_atom_count <= atoms.length {
     mutable frames: [ExprWorkFrame; 32];
     linear_form_from_expr_slice(nodes, node_count, root_index, atoms, atom_count, @mutable frames[..], MAX_EXPR_WORK_STEPS)
 }
@@ -2127,8 +2088,7 @@ machine expr_lookup_existing_atom_form(
     descriptor: AtomDescriptor
 ) -> LinearFormResult
     requires atom_count <= atoms.length
-    ensures result.form.term_count <= MAX_FORM_TERMS
-{
+    ensures result.form.term_count <= MAX_FORM_TERMS {
     let found: AtomInternResult = atom_lookup_step(atoms, atom_count, descriptor, 0u64);
     match found.succeeded {
         true -> LinearFormResult { succeeded: true, form: linear_form_atom(found.atom_id) },
@@ -2153,8 +2113,7 @@ machine normalize_existing_expr_workstack_step(
     requires frame_count <= frames.length
     requires result_form.term_count <= MAX_FORM_TERMS
     ensures result.form.term_count <= MAX_FORM_TERMS
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     match remaining_steps == 0u64 {
         true -> linear_form_failed(),
         false -> {
@@ -2751,8 +2710,7 @@ public machine linear_form_from_existing_expr_slice(
 ) -> LinearFormResult
     requires node_count <= nodes.length
     requires atom_count <= atoms.length
-    ensures result.form.term_count <= MAX_FORM_TERMS
-{
+    ensures result.form.term_count <= MAX_FORM_TERMS {
     match frames.length == 0u64 || step_budget == 0u64 {
         true -> linear_form_failed(),
         false -> {
@@ -2771,8 +2729,7 @@ public machine linear_form_from_existing_expr(
 ) -> LinearFormResult
     requires node_count <= nodes.length
     requires atom_count <= atoms.length
-    ensures result.form.term_count <= MAX_FORM_TERMS
-{
+    ensures result.form.term_count <= MAX_FORM_TERMS {
     mutable frames: [ExprWorkFrame; 32];
     linear_form_from_existing_expr_slice(nodes, node_count, root_index, atoms, atom_count, @mutable frames[..], MAX_EXPR_WORK_STEPS)
 }
@@ -2787,8 +2744,7 @@ public machine is_linear_scalar_expr_slice(
     frames: @mutable [ExprWorkFrame],
     step_budget: u64
 ) -> bool
-    requires node_count <= nodes.length
-{
+    requires node_count <= nodes.length {
     match frames.length == 0u64 || step_budget == 0u64 {
         true -> false,
         false -> {
@@ -2816,8 +2772,7 @@ public machine is_linear_scalar_expr(
     node_count: u64,
     root_index: u64
 ) -> bool
-    requires node_count <= nodes.length
-{
+    requires node_count <= nodes.length {
     mutable scratch_atoms: [AtomDescriptor; 64];
     mutable frames: [ExprWorkFrame; 32];
     is_linear_scalar_expr_slice(nodes, node_count, root_index, @mutable scratch_atoms[..], @mutable frames[..], MAX_EXPR_WORK_STEPS)
@@ -2831,8 +2786,7 @@ machine atom_is_known_nonnegative(
     atom_count: u64,
     check_atoms: bool
 ) -> bool
-    requires atom_count <= atoms.length
-{
+    requires atom_count <= atoms.length {
     match check_atoms {
         false -> true,
         true ->
@@ -2863,8 +2817,7 @@ machine diff_is_nonnegative_step(
     requires right_index <= right_count
     requires atom_count <= atoms.length
     requires nonzero_count <= MAX_NONNEGATIVE_DIFF_ATOMS
-    terminates by left_count - left_index + right_count - right_index
-{
+    terminates by left_count - left_index + right_count - right_index {
     match left_index < left_count && right_index < right_count {
         true -> {
             let left_term: LinearTerm = left_form.terms[left_index];
@@ -3065,8 +3018,7 @@ public machine diff_is_nonnegative_with_atoms(
     atoms: @[AtomDescriptor],
     atom_count: u64
 ) -> bool
-    requires atom_count <= atoms.length
-{
+    requires atom_count <= atoms.length {
     match left_form.term_count <= MAX_FORM_TERMS && right_form.term_count <= MAX_FORM_TERMS {
         false -> false,
         true -> {
@@ -3084,8 +3036,7 @@ public machine form_is_nonnegative_with_atoms(
     atoms: @[AtomDescriptor],
     atom_count: u64
 ) -> bool
-    requires atom_count <= atoms.length
-{
+    requires atom_count <= atoms.length {
     let zero_form: LinearForm = linear_form_zero();
     diff_is_nonnegative_with_atoms(form, @zero_form, atoms, atom_count)
 }
@@ -3100,8 +3051,7 @@ machine row_swap_uses_step(
 )
     requires equation_count <= MAX_BASIS_EQUATIONS
     requires equation_index <= equation_count
-    terminates by equation_count - equation_index
-{
+    terminates by equation_count - equation_index {
     match equation_index < equation_count {
         false -> {},
         true -> {
@@ -3118,8 +3068,7 @@ machine swap_linear_rows(
     second_row: @mutable LinearRow,
     equation_count: u64
 )
-    requires equation_count <= MAX_BASIS_EQUATIONS
-{
+    requires equation_count <= MAX_BASIS_EQUATIONS {
     let saved_form: LinearForm = first_row.form;
     first_row.form = second_row.form;
     second_row.form = saved_form;
@@ -3135,8 +3084,7 @@ machine row_subtract_scaled_uses_step(
 ) -> bool
     requires equation_count <= MAX_BASIS_EQUATIONS
     requires equation_index <= equation_count
-    terminates by equation_count - equation_index
-{
+    terminates by equation_count - equation_index {
     match equation_index < equation_count {
         false -> true,
         true -> {
@@ -3168,8 +3116,7 @@ machine row_reduce_with_step(
     remaining_steps: u64
 ) -> bool
     requires equation_count <= MAX_BASIS_EQUATIONS
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     let current_coeff: OptionalI64 = linear_form_get_coefficient(@current_row.form, pivot_atom);
     match current_coeff.present {
         false -> true,
@@ -3265,8 +3212,7 @@ machine reduce_row_against_basis_step(
     requires basis_count <= basis.length
     requires basis_index <= basis_count
     requires equation_count <= MAX_BASIS_EQUATIONS
-    terminates by basis_count - basis_index
-{
+    terminates by basis_count - basis_index {
     match basis_index < basis_count {
         false -> true,
         true -> {
@@ -3285,8 +3231,7 @@ machine reduce_row_against_basis_step(
 machine basis_build_failed(
 ) -> BasisBuildResult
     ensures !result.succeeded
-    ensures result.basis_count == 0u64
-{
+    ensures result.basis_count == 0u64 {
     mutable failed_result: BasisBuildResult;
     failed_result.succeeded = false;
     failed_result.basis_count = 0u64;
@@ -3311,8 +3256,7 @@ machine build_linear_basis_step(
     requires equation_index <= equation_count
     requires basis_count <= basis.length
     ensures result.basis_count <= basis.length
-    terminates by equation_count - equation_index
-{
+    terminates by equation_count - equation_index {
     match equation_index < equation_count {
         false -> {
             mutable built: BasisBuildResult;
@@ -3400,8 +3344,7 @@ public machine build_linear_basis(
     basis: @mutable [LinearRow]
 ) -> BasisBuildResult
     requires equation_count <= equation_forms.length
-    ensures result.basis_count <= basis.length
-{
+    ensures result.basis_count <= basis.length {
     match equation_count <= MAX_BASIS_EQUATIONS {
         false -> basis_build_failed(),
         true -> {
@@ -3414,8 +3357,7 @@ public machine build_linear_basis(
 machine target_reduction_failed(
 ) -> TargetReductionResult
     ensures !result.solved
-    ensures result.used_equation_count == 0u64
-{
+    ensures result.used_equation_count == 0u64 {
     mutable failed_result: TargetReductionResult;
     failed_result.solved = false;
     failed_result.residual = 0i64;
@@ -3434,8 +3376,7 @@ machine scale_and_subtract_uses_step(
     requires equation_count <= uses.length
     requires equation_count <= previous_uses.length
     requires equation_index <= equation_count
-    terminates by equation_count - equation_index
-{
+    terminates by equation_count - equation_index {
     match equation_index < equation_count {
         false -> true,
         true -> {
@@ -3472,8 +3413,7 @@ machine divide_uses_exact_step(
     requires equation_index <= equation_count
     requires nonzero_count <= equation_count
     ensures result.value <= MAX_BASIS_EQUATIONS
-    terminates by equation_count - equation_index
-{
+    terminates by equation_count - equation_index {
     match equation_index < equation_count {
         false -> some_u64(nonzero_count),
         true -> {
@@ -3513,8 +3453,7 @@ machine reduce_target_against_basis_step(
     requires basis_index <= basis_count
     requires equation_count <= MAX_BASIS_EQUATIONS
     requires equation_count <= working_uses.length
-    terminates by basis_count - basis_index
-{
+    terminates by basis_count - basis_index {
     match basis_index < basis_count {
         false -> some_i64(target_scale),
         true -> {
@@ -3605,8 +3544,7 @@ public machine reduce_linear_target(
     equation_count: u64,
     target_form: @LinearForm
 ) -> TargetReductionResult
-    requires basis_count <= basis.length
-{
+    requires basis_count <= basis.length {
     match equation_count <= MAX_BASIS_EQUATIONS && target_form.term_count <= MAX_FORM_TERMS {
         false -> target_reduction_failed(),
         true -> {
@@ -3664,8 +3602,7 @@ public machine solve_linear_constant(
     equation_count: u64,
     subject_form: @LinearForm
 ) -> OptionalI64
-    requires basis_count <= basis.length
-{
+    requires basis_count <= basis.length {
     match subject_form.term_count <= MAX_FORM_TERMS {
         false -> none_i64(),
         true ->
@@ -3691,8 +3628,7 @@ public machine solve_linear_equality_from_basis(
     left_form: @LinearForm,
     right_form: @LinearForm
 ) -> TargetReductionResult
-    requires basis_count <= basis.length
-{
+    requires basis_count <= basis.length {
     let target: LinearFormResult = linear_form_subtract(left_form, right_form);
     match target.succeeded && !linear_form_is_zero(@target.form) {
         false -> target_reduction_failed(),
@@ -3717,8 +3653,7 @@ public machine solve_linear_order_from_basis(
     right_form: @LinearForm,
     strict_order: bool
 ) -> TargetReductionResult
-    requires basis_count <= basis.length
-{
+    requires basis_count <= basis.length {
     let target: LinearFormResult = linear_form_subtract(left_form, right_form);
     match target.succeeded {
         false -> target_reduction_failed(),
@@ -3745,8 +3680,7 @@ public machine check_linear_equality_contradiction(
     left_form: @LinearForm,
     right_form: @LinearForm
 ) -> bool
-    requires basis_count <= basis.length
-{
+    requires basis_count <= basis.length {
     let target: LinearFormResult = linear_form_subtract(left_form, right_form);
     match target.succeeded {
         false -> false,
@@ -3770,8 +3704,7 @@ machine zero_i64_prefix_step(
 )
     requires count <= values.length
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     match index < count {
         false -> {},
         true -> {
@@ -3790,8 +3723,7 @@ machine swap_i64_slices_step(
     requires count <= first.length
     requires count <= second.length
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     match index < count {
         false -> {},
         true -> {
@@ -3813,8 +3745,7 @@ machine subtract_scaled_i64_slices_step(
     requires count <= current.length
     requires count <= previous.length
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     match index < count {
         false -> true,
         true -> {
@@ -3847,8 +3778,7 @@ machine row_reduce_with_slice_step(
 ) -> bool
     requires equation_count <= current_uses.length
     requires equation_count <= previous_uses.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     let current_coeff: OptionalI64 = linear_form_get_coefficient(current_form, pivot_atom);
     match current_coeff.present {
         false -> true,
@@ -3950,8 +3880,7 @@ machine reduce_row_against_basis_slice_step(
     requires basis_index <= basis_count
     requires equation_count <= working_uses.length
     requires row_offset <= basis_uses.length
-    terminates by basis_count - basis_index
-{
+    terminates by basis_count - basis_index {
     match basis_index < basis_count {
         false -> true,
         true ->
@@ -3997,8 +3926,7 @@ machine reduce_row_against_basis_slice_step(
 machine basis_build_slice_failed(
 ) -> BasisBuildSliceResult
     ensures !result.succeeded
-    ensures result.basis_count == 0u64
-{
+    ensures result.basis_count == 0u64 {
     BasisBuildSliceResult {
         succeeded: false,
         basis_count: 0u64,
@@ -4028,8 +3956,7 @@ machine build_linear_basis_slice_step(
     requires basis_count <= basis.length
     requires basis_uses_offset <= basis_uses.length
     ensures result.basis_count <= basis.length
-    terminates by equation_count - equation_index
-{
+    terminates by equation_count - equation_index {
     match equation_index < equation_count {
         false ->
             BasisBuildSliceResult {
@@ -4139,8 +4066,7 @@ public machine build_linear_basis_slice(
     contradiction_uses: @mutable [i64]
 ) -> BasisBuildSliceResult
     requires equation_count <= equation_forms.length
-    ensures result.basis_count <= basis.length
-{
+    ensures result.basis_count <= basis.length {
     match equation_count <= MAX_EQUATIONS && equation_count <= working_uses.length && equation_count <= contradiction_uses.length {
         false -> basis_build_slice_failed(),
         true -> {
@@ -4153,8 +4079,7 @@ public machine build_linear_basis_slice(
 machine target_reduction_slice_failed(
 ) -> TargetReductionSliceResult
     ensures !result.solved
-    ensures result.used_equation_count == 0u64
-{
+    ensures result.used_equation_count == 0u64 {
     TargetReductionSliceResult { solved: false, residual: 0i64, used_equation_count: 0u64 }
 }
 
@@ -4171,8 +4096,7 @@ machine divide_uses_exact_slice_step(
     requires equation_index <= equation_count
     requires nonzero_count <= equation_count
     ensures result.value <= equation_count
-    terminates by equation_count - equation_index
-{
+    terminates by equation_count - equation_index {
     match equation_index < equation_count {
         false -> some_u64(nonzero_count),
         true -> {
@@ -4214,8 +4138,7 @@ machine reduce_target_against_basis_slice_step(
     requires basis_index <= basis_count
     requires equation_count <= working_uses.length
     requires row_offset <= basis_uses.length
-    terminates by basis_count - basis_index
-{
+    terminates by basis_count - basis_index {
     match basis_index < basis_count {
         false -> some_i64(target_scale),
         true ->
@@ -4327,8 +4250,7 @@ public machine reduce_linear_target_slice(
     working_uses: @mutable [i64],
     exact_coefficients: @mutable [i64]
 ) -> TargetReductionSliceResult
-    requires basis_count <= basis.length
-{
+    requires basis_count <= basis.length {
     match equation_count <= MAX_EQUATIONS && equation_count <= working_uses.length && equation_count <= exact_coefficients.length && target_form.term_count <= MAX_FORM_TERMS {
         false -> target_reduction_slice_failed(),
         true -> {
@@ -4388,8 +4310,7 @@ public machine solve_linear_constant_slice(
     working_uses: @mutable [i64],
     exact_coefficients: @mutable [i64]
 ) -> OptionalI64
-    requires basis_count <= basis.length
-{
+    requires basis_count <= basis.length {
     match subject_form.term_count <= MAX_FORM_TERMS {
         false -> none_i64(),
         true ->
@@ -4424,8 +4345,7 @@ public machine solve_linear_equality_from_basis_slice(
     working_uses: @mutable [i64],
     exact_coefficients: @mutable [i64]
 ) -> TargetReductionSliceResult
-    requires basis_count <= basis.length
-{
+    requires basis_count <= basis.length {
     let target: LinearFormResult = linear_form_subtract(left_form, right_form);
     match target.succeeded && !linear_form_is_zero(@target.form) {
         false -> target_reduction_slice_failed(),
@@ -4458,8 +4378,7 @@ public machine solve_linear_order_from_basis_slice(
     working_uses: @mutable [i64],
     exact_coefficients: @mutable [i64]
 ) -> TargetReductionSliceResult
-    requires basis_count <= basis.length
-{
+    requires basis_count <= basis.length {
     let target: LinearFormResult = linear_form_subtract(left_form, right_form);
     match target.succeeded {
         false -> target_reduction_slice_failed(),
@@ -4495,8 +4414,7 @@ public machine check_linear_equality_contradiction_slice(
     working_uses: @mutable [i64],
     exact_coefficients: @mutable [i64]
 ) -> bool
-    requires basis_count <= basis.length
-{
+    requires basis_count <= basis.length {
     let target: LinearFormResult = linear_form_subtract(left_form, right_form);
     match target.succeeded {
         false -> false,
@@ -4595,8 +4513,7 @@ machine order_slack_form(
     right_form: @LinearForm,
     strict_order: bool
 ) -> LinearFormResult
-    ensures result.form.term_count <= MAX_FORM_TERMS
-{
+    ensures result.form.term_count <= MAX_FORM_TERMS {
     let difference: LinearFormResult = linear_form_subtract(right_form, left_form);
     match difference.succeeded {
         false -> linear_form_failed(),
@@ -4638,8 +4555,7 @@ machine prove_order_from_premise_step(
     requires atom_count <= atoms.length
     requires goal_left.term_count <= MAX_FORM_TERMS
     requires goal_right.term_count <= MAX_FORM_TERMS
-    terminates by premise_count - premise_index
-{
+    terminates by premise_count - premise_index {
     match premise_index < premise_count {
         false -> order_implication_failed(),
         true -> {
@@ -4695,8 +4611,7 @@ public machine prove_linear_order_from_premise(
     goal_strict: bool
 ) -> OrderImplicationResult
     requires premise_count <= premises.length
-    requires atom_count <= atoms.length
-{
+    requires atom_count <= atoms.length {
     match goal_left.term_count <= MAX_FORM_TERMS && goal_right.term_count <= MAX_FORM_TERMS {
         false -> order_implication_failed(),
         true -> prove_order_from_premise_step(premises, premise_count, 0u64, atoms, atom_count, goal_left, goal_right, goal_strict)
@@ -4714,8 +4629,7 @@ machine form_proved_nonnegative(
     candidate_form: @LinearForm
 ) -> bool
     requires basis_count <= basis.length
-    requires atom_count <= atoms.length
-{
+    requires atom_count <= atoms.length {
     match form_is_nonnegative_with_atoms(candidate_form, atoms, atom_count) {
         true -> true,
         false ->
@@ -4744,8 +4658,7 @@ machine prove_order_single_premise_slack_step(
     requires premise_count <= premises.length
     requires premise_index <= premise_count
     requires atom_count <= atoms.length
-    terminates by premise_count - premise_index
-{
+    terminates by premise_count - premise_index {
     match premise_index < premise_count {
         false -> order_implication_failed(),
         true -> {
@@ -4836,8 +4749,7 @@ machine prove_order_pair_inner_step(
     requires premise_count <= premises.length
     requires second_index <= premise_count
     requires atom_count <= atoms.length
-    terminates by premise_count - second_index
-{
+    terminates by premise_count - second_index {
     match second_index < premise_count {
         false -> order_implication_failed(),
         true -> {
@@ -4930,8 +4842,7 @@ machine prove_order_pair_outer_step(
     requires premise_count <= premises.length
     requires first_index <= premise_count
     requires atom_count <= atoms.length
-    terminates by premise_count - first_index
-{
+    terminates by premise_count - first_index {
     match first_index < premise_count {
         false -> order_implication_failed(),
         true -> {
@@ -5027,8 +4938,7 @@ public machine prove_linear_order_implication(
 ) -> OrderImplicationResult
     requires basis_count <= basis.length
     requires premise_count <= premises.length
-    requires atom_count <= atoms.length
-{
+    requires atom_count <= atoms.length {
     let goal_slack: LinearFormResult = order_slack_form(goal_left, goal_right, goal_strict);
     match goal_slack.succeeded {
         false -> order_implication_failed(),
@@ -5112,8 +5022,7 @@ machine slack_is_contradictory(
     slack_form: @LinearForm
 ) -> bool
     requires basis_count <= basis.length
-    requires atom_count <= atoms.length
-{
+    requires atom_count <= atoms.length {
     let negated_slack: LinearFormResult = linear_form_negate(slack_form);
     match negated_slack.succeeded {
         false -> false,
@@ -5142,8 +5051,7 @@ machine detect_single_contradiction_step(
     requires premise_count <= premises.length
     requires premise_index <= premise_count
     requires atom_count <= atoms.length
-    terminates by premise_count - premise_index
-{
+    terminates by premise_count - premise_index {
     match premise_index < premise_count {
         false -> ContradictionResult {
                 contradictory: false,
@@ -5196,8 +5104,7 @@ machine detect_pair_contradiction_inner_step(
     requires premise_count <= premises.length
     requires second_index <= premise_count
     requires atom_count <= atoms.length
-    terminates by premise_count - second_index
-{
+    terminates by premise_count - second_index {
     match second_index < premise_count {
         false -> ContradictionResult {
                 contradictory: false,
@@ -5266,8 +5173,7 @@ machine detect_pair_contradiction_outer_step(
     requires premise_count <= premises.length
     requires first_index <= premise_count
     requires atom_count <= atoms.length
-    terminates by premise_count - first_index
-{
+    terminates by premise_count - first_index {
     match first_index < premise_count {
         false -> ContradictionResult {
                 contradictory: false,
@@ -5339,8 +5245,7 @@ public machine detect_order_contradiction(
 ) -> ContradictionResult
     requires basis_count <= basis.length
     requires premise_count <= premises.length
-    requires atom_count <= atoms.length
-{
+    requires atom_count <= atoms.length {
     let single_hit: ContradictionResult = detect_single_contradiction_step(basis, basis_count, equation_count, premises, premise_count, 0u64, atoms, atom_count);
     match single_hit.contradictory {
         true -> single_hit,
@@ -5363,8 +5268,7 @@ public machine prove_unsigned_subtraction_no_underflow(
 ) -> bool
     requires basis_count <= basis.length
     requires premise_count <= premises.length
-    requires atom_count <= atoms.length
-{
+    requires atom_count <= atoms.length {
     let implication: OrderImplicationResult = prove_linear_order_implication(
         basis,
         basis_count,
@@ -5399,8 +5303,7 @@ public machine prove_unsigned_subtraction_upper_bound(
 ) -> bool
     requires basis_count <= basis.length
     requires premise_count <= premises.length
-    requires atom_count <= atoms.length
-{
+    requires atom_count <= atoms.length {
     let shifted_bound: LinearFormResult = linear_form_add(bound_form, subtrahend_form);
     match shifted_bound.succeeded {
         false -> false,
@@ -5437,8 +5340,7 @@ public machine prove_exact_unsigned_subtraction_safe(
 ) -> UnsignedSubCheckResult
     requires basis_count <= basis.length
     requires premise_count <= premises.length
-    requires atom_count <= atoms.length
-{
+    requires atom_count <= atoms.length {
     let no_underflow: bool = prove_unsigned_subtraction_no_underflow(
         basis,
         basis_count,
@@ -5482,8 +5384,7 @@ machine find_kept_subject_step(
 ) -> u64
     requires kept_count <= kept_def_indices.length
     requires scan_index <= kept_count
-    terminates by kept_count - scan_index
-{
+    terminates by kept_count - scan_index {
     match scan_index < kept_count {
         false -> INVALID_INDEX,
         true -> {
@@ -5504,8 +5405,7 @@ machine u64_array64_contains_step(
 ) -> bool
     requires entry_count <= entries.length
     requires scan_index <= entry_count
-    terminates by entry_count - scan_index
-{
+    terminates by entry_count - scan_index {
     match scan_index < entry_count {
         false -> false,
         true ->
@@ -5539,8 +5439,7 @@ machine enqueue_deps_step(
     requires seen_count <= seen.length
     ensures result.next_worklist_count <= worklist.length
     ensures result.next_seen_count <= seen.length
-    terminates by dep_count - dep_index
-{
+    terminates by dep_count - dep_index {
     match dep_index < dep_count {
         false -> EnqueueDepsResult {
                 reaches_subject: false,
@@ -5609,8 +5508,7 @@ machine reaches_subject_worklist_step(
     requires kept_count <= kept_def_indices.length
     requires worklist_count <= worklist.length
     requires seen_count <= seen.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     match worklist_count == 0u64 {
         true -> ReachabilityOutcome { reaches_subject: false, overflowed: false },
         false ->
@@ -5693,8 +5591,7 @@ machine filter_acyclic_slice_step(
     requires kept_count <= kept_fact_indices.length
     requires kept_count <= kept_def_indices.length
     ensures result.kept_count <= kept_fact_indices.length
-    terminates by definition_count - definition_index
-{
+    terminates by definition_count - definition_index {
     match definition_index < definition_count {
         false -> AcyclicFilterResult { succeeded: true, kept_count: kept_count },
         true -> {
@@ -5890,8 +5787,7 @@ public machine filter_acyclic_value_equalities_slice(
     kept_fact_indices: @mutable [u64]
 ) -> AcyclicFilterResult
     requires definition_count <= definitions.length
-    ensures result.kept_count <= kept_fact_indices.length
-{
+    ensures result.kept_count <= kept_fact_indices.length {
     filter_acyclic_slice_step(definitions, definition_count, 0u64, linear_only, true, kept_def_indices, kept_fact_indices, worklist, seen, 0u64)
 }
 
@@ -5905,8 +5801,7 @@ public machine filter_acyclic_value_equalities(
     kept_fact_indices: @mutable [u64]
 ) -> u64
     requires definition_count <= definitions.length
-    ensures result <= kept_fact_indices.length
-{
+    ensures result <= kept_fact_indices.length {
     mutable kept_def_indices: [u64; 64];
     mutable worklist: [u64; 64];
     mutable seen: [u64; 64];

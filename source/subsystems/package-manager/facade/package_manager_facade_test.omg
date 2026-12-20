@@ -18,8 +18,7 @@ machine assert_true(
     condition: bool
 )
     ensures condition
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -32,8 +31,7 @@ machine bytes_equal(
     left_bytes: @[u8],
     right_bytes: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     match left_bytes.length != right_bytes.length {
         true -> false,
         false -> scan_loop(left_bytes, right_bytes, 0u64)
@@ -46,8 +44,7 @@ machine bytes_equal(
     ) -> bool
         requires left_slice.length == right_slice.length && byte_index <= left_slice.length
         terminates by left_slice.length - byte_index
-        reaches none
-    {
+        reaches none {
         match byte_index == left_slice.length {
             true -> true,
             false ->
@@ -61,8 +58,7 @@ machine bytes_equal(
 
 public machine test_facade_limits_reservations_and_dependency_projections()
     satisfies PackageManagerFacadeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let requested: |pmf|::BoundedResourceLimits = |pmf|::BoundedResourceLimits { max_entries: 999999u64, max_bytes: 512u64, max_depth: 500u64 };
     let ceiling: |pmf|::BoundedResourceLimits = |pmf|::BoundedResourceLimits { max_entries: 1024u64, max_bytes: 4096u64, max_depth: 128u64 };
     let clamped: |pmf|::BoundedResourceLimits = |pmf|::clamp_bounded_limits(requested, ceiling);
@@ -162,8 +158,7 @@ public machine test_facade_limits_reservations_and_dependency_projections()
 
 public machine test_graph_subject_limits_text_and_value_recovery()
     satisfies PackageManagerFacadeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|gsf|::subject_limits_default().maximum_packages == 2048u64);
     let unbounded: |gsf|::CanonicalSourceClosureSubjectLimits = |gsf|::CanonicalSourceClosureSubjectLimits {
         maximum_record_bytes: 999999999u64,
@@ -222,8 +217,7 @@ public machine test_graph_subject_limits_text_and_value_recovery()
 
 public machine test_git_workspace_commitments_recorded_pin_and_directory_custody()
     satisfies PackageManagerFacadeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Domain-separated BLAKE3 BuildDeclarationCommitment determinism & sensitivity.
     let commit_one: [u8; 32] = |grw|::derive_build_declaration_commitment("machine build() {}");
     let commit_two: [u8; 32] = |grw|::derive_build_declaration_commitment("machine build() {}");
@@ -436,8 +430,7 @@ public machine test_git_workspace_commitments_recorded_pin_and_directory_custody
 
 public machine test_source_acquisition_custody_batch_check_and_digest_framing()
     satisfies PackageManagerFacadeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let custody_ok: |saf|::SourceResolverCustodyState = |saf|::SourceResolverCustodyState {
         root_identity_ok: true,
         git_lane_ok: true,
@@ -513,8 +506,7 @@ public machine test_source_acquisition_custody_batch_check_and_digest_framing()
 
 public machine test_unified_facade_entrypoints()
     satisfies PackageManagerFacadeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // git_recorded_and_workspace: deterministic commitment equality + inequality on mutation.
     let d1: [u8; 32] = |entry|::derive_build_declaration_commitment("build_a");
     let d2: [u8; 32] = |entry|::derive_build_declaration_commitment("build_a");
@@ -566,8 +558,7 @@ machine fill_unbounded_executed_requests(
     idx: u64
 )
     requires reqs.length == 56u64 && product_names.length == 24u64 && idx <= 56u64
-    terminates by 56u64 - idx
-{
+    terminates by 56u64 - idx {
     transition idx < 56u64 {
         true -> {
             // 0..23: 24 Product deps; 24..47: 24 Build deps; 48..55: 8 non-dependency requests.
@@ -642,8 +633,7 @@ machine fill_unbounded_executed_requests(
 
 public machine test_unbounded_facade_request_projection_slices()
     satisfies PackageManagerFacadeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 56 executed requests -> 24 Product + 24 Build (> MAX_SCOPE_DEPENDENCIES = 16) + 8 skipped non-dep rows.
     mutable reqs56: [|pmf|::ExecutedBuildRequestRecord; 56];
     mutable product_names24: [u64; 24];

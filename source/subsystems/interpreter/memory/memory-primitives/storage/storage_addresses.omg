@@ -211,8 +211,7 @@ public machine coord_slices_eq_loop(
     idx: u64
 ) -> bool
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx >= len) {
         true -> true,
         false -> {
@@ -254,8 +253,7 @@ machine bit_width_loop(
     acc: u64
 ) -> u64
     requires acc <= 64u64
-    terminates by 64u64 - acc
-{
+    terminates by 64u64 - acc {
     transition (v == 0u64) {
         true -> acc,
         false -> {
@@ -271,8 +269,7 @@ machine shl_checked_loop(
     bits: u64,
     shift: u64
 ) -> EncodeResult
-    terminates by shift
-{
+    terminates by shift {
     transition (shift == 0u64) {
         true -> EncodeResult { ok: true, bits: bits },
         false -> {
@@ -316,8 +313,7 @@ machine encode_path_loop(
     bits: u64
 ) -> EncodeResult
     requires idx <= path.length
-    terminates by path.length - idx
-{
+    terminates by path.length - idx {
     transition (idx >= len || idx >= path.length) {
         true -> EncodeResult { ok: true, bits: bits },
         false -> {
@@ -458,8 +454,7 @@ machine copy_coords_loop(
     requires idx <= len
     requires src_start <= src.length && len <= src.length - src_start
     requires dst_start <= dst.length && len <= dst.length - dst_start
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx >= len) {
         true -> {},
         false -> {
@@ -554,8 +549,7 @@ machine push_path_coordinates_loop(
     requires idx <= seg_len
     requires seg_start <= segments.length && seg_len <= segments.length - seg_start
     requires out_start <= out_coords.length && seg_len <= out_coords.length - out_start
-    terminates by seg_len - idx
-{
+    terminates by seg_len - idx {
     transition (idx >= seg_len) {
         true -> PathCoordsResult { status: ADDR_STATUS_OK, written_len: seg_len },
         false -> {

@@ -13,8 +13,7 @@ machine verify(
     reason: |problem|::Failure,
     expected: @[u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buffer: [u8; 256];
     let length: u64 = |problem|::write(reason, @mutable buffer[..]);
     let actual: |text|::SourceByteRange = |text|::SourceByteRange { start: 0, end: length };
@@ -34,8 +33,7 @@ machine check_streams(
     native_stderr: @[u8],
     expected: @[u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let psi: |ra|::PsiTermination = |ra|::PsiTermination { kind: |ra|::PSI_TERM_RETURNED, .. };
     let native: |ra|::NativeTermination = |ra|::NativeTermination {
         target_profile: |pw|::TARGET_PROFILE_LINUX_X64,
@@ -70,42 +68,36 @@ machine check_streams(
 
 public machine test_stdout_takes_precedence()
     satisfies ComparisonDiagnosticTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     check_streams("abx", "z", "abc", "y", "native/Psi comparison differs at stdout byte 2")
 }
 
 public machine test_stderr_zero()
     satisfies ComparisonDiagnosticTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     check_streams("a", "b", "a", "", "native/Psi comparison differs at stderr byte 0")
 }
 
 public machine test_stderr_prefix()
     satisfies ComparisonDiagnosticTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     check_streams("a", "0123456789abc", "a", "0123456789ab", "native/Psi comparison differs at stderr byte 12")
 }
 
 public machine test_utf8_offsets_count_bytes()
     satisfies ComparisonDiagnosticTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     check_streams("éa", "", "éb", "", "native/Psi comparison differs at stdout byte 2")
 }
 
 public machine test_last_byte_in_installed_allowance()
     satisfies ComparisonDiagnosticTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     verify(|problem|::Failure::StdoutDiffers { offset: 4194303 }, "native/Psi comparison differs at stdout byte 4194303")
 }
 
 public machine test_termination_has_no_offset()
     satisfies ComparisonDiagnosticTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     verify(|problem|::Failure::TerminationDiffers, "native/Psi comparison differs in termination")
 }

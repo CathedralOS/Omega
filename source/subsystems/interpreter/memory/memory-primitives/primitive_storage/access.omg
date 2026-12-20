@@ -168,16 +168,14 @@ public data AggregateViewEncodingOutcome [copy] {
 machine is_exclusive_borrow(
     access: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     access == ACCESS_MUTABLE_BORROW || access == ACCESS_WRITE_ONLY_BORROW
 }
 
 machine is_reading_borrow(
     access: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     access == ACCESS_SHARED_BORROW || access == ACCESS_MUTABLE_BORROW
 }
 
@@ -190,8 +188,7 @@ machine compute_array_leaf_offset_loop(
     requires step_count <= steps.length
     requires index <= step_count
     terminates by step_count - index
-    reaches none
-{
+    reaches none {
     match index < step_count {
         false -> ArrayLeafOffsetOutcome { status: PSA_OK, leaf_offset: acc },
         true -> {
@@ -231,8 +228,7 @@ public machine compute_scalar_array_leaf_offset(
     cell_scalar_type_matches: bool
 ) -> ArrayLeafOffsetOutcome
     requires step_count <= steps.length
-    reaches none
-{
+    reaches none {
     match !array_type_matches || structural_place_also_present {
         true -> ArrayLeafOffsetOutcome { status: PSA_ERR_MALFORMED, leaf_offset: 0u64 },
         false -> {
@@ -260,8 +256,7 @@ public machine validate_primitive_loan_access(
     writing: bool,
     loan_access: u8
 ) -> u8
-    reaches none
-{
+    reaches none {
     let access_ok: bool = match writing {
         true -> is_exclusive_borrow(loan_access),
         false -> is_reading_borrow(loan_access)
@@ -277,8 +272,7 @@ public machine validate_primitive_loan_access(
 public machine classify_boundary_scalar_observation(
     access: u8
 ) -> ObservationClassOutcome
-    reaches none
-{
+    reaches none {
     match access == ACCESS_OWNED {
         true -> ObservationClassOutcome { status: PSA_OK, observation_kind: OBS_OWNED_SNAPSHOT },
         false ->
@@ -295,8 +289,7 @@ public machine classify_boundary_scalar_observation(
 
 machine fail_view_resolve(
 ) -> ViewStorageResolveOutcome
-    reaches none
-{
+    reaches none {
     ViewStorageResolveOutcome {
         status: PSA_ERR_MALFORMED,
         endpoint_kind: 0u8,
@@ -333,8 +326,7 @@ machine walk_scalar_view_steps_loop(
     requires step_count <= steps.length
     requires index <= step_count
     terminates by step_count - index
-    reaches none
-{
+    reaches none {
     match index < step_count {
         false ->
             match ref_byte_region_hit_at_end {
@@ -555,8 +547,7 @@ public machine resolve_scalar_view_storage_walk(
     tail_field_namespace: u8
 ) -> ViewStorageResolveOutcome
     requires step_count <= steps.length
-    reaches none
-{
+    reaches none {
     let shared_view: bool = observation_kind == OBS_ORDINARY_SHARED;
     walk_scalar_view_steps_loop(
         steps,
@@ -596,8 +587,7 @@ public machine validate_atomic_cell_storage(
     declared_shape_matches_atomic_cell: bool,
     leaf_path_ends_with_field: bool
 ) -> AtomicCellStorageOutcome
-    reaches none
-{
+    reaches none {
     let view_ok: bool = !has_view || (view_is_aggregate && view_backing_matches_parent);
     match !view_ok || !atomic_cell_found {
         true -> AtomicCellStorageOutcome { status: PSA_ERR_MALFORMED, endpoint_kind: 0u8 },
@@ -641,8 +631,7 @@ public machine resolve_scalar_leaf_field(
     has_primitive_stored_type: bool,
     reference_view_admits: bool
 ) -> ScalarLeafFieldOutcome
-    reaches none
-{
+    reaches none {
     match member_found == payload_found {
         true -> ScalarLeafFieldOutcome {
                 status: PSA_ERR_MALFORMED,
@@ -695,8 +684,7 @@ public machine resolve_array_cell_window(
     frame_array_type_matches: bool,
     frame_array_len: u64
 ) -> ArrayCellOutcome
-    reaches none
-{
+    reaches none {
     match endpoint_kind == |ps|::ENDPOINT_OWNED_ARRAY_ELEMENT {
         true ->
             match !frame_array_type_matches || index >= frame_array_len {
@@ -778,8 +766,7 @@ public machine classify_original_scalar_write(
     frame_cell_is_resident: bool,
     structural_capture_is_resident: bool
 ) -> u8
-    reaches none
-{
+    reaches none {
     match endpoint_kind == |ps|::ENDPOINT_PROJECTION || endpoint_kind == |ps|::ENDPOINT_SCALAR || endpoint_kind == |ps|::ENDPOINT_SCALAR_FIELD {
         true -> PSA_OK,
         false ->
@@ -823,8 +810,7 @@ public machine validate_capture_primitive_loan_reborrow(
     existing_type_matches: bool,
     existing_loan_access: u8
 ) -> u8
-    reaches none
-{
+    reaches none {
     let param_borrow_ok: bool = param_access == ACCESS_SHARED_BORROW || param_access == ACCESS_MUTABLE_BORROW || param_access == ACCESS_WRITE_ONLY_BORROW;
     match !param_is_primitive_scalar || param_access != arg_access || !param_borrow_ok || param_multiplicity != MULT_UNRESTRICTED {
         true -> PSA_ERR_MALFORMED,
@@ -853,8 +839,7 @@ public machine resolve_bound_byte_element_storage(
     mutable_array_extent_matches: bool,
     mutable_array_offset: u64
 ) -> ByteElementStorageOutcome
-    reaches none
-{
+    reaches none {
     match index >= descriptor_len {
         true -> ByteElementStorageOutcome {
                 status: PSA_ERR_MALFORMED,
@@ -917,8 +902,7 @@ public machine resolve_live_structural_type(
     has_scalar_array: bool,
     scalar_array_type: u64
 ) -> LiveStructuralTypeOutcome
-    reaches none
-{
+    reaches none {
     match has_structural_value {
         true ->
             match has_scalar_array {
@@ -937,8 +921,7 @@ public machine resolve_live_structural_type(
 public machine evaluate_primitive_home_contract(
     input: PrimitiveHomeContractInput
 ) -> PrimitiveHomeContractOutcome
-    reaches none
-{
+    reaches none {
     let fail: PrimitiveHomeContractOutcome = PrimitiveHomeContractOutcome {
         status: PSA_ERR_MALFORMED,
         structural_type: 0u64,
@@ -1018,8 +1001,7 @@ public machine resolve_aggregate_view_scalar_encoding(
     observed_logical_scalar: u8,
     view_is_compatible: bool
 ) -> AggregateViewEncodingOutcome
-    reaches none
-{
+    reaches none {
     match (existing_encoding.has_encoding && existing_encoding.stored_scalar_type != stored_stored_scalar) || !view_is_compatible {
         true -> AggregateViewEncodingOutcome { status: PSA_ERR_MALFORMED, encoding: existing_encoding },
         false ->

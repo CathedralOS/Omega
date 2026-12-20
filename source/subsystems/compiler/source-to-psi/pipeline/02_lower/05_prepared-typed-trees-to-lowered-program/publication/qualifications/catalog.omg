@@ -112,8 +112,7 @@ machine bsearch_scalar_domain_loop(
     requires low_index <= domains.length
     requires remaining_span <= domains.length - low_index
     ensures result.found == false || result.index < domains.length
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> FoundIdx { found: false, index: 0u64 },
         false -> {
@@ -141,8 +140,7 @@ public machine find_scalar_domain_idx(
     domains: @[ScalarDomainRow],
     target_id: u64
 ) -> FoundIdx
-    ensures result.found == false || result.index < domains.length
-{
+    ensures result.found == false || result.index < domains.length {
     match target_id >= 1u64 && target_id - 1u64 < domains.length {
         true -> {
             let dense: u64 = target_id - 1u64;
@@ -164,8 +162,7 @@ machine bsearch_structural_domain_loop(
     requires low_index <= domains.length
     requires remaining_span <= domains.length - low_index
     ensures result.found == false || result.index < domains.length
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> FoundIdx { found: false, index: 0u64 },
         false -> {
@@ -193,8 +190,7 @@ public machine find_structural_domain_idx(
     domains: @[StructuralDomainRow],
     target_id: u64
 ) -> FoundIdx
-    ensures result.found == false || result.index < domains.length
-{
+    ensures result.found == false || result.index < domains.length {
     match target_id >= 1u64 && target_id - 1u64 < domains.length {
         true -> {
             let dense: u64 = target_id - 1u64;
@@ -216,8 +212,7 @@ machine bsearch_scalar_set_loop(
     requires low_index <= sets.length
     requires remaining_span <= sets.length - low_index
     ensures result.found == false || result.index < sets.length
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> FoundIdx { found: false, index: 0u64 },
         false -> {
@@ -245,8 +240,7 @@ public machine find_scalar_set_idx(
     sets: @[ScalarSetRow],
     target_id: u64
 ) -> FoundIdx
-    ensures result.found == false || result.index < sets.length
-{
+    ensures result.found == false || result.index < sets.length {
     match target_id >= 1u64 && target_id - 1u64 < sets.length {
         true -> {
             let dense: u64 = target_id - 1u64;
@@ -269,8 +263,7 @@ machine slice_contains_u64_loop(
     requires start <= members.length
     requires len <= members.length - start
     requires offset <= len
-    terminates by len - offset
-{
+    terminates by len - offset {
     match offset == len {
         true -> false,
         false ->
@@ -288,8 +281,7 @@ machine find_issuer_route_loop(
     pos: u64
 ) -> FoundIdx
     requires pos <= issuers.length
-    terminates by issuers.length - pos
-{
+    terminates by issuers.length - pos {
     match pos == issuers.length {
         true -> FoundIdx { found: false, index: 0u64 },
         false -> {
@@ -323,8 +315,7 @@ machine emit_coercion_domains_loop(
     requires offset <= after_len
     requires out_len <= out_rows.length
     ensures result.emitted_count <= out_rows.length
-    terminates by after_len - offset
-{
+    terminates by after_len - offset {
     match offset == after_len {
         true -> CompleteOutcome { status: QUAL_OK, emitted_count: out_len },
         false -> {
@@ -423,8 +414,7 @@ machine resolve_set_slice(
     set_members: @[u64],
     set_id: u64
 ) -> SetSliceLookup
-    ensures result.found == false || (result.start <= set_members.length && result.len <= set_members.length - result.start)
-{
+    ensures result.found == false || (result.start <= set_members.length && result.len <= set_members.length - result.start) {
     match set_id == 0u64 {
         true -> SetSliceLookup { found: true, start: 0u64, len: 0u64 },
         false -> {
@@ -457,8 +447,7 @@ machine process_coercions_loop(
     requires pos <= coercions.length
     requires out_len <= out_rows.length
     ensures result.emitted_count <= out_rows.length
-    terminates by coercions.length - pos
-{
+    terminates by coercions.length - pos {
     match pos == coercions.length {
         true -> CompleteOutcome { status: QUAL_OK, emitted_count: out_len },
         false -> {
@@ -510,8 +499,7 @@ machine emit_normal_exits_for_domain_loop(
     requires edge_pos <= return_edges.length
     requires out_len <= out_rows.length
     ensures result.emitted_count <= out_rows.length
-    terminates by return_edges.length - edge_pos
-{
+    terminates by return_edges.length - edge_pos {
     match edge_pos == return_edges.length {
         true -> CompleteOutcome { status: QUAL_OK, emitted_count: out_len },
         false ->
@@ -553,8 +541,7 @@ machine emit_normal_exit_domains_loop(
     requires offset <= len
     requires out_len <= out_rows.length
     ensures result.emitted_count <= out_rows.length
-    terminates by len - offset
-{
+    terminates by len - offset {
     match offset == len {
         true -> CompleteOutcome { status: QUAL_OK, emitted_count: out_len },
         false -> {
@@ -651,8 +638,7 @@ machine resolve_establishments_loop(
     requires pos <= added.length
     requires out_len <= out_rows.length
     ensures result.emitted_count <= out_rows.length
-    terminates by added.length - pos
-{
+    terminates by added.length - pos {
     match pos == added.length {
         true -> EstablishmentsOutcome { status: QUAL_OK, emitted_count: out_len },
         false -> {
@@ -708,8 +694,7 @@ machine sift_down_u64(
 )
     requires heap_length <= buf.length
     requires root_index < heap_length
-    terminates by heap_length - root_index
-{
+    terminates by heap_length - root_index {
     let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -746,8 +731,7 @@ machine build_u64_heap(
 )
     requires heap_length <= buf.length
     requires next_root <= heap_length
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -763,8 +747,7 @@ machine extract_u64_heap(
     heap_length: u64
 )
     requires heap_length <= buf.length
-    terminates by heap_length
-{
+    terminates by heap_length {
     match heap_length <= 1u64 {
         true -> {},
         false -> {
@@ -782,8 +765,7 @@ machine sort_u64_heapsort(
     buf: @mutable [u64],
     value_count: u64
 )
-    requires value_count <= buf.length
-{
+    requires value_count <= buf.length {
     match value_count <= 1u64 {
         true -> {},
         false -> {
@@ -804,8 +786,7 @@ machine slices_equal_loop(
     requires right_start <= right.length
     requires len <= right.length - right_start
     requires offset <= len
-    terminates by len - offset
-{
+    terminates by len - offset {
     match offset == len {
         true -> true,
         false ->
@@ -827,8 +808,7 @@ machine find_existing_set_loop(
     requires cand_len <= candidate.length
     requires set_count <= sets.length
     requires pos <= set_count
-    terminates by set_count - pos
-{
+    terminates by set_count - pos {
     match pos == set_count {
         true -> FoundIdx { found: false, index: 0u64 },
         false -> {
@@ -852,8 +832,7 @@ machine is_sorted_u64_loop(
 ) -> bool
     requires count <= buf.length
     requires pos <= count
-    terminates by count - pos
-{
+    terminates by count - pos {
     match pos >= count {
         true -> true,
         false ->
@@ -880,8 +859,7 @@ public machine intern_scalar_set(
     set_members: @[u64]
 ) -> InternSetOutcome
     requires cand_len <= candidate_ids.length
-    requires set_count <= sets.length
-{
+    requires set_count <= sets.length {
     match cand_len == 0u64 && !has_policy {
         true -> InternSetOutcome { status: QUAL_OK, set_id: 0u64, is_new: false },
         false ->
@@ -930,8 +908,7 @@ machine find_bound_scalar_domain_loop(
     pos: u64
 ) -> FoundIdx
     requires pos <= bindings.length
-    terminates by bindings.length - pos
-{
+    terminates by bindings.length - pos {
     match pos == bindings.length {
         true -> FoundIdx { found: false, index: 0u64 },
         false ->
@@ -954,8 +931,7 @@ machine resolve_scalar_domains_loop(
     requires count <= symbols.length
     requires count <= out_ids.length
     requires pos <= count
-    terminates by count - pos
-{
+    terminates by count - pos {
     match pos == count {
         true -> QUAL_OK,
         false -> {
@@ -992,8 +968,7 @@ machine resolve_scalar_domains_into(
     out_ids: @mutable [u64]
 ) -> u64
     requires count <= symbols.length
-    requires count <= out_ids.length
-{
+    requires count <= out_ids.length {
     match count == 0u64 && !has_policy {
         true -> QUAL_OK,
         false -> {
@@ -1039,8 +1014,7 @@ public machine scalar_sets_differ(
     requires orig_count <= orig_symbols.length
     requires orig_count <= before_buf.length
     requires upd_count <= upd_symbols.length
-    requires upd_count <= after_buf.length
-{
+    requires upd_count <= after_buf.length {
     let same_raw: bool = orig_policy == upd_policy && orig_count == upd_count && slices_equal_loop(orig_symbols, upd_symbols, 0u64, orig_count, 0u64);
     let orig_status: u64 = resolve_scalar_domains_into(
         carrier,
@@ -1133,8 +1107,7 @@ machine hash_qualification_slice_step(
     requires start_offset <= values.length
     requires slice_length <= values.length - start_offset
     requires member_offset <= slice_length
-    terminates by slice_length - member_offset
-{
+    terminates by slice_length - member_offset {
     transition member_offset == slice_length {
         true -> running_hash,
         false -> {
@@ -1152,8 +1125,7 @@ machine clear_qualification_slots_step(
 ) -> u64
     requires slot_count <= slots.length
     requires slot_index <= slot_count
-    terminates by slot_count - slot_index
-{
+    terminates by slot_count - slot_index {
     transition slot_index == slot_count {
         true -> slot_count,
         false -> {
@@ -1174,8 +1146,7 @@ machine place_qualification_slot_step(
     requires slot_count <= slots.length
     requires slot_index < slot_count
     requires probe_step <= slot_count
-    terminates by slot_count - probe_step
-{
+    terminates by slot_count - probe_step {
     transition probe_step == slot_count {
         true -> false,
         false ->
@@ -1206,8 +1177,7 @@ machine rebuild_scalar_binding_slots_step(
     requires slot_count <= slots.length
     requires entry_limit <= bindings.length
     requires entry_index <= entry_limit
-    terminates by entry_limit - entry_index
-{
+    terminates by entry_limit - entry_index {
     transition entry_index == entry_limit {
         true -> entry_limit,
         false -> {
@@ -1260,8 +1230,7 @@ machine find_scalar_binding_inline_step(
 ) -> FoundIdx
     requires entry_limit <= bindings.length
     requires entry_index <= entry_limit
-    terminates by entry_limit - entry_index
-{
+    terminates by entry_limit - entry_index {
     transition entry_index == entry_limit {
         true -> FoundIdx { found: false, index: 0u64 },
         false ->
@@ -1286,8 +1255,7 @@ machine find_scalar_binding_open_step(
     requires slot_index < slot_count
     requires probe_step <= slot_count
     requires entry_limit <= bindings.length
-    terminates by slot_count - probe_step
-{
+    terminates by slot_count - probe_step {
     transition probe_step == slot_count {
         true -> FoundIdx { found: false, index: 0u64 },
         false -> {
@@ -1344,8 +1312,7 @@ machine rebuild_structural_binding_slots_step(
     requires slot_count <= slots.length
     requires entry_limit <= bindings.length
     requires entry_index <= entry_limit
-    terminates by entry_limit - entry_index
-{
+    terminates by entry_limit - entry_index {
     transition entry_index == entry_limit {
         true -> entry_limit,
         false -> {
@@ -1401,8 +1368,7 @@ machine find_structural_binding_inline_step(
 ) -> FoundIdx
     requires entry_limit <= bindings.length
     requires entry_index <= entry_limit
-    terminates by entry_limit - entry_index
-{
+    terminates by entry_limit - entry_index {
     transition entry_index == entry_limit {
         true -> FoundIdx { found: false, index: 0u64 },
         false -> {
@@ -1430,8 +1396,7 @@ machine find_structural_binding_open_step(
     requires slot_index < slot_count
     requires probe_step <= slot_count
     requires entry_limit <= bindings.length
-    terminates by slot_count - probe_step
-{
+    terminates by slot_count - probe_step {
     transition probe_step == slot_count {
         true -> FoundIdx { found: false, index: 0u64 },
         false -> {
@@ -1500,8 +1465,7 @@ machine rebuild_issuer_slots_step(
     requires slot_count <= slots.length
     requires entry_limit <= issuers.length
     requires entry_index <= entry_limit
-    terminates by entry_limit - entry_index
-{
+    terminates by entry_limit - entry_index {
     transition entry_index == entry_limit {
         true -> entry_limit,
         false -> {
@@ -1561,8 +1525,7 @@ machine find_issuer_inline_step(
 ) -> FoundIdx
     requires entry_limit <= issuers.length
     requires entry_index <= entry_limit
-    terminates by entry_limit - entry_index
-{
+    terminates by entry_limit - entry_index {
     transition entry_index == entry_limit {
         true -> FoundIdx { found: false, index: 0u64 },
         false -> {
@@ -1590,8 +1553,7 @@ machine find_issuer_open_step(
     requires slot_index < slot_count
     requires probe_step <= slot_count
     requires entry_limit <= issuers.length
-    terminates by slot_count - probe_step
-{
+    terminates by slot_count - probe_step {
     transition probe_step == slot_count {
         true -> FoundIdx { found: false, index: 0u64 },
         false -> {
@@ -1652,8 +1614,7 @@ machine rebuild_scalar_set_slots_step(
     requires slot_count <= slots.length
     requires entry_limit <= sets.length
     requires entry_index <= entry_limit
-    terminates by entry_limit - entry_index
-{
+    terminates by entry_limit - entry_index {
     transition entry_index == entry_limit {
         true -> entry_limit,
         false -> {
@@ -1727,8 +1688,7 @@ machine find_existing_set_open_step(
     requires probe_step <= slot_count
     requires cand_len <= candidate.length
     requires entry_limit <= sets.length
-    terminates by slot_count - probe_step
-{
+    terminates by slot_count - probe_step {
     transition probe_step == slot_count {
         true -> FoundIdx { found: false, index: 0u64 },
         false -> {
@@ -1779,8 +1739,7 @@ public machine find_existing_set_indexed(
     set_members: @[u64],
     slots: @[u64]
 ) -> FoundIdx
-    requires cand_len <= candidate.length
-{
+    requires cand_len <= candidate.length {
     let entry_limit: u64 = match index_state.entry_count <= sets.length {
         true -> index_state.entry_count,
         false -> sets.length

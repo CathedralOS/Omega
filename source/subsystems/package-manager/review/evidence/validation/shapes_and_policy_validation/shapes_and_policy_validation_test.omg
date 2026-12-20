@@ -11,8 +11,7 @@ machine require_true(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         _ -> {
@@ -23,8 +22,7 @@ machine require_true(
 
 public machine test_boundary_shape_graph_dag_cycles_and_reordered_fields()
     satisfies ShapesAndPolicyValidationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_f: |bsg|::ShapeFrame = |bsg|::ShapeFrame { shape_idx: 0u64, child_pos: 0u64 };
     let empty_r: |bsg|::ByteRange = |bsg|::ByteRange { start: 0u32, end: 0u32 };
     mutable colors: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
@@ -154,8 +152,7 @@ public machine test_boundary_shape_graph_dag_cycles_and_reordered_fields()
 
 public machine test_normalized_lifetime_partition_and_sorted_subset()
     satisfies ShapesAndPolicyValidationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let p_ok: [u32; 5] = [0u32, 1u32, 0u32, 2u32, 1u32];
     let p_bad_start: [u32; 2] = [1u32, 0u32];
     let p_bad_gap: [u32; 2] = [0u32, 2u32];
@@ -189,8 +186,7 @@ public machine test_normalized_lifetime_partition_and_sorted_subset()
 
 public machine test_wired_shapes_and_policy_validation_entrypoints()
     satisfies ShapesAndPolicyValidationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ok_part: [u32; 3] = [0u32, 1u32, 0u32];
     let bad_part: [u32; 2] = [1u32, 0u32];
     require_true(|ep|::shapes_is_normalized_lifetime_partition(@ok_part[..]));
@@ -236,8 +232,7 @@ machine init_300_shapes_and_299_reverse_fields(
     requires shapes.length == 300u64
     requires fields.length == 299u64
     requires idx <= 299u64
-    terminates by 299u64 - idx
-{
+    terminates by 299u64 - idx {
     match idx >= 299u64 {
         true -> {
             shapes[299u64] = |bsg|::BoundaryShape {
@@ -265,8 +260,7 @@ machine init_300_shapes_and_299_reverse_fields(
 
 public machine test_unbounded_boundary_shape_graph_and_heapsort_disjointness()
     satisfies ShapesAndPolicyValidationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 300 shapes + 299 reverse-ordered record fields (> 256 legacy caps) exercise O(N log N) heapsort.
     mutable shapes: [|bsg|::BoundaryShape; 300];
     mutable fields: [|bsg|::BoundaryField; 299];

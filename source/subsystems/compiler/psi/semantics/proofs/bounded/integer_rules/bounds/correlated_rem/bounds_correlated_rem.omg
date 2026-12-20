@@ -67,8 +67,7 @@ machine select_i64(
 public machine bit_length_u64(
     value: u64
 ) -> u64
-    ensures result <= 64u64
-{
+    ensures result <= 64u64 {
     transition value == 0u64 {
         true -> 0u64,
         false -> {
@@ -129,8 +128,7 @@ public machine bit_length_u64(
 public machine trailing_ones_u64(
     value: u64
 ) -> u64
-    ensures result <= 64u64
-{
+    ensures result <= 64u64 {
     let inv: u64 = value ^ 18446744073709551615u64;
     transition inv == 0u64 {
         true -> 64u64,
@@ -196,8 +194,7 @@ machine naf_weight_u64_loop(
     weight: u64
 ) -> u64
     requires bit_index <= 65u64
-    terminates by 65u64 - bit_index
-{
+    terminates by 65u64 - bit_index {
     transition (bit_index < total_bits || carry != 0u64) && bit_index < 65u64 && weight < 65u64 {
         false -> weight,
         true -> {
@@ -442,8 +439,7 @@ machine succ_applied_steps_loop(
     acc: u64
 ) -> u64
     requires acc <= 128u64
-    terminates by 128u64 - acc
-{
+    terminates by 128u64 - acc {
     transition acc >= 128u64 {
         true -> acc,
         false -> {
@@ -492,8 +488,7 @@ machine add_applied_steps_loop(
     b: u64,
     acc: u64
 ) -> u64
-    terminates by a
-{
+    terminates by a {
     transition acc >= 4096u64 {
         true -> acc,
         false -> {
@@ -575,8 +570,7 @@ machine mul_naf_add_count_loop(
     acc: u64,
     remaining_steps: u64
 ) -> u64
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition remaining_steps == 0u64 || acc >= 128u64 {
         true -> acc,
         false -> {

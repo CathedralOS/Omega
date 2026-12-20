@@ -57,8 +57,7 @@ public machine lookup_copied_capture(
         target_capture: |relocation|::PageHandle
     ) -> |relocation|::PageHandle
         requires remaining <= captures.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             false -> |relocation|::PageHandle { .. },
             true -> {
@@ -80,8 +79,7 @@ machine find_destructured_field_loop(
     member_name: |cm|::TokenSpan
 ) -> FieldRewriteResult
     requires scan_index <= fields.length
-    terminates by (fields.length - scan_index)
-{
+    terminates by (fields.length - scan_index) {
     transition scan_index < fields.length {
         false -> FieldRewriteResult { .. },
         true -> {
@@ -145,8 +143,7 @@ public machine filter_shadowed_bindings(
     output: @mutable [BoundFieldDescriptor]
 ) -> ShadowFilterResult
     requires outer_fields.length <= output.length
-    ensures result.start <= result.end && result.end <= outer_fields.length
-{
+    ensures result.start <= result.end && result.end <= outer_fields.length {
     match subject_binding.start == subject_binding.end && field_bindings.length == 0u64 && proof_bindings.length == 0u64 {
         true -> ShadowFilterResult { compacted: false, start: 0u64, end: outer_fields.length },
         false ->
@@ -174,8 +171,7 @@ public machine filter_shadowed_bindings(
     ) -> ShadowFilterResult
         requires visible.start <= visible.end && visible.end <= index, index <= fields.length && fields.length <= output.length
         ensures result.start <= result.end && result.end <= fields.length
-        terminates by fields.length - index
-    {
+        terminates by fields.length - index {
         transition index < fields.length {
             false -> visible,
             true -> {
@@ -231,8 +227,7 @@ public machine filter_shadowed_bindings(
         index: u64
     )
         requires start <= index && index <= end && end <= fields.length && fields.length <= output.length
-        terminates by end - index
-    {
+        terminates by end - index {
         transition index < end {
             false -> {},
             true -> {

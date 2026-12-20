@@ -61,8 +61,7 @@ machine slice_text_span(
     length: u64
 ) -> @[u8]
     requires offset <= pool.length
-    requires length <= pool.length - offset
-{
+    requires length <= pool.length - offset {
     let tail: @[u8] = @pool[offset..pool.length];
     @tail[0u64..length]
 }
@@ -76,8 +75,7 @@ machine copy_bytes_into_loop(
     requires dst_offset <= dst.length
     requires src.length <= dst.length - dst_offset
     requires byte_index <= src.length
-    terminates by src.length - byte_index
-{
+    terminates by src.length - byte_index {
     transition byte_index < src.length {
         false -> {},
         true -> {
@@ -93,8 +91,7 @@ machine append_bytes(
     bytes: @[u8]
 ) -> WriteStep
     requires cursor <= output.length
-    ensures result.written <= output.length
-{
+    ensures result.written <= output.length {
     transition bytes.length <= output.length - cursor {
         false -> WriteStep { ok: false, written: cursor },
         true -> {
@@ -120,8 +117,7 @@ machine encode_identity_prefix_loop(
     byte_index: u64
 )
     requires byte_index <= 6u64
-    terminates by 6u64 - byte_index
-{
+    terminates by 6u64 - byte_index {
     transition byte_index < 6u64 {
         false -> {},
         true -> {
@@ -150,8 +146,7 @@ machine format_u64_digits_loop(
 ) -> u64
     requires pos <= 20u64
     terminates by pos
-    ensures result <= 20u64
-{
+    ensures result <= 20u64 {
     transition remaining == 0u64 || pos == 0u64 {
         true -> pos,
         false -> {
@@ -165,8 +160,7 @@ machine format_u64_digits_loop(
 machine format_u64_decimal(
     value: u64
 ) -> DecimalDigits
-    ensures result.start <= 20u64
-{
+    ensures result.start <= 20u64 {
     mutable digits: [u8; 20];
     transition value == 0u64 {
         true -> {
@@ -188,8 +182,7 @@ machine append_label_name_identity(
     identity_hex: @[u8; 12]
 ) -> WriteStep
     requires cursor <= report.length
-    ensures result.written <= report.length
-{
+    ensures result.written <= report.length {
     let s1: WriteStep = append_bytes(report, cursor, label);
     transition s1.ok {
         false -> s1,
@@ -224,8 +217,7 @@ machine append_baseline_preamble(
     reason: @[u8]
 ) -> WriteStep
     requires cursor <= report.length
-    ensures result.written <= report.length
-{
+    ensures result.written <= report.length {
     transition baseline_kind == BASELINE_NONE {
         true -> {
             let s1: WriteStep = append_label_name_identity(report, cursor, "New package source: ", name, identity_hex);
@@ -265,8 +257,7 @@ machine append_patch_success_report(
     requires_standalone_audit: bool
 ) -> WriteStep
     requires cursor <= report.length
-    ensures result.written <= report.length
-{
+    ensures result.written <= report.length {
     let kind_label: @[u8] = match has_baseline {
         true -> "Source diff: ",
         false -> "Standalone candidate source: "
@@ -325,8 +316,7 @@ machine append_fallback_report_line(
     patch_status: u8
 ) -> WriteStep
     requires cursor <= report.length
-    ensures result.written <= report.length
-{
+    ensures result.written <= report.length {
     let s1: WriteStep = append_label_name_identity(report, cursor, "Source output unavailable: ", name, identity_hex);
     transition s1.ok {
         false -> s1,
@@ -368,8 +358,7 @@ machine rows_valid_loop(
     row_index: u64
 ) -> bool
     requires row_index <= rows.length
-    terminates by rows.length - row_index
-{
+    terminates by rows.length - row_index {
     transition row_index < rows.length {
         false -> true,
         true -> {
@@ -405,8 +394,7 @@ machine assemble_rows_loop(
     requires fallback_count <= row_index
     terminates by rows.length - row_index
     ensures result.document_written <= document_out.length
-    ensures result.report_written <= report_out.length
-{
+    ensures result.report_written <= report_out.length {
     transition row_index < rows.length {
         false ->
             SourceReviewAssemblyOutcome {
@@ -595,8 +583,7 @@ machine append_report_footer(
     output_path: @[u8]
 ) -> WriteStep
     requires cursor <= report_out.length
-    ensures result.written <= report_out.length
-{
+    ensures result.written <= report_out.length {
     let after_note: WriteStep = match has_accepted_lock {
         true -> append_bytes(report_out, cursor, "Capability comparison uses accepted lock policy independently of old-source availability.\n"),
         false -> WriteStep { ok: true, written: cursor }
@@ -631,8 +618,7 @@ public machine assemble_source_review(
     report_out: @mutable [u8]
 ) -> SourceReviewAssemblyOutcome
     ensures result.document_written <= document_out.length
-    ensures result.report_written <= report_out.length
-{
+    ensures result.report_written <= report_out.length {
     transition rows_valid_loop(rows, text_pool.length, 0u64) {
         false ->
             SourceReviewAssemblyOutcome {

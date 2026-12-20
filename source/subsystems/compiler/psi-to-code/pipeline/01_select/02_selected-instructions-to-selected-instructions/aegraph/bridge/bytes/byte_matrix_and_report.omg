@@ -596,8 +596,7 @@ machine zero_u8_slice_loop(
     cursor: u64
 ) -> u64
     requires cursor <= buf.length
-    terminates by buf.length - cursor
-{
+    terminates by buf.length - cursor {
     match cursor >= buf.length {
         true -> cursor,
         false -> {
@@ -612,8 +611,7 @@ machine zero_u64_slice_loop(
     cursor: u64
 ) -> u64
     requires cursor <= buf.length
-    terminates by buf.length - cursor
-{
+    terminates by buf.length - cursor {
     match cursor >= buf.length {
         true -> cursor,
         false -> {
@@ -629,8 +627,7 @@ machine mark_inputs_defined_loop(
 ) -> u64
     requires cursor <= MATRIX_INPUT_COUNT
     requires MATRIX_INPUT_COUNT <= defined.length
-    terminates by MATRIX_INPUT_COUNT - cursor
-{
+    terminates by MATRIX_INPUT_COUNT - cursor {
     match cursor >= MATRIX_INPUT_COUNT {
         true -> cursor,
         false -> {
@@ -648,8 +645,7 @@ machine check_ssa_loop(
 ) -> u8
     requires inst_cursor <= inst_count
     requires inst_count <= insts.length
-    terminates by inst_count - inst_cursor
-{
+    terminates by inst_count - inst_cursor {
     match inst_cursor >= inst_count {
         true -> MATRIX_STATUS_OK,
         false -> {
@@ -688,8 +684,7 @@ machine copy_inputs_to_regs_loop(
     requires cursor <= MATRIX_INPUT_COUNT
     requires MATRIX_INPUT_COUNT <= inputs.length
     requires MATRIX_INPUT_COUNT <= regs.length
-    terminates by MATRIX_INPUT_COUNT - cursor
-{
+    terminates by MATRIX_INPUT_COUNT - cursor {
     match cursor >= MATRIX_INPUT_COUNT {
         true -> cursor,
         false -> {
@@ -707,8 +702,7 @@ machine execute_insts_loop(
 ) -> u8
     requires inst_cursor <= inst_count
     requires inst_count <= insts.length
-    terminates by inst_count - inst_cursor
-{
+    terminates by inst_count - inst_cursor {
     match inst_cursor >= inst_count {
         true -> MATRIX_STATUS_OK,
         false -> {
@@ -787,8 +781,7 @@ machine fill_sample_inputs_loop(
 ) -> u64
     requires position <= MATRIX_INPUT_COUNT
     requires MATRIX_INPUT_COUNT <= out_inputs.length
-    terminates by MATRIX_INPUT_COUNT - position
-{
+    terminates by MATRIX_INPUT_COUNT - position {
     match position >= MATRIX_INPUT_COUNT {
         true -> position,
         false -> {
@@ -859,8 +852,7 @@ machine verify_samples_loop(
     requires sample_index <= 16u64
     requires MATRIX_INPUT_COUNT <= sample_inputs.length
     requires MATRIX_REGISTER_COUNT <= regs.length
-    terminates by 16u64 - sample_index
-{
+    terminates by 16u64 - sample_index {
     match sample_index >= 16u64 {
         true -> MATRIX_STATUS_OK,
         false -> {
@@ -1016,8 +1008,7 @@ machine find_or_insert_reason_loop(
 ) -> bool
     requires reason_cursor <= reason_count
     requires reason_count <= reasons.length
-    terminates by reason_count - reason_cursor
-{
+    terminates by reason_count - reason_cursor {
     match reason_cursor >= reason_count {
         true -> false,
         false ->
@@ -1074,8 +1065,7 @@ machine score_observations_loop(
 ) -> u64
     requires visit_cursor <= visit_count
     requires visit_count <= visits.length
-    terminates by visit_count - visit_cursor
-{
+    terminates by visit_count - visit_cursor {
     match visit_cursor >= visit_count {
         true -> visit_cursor,
         false -> {
@@ -1161,8 +1151,7 @@ machine all_reasons_skipped_loop(
 ) -> bool
     requires reason_cursor <= reason_count
     requires reason_count <= reasons.length
-    terminates by reason_count - reason_cursor
-{
+    terminates by reason_count - reason_cursor {
     match reason_cursor >= reason_count {
         true -> true,
         false ->

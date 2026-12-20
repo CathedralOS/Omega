@@ -11,8 +11,7 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     match condition {
         true -> {},
         _ -> {
@@ -23,8 +22,7 @@ machine require_true(
 
 public machine test_inert_carrier_validation_and_negative_twins()
     satisfies CompilerDriverOpaqueRepresentationsAndRootGrantsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Node 0: unrestricted CheckedShape record with children [1 (FixedArray of 2), 2 (Primitive)]
     // Node 3: Affine CheckedShape record (valid for PlacementOnly, rejected for CheckedSemanticCopy)
     // Node 4: Recursive record referencing itself (node 4)
@@ -121,8 +119,7 @@ public machine test_inert_carrier_validation_and_negative_twins()
 
 public machine test_root_grant_classification_and_target_narrowing()
     satisfies CompilerDriverOpaqueRepresentationsAndRootGrantsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|grants|::classify_root_grant_subject(|grants|::RootGrantSubjectInput {
         kind: |grants|::SUBJECT_KIND_CONFORMANCE,
         has_application: false,
@@ -173,8 +170,7 @@ public machine test_root_grant_classification_and_target_narrowing()
 
 public machine test_wired_all_opaque_representations_and_root_grants_entrypoints()
     satisfies CompilerDriverOpaqueRepresentationsAndRootGrantsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // opaque_representations.omg through facade
     require_true(|ep|::copy_disposition_for_opaque(|opaque|::MULTIPLICITY_UNRESTRICTED) == |opaque|::COPY_CHECKED_SEMANTIC);
     require_true(|ep|::copy_disposition_for_opaque(|opaque|::MULTIPLICITY_AFFINE) == |opaque|::COPY_PLACEMENT_ONLY);
@@ -195,8 +191,7 @@ machine init_carrier_chain_40_loop(
     idx: u64
 )
     requires idx <= 40u64 && nodes.length == 40u64
-    terminates by 40u64 - idx
-{
+    terminates by 40u64 - idx {
     match idx == 40u64 {
         true -> {},
         false -> {
@@ -231,8 +226,7 @@ machine init_24_targets_loop(
     idx: u64
 )
     requires idx <= 24u64 && rows.length == 24u64
-    terminates by 24u64 - idx
-{
+    terminates by 24u64 - idx {
     match idx == 24u64 {
         true -> {},
         false -> {
@@ -248,8 +242,7 @@ machine init_24_targets_loop(
 
 public machine test_inert_carrier_and_root_grants_with_scratch_exceed_legacy_caps()
     satisfies CompilerDriverOpaqueRepresentationsAndRootGrantsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 40-deep inert carrier chain (> MAX_DFS_STACK = 32): succeeds with 48-entry scratch, fails closed on legacy 32-entry wrapper.
     mutable chain40: [|opaque|::CarrierTypeNode; 40];
     init_carrier_chain_40_loop(@mutable chain40[..], 0u64);
@@ -372,8 +365,7 @@ machine dirty_u8_loop(
     i: u64
 )
     requires i <= buf.length
-    terminates by buf.length - i
-{
+    terminates by buf.length - i {
     transition i == buf.length {
         true -> {},
         false -> {
@@ -388,8 +380,7 @@ machine init_csr_dag_64_loop(
     i: u64
 )
     requires nodes.length == 64u64 && i <= 64u64
-    terminates by 64u64 - i
-{
+    terminates by 64u64 - i {
     transition i == 64u64 {
         true -> {},
         false -> {
@@ -453,8 +444,7 @@ machine init_rev128_grant_rows_loop(
     i: u64
 )
     requires rows.length == 128u64 && i <= 128u64
-    terminates by 128u64 - i
-{
+    terminates by 128u64 - i {
     transition i == 128u64 {
         true -> {},
         false -> {
@@ -473,8 +463,7 @@ machine init_asc64_grant_rows_loop(
     i: u64
 )
     requires rows.length == 64u64 && i <= 64u64
-    terminates by 64u64 - i
-{
+    terminates by 64u64 - i {
     transition i == 64u64 {
         true -> {},
         false -> {
@@ -494,8 +483,7 @@ machine verify_sorted_1_to_64(
 )
     requires items.length >= 64u64 && i <= 64u64
     terminates by 64u64 - i
-    crashes? Trap
-{
+    crashes? Trap {
     transition i == 64u64 {
         true -> {},
         false -> {
@@ -507,8 +495,7 @@ machine verify_sorted_1_to_64(
 
 public machine test_inert_carrier_csr_3color_and_root_grants_heapsort_scaling()
     satisfies CompilerDriverOpaqueRepresentationsAndRootGrantsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. O(V + E) 3-color CSR validator over 64-node DAG with an 8-field record (> MAX_CHILD_FIELDS = 4) and dirty scratch.
     mutable csr_nodes: [|opaque|::CarrierTypeCsrNode; 64];
     init_csr_dag_64_loop(@mutable csr_nodes[..], 0u64);

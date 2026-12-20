@@ -220,8 +220,7 @@ public machine signature_step_budget(
     default_steps: u64
 ) -> u64
     requires decl_count <= 1048576u64
-    requires default_steps <= 1048576u64
-{
+    requires default_steps <= 1048576u64 {
     default_steps * (decl_count + 1u64)
 }
 
@@ -237,8 +236,7 @@ machine compute_carrier_prefixes_step(
     requires pos <= entries.length
     requires out_len <= out.length
     requires decls.length <= 4611686018427387903u64
-    terminates by entries.length - pos
-{
+    terminates by entries.length - pos {
     match pos < entries.length {
         false -> CarrierPrefixResult { ok: true, count: out_len },
         true -> {
@@ -297,8 +295,7 @@ public machine compute_carrier_prefixes(
     decls: @[DeclarationSpec],
     out: @mutable [DataCarrierPrefix]
 ) -> CarrierPrefixResult
-    requires decls.length <= 4611686018427387903u64
-{
+    requires decls.length <= 4611686018427387903u64 {
     compute_carrier_prefixes_step(entries, decls, 0u64, out, 0u64)
 }
 
@@ -360,8 +357,7 @@ machine partition_law_judgments_step(
     requires theorem_len <= theorems_out.length
     requires unproved_len <= unproved_out.length
     requires proved_count <= laws.length
-    terminates by laws.length - pos
-{
+    terminates by laws.length - pos {
     match pos < laws.length {
         false -> LawVerdictSummary {
                 ok: !any_failed,

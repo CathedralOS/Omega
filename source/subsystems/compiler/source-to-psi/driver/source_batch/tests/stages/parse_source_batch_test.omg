@@ -15,8 +15,7 @@ public trait ParseSourceBatchTests {
 machine check(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> {},
         false -> {
@@ -39,8 +38,7 @@ machine file(
 
 public machine test_selected_pages_keep_source_coordinates()
     satisfies ParseSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let bytes: @[u8] = "/*machine build(builder: @mutable BuildPlan) {}data BuildPlan = u64;";
     let files: [|custody|::SourceFile; 3] = [file(0, 0, 2), file(1, 2, 45), file(2, 47, 21)];
     mutable selected: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_EXPLICIT, flag_len: 3, .. };
@@ -92,8 +90,7 @@ public machine test_selected_pages_keep_source_coordinates()
 
 public machine test_batch_error_precedence_and_storage()
     satisfies ParseSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let bytes: @[u8] = "module old/*";
     mutable files: [|custody|::SourceFile; 2] = [file(0, 0, 10), file(1, 10, 2)];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
@@ -124,8 +121,7 @@ public machine test_batch_error_precedence_and_storage()
 
 public machine test_primitive_proposition_requires_toolchain_origin_even_at_source_zero()
     satisfies ParseSourceBatchTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let bytes: @[u8] = "public proposition port_written(port: u16, byte: u8);";
     let selected: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
     mutable files: [|custody|::SourceFile; 1] = [file(0, 0, bytes.length)];

@@ -323,8 +323,7 @@ machine bytes_eq_slice(
         byte_index: u64
     ) -> bool
         requires byte_index <= a.length && a.length == b.length
-        terminates by a.length - byte_index
-    {
+        terminates by a.length - byte_index {
         match byte_index < a.length {
             false -> true,
             true ->

@@ -35,8 +35,7 @@ public machine commitment(
         index: u64
     )
         requires index <= 4
-        terminates by 4 - index
-    {
+        terminates by 4 - index {
         match index < 4 {
             true -> {
                 |fnv|::fnv1a_byte(h, index as u8);
@@ -54,8 +53,7 @@ public machine leaf_start(
 ) -> u64
     requires end <= path.length
     ensures result <= end
-    terminates by end
-{
+    terminates by end {
     transition {
         end == 0 -> 0,
         path[end - 1] == 58 -> end,

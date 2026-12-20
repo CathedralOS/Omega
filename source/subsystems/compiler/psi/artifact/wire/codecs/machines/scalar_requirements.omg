@@ -49,8 +49,7 @@ public machine read_obligations(
         prior: u64,
         remaining: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0 {
             true -> true,
             false -> {
@@ -592,8 +591,7 @@ public machine before(
         end: u64
     ) -> bool
         requires a <= split && split <= b && b <= end && end <= bytes.length
-        terminates by end - b
-    {
+        terminates by end - b {
         transition {
             b == end -> false,
             a == split -> true,
@@ -930,8 +928,7 @@ public machine proved(
         remaining: u64,
         goal: Comparison
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             remaining == 0 || remaining > caller.rows.length -> false,
             _ -> {

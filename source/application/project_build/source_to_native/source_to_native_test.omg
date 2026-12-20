@@ -32,8 +32,7 @@ public data SourceToNativeTestBuffers {
 public data SourceToNativeTestFn = machine(buffers: @mutable SourceToNativeTestBuffers) crashes? Trap;
 
 public machine with_source_to_native_bufs<const Test: SourceToNativeTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buffers: SourceToNativeTestBuffers;
     Test(@mutable buffers);
 }
@@ -49,8 +48,7 @@ machine require_ok(
     condition: bool
 )
     ensures condition
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -65,8 +63,7 @@ machine publish_source(
     source: @[u8],
     buffers: @mutable SourceToNativeTestBuffers
 ) -> |frontend|::CanonicalPsiartResult
-    crashes? Trap
-{
+    crashes? Trap {
     |frontend|::compile_source_to_canonical_psiart_v4(
         source,
         @mutable buffers.frontend,
@@ -80,8 +77,7 @@ machine compile_target(
     target: u8,
     buffers: @mutable SourceToNativeTestBuffers
 ) -> |native|::CanonicalNativeResult
-    crashes? Trap
-{
+    crashes? Trap {
     require_ok(artifact.ok && artifact.written > 0 && artifact.written <= buffers.application_workspace.artifact.length);
     let emitted: |native|::CanonicalNativeResult = |native_driver|::compile_saved_psi_with_inspection(
         @buffers.application_workspace.artifact[..artifact.written],
@@ -101,8 +97,7 @@ public machine test_source_to_all_four_native_executables(
     buffers: @mutable SourceToNativeTestBuffers
 )
     satisfies SourceToNativeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "const BASE: u64 = 10u64;\nconst BONUS: u64 = 32u64;\npublic machine main() -> u64 {\n    let total: u64 = BASE + BONUS;\n    total\n}\n";
     let artifact: |frontend|::CanonicalPsiartResult = publish_source(source, buffers);
 
@@ -149,8 +144,7 @@ public machine test_source_with_scalar_operations_to_native(
     buffers: @mutable SourceToNativeTestBuffers
 )
     satisfies SourceToNativeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "public machine main() -> u64 {\n    let first: u64 = 19u64;\n    let second: u64 = 23u64;\n    first + second\n}\n";
     let artifact: |frontend|::CanonicalPsiartResult = publish_source(source, buffers);
     let elf_res: |native|::CanonicalNativeResult = compile_target(artifact, |target_profile_mod|::PROFILE_LINUX_X64, buffers);
@@ -168,8 +162,7 @@ public machine test_refuses_invalid_source_before_native_codegen(
     buffers: @mutable SourceToNativeTestBuffers
 )
     satisfies SourceToNativeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let bad_type_source: @[u8] = "public machine main() -> u64 {\n    true\n}\n";
     let bad_type_res: |frontend|::CanonicalPsiartResult = publish_source(bad_type_source, buffers);
     require_ok(!bad_type_res.ok && bad_type_res.written == 0);
@@ -183,8 +176,7 @@ public machine test_refuses_unsupported_target_after_psi_publish(
     buffers: @mutable SourceToNativeTestBuffers
 )
     satisfies SourceToNativeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "public machine main() -> u64 {\n    42u64\n}\n";
     let artifact: |frontend|::CanonicalPsiartResult = publish_source(source, buffers);
     let bad_target: |native|::CanonicalNativeResult = compile_target(artifact, 99u8, buffers);
@@ -200,8 +192,7 @@ machine prepare_saved_targets(
     buffers: @mutable SourceToNativeTestBuffers,
     source: @[u8]
 ) -> u64
-    crashes? Trap
-{
+    crashes? Trap {
     require_ok(|frontend|::parse_through_check_text(source, @mutable buffers.frontend) in |frontend|::ParseThroughCheckResult::Complete);
     let checked: |frontend|::ApplicationPublication = |frontend|::publish_checked_application(
         "main",
@@ -284,8 +275,7 @@ public machine test_hosted_policy_identities(
     buffers: @mutable SourceToNativeTestBuffers
 )
     satisfies SourceToNativeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_ok(prepare_saved_targets(buffers, "machine main() {}") == 1);
     mutable selected: |selection|::EntryContractSelection;
     mutable suppliers: [u8; |selection|::CONTRACT_COUNT];
@@ -362,8 +352,7 @@ public machine test_hosted_policy_identities(
     )
         requires index <= 4
         terminates by 4 - index
-        crashes? Trap
-    {
+        crashes? Trap {
         transition index < profiles.length {
             true -> {
                 let slot: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(profiles[index]);
@@ -384,8 +373,7 @@ public machine test_hosted_policy_identities(
     )
         requires index <= 4
         terminates by 4 - index
-        crashes? Trap
-    {
+        crashes? Trap {
         transition index < profiles.length {
             true -> {
                 let slot: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(profiles[index]);
@@ -406,8 +394,7 @@ machine check_policy_identity(
     callable_start: u64
 )
     requires index < 6
-    crashes? Trap
-{
+    crashes? Trap {
     let length: u64 = input.name_len;
     transition length <= input.name_pool.length && callable_start < expected_declaration.length {
         false -> {
@@ -443,8 +430,7 @@ machine publish_saved_targets(
     entry_machine_id: u64
 ) -> |frontend|::ApplicationPublication
     ensures result.written > 0
-    crashes? Trap
-{
+    crashes? Trap {
     let published: |publisher|::CanonicalPublishResult = |publisher|::publish_canonical_psiart_v4(
         @buffers.application_workspace.publication.publication.input,
         @mutable buffers.application_workspace.publication.publication.scratch,
@@ -463,8 +449,7 @@ public machine test_checked_saved_application_refusals(
     buffers: @mutable SourceToNativeTestBuffers
 )
     satisfies SourceToNativeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let entry_machine_id: u64 = prepare_saved_targets(buffers, "machine main() {}");
     let missing: |frontend|::ApplicationPublication = publish_saved_targets(buffers, entry_machine_id);
     require_ok(|application|::verify_portable_application(missing, |target_profile_mod|::PROFILE_LINUX_X64, @mutable buffers.application_workspace) in |application|::Outcome::MissingEntryContract);
@@ -490,8 +475,7 @@ machine retain_saved_targets(
     buffers: @mutable SourceToNativeTestBuffers,
     source: @[u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let entry_machine_id: u64 = prepare_saved_targets(buffers, source);
     require_ok(|entry_fixture|::add_installed_calling(@mutable buffers.application_workspace.publication.publication.input));
     let linux: u8 = |target_profile_mod|::PROFILE_LINUX_X64;
@@ -507,8 +491,7 @@ machine retain_saved_targets(
 machine retained_bytes(
     retained: @|application|::SharedPsi
 ) -> @[u8]
-    crashes? Trap
-{
+    crashes? Trap {
     let length: u64 = retained.length;
     transition length > 0 && length <= retained.bytes.length {
         true -> @retained.bytes[..length],
@@ -531,8 +514,7 @@ public machine test_direct_native_binding_keeps_the_selected_entry(
     buffers: @mutable SourceToNativeTestBuffers
 )
     satisfies SavedIdentityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let linux: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_LINUX_X64);
     let source: @[u8] = "machine main() {} machine chosen() {} machine last() {}";
     require_ok(|frontend|::parse_through_check_text(source, @mutable buffers.frontend) in |frontend|::ParseThroughCheckResult::Complete);
@@ -563,8 +545,7 @@ public machine test_saved_binding_retains_the_selected_machine(
     buffers: @mutable SourceToNativeTestBuffers
 )
     satisfies SavedIdentityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let linux: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_LINUX_X64);
     let source: @[u8] = "machine main() {} machine chosen() {} machine last() {}";
     require_ok(|frontend|::parse_through_check_text(source, @mutable buffers.frontend) in |frontend|::ParseThroughCheckResult::Complete);
@@ -612,8 +593,7 @@ public machine test_saved_identity_workspace(
     buffers: @mutable SourceToNativeTestBuffers
 )
     satisfies SavedIdentityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_ok(|frontend|::parse_through_check_text("machine main() {}", @mutable buffers.frontend) in |frontend|::ParseThroughCheckResult::Complete);
     let published: |frontend|::ApplicationPublication = |frontend|::publish_checked_application(
         "main",
@@ -650,8 +630,7 @@ public machine test_checked_saved_application_inspection(
     buffers: @mutable SourceToNativeTestBuffers
 )
     satisfies SourceToNativeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     retain_saved_targets(buffers, "machine main() {}");
     let bytes: @[u8] = retained_bytes(@buffers.retained);
     require_ok(|application|::inspect_saved_application(bytes, buffers.retained.manifest, @mutable buffers.application_workspace) in |application|::SavedInspection::Matched);
@@ -684,8 +663,7 @@ public machine test_local_case_requires_named_host_policy(
     buffers: @mutable SourceToNativeTestBuffers
 )
     satisfies SavedLocalStorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let entry: u64 = prepare_saved_targets(buffers, local_case_source());
     require_ok(|entry_fixture|::add_installed_calling(@mutable buffers.application_workspace.publication.publication.input));
     let publication: |frontend|::ApplicationPublication = publish_saved_targets(buffers, entry);
@@ -709,8 +687,7 @@ public machine test_checked_saved_application_with_local_case(
     buffers: @mutable SourceToNativeTestBuffers
 )
     satisfies SavedLocalStorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let linux: u8 = |target_profile_mod|::PROFILE_LINUX_X64;
     retain_saved_targets(buffers, local_case_source());
     let bytes: @[u8] = retained_bytes(@buffers.retained);
@@ -728,8 +705,7 @@ public machine test_checked_saved_application_targets(
     buffers: @mutable SourceToNativeTestBuffers
 )
     satisfies SourceToNativeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     retain_saved_targets(buffers, "machine main() {}");
     let bytes: @[u8] = retained_bytes(@buffers.retained);
     require_ok(|application|::emit_saved_application(
@@ -754,8 +730,7 @@ public machine test_default_portable_application_retains_the_checked_installed_p
     buffers: @mutable SourceToNativeTestBuffers
 )
     satisfies SourceToNativeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let linux: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_LINUX_X64);
     require_ok(|frontend|::parse_through_check_text("machine main() {}", @mutable buffers.frontend) in |frontend|::ParseThroughCheckResult::Complete);
     match |application|::emit_default_application(@buffers.frontend, linux, true, @mutable buffers.application_workspace, @mutable buffers.image_output[..0]) {
@@ -791,8 +766,7 @@ public machine test_checked_application_batch_and_entry_refusals(
     buffers: @mutable SourceToNativeTestBuffers
 )
     satisfies SourceToNativeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let linux: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_LINUX_X64);
     let windows: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_WINDOWS_X64);
     require_ok(|frontend|::parse_through_check_text("machine main() {}", @mutable buffers.frontend) in |frontend|::ParseThroughCheckResult::Complete);
@@ -896,8 +870,7 @@ machine require_signed_publication(
     source: @[u8],
     buffers: @mutable SourceToNativeTestBuffers
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let linux: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_LINUX_X64);
     require_ok(|frontend|::parse_through_check_text(source, @mutable buffers.frontend) in |frontend|::ParseThroughCheckResult::Complete);
     require_ok(|application|::emit_default_application(
@@ -913,8 +886,7 @@ public machine test_checked_signed_wrapping_shifts(
     buffers: @mutable SourceToNativeTestBuffers
 )
     satisfies SourceToNativeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_signed_publication(
         "machine main() crashes? Trap { mutable value: i8 = 64i8; value = value <<% 1u8; transition value < 0i8 { true -> {}, false -> { crash Trap; } } }",
         buffers
@@ -943,8 +915,7 @@ public machine test_checked_signed_integer_operations(
     buffers: @mutable SourceToNativeTestBuffers
 )
     satisfies SourceToNativeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_signed_publication(
         "machine main() crashes? Trap { mutable value: i8 = 126i8; value = value +| 2i8; transition value == 127i8 { true -> {}, false -> { crash Trap; } } }",
         buffers
@@ -987,8 +958,7 @@ public machine test_checked_mixed_order_reaches_both_native_architectures(
     buffers: @mutable SourceToNativeTestBuffers
 )
     satisfies SourceToNativeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "machine below(value: i8, limit: u64) -> bool { value < limit }\nmachine main() crashes? Trap { mutable value: i8 = 0i8; value = value -% 1i8; transition below(value, 18446744073709551615u64) { true -> {}, false -> { crash Trap; } } }";
     require_ok(|frontend|::parse_through_check_text(source, @mutable buffers.frontend) in |frontend|::ParseThroughCheckResult::Complete);
     let x86: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_LINUX_X64);
@@ -1001,8 +971,7 @@ public machine test_checked_signed_order_after_wrapping_update(
     buffers: @mutable SourceToNativeTestBuffers
 )
     satisfies SourceToNativeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let linux: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_LINUX_X64);
     let source: @[u8] = "machine below(value: i8, limit: i16) -> bool { value < limit }\nmachine main() crashes? Trap { mutable value: i8 = 127i8; value = value +% 1i8; transition below(value, 0i16) { true -> {}, false -> { crash Trap; } } }";
     require_ok(|frontend|::parse_through_check_text(source, @mutable buffers.frontend) in |frontend|::ParseThroughCheckResult::Complete);
@@ -1021,8 +990,7 @@ public machine test_checked_local_store_reaches_native_publication(
     buffers: @mutable SourceToNativeTestBuffers
 )
     satisfies SourceToNativeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let linux: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_LINUX_X64);
     let source: @[u8] = "machine main() crashes? Trap { mutable value: u64 = 7u64; value = value +% 35u64; transition value == 42u64 { true -> {}, false -> { crash Trap; } } }";
     require_ok(|frontend|::parse_through_check_text(source, @mutable buffers.frontend) in |frontend|::ParseThroughCheckResult::Complete);
@@ -1044,8 +1012,7 @@ public machine test_portable_batch_compares_the_complete_written_prefix(
     buffers: @mutable SourceToNativeTestBuffers
 )
     satisfies SourceToNativeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let manifest: [u8; 32] = buffers.retained.manifest;
     let length: u64 = 65537;
     buffers.application_workspace.artifact[65536] = 91;
@@ -1067,8 +1034,7 @@ public machine test_published_program_reaches_each_native_stage(
     buffers: @mutable SourceToNativeTestBuffers
 )
     satisfies SourceToNativeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "public machine main() -> u64 {\n    let first: u64 = 19u64;\n    let second: u64 = 23u64;\n    first + second\n}\n";
     let artifact: |frontend|::CanonicalPsiartResult = publish_source(source, buffers);
 
@@ -1102,8 +1068,7 @@ public machine test_published_call_and_match_all_six_targets(
     buffers: @mutable SourceToNativeTestBuffers
 )
     satisfies SourceToNativeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "machine add_pair(left: u64, right: u64) -> u64 {\n    left +% right\n}\npublic machine main() -> u64 {\n    let sum: u64 = add_pair(19u64, 23u64);\n    match sum == 42u64 {\n        true -> sum,\n        false -> 0u64\n    }\n}\n";
     let artifact: |frontend|::CanonicalPsiartResult = publish_source(source, buffers);
 
@@ -1142,8 +1107,7 @@ public machine test_checked_alpha_application(
     buffers: @mutable SourceToNativeTestBuffers
 )
     satisfies SourceToNativeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let slot: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP);
     require_ok(|frontend|::parse_through_check_text("machine main() {}", @mutable buffers.frontend) in |frontend|::ParseThroughCheckResult::Complete);
     require_ok(|application|::check_default_application(@buffers.frontend, slot));
@@ -1185,8 +1149,7 @@ public machine test_alpha_saturating_arithmetic(
     buffers: @mutable SourceToNativeTestBuffers
 )
     satisfies SourceToNativeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let slot: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP);
     let narrow: @[u8] = "machine main() crashes? Trap { mutable value: i8 = 126i8; value = value +| 2i8; transition value == 127i8 { true -> {}, false -> { crash Trap; } } }";
     require_ok(|frontend|::parse_through_check_text(narrow, @mutable buffers.frontend) in |frontend|::ParseThroughCheckResult::Complete);
@@ -1212,8 +1175,7 @@ public machine test_alpha_bitwise_and_publication(
     buffers: @mutable SourceToNativeTestBuffers
 )
     satisfies SourceToNativeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let slot: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP);
     let source: @[u8] = "machine main() crashes? Trap { mutable value: i8 = 126i8; value = value & 3i8; transition value == 2i8 { true -> {}, false -> { crash Trap; } } }";
     require_ok(|frontend|::parse_through_check_text(source, @mutable buffers.frontend) in |frontend|::ParseThroughCheckResult::Complete);
@@ -1239,8 +1201,7 @@ public machine test_unbound_saved_psi_has_no_alpha_entry(
     buffers: @mutable SourceToNativeTestBuffers
 )
     satisfies SourceToNativeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let slot: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP);
     retain_saved_targets(buffers, "machine main() {}");
     require_ok(|application|::emit_saved_application(
@@ -1259,8 +1220,7 @@ public trait NativeDiagnosticTests {
 
 public machine native_refusal_preserves_stage_code_and_site()
     satisfies NativeDiagnosticTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable message: [u8; 160];
     let decode: |native|::CanonicalNativeResult = |native|::CanonicalNativeResult {
         failed_stage: |psiart_bridge|::BRIDGE_STAGE_DECODE,
@@ -1314,8 +1274,7 @@ public machine native_refusal_preserves_stage_code_and_site()
         output: @mutable [u8],
         expected: @[u8]
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         match |application|::native_outcome(result, 0, 0, result.program_fingerprint, 1) {
             |application|::Outcome::EmissionFailed { stage, code, site } -> {
                 let end: u64 = |application|::format_native_failure(output, stage, code, site);

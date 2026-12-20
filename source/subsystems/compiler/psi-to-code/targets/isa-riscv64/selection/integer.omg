@@ -63,8 +63,7 @@ machine push_selected(
     inst: |bnd|::RvSelectedInst
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     transition count < out.length {
         true -> {
             out[count] = inst;
@@ -228,8 +227,7 @@ public machine rv_select_binary_integer_into(
     is_signed: bool
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     transition bits < 64u8 && bits > 0u8 {
         true -> {
             let temp: |bnd|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
@@ -253,8 +251,7 @@ public machine rv_select_integer_compare_into(
     done_label_id: u64
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
     let temp: |bnd|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
     let c0: u64 = match left_signed != right_signed {
@@ -296,8 +293,7 @@ machine swap_bytes_loop(
 ) -> u64
     requires count <= out.length && byte_count <= 8u8 && index <= byte_count
     ensures result <= out.length
-    terminates by byte_count - index
-{
+    terminates by byte_count - index {
     transition index >= byte_count {
         true -> count,
         _ -> {
@@ -332,8 +328,7 @@ public machine rv_select_swap_bytes_into(
     is_signed: bool
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
     let temp: |bnd|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
     let second: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_SECOND);
@@ -370,8 +365,7 @@ public machine rv_select_trap_if_out_of_narrow_into(
     ok_label: u64
 ) -> u64
     requires count <= out.length && bits > 0u8 && bits < 64u8
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
     let second: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_SECOND);
     transition is_signed {
@@ -401,8 +395,7 @@ machine emit_unsigned_max_trap_into(
     ok_label: u64
 ) -> u64
     requires count <= out.length && dst_bits > 0u8 && dst_bits <= 64u8
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
     let second: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_SECOND);
     transition dst_signed && dst_bits == 64u8 {
@@ -442,8 +435,7 @@ public machine rv_select_trapping_convert_into(
     label_base: u64
 ) -> u64
     requires count <= out.length && label_base <= 18446744073709551610u64
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     let checks: RvTrappingConvertChecks = rv_trapping_convert_checks(src_carrier, dst_carrier);
     transition !checks.valid {
         true -> count,
@@ -483,8 +475,7 @@ public machine rv_select_clamp_narrow_into(
     label_base: u64
 ) -> u64
     requires count <= out.length && label_base <= 18446744073709551610u64
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
     let second: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_SECOND);
     let mid_label: u64 = label_base;
@@ -522,8 +513,7 @@ machine emit_signed64_sat_select(
     neg_label: u64
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
     let temp: |bnd|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
     let c1: u64 = push_selected(out, count, make_selected(|fsel|::OP_BRANCH, zero, sign_reg, zero, 0i64, neg_label, |enc|::COND_LT, 0u8));
@@ -546,8 +536,7 @@ public machine rv_select_saturating_binary_into(
     label_base: u64
 ) -> u64
     requires count <= out.length && label_base <= 18446744073709551610u64
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     let cb: |prog|::RvCarrierBounds = |prog|::rv_carrier_bounds(carrier);
     transition !cb.valid {
         true -> count,
@@ -713,8 +702,7 @@ public machine rv_select_trapping_binary_into(
     label_base: u64
 ) -> u64
     requires count <= out.length && label_base <= 18446744073709551610u64
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     let cb: |prog|::RvCarrierBounds = |prog|::rv_carrier_bounds(carrier);
     transition !cb.valid {
         true -> count,
@@ -891,8 +879,7 @@ machine emit_clz_step(
     skip_label: u64
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     transition bits > width {
         true -> {
             let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
@@ -919,8 +906,7 @@ public machine rv_select_leading_zeros_into(
     label_base: u64
 ) -> u64
     requires count <= out.length && bits > 0u8 && bits <= 64u8 && label_base <= 18446744073709551605u64
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
     let temp: |bnd|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
     let second: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_SECOND);
@@ -957,8 +943,7 @@ machine emit_ctz_step(
     skip_label: u64
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     transition bits > width {
         true -> {
             let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
@@ -985,8 +970,7 @@ public machine rv_select_trailing_zeros_into(
     label_base: u64
 ) -> u64
     requires count <= out.length && bits > 0u8 && bits <= 64u8 && label_base <= 18446744073709551605u64
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
     let temp: |bnd|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
     let second: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_SECOND);

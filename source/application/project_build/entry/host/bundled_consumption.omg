@@ -68,8 +68,7 @@ machine insert(
     segments: @[|sp|::SegmentSpan]
 ) -> bool
     requires at < rows.length
-    terminates by at
-{
+    terminates by at {
     transition at == 0 {
         true -> {
             rows[0] = row;
@@ -167,8 +166,7 @@ machine append(
         pos: u64
     ) -> bool
         requires pos <= count
-        terminates by count - pos
-    {
+        terminates by count - pos {
         transition {
             pos == count -> true,
             pos >= out.length || pos >= starts.length || pos >= lengths.length -> false,
@@ -188,8 +186,7 @@ machine installed_pages(
     slot: u64
 ) -> bool
     requires slot <= units.source_ids.length
-    terminates by units.source_ids.length - slot
-{
+    terminates by units.source_ids.length - slot {
     transition slot == units.source_ids.length {
         true -> true,
         false -> {
@@ -431,8 +428,7 @@ machine product_pages(
     index: u64
 ) -> u64
     requires index <= files.length
-    terminates by files.length - index
-{
+    terminates by files.length - index {
     transition {
         index == files.length -> index,
         files[index].origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN -> {
@@ -536,8 +532,7 @@ machine merge_authored(
     index: u64
 ) -> bool
     requires index <= CAPACITY
-    terminates by CAPACITY - index
-{
+    terminates by CAPACITY - index {
     transition {
         index == work.count -> {
             let slot: u64 = work.length;
@@ -575,8 +570,7 @@ machine pinned(
     index: u64
 ) -> bool
     requires index <= CAPACITY
-    terminates by CAPACITY - index
-{
+    terminates by CAPACITY - index {
     transition {
         index == work.count -> true,
         index >= work.rows.length -> false,
@@ -623,8 +617,7 @@ machine build_suffix(
     minimum: u64
 ) -> bool
     requires index <= |sources|::SRC_MAX_FILES
-    terminates by |sources|::SRC_MAX_FILES - index
-{
+    terminates by |sources|::SRC_MAX_FILES - index {
     transition {
         index == files.length -> true,
         index >= files.length || index >= |sources|::SRC_MAX_FILES || !|sources|::source_selection_includes(selection, index as u32) -> false,
@@ -682,8 +675,7 @@ machine product_core(
     index: u64
 ) -> bool
     requires index <= files.length
-    terminates by files.length - index
-{
+    terminates by files.length - index {
     transition index == files.length {
         true -> true,
         false -> {
@@ -721,8 +713,7 @@ machine core_slot(
     slot: u64
 ) -> u64
     requires slot <= |imports|::FILE_COUNT
-    terminates by |imports|::FILE_COUNT - slot
-{
+    terminates by |imports|::FILE_COUNT - slot {
     transition {
         slot == |imports|::FILE_COUNT -> slot,
         equal(path, |imports|::unit_path(slot)) -> slot,

@@ -19,8 +19,7 @@ public trait EncodedEffectsTests {
 public data EncodedEffectsTestFn = machine(bufs: @mutable EncodedEffectsTestBufs) crashes? Trap;
 
 public machine with_encoded_effects_bufs<const Test: EncodedEffectsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: EncodedEffectsTestBufs;
     Test(@mutable bufs);
 }
@@ -28,17 +27,17 @@ public machine with_encoded_effects_bufs<const Test: EncodedEffectsTestFn>()
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -75,8 +74,7 @@ public machine test_encoded_effect_identity_bytes_match_rust_pins(
     bufs: @mutable EncodedEffectsTestBufs
 )
     satisfies EncodedEffectsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Empty lists (5 * 8 = 40 zero bytes) + None(0), Unchanged(0), Never(0), FallThrough(0) = 44 bytes
     clear_effects(@mutable bufs.effects);
     |eff|::encode_machine_encoded_effects_identity(@bufs.effects, @mutable bufs.out);
@@ -185,8 +183,7 @@ machine verify_all_tags(
 )
     requires tag <= 39u8
     crashes? Trap
-    terminates by 39u8 - tag
-{
+    terminates by 39u8 - tag {
     transition tag < 39u8 {
         true -> {
             out.len = 0u64;
@@ -223,8 +220,7 @@ public machine test_all_39_memory_effect_tags_and_lengths(
     bufs: @mutable EncodedEffectsTestBufs
 )
     satisfies EncodedEffectsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     verify_all_tags(@mutable bufs.out, 0u8);
 
     // Pin the widest variant: TaskRegisterActivationV1 (tag 22, 13 bytes)
@@ -271,8 +267,7 @@ public machine test_fail_closed_invalid_tags_oversized_lists_and_overflow(
     bufs: @mutable EncodedEffectsTestBufs
 )
     satisfies EncodedEffectsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Oversized operand list count must fail closed instead of clamping to 16.
     clear_effects(@mutable bufs.effects);
     bufs.effects.read_count = 17u64;
@@ -332,8 +327,7 @@ public machine test_wired_effects_entrypoints(
     bufs: @mutable EncodedEffectsTestBufs
 )
     satisfies EncodedEffectsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.out.len = 0u64;
     bufs.out.failed = false;
     |eff_ep|::eff_encode_stack_effect(@mutable bufs.out, |eff|::EncodedStackEffect { tag: |eff|::STACK_UNCHANGED, stack_pointer: 0u16, byte_count: 0u16 });
@@ -434,8 +428,7 @@ public machine test_unbounded_encoded_effects_slices_above_caps(
     bufs: @mutable EncodedEffectsTestBufs
 )
     satisfies EncodedEffectsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     clear_effects(@mutable bufs.effects);
     // 40 elements in each of the 5 u16 lists (> EFFECTS_MAX_LIST = 16) plus TaskRegisterActivate (13B),
     // PopBytes (5B), ExplicitCrash (1B), ReturnIndirectRegister (3B) = 40 + 400 + 22 = 462 bytes (> EFFECTS_MAX_BYTES = 256).
@@ -513,8 +506,7 @@ public machine test_unbounded_encoded_effects_slices_above_caps(
         i: u64
     )
         requires i <= dst.length && dst.length <= 1024u64 && base <= 10000u16
-        terminates by dst.length - i
-    {
+        terminates by dst.length - i {
         transition i < dst.length {
             true -> {
                 dst[i] = base + (i as u16);

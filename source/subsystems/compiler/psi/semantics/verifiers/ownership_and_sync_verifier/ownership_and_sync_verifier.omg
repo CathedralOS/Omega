@@ -56,8 +56,7 @@ machine verify_lock_and_sync_pillars(
     bundle: @mutable OwnershipAndSyncBundle,
     affine_count: u64
 ) -> |refusals|::SemanticVerifyOutcome
-    requires affine_count <= 64u64
-{
+    requires affine_count <= 64u64 {
     match |lock_order_verifier|::verify_lock_order_deadlock_freedom(@bundle.lock_order) {
         |refusals|::PillarVerifyOutcome::Refused { reason } -> |refusals|::SemanticVerifyOutcome::Refused { reason: reason },
         |refusals|::PillarVerifyOutcome::Admitted { verified_subpackages } ->
@@ -76,8 +75,7 @@ machine verify_sync_pillar(
     lock_count: u64
 ) -> |refusals|::SemanticVerifyOutcome
     requires affine_count <= 64u64
-    requires lock_count <= 64u64
-{
+    requires lock_count <= 64u64 {
     match |sync_and_borrows_verifier|::verify_sync_suspension_and_borrows(@bundle.sync_and_borrows, @mutable bundle.returned_sources, @bundle.returned_catalog) {
         |refusals|::PillarVerifyOutcome::Refused { reason } -> |refusals|::SemanticVerifyOutcome::Refused { reason: reason },
         |refusals|::PillarVerifyOutcome::Admitted { verified_subpackages } ->

@@ -8,16 +8,14 @@ public trait EdgeTransferDescriptorsTests {
 public data EdgeTransferDescriptorsTestFn = machine() crashes? Trap;
 
 public machine run_edge_transfer_descriptors_test<const Test: EdgeTransferDescriptorsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition condition {
         true -> {},
         false -> {
@@ -28,8 +26,7 @@ machine assert_true(
 
 public machine test_direct_descriptor_plan_and_conflicts()
     satisfies EdgeTransferDescriptorsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let memory: [|core|::MemoryAccessRecord; 2] = [
         |core|::MemoryAccessRecord {
             instruction_id: 10u32,
@@ -146,8 +143,7 @@ public machine test_direct_descriptor_plan_and_conflicts()
 
 public machine test_copy_strategy_chunks_and_address_policies()
     satisfies EdgeTransferDescriptorsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let x86_48: |core|::DescriptorCopyPlan = |core|::choose_descriptor_copy_strategy(
         48u32,
         |core|::TargetArchitectureKind::X86_64,
@@ -299,8 +295,7 @@ machine init_unbounded_descriptor_case(
     requires bindings.length <= 512u64
     requires memory.length >= bindings.length
     requires idx <= bindings.length
-    terminates by bindings.length - idx
-{
+    terminates by bindings.length - idx {
     transition idx == bindings.length {
         true -> {},
         false -> {
@@ -331,8 +326,7 @@ machine init_unbounded_descriptor_case(
 
 public machine test_direct_descriptor_plan_unbounded_300_bindings_and_twins()
     satisfies EdgeTransferDescriptorsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 300 bindings (> 256 legacy cap) in descending instruction_id order.
     mutable bindings: [|core|::DescriptorBindingInput; 300];
     mutable memory: [|core|::MemoryAccessRecord; 301];

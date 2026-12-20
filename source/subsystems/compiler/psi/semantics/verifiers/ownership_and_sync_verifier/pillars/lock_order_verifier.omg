@@ -573,8 +573,7 @@ machine continue_lock_stage8(
     input: @LockOrderVerificationInput,
     prior_verified: u64
 ) -> |refusals|::PillarVerifyOutcome
-    requires prior_verified <= 48u64
-{
+    requires prior_verified <= 48u64 {
     match legacy_lock_stage8(input) {
         |refusals|::PillarVerifyOutcome::Refused { reason } -> |refusals|::PillarVerifyOutcome::Refused { reason: reason },
         |refusals|::PillarVerifyOutcome::Admitted { verified_subpackages } ->
@@ -589,8 +588,7 @@ machine continue_lock_stage4_7(
     input: @LockOrderVerificationInput,
     prior_verified: u64
 ) -> |refusals|::PillarVerifyOutcome
-    requires prior_verified <= 32u64
-{
+    requires prior_verified <= 32u64 {
     match legacy_lock_stage4_7(input) {
         |refusals|::PillarVerifyOutcome::Refused { reason } -> |refusals|::PillarVerifyOutcome::Refused { reason: reason },
         |refusals|::PillarVerifyOutcome::Admitted { verified_subpackages } ->
@@ -605,8 +603,7 @@ machine continue_lock_stage2_3(
     input: @LockOrderVerificationInput,
     prior_verified: u64
 ) -> |refusals|::PillarVerifyOutcome
-    requires prior_verified <= 16u64
-{
+    requires prior_verified <= 16u64 {
     match legacy_lock_stage2_3(input) {
         |refusals|::PillarVerifyOutcome::Refused { reason } -> |refusals|::PillarVerifyOutcome::Refused { reason: reason },
         |refusals|::PillarVerifyOutcome::Admitted { verified_subpackages } ->

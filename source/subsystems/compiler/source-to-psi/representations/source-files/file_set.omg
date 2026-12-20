@@ -42,8 +42,7 @@ machine zero_spill_range(
     end_word: u64
 )
     requires start_word <= end_word && end_word <= spill.length
-    terminates by end_word - start_word
-{
+    terminates by end_word - start_word {
     transition start_word < end_word {
         true -> {
             spill[start_word] = 0u64;
@@ -152,8 +151,7 @@ public machine file_set_clear(
 machine popcount_u64(
     word: u64
 ) -> u64
-    ensures result <= 64u64
-{
+    ensures result <= 64u64 {
     count_bits(word, 0u64, 0u64)
 
     machine count_bits(
@@ -163,8 +161,7 @@ machine popcount_u64(
     ) -> u64
         requires bit_index <= 64u64 && total <= bit_index
         ensures result <= 64u64
-        terminates by 64u64 - bit_index
-    {
+        terminates by 64u64 - bit_index {
         transition bit_index < 64u64 {
             true -> {
                 let inc: u64 = match ((value >>(bit_index as u8)) & 1u64) != 0u64 {
@@ -200,8 +197,7 @@ public machine file_set_is_empty(
         limit: u64
     ) -> bool
         requires limit <= spill.length && word_index <= limit
-        terminates by limit - word_index
-    {
+        terminates by limit - word_index {
         transition word_index < limit {
             true ->
                 match spill[word_index] != 0u64 {
@@ -231,8 +227,7 @@ public machine file_set_count(
         acc: u64
     ) -> u64
         requires limit <= spill.length && word_index <= limit
-        terminates by limit - word_index
-    {
+        terminates by limit - word_index {
         transition word_index < limit {
             true -> {
                 let word_bits: u64 = popcount_u64(spill[word_index]);
@@ -283,8 +278,7 @@ public machine file_set_union_into(
         limit: u64
     )
         requires limit <= dst_spill.length && limit <= src_spill.length && word_index <= limit
-        terminates by limit - word_index
-    {
+        terminates by limit - word_index {
         transition word_index < limit {
             true -> {
                 dst_spill[word_index] = dst_spill[word_index] | src_spill[word_index];
@@ -333,8 +327,7 @@ public machine file_set_intersect_into(
         limit: u64
     )
         requires limit <= dst_spill.length && limit <= src_spill.length && word_index <= limit
-        terminates by limit - word_index
-    {
+        terminates by limit - word_index {
         transition word_index < limit {
             true -> {
                 dst_spill[word_index] = dst_spill[word_index] & src_spill[word_index];
@@ -376,8 +369,7 @@ public machine file_set_difference_into(
         limit: u64
     )
         requires limit <= dst_spill.length && limit <= src_spill.length && word_index <= limit
-        terminates by limit - word_index
-    {
+        terminates by limit - word_index {
         transition word_index < limit {
             true -> {
                 dst_spill[word_index] = dst_spill[word_index] & (src_spill[word_index] ^ U64_ALL_ONES);
@@ -418,8 +410,7 @@ public machine file_set_is_subset_of(
         rhs_active: u64
     ) -> bool
         requires lhs_active <= lhs_spill.length && rhs_active <= rhs_spill.length && word_index <= lhs_active
-        terminates by lhs_active - word_index
-    {
+        terminates by lhs_active - word_index {
         transition word_index < lhs_active {
             true -> {
                 let rhs_word: u64 = match word_index < rhs_active {
@@ -441,8 +432,7 @@ machine lowest_set_bit(
     start_bit: u64
 ) -> u64
     requires start_bit <= 64u64
-    terminates by 64u64 - start_bit
-{
+    terminates by 64u64 - start_bit {
     transition start_bit < 64u64 {
         true ->
             match ((word >>(start_bit as u8)) & 1u64) != 0u64 {
@@ -487,8 +477,7 @@ public machine file_set_next_from(
         requires clamped_spill <= spill.length && clamped_spill <= 288230376151711740u64
         requires total_words == FILE_SET_INLINE_WORDS + clamped_spill
         requires word_index <= total_words && first_bit <= 64u64
-        terminates by total_words - word_index
-    {
+        terminates by total_words - word_index {
         transition word_index < total_words {
             true -> {
                 let word: u64 = match word_index < FILE_SET_INLINE_WORDS {

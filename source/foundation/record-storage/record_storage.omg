@@ -42,8 +42,7 @@ public machine rr_begin_shared_slice(
     shared_slots: @mutable [|reader|::SharedSlot],
     identity: u64
 ) -> |limits|::RecordStatus
-    reaches none
-{
+    reaches none {
     |reader|::rr_begin_shared_slice(h, shared_slots, identity)
 }
 
@@ -55,8 +54,7 @@ public machine rr_finish_shared_slice(
     value_id: u64,
     value_bytes: u64
 ) -> |limits|::RecordStatus
-    reaches none
-{
+    reaches none {
     |reader|::rr_finish_shared_slice(h, shared_slots, identity, type_tag, value_id, value_bytes)
 }
 
@@ -66,8 +64,7 @@ public machine rr_shared_slice(
     identity: u64,
     expected_type_tag: u64
 ) -> |reader|::ReadU64Res
-    reaches none
-{
+    reaches none {
     |reader|::rr_shared_slice(h, shared_slots, identity, expected_type_tag)
 }
 
@@ -80,8 +77,7 @@ public machine rr_define_generation_slice(
     restored: u32,
     payload_hash: u64
 ) -> |reader|::ReadU32Res
-    reaches none
-{
+    reaches none {
     |reader|::rr_define_generation_slice(h, gen_domains, gen_entries, domain_tag, original, restored, payload_hash)
 }
 
@@ -92,8 +88,7 @@ public machine rr_generation_slice(
     domain_tag: u64,
     original: u32
 ) -> |reader|::ReadU32Res
-    reaches none
-{
+    reaches none {
     |reader|::rr_generation_slice(h, gen_domains, gen_entries, domain_tag, original)
 }
 
@@ -104,8 +99,7 @@ public machine rw_shared_identity_slice(
     ptr_id: u64,
     len: u64
 ) -> |writer|::SharedIdentityResult
-    reaches none
-{
+    reaches none {
     |writer|::rw_shared_identity_slice(h, shared_keys, type_tag, ptr_id, len)
 }
 
@@ -113,8 +107,7 @@ public machine rw_shared_table_needs_grow(
     count: u64,
     slot_cap: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     |writer|::rw_shared_table_needs_grow(count, slot_cap)
 }
 
@@ -122,8 +115,7 @@ public machine rw_shared_table_clear(
     h: @mutable |writer|::RecordWriterHeader,
     slots: @mutable [|writer|::SharedKeyEntry]
 )
-    reaches none
-{
+    reaches none {
     |writer|::rw_shared_table_clear(h, slots);
 }
 
@@ -131,8 +123,7 @@ public machine rw_shared_table_rehash(
     old_slots: @[|writer|::SharedKeyEntry],
     new_slots: @mutable [|writer|::SharedKeyEntry]
 ) -> bool
-    reaches none
-{
+    reaches none {
     |writer|::rw_shared_table_rehash(old_slots, new_slots)
 }
 
@@ -143,8 +134,7 @@ public machine rw_shared_identity_table(
     ptr_id: u64,
     len: u64
 ) -> |writer|::SharedIdentityResult
-    reaches none
-{
+    reaches none {
     |writer|::rw_shared_identity_table(h, slots, type_tag, ptr_id, len)
 }
 
@@ -155,8 +145,7 @@ public machine rw_install_renumbering_slice(
     owner: u64,
     numbers: @[u32]
 ) -> |limits|::RecordStatus
-    reaches none
-{
+    reaches none {
     |writer|::rw_install_renumbering_slice(h, renumber_numbers, type_tag, owner, numbers)
 }
 
@@ -166,8 +155,7 @@ public machine rw_renumbered_slice(
     type_tag: u64,
     slot: u64
 ) -> |writer|::RenumberResult
-    reaches none
-{
+    reaches none {
     |writer|::rw_renumbered_slice(h, renumber_numbers, type_tag, slot)
 }
 
@@ -179,8 +167,7 @@ public machine rr_init_beside_slice(
     external_type_tag: u64,
     external_value_id: u64
 ) -> |limits|::RecordStatus
-    reaches none
-{
+    reaches none {
     |reader|::rr_init_beside_slice(h, shared_slots, bytes_len, limits, external_type_tag, external_value_id)
 }
 
@@ -189,8 +176,7 @@ public machine rr_remap_generations_slice(
     gen_domains: @mutable [u64],
     domain_tag: u64
 ) -> |limits|::RecordStatus
-    reaches none
-{
+    reaches none {
     |reader|::rr_remap_generations_slice(h, gen_domains, domain_tag)
 }
 
@@ -201,8 +187,7 @@ public machine rw_init_beside_slice(
     external_type_tag: u64,
     external_ptr_id: u64
 ) -> |limits|::RecordStatus
-    reaches none
-{
+    reaches none {
     |writer|::rw_init_beside_slice(h, shared_keys, limits, external_type_tag, external_ptr_id)
 }
 

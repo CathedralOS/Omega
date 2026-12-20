@@ -60,8 +60,7 @@ public machine write_uleb128(
 ) -> u64
     requires pos <= out.length
     ensures result <= out.length
-    reaches none
-{
+    reaches none {
     loop (out, pos, value)
 
     machine loop(
@@ -72,8 +71,7 @@ public machine write_uleb128(
         requires pos <= out.length
         ensures result <= out.length
         reaches none
-        terminates by out.length - pos
-    {
+        terminates by out.length - pos {
         transition pos < out.length {
             false -> pos,
             true -> {
@@ -105,8 +103,7 @@ public machine build_macho_rebase_info(
     bytes_out: @mutable [u8]
 ) -> MachoRebaseResult
     ensures result.site_count <= sites_out.length && result.byte_len <= bytes_out.length
-    reaches none
-{
+    reaches none {
     match data_segment > 0xfu8 {
         true -> MachoRebaseResult {
                 status: REBASE_ERR_SEGMENT_RANGE,
@@ -177,8 +174,7 @@ public machine build_macho_rebase_info(
         requires idx <= relocs.length && count <= out.length
         ensures result.count <= out.length
         reaches none
-        terminates by relocs.length - idx
-    {
+        terminates by relocs.length - idx {
         transition idx < relocs.length {
             false -> CollectSites {
                     status: REBASE_OK,
@@ -260,8 +256,7 @@ public machine build_macho_rebase_info(
     )
         requires heap_len <= sites.length && root_index < heap_len
         reaches none
-        terminates by heap_len - root_index
-    {
+        terminates by heap_len - root_index {
         let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
         transition root_index < remaining_after_root {
             true -> {
@@ -298,8 +293,7 @@ public machine build_macho_rebase_info(
     )
         requires count <= sites.length && remaining <= count
         reaches none
-        terminates by remaining
-    {
+        terminates by remaining {
         match remaining == 0u64 {
             true -> {},
             false -> {
@@ -316,8 +310,7 @@ public machine build_macho_rebase_info(
     )
         requires heap_len <= sites.length
         reaches none
-        terminates by heap_len
-    {
+        terminates by heap_len {
         match heap_len <= 1u64 {
             true -> {},
             false -> {
@@ -336,8 +329,7 @@ public machine build_macho_rebase_info(
         count: u64
     )
         requires count <= sites.length
-        reaches none
-    {
+        reaches none {
         match count <= 1u64 {
             true -> {},
             false -> {
@@ -353,8 +345,7 @@ public machine build_macho_rebase_info(
     ) -> bool
         requires i >= 1u64 && i <= sites.length
         reaches none
-        terminates by sites.length - i
-    {
+        terminates by sites.length - i {
         transition i < sites.length {
             true ->
                 match sites[i - 1u64].offset == sites[i].offset {
@@ -375,8 +366,7 @@ public machine build_macho_rebase_info(
         requires site_index <= sites.length && pos <= out.length
         ensures result <= out.length
         reaches none
-        terminates by sites.length - site_index
-    {
+        terminates by sites.length - site_index {
         transition site_index < sites.length {
             false -> pos,
             true ->
@@ -413,8 +403,7 @@ public machine validate_patched_preferred_pointers(
     data_address: u64,
     bss_address: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     check(sites, data_bytes, text_address, data_address, bss_address, 0u64)
 
     machine section_base(
@@ -423,8 +412,7 @@ public machine validate_patched_preferred_pointers(
         data_addr: u64,
         bss_addr: u64
     ) -> u64
-        reaches none
-    {
+        reaches none {
         match sec {
             1u8 -> text_addr,
             2u8 -> data_addr,
@@ -443,8 +431,7 @@ public machine validate_patched_preferred_pointers(
     ) -> u8
         requires idx <= sites.length
         reaches none
-        terminates by sites.length - idx
-    {
+        terminates by sites.length - idx {
         transition idx < sites.length {
             false -> REBASE_OK,
             true -> {

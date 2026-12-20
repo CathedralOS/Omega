@@ -19,8 +19,7 @@ public machine write_width_for_bits(
     is_address: bool,
     bits: u64
 ) -> u64
-    ensures result <= 8u64
-{
+    ensures result <= 8u64 {
     |semantics|::byte_write_width(is_unsigned, is_address, bits)
 }
 
@@ -34,8 +33,7 @@ machine write_le_lanes_slice_loop(
     requires byte_index <= buf.length
     requires width <= buf.length - byte_index
     requires lane <= width
-    terminates by width - lane
-{
+    terminates by width - lane {
     transition (lane >= width) {
         true -> {},
         false -> {
@@ -101,8 +99,7 @@ public machine apply_le_byte_write(
     raw_value: u64
 ) -> ByteWriteResult
     requires current_length <= 8u64
-    requires width <= 8u64
-{
+    requires width <= 8u64 {
     mutable out: [u8; 8] = buf;
     let ok: bool = apply_le_byte_write_into(@mutable out[..], current_length, claimed_length, byte_index, width, raw_value);
     ByteWriteResult { ok: ok, bytes: out }

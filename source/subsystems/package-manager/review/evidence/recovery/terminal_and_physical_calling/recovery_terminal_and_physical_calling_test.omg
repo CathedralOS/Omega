@@ -8,8 +8,7 @@ public trait RecoveryTerminalAndPhysicalCallingTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -20,8 +19,7 @@ machine assert_true(
 
 public machine test_terminal_disposition_and_intrinsic_recovery()
     satisfies RecoveryTerminalAndPhysicalCallingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Canonical terminal disposition: [FilesystemContentRead(0), PortIo(9), OffMachineNetworkTransmit(15)].
     mutable buf: [u8; 128];
     buf[0u64] = 3u8;
@@ -102,8 +100,7 @@ public machine test_terminal_disposition_and_intrinsic_recovery()
 
 public machine test_physical_calling_policy_state_plan_and_shapes()
     satisfies RecoveryTerminalAndPhysicalCallingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // EntryControl::SupervisorCall { number_register: Aarch64X(8), immediate: 0x0080 }.
     mutable eb: [u8; 128];
     eb[0u64] = |rec|::ENTRY_SUPERVISOR_CALL;
@@ -194,8 +191,7 @@ machine fill_calling_blocks_264(
     idx: u64
 )
     requires buf.length == 264u64 && idx <= 4u64
-    terminates by 4u64 - idx
-{
+    terminates by 4u64 - idx {
     transition idx < 4u64 {
         false -> {},
         true -> {
@@ -252,8 +248,7 @@ machine verify_calling_blocks_264(
     idx: u64
 ) -> bool
     requires buf.length == 264u64 && idx <= 4u64
-    terminates by 4u64 - idx
-{
+    terminates by 4u64 - idx {
     transition idx < 4u64 {
         false -> true,
         true -> {
@@ -276,8 +271,7 @@ machine verify_calling_blocks_264(
 
 public machine test_unbounded_terminal_and_physical_calling_slice_cursor()
     satisfies RecoveryTerminalAndPhysicalCallingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Decode 264 bytes (> MAX_INPUT = 128) across 4 full blocks from a caller-owned slice.
     mutable buf264: [u8; 264];
     fill_calling_blocks_264(@mutable buf264[..], 0u64);

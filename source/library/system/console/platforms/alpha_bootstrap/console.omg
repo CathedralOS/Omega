@@ -11,6 +11,7 @@ public boundary trait AlphaConsoleIo {
     ) -> i32
         reaches |process|::StandardInput
         blocks?;
+
     machine write(
         byte: u8
     )
@@ -21,16 +22,14 @@ public AlphaConsoleIoNative satisfies AlphaConsoleIo {
     machine read(
     ) -> i32
         reaches |process|::StandardInput
-        blocks?
-    {
+        blocks? {
         blocks? |alpha_prim|::AlphaConsoleReadBytePrimitive()
     }
 
     machine write(
         byte: u8
     )
-        reaches |process|::StandardOutput
-    {
+        reaches |process|::StandardOutput {
         |alpha_prim|::AlphaConsoleWriteBytePrimitive(byte);
     }
 }
@@ -39,8 +38,7 @@ AlphaConsoleBytes satisfies |console|::ConsoleByteOperations {
     machine read_byte(
     ) -> |console|::ByteRead
         reaches |process|::StandardInput
-        blocks?
-    {
+        blocks? {
         let word: i32 = blocks? AlphaConsoleIo::read();
         alpha_console_read_result(word)
     }
@@ -48,8 +46,7 @@ AlphaConsoleBytes satisfies |console|::ConsoleByteOperations {
     machine write_byte(
         byte: i32
     )
-        reaches |process|::StandardOutput
-    {
+        reaches |process|::StandardOutput {
         AlphaConsoleIo::write(|numeric|::narrow_i32_to_u8_wrapping(byte));
     }
 }
@@ -61,10 +58,12 @@ machine alpha_console_read_result(
         true -> eof(),
         _ -> decode(word)
     }
+
     machine eof(
     ) -> |console|::ByteRead {
         |console|::ByteRead::Eof
     }
+
     machine decode(
         word: i32
     ) -> |console|::ByteRead {
@@ -73,13 +72,14 @@ machine alpha_console_read_result(
             _ -> invalid()
         }
     }
+
     machine byte(
         word: i32
     ) -> |console|::ByteRead
-        requires word >= 0 && word <= 255
-    {
+        requires word >= 0 && word <= 255 {
         |console|::ByteRead::Byte { value: word }
     }
+
     machine invalid(
     ) -> |console|::ByteRead {
         |console|::ByteRead::Error

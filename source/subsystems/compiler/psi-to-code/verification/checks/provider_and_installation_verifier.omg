@@ -129,8 +129,7 @@ public machine verify_installation_admission_gates(
 ) -> AdmissionCheckResult
     requires guard_entries_len <= guard_entries.length
     requires guard_requirements_len <= guard_requirements.length
-    requires written_units.length <= 1000000u64 && read_units.length <= 1000000u64
-{
+    requires written_units.length <= 1000000u64 && read_units.length <= 1000000u64 {
     let guards_outcome: |inst_guards|::PlannedGuardsOutcome = |inst_guards|::admit_planned_guards(
         input.program,
         input.cohort_psi,

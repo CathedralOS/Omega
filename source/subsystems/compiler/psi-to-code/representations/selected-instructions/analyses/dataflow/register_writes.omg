@@ -76,8 +76,7 @@ machine homes_non_decreasing(
     home_index: u64
 ) -> bool
     requires len <= homes.length && home_index >= 1u64 && home_index <= len
-    terminates by len - home_index
-{
+    terminates by len - home_index {
     match home_index < len {
         false -> true,
         true ->
@@ -94,8 +93,7 @@ machine home_heap_sift_down(
     heap_len: u64
 )
     requires heap_len <= homes.length && root_index < heap_len
-    terminates by heap_len - root_index
-{
+    terminates by heap_len - root_index {
     let tail_count: u64 = heap_len - root_index;
     transition tail_count > root_index + 1u64 {
         false -> {},
@@ -131,8 +129,7 @@ machine home_heap_build(
     remaining_parents: u64
 )
     requires len <= homes.length && remaining_parents <= len
-    terminates by remaining_parents
-{
+    terminates by remaining_parents {
     match remaining_parents == 0u64 {
         true -> {},
         false -> {
@@ -148,8 +145,7 @@ machine home_heap_extract(
     heap_len: u64
 )
     requires heap_len <= homes.length
-    terminates by heap_len
-{
+    terminates by heap_len {
     match heap_len <= 1u64 {
         true -> {},
         false -> {
@@ -167,8 +163,7 @@ machine sort_homes_heapsort(
     homes: @mutable [HomeAssignment],
     len: u64
 )
-    requires len <= homes.length
-{
+    requires len <= homes.length {
     match len <= 1u64 {
         true -> {},
         false ->
@@ -188,8 +183,7 @@ machine has_duplicate_home_loop(
     idx: u64
 ) -> bool
     requires len <= homes.length && idx >= 1u64 && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx >= len) {
         true -> false,
         false -> {
@@ -205,8 +199,7 @@ public machine build_sorted_home_index(
     homes: @mutable [HomeAssignment],
     len: u64
 ) -> u32
-    requires len <= homes.length
-{
+    requires len <= homes.length {
     transition (len <= 1u64) {
         true -> RW_OK,
         false -> {
@@ -233,8 +226,7 @@ machine find_home_sorted_span(
 ) -> u64
     requires home_count <= homes.length && low_index <= home_count && span_length <= home_count - low_index
     ensures result <= home_count
-    terminates by span_length
-{
+    terminates by span_length {
     transition (span_length == 0u64) {
         true -> home_count,
         false -> {
@@ -273,8 +265,7 @@ public machine find_home_sorted(
     virtual_register: u32
 ) -> u64
     requires home_count <= homes.length
-    ensures result <= home_count
-{
+    ensures result <= home_count {
     let dense_index: u64 = virtual_register as u64;
     match dense_index < home_count && homes[dense_index].virtual_register == virtual_register {
         true -> dense_index,
@@ -291,8 +282,7 @@ machine lower_bound_unit_span(
 ) -> u64
     requires unit_count <= units.length && low_index <= unit_count && span_length <= unit_count - low_index
     ensures result <= unit_count
-    terminates by span_length
-{
+    terminates by span_length {
     transition (span_length == 0u64) {
         true -> low_index,
         false -> {
@@ -325,8 +315,7 @@ machine shift_units_right_loop(
     cursor_index: u64
 )
     requires cursor_index < units.length && insert_index <= cursor_index
-    terminates by cursor_index - insert_index
-{
+    terminates by cursor_index - insert_index {
     transition (cursor_index == insert_index) {
         true -> {},
         false -> {
@@ -342,8 +331,7 @@ public machine record_callee_saved_unit_sorted(
     unit_id: u16
 ) -> u64
     requires unit_count <= units.length
-    ensures result <= units.length
-{
+    ensures result <= units.length {
     match unit_count > 0u64 {
         true -> {
             let last_index: u64 = unit_count - 1u64;
@@ -421,8 +409,7 @@ public machine popcount_u64_loop(
     acc: u64
 ) -> u64
     requires acc <= 64u64
-    ensures result <= 64u64
-{
+    ensures result <= 64u64 {
     let x1: u64 = (bits & 0x5555555555555555u64) +% ((bits >> 1u64) & 0x5555555555555555u64);
     let x2: u64 = (x1 & 0x3333333333333333u64) +% ((x1 >> 2u64) & 0x3333333333333333u64);
     let x3: u64 = (x2 +% (x2 >> 4u64)) & 0x0f0f0f0f0f0f0f0fu64;
@@ -450,8 +437,7 @@ machine scan_operands_loop(
     state: TraversalCounters
 ) -> TraversalCounters
     requires op_count <= operands.length && home_count <= homes.length && view_count <= views.length && idx <= op_count
-    terminates by op_count - idx
-{
+    terminates by op_count - idx {
     transition (idx >= op_count || state.status != RW_OK) {
         true -> state,
         false -> {
@@ -613,8 +599,7 @@ machine scan_implicits_loop(
     state: TraversalCounters
 ) -> TraversalCounters
     requires inst_count <= implicits.length && idx <= inst_count
-    terminates by inst_count - idx
-{
+    terminates by inst_count - idx {
     transition (idx >= inst_count || state.status != RW_OK) {
         true -> state,
         false -> {
@@ -674,8 +659,7 @@ public machine walk_function_writes(
     view_count: u64,
     callee_saved_mask: u64
 ) -> TraversalCounters
-    requires op_count <= operands.length && inst_count <= implicits.length && home_count <= homes.length && view_count <= views.length
-{
+    requires op_count <= operands.length && inst_count <= implicits.length && home_count <= homes.length && view_count <= views.length {
     transition (function_machine != homes_machine) {
         true ->
             TraversalCounters {

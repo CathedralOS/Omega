@@ -12,8 +12,7 @@ public data OpsCallsClaimsTestBufs {
 public data OpsCallsClaimsTestFn = machine(bufs: @mutable OpsCallsClaimsTestBufs) crashes? Trap;
 
 public machine with_ops_calls_claims_bufs<const Test: OpsCallsClaimsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: OpsCallsClaimsTestBufs;
     Test(@mutable bufs);
 }
@@ -29,8 +28,7 @@ machine require_ok(
     cond: bool
 )
     crashes? Trap
-    ensures cond
-{
+    ensures cond {
     match cond {
         true -> {},
         _ -> {
@@ -43,8 +41,7 @@ public machine test_wasm_call_indirect_codec_and_byte_seq_ops(
     bufs: @mutable OpsCallsClaimsTestBufs
 )
     satisfies WasmOpsCallsClaimsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Canonical OP_CALL_INDIRECT encoding (`0x11 <type_idx> <table_idx>`).
     let ci_op: |am|::WasmOp = |am|::wasm_op_call_indirect(5u32, 0u32);
     let enc_res: |leb|::EncodeResult = |mc|::encode_wasm_op(@mutable bufs.bytes[..], 0u64, ci_op);
@@ -109,8 +106,7 @@ public machine test_wasm_activation_claim_ops_optimized(
     bufs: @mutable OpsCallsClaimsTestBufs
 )
     satisfies WasmOpsCallsClaimsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. EstablishActivationClaim: rejects directly on `req > bound` without dead zero stores to tmp_addr_a/b.
     let est_spec: |occ|::EstablishClaimOpSpec = |occ|::EstablishClaimOpSpec {
         bound: 4096u64,

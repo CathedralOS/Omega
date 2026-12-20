@@ -37,8 +37,7 @@ public machine origin_set_insert(
     origin: u64
 ) -> OriginSetResult
     requires count <= storage.length
-    ensures result.length <= storage.length
-{
+    ensures result.length <= storage.length {
     let position: u64 = |sorted_keys|::insertion_position(@storage[..count], origin);
     transition position < count && storage[position] == origin {
         true -> OriginSetResult { ok: true, length: count },
@@ -63,8 +62,7 @@ machine extend_origins(
     requires count <= storage.length
     requires position <= origins.length
     ensures result.length <= storage.length
-    terminates by origins.length - position
-{
+    terminates by origins.length - position {
     transition position < origins.length {
         false -> OriginSetResult { ok: true, length: count },
         true -> {
@@ -83,8 +81,7 @@ public machine origin_set_extend_slice(
     origins: @[u64]
 ) -> OriginSetResult
     requires count <= storage.length
-    ensures result.length <= storage.length
-{
+    ensures result.length <= storage.length {
     extend_origins(storage, count, origins, 0u64)
 }
 
@@ -92,8 +89,7 @@ public machine origin_set_from_slice(
     storage: @mutable [u64],
     origins: @[u64]
 ) -> OriginSetResult
-    ensures result.length <= storage.length
-{
+    ensures result.length <= storage.length {
     extend_origins(storage, 0u64, origins, 0u64)
 }
 
@@ -105,8 +101,7 @@ machine subset_scan(
 ) -> bool
     requires left_index <= left.length
     requires right_index <= right.length
-    terminates by right.length - right_index
-{
+    terminates by right.length - right_index {
     transition left_index < left.length {
         false -> true,
         true -> {
@@ -147,8 +142,7 @@ machine copy_remaining(
     requires position <= origins.length
     requires written <= storage.length
     ensures result.length <= storage.length
-    terminates by origins.length - position
-{
+    terminates by origins.length - position {
     transition position < origins.length {
         false -> OriginSetResult { ok: true, length: written },
         true -> {
@@ -176,8 +170,7 @@ machine merge_origins(
     requires right_index <= right.length
     requires written <= storage.length
     ensures result.length <= storage.length
-    terminates by storage.length - written
-{
+    terminates by storage.length - written {
     transition left_index < left.length {
         false -> copy_remaining(right, right_index, storage, written),
         true -> {
@@ -215,8 +208,7 @@ public machine origin_set_union(
     right: @[u64],
     storage: @mutable [u64]
 ) -> OriginSetResult
-    ensures result.length <= storage.length
-{
+    ensures result.length <= storage.length {
     merge_origins(left, right, 0u64, 0u64, storage, 0u64)
 }
 
@@ -228,8 +220,7 @@ machine compare_origins(
 ) -> u64
     requires position <= left.length
     requires position <= right.length
-    terminates by left.length - position
-{
+    terminates by left.length - position {
     transition position < left.length {
         false -> {
             transition position < right.length {

@@ -8,8 +8,7 @@ public trait ProofScopeWireTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -20,8 +19,7 @@ machine assert_true(
 
 public machine test_reference_spans_and_bounded_counts()
     satisfies ProofScopeWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buf: [u8; 64];
     mutable out: [u32; 4];
 
@@ -46,8 +44,7 @@ public machine test_reference_spans_and_bounded_counts()
 
 public machine test_recursive_calls_bindings_and_plan_headers()
     satisfies ProofScopeWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buf: [u8; 64];
 
     // Declaration tags and AuthorityRequest presence checks.

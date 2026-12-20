@@ -65,8 +65,7 @@ public machine compiler_identity_equals(
         byte_index: u64
     ) -> bool
         requires byte_index <= COMPILER_IDENTITY_BYTES
-        terminates by COMPILER_IDENTITY_BYTES - byte_index
-    {
+        terminates by COMPILER_IDENTITY_BYTES - byte_index {
         transition byte_index < COMPILER_IDENTITY_BYTES {
             true -> {
                 transition x[byte_index] != y[byte_index] {
@@ -89,8 +88,7 @@ public machine compiler_identity_is_zero(
         byte_index: u64
     ) -> bool
         requires byte_index <= COMPILER_IDENTITY_BYTES
-        terminates by COMPILER_IDENTITY_BYTES - byte_index
-    {
+        terminates by COMPILER_IDENTITY_BYTES - byte_index {
         transition byte_index < COMPILER_IDENTITY_BYTES {
             true -> {
                 transition x[byte_index] != 0u8 {
@@ -115,8 +113,7 @@ public machine normalize_relative_path_separators_slice(
         byte_index: u64
     )
         requires byte_index <= buf.length
-        terminates by buf.length - byte_index
-    {
+        terminates by buf.length - byte_index {
         transition byte_index < buf.length {
             true -> {
                 match buf[byte_index] == 92u8 {

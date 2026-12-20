@@ -13,25 +13,24 @@ public trait SourceComplexityTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
     }
+
     machine ok() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_work_algebra_channels_and_report_review()
     satisfies SourceComplexityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Mirrors `work.rs::tests::crash_skips_caller_tail`.
     let crash_ch: |wa|::WorkChannels = |wa|::channels_stopped(12u64);
     let call_out: |wa|::ChannelsOutcome = |wa|::channels_choice(|wa|::channels_charge(2u64), crash_ch);
@@ -88,8 +87,7 @@ public machine test_work_algebra_channels_and_report_review()
 
 public machine test_lengths_fuel_and_summary_table()
     satisfies SourceComplexityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Mirrors `views.rs::tests::a_branch_pays_only_for_lengths_on_its_path`.
     mutable entries: [|ls|::SlotLengthEntry; 8];
     let fuel0: |wa|::FuelState = |wa|::FuelState { remaining: 4u64 };
@@ -151,8 +149,7 @@ public machine test_lengths_fuel_and_summary_table()
 
 public machine test_inputs_traversals_and_triangular_estimate()
     satisfies SourceComplexityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Conjunctive requires maximum extraction: `v <= 100 && v < 65 && v == 80` -> min(100, 64, 80) = 64.
     let clauses: [|ie|::RequiresClause; 3] = [
         |ie|::RequiresClause {
@@ -427,8 +424,7 @@ machine empty_path_edge(
 
 public machine test_paths_diamond_suffix_cache_and_countdown_loop()
     satisfies SourceComplexityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Acyclic diamond CFG: B1 (2u + 1u term) -> B2 (4u + 1u) or B3 (9u + 1u) -> B4 (3u + 1u return).
     // Expected max path: B1(3) + B3(10) + B4(4) = 17. B4 is reused via suffix cache on second visit.
     let op_work2: |paths|::PathOperation = simple_path_op(blank_block_op(), 2u64, false);
@@ -688,8 +684,7 @@ public machine test_paths_diamond_suffix_cache_and_countdown_loop()
 
 public machine test_paths_calls_cleanup_terminators_and_limits()
     satisfies SourceComplexityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Machine 10 (caller): calls Machine 11 twice (via op_call), then returns with cleanup calling Machine 12.
     // Machine 11 (helper): 6u op + 1u return = 7u. Second call hits summary table!
     // Machine 12 (cleanup): 3u op + 1u return = 4u.
@@ -1092,8 +1087,7 @@ machine bytes_equal_test_loop(
 ) -> bool
     requires left.length == right.length
     requires byte_index <= left.length
-    terminates by left.length - byte_index
-{
+    terminates by left.length - byte_index {
     transition byte_index == left.length {
         true -> true,
         false -> {
@@ -1107,8 +1101,7 @@ machine bytes_equal_test_loop(
 
 public machine test_report_helper_selection_cycles_partial_helpers_and_rendering()
     satisfies SourceComplexityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Helper selection: exact qualified path, short suffix after `::`,
     //    not-found negative twin, and ambiguous short-name negative twin.
     let names: @[u8] = "pkg::alpha::workpkg::beta::workpkg::gamma::unique";
@@ -1509,8 +1502,7 @@ public machine test_report_helper_selection_cycles_partial_helpers_and_rendering
 
 public machine test_wired_all_complexity_entrypoints()
     satisfies SourceComplexityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. inputs_and_estimate.omg
     let nf: |ie|::NumberFact = |cep|::complexity_fact_absent();
     require_true(!nf.present);
@@ -1552,8 +1544,7 @@ machine fill_linear_chain_blocks(
     requires index <=
     blocks.length
     terminates by
-    blocks.length - index
-{
+    blocks.length - index {
     transition index == blocks.length {
         true -> {},
         false -> {
@@ -1586,8 +1577,7 @@ machine fill_call_chain_machines(
     blocks.length == machines.length
     requires ops.length == machines.length - 1u64
     requires index <= machines.length
-    terminates by machines.length - index
-{
+    terminates by machines.length - index {
     transition index == machines.length {
         true -> {},
         false -> {
@@ -1622,8 +1612,7 @@ machine fill_call_chain_machines(
 
 public machine test_paths_unbounded_slice_stacks_and_capacity_bounds()
     satisfies SourceComplexityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_params: [|ie|::HeaderParam; 1] = [|ie|::HeaderParam { value_id: 0u64, is_unsigned: false }];
     let empty_struct_params: [|paths|::StructuralParam; 1] = [|paths|::StructuralParam { slot_id: 0u64 }];
     let empty_ops: [|paths|::PathOperation; 1] = [simple_path_op(blank_block_op(), 0u64, false)];
@@ -1884,8 +1873,7 @@ machine fill_tarjan_40_blocks(
 )
     requires
     blocks.length >= 40u64 && edges.length >= 42u64 && block_index <= 40u64
-    terminates by 40u64 - block_index
-{
+    terminates by 40u64 - block_index {
     transition block_index == 40u64 {
         true -> {},
         false -> {
@@ -2009,8 +1997,7 @@ machine verify_cycle_blocks_25(
 )
     requires out_cycle_blocks.length >= 25u64 && slot_index <= 25u64
     terminates by 25u64 - slot_index
-    crashes? Trap
-{
+    crashes? Trap {
     transition slot_index == 25u64 {
         true -> {},
         false -> {
@@ -2027,8 +2014,7 @@ machine fill_71_partial_helper_machines(
 )
     requires machines.length >= 71u64 &&
     blocks.length >= 71u64 && machine_index <= 71u64
-    terminates by 71u64 - machine_index
-{
+    terminates by 71u64 - machine_index {
     transition machine_index == 71u64 {
         true -> {},
         false -> {
@@ -2072,8 +2058,7 @@ machine fill_71_partial_helper_machines(
 
 public machine test_unbounded_report_tarjan_cycles_and_helpers_slices()
     satisfies SourceComplexityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. O(V+E) iterative Tarjan SCC over 40 blocks (> 16 legacy MAX_CYCLE_BLOCKS).
     mutable blocks: [|paths|::PathBlock; 40];
     mutable edges: [|paths|::PathEdge; 42];

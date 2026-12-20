@@ -13,8 +13,7 @@ public trait PsiSemanticsPackageConstructionTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         false -> {
@@ -25,8 +24,7 @@ machine assert_true(
 
 public machine package_construction_and_repacking_test()
     satisfies PsiSemanticsPackageConstructionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let witnesses: [u64; 2] = [10u64, 20u64];
     let resolved: [bool; 2] = [true, true];
     let abstract_types: [u64; 1] = [20u64];
@@ -130,8 +128,7 @@ public machine package_construction_and_repacking_test()
 
 public machine package_checked_store_test()
     satisfies PsiSemanticsPackageConstructionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ok_ref: |st|::CheckedStoreInput = |st|::CheckedStoreInput {
         op_kind: |st|::STORE_OP_STRUCTURAL,
         structural_value_owned_whole: true,
@@ -216,8 +213,7 @@ public machine package_checked_store_test()
 
 public machine package_owned_origin_tracing_test()
     satisfies PsiSemanticsPackageConstructionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let mv_ok: |own|::OwnerWriteOp = |own|::OwnerWriteOp {
         is_opening_producer: false,
         opening_index: 0u32,
@@ -287,8 +283,7 @@ public machine package_owned_origin_tracing_test()
 
 public machine test_wired_all_package_construction_entrypoints()
     satisfies PsiSemanticsPackageConstructionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // construction: witness tuple & construction fields (positive + fail-closed)
     let witnesses: [u64; 1] = [10u64];
     let resolved: [bool; 1] = [true];

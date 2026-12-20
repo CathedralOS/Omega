@@ -89,8 +89,7 @@ public machine collect_open_identities_with_budget(
     out_ids: @mutable [u64],
     max_steps: u64
 ) -> u64
-    ensures result <= out_ids.length
-{
+    ensures result <= out_ids.length {
     |ex|::collect_open_identities_with_budget(nodes, field_refs, roots, want_kind, work, apps, out_ids, max_steps)
 }
 
@@ -103,8 +102,7 @@ public machine collect_open_identities(
     apps: @mutable [u64],
     out_ids: @mutable [u64]
 ) -> u64
-    ensures result <= out_ids.length
-{
+    ensures result <= out_ids.length {
     |ex|::collect_open_identities(nodes, field_refs, roots, want_kind, work, apps, out_ids)
 }
 

@@ -924,8 +924,7 @@ machine compare_scalar_term_step(
 ) -> u8
     requires stack_depth <= left_stack.length
     requires stack_depth <= right_stack.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     match stack_depth == 0u64 {
         true -> CMP_EQUAL,
         false ->
@@ -1126,8 +1125,7 @@ machine compare_math_term_step(
 ) -> u8
     requires stack_depth <= left_stack.length
     requires stack_depth <= right_stack.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     match stack_depth == 0u64 {
         true -> CMP_EQUAL,
         false ->
@@ -1275,8 +1273,7 @@ machine scalar_term_list_equal_step(
     requires child_count <= left_children.length - left_start
     requires child_count <= right_children.length - right_start
     requires child_offset <= child_count
-    terminates by child_count - child_offset
-{
+    terminates by child_count - child_offset {
     match child_offset < child_count {
         false -> true,
         true -> {
@@ -1322,8 +1319,7 @@ machine push_prop_children_pair_step(
     requires stack_depth <= left_stack.length
     requires stack_depth <= right_stack.length
     ensures (result <= left_stack.length && result <= right_stack.length) || result == INVALID_INDEX
-    terminates by child_count - child_offset
-{
+    terminates by child_count - child_offset {
     match child_offset < child_count {
         false -> stack_depth,
         true ->
@@ -1364,8 +1360,7 @@ machine propositions_equal_step(
 ) -> bool
     requires stack_depth <= left_stack.length
     requires stack_depth <= right_stack.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     match stack_depth == 0u64 {
         true -> true,
         false ->
@@ -1799,8 +1794,7 @@ machine append_leaf_term(
     leaf_count: u64
 ) -> LeafCollectResult
     requires leaf_count <= out_leaves.length
-    ensures result.leaf_count <= out_leaves.length
-{
+    ensures result.leaf_count <= out_leaves.length {
     match term_id < terms.length && leaf_count < out_leaves.length {
         false -> LeafCollectResult { succeeded: false, leaf_count: leaf_count },
         true -> {
@@ -1832,8 +1826,7 @@ machine append_leaf_term_list_step(
     requires child_offset <= child_count
     requires leaf_count <= out_leaves.length
     ensures result.leaf_count <= out_leaves.length
-    terminates by child_count - child_offset
-{
+    terminates by child_count - child_offset {
     match child_offset < child_count {
         false -> LeafCollectResult { succeeded: true, leaf_count: leaf_count },
         true -> {
@@ -1857,8 +1850,7 @@ machine push_reverse_prop_children_step(
     requires remaining_children <= children.length - child_start
     requires stack_depth <= work_stack.length
     ensures result <= work_stack.length || result == INVALID_INDEX
-    terminates by remaining_children
-{
+    terminates by remaining_children {
     match remaining_children == 0u64 {
         true -> stack_depth,
         false ->
@@ -1892,8 +1884,7 @@ machine collect_leaf_terms_step(
     requires stack_depth <= work_stack.length
     requires leaf_count <= out_leaves.length
     ensures result.leaf_count <= out_leaves.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     match stack_depth == 0u64 {
         true -> LeafCollectResult { succeeded: true, leaf_count: leaf_count },
         false ->
@@ -2053,8 +2044,7 @@ public machine collect_proposition_leaf_terms_slice(
     work_stack: @mutable [u64],
     max_steps: u64
 ) -> LeafCollectResult
-    ensures result.leaf_count <= out_leaves.length
-{
+    ensures result.leaf_count <= out_leaves.length {
     match work_stack.length == 0u64 {
         true -> LeafCollectResult { succeeded: false, leaf_count: 0u64 },
         false -> {
@@ -2071,8 +2061,7 @@ public machine collect_proposition_leaf_terms(
     prop_root: u64,
     out_leaves: @mutable [u64]
 ) -> LeafCollectResult
-    ensures result.leaf_count <= out_leaves.length
-{
+    ensures result.leaf_count <= out_leaves.length {
     mutable work_stack: [u64; 32];
     collect_proposition_leaf_terms_slice(terms, props, children, prop_root, out_leaves, @mutable work_stack[..], MAX_TRANSPORT_WORK_STEPS)
 }
@@ -2086,8 +2075,7 @@ machine find_value_row_step(
 ) -> u64
     requires row_index <= values.length
     ensures result < values.length || result == INVALID_INDEX
-    terminates by values.length - row_index
-{
+    terminates by values.length - row_index {
     match row_index < values.length {
         false -> INVALID_INDEX,
         true ->
@@ -2102,8 +2090,7 @@ public machine find_value_row(
     values: @[ValueTableRow],
     target_value_id: u64
 ) -> u64
-    ensures result < values.length || result == INVALID_INDEX
-{
+    ensures result < values.length || result == INVALID_INDEX {
     find_value_row_step(values, target_value_id, 0u64)
 }
 
@@ -2116,8 +2103,7 @@ machine find_rigid_type_binding_step(
     requires binding_count <= MAX_RIGID_TYPE_BINDINGS
     requires binding_index <= binding_count
     ensures result < binding_count || result == INVALID_INDEX
-    terminates by binding_count - binding_index
-{
+    terminates by binding_count - binding_index {
     match binding_index < binding_count {
         false -> INVALID_INDEX,
         true ->
@@ -2441,8 +2427,7 @@ machine lookup_explicit_value_step(
     mapping_index: u64
 ) -> u64
     requires mapping_index <= mappings.length
-    terminates by mappings.length - mapping_index
-{
+    terminates by mappings.length - mapping_index {
     match mapping_index < mappings.length {
         false -> INVALID_INDEX,
         true ->
@@ -2581,8 +2566,7 @@ machine lookup_local_map_step(
 ) -> u64
     requires entry_count <= local_map.length
     requires entry_index <= entry_count
-    terminates by entry_count - entry_index
-{
+    terminates by entry_count - entry_index {
     match entry_index < entry_count {
         false -> INVALID_INDEX,
         true ->
@@ -2612,8 +2596,7 @@ machine transport_scalar_term_step(
     requires stack_depth <= work_stack.length
     requires local_map_count <= local_map.length
     ensures result.counts.scalar_term_count <= dest_terms.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     let empty_counts: ArenaCounts = ArenaCounts {
         scalar_term_count: dest_term_count,
         math_term_count: 0u64,
@@ -2892,8 +2875,7 @@ public machine transport_scalar_term_slice(
     ensures result.counts.proof_child_count == counts.proof_child_count
     ensures result.counts.def_axiom_count == counts.def_axiom_count
     ensures result.counts.lit_axiom_count == counts.lit_axiom_count
-    ensures result.counts.transport_index_entry_count == counts.transport_index_entry_count
-{
+    ensures result.counts.transport_index_entry_count == counts.transport_index_entry_count {
     match work_stack.length == 0u64 {
         true -> NodeTransportResult {
                 status: STATUS_CAPACITY_EXCEEDED,
@@ -2975,8 +2957,7 @@ public machine transport_scalar_term(
     ensures result.counts.proof_child_count == counts.proof_child_count
     ensures result.counts.def_axiom_count == counts.def_axiom_count
     ensures result.counts.lit_axiom_count == counts.lit_axiom_count
-    ensures result.counts.transport_index_entry_count == counts.transport_index_entry_count
-{
+    ensures result.counts.transport_index_entry_count == counts.transport_index_entry_count {
     mutable work_stack: [WorkFrame; 32];
     mutable local_map: [ExplicitValueMapping; 32];
     transport_scalar_term_slice(
@@ -3014,8 +2995,7 @@ machine transport_math_term_step(
     requires stack_depth <= work_stack.length
     requires local_map_count <= local_map.length
     ensures result.counts.math_term_count <= dest_maths.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     let empty_counts: ArenaCounts = ArenaCounts {
         scalar_term_count: 0u64,
         math_term_count: dest_math_count,
@@ -3247,8 +3227,7 @@ public machine transport_integer_math_term_slice(
     ensures result.counts.proof_child_count == counts.proof_child_count
     ensures result.counts.def_axiom_count == counts.def_axiom_count
     ensures result.counts.lit_axiom_count == counts.lit_axiom_count
-    ensures result.counts.transport_index_entry_count == counts.transport_index_entry_count
-{
+    ensures result.counts.transport_index_entry_count == counts.transport_index_entry_count {
     match work_stack.length == 0u64 {
         true -> NodeTransportResult {
                 status: STATUS_CAPACITY_EXCEEDED,
@@ -3330,8 +3309,7 @@ public machine transport_integer_math_term(
     ensures result.counts.proof_child_count == counts.proof_child_count
     ensures result.counts.def_axiom_count == counts.def_axiom_count
     ensures result.counts.lit_axiom_count == counts.lit_axiom_count
-    ensures result.counts.transport_index_entry_count == counts.transport_index_entry_count
-{
+    ensures result.counts.transport_index_entry_count == counts.transport_index_entry_count {
     mutable work_stack: [WorkFrame; 32];
     mutable local_map: [ExplicitValueMapping; 32];
     transport_integer_math_term_slice(
@@ -3373,8 +3351,7 @@ machine transport_float_source_list_step(
     requires dest_prop_child_count <= dest_prop_children.length
     ensures result.counts.scalar_term_count <= dest_terms.length
     ensures result.counts.prop_child_count <= dest_prop_children.length
-    terminates by child_count - child_offset
-{
+    terminates by child_count - child_offset {
     let entry_counts: ArenaCounts = ArenaCounts {
         scalar_term_count: dest_term_count,
         math_term_count: 0u64,
@@ -3465,8 +3442,7 @@ machine push_prop_work_children_step(
     requires remaining_children <= source_prop_children.length - child_start
     requires stack_depth <= work_stack.length
     ensures result <= work_stack.length || result == INVALID_INDEX
-    terminates by remaining_children
-{
+    terminates by remaining_children {
     match remaining_children == 0u64 {
         true -> stack_depth,
         false ->
@@ -3506,8 +3482,7 @@ machine emit_mapped_prop_children_step(
     requires local_map_count <= local_map.length
     requires dest_child_count <= dest_prop_children.length
     ensures result <= dest_prop_children.length || result == INVALID_INDEX
-    terminates by child_count - child_offset
-{
+    terminates by child_count - child_offset {
     match child_offset < child_count {
         false -> dest_child_count,
         true ->
@@ -3568,8 +3543,7 @@ machine transport_build_proposition_node(
     requires local_map_count <= local_map.length
     ensures result.counts.scalar_term_count <= dest_terms.length
     ensures result.counts.math_term_count <= dest_maths.length
-    ensures result.counts.prop_child_count <= dest_prop_children.length
-{
+    ensures result.counts.prop_child_count <= dest_prop_children.length {
     let base_counts: ArenaCounts = ArenaCounts {
         scalar_term_count: dest_term_count,
         math_term_count: dest_math_count,
@@ -4275,8 +4249,7 @@ machine transport_proposition_step(
     ensures result.counts.math_term_count <= dest_maths.length
     ensures result.counts.proposition_count <= dest_props.length
     ensures result.counts.prop_child_count <= dest_prop_children.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     let entry_counts: ArenaCounts = ArenaCounts {
         scalar_term_count: dest_term_count,
         math_term_count: dest_math_count,
@@ -4565,8 +4538,7 @@ public machine transport_proposition_slice(
     ensures result.counts.proof_child_count == counts.proof_child_count
     ensures result.counts.def_axiom_count == counts.def_axiom_count
     ensures result.counts.lit_axiom_count == counts.lit_axiom_count
-    ensures result.counts.transport_index_entry_count == counts.transport_index_entry_count
-{
+    ensures result.counts.transport_index_entry_count == counts.transport_index_entry_count {
     match work_stack.length == 0u64 {
         true -> NodeTransportResult {
                 status: STATUS_CAPACITY_EXCEEDED,
@@ -4666,8 +4638,7 @@ public machine transport_proposition(
     ensures result.counts.proof_child_count == counts.proof_child_count
     ensures result.counts.def_axiom_count == counts.def_axiom_count
     ensures result.counts.lit_axiom_count == counts.lit_axiom_count
-    ensures result.counts.transport_index_entry_count == counts.transport_index_entry_count
-{
+    ensures result.counts.transport_index_entry_count == counts.transport_index_entry_count {
     mutable work_stack: [WorkFrame; 32];
     mutable local_map: [ExplicitValueMapping; 32];
     transport_proposition_slice(
@@ -4743,8 +4714,7 @@ machine lookup_explicit_assumption_step(
 ) -> u64
     requires entry_index <= substitutions.length
     ensures result < substitutions.length || result == INVALID_INDEX
-    terminates by substitutions.length - entry_index
-{
+    terminates by substitutions.length - entry_index {
     match entry_index < substitutions.length {
         false -> INVALID_INDEX,
         true ->
@@ -4762,8 +4732,7 @@ machine lookup_explicit_axiom_step(
 ) -> u64
     requires entry_index <= mappings.length
     ensures result < mappings.length || result == INVALID_INDEX
-    terminates by mappings.length - entry_index
-{
+    terminates by mappings.length - entry_index {
     match entry_index < mappings.length {
         false -> INVALID_INDEX,
         true ->
@@ -4784,8 +4753,7 @@ machine add_bounded_indices(
     right_index: u64
 ) -> u64
     requires left_index <= MAX_PROOF_ARENA_CAPACITY
-    requires right_index <= MAX_PROOF_ARENA_CAPACITY
-{
+    requires right_index <= MAX_PROOF_ARENA_CAPACITY {
     left_index + right_index
 }
 
@@ -4831,8 +4799,7 @@ machine remap_def_axioms_step(
     requires axiom_offset <= axiom_count
     requires dest_count <= dest_def_axioms.length
     ensures result.mapped_index <= dest_def_axioms.length
-    terminates by axiom_count - axiom_offset
-{
+    terminates by axiom_count - axiom_offset {
     match axiom_offset < axiom_count {
         false -> AxiomRemapResult { status: STATUS_OK, mapped_index: dest_count },
         true ->
@@ -4876,8 +4843,7 @@ machine remap_lit_axioms_step(
     requires axiom_offset <= axiom_count
     requires dest_count <= dest_lit_axioms.length
     ensures result.mapped_index <= dest_lit_axioms.length
-    terminates by axiom_count - axiom_offset
-{
+    terminates by axiom_count - axiom_offset {
     match axiom_offset < axiom_count {
         false -> AxiomRemapResult { status: STATUS_OK, mapped_index: dest_count },
         true ->
@@ -4935,8 +4901,7 @@ machine push_proof_child_list_step(
     requires remaining_children <= source_proof_children.length - child_start
     requires stack_depth <= work_stack.length
     ensures result <= work_stack.length || result == INVALID_INDEX
-    terminates by remaining_children
-{
+    terminates by remaining_children {
     match remaining_children == 0u64 {
         true -> stack_depth,
         false ->
@@ -4977,8 +4942,7 @@ machine emit_mapped_proof_children_step(
     requires transport_entry_count <= transport_entries.length
     requires dest_child_count <= dest_proof_children.length
     ensures result <= dest_proof_children.length || result == INVALID_INDEX
-    terminates by child_count - child_offset
-{
+    terminates by child_count - child_offset {
     match child_offset < child_count {
         false -> dest_child_count,
         true ->
@@ -5046,8 +5010,7 @@ machine transport_resolve_proof_children(
 ) -> ProofChildResolveResult
     requires transport_entry_count <= transport_entries.length
     requires dest_proof_child_count <= dest_proof_children.length
-    ensures result.proof_child_count <= dest_proof_children.length
-{
+    ensures result.proof_child_count <= dest_proof_children.length {
     mutable built_status: u8 = STATUS_OK;
     mutable built_proof: ProofNodeRecord = source_node;
     built_proof.conclusion_prop_index = conclusion_prop_index;
@@ -5201,8 +5164,7 @@ machine transport_remap_proof_rule(
     ensures result.counts.scalar_term_count <= dest_terms.length
     ensures result.counts.math_term_count <= dest_maths.length
     ensures result.counts.def_axiom_count <= dest_def_axioms.length
-    ensures result.counts.lit_axiom_count <= dest_lit_axioms.length
-{
+    ensures result.counts.lit_axiom_count <= dest_lit_axioms.length {
     let base_counts: ArenaCounts = ArenaCounts {
         scalar_term_count: dest_term_count,
         math_term_count: dest_math_count,
@@ -5631,8 +5593,7 @@ machine emit_transported_proof_node(
     dest_proof_count: u64
 ) -> ProofEmitResult
     requires dest_proof_count <= dest_proofs.length
-    ensures result.proof_count <= dest_proofs.length
-{
+    ensures result.proof_count <= dest_proofs.length {
     match use_existing_proof {
         true -> ProofEmitResult {
                 ok: existing_proof_id <= |tables|::MAX_TABLE_ENTRIES,
@@ -5712,8 +5673,7 @@ machine transport_proof_dag_step(
     ensures result.counts.def_axiom_count <= dest_def_axioms.length
     ensures result.counts.lit_axiom_count <= dest_lit_axioms.length
     ensures result.counts.transport_index_entry_count <= transport_entries.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     let entry_counts: ArenaCounts = ArenaCounts {
         scalar_term_count: dest_term_count,
         math_term_count: dest_math_count,
@@ -6209,8 +6169,7 @@ public machine transport_proof_dag_slice(
     ensures result.counts.proof_child_count <= dest_proof_children.length
     ensures result.counts.def_axiom_count <= dest_def_axioms.length
     ensures result.counts.lit_axiom_count <= dest_lit_axioms.length
-    ensures result.counts.transport_index_entry_count <= transport_entries.length
-{
+    ensures result.counts.transport_index_entry_count <= transport_entries.length {
     match work_stack.length == 0u64 {
         true -> NodeTransportResult {
                 status: STATUS_CAPACITY_EXCEEDED,
@@ -6338,8 +6297,7 @@ public machine transport_proof_dag(
     ensures result.counts.proof_child_count <= dest_proof_children.length
     ensures result.counts.def_axiom_count <= dest_def_axioms.length
     ensures result.counts.lit_axiom_count <= dest_lit_axioms.length
-    ensures result.counts.transport_index_entry_count <= transport_entries.length
-{
+    ensures result.counts.transport_index_entry_count <= transport_entries.length {
     mutable work_stack: [WorkFrame; 64];
     transport_proof_dag_slice(
         policy,
@@ -6393,8 +6351,7 @@ machine find_structural_type_row_step(
 ) -> u64
     requires row_index <= types.length
     ensures result < types.length || result == INVALID_INDEX
-    terminates by types.length - row_index
-{
+    terminates by types.length - row_index {
     match row_index < types.length {
         false -> INVALID_INDEX,
         true ->
@@ -6412,8 +6369,7 @@ machine find_generic_storage_binding_step(
 ) -> u64
     requires binding_index <= bindings.length
     ensures result < bindings.length || result == INVALID_INDEX
-    terminates by bindings.length - binding_index
-{
+    terminates by bindings.length - binding_index {
     match binding_index < bindings.length {
         false -> INVALID_INDEX,
         true ->
@@ -6433,8 +6389,7 @@ machine visited_contains_pair_step(
 ) -> bool
     requires visited_count <= visited.length
     requires pair_index <= visited_count
-    terminates by visited_count - pair_index
-{
+    terminates by visited_count - pair_index {
     match pair_index < visited_count {
         false -> false,
         true ->
@@ -6461,8 +6416,7 @@ machine match_structural_type_step(
     requires visited_count <= visited.length
     requires work_depth <= work_pairs.length
     ensures result.next_visited_count <= visited.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     match work_depth == 0u64 {
         true -> StructuralMatchResult { matched: true, next_visited_count: visited_count },
         false ->
@@ -6719,8 +6673,7 @@ public machine instantiation_match_structural_type_slice(
     max_steps: u64
 ) -> StructuralMatchResult
     requires visited_count <= visited.length
-    ensures result.next_visited_count <= visited.length
-{
+    ensures result.next_visited_count <= visited.length {
     match work_pairs.length == 0u64 {
         true -> StructuralMatchResult { matched: false, next_visited_count: visited_count },
         false -> {
@@ -6759,8 +6712,7 @@ public machine instantiation_match_structural_type(
     visited_count: u64
 ) -> StructuralMatchResult
     requires visited_count <= visited.length
-    ensures result.next_visited_count <= visited.length
-{
+    ensures result.next_visited_count <= visited.length {
     mutable work_pairs: [StructuralTypePair; 32];
     instantiation_match_structural_type_slice(
         state,
@@ -6790,8 +6742,7 @@ machine unify_bind_leaves_step(
     requires leaf_count <= generic_leaves.length
     requires leaf_count <= spec_leaves.length
     requires leaf_index <= leaf_count
-    terminates by leaf_count - leaf_index
-{
+    terminates by leaf_count - leaf_index {
     match leaf_index < leaf_count {
         false -> true,
         true -> {
@@ -7044,8 +6995,7 @@ machine copy_bound_params_step(
     requires slot_index <= MAX_VALUE_PARAMETERS
     requires MAX_VALUE_PARAMETERS <= source_bound.length
     requires MAX_VALUE_PARAMETERS <= dest_bound.length
-    terminates by MAX_VALUE_PARAMETERS - slot_index
-{
+    terminates by MAX_VALUE_PARAMETERS - slot_index {
     match slot_index < MAX_VALUE_PARAMETERS {
         false -> {},
         true -> {
@@ -7085,8 +7035,7 @@ machine pair_requires_backtrack_step(
     requires spec_requires_count <= spec_requires.length - spec_requires_start
     requires spec_requires_count <= taken.length
     requires depth <= generic_requires_count
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     match depth == generic_requires_count {
         true -> STATUS_OK,
         false ->
@@ -7251,8 +7200,7 @@ machine clear_taken_flags_step(
 )
     requires idx <= count
     requires count <= taken.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx == count {
         true -> {},
         false -> {
@@ -7380,8 +7328,7 @@ machine bind_rigid_types_from_values_step(
     row_index: u64
 ) -> u8
     requires row_index <= generic_values.length
-    terminates by generic_values.length - row_index
-{
+    terminates by generic_values.length - row_index {
     match row_index < generic_values.length {
         false -> STATUS_OK,
         true -> {
@@ -7425,8 +7372,7 @@ machine bind_widths_from_values_step(
     row_index: u64
 ) -> u8
     requires row_index <= generic_values.length
-    terminates by generic_values.length - row_index
-{
+    terminates by generic_values.length - row_index {
     match row_index < generic_values.length {
         false -> STATUS_OK,
         true -> {
@@ -7517,8 +7463,7 @@ machine match_structural_params_step(
     requires param_index <= param_count
     requires visited_count <= visited.length
     ensures result.next_visited_count <= visited.length
-    terminates by param_count - param_index
-{
+    terminates by param_count - param_index {
     match param_index < param_count {
         false -> StructuralMatchResult { matched: true, next_visited_count: visited_count },
         true -> {
@@ -7590,8 +7535,7 @@ machine unify_ensures_step(
     requires spec_ensures_start <= spec_ensures.length
     requires clause_count <= spec_ensures.length - spec_ensures_start
     requires clause_index <= clause_count
-    terminates by clause_count - clause_index
-{
+    terminates by clause_count - clause_index {
     match clause_index < clause_count {
         false -> true,
         true ->
@@ -7910,8 +7854,7 @@ machine closed_operations_contains_step(
     pair_index: u64
 ) -> bool
     requires pair_index <= operations.length
-    terminates by operations.length - pair_index
-{
+    terminates by operations.length - pair_index {
     match pair_index < operations.length {
         false -> false,
         true ->
@@ -7929,8 +7872,7 @@ machine closed_scalars_matches_symbol_step(
     scalar_index: u64
 ) -> bool
     requires scalar_index <= closed_scalars.length
-    terminates by closed_scalars.length - scalar_index
-{
+    terminates by closed_scalars.length - scalar_index {
     match scalar_index < closed_scalars.length {
         false -> false,
         true -> {
@@ -7957,8 +7899,7 @@ machine open_scalars_matches_value_step(
     scalar_index: u64
 ) -> bool
     requires scalar_index <= open_scalars.length
-    terminates by open_scalars.length - scalar_index
-{
+    terminates by open_scalars.length - scalar_index {
     match scalar_index < open_scalars.length {
         false -> false,
         true -> {
@@ -8027,8 +7968,7 @@ machine specialized_index_operands_step(
     requires goal_start <= goal_operands.length
     requires operand_count <= goal_operands.length - goal_start
     requires operand_offset <= operand_count
-    terminates by operand_count - operand_offset
-{
+    terminates by operand_count - operand_offset {
     match operand_offset < operand_count {
         false -> true,
         true -> {
@@ -8097,8 +8037,7 @@ machine rigid_binding_matches_scalar_step(
 ) -> bool
     requires binding_count <= MAX_RIGID_TYPE_BINDINGS
     requires binding_index <= binding_count
-    terminates by binding_count - binding_index
-{
+    terminates by binding_count - binding_index {
     match binding_index < binding_count {
         false -> false,
         true -> {
@@ -8143,8 +8082,7 @@ machine trailing_storage_observations_only_step(
     row_index: u64
 ) -> bool
     requires row_index <= specialization_values.length
-    terminates by specialization_values.length - row_index
-{
+    terminates by specialization_values.length - row_index {
     match row_index < specialization_values.length {
         false -> true,
         true -> {
@@ -8164,8 +8102,7 @@ machine template_values_correspond_step(
     row_index: u64
 ) -> bool
     requires row_index <= template_values.length
-    terminates by template_values.length - row_index
-{
+    terminates by template_values.length - row_index {
     match row_index < template_values.length {
         false -> true,
         true -> {
@@ -8207,8 +8144,7 @@ machine invocation_actuals_correspond_step(
     requires template_start <= template_actuals.length
     requires actual_count <= template_actuals.length - template_start
     requires actual_offset <= actual_count
-    terminates by actual_count - actual_offset
-{
+    terminates by actual_count - actual_offset {
     match actual_offset < actual_count {
         false -> true,
         true -> {
@@ -8262,8 +8198,7 @@ machine invocations_correspond_step(
     requires invocation_count <= spec_invocations.length
     requires invocation_count <= template_invocations.length
     requires invocation_index <= invocation_count
-    terminates by invocation_count - invocation_index
-{
+    terminates by invocation_count - invocation_index {
     match invocation_index < invocation_count {
         false -> true,
         true -> {
@@ -8352,8 +8287,7 @@ machine u64_slice_contains_step(
     item_index: u64
 ) -> bool
     requires item_index <= items.length
-    terminates by items.length - item_index
-{
+    terminates by items.length - item_index {
     match item_index < items.length {
         false -> false,
         true ->
@@ -8371,8 +8305,7 @@ machine find_invocation_row_step(
 ) -> u64
     requires row_index <= invocations.length
     ensures result < invocations.length || result == INVALID_INDEX
-    terminates by invocations.length - row_index
-{
+    terminates by invocations.length - row_index {
     match row_index < invocations.length {
         false -> INVALID_INDEX,
         true ->
@@ -8390,8 +8323,7 @@ machine find_selection_for_requirement_step(
 ) -> u64
     requires selection_index <= selections.length
     ensures result < selections.length || result == INVALID_INDEX
-    terminates by selections.length - selection_index
-{
+    terminates by selections.length - selection_index {
     match selection_index < selections.length {
         false -> INVALID_INDEX,
         true ->
@@ -8470,8 +8402,7 @@ machine witness_forwards_formals_step(
     requires actual_count <= actuals.length - actual_start
     requires actual_offset <= actual_count
     requires scalar_position <= actual_offset
-    terminates by actual_count - actual_offset
-{
+    terminates by actual_count - actual_offset {
     match actual_offset < actual_count {
         false -> ForwardCheckResult { forwards: true, scalar_formal_count: scalar_position },
         true -> {
@@ -8560,8 +8491,7 @@ machine find_unique_obligation_step(
 ) -> ObligationEvidenceLookup
     requires row_index <= obligations.length
     requires matched_slot < obligations.length || matched_slot == INVALID_INDEX
-    terminates by obligations.length - row_index
-{
+    terminates by obligations.length - row_index {
     match row_index < obligations.length {
         false ->
             match match_count == 1u64 && matched_slot < obligations.length {
@@ -8636,8 +8566,7 @@ machine find_knowledge_row_step(
 ) -> u64
     requires row_index <= knowledge.length
     ensures result < knowledge.length || result == INVALID_INDEX
-    terminates by knowledge.length - row_index
-{
+    terminates by knowledge.length - row_index {
     match row_index < knowledge.length {
         false -> INVALID_INDEX,
         true ->
@@ -8657,8 +8586,7 @@ machine count_matching_justification_before_step(
 ) -> u64
     requires row_index <= knowledge.length
     requires ordinal <= row_index
-    terminates by knowledge.length - row_index
-{
+    terminates by knowledge.length - row_index {
     match row_index < knowledge.length {
         false -> INVALID_INDEX,
         true -> {
@@ -8684,8 +8612,7 @@ machine find_nth_matching_justification_step(
 ) -> u64
     requires row_index <= knowledge.length
     requires seen_ordinal <= row_index
-    terminates by knowledge.length - row_index
-{
+    terminates by knowledge.length - row_index {
     match row_index < knowledge.length {
         false -> INVALID_INDEX,
         true -> {
@@ -8709,8 +8636,7 @@ machine find_u64_position_step(
 ) -> u64
     requires row_index <= rows.length
     ensures result < rows.length || result == INVALID_INDEX
-    terminates by rows.length - row_index
-{
+    terminates by rows.length - row_index {
     match row_index < rows.length {
         false -> INVALID_INDEX,
         true ->
@@ -8763,8 +8689,7 @@ machine min_u64(
     right_value: u64
 ) -> u64
     ensures result <= left_value
-    ensures result <= right_value
-{
+    ensures result <= right_value {
     match left_value < right_value {
         true -> left_value,
         false -> right_value
@@ -8786,8 +8711,7 @@ machine find_entry_requirement_step(
     requires assumption_count <= target_assumption_rows.length
     requires assumption_count <= target_assumption_props.length
     requires assumption_index <= assumption_count
-    terminates by assumption_count - assumption_index
-{
+    terminates by assumption_count - assumption_index {
     match assumption_index < assumption_count {
         false -> KnowledgePositionResult {
                 status: STATUS_UNPROVED_NO_DERIVATION,
@@ -8898,8 +8822,7 @@ machine lift_fixed_integer_term_step(
     requires stack_depth <= work_stack.length
     requires local_map_count <= local_map.length
     ensures result.counts.math_term_count <= dest_maths.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     let empty_counts: ArenaCounts = ArenaCounts {
         scalar_term_count: 0u64,
         math_term_count: dest_math_count,
@@ -9115,8 +9038,7 @@ public machine lift_fixed_integer_relation_slice(
     ensures result.counts.proof_child_count == counts.proof_child_count
     ensures result.counts.def_axiom_count == counts.def_axiom_count
     ensures result.counts.lit_axiom_count == counts.lit_axiom_count
-    ensures result.counts.transport_index_entry_count == counts.transport_index_entry_count
-{
+    ensures result.counts.transport_index_entry_count == counts.transport_index_entry_count {
     match prop_index < source_props.length && counts.proposition_count < dest_props.length && work_stack.length > 0u64 {
         false -> NodeTransportResult {
                 status: STATUS_UNMAPPED_NODE,
@@ -9268,8 +9190,7 @@ public machine lift_fixed_integer_relation(
     ensures result.counts.proof_child_count == counts.proof_child_count
     ensures result.counts.def_axiom_count == counts.def_axiom_count
     ensures result.counts.lit_axiom_count == counts.lit_axiom_count
-    ensures result.counts.transport_index_entry_count == counts.transport_index_entry_count
-{
+    ensures result.counts.transport_index_entry_count == counts.transport_index_entry_count {
     mutable work_stack: [WorkFrame; 32];
     mutable local_map: [ExplicitValueMapping; 32];
     mutable cmp_left_stack: [u64; 32];
@@ -9449,8 +9370,7 @@ public machine restate_integer_relation(
     ensures result.counts.proof_child_count == counts.proof_child_count
     ensures result.counts.def_axiom_count == counts.def_axiom_count
     ensures result.counts.lit_axiom_count == counts.lit_axiom_count
-    ensures result.counts.transport_index_entry_count == counts.transport_index_entry_count
-{
+    ensures result.counts.transport_index_entry_count == counts.transport_index_entry_count {
     match source_proof_index < counts.proof_node_count && source_proof_index < dest_proofs.length {
         false -> NodeTransportResult {
                 status: STATUS_UNMAPPED_NODE,
@@ -9578,8 +9498,7 @@ machine find_call_assumption_step(
     requires assumption_count <= target_assumption_rows.length
     requires assumption_count <= target_assumption_props.length
     requires assumption_index <= assumption_count
-    terminates by assumption_count - assumption_index
-{
+    terminates by assumption_count - assumption_index {
     match assumption_index < assumption_count {
         false -> KnowledgePositionResult {
                 status: STATUS_UNPROVED_NO_DERIVATION,
@@ -9978,8 +9897,7 @@ machine match_unique_proof_step(
     ensures result.counts.math_term_count <= maths.length
     ensures result.counts.proposition_count <= props.length
     ensures result.counts.proof_node_count <= proofs.length
-    terminates by candidates.length - candidate_index
-{
+    terminates by candidates.length - candidate_index {
     match candidate_index < candidates.length {
         false ->
             match has_matched {
@@ -10291,8 +10209,7 @@ public machine carry_match_unique_proof_slice(
     requires counts.proof_node_count <= proofs.length
     ensures result.counts.math_term_count <= maths.length
     ensures result.counts.proposition_count <= props.length
-    ensures result.counts.proof_node_count <= proofs.length
-{
+    ensures result.counts.proof_node_count <= proofs.length {
     match_unique_proof_step(
         candidates,
         0u64,
@@ -10338,8 +10255,7 @@ public machine carry_match_unique_proof(
     requires counts.proof_node_count <= proofs.length
     ensures result.counts.math_term_count <= maths.length
     ensures result.counts.proposition_count <= props.length
-    ensures result.counts.proof_node_count <= proofs.length
-{
+    ensures result.counts.proof_node_count <= proofs.length {
     mutable scratch_maths: [IntegerMathTermNode; 32];
     mutable scratch_props: [PropositionNode; 2];
     mutable work_stack: [WorkFrame; 32];
@@ -10374,8 +10290,7 @@ machine find_obligation_discharged_step(
     row_index: u64
 ) -> bool
     requires row_index <= obligations.length
-    terminates by obligations.length - row_index
-{
+    terminates by obligations.length - row_index {
     match row_index < obligations.length {
         false -> false,
         true ->
@@ -10396,8 +10311,7 @@ machine all_call_requirements_discharged_step(
     requires req_start <= requirement_ids.length
     requires req_count <= requirement_ids.length - req_start
     requires req_offset <= req_count
-    terminates by req_count - req_offset
-{
+    terminates by req_count - req_offset {
     match req_offset < req_count {
         false -> true,
         true ->
@@ -10440,8 +10354,7 @@ machine transport_callee_requires_list_step(
     ensures result.counts.math_term_count <= dest_maths.length
     ensures result.counts.proposition_count <= dest_props.length
     ensures result.counts.prop_child_count <= dest_prop_children.length
-    terminates by callee_requires.length - req_index
-{
+    terminates by callee_requires.length - req_index {
     let entry_counts: ArenaCounts = ArenaCounts {
         scalar_term_count: dest_term_count,
         math_term_count: dest_math_count,
@@ -10565,8 +10478,7 @@ public machine reverify_at_call_prepare(
     ensures result.counts.proof_child_count <= dest_proof_children.length
     ensures result.counts.def_axiom_count <= dest_def_axioms.length
     ensures result.counts.lit_axiom_count <= dest_lit_axioms.length
-    ensures result.counts.transport_index_entry_count <= transport_entries.length
-{
+    ensures result.counts.transport_index_entry_count <= transport_entries.length {
     match invocation_row.requirement_start <= caller_requirement_ids.length {
         false ->
             ReverifyAtCallResult {

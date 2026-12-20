@@ -44,8 +44,7 @@ public trait Stage04EmitWiringTests {
 public data Stage04EmitWiringTestFn = machine() crashes? Trap;
 
 public machine run_stage04_emit_wiring_test<const Test: Stage04EmitWiringTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
@@ -53,8 +52,7 @@ machine require_ok(
     condition: bool
 )
     ensures condition
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -65,8 +63,7 @@ machine require_ok(
 
 public machine test_wired_stage04_emit_subpackages()
     satisfies Stage04EmitWiringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. encoding-and-layout (`encoding_and_layout`)
     require_ok(|s04_ep|::stage04_admit_sealed_bound_form_accepted(0u64, true));
     require_ok(!|s04_ep|::stage04_admit_sealed_bound_form_accepted(0u64, false));
@@ -120,8 +117,7 @@ public data Stage04EmitPipelineBufs {
 public data Stage04EmitPipelineTestFn = machine(bufs: @mutable Stage04EmitPipelineBufs) crashes? Trap;
 
 public machine with_stage04_emit_pipeline_bufs<const Test: Stage04EmitPipelineTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: Stage04EmitPipelineBufs;
     Test(@mutable bufs);
 }
@@ -136,8 +132,7 @@ public trait Stage04EmitPipelineBridgeTests {
 public machine test_wired_stage04_emit_pipeline_positive_and_fail_closed(
     bufs: @mutable Stage04EmitPipelineBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // Seed a valid AArch64 bound program: r0 = 19; r1 = 23; r2 = r0 + r1; return r2.
     bufs.bound.admitted = true;
     bufs.bound.refusal_code = |bound_ir|::ALLOC_OK;
@@ -229,8 +224,7 @@ public machine test_wired_stage04_emit_pipeline_positive_and_fail_closed(
 public machine test_wired_stage04_emit_verify_and_publish_executable(
     bufs: @mutable Stage04EmitPipelineBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // Seed a valid AArch64 bound program: r0 = 19; r1 = 23; r2 = r0 + r1; return r2.
     bufs.bound.admitted = true;
     bufs.bound.refusal_code = |bound_ir|::ALLOC_OK;
@@ -462,8 +456,7 @@ public machine test_wired_stage04_emit_verify_and_publish_executable(
 public machine test_wired_stage04_emit_and_verify_all_formats(
     bufs: @mutable Stage04EmitPipelineBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // Seed a valid AArch64 bound program: r0 = 19; r1 = 23; r2 = r0 + r1; return r2.
     bufs.bound.admitted = true;
     bufs.bound.refusal_code = |bound_ir|::ALLOC_OK;
@@ -612,8 +605,7 @@ public machine test_wired_stage04_emit_and_verify_all_formats(
 public machine test_wired_stage04_native_image_modules(
     bufs: @mutable Stage04EmitPipelineBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. placed_region_inventories: executable & data region placement + replay + fail-closed tamper
     mutable zero32: [u8; 32];
     let sym_pool: [u8; 8] = [109u8, 97u8, 105u8, 110u8, 100u8, 97u8, 116u8, 97u8];
@@ -781,8 +773,7 @@ public machine test_wired_stage04_native_image_modules(
 public machine test_wired_stage04_pe_elf_macho_container_modules(
     bufs: @mutable Stage04EmitPipelineBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. PE (`image_pe`): export ordinals, directory layout, x64 unwind encode/decode roundtrip, Windows provider
     let exp_ords: [u16; 2] = [0u16, 3u16];
     let named_ord: [u64; 2] = [0u64, 1u64];
@@ -944,8 +935,7 @@ public machine test_wired_stage04_pe_elf_macho_container_modules(
 public machine test_wired_stage04_emit_image_and_frame_code_entrypoints(
     bufs: @mutable Stage04EmitPipelineBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. frame_code_emitter via facade: GPR decoding + scalar constant encoding + fail-closed model/view rejection.
     let x86_rax: |frame_code|::RegisterDecode = |s04_ep|::stage04_decode_x86_gpr_view(|frame_code|::X86_VIEW_RAX);
     let x86_bad: |frame_code|::RegisterDecode = |s04_ep|::stage04_decode_x86_gpr_view(999u16);
@@ -1085,8 +1075,7 @@ public machine test_stage04_emit_pipeline_bridge_cases(
     bufs: @mutable Stage04EmitPipelineBufs
 )
     satisfies Stage04EmitPipelineBridgeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     test_wired_stage04_emit_pipeline_positive_and_fail_closed(bufs);
     with_stage04_emit_pipeline_bufs::<test_wired_stage04_emit_verify_and_publish_executable>();
     with_stage04_emit_pipeline_bufs::<test_wired_stage04_emit_and_verify_all_formats>();

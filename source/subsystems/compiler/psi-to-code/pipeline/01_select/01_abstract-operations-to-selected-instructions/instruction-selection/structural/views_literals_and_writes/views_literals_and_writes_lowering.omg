@@ -230,8 +230,7 @@ machine find_pointer_loop(
     place: u64
 ) -> ViewVregResult
     requires len <= ptrs.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx >= len {
         true -> ViewVregResult { status: VLW_ERR_INVALID, vreg: 0u32 },
         false -> {
@@ -263,8 +262,7 @@ machine find_offset_cache_loop(
     byte_offset: u32
 ) -> ViewVregResult
     requires len <= cache.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx >= len {
         true -> ViewVregResult { status: VLW_ERR_INVALID, vreg: 0u32 },
         false -> {
@@ -573,8 +571,7 @@ machine scale_indices_range_loop(
     root_vreg: u32
 ) -> ViewVregResult
     requires start <= end && end <= indices.length
-    terminates by end - start
-{
+    terminates by end - start {
     transition start >= end {
         true -> ViewVregResult { status: VLW_OK, vreg: root_vreg },
         false -> {
@@ -601,8 +598,7 @@ machine cross_references_loop(
     root_vreg: u32
 ) -> ViewVregResult
     requires slot_idx <= slots.length && first_idx <= indices.length
-    terminates by slots.length - slot_idx
-{
+    terminates by slots.length - slot_idx {
     transition slot_idx >= slots.length {
         true -> scale_indices_range_loop(st, insts, indices, first_idx, indices.length, root_vreg),
         false -> {
@@ -1899,8 +1895,7 @@ machine byte_copy_chunks_loop(
     can_reuse_cache: bool
 ) -> u8
     requires cursor <= byte_size && max_width >= 1u32
-    terminates by byte_size - cursor
-{
+    terminates by byte_size - cursor {
     transition cursor >= byte_size {
         true -> VLW_OK,
         false -> {

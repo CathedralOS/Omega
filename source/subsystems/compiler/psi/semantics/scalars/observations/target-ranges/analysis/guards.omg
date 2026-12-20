@@ -64,8 +64,7 @@ machine count_incoming_loop(
 ) -> u64
     requires edge_len <= edges.length
     requires idx <= edge_len
-    terminates by edge_len - idx
-{
+    terminates by edge_len - idx {
     transition (idx >= edge_len) {
         true -> acc,
         false -> {
@@ -89,8 +88,7 @@ machine maybe_push_branch(
     out_len: u64
 ) -> u64
     requires target_len <= all_targets.length && out_len <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     transition (entered == entry_block || out_len >= out.length) {
         true -> out_len,
         false -> {
@@ -127,8 +125,7 @@ machine extract_branches_loop(
     blocks.length && target_len <= all_targets.length && out_len <= out.length
     ensures result <= out.length
     requires idx <= block_len
-    terminates by block_len - idx
-{
+    terminates by block_len - idx {
     transition (idx >= block_len) {
         true -> out_len,
         false -> {
@@ -150,8 +147,7 @@ public machine extract_unique_target_branches(
 ) -> u64
     requires block_len <=
     blocks.length && target_len <= all_targets.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     extract_branches_loop(blocks, block_len, all_targets, target_len, entry_block, 0u64, out, 0u64)
 }
 
@@ -237,8 +233,7 @@ public machine emit_indicator_combinator(
     out_len: u64
 ) -> u64
     requires ind_len <= indicator_steps.length && out_len <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     transition (zero_admitted) {
         true -> {
             let l1: u64 = append_steps_loop(indicator_steps, ind_len, 0u64, out, out_len);
@@ -261,8 +256,7 @@ machine push_step(
     step: StepRow
 ) -> u64
     requires out_len <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     transition (out_len >= out.length) {
         true -> out_len,
         false -> {
@@ -282,8 +276,7 @@ machine append_steps_loop(
     requires src_len <= src.length && out_len <= out.length
     ensures result <= out.length
     requires idx <= src_len
-    terminates by src_len - idx
-{
+    terminates by src_len - idx {
     transition (idx >= src_len || out_len >= out.length) {
         true -> out_len,
         false -> {

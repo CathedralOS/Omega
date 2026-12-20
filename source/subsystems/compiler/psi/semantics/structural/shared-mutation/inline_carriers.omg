@@ -61,8 +61,7 @@ machine find_unique_carrier_step(
 ) -> UniqueRow
     requires idx <= len
     requires len <= types.length
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx == len {
         true -> UniqueRow { unique: found_count == 1u64, index: first_idx },
         false -> {
@@ -135,8 +134,7 @@ public machine inline_carrier_declaration(
     types_len: u64,
     field: InlineCarrierFieldRow
 ) -> InlineCarrierLookup
-    requires types_len <= types.length
-{
+    requires types_len <= types.length {
     transition field.is_erased || !field.has_inline_carrier {
         true -> InlineCarrierLookup { found: false, carrier_index: 0u64 },
         false -> {
@@ -164,8 +162,7 @@ machine validate_fields_step(
     requires types_len <= types.length
     requires idx <= fields_len
     requires fields_len <= fields.length
-    terminates by fields_len - idx
-{
+    terminates by fields_len - idx {
     transition idx == fields_len {
         true -> InlineCarrierValidation { status: IC_OK, failing_field_id: 0u32 },
         false -> {
@@ -211,7 +208,6 @@ public machine validate_inline_carriers(
     fields_len: u64
 ) -> InlineCarrierValidation
     requires types_len <= types.length
-    requires fields_len <= fields.length
-{
+    requires fields_len <= fields.length {
     validate_fields_step(types, types_len, fields, 0u64, fields_len)
 }

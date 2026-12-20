@@ -77,8 +77,7 @@ machine lookup_boundary_loop(
 ) -> u64
     requires lo <= bindings.length
     requires span <= bindings.length - lo
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> 18446744073709551615u64,
         false -> {
@@ -117,8 +116,7 @@ machine enqueue_app(
     pending_len: u64
 ) -> QueueLenOut
     requires pending_len <= pending.length
-    ensures result.len <= pending.length
-{
+    ensures result.len <= pending.length {
     match app_idx < discovered.length {
         false -> QueueLenOut { ok: false, len: pending_len },
         true ->
@@ -148,8 +146,7 @@ machine enqueue_type_array_apps_loop(
     requires idx <= extents.length
     requires pending_len <= pending.length
     ensures result.len <= pending.length
-    terminates by extents.length - idx
-{
+    terminates by extents.length - idx {
     match idx < extents.length {
         false -> QueueLenOut { ok: true, len: pending_len },
         true -> {
@@ -179,8 +176,7 @@ machine push_type_neighbors_loop(
     requires idx <= type_edges.length
     requires wl_len <= wl.length
     ensures result.len <= wl.length
-    terminates by type_edges.length - idx
-{
+    terminates by type_edges.length - idx {
     match idx < type_edges.length {
         false -> QueueLenOut { ok: true, len: wl_len },
         true -> {
@@ -222,8 +218,7 @@ machine visit_storage_types_loop(
     requires wl_len <= type_wl.length
     requires pending_len <= pending.length
     ensures result.len <= pending.length
-    terminates by budget
-{
+    terminates by budget {
     match wl_len == 0u64 {
         true -> QueueLenOut { ok: true, len: pending_len },
         false ->
@@ -290,8 +285,7 @@ machine collect_machine_types_loop(
     requires idx <= uses.length
     requires wl_len <= type_wl.length
     ensures result.len <= type_wl.length
-    terminates by uses.length - idx
-{
+    terminates by uses.length - idx {
     match idx < uses.length {
         false -> QueueLenOut { ok: true, len: wl_len },
         true -> {
@@ -322,8 +316,7 @@ machine collect_machine_reads_loop(
     requires idx <= reads.length
     requires pending_len <= pending.length
     ensures result.len <= pending.length
-    terminates by reads.length - idx
-{
+    terminates by reads.length - idx {
     match idx < reads.length {
         false -> QueueLenOut { ok: true, len: pending_len },
         true -> {
@@ -353,8 +346,7 @@ machine enqueue_app_deps_loop(
     requires idx <= deps.length
     requires pending_len <= pending.length
     ensures result.len <= pending.length
-    terminates by deps.length - idx
-{
+    terminates by deps.length - idx {
     match idx < deps.length {
         false -> QueueLenOut { ok: true, len: pending_len },
         true -> {
@@ -396,8 +388,7 @@ machine eval_entries_strictly_sorted(
     count: u64
 ) -> bool
     requires count <= entries.length && idx >= 1u64 && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> true,
         true ->
@@ -414,8 +405,7 @@ machine eval_entries_sift_down(
     heap_len: u64
 )
     requires heap_len <= entries.length && root < heap_len
-    terminates by heap_len - root
-{
+    terminates by heap_len - root {
     let tail_count: u64 = heap_len - root;
     transition tail_count > root + 1u64 {
         true -> {
@@ -451,8 +441,7 @@ machine eval_entries_build_heap(
     next_root: u64
 )
     requires count <= entries.length && next_root <= count
-    terminates by next_root
-{
+    terminates by next_root {
     transition next_root > 0u64 {
         false -> {},
         true -> {
@@ -468,8 +457,7 @@ machine eval_entries_drain_heap(
     end: u64
 )
     requires end <= entries.length
-    terminates by end
-{
+    terminates by end {
     transition end > 1u64 {
         false -> {},
         true -> {
@@ -491,8 +479,7 @@ machine eval_entries_dedup_sorted(
 ) -> u64
     requires count <= entries.length && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= count
     ensures result <= count
-    terminates by count - read_idx
-{
+    terminates by count - read_idx {
     transition read_idx < count {
         false -> write_idx,
         true -> {
@@ -513,8 +500,7 @@ machine compact_eval_entries(
     count: u64
 ) -> u64
     requires count <= entries.length
-    ensures result <= count && result <= entries.length
-{
+    ensures result <= count && result <= entries.length {
     transition count <= 1u64 {
         true -> count,
         false ->
@@ -536,8 +522,7 @@ machine eval_entries_contains_sorted(
     target: EvalEntry
 ) -> bool
     requires low_index <= entries.length && remaining_span <= entries.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span > 0u64 {
         true -> {
             let half_span: u64 = remaining_span / 2u64;
@@ -580,8 +565,7 @@ machine buffer_eval_entry(
     entry: EvalEntry
 ) -> BufferEvalResult
     requires sorted_len <= evaluated_len && evaluated_len <= evaluated.length
-    ensures result.evaluated_len >= sorted_len && result.evaluated_len <= evaluated.length
-{
+    ensures result.evaluated_len >= sorted_len && result.evaluated_len <= evaluated.length {
     match eval_entries_contains_sorted(@evaluated[..], 0u64, sorted_len, entry) {
         true -> BufferEvalResult { ok: true, evaluated_len: evaluated_len },
         false ->
@@ -632,8 +616,7 @@ machine collect_round_callables_loop(
 ) -> RoundCallablesOut
     requires idx <= batch_end && batch_end <= evaluated.length && callable_len <= next_callables.length
     ensures result.callable_len <= next_callables.length
-    terminates by batch_end - idx
-{
+    terminates by batch_end - idx {
     transition idx < batch_end {
         false -> RoundCallablesOut {
                 ok: true,
@@ -725,8 +708,7 @@ machine seed_module_apps_loop(
     requires idx <= module_apps.length
     requires pending_len <= pending.length
     ensures result.len <= pending.length
-    terminates by module_apps.length - idx
-{
+    terminates by module_apps.length - idx {
     match idx < module_apps.length {
         false -> QueueLenOut { ok: true, len: pending_len },
         true -> {
@@ -758,8 +740,7 @@ machine drain_callables_loop(
     requires idx <= c_len
     requires pending_len <= pending.length
     ensures result.len <= pending.length
-    terminates by c_len - idx
-{
+    terminates by c_len - idx {
     match idx < c_len {
         false -> QueueLenOut { ok: true, len: pending_len },
         true -> {
@@ -844,8 +825,7 @@ machine copy_u64_loop(
     requires len <= src.length
     requires len <= dst.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx < len {
         false -> {},
         true -> {
@@ -888,8 +868,7 @@ machine drain_current_apps_loop(
     ensures result.pending_len <= pending.length
     ensures result.evaluated_len >= sorted_len
     ensures result.evaluated_len <= evaluated.length
-    terminates by cur_len - idx
-{
+    terminates by cur_len - idx {
     match idx < cur_len {
         false -> StepOut {
                 status: ERR_OK,
@@ -1083,8 +1062,7 @@ machine fixed_point_loop(
     requires pending_len <= pending.length
     requires callable_len <= callable_roots.length
     requires evaluated_len <= evaluated.length
-    terminates by budget
-{
+    terminates by budget {
     match pending_len == 0u64 && callable_len == 0u64 {
         true -> ClosureResult {
                 status: ERR_OK,
@@ -1262,8 +1240,7 @@ public machine collect_scalar_evaluation_roots(
     evaluated: @mutable [EvalEntry]
 ) -> ClosureResult
     requires pending.length == current.length
-    requires root_machines.length <= callable_roots.length
-{
+    requires root_machines.length <= callable_roots.length {
     match decls.length == 0u64 {
         true -> ClosureResult { status: ERR_OK, evaluated_count: 0u64, proof_walks_run: 0u64 },
         false -> {

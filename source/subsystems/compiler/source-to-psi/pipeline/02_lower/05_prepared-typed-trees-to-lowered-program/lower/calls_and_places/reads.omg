@@ -102,8 +102,7 @@ machine readable_steps_loop(
     pos: u64
 ) -> bool
     requires pos <= steps.length
-    terminates by steps.length - pos
-{
+    terminates by steps.length - pos {
     match (pos < step_count) && (pos < steps.length) {
         false -> true,
         true ->
@@ -139,8 +138,7 @@ machine find_copyable_referent_loop(
     pos: u64
 ) -> ViewSplit
     requires pos <= steps.length
-    terminates by steps.length - pos
-{
+    terminates by steps.length - pos {
     match (pos < end) && (pos < steps.length) {
         false -> ViewSplit {
                 found: true,
@@ -173,8 +171,7 @@ machine find_view_split_loop(
     pos: u64
 ) -> ViewSplit
     requires pos <= steps.length
-    terminates by steps.length - pos
-{
+    terminates by steps.length - pos {
     match (pos < step_count) && (pos < steps.length) {
         false -> ViewSplit {
                 found: false,
@@ -215,8 +212,7 @@ machine check_element_view_static_suffix_loop(
     end: u64
 ) -> bool
     requires pos <= steps.length
-    terminates by steps.length - pos
-{
+    terminates by steps.length - pos {
     match (pos < end) && (pos < steps.length) {
         false -> true,
         true -> {
@@ -262,8 +258,7 @@ machine path_has_payload_step(
     pos: u64
 ) -> bool
     requires pos <= steps.length
-    terminates by steps.length - pos
-{
+    terminates by steps.length - pos {
     match (pos < step_count) && (pos < steps.length) {
         false -> false,
         true ->
@@ -391,8 +386,7 @@ machine bsearch_type_id_loop(
     requires low <= high
     requires high <= type_ids.length
     ensures result.found == false || result.index < type_ids.length
-    terminates by high - low
-{
+    terminates by high - low {
     match low >= high {
         true -> FoundTypeIdx { found: false, index: 0u64 },
         false -> {
@@ -425,8 +419,7 @@ public machine find_structural_type_idx(
     type_ids: @[u64],
     target_id: u64
 ) -> FoundTypeIdx
-    ensures result.found == false || result.index < type_ids.length
-{
+    ensures result.found == false || result.index < type_ids.length {
     match target_id >= 1u64 && target_id - 1u64 < type_ids.length {
         true -> {
             let dense: u64 = target_id - 1u64;
@@ -446,8 +439,7 @@ machine calls_are_sorted_loop(
 ) -> bool
     requires count <= calls.length
     requires pos <= count
-    terminates by count - pos
-{
+    terminates by count - pos {
     match pos >= count {
         true -> true,
         false ->
@@ -469,8 +461,7 @@ machine sift_down_calls(
 )
     requires heap_length <= calls.length
     requires root_index < heap_length
-    terminates by heap_length - root_index
-{
+    terminates by heap_length - root_index {
     let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -507,8 +498,7 @@ machine build_calls_heap(
 )
     requires heap_length <= calls.length
     requires next_root <= heap_length
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -524,8 +514,7 @@ machine extract_calls_heap(
     heap_length: u64
 )
     requires heap_length <= calls.length
-    terminates by heap_length
-{
+    terminates by heap_length {
     match heap_length <= 1u64 {
         true -> {},
         false -> {
@@ -543,8 +532,7 @@ machine sort_calls_heapsort(
     calls: @mutable [u64],
     call_count: u64
 )
-    requires call_count <= calls.length
-{
+    requires call_count <= calls.length {
     match call_count <= 1u64 {
         true -> {},
         false -> {
@@ -564,8 +552,7 @@ machine skip_equal_run_loop(
     requires pos <= count
     ensures result >= pos
     ensures result <= count
-    terminates by count - pos
-{
+    terminates by count - pos {
     match pos == count {
         true -> pos,
         false ->
@@ -586,8 +573,7 @@ machine retain_unique_runs_loop(
     requires read_pos <= count
     requires write_pos <= count
     ensures result <= count
-    terminates by count - read_pos
-{
+    terminates by count - read_pos {
     match read_pos == count {
         true -> write_pos,
         false -> {
@@ -615,8 +601,7 @@ public machine unique_snapshot_owner_calls(
     count: u64
 ) -> u64
     requires count <= calls.length
-    ensures result <= count
-{
+    ensures result <= count {
     match count <= 1u64 {
         true -> count,
         false -> {
@@ -677,8 +662,7 @@ machine clear_erased_field_slots_step(
 ) -> u64
     requires slot_count <= slots.length
     requires slot_index <= slot_count
-    terminates by slot_count - slot_index
-{
+    terminates by slot_count - slot_index {
     transition slot_index == slot_count {
         true -> slot_count,
         false -> {
@@ -699,8 +683,7 @@ machine place_erased_field_slot_step(
     requires slot_count <= slots.length
     requires slot_index < slot_count
     requires probe_step <= slot_count
-    terminates by slot_count - probe_step
-{
+    terminates by slot_count - probe_step {
     transition probe_step == slot_count {
         true -> false,
         false ->
@@ -731,8 +714,7 @@ machine rebuild_erased_field_slots_step(
     requires slot_count <= slots.length
     requires entry_limit <= entries.length
     requires entry_index <= entry_limit
-    terminates by entry_limit - entry_index
-{
+    terminates by entry_limit - entry_index {
     transition entry_index == entry_limit {
         true -> entry_limit,
         false -> {
@@ -753,8 +735,7 @@ machine find_erased_field_inline_step(
 ) -> u64
     requires entry_limit <= entries.length
     requires entry_index <= entry_limit
-    terminates by entry_limit - entry_index
-{
+    terminates by entry_limit - entry_index {
     transition entry_index == entry_limit {
         true -> ERASED_FIELD_EMPTY_SLOT,
         false -> {
@@ -782,8 +763,7 @@ machine find_erased_field_open_step(
     requires slot_index < slot_count
     requires probe_step <= slot_count
     requires entry_limit <= entries.length
-    terminates by slot_count - probe_step
-{
+    terminates by slot_count - probe_step {
     transition probe_step == slot_count {
         true -> ERASED_FIELD_EMPTY_SLOT,
         false -> {
@@ -834,8 +814,7 @@ machine insert_erased_field_open_step(
     requires slot_index < slot_count
     requires probe_step <= slot_count
     requires entry_limit <= entries.length
-    terminates by slot_count - probe_step
-{
+    terminates by slot_count - probe_step {
     transition probe_step == slot_count {
         true -> FieldInsertOutcome { new_count: entry_limit, replaced: false },
         false -> {
@@ -900,8 +879,7 @@ public machine insert_erased_field_index(
     field_id: u64,
     term_id: u64
 ) -> FieldInsertOutcome
-    requires slots.length > 0u64
-{
+    requires slots.length > 0u64 {
     let entry_limit: u64 = match table.entry_count <= entries.length {
         true -> table.entry_count,
         false -> entries.length
@@ -961,8 +939,7 @@ public machine lookup_erased_field_index(
     place_id: u64,
     field_id: u64
 ) -> ErasedFieldLookup
-    requires slots.length > 0u64
-{
+    requires slots.length > 0u64 {
     let entry_limit: u64 = match table.entry_count <= entries.length {
         true -> table.entry_count,
         false -> entries.length
@@ -1032,8 +1009,7 @@ machine clear_demand_slots_step(
 ) -> u64
     requires slot_count <= slots.length
     requires slot_index <= slot_count
-    terminates by slot_count - slot_index
-{
+    terminates by slot_count - slot_index {
     transition slot_index == slot_count {
         true -> slot_count,
         false -> {
@@ -1054,8 +1030,7 @@ machine place_demand_slot_step(
     requires slot_count <= slots.length
     requires slot_index < slot_count
     requires probe_step <= slot_count
-    terminates by slot_count - probe_step
-{
+    terminates by slot_count - probe_step {
     transition probe_step == slot_count {
         true -> false,
         false ->
@@ -1086,8 +1061,7 @@ machine rebuild_demand_slots_step(
     requires slot_count <= slots.length
     requires demand_limit <= ordered.length
     requires demand_index <= demand_limit
-    terminates by demand_limit - demand_index
-{
+    terminates by demand_limit - demand_index {
     transition demand_index == demand_limit {
         true -> demand_limit,
         false -> {
@@ -1106,8 +1080,7 @@ machine has_demand_inline_step(
 ) -> bool
     requires demand_limit <= ordered.length
     requires demand_index <= demand_limit
-    terminates by demand_limit - demand_index
-{
+    terminates by demand_limit - demand_index {
     transition demand_index == demand_limit {
         true -> false,
         false ->
@@ -1132,8 +1105,7 @@ machine retain_demand_open_step(
     requires slot_index < slot_count
     requires probe_step <= slot_count
     requires demand_limit <= ordered.length
-    terminates by slot_count - probe_step
-{
+    terminates by slot_count - probe_step {
     transition probe_step == slot_count {
         true -> demand_limit,
         false -> {
@@ -1180,8 +1152,7 @@ public machine retain_element_demand(
     slots: @mutable [u64],
     incoming: ElementDemandEntry
 ) -> bool
-    requires slots.length > 0u64
-{
+    requires slots.length > 0u64 {
     let demand_limit: u64 = match table.demand_count <= ordered.length {
         true -> table.demand_count,
         false -> ordered.length

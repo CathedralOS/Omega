@@ -100,8 +100,7 @@ machine contains_u64_sorted(
     len: u64,
     needle: u64
 ) -> bool
-    requires len <= sorted.length
-{
+    requires len <= sorted.length {
     match len == 0u64 {
         true -> false,
         false -> {
@@ -141,8 +140,7 @@ machine contains_u64_sorted(
     ) -> bool
         requires len <= sorted.length
         requires lo <= hi
-        terminates by hi - lo
-    {
+        terminates by hi - lo {
         match lo >= hi {
             true -> false,
             false -> {
@@ -177,8 +175,7 @@ public machine validate_scalar_application_catalog(
         idx: u64
     ) -> u32
         requires idx <= apps.length
-        terminates by apps.length - idx
-    {
+        terminates by apps.length - idx {
         match idx >= apps.length {
             true -> ERR_OK,
             false -> {
@@ -233,8 +230,7 @@ public machine validate_subjects_and_observations(
         idx: u64
     ) -> u32
         requires idx <= subjects.length
-        terminates by subjects.length - idx
-    {
+        terminates by subjects.length - idx {
         match idx >= subjects.length {
             true -> ERR_OK,
             false -> {
@@ -261,8 +257,7 @@ public machine validate_subjects_and_observations(
         idx: u64
     ) -> u32
         requires idx <= obs.length
-        terminates by obs.length - idx
-    {
+        terminates by obs.length - idx {
         match idx >= obs.length {
             true -> ERR_OK,
             false -> {
@@ -329,8 +324,7 @@ machine contains_sealed_coord_sorted(
     len: u64,
     needle: SealedOperationCoord
 ) -> bool
-    requires len <= sorted.length
-{
+    requires len <= sorted.length {
     match len == 0u64 || needle.machine_id == 0u64 || needle.obligation_id == 0u64 {
         true -> false,
         false -> {
@@ -370,8 +364,7 @@ machine contains_sealed_coord_sorted(
     ) -> bool
         requires len <= sorted.length
         requires lo <= hi
-        terminates by hi - lo
-    {
+        terminates by hi - lo {
         match lo >= hi {
             true -> false,
             false -> {
@@ -479,8 +472,7 @@ public machine validate_pending_conditions_and_ranges_with_seals(
     )
         requires src.length <= dst.length
         requires idx <= src.length
-        terminates by src.length - idx
-    {
+        terminates by src.length - idx {
         match idx >= src.length {
             true -> {},
             false -> {
@@ -494,8 +486,7 @@ public machine validate_pending_conditions_and_ranges_with_seals(
         buf: @mutable [u64],
         len: u64
     )
-        requires len <= buf.length
-    {
+        requires len <= buf.length {
         transition len > 1u64 && !is_u64s_nondecreasing(@buf[..], len, 1u64) {
             false -> {},
             true -> {
@@ -510,8 +501,7 @@ public machine validate_pending_conditions_and_ranges_with_seals(
             idx: u64
         ) -> bool
             requires count <= arr.length && idx >= 1u64 && idx <= count
-            terminates by count - idx
-        {
+            terminates by count - idx {
             transition idx < count {
                 false -> true,
                 true ->
@@ -528,8 +518,7 @@ public machine validate_pending_conditions_and_ranges_with_seals(
             root: u64
         )
             requires heap_len <= arr.length && root < heap_len
-            terminates by heap_len - root
-        {
+            terminates by heap_len - root {
             let tail_count: u64 = heap_len - root;
             transition tail_count > root + 1u64 {
                 true -> {
@@ -565,8 +554,7 @@ public machine validate_pending_conditions_and_ranges_with_seals(
             remaining: u64
         )
             requires count <= arr.length && remaining <= count
-            terminates by remaining
-        {
+            terminates by remaining {
             transition remaining > 0u64 {
                 false -> {},
                 true -> {
@@ -582,8 +570,7 @@ public machine validate_pending_conditions_and_ranges_with_seals(
             heap_len: u64
         )
             requires heap_len <= arr.length
-            terminates by heap_len
-        {
+            terminates by heap_len {
             transition heap_len > 1u64 {
                 false -> {},
                 true -> {
@@ -610,8 +597,7 @@ public machine validate_pending_conditions_and_ranges_with_seals(
         requires write_idx >= 1u64
         requires write_idx <= read_idx
         ensures result <= len
-        terminates by len - read_idx
-    {
+        terminates by len - read_idx {
         match read_idx >= len {
             true -> write_idx,
             false -> {
@@ -634,8 +620,7 @@ public machine validate_pending_conditions_and_ranges_with_seals(
     )
         requires src.length <= dst.length
         requires idx <= src.length
-        terminates by src.length - idx
-    {
+        terminates by src.length - idx {
         match idx >= src.length {
             true -> {},
             false -> {
@@ -649,8 +634,7 @@ public machine validate_pending_conditions_and_ranges_with_seals(
         buf: @mutable [SealedOperationCoord],
         len: u64
     )
-        requires len <= buf.length
-    {
+        requires len <= buf.length {
         transition len > 1u64 && !is_sealed_nondecreasing(@buf[..], len, 1u64) {
             false -> {},
             true -> {
@@ -665,8 +649,7 @@ public machine validate_pending_conditions_and_ranges_with_seals(
             idx: u64
         ) -> bool
             requires count <= arr.length && idx >= 1u64 && idx <= count
-            terminates by count - idx
-        {
+            terminates by count - idx {
             transition idx < count {
                 false -> true,
                 true ->
@@ -683,8 +666,7 @@ public machine validate_pending_conditions_and_ranges_with_seals(
             root: u64
         )
             requires heap_len <= arr.length && root < heap_len
-            terminates by heap_len - root
-        {
+            terminates by heap_len - root {
             let tail_count: u64 = heap_len - root;
             transition tail_count > root + 1u64 {
                 true -> {
@@ -720,8 +702,7 @@ public machine validate_pending_conditions_and_ranges_with_seals(
             remaining: u64
         )
             requires count <= arr.length && remaining <= count
-            terminates by remaining
-        {
+            terminates by remaining {
             transition remaining > 0u64 {
                 false -> {},
                 true -> {
@@ -737,8 +718,7 @@ public machine validate_pending_conditions_and_ranges_with_seals(
             heap_len: u64
         )
             requires heap_len <= arr.length
-            terminates by heap_len
-        {
+            terminates by heap_len {
             transition heap_len > 1u64 {
                 false -> {},
                 true -> {
@@ -765,8 +745,7 @@ public machine validate_pending_conditions_and_ranges_with_seals(
         requires write_idx >= 1u64
         requires write_idx <= read_idx
         ensures result <= len
-        terminates by len - read_idx
-    {
+        terminates by len - read_idx {
         match read_idx >= len {
             true -> write_idx,
             false -> {
@@ -790,8 +769,7 @@ public machine validate_pending_conditions_and_ranges_with_seals(
         found: u64
     ) -> bool
         requires idx <= hashes.length
-        terminates by hashes.length - idx
-    {
+        terminates by hashes.length - idx {
         match idx >= hashes.length {
             true -> found == 1u64,
             false ->
@@ -812,8 +790,7 @@ public machine validate_pending_conditions_and_ranges_with_seals(
         idx: u64
     ) -> bool
         requires idx <= hashes.length
-        terminates by hashes.length - idx
-    {
+        terminates by hashes.length - idx {
         match idx >= hashes.length {
             true -> false,
             false ->
@@ -833,8 +810,7 @@ public machine validate_pending_conditions_and_ranges_with_seals(
     ) -> u32
         requires p_len <= pending.length
         requires idx <= calls.length
-        terminates by calls.length - idx
-    {
+        terminates by calls.length - idx {
         match idx >= calls.length {
             true -> ERR_OK,
             false -> {
@@ -856,8 +832,7 @@ public machine validate_pending_conditions_and_ranges_with_seals(
     ) -> u32
         requires p_len <= pending.length
         requires idx <= extents.length
-        terminates by extents.length - idx
-    {
+        terminates by extents.length - idx {
         match idx >= extents.length {
             true -> ERR_OK,
             false -> {
@@ -882,8 +857,7 @@ public machine validate_pending_conditions_and_ranges_with_seals(
         requires p_len <= pending.length
         requires s_len <= sealed.length
         requires idx <= expected.length
-        terminates by expected.length - idx
-    {
+        terminates by expected.length - idx {
         match idx >= expected.length {
             true -> ERR_OK,
             false -> {
@@ -926,8 +900,7 @@ public machine validate_operator_association(
         demands: @[BoundaryDemandSpec],
         op_id: u64
     ) -> u64
-        ensures result <= demands.length
-    {
+        ensures result <= demands.length {
         match demands.length == 0u64 {
             true -> 0u64,
             false -> {
@@ -966,8 +939,7 @@ public machine validate_operator_association(
         ) -> u64
             requires lo <= hi
             ensures result <= demands.length
-            terminates by hi - lo
-        {
+            terminates by hi - lo {
             match lo >= hi {
                 true -> demands.length,
                 false -> {
@@ -999,8 +971,7 @@ public machine validate_operator_association(
         idx: u64
     ) -> u32
         requires idx <= ops.length
-        terminates by ops.length - idx
-    {
+        terminates by ops.length - idx {
         match idx >= ops.length {
             true -> ERR_OK,
             false -> {

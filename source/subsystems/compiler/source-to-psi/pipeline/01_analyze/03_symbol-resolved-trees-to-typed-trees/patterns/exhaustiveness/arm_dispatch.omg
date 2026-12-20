@@ -39,8 +39,7 @@ machine run_has_default(
         remaining: u64
     ) -> bool
         requires remaining <= arms.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             false -> false,
             true -> {
@@ -80,8 +79,7 @@ machine has_matching_negated_compare(
     ) -> bool
         requires bound <= compares.length
         requires remaining <= bound
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             false -> false,
             true -> {
@@ -113,8 +111,7 @@ machine compare_pair_closes(
     ) -> bool
         requires bound <= compares.length
         requires remaining <= bound
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             false -> false,
             true -> {
@@ -157,8 +154,7 @@ public machine check_single_subject_dispatch(
         has_opaque: bool
     ) -> DispatchVerdict
         requires remaining <= arms.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             false ->
                 match compare_pair_closes(@compares[..], compare_count) {

@@ -67,8 +67,7 @@ machine find_elem_type_step(
     type_id: u32
 ) -> u64
     requires idx <= types.length
-    terminates by types.length - idx
-{
+    terminates by types.length - idx {
     transition idx == types.length {
         true -> types.length,
         false -> {
@@ -88,8 +87,7 @@ machine find_live_field_step(
 ) -> u64
     requires idx <= end
     requires end <= fields.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx == end {
         true -> fields.length,
         false -> {
@@ -110,8 +108,7 @@ machine check_allowed_segs_step(
 ) -> bool
     requires idx <= len
     requires len <= path.length
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx == len {
         true -> true,
         false -> {
@@ -164,8 +161,7 @@ machine walk_prefix_step(
 ) -> u64
     requires idx <= prefix_len
     requires prefix_len <= path.length
-    terminates by prefix_len - idx
-{
+    terminates by prefix_len - idx {
     let tpos: u64 = find_elem_type_step(types, 0u64, current);
     transition tpos < types.length {
         false -> types.length,
@@ -232,8 +228,7 @@ public machine element_view_leaf(
     path: @[ElemPathSeg],
     len: u64
 ) -> ElemLeafResult
-    requires len <= path.length
-{
+    requires len <= path.length {
     transition !check_allowed_segs_step(path, 0u64, len, true) {
         true -> ElemLeafResult {
                 valid: false,
@@ -350,8 +345,7 @@ public machine element_view_read_scalar(
     path: @[ElemPathSeg],
     len: u64
 ) -> ElemLeafResult
-    requires len <= path.length
-{
+    requires len <= path.length {
     transition !check_allowed_segs_step(path, 0u64, len, false) {
         true -> ElemLeafResult {
                 valid: false,

@@ -67,8 +67,7 @@ machine rehome_path_step_loop(
     in_case_fields: bool
 ) -> u8
     requires step_index <= steps.length
-    terminates by steps.length - step_index
-{
+    terminates by steps.length - step_index {
     match step_index < steps.length {
         false ->
             match in_case_fields {
@@ -130,8 +129,7 @@ machine any_atomic_cell(
     cell_index: u64
 ) -> bool
     requires cell_index <= cells.length
-    terminates by cells.length - cell_index
-{
+    terminates by cells.length - cell_index {
     match cell_index < cells.length {
         false -> false,
         true ->

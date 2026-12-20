@@ -33,8 +33,7 @@ public data NaTestBufs {
 public data NaTestFn = machine(bufs: @mutable NaTestBufs) crashes? Trap;
 
 public machine with_na_bufs<const Test: NaTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: NaTestBufs;
     Test(@mutable bufs);
 }
@@ -49,8 +48,7 @@ public trait NativeArtifactTests {
 machine require_ok(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         _ -> {
@@ -64,8 +62,7 @@ machine put_u64_le(
     off: u64,
     val: u64
 )
-    requires buf.length >= 8u64 && off <= buf.length - 8u64
-{
+    requires buf.length >= 8u64 && off <= buf.length - 8u64 {
     let b: [u8; 8] = |cb|::u64_to_le_bytes(val);
     buf[off] = b[0u64];
     buf[off + 1u64] = b[1u64];
@@ -81,8 +78,7 @@ public machine test_publication_digests_and_occurrence_identities(
     bufs: @mutable NaTestBufs
 )
     satisfies NativeArtifactTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let c_bytes_a: [u8; 4] = [127u8, 69u8, 76u8, 70u8];
     let c_bytes_b: [u8; 4] = [127u8, 69u8, 76u8, 71u8];
     let cdig_a: [u8; 32] = |pi|::executable_container_digest(@mutable bufs.enc, @c_bytes_a[..]);
@@ -128,8 +124,7 @@ public machine test_runtime_code_layout_decoding_and_uniqueness(
     bufs: @mutable NaTestBufs
 )
     satisfies NativeArtifactTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Text at [0x10000, 0x10400), Data at 0x20000. Descriptor at offset 8 -> regions at 0x20020.
     // Header: entry=0x10040, region_addr=0x20020, count=2
     // Regions: [0x10000, len=0x80), [0x10100, len=0x40) (strictly non-overlapping, first includes entry).
@@ -179,8 +174,7 @@ public machine test_sealed_provider_classification(
     bufs: @mutable NaTestBufs
 )
     satisfies NativeArtifactTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable d1: [u8; 32];
     mutable d2: [u8; 32];
     mutable d3: [u8; 32];
@@ -208,8 +202,7 @@ public machine test_physical_evidence_custody_and_bijection(
     bufs: @mutable NaTestBufs
 )
     satisfies NativeArtifactTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let occs: [|ev|::SettlementKey; 2] = [
         |ev|::SettlementKey {
             machine: 1u64,
@@ -298,8 +291,7 @@ public machine test_provider_execution_report_validation(
     bufs: @mutable NaTestBufs
 )
     satisfies NativeArtifactTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let plans: [|ev|::SelectedPlanRow; 2] = [
         |ev|::SelectedPlanRow { report_identity: 7u64, req_id: 10u64 },
         |ev|::SelectedPlanRow { report_identity: 7u64, req_id: 20u64 }
@@ -361,8 +353,7 @@ public machine test_package_wasm_dynamic_elf_and_stack_obligation(
     bufs: @mutable NaTestBufs
 )
     satisfies NativeArtifactTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. WebAssembly binary/component header validation & identity digest.
     let mod_hdr: [u8; 8] = [0x00u8, 0x61u8, 0x73u8, 0x6du8, 0x01u8, 0x00u8, 0x00u8, 0x00u8];
     let comp_hdr: [u8; 8] = [0x00u8, 0x61u8, 0x73u8, 0x6du8, 0x0du8, 0x00u8, 0x01u8, 0x00u8];
@@ -467,8 +458,7 @@ public machine test_native_artifact_stage04_pipeline(
     bufs: @mutable NaTestBufs
 )
     satisfies NativeArtifactTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let scalars: [|abi_val|::ScalarParamRow; 1] = [|abi_val|::ScalarParamRow { value_id: 1u64, scalar_type_tag: 2u64 }];
     let result_row: |abi_val|::ScalarParamRow = |abi_val|::ScalarParamRow { value_id: 9u64, scalar_type_tag: 2u64 };
     let structurals: [|abi_val|::StructuralParamRow; 0] = [];
@@ -593,8 +583,7 @@ public machine test_alpha_tape_admission_identity_and_hex(
     bufs: @mutable NaTestBufs
 )
     satisfies NativeArtifactTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let fname: [u8; 18] = |alpha_art|::alpha_tape_file_name();
     let exp_fname: [u8; 18] = "omega-program.tape";
     require_ok(fname[0u64] == exp_fname[0u64] && fname[17u64] == exp_fname[17u64]);
@@ -653,8 +642,7 @@ public machine test_hosted_builtin_catalog_width_bounds_and_custody_validation(
     bufs: @mutable NaTestBufs
 )
     satisfies NativeArtifactTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Closed catalog lookup and target support rules (`hosted_builtins.rs`).
     let exit_entry: |hbsi|::HostedBuiltinCatalogEntry = |hbsi|::lookup_hosted_builtin_settlement(true, 1u8, true);
     let write_entry: |hbsi|::HostedBuiltinCatalogEntry = |hbsi|::lookup_hosted_builtin_settlement(true, 3u8, true);
@@ -791,8 +779,7 @@ public machine test_settlement_identity_blake3_domains_and_custody_hashing(
     bufs: @mutable NaTestBufs
 )
     satisfies NativeArtifactTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable occ_id: [u8; 32];
     mutable plan_id: [u8; 32];
     occ_id[0u64] = 0x11u8;
@@ -956,8 +943,7 @@ public machine test_provider_settlement_inplace_realizations_and_byte_custody(
     bufs: @mutable NaTestBufs
 )
     satisfies NativeArtifactTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let fn_bytes: [u8; 8] = [0x01u8, 0x02u8, 0xb0u8, 0x41u8, 0xe6u8, 0x80u8, 0x03u8, 0x04u8];
     let obj_bytes: [u8; 12] = [
         0x00u8,
@@ -1084,8 +1070,7 @@ public machine test_admitted_provider_v4_and_v7_settlement_identities(
     bufs: @mutable NaTestBufs
 )
     satisfies NativeArtifactTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable occ_id: [u8; 32];
     mutable plan_id: [u8; 32];
     mutable contrib_id: [u8; 32];
@@ -1227,8 +1212,7 @@ public machine test_foreign_call_custody_digest_v4_variants(
     bufs: @mutable NaTestBufs
 )
     satisfies NativeArtifactTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let target_x86: |hbsi|::TargetIdentityDescriptor = |hbsi|::TargetIdentityDescriptor {
         architecture: |hbsi|::ARCH_X86_64,
         object_format: |hbsi|::OBJ_ELF,
@@ -1309,8 +1293,7 @@ public machine test_derive_native_artifact_identity_v20(
     bufs: @mutable NaTestBufs
 )
     satisfies NativeArtifactTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable d_term: [u8; 32];
     mutable d_sym: [u8; 32];
     mutable d_scope: [u8; 32];
@@ -1599,8 +1582,7 @@ public machine test_selected_provider_plan_and_native_foreign_indices(
     _bufs: @mutable NaTestBufs
 )
     satisfies NativeArtifactTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Pool: "req.a"(0..5) "req.b"(5..10) "req.c"(10..15) "req.d"(15..20)
     //       "req.e"(20..25) "req.shared"(25..35) "req.missing"(35..46)
     let pool: [u8; 46] = "req.areq.breq.creq.dreq.ereq.sharedreq.missing";
@@ -1746,8 +1728,7 @@ public machine test_provider_execution_rejoin_fixed_compiler_and_native(
     _bufs: @mutable NaTestBufs
 )
     satisfies NativeArtifactTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let pool: [u8; 10] = "prim.exit!";
     let sp_prim: |pe|::ReqSpan = |pe|::ReqSpan { start: 0u64, len: 9u64 };
 
@@ -1868,8 +1849,7 @@ public machine test_replay_provider_executions_end_to_end(
     _bufs: @mutable NaTestBufs
 )
     satisfies NativeArtifactTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Pool: "req.a"(0..5) "req.b"(5..10) "req.b.sel"(10..19) "req.c"(19..24) "req.exit"(24..32)
     let pool: [u8; 32] = "req.areq.breq.b.selreq.creq.exit";
     let sp_a: |pe|::ReqSpan = |pe|::ReqSpan { start: 0u64, len: 5u64 };
@@ -2190,8 +2170,7 @@ public machine test_component_description_facts_derivation_and_dedup(
     bufs: @mutable NaTestBufs
 )
     satisfies NativeArtifactTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let called: [u64; 2] = [100u64, 200u64];
     let candidates: [|cd|::ProviderCandidateRow; 1] = [|cd|::ProviderCandidateRow { source_requirement_id: 300u64, provider_type_id: 77u64 }];
 
@@ -2297,8 +2276,7 @@ public machine test_component_product_admission_and_publication_receipt(
     bufs: @mutable NaTestBufs
 )
     satisfies NativeArtifactTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_u64: [u64; 0] = [];
     let empty_cands: [|cd|::ProviderCandidateRow; 0] = [];
     let empty_plans: [|cd|::SelectedPlanInput; 0] = [];
@@ -2419,8 +2397,7 @@ public machine test_fragment_object_and_cohort_publication(
     _bufs: @mutable NaTestBufs
 )
     satisfies NativeArtifactTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Cohort fragment publication positive + negative twins.
     mutable cohort: |frp|::CohortFragmentPublishInput = |frp|::CohortFragmentPublishInput {
         has_program_entry: false,
@@ -2540,8 +2517,7 @@ public machine test_executable_dynamic_elf_and_wasm_publication_receipts(
     bufs: @mutable NaTestBufs
 )
     satisfies NativeArtifactTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Local filename validator positive + negative twins.
     let f_ok: [u8; 7] = "app.bin";
     let f_empty: [u8; 0] = [];
@@ -2686,8 +2662,7 @@ public machine test_macos_package_publication_plist_tree_and_receipt_binding(
     bufs: @mutable NaTestBufs
 )
     satisfies NativeArtifactTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let app_name: [u8; 7] = "DemoApp";
     let app_id: [u8; 17] = "org.omega.demoapp";
     let wrong_id: [u8; 17] = "org.omega.otherap";
@@ -2919,8 +2894,7 @@ public machine test_mixed_structural_scalar_and_boundary_coverage_digests(
     bufs: @mutable NaTestBufs
 )
     satisfies NativeArtifactTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let sc0: |abi_val|::ScalarParamRow = |abi_val|::ScalarParamRow { value_id: 1u64, scalar_type_tag: 7u64 };
     let sc_res: |abi_val|::ScalarParamRow = |abi_val|::ScalarParamRow { value_id: 2u64, scalar_type_tag: 7u64 };
     let st0: |abi_val|::StructuralParamRow = |abi_val|::StructuralParamRow {
@@ -3201,8 +3175,7 @@ public machine test_external_requirement_validation_admission_and_retained_repla
     bufs: @mutable NaTestBufs
 )
     satisfies NativeArtifactTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Pool: "reqA" (0..4), "reqB" (4..8), "selA" (8..12), "selB" (12..16), "altA" (16..20)
     let pool: [u8; 20] = [
         114u8,
@@ -3494,8 +3467,7 @@ public machine test_wired_all_native_artifact_direct_modules(
     bufs: @mutable NaTestBufs
 )
     satisfies NativeArtifactTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. alpha + publication_and_identities + artifact_identity_v20
     let tape_name: [u8; 18] = |na|::na_alpha_tape_file_name();
     require_ok(tape_name[0u64] == 111u8);
@@ -3573,8 +3545,7 @@ machine encode_unbounded_layout_regions(
     i: u64
 )
     requires buf.length == 408u64 && i <= 24u64
-    terminates by 24u64 - i
-{
+    terminates by 24u64 - i {
     transition i < 24u64 {
         true -> {
             // Non-overlapping 0x20-byte regions spaced by 0x40 starting at 0x10000.
@@ -3593,8 +3564,7 @@ machine fill_unbounded_seal_entries(
     i: u64
 )
     requires src.length == 48u64 && i <= 48u64
-    terminates by 48u64 - i
-{
+    terminates by 48u64 - i {
     transition i < 48u64 {
         true -> {
             mutable dig: [u8; 32];
@@ -3616,8 +3586,7 @@ public machine test_unbounded_runtime_layout_and_sealed_provider_slices(
     bufs: @mutable NaTestBufs
 )
     satisfies NativeArtifactTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Runtime code layout with 24 regions (> MAX_LAYOUT_REGIONS = 16).
     // Header at offset 0 (24 bytes) + 24 * 16 = 408 bytes total.
     // Text at [0x10000, 0x11000), Data at 0x20000, entry inside region #20 (0x10508).
@@ -3724,8 +3693,7 @@ machine fill_reverse_called_reqs(
     slot_index: u64
 )
     requires called.length <= 1000u64 && slot_index <= called.length
-    terminates by called.length - slot_index
-{
+    terminates by called.length - slot_index {
     transition slot_index < called.length {
         false -> {},
         true -> {
@@ -3740,8 +3708,7 @@ machine fill_reverse_plan_reqs(
     slot_index: u64
 )
     requires plan_reqs.length <= 1000u64 && slot_index <= plan_reqs.length
-    terminates by plan_reqs.length - slot_index
-{
+    terminates by plan_reqs.length - slot_index {
     transition slot_index < plan_reqs.length {
         false -> {},
         true -> {
@@ -3757,8 +3724,7 @@ machine fill_reverse_reg_accesses(
     slot_index: u64
 )
     requires accesses.length <= 1000u64 && slot_index <= accesses.length
-    terminates by accesses.length - slot_index
-{
+    terminates by accesses.length - slot_index {
     transition slot_index < accesses.length {
         false -> {},
         true -> {
@@ -3778,8 +3744,7 @@ machine fill_reverse_custody_rows(
     slot_index: u64
 )
     requires custody.length <= 1000u64 && slot_index <= custody.length
-    terminates by custody.length - slot_index
-{
+    terminates by custody.length - slot_index {
     transition slot_index < custody.length {
         false -> {},
         true -> {
@@ -3797,8 +3762,7 @@ public machine test_component_description_heapsort_large_tables(
     bufs: @mutable NaTestBufs
 )
     satisfies NativeArtifactTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 48 called requirements in reverse order (480, 470, ..., 10):
     // 16 sealed by Plan 0 (10..160 via 32 duplicate reverse entries) + 32 unsealed imports (170..480).
     mutable called: [u64; 48];
@@ -3877,8 +3841,7 @@ public machine test_sealed_provider_table_stable_heapsort_with_scratch(
     bufs: @mutable NaTestBufs
 )
     satisfies NativeArtifactTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let src: [|pi|::SealedProviderEntry; 6] = [
         |pi|::SealedProviderEntry { req_hash: 300u64, plan_digest: pe_digest(0x31u8) },
         |pi|::SealedProviderEntry { req_hash: 100u64, plan_digest: pe_digest(0x11u8) },
@@ -3908,8 +3871,7 @@ machine init_reversed_occurrences_loop(
     idx: u64
 )
     requires expected.length == 150u64 && children.length == 150u64 && seen.length == 150u64 && idx <= 150u64
-    terminates by 150u64 - idx
-{
+    terminates by 150u64 - idx {
     transition idx < 150u64 {
         false -> {},
         true -> {
@@ -3934,8 +3896,7 @@ machine init_sorted_4200_occurrences_loop(
     idx: u64
 )
     requires expected.length == 4200u64 && children.length == 4200u64 && seen.length == 4200u64 && idx <= 4200u64
-    terminates by 4200u64 - idx
-{
+    terminates by 4200u64 - idx {
     transition idx < 4200u64 {
         false -> {},
         true -> {
@@ -3957,8 +3918,7 @@ machine init_200_plans_loop(
     idx: u64
 )
     requires plans.length == 200u64 && idx <= 200u64
-    terminates by 200u64 - idx
-{
+    terminates by 200u64 - idx {
     transition idx < 200u64 {
         false -> {},
         true -> {
@@ -3977,8 +3937,7 @@ machine init_100_reports_loop(
     idx: u64
 )
     requires reported.length == 100u64 && required.length == 100u64 && idx <= 100u64
-    terminates by 100u64 - idx
-{
+    terminates by 100u64 - idx {
     transition idx < 100u64 {
         false -> {},
         true -> {
@@ -4002,8 +3961,7 @@ public machine test_evidence_indexed_child_coordinates_and_bsearch_reports(
     bufs: @mutable NaTestBufs
 )
     satisfies NativeArtifactTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 150 reverse-ordered occurrences: parity between indexed and direct validators (with dirty seen scratch).
     mutable rev_expected: [|ev|::PhysicalOccurrence; 150];
     mutable rev_children: [|ev|::PhysicalChildCoord; 150];

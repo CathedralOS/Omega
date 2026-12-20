@@ -49,6 +49,7 @@ public machine storage_import(
         true -> roots.import_count,
         false -> find(source, roots, parent, generation, 0, roots.import_count)
     }
+
     machine find(
         source: @[u8],
         roots: @|parser|::ParsedRootItems,
@@ -58,8 +59,7 @@ public machine storage_import(
         found: u64
     ) -> u64
         requires index <= roots.import_count && roots.import_count <= roots.imports.length
-        terminates by roots.import_count - index
-    {
+        terminates by roots.import_count - index {
         transition {
             index == roots.import_count -> found,
             _ -> {
@@ -92,8 +92,7 @@ public machine project_parent(
     import_index: u64,
     page: @mutable Page
 ) -> bool
-    crashes? Trap
-{
+    crashes? Trap {
     clear(page);
     let file: |bundled|::BundledFileResult = |bundled|::bundled_file_from_core_relative_path(core_path);
     transition {
@@ -172,8 +171,7 @@ machine index_declarations(
     selected: u32
 ) -> u32
     requires index <= roots.count
-    terminates by roots.count - index
-{
+    terminates by roots.count - index {
     transition {
         index == roots.count -> selected,
         index >= roots.items.length || index > 4294967295 -> 0,

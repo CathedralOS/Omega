@@ -72,8 +72,7 @@ public machine classify_rotate_policy_helper(
     result_ty: u8,
     result_count: u64
 ) -> RotateOp
-    requires op_count <= ops.length
-{
+    requires op_count <= ops.length {
     transition op_count != 12u64 || param_count != 2u64 || result_count != 1u64 {
         true -> rotate_op_none(),
         _ -> {
@@ -105,8 +104,7 @@ public machine lookup_rotate_op(
     helpers: @[RotateOp],
     helper_count: u64
 ) -> RotateOp
-    requires helper_count <= helpers.length
-{
+    requires helper_count <= helpers.length {
     transition op.kind == |am|::OP_CALL {
         true -> {
             transition op.imm_u32 >= imported {
@@ -131,8 +129,7 @@ machine find_local_def_loop(
 ) -> u64
     requires pos <= region.length
     ensures result <= pos
-    terminates by pos
-{
+    terminates by pos {
     transition pos == 0u64 {
         true -> 0u64,
         _ -> {
@@ -152,8 +149,7 @@ machine find_local_def(
     local: u32
 ) -> LocalValue
     requires end <= region.length
-    ensures result.definition <= end
-{
+    ensures result.definition <= end {
     let def_pos: u64 = find_local_def_loop(region, end, local);
     LocalValue { local: local, definition: def_pos }
 }
@@ -165,8 +161,7 @@ machine trace_copy_origin(
 ) -> LocalValue
     requires def_pos <= region.length
     ensures result.definition <= region.length
-    terminates by def_pos
-{
+    terminates by def_pos {
     transition def_pos < 2u64 {
         true -> LocalValue { local: local, definition: def_pos },
         _ -> {
@@ -188,8 +183,7 @@ machine resolve_local_literal(
     local: u32,
     def_pos: u64
 ) -> OptLiteral
-    requires def_pos <= region.length
-{
+    requires def_pos <= region.length {
     let orig: LocalValue = trace_copy_origin(region, local, def_pos);
     transition orig.definition < 2u64 || orig.definition > region.length {
         true -> OptLiteral { found: false, value: 0u64 },
@@ -222,8 +216,7 @@ machine are_complementary_counts(
     count: LocalValue,
     other: LocalValue
 ) -> bool
-    requires count.definition <= region.length && other.definition <= region.length && width <= 64u32
-{
+    requires count.definition <= region.length && other.definition <= region.length && width <= 64u32 {
     let limit: u64 = width as u64;
     let first_lit: OptLiteral = resolve_local_literal(region, count.local, count.definition);
     let second_lit: OptLiteral = resolve_local_literal(region, other.local, other.definition);
@@ -266,8 +259,7 @@ machine match_shift(
 ) -> MatchedShift
     requires helper_count <= helpers.length
     ensures !result.found
-        || (region.length >= 4u64 && result.start <= region.length - 4u64 && result.source.definition <= region.length && result.count.definition <= region.length)
-{
+        || (region.length >= 4u64 && result.start <= region.length - 4u64 && result.source.definition <= region.length && result.count.definition <= region.length) {
     let empty_val: LocalValue = LocalValue { local: 0u32, definition: 0u64 };
     let none_shift: MatchedShift = MatchedShift {
         found: false,
@@ -319,8 +311,7 @@ machine straight_line_loop(
 ) -> u64
     requires lower <= start && start <= ops.length
     ensures result >= lower && result <= start
-    terminates by start - lower
-{
+    terminates by start - lower {
     transition start <= lower {
         true -> start,
         _ -> {
@@ -344,8 +335,7 @@ public machine straight_line_start(
     end: u64
 ) -> u64
     requires end <= ops.length
-    ensures result <= end
-{
+    ensures result <= end {
     let lower: u64 = match end > 48u64 {
         true -> end - 48u64,
         _ -> 0u64
@@ -381,8 +371,7 @@ machine select_rotate_pair(
     helper_count: u64
 ) -> MatchedRotate
     requires helper_count <= helpers.length && (width == 32u32 || width == 64u32)
-    ensures !result.found || (region.length >= 4u64 && result.direct.start <= region.length - 4u64 && result.other.start <= region.length - 4u64)
-{
+    ensures !result.found || (region.length >= 4u64 && result.direct.start <= region.length - 4u64 && result.other.start <= region.length - 4u64) {
     let empty_val: LocalValue = LocalValue { local: 0u32, definition: 0u64 };
     let none_shift: MatchedShift = MatchedShift {
         found: false,
@@ -440,8 +429,7 @@ machine zero_u8_loop(
     count: u64
 )
     requires count <= buf.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx >= count {
         true -> {},
         _ -> {
@@ -457,8 +445,7 @@ machine zero_bool_loop(
     count: u64
 )
     requires count <= buf.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx >= count {
         true -> {},
         _ -> {
@@ -476,8 +463,7 @@ machine count_reads_loop(
     read_counts: @mutable [u8]
 )
     requires op_count <= ops.length && idx <= op_count && (local_count as u64) <= read_counts.length
-    terminates by op_count - idx
-{
+    terminates by op_count - idx {
     transition idx >= op_count {
         true -> {},
         _ -> {
@@ -502,8 +488,7 @@ machine mark_four_removed(
     removed_mask: @mutable [bool],
     start: u64
 )
-    requires removed_mask.length >= 4u64 && start <= removed_mask.length - 4u64
-{
+    requires removed_mask.length >= 4u64 && start <= removed_mask.length - 4u64 {
     removed_mask[start] = true;
     removed_mask[start + 1u64] = true;
     removed_mask[start + 2u64] = true;
@@ -527,8 +512,7 @@ machine rewrite_rotates_loop(
         && idx <= op_count
         && (local_count as u64) <= read_counts.length
         && helper_count <= helpers.length
-    terminates by op_count - idx
-{
+    terminates by op_count - idx {
     transition idx >= op_count {
         true -> any_removed,
         _ -> {
@@ -673,8 +657,7 @@ machine compact_unmasked_loop(
 ) -> u64
     requires op_count <= ops.length && op_count <= removed_mask.length && read_idx <= op_count && written <= read_idx
     ensures result <= op_count
-    terminates by op_count - read_idx
-{
+    terminates by op_count - read_idx {
     transition read_idx >= op_count {
         true -> written,
         _ -> {
@@ -705,8 +688,7 @@ public machine select_rotates_in_place(
     requires op_count <= removed_mask.length
     requires (local_count as u64) <= read_counts.length
     requires helper_count <= helpers.length
-    ensures result <= op_count
-{
+    ensures result <= op_count {
     transition op_count < 3u64 {
         true -> op_count,
         _ -> {

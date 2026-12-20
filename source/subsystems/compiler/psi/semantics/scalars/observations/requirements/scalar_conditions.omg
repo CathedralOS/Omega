@@ -59,8 +59,7 @@ machine find_callable_decl_step(
 ) -> u64
     requires idx <= len
     requires len <= bindings.length
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx == len {
         true -> bindings.length,
         false -> {
@@ -85,8 +84,7 @@ machine validate_provider_edges_step(
     requires bindings_len <= bindings.length
     requires idx <= providers_len
     requires providers_len <= providers.length
-    terminates by providers_len - idx
-{
+    terminates by providers_len - idx {
     transition idx == providers_len {
         true -> SC_OK,
         false -> {
@@ -118,8 +116,7 @@ machine map_provider_edges_step(
     requires idx <= providers_len
     requires providers_len <= providers.length
     requires providers_len <= out.length
-    terminates by providers_len - idx
-{
+    terminates by providers_len - idx {
     transition idx == providers_len {
         true -> SC_OK,
         false -> {
@@ -154,8 +151,7 @@ public machine resolve_proof_provider_edges(
     out: @mutable [ProofProviderEdgeRow]
 ) -> u8
     requires bindings_len <= bindings.length
-    requires providers_len <= providers.length
-{
+    requires providers_len <= providers.length {
     transition providers_len <= out.length {
         false -> SC_ERR_CAPACITY,
         true -> {
@@ -178,8 +174,7 @@ machine validate_obs_range_step(
     requires idx <= end
     requires end <= obs.length
     requires out_len <= capacity
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx == end {
         true -> CollectCountResult { status: SC_OK, count: out_len, target_dep_count: 0u64 },
         false -> {
@@ -218,8 +213,7 @@ machine validate_ranges_step(
     requires idx <= ranges_len
     requires ranges_len <= ranges.length
     requires out_len <= capacity
-    terminates by ranges_len - idx
-{
+    terminates by ranges_len - idx {
     transition idx == ranges_len {
         true -> CollectCountResult { status: SC_OK, count: out_len, target_dep_count: target_dep },
         false -> {
@@ -274,8 +268,7 @@ machine validate_completions_step(
     requires idx <= comps_len
     requires comps_len <= comps.length
     requires out_len <= capacity
-    terminates by comps_len - idx
-{
+    terminates by comps_len - idx {
     transition idx == comps_len {
         true -> CollectCountResult { status: SC_OK, count: out_len, target_dep_count: target_dep },
         false -> {
@@ -307,8 +300,7 @@ machine collect_obs_range_step(
     requires idx <= end
     requires end <= obs.length
     requires out_len <= out_apps.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx == end {
         true -> CollectCountResult { status: SC_OK, count: out_len, target_dep_count: 0u64 },
         false -> {
@@ -350,8 +342,7 @@ machine collect_ranges_step(
     requires idx <= ranges_len
     requires ranges_len <= ranges.length
     requires out_len <= out_apps.length
-    terminates by ranges_len - idx
-{
+    terminates by ranges_len - idx {
     transition idx == ranges_len {
         true -> CollectCountResult { status: SC_OK, count: out_len, target_dep_count: target_dep },
         false -> {
@@ -405,8 +396,7 @@ machine collect_completions_step(
     requires idx <= comps_len
     requires comps_len <= comps.length
     requires out_len <= out_apps.length
-    terminates by comps_len - idx
-{
+    terminates by comps_len - idx {
     transition idx == comps_len {
         true -> CollectCountResult { status: SC_OK, count: out_len, target_dep_count: target_dep },
         false -> {
@@ -441,8 +431,7 @@ public machine collect_condition_applications(
     out_apps: @mutable [u32]
 ) -> CollectCountResult
     requires ranges_len <= ranges.length
-    requires comps_len <= comps.length
-{
+    requires comps_len <= comps.length {
     let v1: CollectCountResult = validate_ranges_step(ranges, 0u64, ranges_len, obs, out_apps.length, 0u64, 0u64);
     transition v1.status != SC_OK {
         true -> CollectCountResult { status: v1.status, count: 0u64, target_dep_count: 0u64 },

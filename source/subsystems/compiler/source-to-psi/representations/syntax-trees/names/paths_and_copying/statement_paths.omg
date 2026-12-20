@@ -34,8 +34,7 @@ machine receiver_path(
     member_count: u64
 ) -> ReceiverPath
     requires member_count <= nodes.length
-    terminates by nodes.length - member_count
-{
+    terminates by nodes.length - member_count {
     let slot: u64 = receiver as u64;
     transition {
         receiver == 0u32 -> ReceiverPath { valid: true, member_count: member_count, .. },
@@ -64,8 +63,7 @@ public machine expression_identifier_path(
     root_expr: u32,
     output: @mutable [u32]
 ) -> PathExtractResult
-    ensures result.len <= output.length
-{
+    ensures result.len <= output.length {
     let path: ReceiverPath = receiver_path(nodes, root_expr, 0u64);
     transition {
         !path.valid || path.base_start > base_members.length || path.base_len > output.length -> PathExtractResult { .. },
@@ -91,8 +89,7 @@ public machine expression_identifier_path(
         remaining: u64
     ) -> bool
         requires remaining <= end && end <= output.length
-        terminates by remaining
-    {
+        terminates by remaining {
         let slot: u64 = receiver as u64;
         transition {
             remaining == 0u64 -> true,
@@ -112,8 +109,7 @@ public machine expression_identifier_path(
         index: u64
     )
         requires index <= base.length && base.length <= output.length
-        terminates by base.length - index
-    {
+        terminates by base.length - index {
         transition index < base.length {
             true -> {
                 output[index] = base[index];

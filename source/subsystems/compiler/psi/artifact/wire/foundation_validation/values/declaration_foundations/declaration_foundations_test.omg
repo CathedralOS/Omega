@@ -16,8 +16,7 @@ machine assert_eq_u32(
     actual: u32,
     expected: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match actual == expected {
         true -> {},
         false -> {
@@ -69,8 +68,7 @@ machine make_boundary(
 
 public machine test_domains_and_services()
     satisfies DeclarationFoundationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let known_types: [u64; 2] = [10u64, 20u64];
     let good_routes: [|df|::IssuerRoute; 2] = [
         |df|::IssuerRoute {
@@ -180,8 +178,7 @@ public machine test_domains_and_services()
 
 public machine test_boundary_and_provider()
     satisfies DeclarationFoundationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let known_types: [u64; 2] = [10u64, 20u64];
     let domains: [|df|::DomainDecl; 1] = [|df|::DomainDecl { id: 100u64, carrier: 10u64, prereqs_well_formed: true, complete_predicate_theory: false, closure_complete: true, has_predicate: false, predicate_closed: true, route_start: 0u64, route_count: 0u64, }];
     let services: [|svc|::ServiceDeclarationRow; 1] = [|svc|::ServiceDeclarationRow { service_id: 1u64, parents_start: 0u64, parents_count: 0u64,.. }];
@@ -471,8 +468,7 @@ public machine test_boundary_and_provider()
 
 public machine test_service_graph_precedes_root_reach()
     satisfies DeclarationFoundationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable services: [|svc|::ServiceDeclarationRow; 3] = [
         |svc|::ServiceDeclarationRow { service_id: 2, parents_start: 0, parents_count: 1, .. },
         |svc|::ServiceDeclarationRow { service_id: 7, parents_start: 2, parents_count: 1, .. },
@@ -512,8 +508,7 @@ machine assert_entry(
     actual: u64,
     expected: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match actual == expected {
         true -> {},
         false -> {
@@ -524,8 +519,7 @@ machine assert_entry(
 
 public machine test_program_entry_uses_only_one_live_target()
     satisfies DeclarationFoundationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let names: @[u8] = "linux_arm64linux_x86_64";
     mutable tables: |catalog|::ModuleCatalogTables;
     mutable counts: |catalog|::ModuleSectionCounts = |catalog|::ModuleSectionCounts { program_entry_contract_count: 2, .. };
@@ -559,8 +553,7 @@ public machine test_program_entry_uses_only_one_live_target()
 
 public machine test_program_entry_requires_one_callable_policy()
     satisfies DeclarationFoundationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Target, followed by a successful policy instance for application 7,
     // declaration 8, machine 1 and the two ABI signature IDs 9 and 10.
     // The proof rows bind declaration 4 to machine 2 and 8 to machine 1.

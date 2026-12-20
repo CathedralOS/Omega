@@ -517,8 +517,7 @@ public machine arena_push_node(
     arena_length: u64,
     node: LawTermNode
 ) -> TermWriteResult
-    ensures result.next_length <= nodes.length
-{
+    ensures result.next_length <= nodes.length {
     match arena_length < nodes.length {
         false -> TermWriteResult { handle: NO_TERM, next_length: nodes.length, ok: false },
         true -> {
@@ -544,8 +543,7 @@ machine arena_apply_arguments_step(
     requires argument_count <= arguments.length
     requires argument_index <= argument_count
     ensures result.next_length <= nodes.length
-    terminates by argument_count - argument_index
-{
+    terminates by argument_count - argument_index {
     transition argument_index < argument_count {
         false -> TermWriteResult { handle: function_handle, next_length: arena_length, ok: true },
         true -> {
@@ -566,8 +564,7 @@ public machine arena_apply_arguments(
     arguments: @[u64],
     argument_count: u64
 ) -> TermWriteResult
-    ensures result.next_length <= nodes.length
-{
+    ensures result.next_length <= nodes.length {
     match arena_length <= nodes.length && argument_count <= arguments.length {
         false -> TermWriteResult { handle: NO_TERM, next_length: nodes.length, ok: false },
         true -> arena_apply_arguments_step(nodes, arena_length, function_handle, arguments, argument_count, 0u64)
@@ -582,8 +579,7 @@ machine arena_apply_snd_step(
 ) -> TermWriteResult
     requires arena_length <= nodes.length
     ensures result.next_length <= nodes.length
-    terminates by remaining_projections
-{
+    terminates by remaining_projections {
     transition remaining_projections == 0u64 {
         true -> TermWriteResult { handle: current_handle, next_length: arena_length, ok: true },
         false -> {
@@ -604,8 +600,7 @@ public machine arena_tuple_component(
     component_index: u64,
     component_count: u64
 ) -> TermWriteResult
-    ensures result.next_length <= nodes.length
-{
+    ensures result.next_length <= nodes.length {
     match arena_length <= nodes.length && component_index < component_count {
         false -> TermWriteResult { handle: NO_TERM, next_length: nodes.length, ok: false },
         true -> {
@@ -633,8 +628,7 @@ machine arena_wrap_binders_reverse_step(
     requires arena_length <= nodes.length
     requires remaining_domains <= domains.length
     ensures result.next_length <= nodes.length
-    terminates by remaining_domains
-{
+    terminates by remaining_domains {
     transition remaining_domains == 0u64 {
         true -> TermWriteResult { handle: current_body, next_length: arena_length, ok: true },
         false -> {
@@ -656,8 +650,7 @@ public machine arena_wrap_lambdas_reverse(
     domains: @[u64],
     domain_count: u64
 ) -> TermWriteResult
-    ensures result.next_length <= nodes.length
-{
+    ensures result.next_length <= nodes.length {
     match arena_length <= nodes.length && domain_count <= domains.length {
         false -> TermWriteResult { handle: NO_TERM, next_length: nodes.length, ok: false },
         true -> arena_wrap_binders_reverse_step(nodes, arena_length, TERM_LAMBDA, body_handle, domains, domain_count)
@@ -671,8 +664,7 @@ public machine arena_wrap_pis_reverse(
     domains: @[u64],
     domain_count: u64
 ) -> TermWriteResult
-    ensures result.next_length <= nodes.length
-{
+    ensures result.next_length <= nodes.length {
     match arena_length <= nodes.length && domain_count <= domains.length {
         false -> TermWriteResult { handle: NO_TERM, next_length: nodes.length, ok: false },
         true -> arena_wrap_binders_reverse_step(nodes, arena_length, TERM_PI, codomain_handle, domains, domain_count)
@@ -686,8 +678,7 @@ public machine arena_build_sigma_tuple(
     items: @[u64],
     item_count: u64
 ) -> TermWriteResult
-    ensures result.next_length <= nodes.length
-{
+    ensures result.next_length <= nodes.length {
     match arena_length <= nodes.length && item_count > 0u64 && item_count <= items.length {
         false -> TermWriteResult { handle: NO_TERM, next_length: nodes.length, ok: false },
         true -> {
@@ -705,8 +696,7 @@ machine reverse_u64_slice_step(
 ) -> bool
     requires right_index < values.length
     requires left_index <= right_index
-    terminates by right_index - left_index
-{
+    terminates by right_index - left_index {
     transition left_index < right_index {
         false -> true,
         true -> {
@@ -732,8 +722,7 @@ machine arena_spine_step(
 ) -> SpineResult
     requires arena_length <= nodes.length
     requires argument_count <= arguments_out.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition remaining_steps == 0u64 {
         true -> SpineResult {
                 head_handle: current_handle,
@@ -861,8 +850,7 @@ machine arena_terms_equal_shifted_step(
 ) -> bool
     requires arena_length <= nodes.length
     requires stack_length <= work_stack.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition stack_length == 0u64 {
         true -> true,
         false ->
@@ -1088,8 +1076,7 @@ machine term_walk_step(
     requires actual_count <= actuals.length
     requires stack_length <= walk_stack.length
     ensures result.next_length <= nodes.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition stack_length == 0u64 {
         true -> TermWriteResult { handle: last_result, next_length: arena_length, ok: true },
         false ->
@@ -1622,8 +1609,7 @@ public machine arena_shift(
     walk_stack: @mutable [TermWalkFrame],
     eq_scratch: @mutable [EqWorkItem]
 ) -> TermWriteResult
-    ensures result.next_length <= nodes.length
-{
+    ensures result.next_length <= nodes.length {
     match arena_length <= nodes.length && term_handle < arena_length {
         false -> TermWriteResult { handle: NO_TERM, next_length: nodes.length, ok: false },
         true ->
@@ -1661,8 +1647,7 @@ public machine arena_instantiate(
     walk_stack: @mutable [TermWalkFrame],
     eq_scratch: @mutable [EqWorkItem]
 ) -> TermWriteResult
-    ensures result.next_length <= nodes.length
-{
+    ensures result.next_length <= nodes.length {
     match arena_length <= nodes.length && term_handle < arena_length {
         false -> TermWriteResult { handle: NO_TERM, next_length: nodes.length, ok: false },
         true ->
@@ -1698,8 +1683,7 @@ public machine arena_abstract_term(
     walk_stack: @mutable [TermWalkFrame],
     eq_scratch: @mutable [EqWorkItem]
 ) -> TermWriteResult
-    ensures result.next_length <= nodes.length
-{
+    ensures result.next_length <= nodes.length {
     match arena_length <= nodes.length && walk_stack.length > 0u64 {
         false -> TermWriteResult { handle: NO_TERM, next_length: nodes.length, ok: false },
         true -> {
@@ -1786,8 +1770,7 @@ machine partition_integer_hypotheses_step(
     requires hypothesis_count <= hypotheses.length
     requires hypothesis_index <= hypothesis_count
     requires about_count <= about_indices_out.length
-    terminates by hypothesis_count - hypothesis_index
-{
+    terminates by hypothesis_count - hypothesis_index {
     transition hypothesis_index < hypothesis_count {
         false -> HypothesisPartitionResult {
                 about_count: about_count,
@@ -1872,8 +1855,7 @@ machine build_filtered_argument_variables_step(
     requires about_count <= arguments_out.length
     requires about_index <= about_count
     ensures result.next_length <= nodes.length
-    terminates by about_count - about_index
-{
+    terminates by about_count - about_index {
     transition about_index < about_count {
         false -> TermWriteResult { handle: about_count, next_length: arena_length, ok: true },
         true -> {
@@ -1922,8 +1904,7 @@ public machine wrap_filtered_integer_proof(
     walk_stack: @mutable [TermWalkFrame],
     eq_scratch: @mutable [EqWorkItem]
 ) -> TermWriteResult
-    ensures result.next_length <= nodes.length
-{
+    ensures result.next_length <= nodes.length {
     match arena_length <= nodes.length && hypothesis_count <= hypotheses.length && about_count <= about_indices.length && about_count <= argument_scratch.length {
         false -> TermWriteResult { handle: NO_TERM, next_length: nodes.length, ok: false },
         true -> {
@@ -1972,8 +1953,7 @@ machine count_others_below_step(
     requires others_count <= others.length
     requires scan_index <= others_count
     requires found_count <= scan_index
-    terminates by others_count - scan_index
-{
+    terminates by others_count - scan_index {
     transition scan_index < others_count {
         false -> found_count,
         true ->
@@ -1992,8 +1972,7 @@ machine find_in_others_step(
 ) -> u64
     requires others_count <= others.length
     requires scan_index <= others_count
-    terminates by others_count - scan_index
-{
+    terminates by others_count - scan_index {
     transition scan_index < others_count {
         false -> NO_TERM,
         true ->
@@ -2027,8 +2006,7 @@ machine rename_frame_variables_step(
     requires upto <= frame_count
     requires entry_index <= upto
     ensures result.next_length <= nodes.length
-    terminates by upto - entry_index
-{
+    terminates by upto - entry_index {
     transition entry_index < upto {
         false -> TermWriteResult { handle: upto, next_length: arena_length, ok: true },
         true -> {
@@ -2152,8 +2130,7 @@ public machine rename_frame_variables(
     walk_stack: @mutable [TermWalkFrame],
     eq_scratch: @mutable [EqWorkItem]
 ) -> TermWriteResult
-    ensures result.next_length <= nodes.length
-{
+    ensures result.next_length <= nodes.length {
     match arena_length <= nodes.length && others_count <= others.length && upto <= actuals_out.length && upto <= frame_count {
         false -> TermWriteResult { handle: NO_TERM, next_length: nodes.length, ok: false },
         true -> {
@@ -2188,8 +2165,7 @@ machine copy_u64_slice_step(
     requires copy_count <= source.length
     requires copy_count <= destination.length
     requires copy_index <= copy_count
-    terminates by copy_count - copy_index
-{
+    terminates by copy_count - copy_index {
     transition copy_index < copy_count {
         false -> true,
         true -> {
@@ -2216,8 +2192,7 @@ machine append_shifted_premises_step(
     requires telescope_offset <= telescope_out.length
     requires premise_count <= telescope_out.length - telescope_offset
     ensures result.next_length <= nodes.length
-    terminates by premise_count - premise_index
-{
+    terminates by premise_count - premise_index {
     transition premise_index < premise_count {
         false -> TermWriteResult {
                 handle: telescope_offset + premise_count,
@@ -2259,8 +2234,7 @@ machine fill_descending_variables_step(
     requires item_count <= variables_out.length
     requires item_index <= item_count
     ensures result.next_length <= nodes.length
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_index < item_count {
         false -> TermWriteResult { handle: item_count, next_length: arena_length, ok: true },
         true ->
@@ -2395,8 +2369,7 @@ machine find_whnf_rule_step(
     term_handle: u64
 ) -> u64
     requires rule_index <= rules.length
-    terminates by rules.length - rule_index
-{
+    terminates by rules.length - rule_index {
     transition rule_index < rules.length {
         false -> NO_TERM,
         true ->
@@ -2414,8 +2387,7 @@ machine whnf_term_step(
     step_budget: u64
 ) -> WhnfResult
     requires steps_used <= step_budget
-    terminates by step_budget - steps_used
-{
+    terminates by step_budget - steps_used {
     let rewritten: u64 = find_whnf_rule_step(rules, 0u64, current_handle);
     transition rewritten == NO_TERM {
         true -> WhnfResult {
@@ -2457,8 +2429,7 @@ machine count_arrow_binders_step(
     requires arena_length <= nodes.length
     requires found_binders <= wanted_binders
     requires steps_used <= step_budget
-    terminates by remaining_peels
-{
+    terminates by remaining_peels {
     transition found_binders >= wanted_binders {
         true -> ArrowBindersResult {
                 found: found_binders,
@@ -2573,8 +2544,7 @@ machine project_constraint_arguments_step(
     requires constraint_count <= arguments_out.length
     requires constraint_index <= constraint_count
     ensures result.next_length <= nodes.length
-    terminates by constraint_count - constraint_index
-{
+    terminates by constraint_count - constraint_index {
     transition constraint_index < constraint_count {
         false -> TermWriteResult {
                 handle: constraint_count,
@@ -2617,8 +2587,7 @@ machine append_cited_child_variables_step(
     requires child_offset <= child_count
     requires argument_count <= arguments_out.length
     ensures result.next_length <= nodes.length
-    terminates by child_count - child_offset
-{
+    terminates by child_count - child_offset {
     transition child_offset < child_count {
         false -> TermWriteResult { handle: argument_count, next_length: arena_length, ok: true },
         true -> {
@@ -2681,8 +2650,7 @@ public machine build_family_case_lemma(
     child_count: u64,
     argument_scratch: @mutable [u64]
 ) -> TermWriteResult
-    ensures result.next_length <= nodes.length
-{
+    ensures result.next_length <= nodes.length {
     match arena_length <= nodes.length && constraint_count > 0u64 && constraint_count <= constraints.length && child_count <= child_theorems.length
             && child_start <= child_specs.length && child_count <= child_specs.length - child_start && constraint_count <= argument_scratch.length {
         false -> TermWriteResult { handle: NO_TERM, next_length: nodes.length, ok: false },
@@ -2776,8 +2744,7 @@ machine fill_unknown_constants_step(
     requires unknown_count <= unknowns_out.length
     requires unknown_index <= unknown_count
     ensures result.next_length <= nodes.length
-    terminates by unknown_count - unknown_index
-{
+    terminates by unknown_count - unknown_index {
     transition unknown_index < unknown_count {
         false -> TermWriteResult { handle: unknown_count, next_length: arena_length, ok: true },
         true ->
@@ -2816,8 +2783,7 @@ machine instantiate_slice_step(
     requires source_offset <= source_count
     requires source_count <= output_terms.length
     ensures result.next_length <= nodes.length
-    terminates by source_count - source_offset
-{
+    terminates by source_count - source_offset {
     transition source_offset < source_count {
         false -> TermWriteResult { handle: source_count, next_length: arena_length, ok: true },
         true -> {
@@ -2875,8 +2841,7 @@ machine instantiate_child_theorems_step(
     requires child_offset <= child_count
     requires child_count <= child_theorems_out.length
     ensures result.next_length <= nodes.length
-    terminates by child_count - child_offset
-{
+    terminates by child_count - child_offset {
     transition child_offset < child_count {
         false -> TermWriteResult { handle: child_count, next_length: arena_length, ok: true },
         true -> {
@@ -2999,8 +2964,7 @@ machine prove_family_cases_step(
     requires case_offset <= input.case_length
     requires input.case_length <= case_oracles.length
     requires input.case_length <= lemmas_out.length
-    terminates by input.case_length - case_offset
-{
+    terminates by input.case_length - case_offset {
     transition case_offset < input.case_length {
         false ->
             FamilyProofOutcome {
@@ -3356,8 +3320,7 @@ machine lookup_type_binding_step(
     term_handle: u64
 ) -> u64
     requires binding_index <= bindings.length
-    terminates by bindings.length - binding_index
-{
+    terminates by bindings.length - binding_index {
     transition binding_index < bindings.length {
         false -> NO_TERM,
         true ->
@@ -3388,8 +3351,7 @@ machine unwind_apply_for_type_step(
     requires arena_length <= nodes.length
     requires context_length <= context_domains.length
     requires applied_count <= 64u64
-    terminates by remaining_depth
-{
+    terminates by remaining_depth {
     transition remaining_depth == 0u64 {
         true -> ApplyHeadType { head_type_handle: NO_TERM, applied_count: applied_count },
         false -> {
@@ -3447,8 +3409,7 @@ machine peel_applied_pi_codomains_step(
     remaining_applications: u64
 ) -> u64
     requires arena_length <= nodes.length
-    terminates by remaining_applications
-{
+    terminates by remaining_applications {
     transition remaining_applications == 0u64 {
         true -> current_type,
         false -> {
@@ -3520,8 +3481,7 @@ machine find_first_strict_hypothesis_step(
     requires context_length <= context_domains.length
     requires hypothesis_count <= hypotheses.length
     requires scan_index <= hypothesis_count
-    terminates by hypothesis_count - scan_index
-{
+    terminates by hypothesis_count - scan_index {
     transition scan_index < hypothesis_count {
         false -> StrictHypothesisMatch {
                 hypothesis_position: 0u64,
@@ -3591,8 +3551,7 @@ machine shift_all_terms_in_place_step(
     requires term_count <= terms.length
     requires term_index <= term_count
     ensures result.next_length <= nodes.length
-    terminates by term_count - term_index
-{
+    terminates by term_count - term_index {
     transition term_index < term_count {
         false -> TermWriteResult { handle: term_count, next_length: arena_length, ok: true },
         true -> {
@@ -3625,8 +3584,7 @@ machine open_hypothesis_shift_step(
     requires read_index <= hypothesis_count
     requires write_index <= read_index
     ensures result.next_length <= nodes.length
-    terminates by hypothesis_count - read_index
-{
+    terminates by hypothesis_count - read_index {
     transition read_index < hypothesis_count {
         false -> {
             let pushed_variable: TermWriteResult = arena_push_node(nodes, arena_length, make_variable_node(0u64));
@@ -3701,8 +3659,7 @@ machine find_convertible_hypothesis_step(
     requires context_length <= context_domains.length
     requires hypothesis_count <= hypotheses.length
     requires scan_index <= hypothesis_count
-    terminates by hypothesis_count - scan_index
-{
+    terminates by hypothesis_count - scan_index {
     transition scan_index < hypothesis_count {
         false -> NO_TERM,
         true -> {
@@ -3741,8 +3698,7 @@ machine lookup_premise_search_step(
 ) -> PremiseSearchEntry
     requires arena_length <= nodes.length
     requires entry_index <= search_entries.length
-    terminates by search_entries.length - entry_index
-{
+    terminates by search_entries.length - entry_index {
     transition entry_index < search_entries.length {
         false ->
             PremiseSearchEntry {
@@ -3819,8 +3775,7 @@ machine pointwise_unwind_step(
     requires arena_length <= nodes.length
     requires remaining_wrappers <= wrappers.length
     ensures result.next_length <= nodes.length
-    terminates by remaining_wrappers
-{
+    terminates by remaining_wrappers {
     transition remaining_wrappers == 0u64 {
         true -> TermWriteResult { handle: current_proof, next_length: arena_length, ok: true },
         false -> {
@@ -3971,8 +3926,7 @@ machine pointwise_apply_premises_step(
     requires context_length <= context_domains.length
     requires hypothesis_count <= hypotheses.length
     requires wrapper_length <= wrappers.length
-    terminates by remaining_premises
-{
+    terminates by remaining_premises {
     transition remaining_premises == 0u64 {
         true ->
             make_pointwise_failure(
@@ -4161,8 +4115,7 @@ machine pointwise_peel_step(
     requires context_length <= context_domains.length
     requires hypothesis_count <= hypotheses.length
     requires wrapper_length <= wrappers.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition remaining_steps == 0u64 {
         true -> make_pointwise_failure(arena_length, opened_strict_count, introduced_binder_count, 0u64, |judg|::SEARCH_ERR_BUDGET, |judg|::BUDGET_SEARCH_STEPS),
         false -> {
@@ -4681,8 +4634,7 @@ machine find_matching_unmatched_premise_step(
 ) -> PremiseMatchLookup
     requires unmatched_length <= unmatched.length
     requires scan_index <= unmatched_length
-    terminates by unmatched_length - scan_index
-{
+    terminates by unmatched_length - scan_index {
     transition scan_index < unmatched_length {
         false -> PremiseMatchLookup {
                 matched_index: 0u64,
@@ -4749,8 +4701,7 @@ machine match_declared_premises_step(
     requires declared_count <= declared_premises.length
     requires declared_index <= declared_count
     requires unmatched_length <= unmatched.length
-    terminates by declared_count - declared_index
-{
+    terminates by declared_count - declared_index {
     transition declared_index < declared_count {
         false -> DeclaredEquivalenceResult { agrees: true, budget_exhausted: false },
         true -> {
@@ -4853,8 +4804,7 @@ machine quotient_contains_statement_step(
     statement_row: u64
 ) -> bool
     requires entry_index <= entries.length
-    terminates by entries.length - entry_index
-{
+    terminates by entries.length - entry_index {
     transition entry_index < entries.length {
         false -> false,
         true -> {
@@ -4895,8 +4845,7 @@ machine peel_under_premises_domains_step(
     requires arena_length <= nodes.length
     requires telescope_length <= telescope_out.length
     requires slot_index <= telescope_length
-    terminates by telescope_length - slot_index
-{
+    terminates by telescope_length - slot_index {
     transition slot_index < telescope_length {
         false -> true,
         true ->
@@ -4942,8 +4891,7 @@ machine build_fuel_tail_actuals_step(
     requires total_binders < actuals_out.length
     requires binder_index <= total_binders
     ensures result.next_length <= nodes.length
-    terminates by total_binders - binder_index
-{
+    terminates by total_binders - binder_index {
     transition binder_index < total_binders {
         false -> TermWriteResult {
                 handle: total_binders + 1u64,
@@ -4973,8 +4921,7 @@ public machine build_fuel_actuals(
     premise_count: u64,
     actuals_out: @mutable [u64]
 ) -> TermWriteResult
-    ensures result.next_length <= nodes.length
-{
+    ensures result.next_length <= nodes.length {
     match arena_length <= nodes.length && ranked_formal < formal_count && formal_count <= MAX_SAFE_COUNT && premise_count <= MAX_SAFE_COUNT && formal_count + premise_count < actuals_out.length {
         false -> TermWriteResult { handle: NO_TERM, next_length: nodes.length, ok: false },
         true -> {
@@ -5017,8 +4964,7 @@ machine build_case_failure_actuals_step(
     requires formal_count <= actuals_out.length
     requires formal_index <= formal_count
     ensures result.next_length <= nodes.length
-    terminates by formal_count - formal_index
-{
+    terminates by formal_count - formal_index {
     transition formal_index < formal_count {
         false -> TermWriteResult { handle: formal_count, next_length: arena_length, ok: true },
         true ->
@@ -5248,8 +5194,7 @@ machine append_record_condition_projections_step(
     requires evidence_count <= evidence_out.length
     ensures result.arena_length <= nodes.length
     ensures result.evidence_count <= evidence_out.length
-    terminates by condition_count - condition_index
-{
+    terminates by condition_count - condition_index {
     transition condition_index < condition_count {
         false -> HeldCollectionResult {
                 evidence_count: evidence_count,
@@ -5303,8 +5248,7 @@ machine collect_held_records_step(
     requires telescope_length <= telescope.length
     requires telescope_index <= telescope_length
     requires evidence_count <= evidence_out.length
-    terminates by telescope_length - telescope_index
-{
+    terminates by telescope_length - telescope_index {
     transition telescope_index < telescope_length {
         false -> HeldCollectionResult {
                 evidence_count: evidence_count,
@@ -5431,8 +5375,7 @@ machine signature_has_quotient_step(
     entry_index: u64
 ) -> bool
     requires entry_index <= entries.length
-    terminates by entries.length - entry_index
-{
+    terminates by entries.length - entry_index {
     transition entry_index < entries.length {
         false -> false,
         true ->
@@ -5536,8 +5479,7 @@ machine push_pending_term(
     term_handle: u64
 ) -> u64
     requires pending_length <= pending.length
-    ensures result <= pending.length
-{
+    ensures result <= pending.length {
     match pending_length < pending.length {
         true -> {
             pending[pending_length] = term_handle;
@@ -5554,8 +5496,7 @@ machine push_unbound_children(
     pending_length: u64
 ) -> u64
     requires pending_length <= pending.length
-    ensures result <= pending.length
-{
+    ensures result <= pending.length {
     let arity: u8 = node_child_arity(node.kind);
     match arity == 0u8 {
         true -> pending_length,
@@ -5597,8 +5538,7 @@ machine collect_lift_points_step(
     requires arena_length <= nodes.length
     requires pending_length <= pending.length
     requires point_count <= points_out.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition pending_length == 0u64 {
         true -> LiftPointsResult {
                 point_count: point_count,
@@ -6100,8 +6040,7 @@ machine find_direct_evidence_of_type_step(
     requires context_length <= context_domains.length
     requires evidence_count <= evidence.length
     requires scan_index <= evidence_count
-    terminates by evidence_count - scan_index
-{
+    terminates by evidence_count - scan_index {
     transition scan_index < evidence_count {
         false -> NO_TERM,
         true -> {
@@ -6328,8 +6267,7 @@ machine try_prove_effective_step(
     requires context_length <= context_domains.length
     requires evidence_count <= evidence.length
     requires evidence_index <= evidence_count
-    terminates by evidence_count - evidence_index
-{
+    terminates by evidence_count - evidence_index {
     transition evidence_index < evidence_count {
         false -> no_fallback_result(arena_length),
         true -> {
@@ -6856,8 +6794,7 @@ public machine finish_split_value_proof(
     equation_term: u64,
     normalized_value: u64
 ) -> TermWriteResult
-    ensures result.next_length <= nodes.length
-{
+    ensures result.next_length <= nodes.length {
     let lambda_equation: TermWriteResult = arena_push_node(nodes, arena_length, make_binder_node(TERM_LAMBDA, equation_term, inner_proof_handle));
     let lambda_subject: TermWriteResult = arena_push_node(
         nodes,
@@ -6891,8 +6828,7 @@ machine partition_guard_cases_step(
     requires case_index <= case_count
     requires zero_count <= case_index
     requires nonzero_count <= case_index
-    terminates by case_count - case_index
-{
+    terminates by case_count - case_index {
     transition case_index < case_count {
         false ->
             GuardPlanResult {
@@ -6990,8 +6926,7 @@ machine collect_others_step(
     requires scan_index >= kept_start && scan_index <= frame_count
     requires others_count <= others_out.length
     ensures result <= others_out.length
-    terminates by frame_count - scan_index
-{
+    terminates by frame_count - scan_index {
     transition scan_index < frame_count {
         false -> others_count,
         true ->
@@ -7026,8 +6961,7 @@ machine wrap_motive_others_pi_step(
     requires others_count <= others.length
     requires remaining_others <= others_count
     ensures result.next_length <= nodes.length
-    terminates by remaining_others
-{
+    terminates by remaining_others {
     transition remaining_others == 0u64 {
         true -> TermWriteResult { handle: current_landing, next_length: arena_length, ok: true },
         false -> {
@@ -7120,8 +7054,7 @@ public machine build_split_motive_slice(
     walk_stack: @mutable [TermWalkFrame],
     eq_scratch: @mutable [EqWorkItem]
 ) -> SplitMotiveResult
-    ensures result.arena_length <= nodes.length
-{
+    ensures result.arena_length <= nodes.length {
     match arena_length <= nodes.length && telescope_start <= telescope.length && telescope_length <= telescope.length - telescope_start && place < telescope_length
             && telescope_length <= others_out.length && telescope_length <= actuals_scratch.length {
         false -> SplitMotiveResult {
@@ -7245,8 +7178,7 @@ public machine build_split_motive(
     walk_stack: @mutable [TermWalkFrame],
     eq_scratch: @mutable [EqWorkItem]
 ) -> SplitMotiveResult
-    ensures result.arena_length <= nodes.length
-{
+    ensures result.arena_length <= nodes.length {
     build_split_motive_slice(
         nodes,
         arena_length,
@@ -7269,8 +7201,7 @@ machine make_mutual_failure(
     branch_count: u64,
     cause: u8
 ) -> MutualInductionResult
-    ensures result.arena_length == arena_length
-{
+    ensures result.arena_length == arena_length {
     MutualInductionResult {
         arena_length: arena_length,
         proof_handle: NO_TERM,
@@ -7302,8 +7233,7 @@ machine build_mutual_motives_step(
     requires member_count <= motives_out.length
     requires member_index <= member_count
     ensures result.arena_length <= nodes.length
-    terminates by member_count - member_index
-{
+    terminates by member_count - member_index {
     transition member_index < member_count {
         false ->
             MutualInductionResult {
@@ -7417,8 +7347,7 @@ machine build_other_argument_variables_step(
     requires others_count <= arguments_out.length
     requires other_index <= others_count
     ensures result.next_length <= nodes.length
-    terminates by others_count - other_index
-{
+    terminates by others_count - other_index {
     transition other_index < others_count {
         false -> TermWriteResult { handle: others_count, next_length: arena_length, ok: true },
         true -> {

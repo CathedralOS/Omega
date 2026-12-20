@@ -19,13 +19,13 @@ machine macos_arm64_posix_decode_metadata(
         true -> decode(stat, blocks, blksize),
         _ -> |filesystem|::MetadataResult::Error { kind: |filesystem|::ErrorKind::InvalidInput }
     }
+
     machine decode(
         stat: @|darwin|::DarwinStat,
         block_count: i64,
         block_size: i64
     ) -> |filesystem|::MetadataResult
-        requires block_count >= 0 && block_size >= 0
-    {
+        requires block_count >= 0 && block_size >= 0 {
         let mode: u32 = stat.mode as u32;
         let nlink: u64 = stat.nlink as u64;
         let ino: u64 = stat.ino;
@@ -76,8 +76,7 @@ machine macos_arm64_posix_permission_bits(
 machine macos_arm64_posix_encode_open_options(
     filesystem: @mutable |adapter|::PosixFilesystem
 )
-    satisfies |raw_fs|::PosixFilesystemTarget::encode_open_options
-{
+    satisfies |raw_fs|::PosixFilesystemTarget::encode_open_options {
     filesystem.open_writable = |adapter|::posix_flag_bit(filesystem.open_options.write) | |adapter|::posix_flag_bit(filesystem.open_options.append);
     filesystem.open_readable = |adapter|::posix_flag_bit(filesystem.open_options.read);
     filesystem.open_creating = |adapter|::posix_flag_bit(filesystem.open_options.create) | |adapter|::posix_flag_bit(filesystem.open_options.create_new);
@@ -97,6 +96,7 @@ machine macos_arm64_posix_decode_directory_kind(
         _ -> |adapter|::PosixDirectoryKind::Other
     }
 }
+
 machine macos_arm64_posix_metadata_no_follow_flag(
 ) -> i32 satisfies |raw_fs|::PosixFilesystemTarget::metadata_no_follow_flag {
     32
@@ -104,20 +104,21 @@ machine macos_arm64_posix_metadata_no_follow_flag(
 
 machine macos_arm64_posix_directory_type_offset(
 ) -> u64 satisfies |raw_fs|::PosixFilesystemTarget::directory_type_offset
-    ensures result >= 18 && result <= 20
-{
+    ensures result >= 18 && result <= 20 {
     20
 }
+
 machine macos_arm64_posix_directory_name_offset(
 ) -> u64 satisfies |raw_fs|::PosixFilesystemTarget::directory_name_offset
-    ensures result >= 19 && result <= 21
-{
+    ensures result >= 19 && result <= 21 {
     21
 }
+
 machine macos_arm64_posix_remove_directory_flag(
 ) -> i32 satisfies |raw_fs|::PosixFilesystemTarget::remove_directory_flag {
     128
 }
+
 machine macos_arm64_posix_directory_open_flags(
 ) -> i32 satisfies |raw_fs|::PosixFilesystemTarget::directory_open_flags {
     1048576
@@ -165,80 +166,79 @@ MacosArm64PosixFilesystemTarget satisfies |raw_fs|::PosixFilesystemTarget {
     machine encode_open_options(
         filesystem: @mutable |adapter|::PosixFilesystem
     )
-        reaches none
-    {
+        reaches none {
         macos_arm64_posix_encode_open_options(filesystem)
     }
+
     machine decode_metadata(
         filesystem: @mutable |adapter|::PosixFilesystem
     ) -> |filesystem|::MetadataResult
-        reaches none
-    {
+        reaches none {
         macos_arm64_posix_decode_metadata(filesystem)
     }
+
     machine permission_bits(
         filesystem: @|adapter|::PosixFilesystem
     ) -> u32
-        reaches none
-    {
+        reaches none {
         macos_arm64_posix_permission_bits(filesystem)
     }
+
     machine decode_directory_kind(
         filesystem: @mutable |adapter|::PosixFilesystem
     ) -> |adapter|::PosixDirectoryKind
-        reaches none
-    {
+        reaches none {
         macos_arm64_posix_decode_directory_kind(filesystem)
     }
+
     machine metadata_no_follow_flag(
     ) -> i32
-        reaches none
-    {
+        reaches none {
         macos_arm64_posix_metadata_no_follow_flag()
     }
+
     machine directory_type_offset(
     ) -> u64
         ensures result >= 18 && result <= 20
-        reaches none
-    {
+        reaches none {
         macos_arm64_posix_directory_type_offset()
     }
+
     machine directory_name_offset(
     ) -> u64
         ensures result >= 19 && result <= 21
-        reaches none
-    {
+        reaches none {
         macos_arm64_posix_directory_name_offset()
     }
+
     machine remove_directory_flag(
     ) -> i32
-        reaches none
-    {
+        reaches none {
         macos_arm64_posix_remove_directory_flag()
     }
+
     machine directory_open_flags(
     ) -> i32
-        reaches none
-    {
+        reaches none {
         macos_arm64_posix_directory_open_flags()
     }
+
     machine directory_descent_flags(
     ) -> i32
-        reaches none
-    {
+        reaches none {
         macos_arm64_posix_directory_descent_flags()
     }
+
     machine error_kind(
         code: i32
     ) -> |filesystem|::ErrorKind
-        reaches none
-    {
+        reaches none {
         macos_arm64_posix_error_kind(code)
     }
+
     machine would_block_error(
     ) -> i32
-        reaches none
-    {
+        reaches none {
         macos_arm64_posix_would_block_error()
     }
 }

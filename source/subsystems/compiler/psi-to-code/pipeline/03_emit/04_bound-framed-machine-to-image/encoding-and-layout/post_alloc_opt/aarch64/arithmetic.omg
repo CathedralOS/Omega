@@ -124,8 +124,7 @@ public machine fold_register_operations(
         changed: bool
     ) -> bool
         requires index <= ws.length && (!has_prev || prev_index < ws.length)
-        terminates by ws.length - index
-    {
+        terminates by ws.length - index {
         transition index < ws.length {
             false -> changed,
             true -> {

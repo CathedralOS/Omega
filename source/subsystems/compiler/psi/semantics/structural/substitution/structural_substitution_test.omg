@@ -12,8 +12,7 @@ public trait PsiSemanticsStructuralSubstitutionTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         false -> {
@@ -24,8 +23,7 @@ machine assert_true(
 
 public machine claim_path_overlap_and_unique_ids_test()
     satisfies PsiSemanticsStructuralSubstitutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Segs:
     // 0..2: [Field(1), Field(2)]
     // 2..3: [Field(1)]
@@ -58,8 +56,7 @@ public machine claim_path_overlap_and_unique_ids_test()
 
 public machine ordered_and_permuted_claim_paths_test()
     satisfies PsiSemanticsStructuralSubstitutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let segments: [|sclaims|::ClaimPathSeg; 4] = [
         |sclaims|::ClaimPathSeg { kind: |sclaims|::SEG_CASE, id: 8u32 },
         |sclaims|::ClaimPathSeg { kind: |sclaims|::SEG_FIELD, id: 1u32 },
@@ -85,8 +82,7 @@ public machine ordered_and_permuted_claim_paths_test()
 
 public machine matches_claim_paths_and_returns_test()
     satisfies PsiSemanticsStructuralSubstitutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Segs:
     // 0..1: [Field(1)] (unconditional)
     // 1..3: [Case(0), Field(2)] (conditional)
@@ -130,8 +126,7 @@ public machine matches_claim_paths_and_returns_test()
 
 public machine claim_spans_and_empty_returns_test()
     satisfies PsiSemanticsStructuralSubstitutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let segments: [|sclaims|::ClaimPathSeg; 1] = [|sclaims|::ClaimPathSeg { kind: |sclaims|::SEG_CASE, id: 1u32 }];
     let root: |sclaims|::PathSlice = |sclaims|::PathSlice { start: 1u64, len: 0u64 };
     let paths: [|sclaims|::PathSlice; 4] = [
@@ -160,8 +155,7 @@ machine fill_claim_catalogue(
     index: u64
 ) -> u64
     requires segments.length == 64u64 && paths.length == 64u64 && index <= 64u64
-    terminates by 64u64 - index
-{
+    terminates by 64u64 - index {
     transition index < 64u64 {
         true -> {
             let kind: u8 = match index == 63u64 {
@@ -178,8 +172,7 @@ machine fill_claim_catalogue(
 
 public machine full_claim_mask_test()
     satisfies PsiSemanticsStructuralSubstitutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable segments: [|sclaims|::ClaimPathSeg; 64];
     mutable paths: [|sclaims|::PathSlice; 64];
     assert_true(fill_claim_catalogue(@mutable segments[..], @mutable paths[..], 0u64) == 64u64);
@@ -201,8 +194,7 @@ public machine full_claim_mask_test()
 
 public machine bound_scalar_limits_and_path_rebase_test()
     satisfies PsiSemanticsStructuralSubstitutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Nodes:
     // 0: Literal(type=1)
     // 1: Value(id=1, type=1)
@@ -263,8 +255,7 @@ public machine bound_scalar_limits_and_path_rebase_test()
 
 public machine test_wired_all_structural_substitution_entrypoints()
     satisfies PsiSemanticsStructuralSubstitutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let inc: [u32; 2] = [1u32, 2u32];
     let bad: [u32; 2] = [2u32, 2u32];
     assert_true(|entrypoints|::structural_substitution_validate_strictly_increasing_ids(@inc[..]));
@@ -285,8 +276,7 @@ machine fill_large_claim_catalogue(
     requires entry_cursor <= entry_count
     requires current_id <= 10000u32
     requires entry_count <= segments.length && entry_count <= paths.length
-    terminates by entry_count - entry_cursor
-{
+    terminates by entry_count - entry_cursor {
     transition entry_cursor == entry_count {
         true -> {},
         false -> {
@@ -310,8 +300,7 @@ machine fill_dirty_claim_marks(
     mark_cursor: u64
 )
     requires mark_cursor <= claim_marks.length
-    terminates by claim_marks.length - mark_cursor
-{
+    terminates by claim_marks.length - mark_cursor {
     transition mark_cursor == claim_marks.length {
         true -> {},
         false -> {
@@ -331,8 +320,7 @@ machine build_binary_spine_nodes(
     requires spine_len <= 500u64
     requires node_cursor <= spine_len
     requires spine_len + 1u64 <= nodes.length
-    terminates by spine_len - node_cursor
-{
+    terminates by spine_len - node_cursor {
     transition node_cursor == spine_len {
         true -> {
             nodes[spine_len] = |subst|::TermNode {
@@ -358,8 +346,7 @@ machine build_binary_spine_nodes(
 
 public machine structural_substitution_unbounded_scratch_test()
     satisfies PsiSemanticsStructuralSubstitutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 100-entry claim catalogue exceeds the legacy 64-bit mask cap.
     mutable segments: [|sclaims|::ClaimPathSeg; 100];
     mutable paths: [|sclaims|::PathSlice; 100];

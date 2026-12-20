@@ -108,8 +108,7 @@ public machine insts_has_cpu_feature_probe(
         idx: u64
     ) -> bool
         requires idx <= rows.length
-        terminates by rows.length - idx
-    {
+        terminates by rows.length - idx {
         transition idx < rows.length {
             true ->
                 match rows[idx].call_kind == CALL_KIND_CPU_FEATURE_PROBE {
@@ -134,8 +133,7 @@ public machine is_sorted_machine_ids(
         idx: u64
     ) -> bool
         requires idx >= 1u64 && idx <= ids.length
-        terminates by ids.length - idx
-    {
+        terminates by ids.length - idx {
         transition idx < ids.length {
             true ->
                 match ids[idx - 1u64] > ids[idx] {
@@ -154,8 +152,7 @@ machine bsearch_machine_id(
     span: u64
 ) -> bool
     requires lo <= ids.length && span <= ids.length - lo
-    terminates by span
-{
+    terminates by span {
     transition span > 0u64 {
         true -> {
             let half: u64 = span / 2u64;
@@ -191,8 +188,7 @@ machine linear_has_machine_id(
     idx: u64
 ) -> bool
     requires idx <= ids.length
-    terminates by ids.length - idx
-{
+    terminates by ids.length - idx {
     transition idx < ids.length {
         true ->
             match ids[idx] == target {
@@ -245,8 +241,7 @@ machine find_call_contract(
     span: u64
 ) -> u64
     requires lo <= contracts.length && span <= contracts.length - lo
-    terminates by span
-{
+    terminates by span {
     transition span > 0u64 {
         true -> {
             let half: u64 = span / 2u64;
@@ -284,8 +279,7 @@ machine emit_target_list(
     local: u32
 ) -> FunctionStackPlanResult
     requires idx <= targets.length && out_idx <= out_calls.length
-    terminates by targets.length - idx
-{
+    terminates by targets.length - idx {
     transition idx < targets.length {
         true -> {
             let tgt: u64 = targets[idx];
@@ -360,8 +354,7 @@ machine process_calls_loop(
     local: u32
 ) -> FunctionStackPlanResult
     requires idx <= insts.length && out_idx <= out_calls.length
-    terminates by insts.length - idx
-{
+    terminates by insts.length - idx {
     transition idx < insts.length {
         true -> {
             let inst: SelectedCallInstRow = insts[idx];
@@ -598,8 +591,7 @@ machine contracts_strictly_sorted(
     idx: u64
 ) -> bool
     requires idx >= 1u64 && idx <= contracts.length
-    terminates by contracts.length - idx
-{
+    terminates by contracts.length - idx {
     transition idx < contracts.length {
         false -> true,
         true ->
@@ -624,8 +616,7 @@ machine process_foreign_calls_loop(
     call_count: u64
 ) -> FunctionStackPlanResult
     requires idx <= foreign_inputs.length && foreign_inputs.length <= out_foreign.length
-    terminates by foreign_inputs.length - idx
-{
+    terminates by foreign_inputs.length - idx {
     transition idx < foreign_inputs.length {
         true -> {
             let fc: ForeignCallInputRow = foreign_inputs[idx];
@@ -730,8 +721,7 @@ public machine plan_function_physical_stack_for_arch(
     out_calls: @mutable [PhysicalStackCallOut],
     out_foreign: @mutable [PhysicalForeignStackOut]
 ) -> FunctionStackPlanResult
-    requires foreign_inputs.length <= out_foreign.length
-{
+    requires foreign_inputs.length <= out_foreign.length {
     match !is_valid_architecture(arch) {
         true ->
             FunctionStackPlanResult {
@@ -850,8 +840,7 @@ public machine plan_function_physical_stack(
     out_calls: @mutable [PhysicalStackCallOut],
     out_foreign: @mutable [PhysicalForeignStackOut]
 ) -> FunctionStackPlanResult
-    requires foreign_inputs.length <= out_foreign.length
-{
+    requires foreign_inputs.length <= out_foreign.length {
     let arch: u8 = match is_x86_64 {
         true -> ARCH_X86_64,
         false -> ARCH_AARCH64

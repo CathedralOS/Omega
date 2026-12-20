@@ -20,8 +20,7 @@ public data SelectTestBufs {
 public data SelectTestFn = machine(bufs: @mutable SelectTestBufs) crashes? Trap;
 
 public machine with_select_bufs<const Test: SelectTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: SelectTestBufs;
     Test(@mutable bufs);
 }
@@ -41,8 +40,7 @@ machine all_opt_selections(
 machine require_ok(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -145,8 +143,7 @@ public machine test_fuses_shifted_alu_on_aarch64_and_preserves_pair_on_x86_64(
     bufs: @mutable SelectTestBufs
 )
     satisfies SelectPipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_AARCH64);
     require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
     verify_fused_add(@bufs.selected_program, 3u8);
@@ -236,8 +233,7 @@ public machine test_selection_retains_the_last_abstract_register(
     bufs: @mutable SelectTestBufs
 )
     satisfies SelectPipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_X86_64);
     let last: u64 = |abstract_ir|::MAX_ABSTRACT_VREGS - 1;
     bufs.abstract_program.operations[1].result_value_id = last;
@@ -252,8 +248,7 @@ public machine test_refuses_unadmitted_and_invalid_operand_or_reg_class(
     bufs: @mutable SelectTestBufs
 )
     satisfies SelectPipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.abstract_program.admitted = false;
     let unadmitted: u32 = |stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program);
@@ -305,8 +300,7 @@ public machine test_integer_conversion_selects_from_the_source_carrier(
     bufs: @mutable SelectTestBufs
 )
     satisfies SelectPipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.abstract_program.operations[1] = |abstract_ir|::AbstractOperationEntry {
         operation_kind: |abstract_ir|::ADMIT_OP_INTEGER_EXACT_CAST,
@@ -342,8 +336,7 @@ public machine test_select_saturating_arithmetic_and_signed_div(
     bufs: @mutable SelectTestBufs
 )
     satisfies SelectPipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // A saturating sum after SHL must retain its own form and flags.
     seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_AARCH64);
     bufs.abstract_program.operation_count = 5u64;
@@ -496,8 +489,7 @@ public machine test_constant_normalization_preserves_narrow_integer_types(
     bufs: @mutable SelectTestBufs
 )
     satisfies SelectPipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.abstract_program.operations[0] = |abstract_ir|::AbstractOperationEntry {
         operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
@@ -518,8 +510,7 @@ public machine test_immediate_count_uses_the_shifted_value_width(
     bufs: @mutable SelectTestBufs
 )
     satisfies SelectPipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.abstract_program.operations[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U32;
     bufs.abstract_program.operations[1].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U32;
@@ -563,8 +554,7 @@ public machine test_select_normalizes_wrapping_shifts_at_declared_width(
     bufs: @mutable SelectTestBufs
 )
     satisfies SelectPipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_X86_64);
     let narrow: u8 = |abstract_ir|::integer_type(24, true);
     bufs.abstract_program.functions[0].signature.scalar_params[0] = narrow;
@@ -596,8 +586,7 @@ public machine test_select_refuses_malformed_obligation_policies(
     bufs: @mutable SelectTestBufs
 )
     satisfies SelectPipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.abstract_program.operations[1].arithmetic.policy = |integer|::OVERFLOW_EXACT;
     require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
@@ -616,7 +605,9 @@ public machine test_select_refuses_malformed_obligation_policies(
     require_ok(bufs.selected_program.refusal_site == 1);
     bufs.abstract_program.facts.count = 2;
     bufs.abstract_program.facts.rows[1].
+
     machine = 2;
+
     require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program) == |selected_ir|::SELECT_REFUSAL_MISSING_OBLIGATION);
     bufs.abstract_program.facts.rows[1] = operation_fact(4294967301, 99);
     bufs.abstract_program.facts.rows[1].owner_kind = |proof|::OWNER_EDGE;
@@ -638,8 +629,7 @@ public machine test_select_zext_and_sext_widths(
     bufs: @mutable SelectTestBufs
 )
     satisfies SelectPipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.abstract_program.operation_count = 6u64;
     bufs.abstract_program.blocks[0u64].row.op_count = 6u64;
@@ -722,8 +712,7 @@ public machine test_select_crash_terminator(
     bufs: @mutable SelectTestBufs
 )
     satisfies SelectPipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.abstract_program.terminators[0u64] = |abstract_ir|::AbstractTerminatorEntry { terminator_kind: |abstract_ir|::ADMIT_TERM_CRASH, .. };
     let ok: u32 = |stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program);
@@ -735,8 +724,7 @@ public machine test_select_min_max_to_cmp_and_csel(
     bufs: @mutable SelectTestBufs
 )
     satisfies SelectPipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.abstract_program.operation_count = 4u64;
     bufs.abstract_program.blocks[0u64].row.op_count = 4u64;
@@ -803,8 +791,7 @@ public machine test_fused_inclusive_comparison_keeps_rewritten_operands(
     bufs: @mutable SelectTestBufs
 )
     satisfies SelectPipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // lhs <= rhs becomes rhs >= lhs when the boolean dies at the branch.
     seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.abstract_program.operation_count = 1;
@@ -850,8 +837,7 @@ public machine test_fused_inclusive_comparison_keeps_rewritten_operands(
         lhs: u64,
         rhs: u64
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         require_ok(program.branch_fusions == 1 && program.instruction_count == 1);
         require_ok(program.instructions[0].opcode == |selected_ir|::SEL_OP_CMP_RR);
         require_ok(program.instructions[0].source_left_vreg == lhs && program.instructions[0].source_right_vreg == rhs);
@@ -864,8 +850,7 @@ public machine test_branch_keeps_cross_block_boolean(
     bufs: @mutable SelectTestBufs
 )
     satisfies SelectPipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.abstract_program.block_count = 3;
     bufs.abstract_program.functions[0].row.blocks_len = 3;
@@ -930,8 +915,7 @@ machine verify_fused_add(
     program: @|selected_ir|::SelectedInstructionProgram,
     encoding: u8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     require_ok(program.admitted && program.instruction_count == 1u64 && program.shifted_alu_fusions == 1u64);
     let instruction: |selected_ir|::SelectedInstructionEntry = program.instructions[0u64];
     require_ok(instruction.opcode == |selected_ir|::SEL_OP_SHIFTED_ALU_RR && instruction.auxiliary_kind == 1u8);
@@ -943,8 +927,7 @@ public machine test_branch_transfers_preserve_parallel_bindings(
     bufs: @mutable SelectTestBufs
 )
     satisfies SelectPipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.abstract_program.operation_count = 0;
     bufs.abstract_program.block_count = 3;
@@ -1031,8 +1014,7 @@ public machine test_mixed_comparison_normalizes_and_checks_the_sign(
     bufs: @mutable SelectTestBufs
 )
     satisfies SelectPipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.abstract_program.operation_count = 1;
     bufs.abstract_program.blocks[0].operations_len = 1;
@@ -1070,8 +1052,7 @@ public machine test_narrow_shift_and_add_use_selection_scratch(
     bufs: @mutable SelectTestBufs
 )
     satisfies SelectPipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.abstract_program.functions[0].signature.result_scalar_type = |abstract_ir|::SCALAR_TYPE_U8;
     bufs.abstract_program.operations[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U8;
@@ -1106,8 +1087,7 @@ public machine test_alpha_selects_trapping_integer_forms_without_flags(
     bufs: @mutable SelectTestBufs
 )
     satisfies SelectPipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_ALPHA);
     bufs.abstract_program.operation_count = 1;
     bufs.abstract_program.blocks[0].operations_len = 1;
@@ -1167,8 +1147,7 @@ public machine test_select_full_parameter_carriers(
     bufs: @mutable SelectTestBufs
 )
     satisfies SelectPipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.abstract_program.operation_count = 0;
     bufs.abstract_program.blocks[0].row.op_count = 0;
@@ -1188,8 +1167,7 @@ public machine test_select_full_parameter_carriers(
         index: u64
     )
         requires index <= types.length
-        terminates by types.length - index
-    {
+        terminates by types.length - index {
         transition index < types.length {
             true -> {
                 types[index] = |abstract_ir|::SCALAR_TYPE_U64;
@@ -1204,8 +1182,7 @@ public machine test_select_scalar_bit_operations_across_targets_and_reject_inval
     bufs: @mutable SelectTestBufs
 )
     satisfies SelectPipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_ALPHA);
     bufs.abstract_program.operation_count = 3;
     bufs.abstract_program.blocks[0].row.op_count = 3;
@@ -1259,8 +1236,7 @@ public machine test_indirect_result_selects_one_transfer_for_each_packed_field(
     bufs: @mutable SelectTestBufs
 )
     satisfies SelectPipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let types: [u8; 4] = [
         |abstract_ir|::integer_type(24, true),
         |abstract_ir|::integer_type(37, false),
@@ -1289,8 +1265,7 @@ public machine test_record_result_places_signed_and_padded_fields_in_one_registe
     bufs: @mutable SelectTestBufs
 )
     satisfies SelectPipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let types: [u8; 3] = [
         |abstract_ir|::SCALAR_TYPE_I8,
         |abstract_ir|::SCALAR_TYPE_BOOL,
@@ -1343,8 +1318,7 @@ public machine test_select_pipeline_entrypoints(
     bufs: @mutable SelectTestBufs
 )
     satisfies SelectPipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // select_pipeline: zeroed abstract program fails closed with non-zero status
     let sel_status: u32 = |stage01|::select_abstract_operations(@bufs.abstract_program, all_opt_selections(), @mutable bufs.selected_program);
     require_ok(sel_status != 0u32);
@@ -1375,8 +1349,7 @@ public machine test_select_empty_selections_skips_fusions_and_immediate_folds(
     bufs: @mutable SelectTestBufs
 )
     satisfies SelectPipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Shifted ALU fusion is skipped under empty selection on AArch64.
     seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_AARCH64);
     require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, |selections|::opt_selections_empty(), @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);

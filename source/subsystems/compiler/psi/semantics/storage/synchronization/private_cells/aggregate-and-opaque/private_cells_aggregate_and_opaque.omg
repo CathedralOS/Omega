@@ -143,8 +143,7 @@ machine has_duplicate_case_id_inner(
     idx: u64
 ) -> bool
     requires count <= cases.length && first_idx < count && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx >= count) {
         true -> false,
         false -> {
@@ -162,8 +161,7 @@ machine has_duplicate_case_id_loop(
     idx: u64
 ) -> bool
     requires count <= cases.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx >= count) {
         true -> false,
         false -> {
@@ -182,8 +180,7 @@ machine find_case_arm_loop(
     target_case: u64
 ) -> u64
     requires count <= cases.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx >= count) {
         true -> cases.length,
         false -> {
@@ -203,8 +200,7 @@ machine count_admitted_arms_loop(
     admitted_count: u64
 ) -> DispatchOutcome
     requires count <= 8u64 && idx <= count && admitted_count <= idx
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx >= count) {
         true -> {
             transition (admitted_count == 0u64) {
@@ -389,8 +385,7 @@ machine scan_opaque_loans_loop(
     loans: u64
 ) -> u64
     requires count <= params.length && count <= 8u64 && idx <= count && loans <= idx
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx >= count) {
         true -> loans,
         false -> {

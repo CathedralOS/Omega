@@ -32,8 +32,7 @@ machine sat_inc_8(
     n: u64
 ) -> u64
     requires n <= MAX_ARR_ELEMS
-    ensures result <= MAX_ARR_ELEMS
-{
+    ensures result <= MAX_ARR_ELEMS {
     transition (n < MAX_ARR_ELEMS) {
         true -> {
             n + 1u64
@@ -104,8 +103,7 @@ machine validate_elems_loop(
 ) -> ArrayEstablishOutcome
     requires idx <= MAX_ARR_ELEMS
     requires case_lookups <= MAX_ARR_ELEMS
-    terminates by MAX_ARR_ELEMS - idx
-{
+    terminates by MAX_ARR_ELEMS - idx {
     transition (idx >= count || idx >= MAX_ARR_ELEMS) {
         true -> ArrayEstablishOutcome {
                 status: ARR_OK,
@@ -188,8 +186,7 @@ machine validate_elements_slice_loop(
     requires element_count <= elements.length
     requires element_index <= element_count
     requires case_lookups <= element_index
-    terminates by element_count - element_index
-{
+    terminates by element_count - element_index {
     transition (element_index >= element_count) {
         true -> ArrayEstablishOutcome {
                 status: ARR_OK,

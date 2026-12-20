@@ -8,16 +8,14 @@ public trait ControlEncodingTests {
 public data ControlEncodingTestFn = machine() crashes? Trap;
 
 public machine run_control_encoding_test<const Test: ControlEncodingTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -28,8 +26,7 @@ machine assert_true(
 
 public machine test_x86_baseline_and_shortened_control_forms()
     satisfies ControlEncodingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|ce|::check_alternative_presence(|ce|::ARCH_X86_64, |ce|::KIND_JUMP, false, false));
     assert_true(|ce|::check_alternative_presence(|ce|::ARCH_X86_64, |ce|::KIND_COND_U64_LT, false, true));
     assert_true(!|ce|::check_alternative_presence(|ce|::ARCH_X86_64, |ce|::KIND_COND_U64_LT, true, true));
@@ -87,8 +84,7 @@ public machine test_x86_baseline_and_shortened_control_forms()
 
 public machine test_aarch64_canonical_and_widened_control_forms()
     satisfies ControlEncodingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|ce|::check_alternative_presence(|ce|::ARCH_AARCH64, |ce|::KIND_JUMP, false, false));
     assert_true(|ce|::check_alternative_presence(|ce|::ARCH_AARCH64, |ce|::KIND_BRANCH_IF_ZERO_I64, true, false));
 

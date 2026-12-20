@@ -7,15 +7,13 @@ public machine unwrap_constrained(
     type_nodes: @[|demanded|::TypeReferenceNodeRecord],
     root_type: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     |demanded|::unwrap_constrained(type_nodes, root_type)
 }
 
 public machine access_plans_waits_for_itself(
 ) -> bool
-    reaches none
-{
+    reaches none {
     |domain_access_plans|::access_plans_waits_for_itself()
 }
 
@@ -23,8 +21,7 @@ public machine make_symbol_key(
     arena_index: u32,
     generation: u32
 ) -> |reflection|::SymbolKey
-    reaches none
-{
+    reaches none {
     |reflection|::make_symbol_key(arena_index, generation)
 }
 
@@ -32,8 +29,7 @@ public machine symbol_key_equal(
     left_symbol: |reflection|::SymbolKey,
     right_symbol: |reflection|::SymbolKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     |reflection|::symbol_key_equal(left_symbol, right_symbol)
 }
 
@@ -42,8 +38,7 @@ public machine byte_span_equals_slice(
     span: |reflection|::ByteSpan,
     expected_bytes: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     |reflection|::byte_span_equals_slice(pool, span, expected_bytes)
 }
 
@@ -58,8 +53,7 @@ public machine values_equal_with_scratch(
     right_stack: @mutable [u32],
     remaining_steps: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     |reflection|::values_equal_with_scratch(
         nodes,
         fields,
@@ -75,15 +69,13 @@ public machine values_equal_with_scratch(
 
 public machine empty_observation_row(
 ) -> |returned_plan|::ObservationRow
-    reaches none
-{
+    reaches none {
     |returned_plan|::empty_observation_row()
 }
 
 public machine observation_row_has_active_operation(
     row: |returned_plan|::ObservationRow
 ) -> bool
-    reaches none
-{
+    reaches none {
     |returned_plan|::observation_row_has_active_operation(row)
 }

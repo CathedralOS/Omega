@@ -33,8 +33,7 @@ public machine body_find_type_index(
     dense_count: u64,
     target_id: u64
 ) -> u64
-    ensures result <= count
-{
+    ensures result <= count {
     |inh|::find_type_index(sparse_ids, count, dense_count, target_id)
 }
 

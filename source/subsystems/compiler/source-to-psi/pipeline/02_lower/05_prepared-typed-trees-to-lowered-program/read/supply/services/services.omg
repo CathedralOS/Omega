@@ -30,8 +30,7 @@ public machine compute_reaches_unranked_cycle(
     requires n <= discovery.length && n <= lowlink.length && n <= stack.length
     requires n <= dfs_node.length && n <= dfs_edge.length
     requires n <= out_reaches.length
-    requires targets.length <= 18446744073709551615u64 - n
-{
+    requires targets.length <= 18446744073709551615u64 - n {
     |env|::compute_reaches_unranked_cycle(n, is_unranked, has_self_loop, offsets, targets, discovery, lowlink, stack, dfs_node, dfs_edge, out_reaches);
 }
 
@@ -52,8 +51,7 @@ public machine settle_open_progress(
     requires n <= discovery.length && n <= lowlink.length && n <= stack.length
     requires n <= dfs_node.length && n <= dfs_edge.length
     requires n <= out_reaches.length
-    requires targets.length <= 18446744073709551615u64 - n
-{
+    requires targets.length <= 18446744073709551615u64 - n {
     |env|::settle_open_progress(n, is_unranked, has_self_loop, offsets, targets, discovery, lowlink, stack, dfs_node, dfs_edge, out_reaches);
 }
 
@@ -70,8 +68,7 @@ public machine compute_callback_downgrades(
 )
     requires n <= has_binder_instance.length && n <= authored_terminates.length
     requires edge_count <= edges.length && edge_count <= previous.length
-    requires n <= first_edge.length && n <= pending.length && n <= downgraded.length
-{
+    requires n <= first_edge.length && n <= pending.length && n <= downgraded.length {
     |env|::compute_callback_downgrades(n, has_binder_instance, authored_terminates, edges, edge_count, first_edge, previous, pending, downgraded);
 }
 
@@ -89,8 +86,7 @@ public machine propagate_binder_depends_worklist(
     requires machine_count <= allowed_masks.length
     requires machine_count <= depends.length
     requires machine_count <= in_worklist.length
-    requires machine_count <= worklist.length
-{
+    requires machine_count <= worklist.length {
     |env|::propagate_binder_depends_worklist(machine_count, reverse_offsets, reverse_edges, allowed_masks, depends, in_worklist, worklist)
 }
 
@@ -108,8 +104,7 @@ public machine propagate_service_envelopes_worklist(
     requires machine_count <= policies.length
     requires machine_count <= rows.length
     requires machine_count <= in_worklist.length
-    requires machine_count <= worklist.length
-{
+    requires machine_count <= worklist.length {
     |env|::propagate_service_envelopes_worklist(machine_count, reverse_offsets, reverse_callers, policies, rows, in_worklist, worklist)
 }
 
@@ -163,8 +158,7 @@ public machine insert_sorted_u64(
     value: u64
 ) -> |pol|::UnionResult
     requires count <= destination.length
-    ensures result.count <= destination.length
-{
+    ensures result.count <= destination.length {
     |pol|::insert_sorted_u64(destination, count, value)
 }
 
@@ -175,8 +169,7 @@ public machine union_sorted_u64(
     source_count: u64
 ) -> |pol|::UnionResult
     requires count <= destination.length && source_count <= source.length
-    ensures result.count <= destination.length
-{
+    ensures result.count <= destination.length {
     |pol|::union_sorted_u64(destination, count, source, source_count)
 }
 
@@ -186,7 +179,6 @@ public machine collect_authored_service_memberships(
     clauses: @[|mem|::AuthoredMembershipClauseRow],
     out_memberships: @mutable [|mem|::ServiceDomainMembershipRow]
 ) -> |mem|::CollectMembershipsResult
-    ensures result.count <= out_memberships.length
-{
+    ensures result.count <= out_memberships.length {
     |mem|::collect_authored_service_memberships(clauses, out_memberships)
 }

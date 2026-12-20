@@ -8,16 +8,14 @@ public trait PreservationComputeTests {
 public data PreservationComputeTestFn = machine() crashes? Trap;
 
 public machine run_preservation_compute_test<const Test: PreservationComputeTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_ok(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         _ -> {
@@ -28,8 +26,7 @@ machine require_ok(
 
 public machine test_ordinary_and_hardware_entry_traversal()
     satisfies PreservationComputeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Two functions:
     //   fn 0 (ordinary): 1 block, 1 instruction with 2 operands (Use v0, Def v1 -> view 10 writing units 3 & 140),
     //                    implicit_def unit 140, clobber unit 5 (not callee-saved).
@@ -215,8 +212,7 @@ public machine test_ordinary_and_hardware_entry_traversal()
 
 public machine test_duplicate_home_and_budget_rejection()
     satisfies PreservationComputeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let funcs: [|pc|::FunctionRow; 1] = [|pc|::FunctionRow { machine_id: 1u32, home_machine_id: 1u32, is_hardware_entry: false, block_count: 1u64, inst_start: 0u64, inst_end: 0u64, home_start: 0u64, home_end: 2u64 }];
     let insts: [|pc|::InstructionRow; 1] = [|pc|::InstructionRow { block_id: 0u32, instruction_id: 0u32, operand_start: 0u64, operand_end: 0u64, implicit_def_start: 0u64, implicit_def_end: 0u64, clobber_start: 0u64, clobber_end: 0u64 }];
     let operands: [|pc|::OperandRow; 1] = [|pc|::OperandRow { block_id: 0u32, instruction_id: 0u32, operand_ordinal: 0u16, virtual_register: 0u32, access: |pc|::ACCESS_USE, class_id: 0u16, has_fixed_view: false, fixed_view_id: 0u16 }];
@@ -308,8 +304,7 @@ public machine test_duplicate_home_and_budget_rejection()
 
 public machine test_policy_and_root_validation()
     satisfies PreservationComputeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let funcs: [|pc|::FunctionRow; 1] = [|pc|::FunctionRow { machine_id: 1u32, home_machine_id: 1u32, is_hardware_entry: false, block_count: 0u64, inst_start: 0u64, inst_end: 0u64, home_start: 0u64, home_end: 0u64 }];
     let insts: [|pc|::InstructionRow; 1] = [|pc|::InstructionRow { block_id: 0u32, instruction_id: 0u32, operand_start: 0u64, operand_end: 0u64, implicit_def_start: 0u64, implicit_def_end: 0u64, clobber_start: 0u64, clobber_end: 0u64 }];
     let operands: [|pc|::OperandRow; 1] = [|pc|::OperandRow { block_id: 0u32, instruction_id: 0u32, operand_ordinal: 0u16, virtual_register: 0u32, access: |pc|::ACCESS_USE, class_id: 0u16, has_fixed_view: false, fixed_view_id: 0u16 }];
@@ -388,8 +383,7 @@ public machine test_policy_and_root_validation()
 
 public machine test_csr_write_units_mark_used_preserved_views()
     satisfies PreservationComputeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Mirrors wide CSR test in `preservation_preference.rs`:
     // view 0 (not preserved, unit 1), view 1 (preserved, [1, 2]),
     // view 2 (preserved, [2, 3]), view 3 (preserved, [4]).
@@ -404,8 +398,7 @@ public machine test_csr_write_units_mark_used_preserved_views()
 
 public machine test_high_unit_capacity_and_work_overflow_fail_closed()
     satisfies PreservationComputeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let funcs_ok: [|pc|::FunctionRow; 1] = [|pc|::FunctionRow { machine_id: 1u32, home_machine_id: 1u32, is_hardware_entry: false, block_count: 1u64, inst_start: 0u64, inst_end: 0u64, home_start: 0u64, home_end: 0u64 }];
     let insts: [|pc|::InstructionRow; 1] = [|pc|::InstructionRow { block_id: 0u32, instruction_id: 0u32, operand_start: 0u64, operand_end: 0u64, implicit_def_start: 0u64, implicit_def_end: 0u64, clobber_start: 0u64, clobber_end: 0u64 }];
     let operands: [|pc|::OperandRow; 1] = [|pc|::OperandRow { block_id: 0u32, instruction_id: 0u32, operand_ordinal: 0u16, virtual_register: 0u32, access: |pc|::ACCESS_USE, class_id: 0u16, has_fixed_view: false, fixed_view_id: 0u16 }];
@@ -514,8 +507,7 @@ public machine test_high_unit_capacity_and_work_overflow_fail_closed()
 
 public machine test_fail_closed_filter_overflow_unknown_access_dup_views_and_unsorted_overlap()
     satisfies PreservationComputeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Overflowed CalleeSavedFilter conservatively returns true in is_callee_saved.
     let overflow_filter: |pc|::CalleeSavedFilter = |pc|::CalleeSavedFilter { low_mask: 0u64, high_count: 0u64, overflow: true };
     let empty_high: [u16; 1] = [0u16];

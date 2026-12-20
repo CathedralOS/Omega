@@ -11,8 +11,7 @@ public trait Stage04SpecializationIndexTests {
 machine assert_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -47,8 +46,7 @@ machine empty_entry(
 
 public machine test_symbol_flags_generations_and_dirty_closed_refresh()
     satisfies Stage04SpecializationIndexTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable symbol_flags: [|spec_index|::SymbolFlagEntry; 16] = [
         empty_symbol_flag(),
         empty_symbol_flag(),
@@ -146,8 +144,7 @@ machine insert_extra_entries_loop(
     requires entry_count <= entries.length, bucket_count <= buckets.length, next_template <= end_template, end_template < 100000u32
     ensures result.new_entry_count <= entries.length, result.new_bucket_count <= buckets.length
     crashes? Trap
-    terminates by end_template - next_template
-{
+    terminates by end_template - next_template {
     transition next_template < end_template {
         false -> |spec_index|::ApplicationInsertResult {
                 inserted: true,
@@ -204,8 +201,7 @@ machine insert_extra_entries_loop(
 
 public machine test_application_index_collisions_and_load_factor_rehash()
     satisfies Stage04SpecializationIndexTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let payload_bytes: [u8; 5] = [97u8, 108u8, 112u8, 104u8, 97u8];
     let trait_argument_slots: [u32; 2] = [7u32, 9u32];
     let arguments: [|spec_index|::StaticOperandIdentity; 3] = [
@@ -415,8 +411,7 @@ public machine test_application_index_collisions_and_load_factor_rehash()
 
 public machine test_case_branches_guarded_canonicalization_and_search()
     satisfies Stage04SpecializationIndexTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let s2: |spec_index|::SymbolIdentity = |spec_index|::SymbolIdentity { arena_index: 2u32, generation: 1u32, is_valid: true };
     let s5: |spec_index|::SymbolIdentity = |spec_index|::SymbolIdentity { arena_index: 5u32, generation: 1u32, is_valid: true };
     let s5_g2: |spec_index|::SymbolIdentity = |spec_index|::SymbolIdentity { arena_index: 5u32, generation: 2u32, is_valid: true };
@@ -443,8 +438,7 @@ public machine test_case_branches_guarded_canonicalization_and_search()
 
 public machine test_preparation_growth_and_entry_arity_fast_paths()
     satisfies Stage04SpecializationIndexTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(!|spec_index|::should_prepare_new_types(12u64, 12u64));
     assert_true(!|spec_index|::should_prepare_new_types(12u64, 10u64));
     assert_true(|spec_index|::should_prepare_new_types(12u64, 15u64));
@@ -459,8 +453,7 @@ public machine test_preparation_growth_and_entry_arity_fast_paths()
 
 public machine test_revision_gated_closed_requirement_refresh()
     satisfies Stage04SpecializationIndexTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable symbol_flags: [|spec_index|::SymbolFlagEntry; 8] = [
         empty_symbol_flag(),
         empty_symbol_flag(),

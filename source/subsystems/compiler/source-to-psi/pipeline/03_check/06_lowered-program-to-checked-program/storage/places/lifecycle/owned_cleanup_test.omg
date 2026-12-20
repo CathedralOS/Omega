@@ -15,8 +15,7 @@ machine assert_true(
     condition: bool
 )
     ensures condition
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -194,8 +193,7 @@ machine make_valid_machine_decl(
 
 public machine test_refusal_classifiers_separate_ir_defects_from_analysis_limits()
     satisfies OwnedCleanupTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|owned|::descriptor_graph_refusal_reason(|owned|::DESC_ERR_MISSING_OR_AMBIGUOUS_MACHINE, |owned|::DESC_DETAIL_OTHER) == |owned|::REFUSAL_FOREIGN_IDENTITY);
     assert_true(|owned|::descriptor_graph_refusal_reason(|owned|::DESC_ERR_INCOMPLETE_MACHINE, |owned|::DESC_DETAIL_RETURNED_BOUNDARY_BORROW_NO_DECL) == |owned|::REFUSAL_FOREIGN_IDENTITY);
     assert_true(|owned|::descriptor_graph_refusal_reason(|owned|::DESC_ERR_INCOMPLETE_MACHINE, |owned|::DESC_DETAIL_CALL_ORDINAL_OVERFLOWS) == |owned|::REFUSAL_FOREIGN_IDENTITY);
@@ -216,8 +214,7 @@ public machine test_refusal_classifiers_separate_ir_defects_from_analysis_limits
 
 public machine test_catalog_resolution_and_inline_place_interning_twins()
     satisfies OwnedCleanupTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Unordered dense IDs (2 then 1) are accepted by `build_dense_catalog`.
     let types: [|owned|::OwnedCleanupTypeDecl; 2] = [
         make_valid_type_decl(2u64, 200u64, 2u64),
@@ -378,8 +375,7 @@ public machine test_catalog_resolution_and_inline_place_interning_twins()
 
 public machine test_materialize_owned_cleanups_mints_rows_and_rejects_duplicates_or_orphans()
     satisfies OwnedCleanupTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let types: [|owned|::OwnedCleanupTypeDecl; 1] = [make_valid_type_decl(1u64, 10u64, 1u64)];
     let machines: [|owned|::OwnedCleanupMachineDecl; 1] = [make_valid_machine_decl(1u64, 1u64, 2u64, false)];
     let segments: [|cln|::PathSeg; 1] = [|cln|::PathSeg { kind: |cln|::SEG_FIELD, value: 4u64 }];
@@ -545,8 +541,7 @@ public machine test_materialize_owned_cleanups_mints_rows_and_rejects_duplicates
 
 public machine test_write_ceiling_handles_inactive_vs_active_views_and_references_twins()
     satisfies OwnedCleanupTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let types: [|owned|::OwnedCleanupTypeDecl; 2] = [
         make_valid_type_decl(1u64, 10u64, 1u64),
         make_valid_type_decl(2u64, 20u64, 2u64)
@@ -923,8 +918,7 @@ public machine test_write_ceiling_handles_inactive_vs_active_views_and_reference
 
 public machine test_backing_resolution_helpers_cover_argument_incoming_access_and_native_paths()
     satisfies OwnedCleanupTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let input_segments: [|cln|::PathSeg; 2] = [
         |cln|::PathSeg { kind: |cln|::SEG_FIELD, value: 3u64 },
         |cln|::PathSeg { kind: |cln|::SEG_FIXED_INDEX, value: 1u64 }
@@ -1122,8 +1116,7 @@ public machine test_backing_resolution_helpers_cover_argument_incoming_access_an
 
 public machine test_edge_entry_points_and_route_disposal_windows_twins()
     satisfies OwnedCleanupTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let caller_edges: [|owned|::CallerEdgeRow; 2] = [
         |owned|::CallerEdgeRow { edge_id: 10u64, source_block_id: 1u64 },
         |owned|::CallerEdgeRow { edge_id: 11u64, source_block_id: 1u64 }
@@ -1270,8 +1263,7 @@ public machine test_edge_entry_points_and_route_disposal_windows_twins()
 
 public machine test_generic_storage_declared_validates_binders_ordering_bounds_and_heapsort()
     satisfies OwnedCleanupTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let concrete_type: |owned|::GenericStorageTypeRow = |owned|::GenericStorageTypeRow {
         type_id: 1u64,
         is_type_parameter: false,

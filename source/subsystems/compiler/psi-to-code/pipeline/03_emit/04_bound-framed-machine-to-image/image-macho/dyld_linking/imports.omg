@@ -64,8 +64,7 @@ machine span_no_nul_loop(
 ) -> bool
     requires offset <= pool.length && len <= pool.length - offset && idx <= len
     reaches none
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         false -> true,
         true ->
@@ -80,8 +79,7 @@ machine span_valid_name(
     pool: @[u8],
     sp: TextSpan
 ) -> bool
-    reaches none
-{
+    reaches none {
     match sp.len == 0u64 || sp.len > pool.length || sp.start > pool.length - sp.len {
         true -> false,
         false -> span_no_nul_loop(pool, sp.start, sp.len, 0u64)
@@ -94,8 +92,7 @@ machine span_eq(
     pool_b: @[u8],
     b: TextSpan
 ) -> bool
-    reaches none
-{
+    reaches none {
     match a.len == b.len && a.len <= pool_a.length && a.start <= pool_a.length - a.len && b.len <= pool_b.length && b.start <= pool_b.length - b.len {
         false -> false,
         true -> cmp(pool_a, a.start, pool_b, b.start, a.len, 0u64)
@@ -111,8 +108,7 @@ machine span_eq(
     ) -> bool
         requires i <= len && sa <= pa.length && sb <= pb.length
         reaches none
-        terminates by len - i
-    {
+        terminates by len - i {
         transition i < len && sa < pa.length && sb < pb.length {
             false -> (i >= len),
             true ->
@@ -134,8 +130,7 @@ public machine plan_macho_dylib_roster(
 ) -> DylibPlanResult
     requires out_dylibs.length >= 15u64
     ensures result.dylib_count <= 15u64
-    reaches none
-{
+    reaches none {
     match !span_valid_name(pool, libsystem_span) {
         true -> DylibPlanResult { status: IMPORT_ERR_BAD_LIBRARY, dylib_count: 0u64 },
         false -> {
@@ -153,8 +148,7 @@ public machine plan_macho_dylib_roster(
     ) -> bool
         requires count <= roster.length && i <= count
         reaches none
-        terminates by count - i
-    {
+        terminates by count - i {
         transition i < count {
             false -> false,
             true ->
@@ -175,8 +169,7 @@ public machine plan_macho_dylib_roster(
         requires roster.length >= 15u64 && idx <= libs.length && count >= 1u64 && count <= 15u64
         ensures result.dylib_count <= 15u64
         reaches none
-        terminates by libs.length - idx
-    {
+        terminates by libs.length - idx {
         transition idx < libs.length {
             false -> DylibPlanResult { status: IMPORT_OK, dylib_count: count },
             true -> {
@@ -215,8 +208,7 @@ public machine encode_macho_bind_info(
     out: @mutable [u8]
 ) -> BindEncodeResult
     ensures result.bytes_written <= out.length
-    reaches none
-{
+    reaches none {
     match data_segment > 0xfu8 {
         true -> BindEncodeResult { status: IMPORT_ERR_BAD_SEGMENT, bytes_written: 0u64 },
         false ->
@@ -249,8 +241,7 @@ public machine encode_macho_bind_info(
         requires src_pos <= pool.length && dst_pos <= out.length
         ensures result <= out.length
         reaches none
-        terminates by rem
-    {
+        terminates by rem {
         transition rem > 0u64 && src_pos < pool.length && dst_pos < out.length {
             false -> dst_pos,
             true -> {
@@ -267,8 +258,7 @@ public machine encode_macho_bind_info(
     ) -> bool
         requires src_pos <= pool.length
         reaches none
-        terminates by rem
-    {
+        terminates by rem {
         transition rem > 0u64 && src_pos < pool.length {
             false -> false,
             true ->
@@ -290,8 +280,7 @@ public machine encode_macho_bind_info(
         requires seg <= 0xfu8 && thunk_index <= thunks.length && pos <= out.length
         ensures result.bytes_written <= out.length
         reaches none
-        terminates by thunks.length - thunk_index
-    {
+        terminates by thunks.length - thunk_index {
         transition thunk_index < thunks.length {
             false -> BindEncodeResult { status: IMPORT_OK, bytes_written: pos },
             true -> {
@@ -346,8 +335,7 @@ public machine decode_aarch64_import_thunk_address(
     section_offset: u64,
     thunk_address: u64
 ) -> ThunkAddressResult
-    reaches none
-{
+    reaches none {
     match text.length < 12u64 || section_offset > text.length - 12u64 {
         true -> ThunkAddressResult { ok: false, address: 0u64 },
         false -> {
@@ -403,8 +391,7 @@ public machine decode_aarch64_import_thunk_address(
         a: u64,
         b: u64
     ) -> ThunkAddressResult
-        reaches none
-    {
+        reaches none {
         match a <= 18446744073709551615u64 - b {
             true -> ThunkAddressResult { ok: true, address: a + b },
             false -> ThunkAddressResult { ok: false, address: 0u64 }
@@ -419,8 +406,7 @@ public machine decode_x86_64_import_thunk_address(
     section_offset: u64,
     thunk_address: u64
 ) -> ThunkAddressResult
-    reaches none
-{
+    reaches none {
     match text.length < 6u64 || section_offset > text.length - 6u64 || thunk_address > 18446744073709551609u64 {
         true -> ThunkAddressResult { ok: false, address: 0u64 },
         false ->
@@ -461,8 +447,7 @@ public machine decode_import_thunk_address(
     thunk_address: u64,
     isa: u8
 ) -> ThunkAddressResult
-    reaches none
-{
+    reaches none {
     match isa {
         1u8 -> decode_aarch64_import_thunk_address(text, section_offset, thunk_address),
         2u8 -> decode_x86_64_import_thunk_address(text, section_offset, thunk_address),
@@ -482,8 +467,7 @@ public machine validate_macho_import_binding_pairing(
     decoded_addrs: @mutable [u64]
 ) -> u8
     requires thunks.length <= decoded_addrs.length
-    reaches none
-{
+    reaches none {
     match isa != 1u8 && isa != 2u8 {
         true -> IMPORT_ERR_BAD_THUNK,
         false -> {
@@ -512,8 +496,7 @@ public machine validate_macho_import_binding_pairing(
     ) -> u8
         requires thunks.length <= out_addrs.length && idx <= thunks.length
         reaches none
-        terminates by thunks.length - idx
-    {
+        terminates by thunks.length - idx {
         transition idx < thunks.length {
             false -> IMPORT_OK,
             true -> {
@@ -540,8 +523,7 @@ public machine validate_macho_import_binding_pairing(
     ) -> u64
         requires idx <= slots.length && acc <= idx
         reaches none
-        terminates by slots.length - idx
-    {
+        terminates by slots.length - idx {
         transition idx < slots.length {
             false -> acc,
             true -> {
@@ -567,8 +549,7 @@ public machine validate_macho_import_binding_pairing(
     ) -> bool
         requires thunks.length == addrs.length && idx <= thunks.length
         reaches none
-        terminates by thunks.length - idx
-    {
+        terminates by thunks.length - idx {
         transition idx < thunks.length {
             false -> true,
             true ->
@@ -589,8 +570,7 @@ public machine validate_macho_import_binding_pairing(
     ) -> u64
         requires thunks.length == addrs.length && idx <= thunks.length && acc <= idx
         reaches none
-        terminates by thunks.length - idx
-    {
+        terminates by thunks.length - idx {
         transition idx < thunks.length {
             false -> acc,
             true -> {
@@ -613,8 +593,7 @@ public machine validate_macho_import_binding_pairing(
     ) -> bool
         requires thunks.length == addrs.length && idx <= slots.length
         reaches none
-        terminates by slots.length - idx
-    {
+        terminates by slots.length - idx {
         transition idx < slots.length {
             false -> true,
             true ->

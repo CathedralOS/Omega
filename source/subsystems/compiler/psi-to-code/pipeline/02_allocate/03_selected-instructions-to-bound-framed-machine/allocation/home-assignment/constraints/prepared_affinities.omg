@@ -87,8 +87,7 @@ machine zero_offsets_loop(
     idx: u64
 )
     requires idx <= len && len <= offsets.length
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         true -> {
             offsets[idx] = 0u32;
@@ -103,8 +102,7 @@ machine maybe_bump_count(
     domain_count: u64,
     d: u32
 )
-    requires offsets.length > domain_count
-{
+    requires offsets.length > domain_count {
     let d64: u64 = d as u64;
     transition d != DOMAIN_NONE && d64 < domain_count {
         true -> {
@@ -128,8 +126,7 @@ machine count_affinities_loop(
     offsets: @mutable [u32]
 )
     requires idx <= affinities.length && offsets.length > domain_count
-    terminates by affinities.length - idx
-{
+    terminates by affinities.length - idx {
     transition idx < affinities.length {
         true -> {
             let aff: CopyAffinityDesc = affinities[idx];
@@ -152,8 +149,7 @@ machine maybe_add_prefix(
     slot: u64,
     prev: u32
 )
-    requires slot < offsets.length
-{
+    requires slot < offsets.length {
     let cur: u32 = offsets[slot];
     transition cur <= 4294967295u32 - prev {
         true -> {
@@ -169,8 +165,7 @@ machine prefix_sum_loop(
     idx: u64
 )
     requires idx <= domain_count && offsets.length > domain_count
-    terminates by domain_count - idx
-{
+    terminates by domain_count - idx {
     transition idx < domain_count {
         true -> {
             let prev: u32 = offsets[idx];
@@ -191,8 +186,7 @@ machine maybe_scatter_entry(
     weight: u16,
     forward: bool
 )
-    requires offsets.length > domain_count
-{
+    requires offsets.length > domain_count {
     let d64: u64 = d as u64;
     transition d != DOMAIN_NONE && d64 < domain_count {
         true -> {
@@ -225,8 +219,7 @@ machine scatter_affinities_loop(
     entries: @mutable [DomainAffinity]
 )
     requires idx <= affinities.length && offsets.length > domain_count
-    terminates by affinities.length - idx
-{
+    terminates by affinities.length - idx {
     transition idx < affinities.length {
         true -> {
             let aff: CopyAffinityDesc = affinities[idx];
@@ -250,8 +243,7 @@ machine shift_right_loop(
     pos: u64
 )
     requires pos < offsets.length
-    terminates by pos
-{
+    terminates by pos {
     transition pos > 0u64 {
         true -> {
             offsets[pos] = offsets[pos - 1u64];
@@ -273,8 +265,7 @@ public machine build_prepared_affinities_weighted(
     offsets: @mutable [u32],
     entries: @mutable [DomainAffinity]
 ) -> u64
-    requires offsets.length > domain_count
-{
+    requires offsets.length > domain_count {
     zero_offsets_loop(offsets, domain_count + 1u64, 0u64);
     match affinities.length == 0u64 || domain_count == 0u64 {
         true -> 0u64,
@@ -306,8 +297,7 @@ public machine build_prepared_affinities(
     offsets: @mutable [u32],
     entries: @mutable [DomainAffinity]
 ) -> u64
-    requires offsets.length > domain_count
-{
+    requires offsets.length > domain_count {
     let empty_depths: [u32; 0] = [];
     build_prepared_affinities_weighted(domain_count, domain_of, affinities, @empty_depths[..], offsets, entries)
 }
@@ -332,8 +322,7 @@ machine zero_u64_loop(
     idx: u64
 )
     requires count <= buf.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -350,8 +339,7 @@ machine csr_contains_u32_loop(
     target: u32
 ) -> bool
     requires cursor <= end && end <= neighbors.length
-    terminates by end - cursor
-{
+    terminates by end - cursor {
     transition cursor < end {
         false -> false,
         true ->
@@ -404,8 +392,7 @@ public machine propagate_entry_arg_views_csr(
     requires domain_count < affinity_offsets.length
     requires domain_count <= candidates_masks.length
     requires domain_count <= entry_masks_out.length
-    requires domain_count <= pending_scratch.length
-{
+    requires domain_count <= pending_scratch.length {
     zero_u64_loop(entry_masks_out, domain_count, 0u64);
     match domain_count == 0u64 || affinity_entries.length == 0u64 || seeds.length == 0u64 {
         true -> 0u64,
@@ -447,8 +434,7 @@ public machine propagate_entry_arg_views_csr(
         requires edge_cursor <= edge_end && edge_end <= affinity_entries.length
         requires stack_len <= pending_scratch.length
         ensures result.stack_len <= pending_scratch.length
-        terminates by edge_end - edge_cursor
-    {
+        terminates by edge_end - edge_cursor {
         transition edge_cursor < edge_end {
             false -> ExpandSeedOutcome { stack_len: stack_len, marks_added: marks_added },
             true -> {
@@ -532,8 +518,7 @@ public machine propagate_entry_arg_views_csr(
         requires domain_count <= entry_masks_out.length
         requires domain_count <= pending_scratch.length
         requires stack_len <= pending_scratch.length
-        terminates by remaining_pops
-    {
+        terminates by remaining_pops {
         transition remaining_pops == 0u64 || stack_len == 0u64 {
             true -> marks_added,
             false -> {
@@ -631,8 +616,7 @@ public machine propagate_entry_arg_views_csr(
         requires domain_count <= entry_masks_out.length
         requires domain_count <= pending_scratch.length
         requires seed_idx <= seeds.length
-        terminates by seeds.length - seed_idx
-    {
+        terminates by seeds.length - seed_idx {
         transition seed_idx < seeds.length {
             false -> total_marks,
             true -> {
@@ -724,8 +708,7 @@ machine trailing_zeros_single_bit_u64(
     bit_idx: u64
 ) -> u16
     requires bit_idx <= 64u64
-    terminates by 64u64 - bit_idx
-{
+    terminates by 64u64 - bit_idx {
     transition bit_idx < 64u64 {
         false -> ENTRY_VIEW_NONE,
         true ->

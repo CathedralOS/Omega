@@ -224,8 +224,7 @@ public machine canonicalize_clauses(
     )
         requires src.length <= dst.length
         requires idx <= src.length
-        terminates by src.length - idx
-    {
+        terminates by src.length - idx {
         match idx >= src.length {
             true -> {},
             false -> {
@@ -239,8 +238,7 @@ public machine canonicalize_clauses(
         buf: @mutable [ClauseSpec],
         len: u64
     )
-        requires len <= buf.length
-    {
+        requires len <= buf.length {
         transition len > 1u64 && !is_clauses_nondecreasing(@buf[..], len, 1u64) {
             false -> {},
             true -> {
@@ -255,8 +253,7 @@ public machine canonicalize_clauses(
             idx: u64
         ) -> bool
             requires count <= arr.length && idx >= 1u64 && idx <= count
-            terminates by count - idx
-        {
+            terminates by count - idx {
             transition idx < count {
                 false -> true,
                 true ->
@@ -273,8 +270,7 @@ public machine canonicalize_clauses(
             root: u64
         )
             requires heap_len <= arr.length && root < heap_len
-            terminates by heap_len - root
-        {
+            terminates by heap_len - root {
             let tail_count: u64 = heap_len - root;
             transition tail_count > root + 1u64 {
                 true -> {
@@ -310,8 +306,7 @@ public machine canonicalize_clauses(
             remaining: u64
         )
             requires count <= arr.length && remaining <= count
-            terminates by remaining
-        {
+            terminates by remaining {
             transition remaining > 0u64 {
                 false -> {},
                 true -> {
@@ -327,8 +322,7 @@ public machine canonicalize_clauses(
             heap_len: u64
         )
             requires heap_len <= arr.length
-            terminates by heap_len
-        {
+            terminates by heap_len {
             transition heap_len > 1u64 {
                 false -> {},
                 true -> {
@@ -351,8 +345,7 @@ public machine canonicalize_clauses(
         requires len <= buf.length
         requires idx <= len
         requires idx >= 1u64
-        terminates by len - idx
-    {
+        terminates by len - idx {
         match idx >= len {
             true -> false,
             false ->
@@ -376,8 +369,7 @@ public machine canonicalize_clauses(
         requires write_idx <= read_idx
         ensures result >= 1u64
         ensures result <= len
-        terminates by len - read_idx
-    {
+        terminates by len - read_idx {
         match read_idx >= len {
             true -> write_idx,
             false -> {
@@ -444,8 +436,7 @@ public machine normalize_conjunction(
     ) -> u64
         requires idx <= conjuncts.length
         requires out_len <= dst.length
-        terminates by conjuncts.length - idx
-    {
+        terminates by conjuncts.length - idx {
         match idx >= conjuncts.length {
             true -> out_len,
             false -> {
@@ -485,8 +476,7 @@ public machine normalize_conjunction(
         requires idx <= end
         requires end <= pool.length
         requires out_len <= dst.length
-        terminates by end - idx
-    {
+        terminates by end - idx {
         match idx >= end {
             true -> out_len,
             false ->
@@ -596,8 +586,7 @@ public machine canonicalize_routes(
     )
         requires src.length <= dst.length
         requires idx <= src.length
-        terminates by src.length - idx
-    {
+        terminates by src.length - idx {
         match idx >= src.length {
             true -> {},
             false -> {
@@ -611,8 +600,7 @@ public machine canonicalize_routes(
         buf: @mutable [RouteAltSpec],
         len: u64
     )
-        requires len <= buf.length
-    {
+        requires len <= buf.length {
         transition len > 1u64 && !is_alts_nondecreasing(@buf[..], len, 1u64) {
             false -> {},
             true -> {
@@ -627,8 +615,7 @@ public machine canonicalize_routes(
             idx: u64
         ) -> bool
             requires count <= arr.length && idx >= 1u64 && idx <= count
-            terminates by count - idx
-        {
+            terminates by count - idx {
             transition idx < count {
                 false -> true,
                 true ->
@@ -645,8 +632,7 @@ public machine canonicalize_routes(
             root: u64
         )
             requires heap_len <= arr.length && root < heap_len
-            terminates by heap_len - root
-        {
+            terminates by heap_len - root {
             let tail_count: u64 = heap_len - root;
             transition tail_count > root + 1u64 {
                 true -> {
@@ -682,8 +668,7 @@ public machine canonicalize_routes(
             remaining: u64
         )
             requires count <= arr.length && remaining <= count
-            terminates by remaining
-        {
+            terminates by remaining {
             transition remaining > 0u64 {
                 false -> {},
                 true -> {
@@ -699,8 +684,7 @@ public machine canonicalize_routes(
             heap_len: u64
         )
             requires heap_len <= arr.length
-            terminates by heap_len
-        {
+            terminates by heap_len {
             transition heap_len > 1u64 {
                 false -> {},
                 true -> {
@@ -728,8 +712,7 @@ public machine canonicalize_routes(
         requires write_idx <= read_idx
         ensures result >= 1u64
         ensures result <= len
-        terminates by len - read_idx
-    {
+        terminates by len - read_idx {
         match read_idx >= len {
             true -> write_idx,
             false -> {
@@ -758,8 +741,7 @@ public machine canonicalize_routes(
         requires idx <= len
         requires b_len <= buckets.length
         requires g_len <= guards.length
-        terminates by len - idx
-    {
+        terminates by len - idx {
         match idx >= len {
             true -> RouteResult { status: ERR_OK, bucket_count: b_len, guard_count: g_len },
             false -> {
@@ -940,8 +922,7 @@ public machine restate_formal_read(
     ) -> bool
         requires idx <= end
         requires end <= pool.length
-        terminates by end - idx
-    {
+        terminates by end - idx {
         match idx >= end {
             true -> true,
             false ->
@@ -962,8 +943,7 @@ public machine restate_formal_read(
         requires idx <= end
         requires end <= src.length
         requires dst_idx <= dst.length
-        terminates by end - idx
-    {
+        terminates by end - idx {
         match idx >= end || dst_idx >= dst.length {
             true -> {},
             false -> {

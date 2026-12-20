@@ -8,8 +8,7 @@ public trait ContentQuotientOpacityTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -20,8 +19,7 @@ machine assert_true(
 
 public machine test_contains_quotient_storage_and_paths()
     satisfies ContentQuotientOpacityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Graph:
     // 0: plain scalar leaf
     // 1: opaque quotient type
@@ -165,8 +163,7 @@ public machine test_contains_quotient_storage_and_paths()
 
 public machine test_quotient_operation_and_case_validation()
     satisfies ContentQuotientOpacityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Producing an opaque quotient from a non-transport operation fails.
     let bad_prod: |cqo|::OpOpacityCheckSpec = |cqo|::OpOpacityCheckSpec {
         op_kind: |cqo|::OP_ESTABLISH_AGGREGATE,
@@ -263,8 +260,7 @@ data LargeQuotientScratch {
 
 public machine test_unbounded_4200_nodes_quotient_storage_and_view_checks()
     satisfies ContentQuotientOpacityTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable scratch: LargeQuotientScratch;
     fill_4200_chain(@mutable scratch.nodes[..], @mutable scratch.edges[..], 0u64);
 
@@ -327,8 +323,7 @@ public machine test_unbounded_4200_nodes_quotient_storage_and_view_checks()
         idx: u64
     )
         requires nodes.length == 4200u64 && edges.length == 4200u64 && idx <= 4200u64
-        terminates by 4200u64 - idx
-    {
+        terminates by 4200u64 - idx {
         transition idx < 4200u64 {
             false -> {},
             true -> {

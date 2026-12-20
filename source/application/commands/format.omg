@@ -59,8 +59,7 @@ machine report_fs_error(
     path: @[u8],
     kind: |fs|::ErrorKind
 )
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     |err|::ErrorConsole::write(path);
     match kind {
         |fs|::ErrorKind::NotFound -> {
@@ -106,8 +105,7 @@ machine copy_bytes_at(
     requires dst_off <= dst.length
     requires src.length <= dst.length - dst_off
     requires pos <= src.length
-    terminates by src.length - pos
-{
+    terminates by src.length - pos {
     transition pos < src.length {
         false -> {},
         true -> {
@@ -165,8 +163,7 @@ machine enqueue_dir(
     path: @[u8],
     scratch: @mutable FormatScratch
 ) -> bool
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     let count: u64 = scratch.dir_count;
     let used: u64 = scratch.dir_bytes_used;
     transition count < MAX_PENDING_DIRS && used <= MAX_PENDING_DIR_BYTES && path.length <= MAX_PENDING_DIR_BYTES - used {
@@ -193,8 +190,7 @@ machine write_formatted_file(
     reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
     terminates?
-    requires |bytes|::no_nul(path)
-{
+    requires |bytes|::no_nul(path) {
     match blocks? |fs|::Filesystem::write_all(path as + |paths|::Path, data) {
         |fs|::UnitResult::Ok -> true,
         |fs|::UnitResult::Error { kind } -> {
@@ -213,8 +209,7 @@ machine format_source_bytes(
 ) -> PathFormatStatus
     reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
-    terminates?
-{
+    terminates? {
     mutable message: [u8; 1152];
     transition |src|::validate_source_encoding(source) {
         |src|::SourceEncoding::Invalid { diagnostic } -> {
@@ -319,8 +314,7 @@ machine format_single_file(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let result: |input|::Result = blocks? |input|::read(path);
     transition result {
         |input|::Result::Failed { kind } -> {
@@ -358,8 +352,7 @@ machine format_child_by_metadata_valid(
     terminates?
     crashes? Trap
     crashes? Abort
-    requires |bytes|::no_nul(path)
-{
+    requires |bytes|::no_nul(path) {
     match blocks? |fs|::Filesystem::metadata_path(path as + |paths|::Path) {
         |fs|::MetadataResult::Error { kind } -> {
             report_fs_error(path, kind);
@@ -392,8 +385,7 @@ machine format_child_by_metadata(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     transition |bytes|::no_nul(path) {
         false -> {
             |err|::ErrorConsole::write_line("omega: path contains a NUL byte");
@@ -414,8 +406,7 @@ machine format_directory_entries(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     match blocks? |fs|::Filesystem::read_dir_next(dir) {
         |fs|::DirEntryResult::End -> PathFormatStatus::Ok { any_changed: any_changed },
         |fs|::DirEntryResult::Error { kind } -> {
@@ -482,8 +473,7 @@ machine open_and_scan_directory(
     terminates?
     crashes? Trap
     crashes? Abort
-    requires |bytes|::no_nul(path)
-{
+    requires |bytes|::no_nul(path) {
     match blocks? |fs|::Filesystem::open_dir(path as + |paths|::Path) {
         |fs|::OpenDirResult::Error { kind } -> {
             report_fs_error(path, kind);
@@ -508,8 +498,7 @@ machine scan_directory_checked(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     transition |bytes|::no_nul(path) {
         false -> {
             |err|::ErrorConsole::write_line("omega: path contains a NUL byte");
@@ -529,8 +518,7 @@ machine drain_pending_dirs(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let count: u64 = scratch.dir_count;
     transition head < count && head < MAX_PENDING_DIRS {
         false -> PathFormatStatus::Ok { any_changed: any_changed },
@@ -566,8 +554,7 @@ machine format_requested_path_valid(
     terminates?
     crashes? Trap
     crashes? Abort
-    requires |bytes|::no_nul(path)
-{
+    requires |bytes|::no_nul(path) {
     match blocks? |fs|::Filesystem::metadata_path(path as + |paths|::Path) {
         |fs|::MetadataResult::Error { kind } -> {
             report_fs_error(path, kind);
@@ -606,8 +593,7 @@ machine format_requested_path(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     transition |bytes|::no_nul(path) {
         false -> {
             |err|::ErrorConsole::write_line("omega: path contains a NUL byte");
@@ -628,8 +614,7 @@ machine walk_format_args(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     mutable arg_buf: [u8; 4096];
     let next: |argv|::ArgumentRead = |argv|::ProcessArgumentReader::read_argument(index, @mutable arg_buf[..]);
     transition next {
@@ -673,8 +658,7 @@ machine format_in_scratch_slots(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     transition slots.length > 0u64 {
         false -> {
             |err|::ErrorConsole::write_line("omega: formatter workspace initialization failed");
@@ -701,8 +685,7 @@ public machine run_format(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let raw_size: u64 = size_of::<FormatScratch>();
     let alloc_bytes: u64 = |vm|::page_round_up_4k(raw_size);
     transition alloc_bytes >= raw_size && alloc_bytes > 0u64 {

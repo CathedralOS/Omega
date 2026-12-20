@@ -176,8 +176,7 @@ machine find_domain_pos_loop(
     idx: u64
 ) -> u64
     requires idx <= 8u64
-    terminates by 8u64 - idx
-{
+    terminates by 8u64 - idx {
     let count: u64 = world.domain_count;
     match (idx < count) && (idx < 8u64) {
         false -> 8u64,
@@ -211,8 +210,7 @@ machine find_schema_bsearch(
     remaining_span: u64
 ) -> u64
     requires limit <= 8u64 && low_index <= limit && remaining_span <= limit - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> 0u64,
         false -> {
@@ -339,8 +337,7 @@ machine push_constituents_rev(
     start: u64,
     remaining: u64
 ) -> u64
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> 0u64,
         false -> {
@@ -413,8 +410,7 @@ machine visit_loop(
     root_symbol: u64,
     steps_left: u64
 ) -> u64
-    terminates by steps_left
-{
+    terminates by steps_left {
     let cur_sp: u64 = $sp;
     match (cur_sp == 0u64) || (steps_left == 0u64) {
         true ->
@@ -626,8 +622,7 @@ public machine subject_domain_with_slices(
     ) -> u64
         requires idx <= domains.length
         ensures result <= domains.length
-        terminates by domains.length - idx
-    {
+        terminates by domains.length - idx {
         match symbol == 0u64 || idx >= domains.length {
             true -> domains.length,
             false ->
@@ -645,8 +640,7 @@ public machine subject_domain_with_slices(
         remaining_span: u64
     ) -> u64
         requires low_index <= schemas.length && remaining_span <= schemas.length - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         match remaining_span == 0u64 {
             true -> 0u64,
             false -> {
@@ -685,8 +679,7 @@ public machine subject_domain_with_slices(
         counters: @mutable DomainWorldCounters,
         idx: u64
     ) -> u64
-        requires idx < domains.length && domains.length <= forms.length && domains.length <= admitted.length
-    {
+        requires idx < domains.length && domains.length <= forms.length && domains.length <= admitted.length {
         let d: DomainDef = domains[idx];
         match d.judged_where_used {
             false -> 15u64,
@@ -714,8 +707,7 @@ public machine subject_domain_with_slices(
         domain_idx: u64,
         const_idx: u64
     ) -> ConstituentOutcome
-        requires domain_idx < domains.length && const_idx < constituents.length
-    {
+        requires domain_idx < domains.length && const_idx < constituents.length {
         let domain: DomainDef = domains[domain_idx];
         let c: AliasConstituent = constituents[const_idx];
         let member_idx: u64 = find_domain_pos(domains, c.domain_symbol, 0u64);
@@ -774,8 +766,7 @@ public machine subject_domain_with_slices(
         requires domain_idx < domains.length && sp <= stack.length
         requires start <= end && end <= constituents.length
         ensures result.sp <= stack.length
-        terminates by end - start
-    {
+        terminates by end - start {
         match start >= end {
             true -> PushConstituentsSliceResult { status: 0u64, sp: sp },
             false -> {
@@ -813,8 +804,7 @@ public machine subject_domain_with_slices(
         steps_left: u64
     ) -> u64
         requires domains.length <= forms.length && domains.length <= admitted.length && sp <= stack.length
-        terminates by steps_left
-    {
+        terminates by steps_left {
         match sp == 0u64 {
             true -> 0u64,
             false ->

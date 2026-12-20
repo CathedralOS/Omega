@@ -51,8 +51,7 @@ machine copy_bytes_into_slice_loop(
     requires pos <= src.length
     requires dst_base <= dst.length
     requires src.length <= dst.length - dst_base
-    terminates by src.length - pos
-{
+    terminates by src.length - pos {
     transition (pos >= src.length) {
         true -> {},
         false -> {
@@ -255,8 +254,7 @@ machine has_no_slash_slice_loop(
     pos: u64
 ) -> bool
     requires pos <= buf.length
-    terminates by buf.length - pos
-{
+    terminates by buf.length - pos {
     transition (pos >= buf.length) {
         true -> true,
         false -> {

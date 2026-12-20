@@ -845,8 +845,7 @@ machine is_valid_hex8_loop(
     idx: u64
 ) -> bool
     requires idx <= 8u64
-    terminates by 8u64 - idx
-{
+    terminates by 8u64 - idx {
     transition (idx < 8u64) {
         true -> {
             transition (is_lower_hex_byte(bytes[idx])) {

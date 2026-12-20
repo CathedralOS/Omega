@@ -75,8 +75,7 @@ machine active(
     index: u64
 ) -> bool
     requires index <= stack.depth
-    terminates by stack.depth - index
-{
+    terminates by stack.depth - index {
     transition {
         index >= stack.depth -> false,
         index >= stack.frames.length || |views|::view_bytes_equal(@stack.text[..], stack.frames[index].directory, directory) -> true,
@@ -157,8 +156,7 @@ machine save(
     index: u64
 ) -> bool
     requires index <= limit
-    terminates by limit - index
-{
+    terminates by limit - index {
     transition {
         index == limit -> true,
         index >= rows.length -> false,
@@ -230,8 +228,7 @@ machine restore_requests(
     index: u64
 ) -> bool
     requires index <= limit
-    terminates by limit - index
-{
+    terminates by limit - index {
     transition {
         index == limit -> true,
         index >= rows.length -> false,
@@ -319,8 +316,7 @@ machine restore_siblings(
     index: u64
 ) -> bool
     requires index <= limit
-    terminates by limit - index
-{
+    terminates by limit - index {
     transition {
         index == limit -> true,
         index >= rows.length -> false,

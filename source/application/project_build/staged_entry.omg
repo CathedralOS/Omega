@@ -27,8 +27,7 @@ public machine prepare(
 ) -> Preparation
     reaches |auth|::FilesystemMetadataQuery
     blocks?
-    terminates?
-{
+    terminates? {
     transition parts.parent_end <= entry.length && parts.name_start <= parts.name_end && parts.name_end <= entry.length {
         false -> Preparation::Unavailable,
         true -> {
@@ -46,8 +45,7 @@ machine terminated_length(
     pos: u64
 ) -> u64
     requires pos <= storage.length
-    terminates by storage.length - pos
-{
+    terminates by storage.length - pos {
     transition pos < storage.length && storage[pos] != 0 {
         true -> terminated_length(storage, pos + 1),
         false -> pos
@@ -62,8 +60,7 @@ machine resolve(
 ) -> Preparation
     reaches |auth|::FilesystemMetadataQuery
     blocks?
-    terminates?
-{
+    terminates? {
     transition |bytes|::no_nul(parent) {
         false -> Preparation::Unavailable,
         true -> blocks? resolve_parent(parent, name, windows, storage)
@@ -79,8 +76,7 @@ machine resolve_parent(
     reaches |auth|::FilesystemMetadataQuery
     blocks?
     terminates?
-    requires |bytes|::no_nul(parent)
-{
+    requires |bytes|::no_nul(parent) {
     match blocks? |fs|::Filesystem::canonicalize(parent as + |paths|::Path, storage) {
         |fs|::UnitResult::Error { kind } ->
             match kind {
@@ -107,8 +103,7 @@ machine select_entry(
     reaches |auth|::FilesystemMetadataQuery
     blocks?
     terminates?
-    requires root_end > 0 && root_end < storage.length
-{
+    requires root_end > 0 && root_end < storage.length {
     transition blocks? metadata(@storage[..root_end]) {
         |fs|::MetadataResult::Error { kind as _ } -> Preparation::Unavailable,
         |fs|::MetadataResult::Ok { meta } -> {
@@ -143,8 +138,7 @@ public machine metadata(
 ) -> |fs|::MetadataResult
     reaches |auth|::FilesystemMetadataQuery
     blocks?
-    terminates?
-{
+    terminates? {
     transition |bytes|::no_nul(path) {
         false -> |fs|::MetadataResult::Error { kind: |fs|::ErrorKind::InvalidInput },
         true -> blocks? query_metadata(path)
@@ -157,8 +151,7 @@ machine query_metadata(
     reaches |auth|::FilesystemMetadataQuery
     blocks?
     terminates?
-    requires |bytes|::no_nul(path)
-{
+    requires |bytes|::no_nul(path) {
     blocks? |fs|::Filesystem::symlink_metadata(path as + |paths|::Path)
 }
 
@@ -169,8 +162,7 @@ machine inspect(
 ) -> Preparation
     reaches |auth|::FilesystemMetadataQuery
     blocks?
-    terminates?
-{
+    terminates? {
     match blocks? metadata(path) {
         |fs|::MetadataResult::Error { kind } ->
             match kind {
@@ -192,8 +184,7 @@ public machine discover_check_root(
 ) -> u64
     reaches |auth|::FilesystemMetadataQuery + |process|::StandardError
     blocks?
-    terminates?
-{
+    terminates? {
     mutable directory: [u8; 4096];
     let current: @[u8] = ".";
     let length: u64 = match blocks? |fs|::Filesystem::canonicalize(current as + |paths|::Path, @mutable directory[..]) {
@@ -224,8 +215,7 @@ machine inspect_ancestors(
 ) -> u64
     reaches |auth|::FilesystemMetadataQuery + |process|::StandardError
     blocks?
-    terminates?
-{
+    terminates? {
     transition {
         root == 0 || root > end || end > directory.length -> {
             |err|::ErrorConsole::write_line("cannot find the current directory");
@@ -276,8 +266,7 @@ machine observe(
 ) -> bool
     reaches |auth|::FilesystemMetadataQuery + |process|::StandardError
     blocks?
-    terminates?
-{
+    terminates? {
     transition blocks? metadata(path) {
         |fs|::MetadataResult::Error { kind } ->
             match kind {

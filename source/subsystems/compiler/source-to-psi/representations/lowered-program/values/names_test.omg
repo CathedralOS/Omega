@@ -19,8 +19,7 @@ public trait NamesTests {
 public data NamesTestFn = machine(bufs: @mutable NamesTestBufs) crashes? Trap;
 
 public machine with_names_bufs<const Test: NamesTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: NamesTestBufs;
     Test(@mutable bufs);
 }
@@ -29,8 +28,7 @@ machine require_true(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         _ -> {
@@ -43,8 +41,7 @@ public machine test_slab_lookups_formal_projection_and_authored_rendering(
     bufs: @mutable NamesTestBufs
 )
     satisfies NamesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |nm|::names_init(@mutable bufs.names);
     bufs.names.fall_off = 5u32;
 
@@ -121,8 +118,7 @@ public machine test_names_slice_apis_exceed_legacy_caps_and_fail_closed(
     bufs: @mutable NamesTestBufs
 )
     satisfies NamesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |nm|::names_init(@mutable bufs.names);
 
     // Exceed all 4 legacy caps: 1024-byte text slab (> 512), 48 formals/bindings/callees/loans/exits (> 32),
@@ -223,8 +219,7 @@ public machine test_names_slice_apis_exceed_legacy_caps_and_fail_closed(
     ) -> u64
         crashes? Trap
         requires formals.length == 48u64 && sources.length == 48u64 && idx <= 48u64
-        terminates by 48u64 - idx
-    {
+        terminates by 48u64 - idx {
         transition idx < 48u64 {
             false -> text_len,
             true -> {
@@ -248,8 +243,7 @@ public machine test_names_slice_apis_exceed_legacy_caps_and_fail_closed(
     ) -> u64
         crashes? Trap
         requires bindings.length == 48u64 && callees.length == 48u64 && loans.length == 48u64 && exits.length == 48u64 && idx <= 48u64
-        terminates by 48u64 - idx
-    {
+        terminates by 48u64 - idx {
         transition idx < 48u64 {
             false -> text_len,
             true -> {
@@ -288,8 +282,7 @@ public machine test_names_slice_apis_exceed_legacy_caps_and_fail_closed(
     ) -> u64
         crashes? Trap
         requires pieces.length == 24u64 && pair_idx <= 12u64
-        terminates by 12u64 - pair_idx
-    {
+        terminates by 12u64 - pair_idx {
         transition pair_idx < 12u64 {
             false -> text_len,
             true -> {

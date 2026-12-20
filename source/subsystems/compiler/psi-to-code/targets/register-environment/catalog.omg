@@ -90,8 +90,7 @@ public machine build_conservative_baseline_reservation_overlays(
         written: u64
     ) -> OverlaySelectionResult
         requires reservation_index <= reservations.length && written <= out.length
-        terminates by reservations.length - reservation_index
-    {
+        terminates by reservations.length - reservation_index {
         match reservation_index < reservations.length {
             false -> OverlaySelectionResult { ok: true, count: written },
             _ -> {
@@ -122,8 +121,7 @@ public machine build_conservative_baseline_reservation_overlays(
         overlay_index: u64
     ) -> bool
         requires count <= out.length && overlay_index >= 1u64 && overlay_index <= count
-        terminates by count - overlay_index
-    {
+        terminates by count - overlay_index {
         match overlay_index < count {
             false -> true,
             _ ->
@@ -141,8 +139,7 @@ public machine build_conservative_baseline_reservation_overlays(
         heap_len: u64
     )
         requires heap_len <= out.length && root < heap_len
-        terminates by heap_len - root
-    {
+        terminates by heap_len - root {
         let tail_count: u64 = heap_len - root;
         transition tail_count > root + 1u64 {
             true -> {
@@ -179,8 +176,7 @@ public machine build_conservative_baseline_reservation_overlays(
         remaining: u64
     )
         requires count <= out.length && remaining <= count
-        terminates by remaining
-    {
+        terminates by remaining {
         match remaining == 0u64 {
             true -> {},
             _ -> {
@@ -197,8 +193,7 @@ public machine build_conservative_baseline_reservation_overlays(
         heap_len: u64
     )
         requires heap_len <= out.length
-        terminates by heap_len
-    {
+        terminates by heap_len {
         match heap_len <= 1u64 {
             true -> {},
             _ -> {
@@ -217,8 +212,7 @@ public machine build_conservative_baseline_reservation_overlays(
         pool: @[u8],
         count: u64
     )
-        requires count <= out.length
-    {
+        requires count <= out.length {
         match count <= 1u64 {
             true -> {},
             _ -> {

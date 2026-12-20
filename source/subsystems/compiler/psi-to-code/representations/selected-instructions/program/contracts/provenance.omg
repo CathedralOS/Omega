@@ -168,8 +168,7 @@ machine contains_inlined_obligation(
     obligation_id: u32
 ) -> bool
     requires index <= count && count <= buf.length
-    terminates by count - index
-{
+    terminates by count - index {
     transition index < count {
         false -> false,
         true ->
@@ -226,8 +225,7 @@ machine attach_callee_obligations_loop(
     callee_machine_id: u64
 ) -> bool
     requires index <= count && count <= callee_obligations.length
-    terminates by count - index
-{
+    terminates by count - index {
     transition index < count {
         false -> true,
         true ->
@@ -245,8 +243,7 @@ machine attach_inlined_obligations_loop(
     count: u64
 ) -> bool
     requires index <= count && count <= nested_obligations.length
-    terminates by count - index
-{
+    terminates by count - index {
     transition index < count {
         false -> true,
         true -> {
@@ -299,8 +296,7 @@ machine contains_u32(
     needle: u32
 ) -> bool
     requires i <= n && n <= buf.length
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true ->
             match buf[i] == needle {
@@ -318,8 +314,7 @@ machine has_duplicate_prior_site(
     target: PsiProvenanceSite
 ) -> bool
     requires j <= limit && limit <= work.length
-    terminates by limit - j
-{
+    terminates by limit - j {
     transition j < limit {
         true ->
             match prov_site_eq(work[j].site, target) {
@@ -343,8 +338,7 @@ machine is_work_strictly_ascending(
     work_count: u64
 ) -> bool
     requires work_count <= work.length && work_index >= 1u64 && work_index <= work_count
-    terminates by work_count - work_index
-{
+    terminates by work_count - work_index {
     transition work_index < work_count {
         true ->
             match prov_site_lt(work[work_index - 1u64].site, work[work_index].site) {
@@ -369,8 +363,7 @@ public machine prov_push_inlined_obligation_slice(
     machine_id: u64,
     obligation_id: u32
 ) -> AttachInlinedResult
-    ensures result.count <= target_inlined.length
-{
+    ensures result.count <= target_inlined.length {
     match count <= target_inlined.length {
         false -> AttachInlinedResult { ok: false, count: 0u64 },
         true ->
@@ -398,8 +391,7 @@ public machine prov_attach_inlined_slices(
     callee_nested: @[InlinedObligation],
     callee_machine_id: u64
 ) -> AttachInlinedResult
-    ensures result.count <= target_inlined.length
-{
+    ensures result.count <= target_inlined.length {
     match target_count <= target_inlined.length {
         false -> AttachInlinedResult { ok: false, count: 0u64 },
         true -> {
@@ -420,8 +412,7 @@ public machine prov_attach_inlined_slices(
     ) -> AttachInlinedResult
         requires count <= target_inlined.length && index <= callee_obligations.length
         ensures result.count <= target_inlined.length
-        terminates by callee_obligations.length - index
-    {
+        terminates by callee_obligations.length - index {
         transition index < callee_obligations.length {
             false -> AttachInlinedResult { ok: true, count: count },
             true -> {
@@ -442,8 +433,7 @@ public machine prov_attach_inlined_slices(
     ) -> AttachInlinedResult
         requires count <= target_inlined.length && index <= callee_nested.length
         ensures result.count <= target_inlined.length
-        terminates by callee_nested.length - index
-    {
+        terminates by callee_nested.length - index {
         transition index < callee_nested.length {
             false -> AttachInlinedResult { ok: true, count: count },
             true -> {
@@ -464,8 +454,7 @@ machine is_u32_nondecreasing(
     n: u64
 ) -> bool
     requires n <= buf.length && i >= 1u64 && i <= n
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         false -> true,
         true ->
@@ -483,8 +472,7 @@ machine bsearch_u32(
     needle: u32
 ) -> bool
     requires lo <= buf.length && span <= buf.length - lo
-    terminates by span
-{
+    terminates by span {
     transition span == 0u64 {
         true -> false,
         false -> {
@@ -515,8 +503,7 @@ machine has_u32(
     sorted: bool,
     needle: u32
 ) -> bool
-    requires n <= buf.length
-{
+    requires n <= buf.length {
     match sorted {
         true -> bsearch_u32(buf, 0u64, n, needle),
         false -> contains_u32(buf, 0u64, n, needle)
@@ -536,8 +523,7 @@ machine check_work_entries_slices(
     unique_by_order: bool
 ) -> bool
     requires oc <= operations.length && ec <= edges.length && work_index <= wc && wc <= work.length
-    terminates by wc - work_index
-{
+    terminates by wc - work_index {
     transition work_index < wc {
         true -> {
             let s: WorkSettlement = work[work_index];
@@ -582,8 +568,7 @@ public machine prov_work_settles_only_claimed_sites_slices(
     work: @[WorkSettlement],
     work_count: u64
 ) -> bool
-    requires op_count <= operations.length && edge_count <= edges.length && work_count <= work.length
-{
+    requires op_count <= operations.length && edge_count <= edges.length && work_count <= work.length {
     match work_count == 0u64 {
         true -> true,
         _ -> {

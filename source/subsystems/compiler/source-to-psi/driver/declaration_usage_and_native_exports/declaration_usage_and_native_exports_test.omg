@@ -11,8 +11,7 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     match condition {
         true -> {},
         _ -> {
@@ -23,8 +22,7 @@ machine require_true(
 
 public machine test_declaration_classification_and_linear_sorted_merge()
     satisfies CompilerDriverDeclarationUsageAndNativeExportsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let private_machine: |usage|::DeclarationClassificationInput = |usage|::DeclarationClassificationInput {
         is_valid_symbol: true,
         is_authored_origin: true,
@@ -93,8 +91,7 @@ public machine test_declaration_classification_and_linear_sorted_merge()
 
 public machine test_native_export_resolution_narrowing_and_synthetic_fallback()
     satisfies CompilerDriverDeclarationUsageAndNativeExportsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let candidates: [|exports|::NativeExportCandidate; 2] = [
         |exports|::NativeExportCandidate {
             kind: |exports|::EXPORT_KIND_MACHINE,
@@ -166,8 +163,7 @@ public machine test_native_export_resolution_narrowing_and_synthetic_fallback()
 // plus Product default/custom entry, attached machine, non-user origin, and unknown-scope negative twins.
 public machine test_distinct_build_and_product_advisory_roots()
     satisfies CompilerDriverDeclarationUsageAndNativeExportsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let name_build: [u8; 5] = "build";
     let name_profile: [u8; 18] = "build_profile_fast";
     let name_main: [u8; 4] = "main";
@@ -371,8 +367,7 @@ public machine test_distinct_build_and_product_advisory_roots()
 
 public machine test_wired_all_declaration_usage_and_native_exports_entrypoints()
     satisfies CompilerDriverDeclarationUsageAndNativeExportsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // declaration_usage.omg through facade
     let name_build: [u8; 5] = [98u8, 117u8, 105u8, 108u8, 100u8];
     let name_other: [u8; 3] = [102u8, 111u8, 111u8];
@@ -398,8 +393,7 @@ public machine test_wired_all_declaration_usage_and_native_exports_entrypoints()
 
 public machine test_declaration_usage_merge_and_count_into_exceed_legacy_32_cap()
     satisfies CompilerDriverDeclarationUsageAndNativeExportsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 24 left rows (keys 0..23, all unused) + 24 right rows (keys 16..39, all used)
     // -> 40 merged rows (> MAX_ADVISORY_ROWS = 32), with 16 unused (0..15) and 24 used (16..39).
     mutable left_rows: [|usage|::UsageAdvisoryRow; 24];
@@ -434,8 +428,7 @@ public machine test_declaration_usage_merge_and_count_into_exceed_legacy_32_cap(
         requires idx <= dst.length
         requires dst.length <= 24u64
         requires base_path <= 100u64
-        terminates by dst.length - idx
-    {
+        terminates by dst.length - idx {
         match idx == dst.length {
             true -> {},
             false -> {

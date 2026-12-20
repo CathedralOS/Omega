@@ -105,8 +105,7 @@ machine bsearch_decl_range(
     requires low_index <= ranges.length
     requires remaining_span <= ranges.length - low_index
     ensures result <= ranges.length
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> low_index,
         false -> {
@@ -194,8 +193,7 @@ machine scan_lexical_req_loop(
     any_ambig: bool
 ) -> SinglePassReqLookup
     requires idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     match idx < rows.length {
         false ->
             match own_first != SCOPE_SYM_INVALID {
@@ -259,8 +257,7 @@ machine prefix_has_name(
 ) -> bool
     requires prefix_len <= buf.length
     requires idx <= prefix_len
-    terminates by prefix_len - idx
-{
+    terminates by prefix_len - idx {
     match idx < prefix_len {
         false -> false,
         true ->
@@ -282,8 +279,7 @@ machine extend_scope_loop(
     requires write_len <= buf.length
     requires idx <= inherited.length
     ensures result <= buf.length
-    terminates by inherited.length - idx
-{
+    terminates by inherited.length - idx {
     match idx < inherited.length {
         false -> write_len,
         true -> {
@@ -311,8 +307,7 @@ public machine extend_declaration_type_scope_in_place(
     inherited: @[ScopeBinderRow]
 ) -> u64
     requires initial_len <= buf.length
-    ensures result <= buf.length
-{
+    ensures result <= buf.length {
     extend_scope_loop(buf, initial_len, initial_len, inherited, 0u64)
 }
 

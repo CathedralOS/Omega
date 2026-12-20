@@ -9,8 +9,7 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    ensures cond
-{
+    ensures cond {
     match cond {
         true -> {},
         false -> {
@@ -21,8 +20,7 @@ machine require_true(
 
 public machine test_executed_sites_matching_and_refusals()
     satisfies CompileTimeFixedLayoutsPlacementsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let emitted: [|pl|::EmittedCallRow; 3] = [
         |pl|::EmittedCallRow {
             caller: 2u64,
@@ -85,8 +83,7 @@ public machine test_executed_sites_matching_and_refusals()
 
 public machine test_decode_close_and_bit_span_validation()
     satisfies CompileTimeFixedLayoutsPlacementsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let at_raw: |pl|::RawFieldPlanInput = |pl|::RawFieldPlanInput {
         is_int_offset: true,
         variant_kind: 0u8,
@@ -184,8 +181,7 @@ public machine test_decode_close_and_bit_span_validation()
 
 public machine test_match_sites_and_close_receipts_with_scratch_exceed_legacy_64_cap()
     satisfies CompileTimeFixedLayoutsPlacementsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 80 emitted private placement callbacks (> legacy 64 cap) in reverse order.
     mutable emitted: [|pl|::EmittedCallRow; 80];
     mutable source_calls: [|pl|::SourceCallRow; 80];
@@ -253,8 +249,7 @@ public machine test_match_sites_and_close_receipts_with_scratch_exceed_legacy_64
         requires dest_emitted.length == 80u64
         requires dest_sources.length == 80u64
         requires site_index <= 80u64
-        terminates by 80u64 - site_index
-    {
+        terminates by 80u64 - site_index {
         match site_index < 80u64 {
             false -> {},
             true -> {
@@ -285,8 +280,7 @@ public machine test_match_sites_and_close_receipts_with_scratch_exceed_legacy_64
         reaches none
         requires dest_receipts.length == 80u64
         requires slot_index <= 40u64
-        terminates by 40u64 - slot_index
-    {
+        terminates by 40u64 - slot_index {
         match slot_index < 40u64 {
             false -> {},
             true -> {

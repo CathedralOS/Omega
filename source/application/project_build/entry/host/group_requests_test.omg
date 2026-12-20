@@ -44,8 +44,7 @@ machine check(
     condition: bool
 )
     ensures condition
-    crashes? Trap
-{
+    crashes? Trap {
     transition condition {
         true -> {},
         false -> {
@@ -167,8 +166,7 @@ machine prepare_plan(
     b: @mutable |fixtures|::Buffers,
     with_requests: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     |publish|::reset_publish_input(@mutable b.input);
     b.input.entry = |prefix|::CallableEntry::Machine { id: 1 };
     let name: u64 = |publish|::push_name_bytes(@mutable b.input, "pkg::build");
@@ -235,8 +233,7 @@ machine publish_plan(
     b: @mutable |fixtures|::Buffers,
     with_requests: bool
 ) -> |publish|::CanonicalPublishResult
-    crashes? Trap
-{
+    crashes? Trap {
     prepare_plan(b, with_requests);
     |publish|::publish_canonical_psiart_v4(@b.input, @mutable b.scratch, @mutable b.artifact[..])
 }
@@ -246,8 +243,7 @@ machine invoke(
     published: |publish|::CanonicalPublishResult
 ) -> |receiver|::Invocation
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     check(published.ok && published.written > 0 && published.written <= b.artifact.length);
     mutable empty: [|views|::FieldSpan; 1];
     |fixtures|::invoke(b, published, 1, @empty[..0], "")
@@ -260,8 +256,7 @@ public machine test_group_receiver_requires_sites_only_with_the_service(
 )
     satisfies GroupRequestTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     let plain: |publish|::CanonicalPublishResult = publish_plan(b, false);
     match invoke(b, plain) {
         |receiver|::Invocation::Completed { receiver_type, root_id, tests_disabled,.. } -> {
@@ -288,8 +283,7 @@ public machine test_group_projection_and_settings_use_the_checked_receiver_catal
 )
     satisfies GroupRequestTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     let published: |publish|::CanonicalPublishResult = publish_plan(b, true);
     check(published.ok && published.written > 0 && published.written <= b.artifact.length);
     let artifact: @[u8] = @b.artifact[..published.written];
@@ -437,8 +431,7 @@ machine exercise(
     host: @mutable |tickets|::Activation,
     owner: |tickets|::Owner
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let root: u64 = host.original.root;
     vm.waiting.serial = 8;
     vm.waiting.call = |requests|::Pending {
@@ -514,8 +507,7 @@ machine exercise(
 machine publish_registration(
     b: @mutable |fixtures|::Buffers
 ) -> |publish|::CanonicalPublishResult
-    crashes? Trap
-{
+    crashes? Trap {
     prepare_plan(b, true);
     b.input.structural_fields[1].id = 2;
     b.input.structural_types[3].multiplicity = |tags|::MULTIPLICITY_AFFINE;
@@ -558,8 +550,7 @@ public machine test_registered_group_runs_on_the_entry_receiver_only_at_selected
 )
     satisfies GroupRequestTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     let published: |publish|::CanonicalPublishResult = publish_registration(b);
     b.companion.groups.count = 1;
     b.companion.groups.rows[0].request.subject.name = |symbols|::intern_name(@mutable b.companion.groups.names, "|suite|::Tests::run");
@@ -634,8 +625,7 @@ machine selects(
     role: |groups|::Role,
     expected: @[u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     mutable output: |authored|::EntryImports;
     output.count = 1;
     output.local_count = 1;
@@ -674,8 +664,7 @@ public machine test_executed_group_selects_the_issuing_pages_requirement_and_fix
 )
     satisfies GroupRequestTests::run
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "use suite.omg; use data/setup.omg as fx; public machine build(b: @mutable Build) { _ = b.tests.group::<|suite|::Tests::run, |fx|::setup>(); }";
     let published: |publish|::CanonicalPublishResult = publish_registration(b);
     b.companion.groups.count = 1;

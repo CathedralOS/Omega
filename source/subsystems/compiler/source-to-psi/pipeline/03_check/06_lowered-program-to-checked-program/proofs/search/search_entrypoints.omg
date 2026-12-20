@@ -22,8 +22,7 @@ public machine search_arm_direct_bound_directions_with_scratch(
     stack: @mutable [u64],
     visited: @mutable [bool]
 ) -> |ft|::DirectBound
-    requires stack.length >= 1u64
-{
+    requires stack.length >= 1u64 {
     |ft|::arm_direct_bound_directions_with_scratch(nodes, children, arm_id, target, stack, visited)
 }
 
@@ -44,8 +43,7 @@ public machine search_unanimous_disjunction_bound_values_with_scratch(
     requires arm_end <= children.length
     requires arm_start <= arm_end
     requires stack.length >= 1u64
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     |ft|::unanimous_disjunction_bound_values_with_scratch(
         nodes,
         children,
@@ -72,8 +70,7 @@ public machine search_build_bound_facts_csr(
 ) -> u64
     requires pair_count <= pairs.length
     requires value_count < by_value_offsets.length
-    requires value_count <= write_cursors.length
-{
+    requires value_count <= write_cursors.length {
     |ft|::build_bound_facts_csr(value_count, pair_count, pairs, by_value_offsets, write_cursors, by_value_facts)
 }
 
@@ -88,8 +85,7 @@ public machine search_build_overflow_value_facts_csr(
     requires overflow_offsets.length > 0u64
     ensures result.key_count <= overflow_keys.length
     ensures result.key_count < overflow_offsets.length
-    ensures result.fact_count <= overflow_facts.length
-{
+    ensures result.fact_count <= overflow_facts.length {
     |ft|::build_overflow_value_facts_csr(pairs, pair_count, overflow_keys, overflow_offsets, overflow_facts)
 }
 
@@ -116,8 +112,7 @@ public machine search_beyond_rules_with_scratch(
     requires terms.length <= within_ok.length
     requires values.length <= seen.length
     requires use_count <= fact_uses.length
-    requires tstack.length >= 1u64
-{
+    requires tstack.length >= 1u64 {
     |rch|::beyond_rules_with_scratch(
         goal_values,
         goal_value_count,

@@ -74,8 +74,7 @@ machine count_summands_step(
     requires len <= nodes.length
     requires sp <= stack.length
     requires rp <= results.length
-    terminates by rem_pot
-{
+    terminates by rem_pot {
     match sp == 0u64 {
         true ->
             match rp > 0u64 {
@@ -382,8 +381,7 @@ public machine count_summands_with_scratch(
     stack_scratch: @mutable [SummandFrame],
     results_scratch: @mutable [u64]
 ) -> SummandCountResult
-    requires len <= nodes.length
-{
+    requires len <= nodes.length {
     match stack_scratch.length == 0u64 || results_scratch.length == 0u64 {
         true -> SummandCountResult { ok: false, count: 0u64 },
         false -> {
@@ -407,8 +405,7 @@ public machine count_summands(
     expands_mode: u8,
     root: u64
 ) -> SummandCountResult
-    requires len <= nodes.length
-{
+    requires len <= nodes.length {
     mutable stack: [SummandFrame; 64];
     mutable results: [u64; 64];
     count_summands_with_scratch(nodes, len, outer_op, inner_op, expands_mode, root, @mutable stack[..], @mutable results[..])
@@ -428,8 +425,7 @@ machine is_mutual_dist_step(
     pos: u64
 ) -> bool
     requires pos <= dists.length
-    terminates by dists.length - pos
-{
+    terminates by dists.length - pos {
     match pos < dists.length {
         false -> false,
         true -> {
@@ -452,8 +448,7 @@ machine dir_seen_step(
 ) -> bool
     requires dir_len <= dirs.length
     requires pos <= dir_len
-    terminates by dir_len - pos
-{
+    terminates by dir_len - pos {
     match pos < dir_len {
         false -> false,
         true -> {
@@ -497,8 +492,7 @@ machine partition_dists_step(
     requires pos <= dists.length
     requires one_way_len <= one_way.length
     requires dir_len <= dirs.length
-    terminates by dists.length - pos
-{
+    terminates by dists.length - pos {
     match pos < dists.length {
         false -> PartitionDistsResult { one_way_len: one_way_len, dir_len: dir_len, overflow: false },
         true -> {
@@ -542,8 +536,7 @@ machine copy_u64_slice_step(
     requires pos <= count
     requires dst_at <= dst.length
     ensures result.next_at >= dst_at && result.next_at <= dst.length
-    terminates by count - pos
-{
+    terminates by count - pos {
     match pos < count {
         false -> CopySliceResult { ok: true, next_at: dst_at },
         true ->
@@ -568,8 +561,7 @@ machine append_matching_dir_step(
     requires pos <= dists.length
     requires dst_at <= dst.length
     ensures result.next_at >= dst_at && result.next_at <= dst.length
-    terminates by dists.length - pos
-{
+    terminates by dists.length - pos {
     match pos < dists.length {
         false -> CopySliceResult { ok: true, next_at: dst_at },
         true -> {
@@ -606,8 +598,7 @@ machine emit_mutual_attempts_step(
     requires dir_pos <= dir_len
     requires attempt_idx < offsets_out.length
     requires entry_cursor <= entries_out.length
-    terminates by dir_len - dir_pos
-{
+    terminates by dir_len - dir_pos {
     match dir_pos < dir_len {
         false -> ExpansionAttemptsResult {
                 ok: true,
@@ -688,8 +679,7 @@ public machine build_expansion_attempts_with_scratch(
     one_way_scratch: @mutable [u64],
     dirs_scratch: @mutable [u64]
 ) -> ExpansionAttemptsResult
-    requires offsets_out.length >= 2u64
-{
+    requires offsets_out.length >= 2u64 {
     offsets_out[0u64] = 0u64;
     offsets_out[1u64] = 0u64;
     match dists.length == 0u64 {
@@ -738,8 +728,7 @@ public machine build_expansion_attempts(
     offsets_out: @mutable [u64],
     entries_out: @mutable [u64]
 ) -> ExpansionAttemptsResult
-    requires offsets_out.length >= 2u64
-{
+    requires offsets_out.length >= 2u64 {
     mutable one_way: [u64; 32];
     mutable dirs: [u64; 32];
     build_expansion_attempts_with_scratch(dists, offsets_out, entries_out, @mutable one_way[..], @mutable dirs[..])
@@ -760,8 +749,7 @@ machine flatten_assoc_step(
     requires sp <= stack.length
     requires out_len <= out.length
     ensures result.count <= out.length
-    terminates by rem_pot
-{
+    terminates by rem_pot {
     match sp == 0u64 {
         true -> FlattenAssocResult { ok: true, count: out_len },
         false -> {
@@ -822,8 +810,7 @@ machine sort_insert_step(
     requires j < ops.length
     requires swaps <= 4611686018427387903u64
     ensures result <= 4611686018427387903u64
-    terminates by j
-{
+    terminates by j {
     match j == 0u64 {
         true -> swaps,
         false -> {
@@ -862,8 +849,7 @@ machine sort_operands_step(
     requires i <= count
     requires swaps <= 4611686018427387903u64
     ensures result <= 4611686018427387903u64
-    terminates by count - i
-{
+    terminates by count - i {
     match i < count {
         false -> swaps,
         true -> {
@@ -884,8 +870,7 @@ machine rebuild_right_nested_step(
 ) -> |abs|::ArenaWriteResult
     requires len <= nodes.length
     requires idx <= ops.length
-    terminates by idx
-{
+    terminates by idx {
     match idx == 0u64 {
         true -> |abs|::ArenaWriteResult { ok: true, handle: acc, next_len: len },
         false -> {
@@ -929,8 +914,7 @@ machine operands_are_sorted(
     requires count <= ops.length
     requires idx >= 1u64
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> true,
         true -> {
@@ -961,8 +945,7 @@ public machine canonicalize_ac_operands_with_scratch(
     operands_out: @mutable [u64],
     stack_scratch: @mutable [FlattenFrame]
 ) -> AcCanonicalResult
-    requires len <= nodes.length
-{
+    requires len <= nodes.length {
     match stack_scratch.length == 0u64 {
         true -> AcCanonicalResult {
                 ok: false,
@@ -1010,8 +993,7 @@ public machine canonicalize_ac_operands(
     root: u64,
     operands_out: @mutable [u64]
 ) -> AcCanonicalResult
-    requires len <= nodes.length
-{
+    requires len <= nodes.length {
     mutable stack: [FlattenFrame; 64];
     canonicalize_ac_operands_with_scratch(nodes, len, op, has_commutes, root, operands_out, @mutable stack[..])
 }

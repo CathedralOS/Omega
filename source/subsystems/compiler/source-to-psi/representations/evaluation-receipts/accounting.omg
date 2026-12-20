@@ -141,8 +141,7 @@ machine sum_attribution_checked_slice(
         expected: u64
     ) -> bool
         requires count <= units.length && i <= count
-        terminates by count - i
-    {
+        terminates by count - i {
         transition i < count {
             true -> {
                 let u: u64 = units[i];
@@ -292,8 +291,7 @@ machine accounting_place_slot(
     remaining_probes: u64
 )
     requires entry_index < MAX_CONSTANT_INPUTS && slot_position < ACCOUNTING_SLOT_COUNT && slots.length == ACCOUNTING_SLOT_COUNT
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     transition remaining_probes == 0u64 {
         true -> {},
         false ->
@@ -313,8 +311,7 @@ machine const_input_find_inline(
     position: u64
 ) -> u64
     requires position <= count && count <= tokens.length
-    terminates by count - position
-{
+    terminates by count - position {
     transition position == count {
         true -> MAX_CONSTANT_INPUTS,
         false ->
@@ -333,8 +330,7 @@ machine const_input_probe_slot(
     remaining_probes: u64
 ) -> u64
     requires slot_position < ACCOUNTING_SLOT_COUNT && slots.length == ACCOUNTING_SLOT_COUNT
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     transition remaining_probes == 0u64 {
         true -> ACCOUNTING_SLOT_COUNT,
         false -> {
@@ -358,8 +354,7 @@ machine const_input_promote_loop(
     entry_index: u64
 )
     requires entry_index <= acc.const_input_count && acc.const_input_count <= MAX_CONSTANT_INPUTS
-    terminates by acc.const_input_count - entry_index
-{
+    terminates by acc.const_input_count - entry_index {
     transition entry_index == acc.const_input_count {
         true -> {},
         false -> {
@@ -467,8 +462,7 @@ machine reach_find_inline(
     position: u64
 ) -> u64
     requires position <= count && count <= keys.length
-    terminates by count - position
-{
+    terminates by count - position {
     transition position == count {
         true -> MAX_CONSTANT_REACHES,
         false ->
@@ -487,8 +481,7 @@ machine reach_probe_slot(
     remaining_probes: u64
 ) -> u64
     requires slot_position < ACCOUNTING_SLOT_COUNT && slots.length == ACCOUNTING_SLOT_COUNT
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     transition remaining_probes == 0u64 {
         true -> ACCOUNTING_SLOT_COUNT,
         false -> {
@@ -512,8 +505,7 @@ machine reach_promote_loop(
     entry_index: u64
 )
     requires entry_index <= acc.reach_count && acc.reach_count <= MAX_CONSTANT_REACHES
-    terminates by acc.reach_count - entry_index
-{
+    terminates by acc.reach_count - entry_index {
     transition entry_index == acc.reach_count {
         true -> {},
         false -> {
@@ -656,8 +648,7 @@ public machine accounting_record_constant_reach(
         dst: u64
     )
         requires i <= src.length && dst <= MAX_REACH_POOL
-        terminates by src.length - i
-    {
+        terminates by src.length - i {
         transition i < src.length && dst < MAX_REACH_POOL {
             true -> {
                 acc.reach_pool[dst] = src[i];
@@ -697,8 +688,7 @@ public machine accounting_has_complete_usage(
         n: u64
     ) -> bool
         requires n <= MAX_RECEIPTS && i <= n
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true ->
                 match receipt_has_complete_usage(@acc.receipts[i]) {
@@ -724,8 +714,7 @@ public machine accounting_validate_charges(
         n: u64
     ) -> u8
         requires n <= MAX_RECEIPTS && i <= n
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true -> {
                 let st: u8 = receipt_validate_charge(@acc.receipts[i]);
@@ -745,8 +734,7 @@ machine contains_occurrence(
     kind: u8,
     occ_id: u64
 ) -> bool
-    requires limit <= MAX_RECEIPTS
-{
+    requires limit <= MAX_RECEIPTS {
     scan(acc, 0u64, limit, kind, occ_id)
 
     machine scan(
@@ -757,8 +745,7 @@ machine contains_occurrence(
         occ_id: u64
     ) -> bool
         requires limit <= MAX_RECEIPTS && i <= limit
-        terminates by limit - i
-    {
+        terminates by limit - i {
         transition i < limit {
             true ->
                 match acc.receipts[i].record_kind == kind && acc.receipts[i].occurrence_id == occ_id {
@@ -797,8 +784,7 @@ public machine accounting_append(
         n: u64
     ) -> bool
         requires n <= MAX_CONSTANT_INPUTS && i <= n
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true ->
                 match accounting_record_constant_input(dst, other.const_input_tokens[i]) {
@@ -816,8 +802,7 @@ public machine accounting_append(
         n: u64
     ) -> bool
         requires n <= MAX_CONSTANT_REACHES && i <= n
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true -> {
                 let s: u64 = other.reach_starts[i];
@@ -842,8 +827,7 @@ public machine accounting_append(
         n: u64
     ) -> bool
         requires n <= MAX_RECEIPTS && i <= n
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true -> {
                 let rec: PureEvaluationReceipt = other.receipts[i];
@@ -889,22 +873,19 @@ public data ReceiptCursor [copy] {
 
 public machine constant_input_cursor_init(
 ) -> ConstantInputCursor
-    ensures result.count == 0u64 && !result.promoted
-{
+    ensures result.count == 0u64 && !result.promoted {
     ConstantInputCursor { count: 0u64, promoted: false }
 }
 
 public machine constant_reach_cursor_init(
 ) -> ConstantReachCursor
-    ensures result.count == 0u64 && result.pool_len == 0u64 && !result.promoted
-{
+    ensures result.count == 0u64 && result.pool_len == 0u64 && !result.promoted {
     ConstantReachCursor { count: 0u64, pool_len: 0u64, promoted: false }
 }
 
 public machine receipt_cursor_init(
 ) -> ReceiptCursor
-    ensures result.count == 0u64
-{
+    ensures result.count == 0u64 {
     ReceiptCursor { count: 0u64 }
 }
 
@@ -913,8 +894,7 @@ machine zero_u32_slice(
     idx: u64
 )
     requires idx <= slots.length
-    terminates by slots.length - idx
-{
+    terminates by slots.length - idx {
     transition idx < slots.length {
         false -> {},
         true -> {
@@ -931,8 +911,7 @@ machine place_u32_slot(
     remaining_probes: u64
 ) -> bool
     requires entry_index < 4294967295u64 && slot_position < slots.length
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     transition remaining_probes == 0u64 {
         true -> false,
         false ->
@@ -960,8 +939,7 @@ machine const_input_find_inline_slice(
 ) -> u64
     requires position <= count && count <= tokens.length
     ensures result <= count
-    terminates by count - position
-{
+    terminates by count - position {
     transition position == count {
         true -> count,
         false ->
@@ -981,8 +959,7 @@ machine const_input_probe_u32_slot(
 ) -> u64
     requires slot_position < slots.length
     ensures result <= slots.length
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     transition remaining_probes == 0u64 {
         true -> slots.length,
         false -> {
@@ -1014,8 +991,7 @@ machine promote_const_inputs_into(
     entry_index: u64
 ) -> bool
     requires count <= tokens.length && entry_index <= count && slots.length > 0u64
-    terminates by count - entry_index
-{
+    terminates by count - entry_index {
     transition entry_index == count {
         true -> true,
         false ->
@@ -1039,8 +1015,7 @@ public machine accounting_has_constant_input_from(
     promoted: bool,
     token: u64
 ) -> bool
-    requires count <= tokens.length
-{
+    requires count <= tokens.length {
     match !promoted {
         true -> const_input_find_inline_slice(tokens, count, token, 0u64) < count,
         false ->
@@ -1065,8 +1040,7 @@ public machine accounting_record_constant_input_into(
     token: u64
 ) -> bool
     requires cursor.count <= tokens.length
-    ensures cursor.count <= tokens.length
-{
+    ensures cursor.count <= tokens.length {
     match !cursor.promoted {
         true ->
             match const_input_find_inline_slice(@tokens[..], cursor.count, token, 0u64) < cursor.count {
@@ -1141,8 +1115,7 @@ machine reach_find_inline_slice(
 ) -> u64
     requires position <= count && count <= keys.length
     ensures result <= count
-    terminates by count - position
-{
+    terminates by count - position {
     transition position == count {
         true -> count,
         false ->
@@ -1162,8 +1135,7 @@ machine reach_probe_u32_slot(
 ) -> u64
     requires slot_position < slots.length
     ensures result <= slots.length
-    terminates by remaining_probes
-{
+    terminates by remaining_probes {
     transition remaining_probes == 0u64 {
         true -> slots.length,
         false -> {
@@ -1195,8 +1167,7 @@ machine promote_reaches_into(
     entry_index: u64
 ) -> bool
     requires count <= keys.length && entry_index <= count && slots.length > 0u64
-    terminates by count - entry_index
-{
+    terminates by count - entry_index {
     transition entry_index == count {
         true -> true,
         false ->
@@ -1222,8 +1193,7 @@ machine copy_symbol_slice_into(
     idx: u64
 )
     requires src_start <= src.length && count <= src.length - src_start && dst_start <= dst_pool.length && count <= dst_pool.length - dst_start && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -1242,8 +1212,7 @@ public machine accounting_constant_reach_from(
     promoted: bool,
     symbol: SymbolKey
 ) -> ReachLookupResult
-    requires count <= reach_keys.length && count <= reach_starts.length && count <= reach_lens.length
-{
+    requires count <= reach_keys.length && count <= reach_starts.length && count <= reach_lens.length {
     match !promoted {
         true -> {
             let found_index: u64 = reach_find_inline_slice(reach_keys, count, symbol, 0u64);
@@ -1302,8 +1271,7 @@ machine record_constant_reach_span_into(
     ensures cursor.count <= reach_keys.length
         && cursor.count <= reach_starts.length
         && cursor.count <= reach_lens.length
-        && cursor.pool_len <= reach_pool.length
-{
+        && cursor.pool_len <= reach_pool.length {
     let plen: u64 = cursor.pool_len;
     match src_len <= reach_pool.length - plen {
         false -> false,
@@ -1425,8 +1393,7 @@ public machine accounting_record_constant_reach_into(
     ensures cursor.count <= reach_keys.length
         && cursor.count <= reach_starts.length
         && cursor.count <= reach_lens.length
-        && cursor.pool_len <= reach_pool.length
-{
+        && cursor.pool_len <= reach_pool.length {
     record_constant_reach_span_into(reach_keys, reach_starts, reach_lens, reach_slots, reach_pool, cursor, symbol, reached, 0u64, reached.length)
 }
 
@@ -1436,8 +1403,7 @@ public machine accounting_push_receipt_into(
     rec: PureEvaluationReceipt
 ) -> bool
     requires cursor.count <= receipts.length
-    ensures cursor.count <= receipts.length
-{
+    ensures cursor.count <= receipts.length {
     match cursor.count < receipts.length {
         true -> {
             let idx: u64 = cursor.count;
@@ -1453,8 +1419,7 @@ public machine accounting_has_complete_usage_from(
     receipts: @[PureEvaluationReceipt],
     count: u64
 ) -> bool
-    requires count <= receipts.length
-{
+    requires count <= receipts.length {
     scan(receipts, 0u64, count)
 
     machine scan(
@@ -1463,8 +1428,7 @@ public machine accounting_has_complete_usage_from(
         n: u64
     ) -> bool
         requires n <= receipts.length && i <= n
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true ->
                 match receipt_has_complete_usage(@receipts[i]) {
@@ -1480,8 +1444,7 @@ public machine accounting_validate_charges_from(
     receipts: @[PureEvaluationReceipt],
     count: u64
 ) -> u8
-    requires count <= receipts.length
-{
+    requires count <= receipts.length {
     scan(receipts, 0u64, count)
 
     machine scan(
@@ -1490,8 +1453,7 @@ public machine accounting_validate_charges_from(
         n: u64
     ) -> u8
         requires n <= receipts.length && i <= n
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true -> {
                 let st: u8 = receipt_validate_charge(@receipts[i]);
@@ -1511,8 +1473,7 @@ machine contains_occurrence_slice(
     kind: u8,
     occ_id: u64
 ) -> bool
-    requires limit <= receipts.length
-{
+    requires limit <= receipts.length {
     scan(receipts, 0u64, limit, kind, occ_id)
 
     machine scan(
@@ -1523,8 +1484,7 @@ machine contains_occurrence_slice(
         occ_id: u64
     ) -> bool
         requires limit <= receipts.length && i <= limit
-        terminates by limit - i
-    {
+        terminates by limit - i {
         transition i < limit {
             true ->
                 match receipts[i].record_kind == kind && receipts[i].occurrence_id == occ_id {
@@ -1578,8 +1538,7 @@ public machine accounting_append_into(
         && dst_reach_cursor.count <= dst_reach_keys.length
         && dst_reach_cursor.count <= dst_reach_starts.length
         && dst_reach_cursor.count <= dst_reach_lens.length
-        && dst_reach_cursor.pool_len <= dst_reach_pool.length
-{
+        && dst_reach_cursor.pool_len <= dst_reach_pool.length {
     match merge_inputs(dst_tokens, dst_token_slots, dst_input_cursor, src_tokens, 0u64, src_token_count) {
         false -> false,
         true ->
@@ -1613,8 +1572,7 @@ public machine accounting_append_into(
     ) -> bool
         requires dst_cursor.count <= dst_tokens.length && n <= src_tokens.length && i <= n
         ensures dst_cursor.count <= dst_tokens.length
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true ->
                 match accounting_record_constant_input_into(dst_tokens, dst_token_slots, dst_cursor, src_tokens[i]) {
@@ -1653,8 +1611,7 @@ public machine accounting_append_into(
             && dst_cursor.count <= dst_reach_starts.length
             && dst_cursor.count <= dst_reach_lens.length
             && dst_cursor.pool_len <= dst_reach_pool.length
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true -> {
                 let s: u64 = src_reach_starts[i];
@@ -1707,8 +1664,7 @@ public machine accounting_append_into(
     ) -> bool
         requires dst_cursor.count <= dst_receipts.length && n <= src_receipts.length && i <= n
         ensures dst_cursor.count <= dst_receipts.length
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true -> {
                 let rec: PureEvaluationReceipt = src_receipts[i];

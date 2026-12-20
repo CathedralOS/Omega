@@ -21,8 +21,7 @@ public machine s03l_plan_cohort_machine_dispatch(
     machine_frontier: u64,
     completed_count: u64
 ) -> |cdcl|::CohortMachineDispatchPlan
-    requires machine_frontier <= total_machines
-{
+    requires machine_frontier <= total_machines {
     |cdcl|::plan_cohort_machine_dispatch(total_machines, machine_frontier, completed_count)
 }
 
@@ -62,8 +61,7 @@ public machine s03l_lookup_sorted_update(
     updates: @[|pr|::SymbolUpdateRow],
     symbol: u32
 ) -> u64
-    ensures result <= updates.length
-{
+    ensures result <= updates.length {
     |pr|::lookup_sorted_update(updates, symbol)
 }
 

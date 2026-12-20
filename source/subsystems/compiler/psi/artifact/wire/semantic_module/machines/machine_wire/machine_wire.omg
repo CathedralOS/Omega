@@ -256,8 +256,7 @@ public machine read_bounded_count(
     offset: u64,
     min_elem_bytes: u64
 ) -> ReadU32
-    requires min_elem_bytes > 0u64
-{
+    requires min_elem_bytes > 0u64 {
     let r: ReadU32 = read_u32_le(buf, offset);
     match r.code == OK {
         false -> r,
@@ -732,8 +731,7 @@ machine validate_rank_values(
     remaining_bytes: u64
 ) -> u32
     requires idx <= values.length
-    terminates by values.length - idx
-{
+    terminates by values.length - idx {
     transition idx < values.length {
         false -> OK,
         true -> {
@@ -825,8 +823,7 @@ machine write_rank_values(
     idx: u64
 ) -> WireCursor
     requires idx <= values.length
-    terminates by values.length - idx
-{
+    terminates by values.length - idx {
     transition idx < values.length {
         false -> WireCursor { code: OK, offset: offset },
         true -> {

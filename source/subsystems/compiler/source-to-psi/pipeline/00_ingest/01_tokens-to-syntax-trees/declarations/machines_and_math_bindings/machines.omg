@@ -50,8 +50,7 @@ public machine parse_machine_prefix(
     members: @mutable [|ids|::Identifier],
     used: u32
 ) -> MachineResult
-    crashes? Trap
-{
+    crashes? Trap {
     let head: u8 = |input|::cursor_code(stream, cursor);
     let position: u64 = cursor.pos;
     let end: u64 = cursor.end;
@@ -155,8 +154,7 @@ machine parse_machine_path(
     trait_name: |ids|::Identifier,
     assembly_body: bool
 ) -> MachineResult
-    crashes? Trap
-{
+    crashes? Trap {
     let is_requirement: bool = trait_name.kind != |ids|::IDENT_KIND_MISSING;
     let head: |input|::FileQualifierResult = match is_requirement {
         false -> |input|::take_optional_file_qualifier(stream, cursor, generation),
@@ -239,8 +237,7 @@ machine path_members(
     is_requirement: bool
 ) -> MachinePath
     requires first <= index
-    terminates by 4294967295u32 - index
-{
+    terminates by 4294967295u32 - index {
     transition |input|::take_identifier(stream, cursor, generation) {
         |input|::IdentifierResult::Refused { refusal } -> MachinePath::Refused { refusal: refusal },
         |input|::IdentifierResult::Taken { member, rest } -> {
@@ -284,8 +281,7 @@ machine parse_body(
     declaration: |declarations|::Machine,
     assembly_body: bool
 ) -> MachineResult
-    crashes? Trap
-{
+    crashes? Trap {
     let code: u8 = |input|::cursor_code(stream, cursor);
     let next: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
     transition {
@@ -327,8 +323,7 @@ machine finish(
     declaration: |declarations|::Machine,
     body_span: |spans|::SyntaxSpan
 ) -> MachineResult
-    crashes? Trap
-{
+    crashes? Trap {
     let span: |input|::SourceSpan = |input|::cursor_source_span_until(stream, start, rest);
     mutable item: |declarations|::Machine = declaration;
     item.bodyless = body_span.start == body_span.end;
@@ -353,8 +348,7 @@ machine parse_contracts(
     assembly_body: bool,
     method: |spans|::SyntaxSpan
 ) -> MachineResult
-    crashes? Trap
-{
+    crashes? Trap {
     let owner: |clauses|::Owner = match {
         assembly_body -> |clauses|::Owner::Assembly,
         trait_name.kind != |ids|::IDENT_KIND_MISSING -> |clauses|::Owner::Signature,

@@ -10,8 +10,7 @@ public trait UnaryTests {
 machine check(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match ok {
         true -> {},
         false -> {
@@ -22,8 +21,7 @@ machine check(
 
 public machine test_prefix_binds_after_postfix_before_binary()
     satisfies UnaryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine f() { !ready(x) && y }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.count == 6);
@@ -48,8 +46,7 @@ public machine test_prefix_binds_after_postfix_before_binary()
 
 public machine test_prefix_sites_and_signed_landing()
     satisfies UnaryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("const A = -1i32; const B = - 2.5f32; const C = !false;", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.type_references.count == 3 && file.roots.tables.type_references.generated_names.owned_len == 10);
@@ -87,8 +84,7 @@ public machine test_prefix_sites_and_signed_landing()
 
 public machine test_negation_borrow_and_nested_operators()
     satisfies UnaryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine f() { -x }", @mutable file) in |syntax|::ParseResult::Complete);
     match file.roots.tables.expressions.nodes[2] {

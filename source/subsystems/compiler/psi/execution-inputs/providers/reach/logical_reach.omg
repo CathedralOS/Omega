@@ -57,8 +57,7 @@ public machine sort_and_dedup_bindings(
     items: @mutable [BindingPair],
     len: u64
 ) -> u64
-    requires len <= items.length
-{
+    requires len <= items.length {
     match len <= 1u64 {
         true -> len,
         _ ->
@@ -77,8 +76,7 @@ public machine sort_and_dedup_bindings(
         i: u64
     ) -> bool
         requires n <= xs.length && i >= 1u64 && i <= n
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true ->
                 match binding_pair_lt(xs[i - 1u64], xs[i]) {
@@ -95,8 +93,7 @@ public machine sort_and_dedup_bindings(
         root_index: u64
     )
         requires heap_len <= xs.length && root_index < heap_len
-        terminates by heap_len - root_index
-    {
+        terminates by heap_len - root_index {
         let tail_count: u64 = heap_len - root_index;
         transition tail_count > root_index + 1u64 {
             true -> {
@@ -132,8 +129,7 @@ public machine sort_and_dedup_bindings(
         remaining: u64
     )
         requires count <= xs.length && remaining <= count
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             true -> {
                 let node_index: u64 = remaining - 1u64;
@@ -149,8 +145,7 @@ public machine sort_and_dedup_bindings(
         heap_len: u64
     )
         requires heap_len <= xs.length
-        terminates by heap_len
-    {
+        terminates by heap_len {
         transition heap_len > 1u64 {
             true -> {
                 let last_index: u64 = heap_len - 1u64;
@@ -168,8 +163,7 @@ public machine sort_and_dedup_bindings(
         xs: @mutable [BindingPair],
         count: u64
     )
-        requires count <= xs.length
-    {
+        requires count <= xs.length {
         match count <= 1u64 {
             true -> {},
             false -> {
@@ -186,8 +180,7 @@ public machine sort_and_dedup_bindings(
         write: u64
     ) -> u64
         requires n <= xs.length && read <= n && write <= read && write >= 1u64
-        terminates by n - read
-    {
+        terminates by n - read {
         transition read < n {
             true ->
                 match binding_pair_eq(xs[read], xs[write - 1u64]) {
@@ -226,8 +219,7 @@ public machine advance_binding_closure_step(
         i: u64
     ) -> bool
         requires i <= xs.length
-        terminates by xs.length - i
-    {
+        terminates by xs.length - i {
         transition i < xs.length {
             true ->
                 match i > 0u64 && xs[i - 1u64].boundary == xs[i].boundary {
@@ -244,8 +236,7 @@ public machine advance_binding_closure_step(
         i: u64
     ) -> bool
         requires i <= a.length
-        terminates by a.length - i
-    {
+        terminates by a.length - i {
         match a.length != b.length {
             true -> false,
             _ -> {
@@ -286,8 +277,7 @@ public machine advance_binding_closure_step(
         ni: u64
     ) -> bool
         requires pi <= prev.length && ni <= nxt.length
-        terminates by nxt.length - ni
-    {
+        terminates by nxt.length - ni {
         transition pi < prev.length {
             false -> true,
             true ->
@@ -340,8 +330,7 @@ public machine order_selected_provider_roots(
         i: u64
     ) -> bool
         requires n <= xs.length && i >= 1u64 && i <= n
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true ->
                 match root_lt(xs[i], xs[i - 1u64]) {
@@ -361,8 +350,7 @@ public machine order_selected_provider_roots(
         lo: u64,
         span: u64
     ) -> bool
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             false -> false,
             true -> {
@@ -400,8 +388,7 @@ public machine order_selected_provider_roots(
         reqs: @[u32],
         target: u32
     ) -> bool
-        requires reqs.length > 0u64
-    {
+        requires reqs.length > 0u64 {
         let first: u32 = reqs[0u64];
         match target <= first {
             true -> target == first,
@@ -452,8 +439,7 @@ public machine order_selected_provider_roots(
         written: u64
     ) -> SelectedRootOrderResult
         requires i <= bs.length && written <= dst.length
-        terminates by bs.length - i
-    {
+        terminates by bs.length - i {
         transition i < bs.length {
             true ->
                 match req_contains(reqs, bs[i].boundary) {
@@ -493,8 +479,7 @@ public machine order_selected_provider_roots(
     )
         requires heap_count <= rows.length
         requires root_index < heap_count
-        terminates by heap_count - root_index
-    {
+        terminates by heap_count - root_index {
         let tail_count: u64 = heap_count - root_index;
         transition tail_count > root_index + 1u64 {
             false -> {},
@@ -531,8 +516,7 @@ public machine order_selected_provider_roots(
     )
         requires row_count <= rows.length
         requires next_cursor <= row_count
-        terminates by next_cursor
-    {
+        terminates by next_cursor {
         match next_cursor == 0u64 {
             true -> {},
             false -> {
@@ -548,8 +532,7 @@ public machine order_selected_provider_roots(
         heap_count: u64
     )
         requires heap_count <= rows.length
-        terminates by heap_count
-    {
+        terminates by heap_count {
         match heap_count <= 1u64 {
             true -> {},
             false -> {
@@ -567,8 +550,7 @@ public machine order_selected_provider_roots(
         rows: @mutable [CallableBoundaryImpl],
         row_count: u64
     )
-        requires row_count <= rows.length
-    {
+        requires row_count <= rows.length {
         match row_count <= 1u64 {
             true -> {},
             false -> {
@@ -628,8 +610,7 @@ machine clear_invoked_overflow_loop(
     slot_index: u64
 )
     requires slot_index <= overflow_slots.length
-    terminates by overflow_slots.length - slot_index
-{
+    terminates by overflow_slots.length - slot_index {
     match slot_index < overflow_slots.length {
         false -> {},
         true -> {
@@ -649,8 +630,7 @@ machine probe_invoked_overflow_contains(
     requires overflow_slots.length > 0u64
     requires start_slot < overflow_slots.length
     requires probe_step <= overflow_slots.length
-    terminates by overflow_slots.length - probe_step
-{
+    terminates by overflow_slots.length - probe_step {
     match probe_step == overflow_slots.length {
         true -> false,
         false -> {
@@ -683,8 +663,7 @@ machine probe_invoked_overflow_insert(
     requires overflow_slots.length > 0u64
     requires start_slot < overflow_slots.length
     requires probe_step <= overflow_slots.length
-    terminates by overflow_slots.length - probe_step
-{
+    terminates by overflow_slots.length - probe_step {
     match probe_step == overflow_slots.length {
         true -> false,
         false -> {

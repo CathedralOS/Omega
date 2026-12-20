@@ -99,8 +99,7 @@ machine parse_digits_loop(
     requires start <= bytes.length
     requires len <= bytes.length - start
     requires offset <= len
-    terminates by len - offset
-{
+    terminates by len - offset {
     match offset >= len {
         true -> DecimalParseOut { valid: true, overflowed_u64: overflowed, value_u64: acc },
         false -> {
@@ -138,8 +137,7 @@ public machine parse_decimal_natural(
     len: u64
 ) -> DecimalParseOut
     requires start <= bytes.length
-    requires len <= bytes.length - start
-{
+    requires len <= bytes.length - start {
     match len == 0u64 {
         true -> DecimalParseOut { valid: false, overflowed_u64: false, value_u64: 0u64 },
         false -> parse_digits_loop(bytes, start, len, 0u64, 0u64, false)
@@ -155,8 +153,7 @@ machine validate_intervals_loop(
 ) -> u64
     requires count <= intervals.length
     requires pos <= count
-    terminates by count - pos
-{
+    terminates by count - pos {
     match pos >= count {
         true -> PROJ_OK,
         false -> {
@@ -177,7 +174,6 @@ public machine validate_interval_set(
     intervals: @[IntervalPair],
     count: u64
 ) -> u64
-    requires count <= intervals.length
-{
+    requires count <= intervals.length {
     validate_intervals_loop(intervals, count, 0u64, false, 0u64)
 }

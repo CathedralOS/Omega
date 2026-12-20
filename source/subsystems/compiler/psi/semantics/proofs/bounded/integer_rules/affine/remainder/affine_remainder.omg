@@ -130,8 +130,7 @@ public machine summarize_normalized_polynomial_slice(
         requires keys.length == coeffs.length
         requires idx <= keys.length
         requires kept <= idx && cancelled <= idx
-        terminates by keys.length - idx
-    {
+        terminates by keys.length - idx {
         transition idx >= keys.length {
             true -> {
                 let final_add: u64 = match has_prev && prev_coeff != 0i64 {
@@ -214,8 +213,7 @@ public machine normalize_sorted_polynomial_into(
         requires out_keys.length == out_coeffs.length
         requires idx <= keys.length
         requires kept <= idx && kept <= out_keys.length && cancelled <= idx
-        terminates by keys.length - idx
-    {
+        terminates by keys.length - idx {
         transition idx >= keys.length {
             true ->
                 match has_prev && prev_coeff != 0i64 {

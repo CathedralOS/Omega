@@ -10,8 +10,7 @@ public trait DescriptorDataflowEngineTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -22,8 +21,7 @@ machine assert_true(
 
 public machine test_origin_set_operations()
     satisfies DescriptorDataflowEngineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable origins: [u64; 3] = [0u64, 0u64, 0u64];
     assert_true(|oset|::origin_set_first(@origins[..0u64]) == 0u64);
     assert_true(!|oset|::origin_set_contains(@origins[..0u64], 3u64));
@@ -63,8 +61,7 @@ public machine test_origin_set_operations()
 
 public machine test_slice_rows_machine_table_and_depth()
     satisfies DescriptorDataflowEngineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let contiguous: [u64; 3] = [1u64, 2u64, 3u64];
     let rows: [u64; 3] = [10u64, 20u64, 30u64];
     let second: |edisp|::LookupResult = |edisp|::slice_rows_unique(@contiguous[..], @rows[..], 2u64);
@@ -107,8 +104,7 @@ public machine test_slice_rows_machine_table_and_depth()
 
 public machine test_machine_table_preserves_ninth_entry()
     satisfies DescriptorDataflowEngineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable keys: [u64; 9] = [1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 0u64];
     mutable values: [u64; 9] = [10u64, 20u64, 30u64, 40u64, 50u64, 60u64, 70u64, 80u64, 0u64];
     let unset: |edisp|::LookupResult = |edisp|::slice_rows_unique(@keys[8u64..], @values[8u64..], 0u64);
@@ -131,8 +127,7 @@ public machine test_machine_table_preserves_ninth_entry()
 
 public machine test_dispatch_join_checks_all_realizations()
     satisfies DescriptorDataflowEngineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let observed: |edisp|::JoinedEffectState = |edisp|::JoinedEffectState {
         coverage: |edisp|::EffectCoverage::Observed,
         write_mask: 3u64,
@@ -207,8 +202,7 @@ machine interface_body(
 
 public machine test_empty_interface_reachable_calls()
     satisfies DescriptorDataflowEngineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable input: |edisp|::EmptyInterfaceInput;
     // Two arms share body 4, which calls the root. Body 5 is unreachable.
     mutable bodies: [|edisp|::InterfaceBody; 5] = [
@@ -249,8 +243,7 @@ public machine test_empty_interface_reachable_calls()
 
 public machine test_origin_set_fast_append_and_slice_extend()
     satisfies DescriptorDataflowEngineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let sorted_input: [u64; 4] = [2u64, 5u64, 9u64, 14u64];
     mutable storage: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     let built: |oset|::OriginSetResult = |entry|::engine_origin_set_from_slice(@mutable storage[..], @sorted_input[..]);
@@ -268,8 +261,7 @@ public machine test_origin_set_fast_append_and_slice_extend()
 
 public machine test_union_retains_all_distinct_origins()
     satisfies DescriptorDataflowEngineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let odd: [u64; 5] = [1u64, 3u64, 5u64, 7u64, 9u64];
     let even: [u64; 4] = [2u64, 4u64, 6u64, 8u64];
     mutable storage: [u64; 9] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
@@ -299,8 +291,7 @@ public machine test_union_retains_all_distinct_origins()
 
 public machine test_flat_requested_machine_frame_stack()
     satisfies DescriptorDataflowEngineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable starts: [u64; 2] = [0u64, 0u64];
     mutable requests: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     let empty: |edisp|::RequestedFrameStackMeta = |edisp|::RequestedFrameStackMeta { frame_depth: 0u64, machine_count: 0u64 };
@@ -340,8 +331,7 @@ machine fill_pruned_edge_table_loop(
 )
     requires step <= limit && limit <= 64u64
     terminates by limit - step
-    crashes? Trap
-{
+    crashes? Trap {
     transition step == limit {
         true -> {},
         false -> {
@@ -358,8 +348,7 @@ machine fill_pruned_edge_table_loop(
 
 public machine test_pruned_edge_table_promotes_past_inline_threshold()
     satisfies DescriptorDataflowEngineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable table: |edisp|::PrunedEdgeTable = |edisp|::pruned_edge_table_new();
     fill_pruned_edge_table_loop(@mutable table, 0u64, 16u64);
     assert_true(!table.promoted && table.entry_count == 16u64);
@@ -389,8 +378,7 @@ public machine test_pruned_edge_table_promotes_past_inline_threshold()
 
 public machine test_wired_all_engine_entrypoints()
     satisfies DescriptorDataflowEngineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|entry|::engine_descriptor_read_depth_can_enter(0u64));
     assert_true(!|entry|::engine_descriptor_read_depth_can_enter(128u64));
 

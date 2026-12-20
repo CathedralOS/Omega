@@ -36,8 +36,7 @@ machine remap_span_loop(
 ) -> RemapResult
     requires idx <= edits.length
     reaches none
-    terminates by edits.length - idx
-{
+    terminates by edits.length - idx {
     transition (idx < edits.length) {
         false -> RemapResult { ok: true, span: ByteSpan { start: cur_start, end: cur_end } },
         true -> {
@@ -158,8 +157,7 @@ machine sym_lower_bound_slice(
     requires end_bound <= xs.length && lo <= end_bound && span <= end_bound - lo
     ensures result <= end_bound
     reaches none
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> lo,
         false -> {
@@ -186,8 +184,7 @@ machine sym_shift_right_slice(
 )
     requires pos <= cur && cur < items.length
     reaches none
-    terminates by cur - pos
-{
+    terminates by cur - pos {
     transition cur > pos {
         false -> {},
         true -> {
@@ -208,8 +205,7 @@ public machine symbol_key_set_insert_slice(
 ) -> SymbolKeySetInsertResult
     requires len <= items.length
     ensures result.new_len <= items.length
-    reaches none
-{
+    reaches none {
     transition len == 0u64 {
         true ->
             match items.length > 0u64 {
@@ -265,8 +261,7 @@ public machine symbol_key_set_contains_slice(
     key: SymbolKey
 ) -> bool
     requires len <= items.length
-    reaches none
-{
+    reaches none {
     transition len == 0u64 {
         true -> false,
         false -> {
@@ -337,8 +332,7 @@ public data EffectFixpointWorklistResult [copy] {
 machine node_has_any_effect(
     node: MachineEffectNode
 ) -> bool
-    reaches none
-{
+    reaches none {
     node.may_diverge || node.may_suspend || node.may_block || node.all_crashes || node.crash_mask != 0u64 || node.all_invokes || node.service_mask != 0u64
 }
 
@@ -348,8 +342,7 @@ machine join_callee_into_caller(
     callee: u64
 ) -> bool
     requires caller < nodes.length && callee < nodes.length
-    reaches none
-{
+    reaches none {
     let dst: MachineEffectNode = nodes[caller];
     match dst.rewritable && caller != callee {
         false -> false,
@@ -431,8 +424,7 @@ machine propagate_all_edges_once(
 ) -> bool
     requires idx <= edges.length
     reaches none
-    terminates by edges.length - idx
-{
+    terminates by edges.length - idx {
     transition idx < edges.length {
         false -> any_changed,
         true -> {
@@ -448,8 +440,7 @@ machine fixpoint_rounds(
     rounds_left: u64
 )
     reaches none
-    terminates by rounds_left
-{
+    terminates by rounds_left {
     transition rounds_left == 0u64 {
         true -> {},
         false -> {
@@ -479,8 +470,7 @@ machine rw_clear_u64_loop(
 )
     requires limit <= buf.length && idx <= limit
     reaches none
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx < limit {
         false -> {},
         true -> {
@@ -497,8 +487,7 @@ machine rw_clear_bool_loop(
 )
     requires limit <= buf.length && idx <= limit
     reaches none
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx < limit {
         false -> {},
         true -> {
@@ -516,8 +505,7 @@ machine rw_apply_unresolved_and_count_rev_edges(
 )
     requires nodes.length < rev_offsets.length && edge_idx <= edges.length
     reaches none
-    terminates by edges.length - edge_idx
-{
+    terminates by edges.length - edge_idx {
     transition edge_idx < edges.length {
         false -> {},
         true -> {
@@ -559,8 +547,7 @@ machine rw_prefix_sum_offsets(
     requires node_count < rev_offsets.length && idx <= node_count && running_total <= edge_limit
     ensures result <= edge_limit
     reaches none
-    terminates by node_count - idx
-{
+    terminates by node_count - idx {
     transition idx < node_count {
         false -> {
             rev_offsets[node_count] = running_total;
@@ -587,8 +574,7 @@ machine rw_scatter_rev_callers(
 )
     requires nodes.length < rev_offsets.length && edges.length <= rev_callers.length && edge_idx <= edges.length
     reaches none
-    terminates by edges.length - edge_idx
-{
+    terminates by edges.length - edge_idx {
     transition edge_idx < edges.length {
         false -> {},
         true -> {
@@ -624,8 +610,7 @@ machine rw_seed_worklist(
     requires idx <= nodes.length && wl_len <= idx
     ensures result <= nodes.length
     reaches none
-    terminates by nodes.length - idx
-{
+    terminates by nodes.length - idx {
     transition idx < nodes.length {
         false -> wl_len,
         true -> {
@@ -656,8 +641,7 @@ machine rw_propagate_rev_bucket(
     requires cursor <= end_pos && end_pos <= rev_callers.length && wl_len <= worklist.length
     ensures result <= worklist.length
     reaches none
-    terminates by end_pos - cursor
-{
+    terminates by end_pos - cursor {
     transition cursor < end_pos {
         false -> wl_len,
         true -> {
@@ -695,8 +679,7 @@ machine rw_drain_worklist(
     requires nodes.length < rev_offsets.length && nodes.length <= worklist.length && nodes.length <= in_queue.length
     requires wl_len <= worklist.length
     reaches none
-    terminates by budget
-{
+    terminates by budget {
     transition wl_len == 0u64 {
         true -> EffectFixpointWorklistResult { ok: true, converged: true },
         false -> {
@@ -735,8 +718,7 @@ public machine run_effect_fixpoint_worklist(
     worklist: @mutable [u64],
     in_queue: @mutable [bool]
 ) -> EffectFixpointWorklistResult
-    reaches none
-{
+    reaches none {
     match nodes.length == 0u64 {
         true -> EffectFixpointWorklistResult { ok: true, converged: true },
         false ->

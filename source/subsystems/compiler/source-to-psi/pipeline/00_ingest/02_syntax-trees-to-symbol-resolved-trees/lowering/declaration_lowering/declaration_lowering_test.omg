@@ -13,8 +13,7 @@ machine assert_equal_u8(
     actual: u8,
     expected: u8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition actual == expected {
         true -> {},
         false -> {
@@ -27,8 +26,7 @@ machine assert_equal_u32(
     actual: u32,
     expected: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition actual == expected {
         true -> {},
         false -> {
@@ -41,8 +39,7 @@ machine assert_equal_bool(
     actual: bool,
     expected: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition actual == expected {
         true -> {},
         false -> {
@@ -54,8 +51,7 @@ machine assert_equal_bool(
 // 1. Single-pass data member partitioning separates active fields/variants from retired identities.
 public machine test_single_pass_data_member_partition()
     satisfies Stage02DeclarationLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable members: [|dl|::DataMemberEntry; 5];
     members[0u64] = |dl|::DataMemberEntry {
         kind: |dl|::MEMBER_KIND_FIELD,
@@ -103,8 +99,7 @@ public machine test_single_pass_data_member_partition()
 // 2. Type-parameter lowering validates mandatory contracts and records sparse pending service reaches.
 public machine test_type_parameter_lowering_and_sparse_reaches()
     satisfies Stage02DeclarationLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable params: [|dl|::TypeParamEntry; 5];
     params[0u64] = |dl|::TypeParamEntry { kind: |dl|::TYPE_PARAM_TYPE, has_contract: false };
     params[1u64] = |dl|::TypeParamEntry { kind: |dl|::TYPE_PARAM_PROOF, has_contract: true };
@@ -153,8 +148,7 @@ public machine test_type_parameter_lowering_and_sparse_reaches()
 // 3. Derived const-argument origin walk deduplicates DAG nodes and collects normalization metadata.
 public machine test_derived_const_arg_origin_collection()
     satisfies Stage02DeclarationLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable nodes: [|dl|::TypeRefOriginNode; 4];
     // Node 0: generic application pointing to child_a=1, child_b=2, authored_origin=3
     nodes[0u64] = |dl|::TypeRefOriginNode {
@@ -250,8 +244,7 @@ public machine test_derived_const_arg_origin_collection()
 // 4. Data zero-gating and missing field type unit default.
 public machine test_zero_gating_and_field_unit_default()
     satisfies Stage02DeclarationLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_equal_bool(|dl|::classify_data_zero_gated(0u32), false);
     assert_equal_bool(|dl|::classify_data_zero_gated(2u32), true);
     assert_equal_bool(|dl|::field_uses_unit_default(false), true);
@@ -261,8 +254,7 @@ public machine test_zero_gating_and_field_unit_default()
 // 5. Root item callable-scope ownership, declaration-input routing, and expression exposure.
 public machine test_item_dispatch_and_exposure()
     satisfies Stage02DeclarationLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let pub_data: |il|::ItemDispatchPlan = |il|::plan_item_dispatch(|il|::ITEM_DATA, true, false, false);
     assert_equal_u8(pub_data.scope_owner, |il|::SCOPE_OWNER_DATA);
     assert_equal_u8(pub_data.declaration_input, |il|::DECL_INPUT_NONE);
@@ -291,8 +283,7 @@ public machine test_item_dispatch_and_exposure()
 // 6. Const declaration evaluation plan covers pending, strict public, best-effort, and normalized initializers.
 public machine test_const_evaluation_plan()
     satisfies Stage02DeclarationLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let pending_const: |il|::ConstEvaluationPlan = |il|::classify_const_evaluation_plan(false, true, true, true, true, false, false, true, true);
     assert_equal_bool(pending_const.is_pending, true);
     assert_equal_u8(pending_const.eval_action, |il|::CONST_EVAL_SKIP);
@@ -313,8 +304,7 @@ public machine test_const_evaluation_plan()
 // 7. Closed conformance row lowering flags and selection target span merging.
 public machine test_conformance_row_lowering_and_span_merge()
     satisfies Stage02DeclarationLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let inline_row: |il|::ConformanceRowPlan = |il|::classify_conformance_row_lowering(|il|::ROW_SOURCE_INLINE);
     assert_equal_bool(inline_row.lowers_machine, true);
     assert_equal_bool(inline_row.keeps_machine_satisfies, true);
@@ -341,8 +331,7 @@ public machine test_conformance_row_lowering_and_span_merge()
 // 8. Domain semantic-identity scheme selection and lazy directory-namespace eligibility.
 public machine test_domain_semantic_identity_plan()
     satisfies Stage02DeclarationLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let pkg: |dtl|::DomainIdentityPlan = |dtl|::classify_domain_identity_plan(true, true, |dtl|::ORIGIN_USER, false);
     assert_equal_u8(pkg.scheme, |dtl|::ID_SCHEME_PACKAGE);
     assert_equal_bool(pkg.uses_directory_namespace, true);
@@ -367,8 +356,7 @@ public machine test_domain_semantic_identity_plan()
 // 9. Proof-fact exclusion skips instantiation obligation offsets and tracks authored membership custody.
 public machine test_proof_fact_exclusion_and_membership_custody()
     satisfies Stage02DeclarationLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable facts: [u8; 5];
     facts[0u64] = |dtl|::FACT_KIND_EXPRESSION;
     facts[1u64] = |dtl|::FACT_KIND_MEMBERSHIP;
@@ -398,8 +386,7 @@ public machine test_proof_fact_exclusion_and_membership_custody()
 // 10. Trait requirement head validation and empty requirements fast path.
 public machine test_trait_requirement_head_validation()
     satisfies Stage02DeclarationLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_equal_bool(|dtl|::validate_trait_requirement_head(|dtl|::TRAIT_HEAD_NAMED), true);
     assert_equal_bool(|dtl|::validate_trait_requirement_head(|dtl|::TRAIT_HEAD_GENERIC), true);
     assert_equal_bool(|dtl|::validate_trait_requirement_head(|dtl|::TRAIT_HEAD_OTHER), false);
@@ -412,8 +399,7 @@ public machine test_trait_requirement_head_validation()
 // 11. Proposition binder classification and computed vs lexicographic measure validation.
 public machine test_proposition_binders_and_measure_validation()
     satisfies Stage02DeclarationLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_equal_u8(|ad|::validate_proposition_binder_kind(|ad|::PROP_BINDER_TYPE), |ad|::PROP_OUTCOME_TYPE);
     assert_equal_u8(|ad|::validate_proposition_binder_kind(|ad|::PROP_BINDER_CONST), |ad|::PROP_OUTCOME_CONST);
     assert_equal_u8(|ad|::validate_proposition_binder_kind(|ad|::PROP_BINDER_MACHINE), |ad|::PROP_OUTCOME_MACHINE);
@@ -432,8 +418,7 @@ public machine test_proposition_binders_and_measure_validation()
 // 12. Wire schema eligibility rejects generic/unnumbered/variant/empty records and counts fields + retired ids.
 public machine test_wire_schema_eligibility_and_counts()
     satisfies Stage02DeclarationLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let base: |ad|::WireEligibilityInput = |ad|::WireEligibilityInput {
         type_param_count: 0u32,
         lifetime_param_count: 0u32,
@@ -491,8 +476,7 @@ public machine test_wire_schema_eligibility_and_counts()
 // 13. Mathematical body exposure planning and local assembly block jump label resolution.
 public machine test_mathematical_body_and_assembly_jump_resolution()
     satisfies Stage02DeclarationLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let pub_def: |ad|::MathBodyPlan = |ad|::classify_mathematical_body(true, |ad|::MATH_BODY_DEFINITION);
     assert_equal_u8(pub_def.exposure, |ad|::EXPOSURE_PUBLIC);
     assert_equal_bool(pub_def.lowers_arrow_binders, false);
@@ -522,8 +506,7 @@ public machine test_mathematical_body_and_assembly_jump_resolution()
 
 public machine test_wired_all_declaration_lowering_entrypoints()
     satisfies Stage02DeclarationLoweringTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. auxiliary_declarations.omg
     assert_equal_bool(|dle|::dl_validate_measure_definition(false, true, true), true);
     assert_equal_bool(|dle|::dl_validate_measure_definition(false, false, false), false);

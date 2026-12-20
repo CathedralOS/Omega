@@ -24,8 +24,7 @@ machine pack(
         requires index <=
         blocks.length
         terminates by
-        blocks.length - index
-    {
+        blocks.length - index {
         transition index < blocks.length {
             false -> Result::Packed { count: write },
             true -> {
@@ -56,8 +55,7 @@ machine pack(
         count: u64
     )
         requires to <= from && from <= rows.length && count <= rows.length - from
-        terminates by count
-    {
+        terminates by count {
         transition count > 0 && to < from && from < rows.length {
             true -> {
                 rows[to] = rows[from];

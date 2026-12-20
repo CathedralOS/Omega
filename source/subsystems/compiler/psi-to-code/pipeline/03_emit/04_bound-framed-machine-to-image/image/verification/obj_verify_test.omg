@@ -20,8 +20,7 @@ public trait ObjVerifyTests {
 public data ObjVerifyTestFn = machine(bufs: @mutable ObjVerifyTestBufs) crashes? Trap;
 
 public machine with_obj_verify_bufs<const Test: ObjVerifyTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: ObjVerifyTestBufs;
     Test(@mutable bufs);
 }
@@ -30,8 +29,7 @@ machine require_true(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         _ -> {
@@ -46,8 +44,7 @@ machine zero_bytes_loop(
     idx: u64
 )
     requires len <= buf.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         false -> {},
         true -> {
@@ -62,8 +59,7 @@ machine write_u16_le(
     off: u64,
     val: u16
 )
-    requires buf.length >= 2u64 && off <= buf.length - 2u64
-{
+    requires buf.length >= 2u64 && off <= buf.length - 2u64 {
     buf[off] = (val & 255u16) as u8;
     buf[off + 1u64] = ((val >> 8u16) & 255u16) as u8;
 }
@@ -73,8 +69,7 @@ machine write_u32_le(
     off: u64,
     val: u32
 )
-    requires buf.length >= 4u64 && off <= buf.length - 4u64
-{
+    requires buf.length >= 4u64 && off <= buf.length - 4u64 {
     buf[off] = (val & 255u32) as u8;
     buf[off + 1u64] = ((val >> 8u32) & 255u32) as u8;
     buf[off + 2u64] = ((val >> 16u32) & 255u32) as u8;
@@ -86,8 +81,7 @@ machine write_u32_be(
     off: u64,
     val: u32
 )
-    requires buf.length >= 4u64 && off <= buf.length - 4u64
-{
+    requires buf.length >= 4u64 && off <= buf.length - 4u64 {
     buf[off] = ((val >> 24u32) & 255u32) as u8;
     buf[off + 1u64] = ((val >> 16u32) & 255u32) as u8;
     buf[off + 2u64] = ((val >> 8u32) & 255u32) as u8;
@@ -99,8 +93,7 @@ machine write_u64_le(
     off: u64,
     val: u64
 )
-    requires buf.length >= 8u64 && off <= buf.length - 8u64
-{
+    requires buf.length >= 8u64 && off <= buf.length - 8u64 {
     buf[off] = (val & 255u64) as u8;
     buf[off + 1u64] = ((val >> 8u64) & 255u64) as u8;
     buf[off + 2u64] = ((val >> 16u64) & 255u64) as u8;
@@ -114,8 +107,7 @@ machine write_u64_le(
 machine fill_minimal_elf64_x64(
     bytes: @mutable [u8]
 )
-    requires bytes.length >= 8192u64
-{
+    requires bytes.length >= 8192u64 {
     zero_bytes_loop(bytes, 8192u64, 0u64);
     bytes[0u64] = 127u8;
     bytes[1u64] = 69u8;
@@ -155,8 +147,7 @@ machine fill_minimal_elf64_x64(
 machine fill_minimal_pe64_x64(
     bytes: @mutable [u8]
 )
-    requires bytes.length >= 1536u64
-{
+    requires bytes.length >= 1536u64 {
     zero_bytes_loop(bytes, 1536u64, 0u64);
     bytes[0u64] = 77u8; // 'M'
     bytes[1u64] = 90u8; // 'Z'
@@ -192,8 +183,7 @@ machine fill_minimal_pe64_x64(
 machine fill_minimal_macho64_arm64(
     bytes: @mutable [u8]
 )
-    requires bytes.length >= 32768u64
-{
+    requires bytes.length >= 32768u64 {
     zero_bytes_loop(bytes, 32768u64, 0u64);
     write_u32_le(bytes, 0u64, 4277009103u32); // 0xfeed_facf
     write_u32_le(bytes, 4u64, 16777228u32); // ARM64 0x0100_000c
@@ -226,8 +216,7 @@ public machine test_verify_elf64_valid_and_tampered_twins(
     bufs: @mutable ObjVerifyTestBufs
 )
     satisfies ObjVerifyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     fill_minimal_elf64_x64(@mutable bufs.elf_buf[..]);
     let summary: |ov|::VerifiedImageResult = |ov|::verify_binary_image(@bufs.elf_buf[..]);
     require_true(summary.error == |ov|::VERIFY_OK);
@@ -257,8 +246,7 @@ public machine test_verify_pe64_valid_and_tampered_twins(
     bufs: @mutable ObjVerifyTestBufs
 )
     satisfies ObjVerifyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     fill_minimal_pe64_x64(@mutable bufs.pe_buf[..]);
     let summary: |ov|::VerifiedImageResult = |ov|::verify_binary_image(@bufs.pe_buf[..]);
     require_true(summary.error == |ov|::VERIFY_OK);
@@ -288,8 +276,7 @@ public machine test_verify_macho64_valid_and_tampered_twins(
     bufs: @mutable ObjVerifyTestBufs
 )
     satisfies ObjVerifyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     fill_minimal_macho64_arm64(@mutable bufs.macho_buf[..]);
     let summary: |ov|::VerifiedImageResult = |ov|::verify_binary_image(@bufs.macho_buf[..]);
     require_true(summary.error == |ov|::VERIFY_OK);

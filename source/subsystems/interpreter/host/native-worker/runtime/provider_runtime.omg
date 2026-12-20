@@ -316,8 +316,7 @@ public machine validate_and_size_call_packet(
     ) -> CallPacketSizingResult
         requires argument_index <= arguments.length
         requires accumulated_bytes <= MAXIMUM_PACKET_BYTES
-        terminates by arguments.length - argument_index
-    {
+        terminates by arguments.length - argument_index {
         transition argument_index < arguments.length {
             false -> CallPacketSizingResult { valid: true, payload_bytes: accumulated_bytes },
             true -> {
@@ -388,8 +387,7 @@ public machine summarize_unreaped_quarantine(
     ) -> QuarantineSummary
         requires entry_index <= entries.length
         requires retained_incarnations <= entry_index
-        terminates by entries.length - entry_index
-    {
+        terminates by entries.length - entry_index {
         transition entry_index < entries.length {
             false -> QuarantineSummary {
                     incarnations: retained_incarnations,

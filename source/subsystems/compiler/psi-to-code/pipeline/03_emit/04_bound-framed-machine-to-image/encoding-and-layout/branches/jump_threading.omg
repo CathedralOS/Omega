@@ -64,8 +64,7 @@ public machine build_block_index_table(
     indices: @mutable [BlockIndexEntry]
 ) -> bool
     requires block_count <=
-    blocks.length && block_count <= indices.length
-{
+    blocks.length && block_count <= indices.length {
     match block_count == 0u64 {
         true -> true,
         _ -> {
@@ -84,8 +83,7 @@ public machine build_block_index_table(
     ) -> bool
         requires n <=
         blocks.length && n <= indices.length && i >= 1u64 && i <= n
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true -> {
                 let cur_id: u64 = blocks[i].block_id;
@@ -114,8 +112,7 @@ public machine build_block_index_table(
     )
         requires n <=
         blocks.length && n <= indices.length && i <= n
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true -> {
                 indices[i] = BlockIndexEntry { block_id: blocks[i].block_id, index: i };
@@ -131,8 +128,7 @@ public machine build_block_index_table(
         heap_len: u64
     )
         requires heap_len <= indices.length && root_index < heap_len
-        terminates by heap_len - root_index
-    {
+        terminates by heap_len - root_index {
         let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
         transition root_index < remaining_after_root {
             true -> {
@@ -168,8 +164,7 @@ public machine build_block_index_table(
         remaining: u64
     )
         requires n <= indices.length && remaining <= n
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             true -> {
                 let idx: u64 = remaining - 1u64;
@@ -185,8 +180,7 @@ public machine build_block_index_table(
         end: u64
     )
         requires end <= indices.length
-        terminates by end
-    {
+        terminates by end {
         transition end > 1u64 {
             true -> {
                 let last: u64 = end - 1u64;
@@ -206,8 +200,7 @@ public machine build_block_index_table(
         n: u64
     ) -> bool
         requires n <= indices.length && i >= 1u64 && i <= n
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true ->
                 match indices[i - 1u64].block_id == indices[i].block_id {
@@ -224,8 +217,7 @@ public machine lookup_block_index(
     count: u64,
     block_id: u64
 ) -> |cb|::OptU64
-    requires count <= indices.length
-{
+    requires count <= indices.length {
     transition block_id < count {
         true -> {
             let direct: BlockIndexEntry = indices[block_id];
@@ -244,8 +236,7 @@ public machine lookup_block_index(
         block_id: u64
     ) -> |cb|::OptU64
         requires lo <= indices.length && span <= indices.length - lo
-        terminates by span
-    {
+        terminates by span {
         transition span > 0u64 {
             true -> {
                 let half: u64 = span >> 1u64;
@@ -298,8 +289,7 @@ public machine form_reaches_delta(
         ref_i64: i64,
         is_short_form: bool
     ) -> |lg|::OptI64
-        requires ref_i64 >= 0i64
-    {
+        requires ref_i64 >= 0i64 {
         let can_sub: bool = delta >= 0i64 || (delta >= -2147483648i64 && ref_i64 <= 2147483648i64);
         match can_sub {
             true -> {
@@ -328,8 +318,7 @@ public machine thread_function_jumps_with_scratch(
     budget: |br|::RelaxWorkBudget
 ) -> ThreadOutcome
     requires block_count <=
-    blocks.length && block_count <= indices.length && inst_count <= insts.length
-{
+    blocks.length && block_count <= indices.length && inst_count <= insts.length {
     let empty_usage: |br|::RelaxWorkUsage = |br|::RelaxWorkUsage {
         iterations: 1u64,
         rule_evaluations: 0u64,
@@ -353,8 +342,7 @@ public machine thread_function_jumps_with_scratch(
         init_usage: |br|::RelaxWorkUsage
     ) -> ThreadOutcome
         requires block_count <= exits.length && block_count <=
-        blocks.length && block_count <= indices.length && inst_count <= insts.length
-    {
+        blocks.length && block_count <= indices.length && inst_count <= insts.length {
         let built: bool = build_block_index_table(blocks, block_count, indices);
         match !built {
             true -> ThreadOutcome { status: THREAD_DUPLICATE_BLOCK, usage: init_usage },
@@ -382,8 +370,7 @@ public machine thread_function_jumps_with_scratch(
     ) -> u8
         requires n <= exits.length && n <=
         blocks.length && n <= indices.length && inst_count <= insts.length && i <= n
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true -> {
                 let blk: ThreadBlock = blocks[i];
@@ -433,8 +420,7 @@ public machine thread_function_jumps_with_scratch(
         rem: u64
     ) -> DestinationEntry
         requires n <= exits.length && cur < n
-        terminates by rem
-    {
+        terminates by rem {
         transition rem > 0u64 {
             true -> {
                 let st: DestinationEntry = exits[cur];
@@ -487,8 +473,7 @@ public machine thread_function_jumps_with_scratch(
         rem: u64
     )
         requires n <= exits.length && cur < n
-        terminates by rem
-    {
+        terminates by rem {
         transition rem > 0u64 {
             true -> {
                 let st: DestinationEntry = exits[cur];
@@ -514,8 +499,7 @@ public machine thread_function_jumps_with_scratch(
         n: u64
     )
         requires n <= exits.length && start <= n
-        terminates by n - start
-    {
+        terminates by n - start {
         transition start < n {
             true -> {
                 match exits[start].state == DEST_FORWARD {
@@ -542,8 +526,7 @@ public machine thread_function_jumps_with_scratch(
         usage: |br|::RelaxWorkUsage
     ) -> ThreadOutcome
         requires block_count <= exits.length && block_count <= indices.length && inst_count <= insts.length && i <= inst_count
-        terminates by inst_count - i
-    {
+        terminates by inst_count - i {
         transition i < inst_count {
             true -> {
                 let row: ThreadInst = insts[i];
@@ -662,8 +645,7 @@ public machine thread_function_jumps(
     budget: |br|::RelaxWorkBudget
 ) -> ThreadOutcome
     requires block_count <=
-    blocks.length && block_count <= indices.length && inst_count <= insts.length
-{
+    blocks.length && block_count <= indices.length && inst_count <= insts.length {
     mutable exits: [DestinationEntry; 32];
     thread_function_jumps_with_scratch(blocks, block_count, insts, inst_count, indices, @mutable exits[..], budget)
 }

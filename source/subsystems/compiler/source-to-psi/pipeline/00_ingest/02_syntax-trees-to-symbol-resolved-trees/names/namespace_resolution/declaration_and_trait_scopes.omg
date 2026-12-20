@@ -61,8 +61,7 @@ machine name_hash_present(
     parameter_index: u64
 ) -> bool
     requires parameter_index <= parameters.length
-    terminates by parameters.length - parameter_index
-{
+    terminates by parameters.length - parameter_index {
     transition parameter_index >= parameters.length {
         true -> false,
         false ->
@@ -90,8 +89,7 @@ public machine merge_declaration_type_scope(
         local_index: u64
     ) -> u64
         requires local_index <= local_parameters.length
-        terminates by local_parameters.length - local_index
-    {
+        terminates by local_parameters.length - local_index {
         transition local_index >= local_parameters.length || local_index >= output.length {
             true -> local_index,
             false -> {
@@ -109,8 +107,7 @@ public machine merge_declaration_type_scope(
         write_count: u64
     ) -> u64
         requires owner_index <= owner_parameters.length
-        terminates by owner_parameters.length - owner_index
-    {
+        terminates by owner_parameters.length - owner_index {
         transition owner_index >= owner_parameters.length || write_count >= output.length {
             true -> write_count,
             false -> {
@@ -139,8 +136,7 @@ machine clear_u64_slots(
     idx: u64
 )
     requires idx <= slots.length
-    terminates by slots.length - idx
-{
+    terminates by slots.length - idx {
     transition idx < slots.length {
         false -> {},
         true -> {
@@ -196,8 +192,7 @@ public machine merge_declaration_type_scope_indexed(
     ) -> bool
         requires local_idx < locals.length && local_idx < 18446744073709551615u64
         requires slots.length > 0u64 && probe < slots.length && probes_left <= slots.length
-        terminates by probes_left
-    {
+        terminates by probes_left {
         transition probes_left == 0u64 {
             true -> false,
             false -> {
@@ -233,8 +228,7 @@ public machine merge_declaration_type_scope_indexed(
     ) -> bool
         requires locals.length <= out.length && locals.length < 18446744073709551615u64 && idx <= locals.length
         requires locals.length == 0u64 || slots.length > 0u64
-        terminates by locals.length - idx
-    {
+        terminates by locals.length - idx {
         transition idx < locals.length {
             false -> true,
             true -> {
@@ -256,8 +250,7 @@ public machine merge_declaration_type_scope_indexed(
         probes_left: u64
     ) -> bool
         requires slots.length > 0u64 && probe < slots.length && probes_left <= slots.length
-        terminates by probes_left
-    {
+        terminates by probes_left {
         transition probes_left == 0u64 {
             true -> false,
             false -> {
@@ -292,8 +285,7 @@ public machine merge_declaration_type_scope_indexed(
     ) -> ScopeMergeResult
         requires owner_idx <= owners.length && write_count <= out.length
         requires locals.length == 0u64 || slots.length > 0u64
-        terminates by owners.length - owner_idx
-    {
+        terminates by owners.length - owner_idx {
         transition owner_idx < owners.length {
             false -> ScopeMergeResult {
                     count: clamp_u64_to_u32(write_count),
@@ -371,8 +363,7 @@ machine clear_bitmap(
     word_index: u64
 )
     requires word_index <= bitmap.length
-    terminates by bitmap.length - word_index
-{
+    terminates by bitmap.length - word_index {
     transition word_index >= bitmap.length {
         true -> {},
         false -> {
@@ -432,8 +423,7 @@ public machine collect_trait_lexical_requirements(
         output_requirements: @mutable [u32],
         write_count: u64
     ) -> AppendReqResult
-        terminates by requirement_remaining
-    {
+        terminates by requirement_remaining {
         transition requirement_remaining == 0u64 {
             true -> AppendReqResult { write_count: write_count, overflow: false },
             false ->
@@ -498,8 +488,7 @@ public machine collect_trait_lexical_requirements(
         stack_depth: u64
     ) -> StackPushResult
         requires edge_start <= 4294967295u64 && edge_remaining <= 4294967295u64
-        terminates by edge_remaining
-    {
+        terminates by edge_remaining {
         transition edge_remaining == 0u64 {
             true -> StackPushResult { stack_depth: stack_depth, overflow: false },
             false -> {
@@ -528,8 +517,7 @@ public machine collect_trait_lexical_requirements(
         write_count: u64,
         remaining_steps: u64
     ) -> AppendReqResult
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition stack_depth == 0u64 {
             true -> AppendReqResult { write_count: write_count, overflow: false },
             false ->
@@ -634,8 +622,7 @@ public machine lookup_trait_lexical_requirement(
         first_inherited_match: u32
     ) -> RequirementLookupResult
         requires entry_index <= entries.length
-        terminates by entries.length - entry_index
-    {
+        terminates by entries.length - entry_index {
         transition entry_index >= entries.length {
             true ->
                 match own_match_count {
@@ -743,8 +730,7 @@ public machine select_first_visible_attached_call_target(
         candidate_index: u64
     ) -> u32
         requires candidate_index <= candidates.length
-        terminates by candidates.length - candidate_index
-    {
+        terminates by candidates.length - candidate_index {
         transition candidate_index >= candidates.length {
             true -> SCOPE_ABSENT,
             false -> {
@@ -767,8 +753,7 @@ machine find_field_plain_named_type(
     field_index: u64
 ) -> u32
     requires field_index <= fields.length
-    terminates by fields.length - field_index
-{
+    terminates by fields.length - field_index {
     transition field_index >= fields.length {
         true -> SCOPE_ABSENT,
         false -> {
@@ -800,8 +785,7 @@ public machine walk_nested_self_chain_type(
         hop_index: u64
     ) -> u32
         requires hop_index <= hop_name_hashes.length
-        terminates by hop_name_hashes.length - hop_index
-    {
+        terminates by hop_name_hashes.length - hop_index {
         transition hop_index >= hop_name_hashes.length {
             true -> current_data_symbol,
             false -> {
@@ -837,8 +821,7 @@ public machine build_attached_call_target_index(
     ) -> bool
         requires cand_idx < cands.length && cand_idx < 18446744073709551615u64
         requires slots.length > 0u64 && probe < slots.length && probes_left <= slots.length
-        terminates by probes_left
-    {
+        terminates by probes_left {
         transition probes_left == 0u64 {
             true -> false,
             false -> {
@@ -872,8 +855,7 @@ public machine build_attached_call_target_index(
         idx: u64
     ) -> bool
         requires cands.length < 18446744073709551615u64 && idx <= cands.length
-        terminates by cands.length - idx
-    {
+        terminates by cands.length - idx {
         transition idx < cands.length {
             false -> true,
             true -> {
@@ -921,8 +903,7 @@ public machine select_first_visible_attached_call_target_with_index(
         probes_left: u64
     ) -> u32
         requires slots.length > 0u64 && slot < slots.length && probes_left <= slots.length
-        terminates by probes_left
-    {
+        terminates by probes_left {
         transition probes_left == 0u64 {
             true -> SCOPE_ABSENT,
             false -> {
@@ -969,8 +950,7 @@ public machine build_data_field_type_index(
     ) -> bool
         requires field_idx < fields.length && field_idx < 18446744073709551615u64
         requires slots.length > 0u64 && probe < slots.length && probes_left <= slots.length
-        terminates by probes_left
-    {
+        terminates by probes_left {
         transition probes_left == 0u64 {
             true -> false,
             false -> {
@@ -1005,8 +985,7 @@ public machine build_data_field_type_index(
     ) -> bool
         requires fields.length < 18446744073709551615u64 && idx <= fields.length
         requires fields.length == 0u64 || slots.length > 0u64
-        terminates by fields.length - idx
-    {
+        terminates by fields.length - idx {
         transition idx < fields.length {
             false -> true,
             true -> {
@@ -1050,8 +1029,7 @@ public machine walk_nested_self_chain_type_with_index(
         probes_left: u64
     ) -> u32
         requires slots.length > 0u64 && slot < slots.length && probes_left <= slots.length
-        terminates by probes_left
-    {
+        terminates by probes_left {
         transition probes_left == 0u64 {
             true -> SCOPE_ABSENT,
             false -> {
@@ -1084,8 +1062,7 @@ public machine walk_nested_self_chain_type_with_index(
         hop_index: u64
     ) -> u32
         requires slots.length > 0u64 && hop_index <= hop_name_hashes.length
-        terminates by hop_name_hashes.length - hop_index
-    {
+        terminates by hop_name_hashes.length - hop_index {
         transition hop_index >= hop_name_hashes.length {
             true -> current_data_symbol,
             false -> {

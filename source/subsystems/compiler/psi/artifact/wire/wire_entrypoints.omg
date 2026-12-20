@@ -138,8 +138,7 @@ public machine tl_validate_module(
     m: @|tlay|::TargetLayoutsModel,
     scratch: @mutable |tlay|::TargetLayoutsScratch
 ) -> u8
-    reaches none
-{
+    reaches none {
     |tlay|::tl_validate_module(m, scratch)
 }
 
@@ -162,8 +161,7 @@ public machine tl_validate_module_slice(
     live_sem: @mutable [u64],
     captured: @mutable [bool]
 ) -> u8
-    reaches none
-{
+    reaches none {
     |tlay|::tl_validate_module_slice(
         identities_valid,
         types,
@@ -190,8 +188,7 @@ public machine ta_validate_module(
     m: @|tact|::TaskActivationModule,
     scratch: @mutable |tact|::TaskActivationScratch
 ) -> u8
-    reaches none
-{
+    reaches none {
     |tact|::ta_validate_module(m, scratch)
 }
 
@@ -209,8 +206,7 @@ public machine ta_validate_module_slice(
     coords: @mutable [|tact|::ActivationUnresolvedCall],
     places: @mutable [u32]
 ) -> u8
-    reaches none
-{
+    reaches none {
     |tact|::ta_validate_module_slice(demands, frames, states, calls, unresolved, crossings, live_carry, owned_preps, frame_keys, frame_states, coords, places)
 }
 
@@ -219,8 +215,7 @@ public machine mp_validate_identity_table(
     entries: @[u64],
     scratch: @mutable |mproof|::MpSlotScratch
 ) -> u8
-    reaches none
-{
+    reaches none {
     |mproof|::mp_validate_identity_table(entries, scratch)
 }
 
@@ -229,8 +224,7 @@ public machine mp_interner_reset_slice(
     row_offsets: @mutable [u64],
     buckets: @mutable [u64]
 )
-    reaches none
-{
+    reaches none {
     |mproof|::mp_interner_reset_slice(state, row_offsets, buckets);
 }
 
@@ -243,8 +237,7 @@ public machine mp_intern_term_row_slice(
     buckets: @mutable [u64],
     row: @[u8]
 ) -> u32
-    reaches none
-{
+    reaches none {
     |mproof|::mp_intern_term_row_slice(state, row_bytes, row_offsets, row_hashes, previous, buckets, row)
 }
 
@@ -252,8 +245,7 @@ public machine mp_validate_identity_table_slice(
     entries: @[u64],
     scratch_sorted: @mutable [u64]
 ) -> u8
-    reaches none
-{
+    reaches none {
     |mproof|::mp_validate_identity_table_slice(entries, scratch_sorted)
 }
 
@@ -275,8 +267,7 @@ public machine mp_collect_and_bind_modules_slice(
     expected_slots: @mutable [|mproof|::MpSlotRecord],
     matched: @mutable [bool]
 ) -> |mproof|::MpBindModulesResult
-    reaches none
-{
+    reaches none {
     |mproof|::mp_collect_and_bind_modules_slice(
         actual_identities,
         actual_carriers,
@@ -320,8 +311,7 @@ public machine ps_validate_scope_slice(
     state_owners: @mutable [u32],
     emitted_callables: @mutable [u64]
 ) -> u8
-    reaches none
-{
+    reaches none {
     |pscope|::ps_validate_scope_slice(
         identity_nonempty,
         decls,
@@ -354,8 +344,7 @@ public machine ii_validate_installed_interrupts(
     callbacks: @[|iint|::InterruptCallbackSpec],
     scratch: @mutable |iint|::InstalledInterruptsScratch
 ) -> u8
-    reaches none
-{
+    reaches none {
     |iint|::ii_validate_installed_interrupts(install_calls, existing_cb_ids, regs, callbacks, scratch)
 }
 
@@ -368,8 +357,7 @@ public machine ii_validate_installed_interrupts_slice(
     calls_matched: @mutable [bool],
     callback_ids_buf: @mutable [u32]
 ) -> u8
-    reaches none
-{
+    reaches none {
     |iint|::ii_validate_installed_interrupts_slice(install_calls, existing_cb_ids, regs, callbacks, calls_buf, calls_matched, callback_ids_buf)
 }
 

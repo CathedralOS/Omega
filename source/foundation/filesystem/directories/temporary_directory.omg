@@ -17,8 +17,7 @@ machine write_temporary_directory_name_checked(
 ) -> |rf|::FormatNameResult
     requires purpose.length <= 1048576u64
     requires process_id_digits >= 1u64 && process_id_digits <= 20u64
-    requires sequence_digits >= 1u64 && sequence_digits <= 20u64
-{
+    requires sequence_digits >= 1u64 && sequence_digits <= 20u64 {
     let purpose_end: u64 = 6u64 + purpose.length;
     let process_id_start: u64 = purpose_end + 1u64;
     let process_id_end: u64 = process_id_start + process_id_digits;

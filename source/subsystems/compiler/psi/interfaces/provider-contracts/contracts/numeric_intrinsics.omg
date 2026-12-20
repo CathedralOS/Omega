@@ -102,8 +102,7 @@ machine all_params_match(
     idx: u64
 ) -> bool
     requires idx <= params.length
-    terminates by params.length - idx
-{
+    terminates by params.length - idx {
     match idx == params.length {
         true -> true,
         false ->
@@ -122,8 +121,7 @@ machine structural_is_float_class_step(
     matched_is_float_class: bool
 ) -> bool
     requires idx <= types.length
-    terminates by types.length - idx
-{
+    terminates by types.length - idx {
     match idx == types.length {
         true -> found_any && matched_is_float_class,
         false ->

@@ -26,8 +26,7 @@ public data BudgetTestBufs {
 public data BudgetTestFn = machine(bufs: @mutable BudgetTestBufs) crashes? Trap;
 
 public machine with_budget_bufs<const Test: BudgetTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: BudgetTestBufs;
     Test(@mutable bufs);
 }
@@ -42,8 +41,7 @@ public trait WorkerBudgetTests {
 machine require_ok(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         _ -> {
@@ -56,8 +54,7 @@ public machine test_host_workers_and_pool_deque_order(
     bufs: @mutable BudgetTestBufs
 )
     satisfies WorkerBudgetTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_ok(|wb|::default_host_workers(0u64) == 1u64);
     require_ok(|wb|::default_host_workers(1u64) == 1u64);
     require_ok(|wb|::default_host_workers(8u64) == 8u64);
@@ -104,8 +101,7 @@ public machine test_indexed_batch_and_chunk_planning(
     bufs: @mutable BudgetTestBufs
 )
     satisfies WorkerBudgetTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let _w: u64 = bufs.pool.workers;
     let p_empty: |wb|::BatchPlan = |wb|::plan_indexed_batch(0u64, 4u64, 4u64);
     require_ok(p_empty.runs_inline && p_empty.helpers == 0u64);
@@ -143,8 +139,7 @@ public machine test_scope_lifecycle_and_earliest_match_and_try_collect(
     bufs: @mutable BudgetTestBufs
 )
     satisfies WorkerBudgetTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |wb|::scope_init(@mutable bufs.scope);
     require_ok(bufs.scope.pending == 1u64 && !bufs.scope.done);
     require_ok(|wb|::scope_spawn_one(@mutable bufs.scope));
@@ -181,8 +176,7 @@ public machine test_join_context_and_batch_execution_panic_cancellation(
     bufs: @mutable BudgetTestBufs
 )
     satisfies WorkerBudgetTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let outside: |wb|::WorkerContextState = |wb|::WorkerContextState { on_budget_worker: false, pool_workers: 4u64 };
     require_ok(|wb|::context_current_workers(@outside) == 1u64);
     require_ok(|wb|::context_needs_worker_entry(@outside));
@@ -234,8 +228,7 @@ public machine test_parallel_combinators_flattening_and_collectors(
     bufs: @mutable BudgetTestBufs
 )
     satisfies WorkerBudgetTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Range planning including inverted empty ranges.
     let valid_range: |par|::ParRangePlan = |par|::par_range_plan(10u64, 15u64);
     require_ok(valid_range.length == 5u64);
@@ -330,8 +323,7 @@ public machine test_experiment_and_event_report_counts(
     bufs: @mutable BudgetTestBufs
 )
     satisfies WorkerBudgetTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     |wb|::event_report_init(@mutable bufs.report_state);
     require_ok(!|wb|::event_report_enabled(@bufs.report_state));
     // Recording while reporting is disabled is a no-op.
@@ -406,8 +398,7 @@ public machine test_lineage_descendant_stealing_epoch_skip_and_join_slot(
     bufs: @mutable BudgetTestBufs
 )
     satisfies WorkerBudgetTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Build lineage hierarchy: root(1) -> child_a(2) -> grand_a(3), and sibling root -> child_b(4).
     |wb|::lineage_arena_init(@mutable bufs.lineage_arena);
     let root: |wb|::LineageSpawnResult = |wb|::lineage_spawn_child(@mutable bufs.lineage_arena, false, 0u64);
@@ -490,8 +481,7 @@ machine fill_even_events_64(
     idx: u64
 ) -> bool
     requires idx <= 64u64 && rows.length >= 64u64
-    terminates by 64u64 - idx
-{
+    terminates by 64u64 - idx {
     match idx < 64u64 {
         false -> true,
         true ->
@@ -508,8 +498,7 @@ machine fill_shifted_events_64(
     idx: u64
 ) -> bool
     requires idx <= 64u64 && rows.length >= 64u64
-    terminates by 64u64 - idx
-{
+    terminates by 64u64 - idx {
     match idx < 64u64 {
         false -> true,
         true -> {
@@ -532,8 +521,7 @@ machine spawn_lineage_chain_80(
     idx: u64
 ) -> bool
     requires idx <= 80u64 && nodes.length >= 80u64
-    terminates by 80u64 - idx
-{
+    terminates by 80u64 - idx {
     match idx < 80u64 {
         false -> true,
         true -> {
@@ -555,8 +543,7 @@ public machine test_worker_budget_unbounded_slices_over_64(
     bufs: @mutable BudgetTestBufs
 )
     satisfies WorkerBudgetTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Keep parameter live cleanly.
     |wb|::join_slot_init(@mutable bufs.join_slot);
 

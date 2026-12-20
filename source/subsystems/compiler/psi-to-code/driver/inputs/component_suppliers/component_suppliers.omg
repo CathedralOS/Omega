@@ -55,8 +55,7 @@ public machine binary_search_u64(
     len: u64,
     target: u64
 ) -> SearchResult
-    requires len <= keys.length
-{
+    requires len <= keys.length {
     match len == 0u64 {
         true -> SearchResult { found: false, pos: 0u64 },
         false -> bs_span(keys, 0u64, len, target)
@@ -71,8 +70,7 @@ machine bs_span(
 ) -> SearchResult
     requires lo <= keys.length
     requires span <= keys.length - lo
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> SearchResult { found: false, pos: lo },
         false -> {
@@ -104,8 +102,7 @@ public machine supplier_lookup(
     package_key: u64
 ) -> LookupResult
     requires verified_len <= verified_keys.length
-    requires verified_len <= verified_entries.length
-{
+    requires verified_len <= verified_entries.length {
     let r: SearchResult = binary_search_u64(verified_keys, verified_len, package_key);
     match r.found {
         false -> LookupResult { found: false, entry: empty_entry() },
@@ -124,8 +121,7 @@ machine shift_right_u64(
 )
     requires pos <= cur
     requires cur < buf.length
-    terminates by cur - pos
-{
+    terminates by cur - pos {
     match cur > pos {
         false -> {},
         true -> {
@@ -142,8 +138,7 @@ machine shift_left_u64(
 )
     requires idx <= last
     requires last < buf.length
-    terminates by last - idx
-{
+    terminates by last - idx {
     match idx < last {
         false -> {},
         true -> {
@@ -160,8 +155,7 @@ machine shift_right_entries(
 )
     requires pos <= cur
     requires cur < buf.length
-    terminates by cur - pos
-{
+    terminates by cur - pos {
     match cur > pos {
         false -> {},
         true -> {
@@ -178,8 +172,7 @@ machine insert_sorted_u64(
     val: u64
 ) -> u64
     requires pos <= len
-    requires len < buf.length
-{
+    requires len < buf.length {
     shift_right_u64(buf, pos, len);
     buf[pos] = val;
     len + 1u64
@@ -191,8 +184,7 @@ machine remove_u64(
     pos: u64
 ) -> u64
     requires pos < len
-    requires len <= buf.length
-{
+    requires len <= buf.length {
     let last: u64 = len - 1u64;
     shift_left_u64(buf, pos, last);
     last
@@ -204,8 +196,7 @@ machine find_publication_by_key(
     target: u64
 ) -> SearchResult
     requires idx <= pub_requested_keys.length
-    terminates by pub_requested_keys.length - idx
-{
+    terminates by pub_requested_keys.length - idx {
     match idx < pub_requested_keys.length {
         false -> SearchResult { found: false, pos: 0u64 },
         true ->
@@ -236,8 +227,7 @@ machine all_deps_verified(
     requires verified_len <= verified_keys.length
     requires pos <= end
     requires end <= dep_targets.length
-    terminates by end - pos
-{
+    terminates by end - pos {
     match pos < end {
         false -> true,
         true -> {
@@ -263,8 +253,7 @@ machine push_roots(
     requires sp <= stack_kind.length
     requires sp <= stack_pkg.length
     requires sp <= stack_pub.length
-    terminates by roots.length - idx
-{
+    terminates by roots.length - idx {
     match idx < roots.length {
         false -> SearchResult { found: true, pos: sp },
         true ->
@@ -302,8 +291,7 @@ machine push_children(
     requires sp <= stack_kind.length
     requires sp <= stack_pkg.length
     requires sp <= stack_pub.length
-    terminates by end - pos
-{
+    terminates by end - pos {
     match pos < end {
         false -> SearchResult { found: true, pos: sp },
         true ->
@@ -369,8 +357,7 @@ machine verify_loop(
     requires open_len <= open_keys.length
     requires verified_len <= verified_keys.length
     requires verified_len <= verified_entries.length
-    terminates by budget
-{
+    terminates by budget {
     match sp == 0u64 {
         true -> VerifySuppliersResult { code: OK, verified_len: verified_len },
         false ->
@@ -691,8 +678,7 @@ machine pub_keys_strictly_ascending(
 ) -> bool
     requires idx >= 1u64
     requires idx <= keys.length
-    terminates by keys.length - idx
-{
+    terminates by keys.length - idx {
     match idx < keys.length {
         false -> true,
         true ->
@@ -710,8 +696,7 @@ machine clear_node_states(
 ) -> u64
     requires count <= states.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> count,
         true -> {
@@ -731,8 +716,7 @@ machine all_deps_verified_indexed(
     requires pub_requested_keys.length <= node_state.length
     requires pos <= end
     requires end <= dep_targets.length
-    terminates by end - pos
-{
+    terminates by end - pos {
     match pos < end {
         false -> true,
         true -> {
@@ -754,8 +738,7 @@ machine entries_sorted_by_key(
     requires count <= entries.length
     requires idx >= 1u64
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> true,
         true ->
@@ -773,8 +756,7 @@ machine sift_down_entries(
 )
     requires heap_size <= entries.length
     requires root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -811,8 +793,7 @@ machine heapify_entries(
 )
     requires count <= entries.length
     requires remaining <= count
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true -> {},
         false -> {
@@ -828,8 +809,7 @@ machine drain_heap_entries(
     heap_size: u64
 )
     requires heap_size <= entries.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     transition heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -847,8 +827,7 @@ machine sort_entries_by_key_heapsort(
     entries: @mutable [SupplierEntry],
     count: u64
 ) -> u64
-    requires count <= entries.length
-{
+    requires count <= entries.length {
     match count <= 1u64 {
         true -> count,
         false ->
@@ -872,8 +851,7 @@ machine copy_entry_keys(
     requires count <= entries.length
     requires count <= keys_out.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> count,
         true -> {
@@ -904,8 +882,7 @@ machine verify_sorted_loop(
     requires sp <= stack_pub.length
     requires verified_len <= verified_entries.length
     ensures result.verified_len <= verified_entries.length
-    terminates by budget
-{
+    terminates by budget {
     match sp == 0u64 {
         true -> VerifySuppliersResult { code: OK, verified_len: verified_len },
         false ->

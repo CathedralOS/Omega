@@ -10,8 +10,7 @@ public data FixedActivationsTestFn = machine() crashes? Trap reaches none;
 
 public machine run_fixed_activations_test<const Test: FixedActivationsTestFn>()
     crashes? Trap
-    reaches none
-{
+    reaches none {
     Test();
 }
 
@@ -19,28 +18,26 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    reaches none
-{
+    reaches none {
     transition cond {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass()
-        reaches none
-    {
+        reaches none {
     }
+
     machine fail()
         crashes? Trap
-        reaches none
-    {
+        reaches none {
         crash Trap;
     }
 }
 
 machine make_valid_input(
 ) -> |fa|::SettleInput
-    reaches none
-{
+    reaches none {
     mutable inp: |fa|::SettleInput;
     inp.profile = |fa|::PROFILE_LINUX_X64;
     inp.pointer_size = 8;
@@ -200,8 +197,7 @@ machine make_valid_input(
 public machine test_fixed_activations_happy()
     satisfies FixedActivationsTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     // 1. Fast path when module has no OwnedActivation boundaries
     mutable no_act: |fa|::SettleInput;
     no_act.profile = |fa|::PROFILE_UEFI_X64;
@@ -232,8 +228,7 @@ public machine test_fixed_activations_happy()
 public machine test_fixed_activations_refusals()
     satisfies FixedActivationsTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     // 1. Unsupported target (UEFI_X64) refused when activation is reached
     mutable bad_target: |fa|::SettleInput = make_valid_input();
     bad_target.profile = |fa|::PROFILE_UEFI_X64;
@@ -321,8 +316,7 @@ machine init_unbounded_types_and_bounds_40(
     idx: u64
 )
     requires 40u64 <= types.length && 40u64 <= bounds.length && idx <= 40u64
-    terminates by 40u64 - idx
-{
+    terminates by 40u64 - idx {
     transition idx < 40u64 {
         true -> {
             let rev: u64 = 39u64 - idx;
@@ -385,8 +379,7 @@ machine init_unbounded_ops_120(
     idx: u64
 )
     requires 120u64 <= ops.length && idx <= 120u64
-    terminates by 120u64 - idx
-{
+    terminates by 120u64 - idx {
     transition idx < 120u64 {
         true -> {
             // 3 passes over all 40 boundaries (duplicates + ACT_NONE + 32 OwnedActivations).
@@ -403,8 +396,7 @@ machine init_unbounded_ops_120(
 public machine test_fixed_activations_unbounded_40_and_fail_closed()
     satisfies FixedActivationsTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     let cfg: |fa|::UnboundedSettleConfig = |fa|::UnboundedSettleConfig {
         profile: |fa|::PROFILE_LINUX_X64,
         pointer_size: 8u64,
@@ -516,8 +508,7 @@ machine init_csr_sum_cases_6(
     c_i: u64
 )
     requires cases.length == 6u64 && case_fields.length == 36u64 && c_i <= 6u64
-    terminates by 6u64 - c_i
-{
+    terminates by 6u64 - c_i {
     transition c_i < 6u64 {
         true -> {
             let f_base: u64 = c_i * 6u64;
@@ -575,8 +566,7 @@ machine init_csr_record_fields_6(
     i: u64
 )
     requires record_fields.length == 6u64 && i <= 6u64
-    terminates by 6u64 - i
-{
+    terminates by 6u64 - i {
     transition i < 6u64 {
         true -> {
             record_fields[i] = |fa|::FieldLayout {
@@ -602,8 +592,7 @@ machine init_csr_types_24(
     i: u64
 )
     requires types.length == 24u64 && i <= 24u64
-    terminates by 24u64 - i
-{
+    terminates by 24u64 - i {
     transition i < 24u64 {
         true -> {
             let is_sum: bool = i == 23u64;
@@ -644,8 +633,7 @@ machine init_csr_params_12(
     i: u64
 )
     requires param_orders.length == 12u64 && scalar_params.length == 6u64 && struct_params.length == 6u64 && i <= 6u64
-    terminates by 6u64 - i
-{
+    terminates by 6u64 - i {
     transition i < 6u64 {
         true -> {
             param_orders[i * 2u64] = |fa|::PARAM_STRUCTURAL;
@@ -667,8 +655,7 @@ machine init_csr_bounds_36(
     i: u64
 )
     requires bounds.length == 36u64 && i <= 36u64
-    terminates by 36u64 - i
-{
+    terminates by 36u64 - i {
     transition i < 36u64 {
         true -> {
             mutable b: |fa|::CsrBoundaryDecl;
@@ -776,8 +763,7 @@ machine init_csr_ops_96(
     i: u64
 )
     requires ops.length == 96u64 && i <= 96u64
-    terminates by 96u64 - i
-{
+    terminates by 96u64 - i {
     transition i < 96u64 {
         true -> {
             ops[i] = match i % 5u64 == 4u64 {
@@ -799,8 +785,7 @@ machine reverse_csr_types_24(
     i: u64
 )
     requires src.length == 24u64 && dst.length == 24u64 && i <= 24u64
-    terminates by 24u64 - i
-{
+    terminates by 24u64 - i {
     transition i < 24u64 {
         true -> {
             dst[i] = src[23u64 - i];
@@ -816,8 +801,7 @@ machine reverse_csr_bounds_36(
     i: u64
 )
     requires src.length == 36u64 && dst.length == 36u64 && i <= 36u64
-    terminates by 36u64 - i
-{
+    terminates by 36u64 - i {
     transition i < 36u64 {
         true -> {
             dst[i] = src[35u64 - i];
@@ -832,8 +816,7 @@ machine clear_csr_activation_ops_36(
     i: u64
 )
     requires bounds.length == 36u64 && i <= 36u64
-    terminates by 36u64 - i
-{
+    terminates by 36u64 - i {
     transition i < 36u64 {
         true -> {
             bounds[i].activation_op = |fa|::ACT_NONE;
@@ -846,8 +829,7 @@ machine clear_csr_activation_ops_36(
 public machine test_fixed_activations_csr_unbounded_and_fail_closed()
     satisfies FixedActivationsTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     let cfg: |fa|::UnboundedSettleConfig = |fa|::UnboundedSettleConfig {
         profile: |fa|::PROFILE_LINUX_X64,
         pointer_size: 8u64,

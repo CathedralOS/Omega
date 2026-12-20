@@ -126,8 +126,7 @@ machine find_adapter_header_loop(
     first_idx: u64
 ) -> HeaderLookupResult
     requires i <= headers.length
-    terminates by headers.length - i
-{
+    terminates by headers.length - i {
     transition i < headers.length {
         true -> {
             let h: ProofCallableHeader = headers[i];
@@ -187,8 +186,7 @@ machine req_in_slice_loop(
     i: u64
 ) -> bool
     requires start <= req_ids.length && len <= req_ids.length - start && i <= len
-    terminates by len - i
-{
+    terminates by len - i {
     transition i < len {
         true -> {
             transition req_ids[start + i] == req_id {
@@ -224,8 +222,7 @@ machine find_declaring_receiver_app_loop(
     best_app: u64
 ) -> u64
     requires start <= receivers.length && len <= receivers.length - start && i <= len
-    terminates by len - i
-{
+    terminates by len - i {
     transition i < len {
         true -> {
             let rec: |si|::ReceiverApplicationSpec = receivers[start + i];
@@ -259,8 +256,7 @@ machine candidate_duplicate_coord_loop(
     i: u64
 ) -> bool
     requires end_pos <= out_positions.length && i <= end_pos
-    terminates by end_pos - i
-{
+    terminates by end_pos - i {
     transition i < end_pos {
         true -> {
             let prev_idx: u64 = out_positions[i];
@@ -292,8 +288,7 @@ machine match_row_candidates_loop(
     out_count: @mutable u64
 ) -> u8
     requires ci <= candidates.length
-    terminates by candidates.length - ci
-{
+    terminates by candidates.length - ci {
     transition ci < candidates.length {
         true -> {
             let cand: ProviderCandidateConformance = candidates[ci];
@@ -339,8 +334,7 @@ machine required_instance_present_loop(
     i: u64
 ) -> bool
     requires out_start <= out_positions.length && out_len <= out_positions.length - out_start && i <= out_len
-    terminates by out_len - i
-{
+    terminates by out_len - i {
     transition i < out_len {
         true -> {
             let idx: u64 = out_positions[out_start + i];
@@ -373,8 +367,7 @@ machine check_req_group_instances_loop(
 ) -> bool
     requires start <= instances.length && len <= instances.length - start && i <= len
     requires out_start <= out_positions.length && out_len <= out_positions.length - out_start
-    terminates by len - i
-{
+    terminates by len - i {
     transition i < len {
         true -> {
             let inst: RequiredProviderInstance = instances[start + i];
@@ -401,8 +394,7 @@ machine check_instance_requirements_loop(
 ) -> u8
     requires gi <= req_groups.length
     requires out_start <= out_positions.length && out_len <= out_positions.length - out_start
-    terminates by req_groups.length - gi
-{
+    terminates by req_groups.length - gi {
     transition gi < req_groups.length {
         true -> {
             let g: ProviderInstanceRequirementGroup = req_groups[gi];
@@ -484,8 +476,7 @@ machine project_plan_rows_loop(
     out_pos_count: @mutable u64
 ) -> u8
     requires r_start <= rows.length && r_len <= rows.length - r_start && ri <= r_len
-    terminates by r_len - ri
-{
+    terminates by r_len - ri {
     transition ri < r_len {
         true -> {
             let row: |si|::PlanRowSpec = rows[r_start + ri];
@@ -623,8 +614,7 @@ machine find_callable_declaration_loop(
     i: u64
 ) -> u64
     requires i <= callables.length
-    terminates by callables.length - i
-{
+    terminates by callables.length - i {
     transition i < callables.length {
         true -> {
             transition callables[i].machine_id == machine_id {
@@ -644,8 +634,7 @@ machine find_header_by_decl_loop(
     first_idx: u64
 ) -> HeaderLookupResult
     requires i <= headers.length
-    terminates by headers.length - i
-{
+    terminates by headers.length - i {
     transition i < headers.length {
         true -> {
             transition headers[i].declaration_id == decl_id {
@@ -679,8 +668,7 @@ machine authenticate_candidates_loop(
     out_cand_count: @mutable u64
 ) -> u8
     requires pos_start <= positions.length && pos_len <= positions.length - pos_start && pi <= pos_len
-    terminates by pos_len - pi
-{
+    terminates by pos_len - pi {
     transition pi < pos_len {
         true -> {
             let c_idx: u64 = positions[pos_start + pi];
@@ -755,8 +743,7 @@ machine plan_has_checked_adapter_loop(
     i: u64
 ) -> bool
     requires start <= rows.length && len <= rows.length - start && i <= len
-    terminates by len - i
-{
+    terminates by len - i {
     transition i < len {
         true -> {
             transition rows[start + i].binding_kind == |si|::BINDING_CHECKED_ADAPTER {
@@ -796,8 +783,7 @@ machine build_invocation_rows_for_proj_loop(
     out_cand_count: @mutable u64
 ) -> u8
     requires proj_start <= proj_rows.length && proj_len <= proj_rows.length - proj_start && pi <= proj_len
-    terminates by proj_len - pi
-{
+    terminates by proj_len - pi {
     transition pi < proj_len {
         true -> {
             let pr: ProjectedRowSlice = proj_rows[proj_start + pi];
@@ -912,8 +898,7 @@ machine selected_checked_invocation_rows_loop(
     out_cand_count: @mutable u64
 ) -> u8
     requires pi <= plans.length
-    terminates by plans.length - pi
-{
+    terminates by plans.length - pi {
     transition pi < plans.length {
         true -> {
             let plan: |si|::ProviderPlanSpec = plans[pi];
@@ -1128,8 +1113,7 @@ public machine installations_nondecreasing_loop(
     i: u64
 ) -> bool
     requires len <= arr.length && i <= len && i >= 1u64
-    terminates by len - i
-{
+    terminates by len - i {
     transition i < len {
         true -> {
             transition installation_lt(arr[i], arr[i - 1u64]) {
@@ -1147,8 +1131,7 @@ machine installations_strictly_sorted_loop(
     i: u64
 ) -> bool
     requires len <= arr.length && i <= len && i >= 1u64
-    terminates by len - i
-{
+    terminates by len - i {
     transition i < len {
         true -> {
             transition !installation_lt(arr[i - 1u64], arr[i]) {
@@ -1166,8 +1149,7 @@ machine sift_down_installations(
     heap_size: u64
 )
     requires heap_size <= arr.length && root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         true -> {
@@ -1203,8 +1185,7 @@ machine build_heap_installations(
     remaining_roots: u64
 )
     requires heap_size <= arr.length && remaining_roots <= heap_size
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     transition remaining_roots > 0u64 {
         true -> {
             let root_index: u64 = remaining_roots - 1u64;
@@ -1220,8 +1201,7 @@ machine drain_heap_installations(
     heap_size: u64
 )
     requires heap_size <= arr.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     transition heap_size > 1u64 {
         true -> {
             let last_index: u64 = heap_size - 1u64;
@@ -1239,8 +1219,7 @@ public machine heapsort_installations(
     arr: @mutable [ProviderInstallationSelection],
     len: u64
 )
-    requires len <= arr.length
-{
+    requires len <= arr.length {
     transition len > 1u64 {
         true -> {
             transition !installations_nondecreasing_loop(@arr[..], len, 1u64) {
@@ -1262,8 +1241,7 @@ machine dedup_sorted_installations_loop(
     write: u64
 ) -> u64
     requires len <= arr.length && read <= len && write <= read && write >= 1u64
-    terminates by len - read
-{
+    terminates by len - read {
     transition read < len {
         true -> {
             let cur: ProviderInstallationSelection = arr[read];
@@ -1305,8 +1283,7 @@ machine binary_search_installation_loop(
     target: ProviderInstallationSelection
 ) -> bool
     requires low_index <= high_index && high_index <= arr.length
-    terminates by high_index - low_index
-{
+    terminates by high_index - low_index {
     transition low_index < high_index {
         true -> {
             let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
@@ -1399,8 +1376,7 @@ machine append_proj_installations_loop(
     out_count: @mutable u64
 ) -> u8
     requires pos_start <= positions.length && pos_len <= positions.length - pos_start && i <= pos_len
-    terminates by pos_len - i
-{
+    terminates by pos_len - i {
     transition i < pos_len {
         true -> {
             let c_idx: u64 = positions[pos_start + i];
@@ -1438,8 +1414,7 @@ machine roster_proj_rows_loop(
     out_count: @mutable u64
 ) -> u8
     requires proj_len <= proj_rows.length && ri <= proj_len
-    terminates by proj_len - ri
-{
+    terminates by proj_len - ri {
     transition ri < proj_len {
         true -> {
             let pr: ProjectedRowSlice = proj_rows[ri];
@@ -1499,8 +1474,7 @@ machine collect_roster_plans_loop(
     out_count: @mutable u64
 ) -> u8
     requires pi <= plans.length
-    terminates by plans.length - pi
-{
+    terminates by plans.length - pi {
     transition pi < plans.length {
         true -> {
             let plan: |si|::ProviderPlanSpec = plans[pi];
@@ -1738,8 +1712,7 @@ machine close_specs_positions_loop(
     out_count: @mutable u64
 ) -> u8
     requires pos_start <= positions.length && pos_len <= positions.length - pos_start && i <= pos_len
-    terminates by pos_len - i
-{
+    terminates by pos_len - i {
     transition i < pos_len {
         true -> {
             let c_idx: u64 = positions[pos_start + i];
@@ -1803,8 +1776,7 @@ machine close_specs_proj_rows_loop(
     out_count: @mutable u64
 ) -> u8
     requires proj_len <= proj_rows.length && ri <= proj_len
-    terminates by proj_len - ri
-{
+    terminates by proj_len - ri {
     transition ri < proj_len {
         true -> {
             let pr: ProjectedRowSlice = proj_rows[ri];
@@ -1849,8 +1821,7 @@ machine close_specs_plans_loop(
     out_count: @mutable u64
 ) -> u8
     requires pi <= plans.length
-    terminates by plans.length - pi
-{
+    terminates by plans.length - pi {
     transition pi < plans.length {
         true -> {
             let plan: |si|::ProviderPlanSpec = plans[pi];

@@ -46,8 +46,7 @@ machine contains_u64(
     idx: u64
 ) -> bool
     requires idx <= items.length
-    terminates by items.length - idx
-{
+    terminates by items.length - idx {
     match idx >= items.length {
         true -> false,
         false ->
@@ -64,8 +63,7 @@ machine bodies_contain_machine(
     idx: u64
 ) -> bool
     requires idx <= bodies.length
-    terminates by bodies.length - idx
-{
+    terminates by bodies.length - idx {
     match idx >= bodies.length {
         true -> false,
         false ->
@@ -93,8 +91,7 @@ machine bodies_strictly_increasing(
     prev_id: u64
 ) -> bool
     requires idx <= bodies.length
-    terminates by bodies.length - idx
-{
+    terminates by bodies.length - idx {
     match idx >= bodies.length {
         true -> true,
         false -> {
@@ -123,8 +120,7 @@ machine retained_has_contribution(
     rem: u64,
     current: UnoptimizedOp
 ) -> bool
-    terminates by rem
-{
+    terminates by rem {
     match rem == 0u64 {
         true -> false,
         false ->
@@ -147,8 +143,7 @@ machine check_captured_contributions(
     cap_start: u64,
     cap_rem: u64
 ) -> u32
-    terminates by cap_rem
-{
+    terminates by cap_rem {
     match cap_rem == 0u64 {
         true -> OK,
         false ->
@@ -234,8 +229,7 @@ machine validate_body_ops(
     known_boundaries: @[u64],
     known_services: @[u64]
 ) -> u32
-    terminates by rem
-{
+    terminates by rem {
     match rem == 0u64 {
         true -> OK,
         false ->
@@ -262,8 +256,7 @@ machine validate_bodies_loop(
     idx: u64
 ) -> u32
     requires idx <= bodies.length
-    terminates by bodies.length - idx
-{
+    terminates by bodies.length - idx {
     match idx >= bodies.length {
         true -> OK,
         false -> {

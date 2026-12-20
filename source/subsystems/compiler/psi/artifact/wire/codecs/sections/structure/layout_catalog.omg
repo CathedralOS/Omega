@@ -222,8 +222,7 @@ machine decode_target_application_rows(
     row_count: u64
 ) -> u8
     requires row_index <= row_count && row_count <= output.length
-    terminates by row_count - row_index
-{
+    terminates by row_count - row_index {
     match row_index == row_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -329,8 +328,7 @@ machine decode_target_realizations(
     realization_count: u64
 ) -> u8
     requires realization_index <= realization_count
-    terminates by realization_count - realization_index
-{
+    terminates by realization_count - realization_index {
     match realization_index == realization_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -449,8 +447,7 @@ machine skip_schema_fields(
         remaining: u64
     ) -> u8
         requires remaining >= 0u64
-        terminates by remaining
-    {
+        terminates by remaining {
         match remaining == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -529,8 +526,7 @@ machine skip_field_storages(
         remaining: u64
     ) -> u8
         requires remaining >= 0u64
-        terminates by remaining
-    {
+        terminates by remaining {
         match remaining == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -584,8 +580,7 @@ machine skip_required_field_storage(
         remaining: u64
     ) -> u8
         requires remaining >= 0u64
-        terminates by remaining
-    {
+        terminates by remaining {
         match remaining == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -621,8 +616,7 @@ machine skip_tagged_layout(
         remaining: u64
     ) -> u8
         requires remaining >= 0u64
-        terminates by remaining
-    {
+        terminates by remaining {
         match remaining == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -699,8 +693,7 @@ machine skip_overlay_members(
         remaining: u64
     ) -> u8
         requires remaining >= 0u64
-        terminates by remaining
-    {
+        terminates by remaining {
         match remaining == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -728,8 +721,7 @@ machine decode_native_record_rows(
     row_count: u64
 ) -> u8
     requires row_index <= row_count && row_count <= output.length
-    terminates by row_count - row_index
-{
+    terminates by row_count - row_index {
     match row_index == row_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -830,8 +822,7 @@ machine skip_nominal_fields(
     remaining: u64
 ) -> u8
     requires remaining >= 0u64
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -858,8 +849,7 @@ machine decode_native_realizations(
     realization_count: u64
 ) -> u8
     requires realization_index <= realization_count
-    terminates by realization_count - realization_index
-{
+    terminates by realization_count - realization_index {
     match realization_index == realization_count {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -983,8 +973,7 @@ machine skip_layout_entries(
     remaining: u64
 ) -> u8
     requires remaining >= 0u64
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -1038,8 +1027,7 @@ machine skip_layout_slots(
         remaining: u64
     ) -> u8
         requires remaining >= 0u64
-        terminates by remaining
-    {
+        terminates by remaining {
         match remaining == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
@@ -1059,8 +1047,7 @@ machine skip_private_callback_demands(
     remaining: u64
 ) -> u8
     requires remaining >= 0u64
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -1132,8 +1119,7 @@ machine skip_target_layout_inputs(
     remaining: u64
 ) -> u8
     requires remaining >= 0u64
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -1206,8 +1192,7 @@ machine skip_u64_words(
     remaining: u64
 ) -> u8
     requires remaining >= 0u64
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -1226,8 +1211,7 @@ machine skip_strings(
     remaining: u64
 ) -> u8
     requires remaining >= 0u64
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
@@ -1287,8 +1271,7 @@ public machine encode_natural_native_layout_record(
         index: u64
     ) -> u8
         requires index <= fields.length
-        terminates by fields.length - index
-    {
+        terminates by fields.length - index {
         transition index == fields.length {
             true -> |codec|::CODEC_OK,
             _ -> {

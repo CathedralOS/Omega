@@ -115,8 +115,7 @@ machine has_indexed_address_loop(
     address_index: u64
 ) -> bool
     requires address_index <= addresses.length
-    terminates by addresses.length - address_index
-{
+    terminates by addresses.length - address_index {
     transition address_index < addresses.length {
         true -> {
             match image_address_is_indexed(addresses[address_index].reference_kind) {
@@ -139,8 +138,7 @@ machine addresses_have_valid_reference_kinds_loop(
     address_index: u64
 ) -> bool
     requires address_index <= addresses.length
-    terminates by addresses.length - address_index
-{
+    terminates by addresses.length - address_index {
     transition address_index < addresses.length {
         true -> {
             match reference_kind_is_valid(addresses[address_index].reference_kind) {
@@ -157,8 +155,7 @@ machine origins_have_valid_reference_kinds_loop(
     origin_index: u64
 ) -> bool
     requires origin_index <= origins.length
-    terminates by origins.length - origin_index
-{
+    terminates by origins.length - origin_index {
     transition origin_index < origins.length {
         true -> {
             match reference_kind_is_valid(origins[origin_index].reference_kind) {
@@ -196,8 +193,7 @@ machine has_reference_kind_loop(
     address_index: u64
 ) -> bool
     requires address_index <= addresses.length
-    terminates by addresses.length - address_index
-{
+    terminates by addresses.length - address_index {
     transition address_index < addresses.length {
         true -> {
             match addresses[address_index].reference_kind == target_kind {
@@ -217,8 +213,7 @@ machine filtered_addresses_match_loop(
     pool_index: u64
 ) -> bool
     requires image_index <= image_addresses.length && pool_index <= pool_addresses.length
-    terminates by image_addresses.length - image_index
-{
+    terminates by image_addresses.length - image_index {
     transition image_index < image_addresses.length {
         true -> {
             let row: PlacedImageAddressRow = image_addresses[image_index];
@@ -248,8 +243,7 @@ machine find_callable_contract_loop(
 ) -> u64
     requires descriptor_index <= descriptors.length
     ensures result <= descriptors.length
-    terminates by descriptors.length - descriptor_index
-{
+    terminates by descriptors.length - descriptor_index {
     transition descriptor_index < descriptors.length {
         true -> {
             match descriptors[descriptor_index].descriptor_id == descriptor_id {
@@ -267,8 +261,7 @@ machine origin_key_exists_from_loop(
     origin_index: u64
 ) -> bool
     requires origin_index <= origins.length
-    terminates by origins.length - origin_index
-{
+    terminates by origins.length - origin_index {
     transition origin_index < origins.length {
         true -> {
             let origin: ImageAddressOriginRow = origins[origin_index];
@@ -291,8 +284,7 @@ machine require_image_selection_loop(
     origin_index: u64
 ) -> bool
     requires origin_index <= origins.length
-    terminates by origins.length - origin_index
-{
+    terminates by origins.length - origin_index {
     transition origin_index < origins.length {
         true -> {
             let origin: ImageAddressOriginRow = origins[origin_index];
@@ -331,8 +323,7 @@ machine verify_code_descriptor_pool_loop(
     address_index: u64
 ) -> u32
     requires address_index <= pool_addresses.length
-    terminates by pool_addresses.length - address_index
-{
+    terminates by pool_addresses.length - address_index {
     transition address_index < pool_addresses.length {
         true -> {
             let address: PlacedImageAddressRow = pool_addresses[address_index];
@@ -423,8 +414,7 @@ machine descriptor_prefix_bytes_loop(
     prev_end: u64
 ) -> PrefixResult
     requires descriptor_index <= descriptors.length
-    terminates by descriptors.length - descriptor_index
-{
+    terminates by descriptors.length - descriptor_index {
     transition descriptor_index < descriptors.length {
         true -> {
             let span: CodeDescriptorSpan = descriptors[descriptor_index];
@@ -453,8 +443,7 @@ machine verify_native_layout_pool_loop(
     address_index: u64
 ) -> u32
     requires address_index <= pool_addresses.length
-    terminates by pool_addresses.length - address_index
-{
+    terminates by pool_addresses.length - address_index {
     transition address_index < pool_addresses.length {
         true -> {
             match require_image_selection(selection_origins, pool_addresses[address_index], false, 0u32) {
@@ -529,8 +518,7 @@ machine all_relocations_have_valid_section_kind_loop(
     relocation_index: u64
 ) -> bool
     requires relocation_index <= relocations.length
-    terminates by relocations.length - relocation_index
-{
+    terminates by relocations.length - relocation_index {
     transition relocation_index < relocations.length {
         true -> {
             match section_kind_is_valid(relocations[relocation_index].section_kind) {
@@ -548,8 +536,7 @@ machine next_actual_data_relocation(
 ) -> u64
     requires relocation_index <= actual_relocations.length
     ensures result <= actual_relocations.length
-    terminates by actual_relocations.length - relocation_index
-{
+    terminates by actual_relocations.length - relocation_index {
     transition relocation_index < actual_relocations.length {
         true -> {
             match actual_relocations[relocation_index].section_kind == SECTION_DATA {
@@ -572,8 +559,7 @@ machine walk_namespace_relocations_loop(
 ) -> RelocationWalkState
     requires issued_index <= issued_end && issued_end <= issued_relocations.length && actual_index <= actual_relocations.length
     ensures result.actual_index <= actual_relocations.length
-    terminates by issued_end - issued_index
-{
+    terminates by issued_end - issued_index {
     transition issued_index < issued_end {
         true -> {
             let record: DataRelocationRow = issued_relocations[issued_index];
@@ -676,8 +662,7 @@ machine walk_namespaces_loop(
 ) -> RelocationWalkState
     requires namespace_index <= namespaces.length && actual_index <= actual_relocations.length
     ensures result.actual_index <= actual_relocations.length
-    terminates by namespaces.length - namespace_index
-{
+    terminates by namespaces.length - namespace_index {
     transition namespace_index < namespaces.length {
         true -> {
             let namespace_row: DataNamespaceRow = namespaces[namespace_index];

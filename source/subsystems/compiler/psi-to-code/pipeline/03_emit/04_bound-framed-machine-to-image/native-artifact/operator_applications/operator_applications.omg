@@ -163,8 +163,7 @@ machine check_foreign_attributions_loop(
     index: u64
 ) -> bool
     requires index <= rows.length
-    terminates by rows.length - index
-{
+    terminates by rows.length - index {
     match index >= rows.length {
         true -> true,
         false -> {
@@ -204,8 +203,7 @@ machine collect_comparison_interval_loop(
     min_after_first_start: u64
 ) -> IntervalResult
     requires index <= rows.length && (!has_first || first <= end)
-    terminates by rows.length - index
-{
+    terminates by rows.length - index {
     match index >= rows.length {
         true ->
             match has_first {
@@ -324,8 +322,7 @@ machine bytes_equal_loop(
     index: u64
 ) -> bool
     requires left.length == right.length && index <= left.length
-    terminates by left.length - index
-{
+    terminates by left.length - index {
     match index >= left.length {
         true -> true,
         false ->
@@ -343,8 +340,7 @@ machine validate_windows_loop(
     index: u64
 ) -> bool
     requires index <= windows.length
-    terminates by windows.length - index
-{
+    terminates by windows.length - index {
     match index >= windows.length {
         true -> true,
         false -> {
@@ -370,8 +366,7 @@ machine index_in_any_window_loop(
     index: u64
 ) -> bool
     requires index <= windows.length
-    terminates by windows.length - index
-{
+    terminates by windows.length - index {
     match index >= windows.length {
         true -> false,
         false -> {
@@ -399,8 +394,7 @@ machine verify_relocated_bytes_loop(
     index: u64
 ) -> bool
     requires object_bytes.length == final_image_bytes.length && index <= object_bytes.length
-    terminates by object_bytes.length - index
-{
+    terminates by object_bytes.length - index {
     match index >= object_bytes.length {
         true -> true,
         false ->
@@ -452,8 +446,7 @@ machine offsets_sorted_soa_loop(
     idx: u64
 ) -> bool
     requires idx >= 1u64 && idx <= offsets.length
-    terminates by offsets.length - idx
-{
+    terminates by offsets.length - idx {
     transition idx < offsets.length {
         false -> true,
         true ->
@@ -480,8 +473,7 @@ machine lower_bound_u64_loop(
     span: u64
 ) -> u64
     requires lo <= values.length && span <= values.length - lo
-    terminates by span
-{
+    terminates by span {
     transition span > 0u64 {
         false -> lo,
         true -> {
@@ -506,8 +498,7 @@ machine find_offset_linear_loop(
     idx: u64
 ) -> FunctionOffsetLookup
     requires idx <= offsets.length
-    terminates by offsets.length - idx
-{
+    terminates by offsets.length - idx {
     transition idx < offsets.length {
         false -> FunctionOffsetLookup { found: false, index: 0u64 },
         true ->
@@ -548,8 +539,7 @@ machine advance_roster_loop(
 ) -> u64
     requires roster_idx <= roster.length
     ensures result <= roster.length
-    terminates by roster.length - roster_idx
-{
+    terminates by roster.length - roster_idx {
     transition roster_idx < roster.length {
         false -> roster_idx,
         true ->
@@ -567,8 +557,7 @@ machine sorted_roster_merge_loop(
     roster_idx: u64
 ) -> bool
     requires orig_idx <= originals.length && roster_idx <= roster.length
-    terminates by originals.length - orig_idx
-{
+    terminates by originals.length - orig_idx {
     transition orig_idx < originals.length {
         false -> true,
         true -> {

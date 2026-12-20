@@ -25,8 +25,7 @@ public trait PlansTests {
 public data PlansTestFn = machine(bufs: @mutable PlansTestBufs) crashes? Trap;
 
 public machine with_plans_bufs<const Test: PlansTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: PlansTestBufs;
     Test(@mutable bufs);
 }
@@ -34,17 +33,17 @@ public machine with_plans_bufs<const Test: PlansTestFn>()
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -53,8 +52,7 @@ public machine test_constraints_liveness_plan_sharing_and_live_range_overlap(
     bufs: @mutable PlansTestBufs
 )
     satisfies PlansTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Fixed input constraints.
     |pl|::constraints_init(@mutable bufs.constraints);
     require_true(|pl|::constraints_push_fixed_input(
@@ -128,8 +126,7 @@ public machine test_wired_analysis_entrypoints(
     bufs: @mutable PlansTestBufs
 )
     satisfies PlansTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable idset: |cmp|::DenseIdSet = zero_value::<|cmp|::DenseIdSet>();
     |ae|::sic_idset_clear(@mutable idset);
     let vi_z: |intf|::VirtualInterference = zero_value::<|intf|::VirtualInterference>();
@@ -151,8 +148,7 @@ machine fill_unbounded_fixed_inputs(
     requires cursor.fixed_input_len <= rows.length && idx <= count && count <= 64u64
     ensures cursor.fixed_input_len <= rows.length
     terminates by count - idx
-    crashes? Trap
-{
+    crashes? Trap {
     transition idx < count {
         false -> {},
         true -> {
@@ -183,8 +179,7 @@ machine fill_unbounded_liveness_plan(
     blocks.length
     ensures header.func_len <= funcs.length
     terminates by count - idx
-    crashes? Trap
-{
+    crashes? Trap {
     transition idx < count {
         false -> {},
         true -> {
@@ -234,8 +229,7 @@ machine fill_disjoint_fragments(
     requires cursor.fragment_len <= frags.length && idx <= count && count <= 64u64 && base_point <= 10000u64
     ensures cursor.fragment_len <= frags.length
     terminates by count - idx
-    crashes? Trap
-{
+    crashes? Trap {
     transition idx < count {
         false -> {},
         true -> {
@@ -258,8 +252,7 @@ public machine test_unbounded_plans_slices_past_16(
     bufs: @mutable PlansTestBufs
 )
     satisfies PlansTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 32 fixed inputs (> legacy PLAN_MAX_FIXED_INPUTS=16) + capacity-full refusal.
     mutable fixed_inputs: [|pl|::SelectedFixedInputConstraint; 32];
     mutable fi_cursor: |pl|::FixedInputCursor = |pl|::fixed_input_cursor_init();

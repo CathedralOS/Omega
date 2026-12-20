@@ -52,8 +52,7 @@ public trait SemanticRecordsTests {
 public data SemanticRecordsTestFn = machine(bufs: @mutable SemanticRecordsTestBufs) crashes? Trap;
 
 public machine with_semantic_records_bufs<const Test: SemanticRecordsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: SemanticRecordsTestBufs;
     Test(@mutable bufs);
 }
@@ -61,17 +60,17 @@ public machine with_semantic_records_bufs<const Test: SemanticRecordsTestFn>()
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -91,8 +90,7 @@ machine bytes_eq(
         byte_index: u64
     ) -> bool
         requires byte_index <= a.length && a.length == b.length
-        terminates by a.length - byte_index
-    {
+        terminates by a.length - byte_index {
         transition byte_index < a.length {
             true ->
                 match a[byte_index] == b[byte_index] {
@@ -108,8 +106,7 @@ public machine test_authority_dispositions_and_facets(
     bufs: @mutable SemanticRecordsTestBufs
 )
     satisfies SemanticRecordsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ordered: [u8; 2] = [|auth|::AUTH_MACHINE_CONTROL, |auth|::AUTH_PORT_IO];
     let reversed: [u8; 2] = [|auth|::AUTH_PORT_IO, |auth|::AUTH_MACHINE_CONTROL];
     let duped: [u8; 2] = [|auth|::AUTH_PORT_IO, |auth|::AUTH_PORT_IO];
@@ -152,8 +149,7 @@ public machine test_boundary_fingerprints_and_contracts(
     bufs: @mutable SemanticRecordsTestBufs
 )
     satisfies SemanticRecordsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let req_a: [u8; 10] = "Trait::run";
     let req_b: [u8; 11] = "Trait::step";
     let p_name: [u8; 4] = "item";
@@ -235,8 +231,7 @@ public machine test_product_targets_and_selections(
     bufs: @mutable SemanticRecordsTestBufs
 )
     satisfies SemanticRecordsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     verify_all_targets(0u64, bufs);
     require_true(|ss|::product_target_from_code(17u64) == |ss|::TARGET_NONE);
 
@@ -253,8 +248,7 @@ public machine test_product_targets_and_selections(
     )
         requires target_index <= 17u64
         crashes? Trap
-        terminates by 17u64 - target_index
-    {
+        terminates by 17u64 - target_index {
         transition target_index < 17u64 {
             true -> {
                 let code: u8 = target_index as u8;
@@ -280,8 +274,7 @@ public machine test_storage_predicates_paths_and_bit_ranges(
     bufs: @mutable SemanticRecordsTestBufs
 )
     satisfies SemanticRecordsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. AuthoredBitFragment LE/BE destination intervals, BE physical split, and tiling validation.
     let low: |astor|::AuthoredBitFragment = |astor|::AuthoredBitFragment {
         container_byte_offset: 10u64,
@@ -372,8 +365,7 @@ public machine test_identity_scalars_and_content(
     bufs: @mutable SemanticRecordsTestBufs
 )
     satisfies SemanticRecordsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. WorkScheduleIdentity, InvocationSite, and CallingSignatureId.
     require_true(!|id|::work_schedule_identity_is_valid(0u32));
     require_true(|id|::work_schedule_identity_is_valid(3u32));
@@ -623,8 +615,7 @@ public machine test_float_meaning_clauses_validation_and_substitution(
     bufs: @mutable SemanticRecordsTestBufs
 )
     satisfies SemanticRecordsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let zero_ops: [|fm|::FloatMeaningOperand; 4] = [
         |fm|::FloatMeaningOperand { kind: 0u8, value: 0u32 },
         |fm|::FloatMeaningOperand { kind: 0u8, value: 0u32 },
@@ -750,8 +741,7 @@ public machine test_float_meaning_clauses_validation_and_substitution(
         slot_index: u64
     )
         requires slot_index >= 1u64 && slot_index <= 16u64
-        terminates by 16u64 - slot_index
-    {
+        terminates by 16u64 - slot_index {
         transition slot_index < 16u64 {
             true -> {
                 let prev1: u32 = (slot_index - 1u64) as u32;
@@ -792,8 +782,7 @@ public machine test_proof_terms_and_clause_identity(
     bufs: @mutable SemanticRecordsTestBufs
 )
     satisfies SemanticRecordsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. ProofTerm leaf fast path, canonical ranks, and node validation across all 8 variants.
     require_true(|pt|::proof_term_rank(|pt|::PROOF_TERM_MATHEMATICAL) == 0u8);
     require_true(|pt|::proof_term_rank(|pt|::PROOF_TERM_PROJECTION) == 7u8);
@@ -1098,8 +1087,7 @@ public machine test_proof_terms_and_clause_identity(
 }
 
 machine check_storage_records()
-    crashes? Trap
-{
+    crashes? Trap {
     let bool_scalar: |sc|::ScalarTypeDesc = |sc|::ScalarTypeDesc {
         kind: |sc|::SCALAR_TYPE_BOOLEAN,
         int_carrier: 0u8,
@@ -1260,8 +1248,7 @@ machine check_storage_records()
 }
 
 machine check_source_custody()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable key_a: [u8; 32];
     key_a[0u64] = 1u8;
     key_a[31u64] = 1u8;
@@ -1291,8 +1278,7 @@ machine check_source_custody()
 machine check_binding_digest_and_review(
     bufs: @mutable SemanticRecordsTestBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let pool: [u8; 16] = "reqappparamtype!";
     let s_req: |src|::ByteSpan = |src|::ByteSpan { start: 0u64, len: 3u64 };
     let s_app: |src|::ByteSpan = |src|::ByteSpan { start: 3u64, len: 3u64 };
@@ -1375,8 +1361,7 @@ public machine test_storage_and_source_records(
     bufs: @mutable SemanticRecordsTestBufs
 )
     satisfies SemanticRecordsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     check_storage_records();
     check_source_custody();
     check_binding_digest_and_review(bufs);
@@ -1385,8 +1370,7 @@ public machine test_storage_and_source_records(
 machine check_fic_validation(
     bufs: @mutable SemanticRecordsTestBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let f64_scalar: |sc|::ScalarTypeDesc = |sc|::ScalarTypeDesc {
         kind: |sc|::SCALAR_TYPE_IEEE_FLOAT,
         int_carrier: 0u8,
@@ -1494,8 +1478,7 @@ machine check_fic_validation(
 }
 
 machine check_fic_bounds_and_refinement()
-    crashes? Trap
-{
+    crashes? Trap {
     let inv_eq: |fic|::ConversionFailureRow = |fic|::invert_conversion_normal_bound(|fic|::IEEE_KIND_EQUAL);
     let inv_lt: |fic|::ConversionFailureRow = |fic|::invert_conversion_normal_bound(|fic|::IEEE_KIND_LESS_THAN);
     let inv_le: |fic|::ConversionFailureRow = |fic|::invert_conversion_normal_bound(|fic|::IEEE_KIND_LESS_OR_EQUAL);
@@ -1523,8 +1506,7 @@ public machine test_float_integer_conversions_and_refinements(
     bufs: @mutable SemanticRecordsTestBufs
 )
     satisfies SemanticRecordsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     check_fic_validation(bufs);
     check_fic_bounds_and_refinement();
 }
@@ -1532,8 +1514,7 @@ public machine test_float_integer_conversions_and_refinements(
 machine check_int_types_carriers_and_casts(
     bufs: @mutable SemanticRecordsTestBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let u8_t: |it|::OptIntegerType = |it|::int_type_new(|ic|::SIGN_UNSIGNED, 8u16);
     let i16_t: |it|::OptIntegerType = |it|::int_type_new(|ic|::SIGN_SIGNED, 16u16);
     let i8_t: |it|::OptIntegerType = |it|::int_type_new(|ic|::SIGN_SIGNED, 8u16);
@@ -1578,8 +1559,7 @@ machine check_int_types_carriers_and_casts(
 }
 
 machine check_int_types_arith_and_cmp()
-    crashes? Trap
-{
+    crashes? Trap {
     let u8_t: |it|::OptIntegerType = |it|::int_type_new(|ic|::SIGN_UNSIGNED, 8u16);
     let i8_t: |it|::OptIntegerType = |it|::int_type_new(|ic|::SIGN_SIGNED, 8u16);
     let addr64: |it|::IntegerType = |it|::int_type_supported_address();
@@ -1652,8 +1632,7 @@ public machine test_integer_types_carriers_casts_and_arithmetic(
     bufs: @mutable SemanticRecordsTestBufs
 )
     satisfies SemanticRecordsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     check_int_types_carriers_and_casts(bufs);
     check_int_types_arith_and_cmp();
 }
@@ -1753,8 +1732,7 @@ machine mk_prop_list(
 machine check_scalar_arena_eval_and_validation(
     bufs: @mutable SemanticRecordsTestBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let u8_opt: |it|::OptIntegerType = |it|::int_type_new(|ic|::SIGN_UNSIGNED, 8u16);
     let u16_opt: |it|::OptIntegerType = |it|::int_type_new(|ic|::SIGN_UNSIGNED, 16u16);
     require_true(u8_opt.some && u16_opt.some);
@@ -1843,8 +1821,7 @@ machine check_scalar_arena_eval_and_validation(
 machine check_prop_arena_and_context(
     bufs: @mutable SemanticRecordsTestBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let u8_opt: |it|::OptIntegerType = |it|::int_type_new(|ic|::SIGN_UNSIGNED, 8u16);
     require_true(u8_opt.some);
     let u8_desc: |sc|::ScalarTypeDesc = |pr|::scalar_type_from_int(u8_opt.value);
@@ -1939,8 +1916,7 @@ public machine test_propositions_and_scalar_terms_arena(
     bufs: @mutable SemanticRecordsTestBufs
 )
     satisfies SemanticRecordsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     check_scalar_arena_eval_and_validation(bufs);
     check_prop_arena_and_context(bufs);
 }
@@ -1949,8 +1925,7 @@ public machine test_dependency_reach_sorting_subsets_and_deferred_resolution(
     bufs: @mutable SemanticRecordsTestBufs
 )
     satisfies SemanticRecordsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 0..8: "ordinary", 8..58: "deferred-product-service(|producer|::AddressParts)" (inner 33..57),
     // 58..63: "parts", 63..69: "parent", 69..74: "alpha", 74..78: "beta", 78..83: "gamma", 83..86: "del"
     let service_pool: [u8; 86] = "ordinarydeferred-product-service(|producer|::AddressParts)partsparentalphabetagammadel";
@@ -2229,8 +2204,7 @@ public machine test_dependency_reach_sorting_subsets_and_deferred_resolution(
         span_index: u64
     )
         requires span_index <= out.length
-        terminates by out.length - span_index
-    {
+        terminates by out.length - span_index {
         match span_index < out.length {
             false -> {},
             true -> {
@@ -2250,8 +2224,7 @@ public machine test_dependency_reach_sorting_subsets_and_deferred_resolution(
 machine check_packed_int_binary_ops(
     bufs: @mutable SemanticRecordsTestBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let bin_plain: |po|::PackedIntegerBinaryOp = |po|::packed_int_binary_plain(|po|::PACKED_INT_BIN_MIN_I32X8);
     let w_bin_plain: |cb|::WriteResult = |po|::encode_packed_int_binary(bin_plain, @mutable bufs.buf[..], 0u64);
     require_true(w_bin_plain.ok);
@@ -2306,8 +2279,7 @@ machine check_packed_int_binary_ops(
 machine check_packed_int_unary_ops(
     bufs: @mutable SemanticRecordsTestBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|po|::validate_packed_int_unary(|po|::packed_int_unary_with_immediate(|po|::PACKED_INT_UNARY_SHIFT_LEFT_I16X16, 15u8)) == |po|::PACKED_OP_OK);
     require_true(|po|::validate_packed_int_unary(|po|::packed_int_unary_with_immediate(|po|::PACKED_INT_UNARY_SHIFT_LEFT_I16X16, 16u8)) == |po|::PACKED_OP_ERR_INVALID_IMMEDIATE);
     require_true(|po|::validate_packed_int_unary(|po|::packed_int_unary_with_immediate(|po|::PACKED_INT_UNARY_SHIFT_RIGHT_LOGICAL_I32X8, 31u8)) == |po|::PACKED_OP_OK);
@@ -2345,8 +2317,7 @@ machine check_packed_int_unary_ops(
 machine check_packed_float_and_bit_ops(
     bufs: @mutable SemanticRecordsTestBufs
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let f_shuf: |po|::PackedFloatUnaryOp = |po|::packed_float_unary_shuffle_f32x4(177u8);
     let w_fshuf: |cb|::WriteResult = |po|::encode_packed_float_unary(f_shuf, @mutable bufs.buf[..], 0u64);
     require_true(w_fshuf.ok);
@@ -2387,8 +2358,7 @@ machine check_packed_float_and_bit_ops(
 }
 
 machine check_scalar_address_models()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable zero_commit: [u8; 32];
     mutable live_commit: [u8; 32];
     live_commit[31] = 1u8;
@@ -2439,8 +2409,7 @@ public machine test_packed_selector_assignments(
     buffers: @mutable SemanticRecordsTestBufs
 )
     satisfies SemanticRecordsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|po|::PACKED_INT_BIN_UNPACK_LOW_BYTES_U8X16 == 150u8);
     require_true(|po|::PACKED_INT_BIN_UNPACK_HIGH_BYTES_U8X16 == 151u8);
     require_true(|po|::PACKED_INT_BIN_UNPACK_LOW_WORDS_U8X16 == 152u8);
@@ -2465,8 +2434,7 @@ public machine test_packed_operations_and_scalar_address_models(
     bufs: @mutable SemanticRecordsTestBufs
 )
     satisfies SemanticRecordsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     check_packed_int_binary_ops(bufs);
     check_packed_int_unary_ops(bufs);
     check_packed_float_and_bit_ops(bufs);
@@ -2477,8 +2445,7 @@ public machine test_storage_records_atomic_cell_fail_closed(
     bufs: @mutable SemanticRecordsTestBufs
 )
     satisfies SemanticRecordsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let bounded_ok: |str|::AtomicCellType = |str|::AtomicCellType {
         kind: |str|::ATOMIC_CELL_BOUNDED_INTEGER,
         int_carrier: |sc|::INT_CARRIER_FIXED,
@@ -2526,8 +2493,7 @@ machine fill_80_reversed_bit_fragments(
     index: u64
 )
     requires frags.length == 80u64 && index <= 80u64
-    terminates by 80u64 - index
-{
+    terminates by 80u64 - index {
     transition index < 80u64 {
         true -> {
             let bit: u64 = 79u64 - index;
@@ -2548,8 +2514,7 @@ public machine test_authored_bit_fragments_with_scratch_above_64(
     bufs: @mutable SemanticRecordsTestBufs
 )
     satisfies SemanticRecordsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable frags: [|astor|::AuthoredBitFragment; 80];
     fill_80_reversed_bit_fragments(@mutable frags[..], 0u64);
     mutable starts: [u64; 80];
@@ -2577,8 +2542,7 @@ public machine test_dependency_reach_unbounded_slices(
     _bufs: @mutable SemanticRecordsTestBufs
 )
     satisfies SemanticRecordsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Build a pool with 48 distinct 4-byte service names ("s00a".."s47a" -> 192 bytes)
     // plus one deferred service string ("deferred-product-service(k0)" = 28 bytes at offset 192..220, key "k0" at 217..219).
     mutable pool: [u8; 220] = zero_value::<[u8; 220]>();
@@ -2663,8 +2627,7 @@ public machine test_dependency_reach_unbounded_slices(
         i: u64
     )
         requires out.length >= 192u64 && i <= 48u64
-        terminates by 48u64 - i
-    {
+        terminates by 48u64 - i {
         transition i < 48u64 {
             true -> {
                 let base: u64 = i * 4u64;
@@ -2684,8 +2647,7 @@ public machine test_dependency_reach_unbounded_slices(
         i: u64
     )
         requires dst.length == 28u64 && src.length == 28u64 && i <= 28u64
-        terminates by 28u64 - i
-    {
+        terminates by 28u64 - i {
         transition i < 28u64 {
             true -> {
                 dst[i] = src[i];
@@ -2700,8 +2662,7 @@ public machine test_dependency_reach_unbounded_slices(
         i: u64
     )
         requires out.length == 60u64 && i <= 60u64
-        terminates by 60u64 - i
-    {
+        terminates by 60u64 - i {
         transition i < 60u64 {
             true -> {
                 let idx: u64 = match i < 48u64 {
@@ -2721,8 +2682,7 @@ public machine test_dependency_reach_unbounded_slices(
         i: u64
     )
         requires dst.length == 24u64 && src.length == 24u64 && i <= 24u64
-        terminates by 24u64 - i
-    {
+        terminates by 24u64 - i {
         transition i < 24u64 {
             true -> {
                 dst[i] = src[i];
@@ -2737,8 +2697,7 @@ public machine test_float_meaning_clauses_unbounded_slices(
     bufs: @mutable SemanticRecordsTestBufs
 )
     satisfies SemanticRecordsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let zero_ops: [|fm|::FloatMeaningOperand; 4] = [
         |fm|::FloatMeaningOperand { kind: 0u8, value: 0u32 },
         |fm|::FloatMeaningOperand { kind: 0u8, value: 0u32 },
@@ -2823,8 +2782,7 @@ public machine test_float_meaning_clauses_unbounded_slices(
         i: u64
     )
         requires arr.length == 40u64 && i <= 40u64
-        terminates by 40u64 - i
-    {
+        terminates by 40u64 - i {
         transition i < 40u64 {
             true -> {
                 arr[i] = true;
@@ -2840,8 +2798,7 @@ public machine test_float_meaning_clauses_unbounded_slices(
         i: u64
     )
         requires out.length == 40u64 && i <= 40u64
-        terminates by 40u64 - i
-    {
+        terminates by 40u64 - i {
         transition i < 40u64 {
             true -> {
                 transition i < 20u64 {

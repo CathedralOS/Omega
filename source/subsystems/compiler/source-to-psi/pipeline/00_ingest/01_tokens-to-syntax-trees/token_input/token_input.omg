@@ -74,8 +74,7 @@ public machine skip_trivia_within(
 ) -> u64
     requires pos <= limit && limit <= |cm|::COMPACT_MAX_TOKENS
     ensures result >= pos
-    ensures result <= limit
-{
+    ensures result <= limit {
     |cm|::next_semantic(@stream.kinds[0u64..limit], pos)
 }
 
@@ -83,8 +82,7 @@ machine token_limit(
     stream: @|cm|::CompactTokenStream,
     end: u64
 ) -> u64
-    ensures result <= |cm|::COMPACT_MAX_TOKENS
-{
+    ensures result <= |cm|::COMPACT_MAX_TOKENS {
     let length: u64 = match stream.token_len <= |cm|::COMPACT_MAX_TOKENS {
         true -> stream.token_len,
         _ -> |cm|::COMPACT_MAX_TOKENS
@@ -99,8 +97,7 @@ public machine skip_trivia_from(
     stream: @|cm|::CompactTokenStream,
     pos: u64
 ) -> u64
-    ensures result <= |cm|::COMPACT_MAX_TOKENS
-{
+    ensures result <= |cm|::COMPACT_MAX_TOKENS {
     let limit: u64 = token_limit(stream, stream.token_len);
     match pos < limit {
         true -> skip_trivia_within(stream, pos, limit),
@@ -127,8 +124,7 @@ public machine cursor_slice_before(
     cursor: ParserCursor,
     rest: ParserCursor
 ) -> ParserCursor
-    crashes? Trap
-{
+    crashes? Trap {
     transition cursor.source_id == rest.source_id && cursor.pos <= rest.pos && rest.pos <= cursor.end {
         true ->
             ParserCursor {
@@ -198,8 +194,7 @@ public machine cursor_source_span_until(
     start_cursor: ParserCursor,
     rest_cursor: ParserCursor
 ) -> SourceSpan
-    crashes? Trap
-{
+    crashes? Trap {
     transition stream.finished && start_cursor.source_id == rest_cursor.source_id && start_cursor.pos <= rest_cursor.pos && rest_cursor.pos <= start_cursor.end
             && start_cursor.end <= stream.token_len && stream.token_len <= |cm|::COMPACT_MAX_TOKENS {
         false -> {
@@ -233,8 +228,7 @@ public machine trim_trailing_trivia(
 ) -> u64
     requires first_token < token_end && token_end <= |cm|::COMPACT_MAX_TOKENS
     ensures result > first_token && result <= token_end
-    terminates by token_end - first_token
-{
+    terminates by token_end - first_token {
     let last_token: u64 = token_end - 1u64;
     transition last_token > first_token && |cm|::compact_is_trivia(stream.kinds[last_token]) {
         true -> trim_trailing_trivia(stream, first_token, last_token),
@@ -298,8 +292,7 @@ public machine after_static_argument_list(
         groups: u64
     ) -> u64
         requires index <= kinds.length
-        terminates by kinds.length - index
-    {
+        terminates by kinds.length - index {
         transition index == kinds.length {
             true -> kinds.length,
             false -> {
@@ -600,8 +593,7 @@ public machine skip_public(
     cursor: ParserCursor,
     remaining: u64
 ) -> ParserCursor
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0 && cursor_code(stream, cursor) == |cm|::KEYWORD_BASE + |keywords|::KW_PUBLIC {
         true -> skip_public(stream, cursor_advance(stream, cursor), remaining - 1),
         false -> cursor

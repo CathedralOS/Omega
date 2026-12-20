@@ -71,8 +71,7 @@ machine fill_bool_prefix(
     idx: u64
 )
     requires count <= buf.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             buf[idx] = value;
@@ -88,8 +87,7 @@ machine zero_u64_prefix(
     idx: u64
 )
     requires count <= buf.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             buf[idx] = 0u64;
@@ -183,8 +181,7 @@ machine validate_node_edges_loop(
     edge_offset: u64
 ) -> bool
     requires succ_start <= edges.length && succ_len <= edges.length - succ_start && edge_offset <= succ_len
-    terminates by succ_len - edge_offset
-{
+    terminates by succ_len - edge_offset {
     match edge_offset == succ_len {
         true -> true,
         false ->
@@ -201,8 +198,7 @@ machine validate_flow_graph_loop(
     node_index: u64
 ) -> bool
     requires node_index <= nodes.length
-    terminates by nodes.length - node_index
-{
+    terminates by nodes.length - node_index {
     match node_index == nodes.length {
         true -> true,
         false -> {
@@ -355,8 +351,7 @@ public data StepCarry [copy] {
 machine popcount16(
     x: u64
 ) -> u64
-    ensures result <= 16u64
-{
+    ensures result <= 16u64 {
     let v: u64 = x & 0xFFFFu64;
     let a: u64 = (v & 0x5555u64) + ((v >> 1u64) & 0x5555u64);
     let b: u64 = (a & 0x3333u64) + ((a >> 2u64) & 0x3333u64);
@@ -371,8 +366,7 @@ machine popcount16(
 machine popcount64(
     x: u64
 ) -> u64
-    ensures result <= 64u64
-{
+    ensures result <= 64u64 {
     popcount16(x) + popcount16(x >> 16u64) + popcount16(x >> 32u64) + popcount16(x >> 48u64)
 }
 
@@ -391,8 +385,7 @@ machine lattice_rank_loop(
         && idx <= num_nodes
         && acc <= max_rank
     ensures result <= max_rank
-    terminates by num_nodes - idx
-{
+    terminates by num_nodes - idx {
     match idx < num_nodes {
         false -> acc,
         true -> {
@@ -418,8 +411,7 @@ machine count_pending_loop(
 ) -> u64
     requires num_nodes <= MAX_UNBOUNDED_NODES && in_worklist.length >= num_nodes && idx <= num_nodes && acc <= idx
     ensures result <= num_nodes
-    terminates by num_nodes - idx
-{
+    terminates by num_nodes - idx {
     match idx < num_nodes {
         false -> acc,
         true -> {
@@ -440,8 +432,7 @@ machine dataflow_potential(
     has_carry: bool,
     chain_len: u64
 ) -> u64
-    requires num_nodes <= MAX_UNBOUNDED_NODES && visited.length >= num_nodes && in_worklist.length >= num_nodes && before.length >= num_nodes
-{
+    requires num_nodes <= MAX_UNBOUNDED_NODES && visited.length >= num_nodes && in_worklist.length >= num_nodes && before.length >= num_nodes {
     let max_rank: u64 = num_nodes * 65u64;
     let rank: u64 = lattice_rank_loop(num_nodes, max_rank, visited, before, 0u64, 0u64);
     let rem_lattice: u64 = max_rank - rank;
@@ -487,8 +478,7 @@ machine fixpoint_loop(
         && call_fail.length >= nodes.length
         && ret_visited.length >= nodes.length
         && ret_ok.length >= nodes.length
-    terminates by pot
-{
+    terminates by pot {
     let next_pos: u64 = match has_carry {
         true -> carry_node,
         _ -> pop_first_pending(in_worklist, nodes.length, 0u64)
@@ -627,8 +617,7 @@ machine propagate_edges(
         && is_join.length >= nodes.length
         && visited.length >= nodes.length
         && in_worklist.length >= nodes.length
-    terminates by succ_len - off
-{
+    terminates by succ_len - off {
     let no_carry: StepCarry = StepCarry {
         has_carry: false,
         next_node: 0u64,
@@ -696,8 +685,7 @@ machine finalize_result(
     iters: u64,
     straight_steps: u64
 ) -> DataflowResult
-    requires call_failed.length >= num_nodes && call_fail.length >= num_nodes && ret_visited.length >= num_nodes && ret_ok.length >= num_nodes
-{
+    requires call_failed.length >= num_nodes && call_fail.length >= num_nodes && ret_visited.length >= num_nodes && ret_ok.length >= num_nodes {
     let first_failed_index: u64 = find_first_failed_call(call_failed, num_nodes, 0u64);
     match first_failed_index < num_nodes {
         true ->
@@ -740,8 +728,7 @@ machine pop_first_pending(
     idx: u64
 ) -> u64
     requires len <= in_worklist.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx >= len {
         true -> len,
         _ ->
@@ -759,8 +746,7 @@ machine find_first_failed_call(
 ) -> u64
     requires node_count <= call_failed.length && node_index <= node_count
     ensures result <= node_count
-    terminates by node_count - node_index
-{
+    terminates by node_count - node_index {
     match node_index >= node_count {
         true -> node_count,
         _ ->
@@ -778,8 +764,7 @@ machine any_return_failed(
     idx: u64
 ) -> bool
     requires len <= visited.length && len <= ok.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx >= len {
         true -> false,
         _ ->
@@ -797,8 +782,7 @@ machine count_targets_bounded(
     idx: u64
 ) -> u64
     requires limit <= counts.length && idx <= targets.length
-    terminates by targets.length - idx
-{
+    terminates by targets.length - idx {
     match idx >= targets.length {
         true -> 0u64,
         _ -> {
@@ -827,8 +811,7 @@ machine count_edge_arrivals_bounded(
     idx: u64
 ) -> u64
     requires limit <= counts.length && idx <= edges.length
-    terminates by edges.length - idx
-{
+    terminates by edges.length - idx {
     match idx >= edges.length {
         true -> 0u64,
         _ -> {
@@ -858,8 +841,7 @@ machine mark_joins_bounded(
     join_count: u64
 ) -> u64
     requires limit <= is_join.length && idx <= limit && join_count <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     match idx >= limit {
         true -> join_count,
         _ -> {
@@ -884,8 +866,7 @@ machine filter_case_loop(
     count: u64
 ) -> u64
     requires idx <= facts.length && count <= out.length
-    terminates by facts.length - idx
-{
+    terminates by facts.length - idx {
     match idx >= facts.length {
         true -> count,
         _ -> {
@@ -914,8 +895,7 @@ machine declared_sorted(
     idx: u64
 ) -> bool
     requires len <= arr.length && idx >= 1u64 && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx == len {
         true -> true,
         false -> {
@@ -933,8 +913,7 @@ machine sift_down_declared(
     root_index: u64
 )
     requires heap_count <= arr.length && root_index < heap_count
-    terminates by heap_count - root_index
-{
+    terminates by heap_count - root_index {
     let tail_count: u64 = heap_count - root_index;
     transition tail_count > root_index + 1u64 {
         true -> {
@@ -970,8 +949,7 @@ machine build_declared_heap(
     cursor: u64
 )
     requires heap_count <= arr.length && cursor <= heap_count
-    terminates by cursor
-{
+    terminates by cursor {
     transition cursor > 0u64 {
         true -> {
             let next_root: u64 = cursor - 1u64;
@@ -987,8 +965,7 @@ machine drain_declared_heap(
     remaining: u64
 )
     requires remaining <= arr.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 1u64 {
         true -> {
             let last: u64 = remaining - 1u64;
@@ -1007,8 +984,7 @@ machine sort_declared(
     len: u64,
     _i: u64
 ) -> u64
-    requires len <= arr.length
-{
+    requires len <= arr.length {
     match len > 1u64 && !declared_sorted(arr, len, 1u64) {
         true -> {
             build_declared_heap(arr, len, len / 2u64);
@@ -1026,8 +1002,7 @@ machine capture_dep_loop(
     count: u64
 ) -> u64
     requires idx <= deps.length && count <= out.length
-    terminates by deps.length - idx
-{
+    terminates by deps.length - idx {
     match idx >= deps.length {
         true -> count,
         _ -> {
@@ -1138,8 +1113,7 @@ public machine pending_slice_insert(
         idx: u64
     ) -> bool
         requires idx <= n && n <= heap.length
-        terminates by n - idx
-    {
+        terminates by n - idx {
         transition idx < n {
             false -> false,
             _ ->
@@ -1155,8 +1129,7 @@ public machine pending_slice_insert(
         idx: u64
     )
         requires idx < heap.length
-        terminates by idx
-    {
+        terminates by idx {
         transition idx > 0u64 {
             false -> {},
             _ -> {
@@ -1206,8 +1179,7 @@ public machine pending_slice_pop_first(
         heap_size: u64
     )
         requires root_index < heap_size && heap_size <= heap.length
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         transition root_index < remaining_after_root {
             false -> {},
@@ -1290,8 +1262,7 @@ public machine min_unsatisfied_call_site(
         best_site: u64
     ) -> UnsatisfiedCallLookup
         requires count <= entries.length && idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             false -> UnsatisfiedCallLookup { found: has_best, site: best_site },
             _ -> {
@@ -1356,8 +1327,7 @@ public machine merge_sorted_dependencies_u64(
         requires source_len <= source_deps.length && source_cursor <= source_len
         requires write_cursor <= output_deps.length
         ensures result >= write_cursor && result <= output_deps.length
-        terminates by source_len - source_cursor
-    {
+        terminates by source_len - source_cursor {
         transition source_cursor < source_len && write_cursor < output_deps.length {
             false -> write_cursor,
             _ -> {
@@ -1380,8 +1350,7 @@ public machine merge_sorted_dependencies_u64(
         requires left_len <= left_deps.length && left_cursor <= left_len
         requires right_len <= right_deps.length && right_cursor <= right_len
         requires write_cursor <= output_deps.length
-        terminates by output_deps.length - write_cursor
-    {
+        terminates by output_deps.length - write_cursor {
         transition write_cursor < output_deps.length {
             false -> write_cursor,
             _ ->
@@ -1466,8 +1435,7 @@ public machine retain_observed_bodies_u64(
     ) -> u64
         requires observed_len <= observed.length && observed_cursor <= observed_len
         ensures result >= observed_cursor && result <= observed_len
-        terminates by observed_len - observed_cursor
-    {
+        terminates by observed_len - observed_cursor {
         transition observed_cursor < observed_len {
             false -> observed_cursor,
             _ ->
@@ -1489,8 +1457,7 @@ public machine retain_observed_bodies_u64(
     ) -> u64
         requires body_len <= bodies.length && read_cursor <= body_len && write_cursor <= read_cursor
         requires observed_len <= observed.length && observed_cursor <= observed_len
-        terminates by body_len - read_cursor
-    {
+        terminates by body_len - read_cursor {
         transition read_cursor < body_len {
             false -> write_cursor,
             _ -> {

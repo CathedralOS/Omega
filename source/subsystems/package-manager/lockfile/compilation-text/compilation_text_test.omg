@@ -11,8 +11,7 @@ public trait CompilationTextTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -46,8 +45,7 @@ machine empty_perm(
 
 public machine test_compiler_identity_and_occurrence_coordinate_binding()
     satisfies CompilationTextTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|ct|::validate_compiler_identity(0u64, 0u64) == |ct|::ERR_COMPILER_IDENTITY);
     assert_true(|ct|::validate_compiler_identity(1u64, 0u64) == |ct|::COMP_OK);
 
@@ -229,8 +227,7 @@ public machine test_compiler_identity_and_occurrence_coordinate_binding()
 
 public machine test_semantic_bindings_permissions_and_budget_bounds()
     satisfies CompilationTextTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let b0: |ct|::SemanticBindingRow = empty_binding();
     let p0: |ct|::PermissionRow = empty_perm();
     let coords: |ct|::CompCoordinates = |ct|::CompCoordinates {
@@ -479,8 +476,7 @@ public machine test_semantic_bindings_permissions_and_budget_bounds()
 
 public machine test_native_bindings_v1_hex_decode_and_absent_contract()
     satisfies CompilationTextTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // "0a1bff" -> [0x0a, 0x1b, 0xff]
     let valid_hex: [u8; 64] = [
         48u8,
@@ -771,8 +767,7 @@ public machine test_native_bindings_v1_hex_decode_and_absent_contract()
 
 public machine test_lock_text_reader_identity_reuse_and_aggregate_limits()
     satisfies CompilationTextTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Canonical u64 index parsing: "0", "42", reject "01", "", and non-digit
     let zero_digits: [u8; 1] = [48u8];
     let parsed_zero: |lr|::ParsedCanonicalIndex = |lr|::parse_canonical_u64_index(@zero_digits[..]);
@@ -891,8 +886,7 @@ machine fill_digest_loop(
     byte_index: u64
 )
     requires byte_index <= 32u64
-    terminates by 32u64 - byte_index
-{
+    terminates by 32u64 - byte_index {
     transition byte_index < 32u64 {
         false -> {},
         true -> {
@@ -917,8 +911,7 @@ machine slices_equal_loop(
 ) -> bool
     requires left.length == right.length
     requires byte_index <= left.length
-    terminates by left.length - byte_index
-{
+    terminates by left.length - byte_index {
     transition byte_index < left.length {
         false -> true,
         true ->
@@ -941,8 +934,7 @@ machine slices_equal(
 
 public machine test_canonical_compilation_wire_encode_recover_and_refusals()
     satisfies CompilationTextTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let compiler_id: [u8; 32] = fill_digest(9u8);
     let zero_id: [u8; 32] = zero_value::<[u8; 32]>();
     let pkg_id: [u8; 32] = fill_digest(7u8);
@@ -1209,8 +1201,7 @@ public machine test_canonical_compilation_wire_encode_recover_and_refusals()
 
 public machine test_unified_compilation_text_entrypoints()
     satisfies CompilationTextTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // compilation_text: non-zero compiler identity accepted; all-zero identity fails closed.
     assert_true(|entry|::validate_compiler_identity(1u64, 0u64) == |ct|::COMP_OK);
     assert_true(|entry|::validate_compiler_identity(0u64, 0u64) == |ct|::ERR_COMPILER_IDENTITY);
@@ -1240,8 +1231,7 @@ machine fill_slice_bindings_and_perms_loop(
     idx: u64
 )
     requires binding_count <= 24u64 && binding_count <= bindings.length && perms.length >= 48u64 && idx <= binding_count
-    terminates by binding_count - idx
-{
+    terminates by binding_count - idx {
     transition (idx >= binding_count) {
         true -> {},
         false -> {
@@ -1278,8 +1268,7 @@ machine fill_lower_hex_80_loop(
     idx: u64
 )
     requires buf.length >= 80u64 && idx <= 40u64
-    terminates by 40u64 - idx
-{
+    terminates by 40u64 - idx {
     transition (idx >= 40u64) {
         true -> {},
         false -> {
@@ -1292,8 +1281,7 @@ machine fill_lower_hex_80_loop(
 
 public machine test_validate_compilation_record_in_slice_and_large_hex()
     satisfies CompilationTextTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 80 lowercase hex bytes -> 40 decoded bytes (> legacy 64/32-byte cap)
     mutable hex80: [u8; 80];
     fill_lower_hex_80_loop(@mutable hex80[..], 0u64);

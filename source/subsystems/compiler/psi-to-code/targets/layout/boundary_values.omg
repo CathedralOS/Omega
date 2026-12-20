@@ -343,8 +343,7 @@ public machine append_boundary_value_shape_slice(
     shape: BoundaryValueShape
 ) -> AppendShapeResult
     requires shape_len <= shapes.length
-    ensures result.next_len <= shapes.length
-{
+    ensures result.next_len <= shapes.length {
     transition shape_len < shapes.length && shape_len < 65536u64 {
         true -> {
             shapes[shape_len] = shape;
@@ -368,8 +367,7 @@ public machine append_boundary_value_shape(
     shape: BoundaryValueShape
 ) -> AppendShapeResult
     requires shape_len <= shapes.length
-    ensures result.next_len <= shapes.length
-{
+    ensures result.next_len <= shapes.length {
     transition shape_len < BOUNDARY_VALUE_SHAPE_CAPACITY {
         true -> append_boundary_value_shape_slice(shapes, shape_len, shape),
         _ -> AppendShapeResult {
@@ -447,8 +445,7 @@ machine opaque_contains(
     i: u64
 ) -> bool
     requires len <= occ.length && i <= len
-    terminates by len - i
-{
+    terminates by len - i {
     transition i < len {
         true -> {
             transition occ[i].selection_ordinal == ordinal && occ[i].shape_root == root {
@@ -469,8 +466,7 @@ machine hfa_offsets_contiguous(
     expected_off: u64
 ) -> bool
     requires base <= scratch.length && count <= scratch.length - base && i <= count && member_size <= 65535u64 && expected_off <= 16777216u64
-    terminates by count - i
-{
+    terminates by count - i {
     transition i < count {
         true -> {
             transition (scratch[base + i].byte_offset as u64) == expected_off && expected_off <= 16777216u64 - member_size {
@@ -491,8 +487,7 @@ machine copy_fields(
     i: u64
 ) -> u64
     requires dst_base <= dst.length && src_base <= src.length && count <= dst.length - dst_base && count <= src.length - src_base && i <= count
-    terminates by count - i
-{
+    terminates by count - i {
     transition i < count {
         true -> {
             dst[dst_base + i] = src[src_base + i];
@@ -573,8 +568,7 @@ public machine layout_value_type_slice(
     recipe_index: u16,
     initial_depth: u8
 ) -> ValueTypeResult
-    requires initial_depth <= 32u8
-{
+    requires initial_depth <= 32u8 {
     let orig_shape_len: u64 = header.shape_len;
     let orig_field_len: u64 = header.field_len;
     let orig_opaque_len: u64 = header.opaque_len;
@@ -625,8 +619,7 @@ public machine layout_value_type_slice(
         remaining_steps: u64
     ) -> ValueTypeResult
         requires sp <= frames.length && scratch_top <= scratch.length && limit <= frames.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition remaining_steps == 0u64 {
             true -> fail_value_type(BV_ERR_DEPTH_LIMIT),
             _ -> {
@@ -876,8 +869,7 @@ public machine layout_value_type_slice(
         remaining_steps: u64
     ) -> ValueTypeResult
         requires sp <= frames.length && scratch_top <= scratch.length && limit <= frames.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition child_res.error != BV_OK || sp == 0u64 {
             true -> child_res,
             _ -> {
@@ -1104,8 +1096,7 @@ public machine layout_value_type(
     recipe_index: u16,
     initial_depth: u8
 ) -> ValueTypeResult
-    requires initial_depth <= 32u8
-{
+    requires initial_depth <= 32u8 {
     mutable hdr: BoundaryValueLayoutHeader = BoundaryValueLayoutHeader {
         target: state.target,
         shape_len: state.shape_len,
@@ -1170,8 +1161,7 @@ public machine matches_value_with_opaque_occurrences_slice(
     initial_len: u64
 ) -> MatchResult
     requires initial_len <= matched_out.length
-    ensures result.next_opaque_len <= matched_out.length
-{
+    ensures result.next_opaque_len <= matched_out.length {
     let r: MatchResult = match_worklist_slice(
         expected_shapes,
         expected_fields,
@@ -1225,8 +1215,7 @@ public machine matches_value_with_opaque_occurrences(
     initial_len: u64
 ) -> MatchResult
     requires initial_len <= matched_out.length
-    ensures result.next_opaque_len <= matched_out.length
-{
+    ensures result.next_opaque_len <= matched_out.length {
     transition expected_state.shape_len <= BOUNDARY_VALUE_SHAPE_CAPACITY && expected_state.field_len <= BOUNDARY_VALUE_FIELD_CAPACITY && expected_state.opaque_len <= BOUNDARY_OPAQUE_CAPACITY {
         false -> MatchResult { matched: false, next_opaque_len: initial_len },
         true -> {
@@ -1261,8 +1250,7 @@ machine match_worklist_slice(
     initial_len: u64
 ) -> MatchResult
     requires initial_len <= matched_out.length
-    ensures result.next_opaque_len <= matched_out.length
-{
+    ensures result.next_opaque_len <= matched_out.length {
     transition work.length == 0u64 || work.length == 18446744073709551615u64 {
         true -> MatchResult { matched: false, next_opaque_len: initial_len },
         false -> {
@@ -1302,8 +1290,7 @@ machine match_worklist_slice(
             && work.length < 18446744073709551615u64
             && rem <= work.length
             && sp <= work.length - rem
-        terminates by rem
-    {
+        terminates by rem {
         transition rem > 0u64 {
             true -> {
                 let field_offset: u64 = rem - 1u64;
@@ -1338,8 +1325,7 @@ machine match_worklist_slice(
     ) -> MatchResult
         requires opaque_index <= expected_opaques.length && cur_len <= matched_out.length
         ensures result.next_opaque_len <= matched_out.length
-        terminates by expected_opaques.length - opaque_index
-    {
+        terminates by expected_opaques.length - opaque_index {
         transition opaque_index < expected_opaques.length {
             true -> {
                 let occ: BoundaryOpaqueOccurrence = expected_opaques[opaque_index];
@@ -1384,8 +1370,7 @@ machine match_worklist_slice(
     ) -> MatchResult
         requires sp <= work.length && work.length < 18446744073709551615u64 && cur_opaque_len <= matched_out.length
         ensures result.next_opaque_len <= matched_out.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition sp == 0u64 {
             true -> MatchResult { matched: true, next_opaque_len: cur_opaque_len },
             _ -> {

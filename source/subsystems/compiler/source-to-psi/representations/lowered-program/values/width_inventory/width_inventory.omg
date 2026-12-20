@@ -52,8 +52,7 @@ public machine lookup_width_type(
     catalog_ids: @[u64],
     referent_ids: @[u64]
 ) -> CatalogLookup
-    reaches none
-{
+    reaches none {
     match identity > 0u64 {
         true -> {
             let direct: u64 = identity - 1u64;
@@ -74,8 +73,7 @@ public machine lookup_width_type(
         requires lo <= haystack.length
         requires len <= haystack.length - lo
         reaches none
-        terminates by len
-    {
+        terminates by len {
         match len == 0u64 {
             true -> haystack.length,
             false -> {
@@ -116,8 +114,7 @@ public machine lookup_width_type(
         cat: @[u64],
         refs: @[u64]
     ) -> CatalogLookup
-        reaches none
-    {
+        reaches none {
         let pos: u64 = binary_search_u64(cat, id, 0u64, cat.length);
         match pos < cat.length {
             true -> CatalogLookup { kind: LOOKUP_CATALOG, index: pos },
@@ -140,8 +137,7 @@ public machine propagate_symbolic_reachability(
     edges: @[TypeEdge],
     symbolic: @mutable [bool]
 ) -> bool
-    reaches none
-{
+    reaches none {
     let seeded: bool = mark_seeds(seeds, symbolic, 0u64, false);
     match seeded {
         false -> false,
@@ -160,8 +156,7 @@ public machine propagate_symbolic_reachability(
     ) -> bool
         requires idx <= ss.length
         reaches none
-        terminates by ss.length - idx
-    {
+        terminates by ss.length - idx {
         match idx < ss.length {
             false -> any_marked,
             true -> {
@@ -185,8 +180,7 @@ public machine propagate_symbolic_reachability(
     ) -> bool
         requires idx <= es.length
         reaches none
-        terminates by es.length - idx
-    {
+        terminates by es.length - idx {
         match idx < es.length {
             false -> changed,
             true -> {
@@ -208,15 +202,12 @@ public machine propagate_symbolic_reachability(
         remaining: u64
     )
         reaches none
-        terminates by remaining
-    {
+        terminates by remaining {
         match remaining == 0u64 {
-            true -> {
-            },
+            true -> {},
             false ->
                 match one_reverse_pass(es, sym, 0u64, false) {
-                    false -> {
-                    },
+                    false -> {},
                     true -> propagate_loop(es, sym, remaining - 1u64)
                 }
         }
@@ -243,8 +234,7 @@ public machine verify_machine_width_inputs(
 ) -> MachineInventoryResult
     requires catalog_ids.length == symbolic.length
     requires catalog_ids.length == visited_epoch.length
-    reaches none
-{
+    reaches none {
     match mark_roots(roots, catalog_ids, referent_ids, symbolic, visited_epoch, epoch, 0u64) {
         false -> MachineInventoryResult { status: INVENTORY_MISSING_TYPE, collected_count: 0u64 },
         true -> {
@@ -267,8 +257,7 @@ public machine verify_machine_width_inputs(
         requires cat.length == vis.length
         requires idx <= rs.length
         reaches none
-        terminates by rs.length - idx
-    {
+        terminates by rs.length - idx {
         match idx < rs.length {
             false -> true,
             true -> {
@@ -280,8 +269,7 @@ public machine verify_machine_width_inputs(
                             true -> {
                                 vis[found.index] = ep;
                             },
-                            false -> {
-                            }
+                            false -> {}
                         };
                         mark_roots(rs, cat, refs, sym, vis, ep, idx + 1u64)
                     }
@@ -301,8 +289,7 @@ public machine verify_machine_width_inputs(
         requires sym.length == vis.length
         requires idx <= es.length
         reaches none
-        terminates by es.length - idx
-    {
+        terminates by es.length - idx {
         match idx < es.length {
             false -> changed,
             true -> {
@@ -327,15 +314,12 @@ public machine verify_machine_width_inputs(
     )
         requires sym.length == vis.length
         reaches none
-        terminates by remaining
-    {
+        terminates by remaining {
         match remaining == 0u64 {
-            true -> {
-            },
+            true -> {},
             false ->
                 match expand_pass(es, sym, vis, ep, 0u64, false) {
-                    false -> {
-                    },
+                    false -> {},
                     true -> expand_symbolic(es, sym, vis, ep, remaining - 1u64)
                 }
         }
@@ -348,8 +332,7 @@ public machine verify_machine_width_inputs(
     ) -> u64
         requires idx <= ins.length
         reaches none
-        terminates by ins.length - idx
-    {
+        terminates by ins.length - idx {
         match idx < ins.length {
             false -> ins.length,
             true ->
@@ -373,8 +356,7 @@ public machine verify_machine_width_inputs(
         requires idx <= ss.length
         requires count <= idx
         reaches none
-        terminates by ss.length - idx
-    {
+        terminates by ss.length - idx {
         match idx < ss.length {
             false -> MachineInventoryResult { status: INVENTORY_OK, collected_count: count },
             true -> {

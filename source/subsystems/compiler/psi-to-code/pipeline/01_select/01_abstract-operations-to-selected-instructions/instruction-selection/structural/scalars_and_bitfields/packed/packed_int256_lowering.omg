@@ -1531,8 +1531,7 @@ machine resolve_int256_inputs(
     ptrs_out: @mutable [|pf8|::ResolvedInputPtr]
 ) -> u8
     requires input_count >= 1u64 && input_count <= 3u64
-    requires ptrs_out.length >= 3u64
-{
+    requires ptrs_out.length >= 3u64 {
     mutable p0: |pf8|::ResolvedInputPtr = ptrs_out[0u64];
     let s0: u8 = resolve_one_int256_input(st, vregs, insts, row.result_place, in_bytes, row.input0, @mutable p0);
     transition s0 != |pf8|::PF_OK {
@@ -1586,8 +1585,7 @@ machine emit_256_ternary_dot(
     load256: u32,
     byte_offset: u32
 ) -> Chunk256Result
-    requires input_ptrs.length >= 3u64
-{
+    requires input_ptrs.length >= 3u64 {
     let is_sdot: bool = match op {
         Int256TernOp::SdotAddI8x32ToI32x8 -> true,
         _ -> false
@@ -2160,8 +2158,7 @@ machine emit_int256_chunks_256_loop(
     requires input_ptrs.length >= 3u64
     requires vector_bytes == 32u32 || vector_bytes == 64u32
     requires byte_offset <= vector_bytes
-    terminates by vector_bytes - byte_offset
-{
+    terminates by vector_bytes - byte_offset {
     transition byte_offset == vector_bytes {
         true -> push_pointer(st, ptrs, row.result_place, destination),
         false -> {
@@ -2270,8 +2267,7 @@ machine emit_128_dot_loop(
     requires input_ptrs.length >= 3u64
     requires vector_bytes == 32u32 || vector_bytes == 64u32
     requires off <= vector_bytes
-    terminates by vector_bytes - off
-{
+    terminates by vector_bytes - off {
     transition off == vector_bytes {
         true -> |pf8|::PF_OK,
         false -> {
@@ -2351,8 +2347,7 @@ machine emit_128_f16_half_loop(
     half: u32
 ) -> u8
     requires half <= 2u32
-    terminates by 2u32 - half
-{
+    terminates by 2u32 - half {
     transition half == 2u32 {
         true -> |pf8|::PF_OK,
         false -> {
@@ -2453,8 +2448,7 @@ machine emit_128_binary_lanewise_loop(
     half_idx: u32
 ) -> u8
     requires half_idx <= 2u32
-    terminates by 2u32 - half_idx
-{
+    terminates by 2u32 - half_idx {
     transition half_idx == 2u32 {
         true -> |pf8|::PF_OK,
         false -> {
@@ -2626,8 +2620,7 @@ machine emit_128_permute_var_i32x8_loop(
     lane: u32
 ) -> u8
     requires lane <= 8u32
-    terminates by 8u32 - lane
-{
+    terminates by 8u32 - lane {
     transition lane == 8u32 {
         true -> |pf8|::PF_OK,
         false -> {
@@ -2864,8 +2857,7 @@ machine emit_128_unary_shift_loop(
     half_idx: u32
 ) -> u8
     requires half_idx <= 2u32
-    terminates by 2u32 - half_idx
-{
+    terminates by 2u32 - half_idx {
     transition half_idx == 2u32 {
         true -> |pf8|::PF_OK,
         false -> {
@@ -3271,8 +3263,7 @@ machine emit_128_widen_u8x32_in_lanes(
     store128: u32,
     start: u32
 ) -> u8
-    requires start == 0u32 || start == 8u32
-{
+    requires start == 0u32 || start == 8u32 {
     let load64: u32 = lookup_sem_key(sem_keys, SEM_PACKED_LOAD_64_ZEXT);
     let widen_key: u32 = lookup_sem_key(sem_keys, SEM_PACKED_WIDEN_U8X8_TO_I16X8_REG);
     transition load64 == 0u32 || widen_key == 0u32 {
@@ -3424,8 +3415,7 @@ machine emit_128_ternary(
     vector_bytes: u32
 ) -> u8
     requires input_ptrs.length >= 3u64
-    requires vector_bytes == 32u32 || vector_bytes == 64u32
-{
+    requires vector_bytes == 32u32 || vector_bytes == 64u32 {
     let is_sdot: bool = match tern_op {
         Int256TernOp::SdotAddI8x32ToI32x8 -> true,
         _ -> false
@@ -3531,8 +3521,7 @@ public machine emit_integer_chunks_128(
     vector_bytes: u32
 ) -> u8
     requires input_ptrs.length >= 3u64
-    requires vector_bytes == 32u32 || vector_bytes == 64u32
-{
+    requires vector_bytes == 32u32 || vector_bytes == 64u32 {
     let load128: u32 = lookup_sem_key(sem_keys, SEM_PACKED_LOAD_128);
     let store128: u32 = lookup_sem_key(sem_keys, SEM_PACKED_STORE_128);
     transition load128 == 0u32 || store128 == 0u32 {

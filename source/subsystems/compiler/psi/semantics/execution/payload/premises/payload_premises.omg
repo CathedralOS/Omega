@@ -42,8 +42,7 @@ machine lower_bound_rows(
     hi: u64
 ) -> u64
     requires lo <= hi && hi <= rows.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     match lo == hi {
         true -> lo,
         false -> {
@@ -71,8 +70,7 @@ machine bsearch_u64(
     hi: u64
 ) -> bool
     requires lo <= hi && hi <= items.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     match lo == hi {
         true -> false,
         false -> {
@@ -106,8 +104,7 @@ machine compute_free_rank(
     insert_pos: u64,
     spacing: u64
 ) -> RankOpt
-    requires count <= rows.length && insert_pos <= count
-{
+    requires count <= rows.length && insert_pos <= count {
     let has_below: bool = insert_pos > 0u64;
     let has_above: bool = insert_pos < count;
     match !has_below && !has_above {
@@ -151,8 +148,7 @@ machine renumber_loop(
     cur_rank: u64
 ) -> u64
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx == count {
         true -> 0u64,
         false ->
@@ -174,8 +170,7 @@ machine shift_rows_right(
     cur: u64
 ) -> u64
     requires insert_pos <= cur && cur < rows.length
-    terminates by cur - insert_pos
-{
+    terminates by cur - insert_pos {
     match cur == insert_pos {
         true -> 0u64,
         false -> {
@@ -194,8 +189,7 @@ machine rows_strictly_ordered(
     prev_rank: u64
 ) -> bool
     requires count <= rows.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx == count {
         true -> true,
         false -> {
@@ -303,8 +297,7 @@ machine mentions_any_loop(
     idx: u64
 ) -> bool
     requires idx <= definitions.length
-    terminates by definitions.length - idx
-{
+    terminates by definitions.length - idx {
     match idx == definitions.length {
         true -> false,
         false ->
@@ -334,8 +327,7 @@ machine is_non_decreasing(
     prev: u64
 ) -> bool
     requires idx <= items.length
-    terminates by items.length - idx
-{
+    terminates by items.length - idx {
     match idx == items.length {
         true -> true,
         false -> {
@@ -356,8 +348,7 @@ machine is_non_decreasing_prefix(
     prev: u64
 ) -> bool
     requires len <= items.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx == len {
         true -> true,
         false -> {
@@ -376,8 +367,7 @@ machine advance_to_at_least(
     target: u64
 ) -> u64
     requires idx <= items.length
-    terminates by items.length - idx
-{
+    terminates by items.length - idx {
     match idx == items.length {
         true -> idx,
         false ->
@@ -395,8 +385,7 @@ machine contains_sorted_loop(
     b_idx: u64
 ) -> bool
     requires r_idx <= retained.length && b_idx <= rebound.length
-    terminates by rebound.length - b_idx
-{
+    terminates by rebound.length - b_idx {
     match b_idx == rebound.length {
         true -> true,
         false -> {
@@ -416,8 +405,7 @@ machine contains_unsorted_loop(
     b_idx: u64
 ) -> bool
     requires b_idx <= rebound.length
-    terminates by rebound.length - b_idx
-{
+    terminates by rebound.length - b_idx {
     match b_idx == rebound.length {
         true -> true,
         false ->
@@ -451,8 +439,7 @@ machine merged_fits_in_out(
     rem_cap: u64
 ) -> bool
     requires l_idx <= left.length && r_idx <= right.length
-    terminates by rem_cap
-{
+    terminates by rem_cap {
     match l_idx == left.length && r_idx == right.length {
         true -> true,
         false ->
@@ -492,8 +479,7 @@ machine merge_sorted_loop(
     out_len: u64
 ) -> u64
     requires l_idx <= left.length && r_idx <= right.length && out_len <= out.length
-    terminates by out.length - out_len
-{
+    terminates by out.length - out_len {
     match l_idx == left.length && r_idx == right.length {
         true -> out_len,
         false ->
@@ -570,8 +556,7 @@ machine retain_common_loop(
     i_idx: u64
 ) -> u64
     requires ret_len <= retained.length && r_idx <= ret_len && w_idx <= ret_len
-    terminates by ret_len - r_idx
-{
+    terminates by ret_len - r_idx {
     match r_idx == ret_len {
         true -> w_idx,
         false -> {
@@ -617,8 +602,7 @@ machine retain_captured_loop(
     c_idx: u64
 ) -> u64
     requires inc_len <= incoming.length && r_idx <= inc_len && w_idx <= inc_len
-    terminates by inc_len - r_idx
-{
+    terminates by inc_len - r_idx {
     match r_idx == inc_len {
         true -> w_idx,
         false -> {

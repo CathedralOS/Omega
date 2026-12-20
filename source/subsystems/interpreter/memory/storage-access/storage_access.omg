@@ -90,8 +90,7 @@ machine admit_regions_loop(
     idx: u64
 ) -> u8
     requires idx <= regions.length
-    terminates by regions.length - idx
-{
+    terminates by regions.length - idx {
     transition (idx >= count || idx >= regions.length) {
         true -> SA_OK,
         false -> {

@@ -9,8 +9,7 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    ensures cond
-{
+    ensures cond {
     match cond {
         true -> {},
         false -> {
@@ -21,8 +20,7 @@ machine require_true(
 
 public machine test_validation_and_single_pass_carrier()
     satisfies TypeIdentityGrammarTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Valid primitives, slices, arrays, nominals, constrained, and compiler-domain types.
     require_true(|tig|::validate_source_type_description("unit").status == |tig|::ERR_OK);
     require_true(|tig|::validate_source_type_description("named(name(u64))").status == |tig|::ERR_OK);
@@ -59,8 +57,7 @@ public machine test_validation_and_single_pass_carrier()
 
 public machine test_exact_owner_and_schema_region_erasure()
     satisfies TypeIdentityGrammarTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Exact owner projection strips `toolchain-source-owner(32:<hex>)` -> `toolchain-owner`.
     let declared: @[u8] = "ref(nominal(toolchain-owner,path(std::Token)))";
     let exact: @[u8] = "ref(nominal(toolchain-source-owner(32:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef),path(std::Token)))";
@@ -125,8 +122,7 @@ public machine test_exact_owner_and_schema_region_erasure()
 
 public machine test_unbounded_type_identity_grammar_slices()
     satisfies TypeIdentityGrammarTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 40 nested `ref(...,region(owner(schema),ordinal(k)))` (> MAX_REGIONS = 32):
     //    regions and edits are discovered in strictly reverse order (post-order),
     //    exercising both unbounded buffers and the O(n log n) heapsort path.
@@ -215,8 +211,7 @@ public machine test_unbounded_type_identity_grammar_slices()
         src: @[u8]
     ) -> u64
         requires pos <= dst.length
-        ensures result <= dst.length
-    {
+        ensures result <= dst.length {
         copy_loop(dst, pos, src, 0u64)
 
         machine copy_loop(
@@ -227,8 +222,7 @@ public machine test_unbounded_type_identity_grammar_slices()
         ) -> u64
             requires pos <= dst.length && i <= src.length
             ensures result <= dst.length
-            terminates by src.length - i
-        {
+            terminates by src.length - i {
             match i < src.length && pos < dst.length {
                 true -> {
                     dst[pos] = src[i];
@@ -245,8 +239,7 @@ public machine test_unbounded_type_identity_grammar_slices()
         val: u64
     ) -> u64
         requires pos <= dst.length && val < 100u64
-        ensures result <= dst.length
-    {
+        ensures result <= dst.length {
         match val >= 10u64 {
             true ->
                 match dst.length >= 2u64 && pos <= dst.length - 2u64 {
@@ -274,8 +267,7 @@ public machine test_unbounded_type_identity_grammar_slices()
         with_regions: bool
     ) -> u64
         requires count <= 64u64
-        ensures result <= dst.length
-    {
+        ensures result <= dst.length {
         let p1: u64 = push_opens(dst, 0u64, count);
         let p2: u64 = append_bytes(dst, p1, "named(name(u64))");
         push_closes(dst, p2, count, with_regions)
@@ -287,8 +279,7 @@ public machine test_unbounded_type_identity_grammar_slices()
         ) -> u64
             requires pos <= dst.length
             ensures result <= dst.length
-            terminates by rem
-        {
+            terminates by rem {
             match rem == 0u64 {
                 true -> pos,
                 false -> push_opens(dst, append_bytes(dst, pos, "ref("), rem - 1u64)
@@ -303,8 +294,7 @@ public machine test_unbounded_type_identity_grammar_slices()
         ) -> u64
             requires pos <= dst.length && rem <= 64u64
             ensures result <= dst.length
-            terminates by rem
-        {
+            terminates by rem {
             match rem == 0u64 {
                 true -> pos,
                 false -> {
@@ -328,8 +318,7 @@ public machine test_unbounded_type_identity_grammar_slices()
         count: u64,
         exact: bool
     ) -> u64
-        ensures result <= dst.length
-    {
+        ensures result <= dst.length {
         let p0: u64 = append_bytes(dst, 0u64, "generic(name(B)");
         let p1: u64 = push_args(dst, p0, count, exact);
         append_bytes(dst, p1, ")")
@@ -342,8 +331,7 @@ public machine test_unbounded_type_identity_grammar_slices()
         ) -> u64
             requires pos <= dst.length
             ensures result <= dst.length
-            terminates by rem
-        {
+            terminates by rem {
             match rem == 0u64 {
                 true -> pos,
                 false -> {
@@ -362,8 +350,7 @@ public machine test_unbounded_type_identity_grammar_slices()
         i: u64
     )
         requires i <= buf.length
-        terminates by buf.length - i
-    {
+        terminates by buf.length - i {
         transition i < buf.length {
             true -> {
                 buf[i] = |tig|::RegionRec { owner_start: 999999u64, ordinal: 777u32 };
@@ -378,8 +365,7 @@ public machine test_unbounded_type_identity_grammar_slices()
         i: u64
     )
         requires i <= buf.length
-        terminates by buf.length - i
-    {
+        terminates by buf.length - i {
         transition i < buf.length {
             true -> {
                 buf[i] = |tig|::EditRec { from: 999999u64, to: 999999u64, kind: 99u32 };

@@ -12,16 +12,14 @@ public trait SelectionConstraintsAndInputsTests {
 public data SelectionConstraintsAndInputsTestFn = machine() crashes? Trap;
 
 public machine run_selection_constraints_and_inputs_test<const Test: SelectionConstraintsAndInputsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -32,8 +30,7 @@ machine assert_true(
 
 public machine test_fixed_input_pinning_and_dedup()
     satisfies SelectionConstraintsAndInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let views: [|sci|::RegViewBinding; 4] = [
         |sci|::RegViewBinding { register_id: 1u64, fixed_view: 10u64 },
         |sci|::RegViewBinding { register_id: 2u64, fixed_view: 20u64 },
@@ -171,8 +168,7 @@ public machine test_fixed_input_pinning_and_dedup()
 
 public machine test_constraint_rows_store_regs_and_receipt()
     satisfies SelectionConstraintsAndInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let req_keys: [u64; 3] = [1u64, 2u64, 3u64];
     let ok_cat: [u64; 4] = [3u64, 1u64, 9u64, 2u64];
     let bad_cat: [u64; 2] = [1u64, 3u64];
@@ -242,8 +238,7 @@ public machine test_constraint_rows_store_regs_and_receipt()
 
 public machine test_caller_ranges_join_distinct_sites_and_completeness()
     satisfies SelectionConstraintsAndInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let byte_range: |cr|::CallerRange = |cr|::CallerRange {
         min_v: |cr|::s128_from_u64(0u64),
         max_v: |cr|::s128_from_u64(255u64)
@@ -309,8 +304,7 @@ public machine test_caller_ranges_join_distinct_sites_and_completeness()
 
 public machine test_caller_ranges_end_to_end_private_direct_refinement_and_guards()
     satisfies SelectionConstraintsAndInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let u64_max: u64 = 18446744073709551615u64;
     let full_u64: |cr|::CallerRange = |cr|::CallerRange {
         min_v: |cr|::s128_from_u64(0u64),
@@ -878,8 +872,7 @@ machine fwd_input_missing(
 // plus `block_inputs.rs::record` (Semantic + EdgeTransferContinuation split edges).
 public machine test_caller_ranges_forwarding_dag_and_block_inputs()
     satisfies SelectionConstraintsAndInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let word: |cr|::CallerRange = u64_range(0u64, 18446744073709551615u64);
     let byte: |cr|::CallerRange = u64_range(0u64, 255u64);
     let wide: |cr|::CallerRange = u64_range(256u64, 256u64);
@@ -1160,8 +1153,7 @@ public machine test_caller_ranges_forwarding_dag_and_block_inputs()
 // - `every_three_word_copy_graph_preserves_the_hull_of_reachable_inputs` (full 512 x 7 sweep!).
 public machine test_caller_ranges_forwarding_cycles_and_negative_controls()
     satisfies SelectionConstraintsAndInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let word: |cr|::CallerRange = u64_range(0u64, 18446744073709551615u64);
     let byte: |cr|::CallerRange = u64_range(0u64, 255u64);
 
@@ -1446,8 +1438,7 @@ public machine test_caller_ranges_forwarding_cycles_and_negative_controls()
         from: u64,
         to: u64
     ) -> bool
-        requires from < 3u64 && to < 3u64
-    {
+        requires from < 3u64 && to < 3u64 {
         let shift: u64 = from * 3u64 + to;
         ((copies >> shift) & 1u64) != 0u64
     }
@@ -1460,8 +1451,7 @@ public machine test_caller_ranges_forwarding_cycles_and_negative_controls()
         idx: u64
     ) -> bool
         requires n <= chgs.length && idx <= n
-        terminates by n - idx
-    {
+        terminates by n - idx {
         match idx >= n {
             true -> false,
             false ->
@@ -1493,8 +1483,7 @@ public machine test_caller_ranges_forwarding_cycles_and_negative_controls()
     )
         requires copies <= 525u64
         terminates by 525u64 - copies
-        crashes? Trap
-    {
+        crashes? Trap {
         match copies >= 512u64 {
             true -> {},
             false -> {
@@ -1526,8 +1515,7 @@ public machine test_caller_ranges_forwarding_cycles_and_negative_controls()
     )
         requires initial <= 8u64
         terminates by 8u64 - initial
-        crashes? Trap
-    {
+        crashes? Trap {
         match initial >= 8u64 {
             true -> {},
             false -> {
@@ -1580,8 +1568,7 @@ public machine test_caller_ranges_forwarding_cycles_and_negative_controls()
         r1: u64,
         r2: u64
     ) -> u64
-        requires to < 3u64
-    {
+        requires to < 3u64 {
         mutable acc: u64 = match to == 0u64 {
             true -> r0,
             false ->
@@ -1625,8 +1612,7 @@ public machine test_caller_ranges_forwarding_cycles_and_negative_controls()
         gst: @mutable |fwd|::ForwardingState
     )
         requires to < 3u64
-        crashes? Trap
-    {
+        crashes? Trap {
         mutable buf: [|fwd|::ForwardingInput; 4];
         mutable len: u64 = 0u64;
         let bit_mask: u64 = 1u64 << to;
@@ -1779,8 +1765,7 @@ machine default_sg_config(
 machine build_default_sg_catalog(
     out: @mutable [|sgb|::SgConstraintRow]
 )
-    requires out.length >= 22u64
-{
+    requires out.length >= 22u64 {
     let u: u64 = |sci|::ACCESS_USE;
     let d: u64 = |sci|::ACCESS_DEF;
     let nv: u64 = |sci|::NO_VIEW;
@@ -1818,8 +1803,7 @@ machine get_sg_reg(
     regs: @[|sgb|::SgReg],
     idx: u64
 ) -> |sgb|::SgReg
-    crashes? Trap
-{
+    crashes? Trap {
     match idx < regs.length {
         true -> regs[idx],
         false -> {
@@ -1832,8 +1816,7 @@ machine get_sg_inst(
     insts: @[|sgb|::SgInst],
     idx: u64
 ) -> |sgb|::SgInst
-    crashes? Trap
-{
+    crashes? Trap {
     match idx < insts.length {
         true -> insts[idx],
         false -> {
@@ -1844,8 +1827,7 @@ machine get_sg_inst(
 
 public machine test_scalar_graph_builder_emit_cse_sequence_and_constraints()
     satisfies SelectionConstraintsAndInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable catalog: [|sgb|::SgConstraintRow; 24];
     build_default_sg_catalog(@mutable catalog[..]);
 
@@ -2078,8 +2060,7 @@ public machine test_scalar_graph_builder_emit_cse_sequence_and_constraints()
 
 public machine test_scalar_graph_select_entry_block_params_elision_and_passes()
     satisfies SelectionConstraintsAndInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable catalog: [|sgb|::SgConstraintRow; 24];
     build_default_sg_catalog(@mutable catalog[..]);
 
@@ -2418,8 +2399,7 @@ public machine test_scalar_graph_select_entry_block_params_elision_and_passes()
 
 public machine test_wired_all_selection_constraints_and_inputs_entrypoints()
     satisfies SelectionConstraintsAndInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. selection_constraints_and_inputs.omg
     let receipt: |sci|::ValidationReceipt = |scie|::sci_build_validation_receipt(7u64, 11u64);
     assert_true(receipt.optimization_unit == 7u64 && receipt.work_schedule == 11u64);
@@ -2452,8 +2432,7 @@ machine fill_reverse_fwd_inputs(
     slot_index: u64
 )
     requires inputs.length <= 64u64 && slot_index <= inputs.length
-    terminates by inputs.length - slot_index
-{
+    terminates by inputs.length - slot_index {
     transition slot_index < inputs.length {
         false -> {},
         true -> {
@@ -2475,8 +2454,7 @@ machine record_reverse_params_loop(
     total_count: u64
 ) -> bool
     requires total_count <= 40u64 && slot_index <= total_count
-    terminates by total_count - slot_index
-{
+    terminates by total_count - slot_index {
     transition slot_index < total_count {
         false -> true,
         true -> {
@@ -2498,8 +2476,7 @@ machine fill_reverse_block_caller_edges(
     slot_index: u64
 )
     requires edges.length <= 128u64 && slot_index <= edges.length
-    terminates by edges.length - slot_index
-{
+    terminates by edges.length - slot_index {
     transition slot_index < edges.length {
         false -> {},
         true -> {
@@ -2524,8 +2501,7 @@ machine fill_reverse_block_caller_edges(
 
 public machine test_caller_ranges_forwarding_heapsort_large_inputs()
     satisfies SelectionConstraintsAndInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let word: |cr|::CallerRange = u64_range(0u64, 18446744073709551615u64);
     let byte: |cr|::CallerRange = u64_range(0u64, 255u64);
 
@@ -2603,8 +2579,7 @@ machine fill_large_caller_range_sites(
     requires count <= reached.length
     requires count < reg_ranges.length
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     match index == count {
         true -> {},
         false -> {
@@ -2694,8 +2669,7 @@ machine fill_large_caller_range_sites(
 
 public machine test_caller_ranges_large_reverse_sites_heapsort()
     satisfies SelectionConstraintsAndInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let full_u64: |cr|::CallerRange = |cr|::CallerRange {
         min_v: |cr|::s128_from_u64(0u64),
         max_v: |cr|::s128_from_u64(18446744073709551615u64)

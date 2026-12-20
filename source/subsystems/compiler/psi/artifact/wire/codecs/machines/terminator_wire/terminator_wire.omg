@@ -1131,8 +1131,7 @@ machine check_operand_path_valid(
         len: u64
     ) -> u32
         requires idx <= len, len <= |places|::PL_MAX_SEGMENTS
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx < len {
             false -> OK,
             true -> {
@@ -1392,8 +1391,7 @@ machine validate_return_claims(
     idx: u64
 ) -> u32
     requires idx <= claims.length
-    terminates by claims.length - idx
-{
+    terminates by claims.length - idx {
     transition idx < claims.length {
         false -> OK,
         true -> {
@@ -1430,8 +1428,7 @@ machine write_return_claims(
         idx: u64
     ) -> u8
         requires idx <= claims.length
-        terminates by claims.length - idx
-    {
+        terminates by claims.length - idx {
         transition idx < claims.length {
             false -> |codec|::CODEC_OK,
             true -> {

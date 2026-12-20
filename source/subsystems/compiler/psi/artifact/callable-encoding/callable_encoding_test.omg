@@ -13,25 +13,24 @@ public trait PsiCallableEncodingTests {
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_machine_declaration_roundtrip_and_validation()
     satisfies PsiCallableEncodingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let comm_a: [u8; 32] = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     let comm_b: [u8; 32] = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
     let comm_c: [u8; 32] = "cccccccccccccccccccccccccccccccc";
@@ -168,8 +167,7 @@ public machine test_machine_declaration_roundtrip_and_validation()
 
 public machine test_proof_formals_and_static_dispatch()
     satisfies PsiCallableEncodingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let formals: [|ct|::ErasedProofFormal; 2] = [
         |ct|::ErasedProofFormal {
             source_kind: |ct|::PROOF_FORMAL_VALUE_PARAM,
@@ -239,8 +237,7 @@ public machine test_proof_formals_and_static_dispatch()
 
 public machine test_evidence_reference_origins_and_lifetimes()
     satisfies PsiCallableEncodingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buf: [u8; 64];
 
     // EvidenceCallableOwner roundtrip (9 bytes) + zero-id rejection.
@@ -288,8 +285,7 @@ public machine test_evidence_reference_origins_and_lifetimes()
 
 public machine test_scalar_predicate_telescope_and_proof_rule_arities()
     satisfies PsiCallableEncodingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // ScalarPredicatePrefix without erased telescope: decl = 5.
     let plain: [u8; 4] = [5u8, 0u8, 0u8, 0u8];
     let dp: |ec|::DecodeScalarPredicatePrefixResult = |ec|::decode_scalar_predicate_prefix(@plain[..], 0u64);
@@ -385,8 +381,7 @@ machine check_layouts(
 )
     requires index <= 256
     terminates by 256 - index
-    crashes? Trap
-{
+    crashes? Trap {
     transition index < 256 {
         false -> {},
         true -> {
@@ -402,8 +397,7 @@ machine check_layouts(
 
 public machine test_wired_callable_encoding_subpackages()
     satisfies PsiCallableEncodingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. catalogs (`psi_callable_encoding_catalogs`): bounded count check
     let bounded_ok: [u8; 8] = [2u8, 0u8, 0u8, 0u8, 10u8, 11u8, 12u8, 13u8];
     let bounded_too_large: [u8; 8] = [9u8, 0u8, 0u8, 0u8, 10u8, 11u8, 12u8, 13u8];
@@ -426,8 +420,7 @@ public machine test_wired_callable_encoding_subpackages()
 
 public machine test_wired_callable_encoding_direct_modules_entrypoints()
     satisfies PsiCallableEncodingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. contracts via facade: static dispatch encode positive + zero-realization fail-closed.
     mutable buf: [u8; 128];
     mutable zero_d: [u8; 32];

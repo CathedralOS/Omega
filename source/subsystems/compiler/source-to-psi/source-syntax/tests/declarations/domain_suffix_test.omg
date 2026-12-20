@@ -19,8 +19,7 @@ public trait DomainSuffixTests {
 machine check(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match ok {
         true -> {},
         false -> {
@@ -31,8 +30,7 @@ machine check(
 
 public machine test_constraint_order_and_qualified_names()
     satisfies DomainSuffixTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "data A = |p|::T in Wrapping & |p|::N::D; use p.omg;";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -56,8 +54,7 @@ public machine test_constraint_order_and_qualified_names()
 
 public machine test_nested_type_suffixes_bind_before_borrows()
     satisfies DomainSuffixTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "machine f(x: @mutable [[T in D; 4] in E] in F) {}";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -84,8 +81,7 @@ public machine test_nested_type_suffixes_bind_before_borrows()
 
 public machine test_failed_suffixes_leave_no_stale_constraints()
     satisfies DomainSuffixTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("data A = T in D;", @mutable file) in |syntax|::ParseResult::Complete);
     match |syntax|::parse_text("data A = T in D & ;", @mutable file) {
@@ -105,8 +101,7 @@ public machine test_failed_suffixes_leave_no_stale_constraints()
 
 public machine test_domain_refinement_keeps_parent_before_written_facts()
     satisfies DomainSuffixTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "domain Packet::Open::Ready<Limit>::Verified<Key> requires self > 0;";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -146,8 +141,7 @@ public machine test_domain_refinement_keeps_parent_before_written_facts()
 
 public machine test_domain_refinement_paths_follow_nested_argument_paths()
     satisfies DomainSuffixTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "domain Packet::Open::Ready<Limits::Bytes.maximum>::Verified<Keys::Active.count>;";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -170,8 +164,7 @@ public machine test_domain_refinement_paths_follow_nested_argument_paths()
 
 public machine test_domain_refinement_keeps_carriers_in_the_parent_path()
     satisfies DomainSuffixTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("domain<Element> Element::Ready::Verified;", @mutable file) in |syntax|::ParseResult::Complete);
     check(|keywords|::lexeme_equals(@file.roots.tables.type_references.generated_names.owned_bytes[..15], "Ready::Verified"));
@@ -194,8 +187,7 @@ public machine test_domain_refinement_keeps_carriers_in_the_parent_path()
 
 public machine test_domain_predicates_share_the_file_fact_page()
     satisfies DomainSuffixTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "domain u8::Small requires self > 0, self < 9; domain u8::Other requires self in Small; machine main() {}";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -223,8 +215,7 @@ public machine test_domain_predicates_share_the_file_fact_page()
 
 public machine test_contextual_domain_after_a_fact_separator()
     satisfies DomainSuffixTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "domain u8::A requires self > 0; domain(self); domain == 1; domain u8::B requires self >= 1";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -239,8 +230,7 @@ public machine test_contextual_domain_after_a_fact_separator()
 
 public machine test_bracketed_domain_labels_preserve_target_bounds()
     satisfies DomainSuffixTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "domain [[[[u8; 31]]; 3]]::Live requires self[0][0][0][0] > 0; domain<Element> [Element]::View;";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -281,8 +271,7 @@ public machine test_bracketed_domain_labels_preserve_target_bounds()
 
 public machine test_domain_target_label_commits_only_when_the_member_fits()
     satisfies DomainSuffixTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "[[u8; 31]]::Live;";
     let expected: @[u8] = "[[u8; N]]::Live";
@@ -320,8 +309,7 @@ public machine test_domain_target_label_commits_only_when_the_member_fits()
 
 public machine test_array_domain_paths_and_failed_target_cleanup()
     satisfies DomainSuffixTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("domain [Packet /* gap */ :: Header]::Valid;", @mutable file) in |syntax|::ParseResult::Complete);
     check(|keywords|::lexeme_equals(@file.roots.tables.type_references.generated_names.owned_bytes[..23], "[Packet::Header]::Valid"));
@@ -333,8 +321,7 @@ public machine test_array_domain_paths_and_failed_target_cleanup()
 
 public machine test_domain_selections_retain_arguments_alongside_predicates()
     satisfies DomainSuffixTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "domain T::Owned satisfies ProgressProfile dropped by Release::drop<X> requires self > 0 access |layout|::IssuedByAny<2, [|reflect|::callable(A::f), |reflect|::callable(B::g)]>;";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -363,8 +350,7 @@ public machine test_domain_selections_retain_arguments_alongside_predicates()
 
 public machine test_invalid_policy_rewinds_cleanup_and_facts()
     satisfies DomainSuffixTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("domain Buffer::Ready dropped by release requires self > 0 access Policy<Key, acquire::<Buffer>(), 1 + >;", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.count == 0 && file.roots.clauses.fact_count == 0);
@@ -376,8 +362,7 @@ public machine test_invalid_policy_rewinds_cleanup_and_facts()
 
 public machine test_domain_clauses_follow_the_declaration_head()
     satisfies DomainSuffixTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("domain T::D satisfies Unknown;", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("domain T::D satisfies ProgressProfile satisfies ProgressProfile;", @mutable file) in |syntax|::ParseResult::Parse);

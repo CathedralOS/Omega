@@ -103,8 +103,7 @@ machine records_on_page(
     found: bool
 ) -> bool
     requires index <= count && count <= roots.items.length
-    terminates by count - index
-{
+    terminates by count - index {
     transition {
         index == count -> found,
         _ -> {
@@ -147,8 +146,7 @@ machine additional(
     index: u64,
     count: u64
 ) -> bool
-    requires index <= count
-{
+    requires index <= count {
     let additional_pages: @[|batch|::ParsedSource] = |run|::Run::as_slice::<|batch|::ParsedSource in |page_slabs|::ParsedSlabMemory, |batch|::ParsedSource>(@slabs.additional);
     let additional_bindings: @[|resolver|::ResolvedPage] = |run|::Run::as_slice::<|resolver|::ResolvedPage in |page_slabs|::ResolvedSlabMemory, |resolver|::ResolvedPage>(@slabs.additional_bindings);
     let typed_pages: @[|typing|::TypedPage] = |run|::Run::as_slice::<|typing|::TypedPage in |page_slabs|::TypedSlabMemory, |typing|::TypedPage>(@slabs.typed_pages);
@@ -163,8 +161,7 @@ machine additional_loop(
     count: u64
 ) -> bool
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     transition {
         index == count -> true,
         index >= additional_pages.length || index >= additional_bindings.length || index + 1 >= typed_pages.length -> false,

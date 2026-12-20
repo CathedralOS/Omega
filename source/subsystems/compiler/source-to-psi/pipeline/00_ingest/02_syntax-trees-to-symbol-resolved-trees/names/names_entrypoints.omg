@@ -133,8 +133,7 @@ public machine names_dp_finalize_slices(
     scratch: @mutable [|dp|::DomainProjectionEdge]
 )
     requires len <= edges.length && len <= scratch.length
-    reaches none
-{
+    reaches none {
     |dp|::dp_finalize_slices(edges, len, scratch);
 }
 
@@ -145,8 +144,7 @@ public machine names_dp_range_for_domain_slice(
 ) -> |dp|::DomainRange
     requires len <= edges.length
     ensures result.start <= result.end && result.end <= len
-    reaches none
-{
+    reaches none {
     |dp|::dp_range_for_domain_slice(edges, len, domain)
 }
 
@@ -157,8 +155,7 @@ public machine names_dp_check_exact_single_publisher_slice(
     prior_first: |dp|::SymKey
 ) -> |dp|::SinglePublisherVerdict
     requires len <= edges.length
-    reaches none
-{
+    reaches none {
     |dp|::dp_check_exact_single_publisher_slice(edges, len, domain, prior_first)
 }
 
@@ -172,8 +169,7 @@ public machine names_ts_insert_slice(
 ) -> |ts|::TemplateSubjectInsertResult
     requires len <= rows.length
     ensures result.new_len <= rows.length
-    reaches none
-{
+    reaches none {
     |ts|::ts_insert_slice(rows, len, pool, name_start, name_len, subject)
 }
 
@@ -184,8 +180,7 @@ public machine names_ts_get_slice(
     query: @[u8]
 ) -> |ts|::TemplateSubjectLookup
     requires len <= rows.length
-    reaches none
-{
+    reaches none {
     |ts|::ts_get_slice(rows, len, pool, query)
 }
 
@@ -197,7 +192,6 @@ public machine names_ts_finalize_slices(
 ) -> u64
     requires len <= rows.length && len <= scratch.length
     ensures result <= len
-    reaches none
-{
+    reaches none {
     |ts|::ts_finalize_slices(rows, len, pool, scratch)
 }

@@ -93,8 +93,7 @@ machine hash_bool_dep_params_loop(
     requires start <= param_pool.length
     requires len <= param_pool.length - start
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx >= len {
         true -> true,
         false -> {
@@ -130,8 +129,7 @@ machine hash_portable_field_steps_loop(
     requires start <= field_steps.length
     requires len <= field_steps.length - start
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx >= len {
         true -> true,
         false -> {
@@ -192,8 +190,7 @@ machine hash_portable_entries_loop(
 ) -> bool
     requires len <= entries.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx >= len {
         true -> true,
         false -> {
@@ -214,8 +211,7 @@ public machine commit_published_write_frame(
     field_steps: @[PortableFieldStep],
     text_pool: @[u8]
 ) -> CommitmentResult
-    requires entries_len <= entries.length
-{
+    requires entries_len <= entries.length {
     mutable zero: [u8; 32];
     |dde|::dde_init(enc, @DOMAIN_PUBLISHED_WRITE_FRAME_V1[..]);
     |dde|::dde_raw(enc, @base[..]);
@@ -245,8 +241,7 @@ machine hash_portable_mappings_loop(
 ) -> bool
     requires len <= mappings.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx >= len {
         true -> true,
         false -> {
@@ -305,8 +300,7 @@ public machine hash_portable_write_frame_dependency(
     text_pool: @[u8]
 ) -> bool
     requires concrete_len <= concrete.length
-    requires mappings_len <= mappings.length
-{
+    requires mappings_len <= mappings.length {
     transition !is_some {
         true -> {
             |dde|::dde_byte(enc, 0u8);
@@ -334,8 +328,7 @@ machine check_portable_mapping_binders_loop(
 ) -> bool
     requires len <= mappings.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx >= len {
         true -> true,
         false -> {
@@ -367,8 +360,7 @@ public machine template_contract_commitment(
     text_pool: @[u8]
 ) -> CommitmentResult
     requires wf_concrete_len <= wf_concrete.length
-    requires wf_mappings_len <= wf_mappings.length
-{
+    requires wf_mappings_len <= wf_mappings.length {
     mutable zero: [u8; 32];
     let v0: u8 = validate_bool_dep_slice(suspension, param_pool, parameter_count);
     transition v0 != COMMIT_OK {

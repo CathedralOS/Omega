@@ -10,16 +10,14 @@ public trait AllocationTrafficTests {
 public data AllocationTrafficTestFn = machine() crashes? Trap;
 
 public machine run_allocation_traffic_test<const Test: AllocationTrafficTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_ok(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -41,8 +39,7 @@ machine simulate_plan(
 ) -> |sch|::TrafficCount
     requires requests.length >= 4u64 && idx <= 4u64 && stores <= 16u64 && reloads <= 16u64
     ensures result.stores <= 32u64 && result.reloads <= 32u64
-    terminates by 4u64 - idx
-{
+    terminates by 4u64 - idx {
     let dirty_val: u64 = match has_carried && carried_dirty {
         true -> 1u64,
         false -> 0u64
@@ -124,8 +121,7 @@ machine exhaustive_oracle_4(
     best_reloads: u64
 ) -> |sch|::TrafficCount
     requires requests.length >= 4u64 && plan <= 81u64 && best_stores <= 32u64 && best_reloads <= 32u64
-    terminates by 81u64 - plan
-{
+    terminates by 81u64 - plan {
     transition plan < 81u64 {
         false -> |sch|::TrafficCount { stores: best_stores, reloads: best_reloads },
         true -> {
@@ -146,8 +142,7 @@ machine exhaustive_oracle_4(
 
 public machine test_spill_traffic_dp_and_exhaustive_oracle()
     satisfies AllocationTrafficTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Dirty write-back + reload hit: W0 R0 saves both store-on-reload and reload -> optimum (1, 0) vs model (1, 1).
     let wr: [|sch|::SpillRequest; 2] = [
         |sch|::SpillRequest { slot: 0u32, writes: true },
@@ -185,8 +180,7 @@ public machine test_spill_traffic_dp_and_exhaustive_oracle()
         pattern: u64
     ) -> bool
         requires pattern <= 256u64
-        terminates by 256u64 - pattern
-    {
+        terminates by 256u64 - pattern {
         transition pattern < 256u64 {
             false -> true,
             true -> {
@@ -221,8 +215,7 @@ public machine test_spill_traffic_dp_and_exhaustive_oracle()
 
 public machine test_block_traffic_and_indirect_spill_cost()
     satisfies AllocationTrafficTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Mirrors `calls_break_carry_and_nonspill_slots_only_contribute_frame_bytes`.
     let b1: [|sc|::TrafficInstructionRow; 4] = [
         |sc|::TrafficInstructionRow {
@@ -317,8 +310,7 @@ public machine test_block_traffic_and_indirect_spill_cost()
 
 public machine test_initial_copies_csr_copy_metrics_spill_slots_and_recovery_counts()
     satisfies AllocationTrafficTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Multi-function CSR with unsorted initial copy IDs, empty middle function, and non-copies.
     // Fn 0: insts [0..3) -> IDs [9 (CopyI64), 4 (Call), 3 (CopyF64)] -> sorted copies [3, 9].
     // Fn 1: insts [3..3) -> empty -> [].
@@ -417,8 +409,7 @@ public machine test_initial_copies_csr_copy_metrics_spill_slots_and_recovery_cou
 
 public machine test_traffic_entrypoints_wiring()
     satisfies AllocationTrafficTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_ok(|tr|::traffic_is_direct_frame_access(|sc|::INST_LOAD64_FRAME));
     require_ok(!|tr|::traffic_is_direct_frame_access(|sc|::INST_OTHER));
 
@@ -442,8 +433,7 @@ machine fill_280_spill_rows(
     i: u64
 )
     requires rows.length == 280u64 && reqs.length == 280u64 && i <= 280u64
-    terminates by 280u64 - i
-{
+    terminates by 280u64 - i {
     transition i < 280u64 {
         false -> {},
         true -> {
@@ -469,8 +459,7 @@ machine fill_280_spill_rows(
 
 public machine test_spill_traffic_and_schedule_beyond_256()
     satisfies AllocationTrafficTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 280 alternating store/load requests to slot 0 (exceeding old 256-request cap).
     mutable rows: [|sc|::TrafficInstructionRow; 280];
     mutable reqs: [|sch|::SpillRequest; 280];

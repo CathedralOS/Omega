@@ -161,8 +161,7 @@ machine occupied_regions_valid_loop(
     region_index: u64
 ) -> bool
     requires region_index <= occupied_regions.length
-    terminates by (occupied_regions.length - region_index) -> |nat|::Nat::Descending
-{
+    terminates by (occupied_regions.length - region_index) -> |nat|::Nat::Descending {
     transition region_index >= occupied_regions.length {
         true -> true,
         false -> {
@@ -182,8 +181,7 @@ machine slot_overlaps_occupied_loop(
     region_index: u64
 ) -> bool
     requires region_index <= occupied_regions.length
-    terminates by (occupied_regions.length - region_index) -> |nat|::Nat::Descending
-{
+    terminates by (occupied_regions.length - region_index) -> |nat|::Nat::Descending {
     transition region_index >= occupied_regions.length {
         true -> {
             false
@@ -209,8 +207,7 @@ machine check_slot_against_prior_loop(
 ) -> u64
     requires prior_limit <= slots.length
     requires prior_slot_index <= prior_limit
-    terminates by (prior_limit - prior_slot_index) -> |nat|::Nat::Descending
-{
+    terminates by (prior_limit - prior_slot_index) -> |nat|::Nat::Descending {
     transition prior_slot_index >= prior_limit {
         true -> {
             CALLBACK_LAYOUT_ACCEPTED
@@ -244,8 +241,7 @@ machine validate_callback_slots_loop(
     slot_index: u64
 ) -> u64
     requires slot_index <= slots.length
-    terminates by (slots.length - slot_index) -> |nat|::Nat::Descending
-{
+    terminates by (slots.length - slot_index) -> |nat|::Nat::Descending {
     transition slot_index >= slots.length {
         true -> {
             CALLBACK_LAYOUT_ACCEPTED
@@ -296,8 +292,7 @@ machine has_duplicate_native_parameter_from(
 ) -> bool
     requires outer_index < formals.length
     requires inner_index <= formals.length
-    terminates by (formals.length - inner_index) -> |nat|::Nat::Descending
-{
+    terminates by (formals.length - inner_index) -> |nat|::Nat::Descending {
     transition inner_index >= formals.length {
         true -> {
             false
@@ -322,8 +317,7 @@ machine has_duplicate_native_parameter(
     outer_index: u64
 ) -> bool
     requires outer_index <= formals.length
-    terminates by (formals.length - outer_index) -> |nat|::Nat::Descending
-{
+    terminates by (formals.length - outer_index) -> |nat|::Nat::Descending {
     transition outer_index >= formals.length {
         true -> {
             false
@@ -408,8 +402,7 @@ machine lower_bound_bit_range_start(
     query_start_bit: u64
 ) -> u64
     requires range_count <= ranges.length
-    ensures result <= range_count
-{
+    ensures result <= range_count {
     search_span(ranges, range_count, query_start_bit, 0u64, range_count)
 
     machine search_span(
@@ -421,8 +414,7 @@ machine lower_bound_bit_range_start(
     ) -> u64
         requires limit_count <= rows.length && low_index <= limit_count && span_length <= limit_count - low_index
         ensures result <= limit_count
-        terminates by span_length
-    {
+        terminates by span_length {
         transition span_length > 0u64 {
             false -> low_index,
             true -> {
@@ -454,8 +446,7 @@ machine bit_ranges_valid_disjoint_sorted(
     idx: u64
 ) -> bool
     requires range_count <= ranges.length && idx <= range_count
-    terminates by range_count - idx
-{
+    terminates by range_count - idx {
     transition idx >= range_count {
         true -> true,
         false -> {
@@ -488,8 +479,7 @@ public machine insert_disjoint_bit_range_sorted(
     end_bit: u64
 ) -> SortedBitRangeInsertResult
     requires range_count <= ranges.length
-    ensures result.range_count <= ranges.length
-{
+    ensures result.range_count <= ranges.length {
     match start_bit >= end_bit || !bit_ranges_valid_disjoint_sorted(@ranges[..], range_count, 0u64) {
         true -> SortedBitRangeInsertResult { overlapped: true, range_count: range_count },
         false -> {
@@ -529,8 +519,7 @@ public machine insert_disjoint_bit_range_sorted(
         insert_index: u64
     )
         requires write_index < rows.length && insert_index <= write_index
-        terminates by write_index - insert_index
-    {
+        terminates by write_index - insert_index {
         transition write_index > insert_index {
             false -> {},
             true -> {

@@ -102,8 +102,7 @@ machine scan_extents_step(
     extent_state: ExtentState
 ) -> ExtentState
     requires loc_index <= locs.length
-    terminates by locs.length - loc_index
-{
+    terminates by locs.length - loc_index {
     match extent_state.status == SWITCH_OK && loc_index < locs.length {
         false -> extent_state,
         true -> {
@@ -164,8 +163,7 @@ machine emit_piece_transfers_step(
 ) -> EmitTransfersResult
     requires base_offset <= U32_MAX && byte_count <= U32_MAX - base_offset && copied <= byte_count
     requires base_offset + byte_count <= U32_MAX - 8u64
-    terminates by byte_count - copied
-{
+    terminates by byte_count - copied {
     match copied < byte_count {
         false -> EmitTransfersResult { ok: true, count: emitted },
         true -> {
@@ -201,8 +199,7 @@ machine emit_all_transfers_step(
     emitted: u64
 ) -> EmitTransfersResult
     requires loc_index <= locs.length
-    terminates by locs.length - loc_index
-{
+    terminates by locs.length - loc_index {
     match loc_index < locs.length {
         false -> EmitTransfersResult { ok: true, count: emitted },
         true -> {

@@ -70,8 +70,7 @@ public EfiMemoryMapSnapshotAcquiredAccess satisfies |layout|::AccessPolicy {
     machine plan(
         schema: |reflect|::TypeSchema
     ) -> |layout|::AccessPlan
-        reaches none
-    {
+        reaches none {
         |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [|reflect|::callable(acquire_memory_map)] })
     }
 }
@@ -82,8 +81,7 @@ public EfiMemoryMapSnapshotFinalizedAccess satisfies |layout|::AccessPolicy {
     machine plan(
         schema: |reflect|::TypeSchema
     ) -> |layout|::AccessPlan
-        reaches none
-    {
+        reaches none {
         |access|::new_plan(
             @schema,
             |layout|::Issuance::Only {
@@ -102,8 +100,7 @@ public EfiBootSessionExitRetryAccess satisfies |layout|::AccessPolicy {
     machine plan(
         schema: |reflect|::TypeSchema
     ) -> |layout|::AccessPlan
-        reaches none
-    {
+        reaches none {
         |access|::new_plan(
             @schema,
             |layout|::Issuance::Only {
@@ -124,8 +121,7 @@ public EfiBootSessionMemoryAllocationAccess satisfies |layout|::AccessPolicy {
     machine plan(
         schema: |reflect|::TypeSchema
     ) -> |layout|::AccessPlan
-        reaches none
-    {
+        reaches none {
         |access|::new_plan(
             @schema,
             |layout|::Issuance::Only {
@@ -144,8 +140,7 @@ public BootServicesExitedAccess satisfies |layout|::AccessPolicy {
     machine plan(
         schema: |reflect|::TypeSchema
     ) -> |layout|::AccessPlan
-        reaches none
-    {
+        reaches none {
         |access|::new_plan(
             @schema,
             |layout|::Issuance::Only {
@@ -164,8 +159,7 @@ public EfiRuntimeServicesPhysicalAccess satisfies |layout|::AccessPolicy {
     machine plan(
         schema: |reflect|::TypeSchema
     ) -> |layout|::AccessPlan
-        reaches none
-    {
+        reaches none {
         |access|::new_plan(
             @schema,
             |layout|::Issuance::Only {
@@ -184,8 +178,7 @@ public EfiRuntimeServicesVirtualAccess satisfies |layout|::AccessPolicy {
     machine plan(
         schema: |reflect|::TypeSchema
     ) -> |layout|::AccessPlan
-        reaches none
-    {
+        reaches none {
         |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [|reflect|::callable(set_virtual_address_map)] })
     }
 }
@@ -217,16 +210,14 @@ public data SetVirtualAddressMapOutcome {
 public machine active_memory_allocation<'p>(
     session: @'p |session|::EfiBootSession in |session|::EfiBootSession::Active
 ) -> @'p |session|::EfiBootSession in MemoryAllocation
-    reaches none
-{
+    reaches none {
     session as - |session|::EfiBootSession::Active + MemoryAllocation
 }
 
 public machine retry_memory_allocation<'p>(
     session: @'p |session|::EfiBootSession in ExitRetry
 ) -> @'p |session|::EfiBootSession in MemoryAllocation
-    reaches none
-{
+    reaches none {
     session as - ExitRetry + MemoryAllocation
 }
 
@@ -236,8 +227,7 @@ public machine memory_map_descriptor_count(
     snapshot: @EfiMemoryMapSnapshot in EfiMemoryMapSnapshot::Finalized
 ) -> u64
     reaches none
-    ensures result == snapshot.map_size / snapshot.descriptor_size
-{
+    ensures result == snapshot.map_size / snapshot.descriptor_size {
     snapshot.map_size / snapshot.descriptor_size
 }
 
@@ -247,16 +237,14 @@ public machine memory_map_descriptor_offset(
 ) -> u64
     requires descriptor_index < snapshot.map_size / snapshot.descriptor_size
     ensures embed(result) == embed(descriptor_index) * embed(snapshot.descriptor_size)
-    reaches none
-{
+    reaches none {
     descriptor_index * snapshot.descriptor_size
 }
 
 public machine retire_memory_map_snapshot(
     snapshot: EfiMemoryMapSnapshot in EfiMemoryMapSnapshot::Acquired
 )
-    reaches none
-{
+    reaches none {
     let raw: EfiMemoryMapSnapshot = snapshot as - EfiMemoryMapSnapshot::Acquired;
     let {
         buffer_base,
@@ -277,8 +265,7 @@ public machine retire_memory_map_snapshot(
 public machine retire_finalized_memory_map_snapshot(
     snapshot: EfiMemoryMapSnapshot in EfiMemoryMapSnapshot::Finalized
 )
-    reaches none
-{
+    reaches none {
     let raw: EfiMemoryMapSnapshot = snapshot as - EfiMemoryMapSnapshot::Finalized;
     let {
         buffer_base,
@@ -305,8 +292,7 @@ public machine acquire_memory_map<'p>(
     buffer_capacity: u64
 ) -> MemoryMapAcquireOutcome
     requires buffer_capacity > 0u64
-    reaches |boot|::UefiBootServices
-{
+    reaches |boot|::UefiBootServices {
     let _handle: u64 = session.image_handle;
     mutable map_size: u64 = buffer_capacity;
     mutable map_key: u64 = 0u64;
@@ -358,8 +344,7 @@ public machine exit_boot_services(
     table: @|tables|::EfiBootServicesTable in |table_views|::EfiBootServicesFirmwareTable & |table_views|::EfiBootServicesTableProvenance,
     snapshot: EfiMemoryMapSnapshot in EfiMemoryMapSnapshot::Acquired
 ) -> ExitBootServicesOutcome
-    reaches |boot|::UefiBootServices
-{
+    reaches |boot|::UefiBootServices {
     let raw_session: |session|::EfiBootSession = session as - |session|::EfiBootSession::Active;
     let { image_handle } = raw_session;
     let raw_snapshot: EfiMemoryMapSnapshot = snapshot as - EfiMemoryMapSnapshot::Acquired;
@@ -407,8 +392,7 @@ public machine retry_exit_boot_services(
     table: @|tables|::EfiBootServicesTable in |table_views|::EfiBootServicesFirmwareTable & |table_views|::EfiBootServicesTableProvenance,
     snapshot: EfiMemoryMapSnapshot in EfiMemoryMapSnapshot::Acquired
 ) -> ExitBootServicesOutcome
-    reaches |boot|::UefiBootServices
-{
+    reaches |boot|::UefiBootServices {
     let raw_session: |session|::EfiBootSession = session as - ExitRetry;
     let { image_handle } = raw_session;
     let raw_snapshot: EfiMemoryMapSnapshot = snapshot as - EfiMemoryMapSnapshot::Acquired;
@@ -461,8 +445,7 @@ public machine get_memory_map<'p>(
     descriptor_size: @mutable u64,
     descriptor_version: @mutable u32
 ) -> u64
-    reaches |boot|::UefiBootServices
-{
+    reaches |boot|::UefiBootServices {
     let _handle: u64 = session.image_handle;
     |boot|::UefiBootServices::get_memory_map(table, map_size, map, key, descriptor_size, descriptor_version)
 }
@@ -475,8 +458,7 @@ public machine allocate_pages<'p>(
     pages: u64,
     memory: @mutable u64
 ) -> u64
-    reaches |boot|::UefiBootServices
-{
+    reaches |boot|::UefiBootServices {
     let _handle: u64 = session.image_handle;
     |boot|::UefiBootServices::allocate_pages(table, allocate_type, memory_type, pages, memory)
 }
@@ -487,8 +469,7 @@ public machine free_pages<'p>(
     memory: u64,
     pages: u64
 ) -> u64
-    reaches |boot|::UefiBootServices
-{
+    reaches |boot|::UefiBootServices {
     let _handle: u64 = session.image_handle;
     |boot|::UefiBootServices::free_pages(table, memory, pages)
 }
@@ -500,8 +481,7 @@ public machine allocate_pool<'p>(
     size: u64,
     buffer: @mutable u64
 ) -> u64
-    reaches |boot|::UefiBootServices
-{
+    reaches |boot|::UefiBootServices {
     let _handle: u64 = session.image_handle;
     |boot|::UefiBootServices::allocate_pool(table, pool_type, size, buffer)
 }
@@ -511,8 +491,7 @@ public machine free_pool<'p>(
     table: @'p |tables|::EfiBootServicesTable in |table_views|::EfiBootServicesFirmwareTable & |table_views|::EfiBootServicesTableProvenance,
     buffer: u64
 ) -> u64
-    reaches |boot|::UefiBootServices
-{
+    reaches |boot|::UefiBootServices {
     let _handle: u64 = session.image_handle;
     |boot|::UefiBootServices::free_pool(table, buffer)
 }
@@ -549,8 +528,7 @@ public machine claim_post_exit_ram_extent<'e, 'm>(
     reaches none
     invokes EfiPostExitRamProvider
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     EfiPostExitRamProvider::claim_ram_extent(exited, snapshot, descriptor_index) as + |extent|::Extent::Granted + EfiPostExitRam
 }
 
@@ -591,16 +569,14 @@ public machine post_exit_system_table<'r>(
     runtime: @'r |session|::EfiRuntimeServicesSession in PhysicalMode,
     system_table: @'r |tables|::EfiSystemTable in |session|::FirmwareArrival
 ) -> EfiPostExitSystemTable<'r>
-    reaches none
-{
+    reaches none {
     EfiPostExitSystemTable { runtime: runtime, system_table: system_table }
 }
 
 public machine post_exit_system_table_runtime_services<'v, 'r>(
     view: @'v EfiPostExitSystemTable<'r>
 ) -> u64
-    reaches none
-{
+    reaches none {
     let _h: u64 = view.runtime.image_handle;
     view.system_table.runtime_services
 }
@@ -614,8 +590,7 @@ public machine post_exit_runtime_services_extent<'r, 'st>(
     reaches none
     invokes EfiPostExitRuntimeExtents
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     EfiPostExitRuntimeExtents::runtime_services_extent(runtime, system_table) as + |extent|::Extent::Granted + EfiPostExitRuntimeServicesTableExtent
 }
 
@@ -645,8 +620,7 @@ public machine set_virtual_address_map(
 ) -> SetVirtualAddressMapOutcome
     reaches |boot|::UefiRuntimeServices
     invokes |layout|::ResourceProfileSupply<|table_views|::EfiFirmwareTableRole>
-    invokes EfiPostExitRuntimeExtents
-{
+    invokes EfiPostExitRuntimeExtents {
     let raw_runtime: |session|::EfiRuntimeServicesSession = runtime as - PhysicalMode;
     let { image_handle } = raw_runtime;
     let status: u64 = invoke_relocation(@rt_extent, memory_map_size, descriptor_size, descriptor_version, virtual_map);
@@ -677,8 +651,7 @@ public machine set_virtual_address_map(
 public machine retire_virtual_runtime_session(
     virtual_session: |session|::EfiRuntimeServicesVirtual in VirtualMapped
 )
-    reaches none
-{
+    reaches none {
     let raw: |session|::EfiRuntimeServicesVirtual = virtual_session as - VirtualMapped;
     let { image_handle } = raw;
     let _h: u64 = image_handle;

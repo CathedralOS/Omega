@@ -21,8 +21,7 @@ machine is_strictly_ascending_u64(
     requires len <= xs.length
     requires len >= 2u64
     requires idx <= len - 1u64
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx < len - 1u64 {
         false -> true,
         true ->
@@ -40,8 +39,7 @@ machine sift_down_u64(
 )
     reaches none
     requires heap_size <= values.length && root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -78,8 +76,7 @@ machine build_heap_u64(
 )
     reaches none
     requires len <= values.length && remaining <= len
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         false -> {},
         true -> {
@@ -96,8 +93,7 @@ machine drain_heap_u64(
 )
     reaches none
     requires heap_size <= values.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     transition heap_size > 1u64 {
         false -> {},
         true -> {
@@ -116,8 +112,7 @@ machine heapsort_u64(
     len: u64
 )
     reaches none
-    requires len <= xs.length
-{
+    requires len <= xs.length {
     match len <= 1u64 {
         true -> {},
         false -> {
@@ -136,8 +131,7 @@ machine has_adjacent_dup_u64(
     requires len <= xs.length
     requires len >= 2u64
     requires idx <= len - 1u64
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx < len - 1u64 {
         false -> false,
         true ->
@@ -158,8 +152,7 @@ machine copy_u64(
     requires len <= src.length
     requires len <= dst.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx < len {
         true -> {
             dst[idx] = src[idx];
@@ -180,8 +173,7 @@ public machine check_unique_requirement_ids(
     scratch: @mutable [u64]
 ) -> UniquenessResult
     reaches none
-    requires ids.length <= scratch.length
-{
+    requires ids.length <= scratch.length {
     let n: u64 = ids.length;
     match n <= 1u64 {
         true -> UniquenessResult { status: DECL_OK, fast_path: true },
@@ -208,8 +200,7 @@ public machine build_sorted_requirement_table(
     sorted_out: @mutable [u64]
 ) -> bool
     reaches none
-    requires decl_reqs.length <= sorted_out.length
-{
+    requires decl_reqs.length <= sorted_out.length {
     let n: u64 = decl_reqs.length;
     copy_u64(decl_reqs, sorted_out, n, 0u64);
     match n <= 1u64 {
@@ -233,8 +224,7 @@ machine is_non_decreasing_u64(
     reaches none
     requires len <= xs.length
     requires idx >= 1u64 && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         false -> true,
         true ->
@@ -251,8 +241,7 @@ machine contains_requirement_id_sorted(
     target: u64
 ) -> bool
     reaches none
-    requires len <= sorted_reqs.length
-{
+    requires len <= sorted_reqs.length {
     match len == 0u64 {
         true -> false,
         false -> {
@@ -297,8 +286,7 @@ machine contains_requirement_id_sorted(
         reaches none
         requires lo <= xs.length
         requires span <= xs.length - lo
-        terminates by span
-    {
+        terminates by span {
         match span == 0u64 {
             true -> false,
             false -> {
@@ -331,8 +319,7 @@ public machine contains_requirement_id(
     target: u64
 ) -> bool
     reaches none
-    requires len <= sorted_reqs.length
-{
+    requires len <= sorted_reqs.length {
     match len == 0u64 {
         true -> false,
         false ->
@@ -351,8 +338,7 @@ public machine verify_evidence_requirements_present(
     decl_len: u64
 ) -> u8
     reaches none
-    requires decl_len <= sorted_decl_reqs.length
-{
+    requires decl_len <= sorted_decl_reqs.length {
     match decl_len > 1u64 && !is_non_decreasing_u64(sorted_decl_reqs, decl_len, 1u64) {
         true -> DECL_ERR_MISSING,
         false -> check_loop(evidence_reqs, sorted_decl_reqs, decl_len, 0u64)
@@ -367,8 +353,7 @@ public machine verify_evidence_requirements_present(
         reaches none
         requires decl_len <= decl.length
         requires idx <= ev.length
-        terminates by ev.length - idx
-    {
+        terminates by ev.length - idx {
         match idx < ev.length {
             false -> DECL_OK,
             true ->

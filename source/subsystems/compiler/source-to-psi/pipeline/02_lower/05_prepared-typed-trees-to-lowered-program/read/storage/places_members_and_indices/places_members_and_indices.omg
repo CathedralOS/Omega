@@ -123,7 +123,6 @@ public machine collect_record_set_ids_ascending(
     words: @[u64],
     out_ids: @mutable [u64]
 ) -> u64
-    ensures result <= out_ids.length
-{
+    ensures result <= out_ids.length {
     |vi|::collect_record_set_ids_ascending(set, words, out_ids)
 }

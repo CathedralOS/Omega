@@ -119,8 +119,7 @@ machine encode_reach_services_slice_loop(
     max_id: u64
 ) -> u64
     requires idx <= service_lens.length
-    terminates by service_lens.length - idx
-{
+    terminates by service_lens.length - idx {
     transition (idx < service_lens.length) {
         true -> {
             let slen: u64 = service_lens[idx];

@@ -91,8 +91,7 @@ machine check_machine_alignment_loop(
     requires selected_machines.length == range_machines.length
     requires selected_machines.length == home_machines.length
     requires idx <= selected_machines.length
-    terminates by selected_machines.length - idx
-{
+    terminates by selected_machines.length - idx {
     transition idx < selected_machines.length {
         false ->
             InvariantOutcome {
@@ -156,8 +155,7 @@ machine first_set_bit_u64_loop(
     bit: u32
 ) -> u32
     requires bit <= 64u32
-    terminates by 64u32 - bit
-{
+    terminates by 64u32 - bit {
     transition bit < 64u32 {
         false -> NO_SHARED_UNIT,
         true -> {
@@ -198,8 +196,7 @@ machine clear_assigned_loop(
     idx: u64
 )
     requires idx <= assigned.length
-    terminates by assigned.length - idx
-{
+    terminates by assigned.length - idx {
     transition idx < assigned.length {
         false -> {},
         true -> {
@@ -216,8 +213,7 @@ machine record_homes_loop(
     idx: u64
 ) -> InvariantOutcome
     requires idx <= assignments.length
-    terminates by assignments.length - idx
-{
+    terminates by assignments.length - idx {
     transition idx < assignments.length {
         false ->
             InvariantOutcome {
@@ -281,8 +277,7 @@ machine check_live_ranges_assigned_loop(
     idx: u64
 ) -> InvariantOutcome
     requires idx <= ranges.length
-    terminates by ranges.length - idx
-{
+    terminates by ranges.length - idx {
     transition idx < ranges.length {
         false ->
             InvariantOutcome {
@@ -321,8 +316,7 @@ machine check_interference_edges_loop(
     idx: u64
 ) -> InvariantOutcome
     requires idx <= edges.length
-    terminates by edges.length - idx
-{
+    terminates by edges.length - idx {
     transition idx < edges.length {
         false ->
             InvariantOutcome {
@@ -414,8 +408,7 @@ machine contains_u32_loop(
     idx: u64
 ) -> bool
     requires idx <= items.length
-    terminates by items.length - idx
-{
+    terminates by items.length - idx {
     transition idx < items.length {
         false -> false,
         true ->
@@ -435,8 +428,7 @@ machine find_inst_pos_loop(
 ) -> u64
     requires base <= idx && idx <= end && end <= insts.length
     ensures base <= result && result <= end
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx < end {
         false -> end,
         true ->
@@ -461,8 +453,7 @@ machine scan_block_reverse_loop(
     victim_boundaries: @[u32]
 ) -> BlockScanOutcome
     requires base <= end && end <= insts.length
-    terminates by end - base
-{
+    terminates by end - base {
     transition end > base {
         false -> BlockScanOutcome { kind: 2u8, clobbering_inst: 0u32 },
         true -> {
@@ -485,8 +476,7 @@ machine clear_bools_loop(
     idx: u64
 )
     requires idx <= buf.length
-    terminates by buf.length - idx
-{
+    terminates by buf.length - idx {
     transition idx < buf.length {
         false -> {},
         true -> {
@@ -511,8 +501,7 @@ machine push_preds_loop(
 ) -> PushPredsResult
     requires edge_end <= pred_edges.length && edge_idx <= edge_end && sp <= worklist.length
     ensures result.new_sp <= worklist.length
-    terminates by edge_end - edge_idx
-{
+    terminates by edge_end - edge_idx {
     transition edge_idx < edge_end {
         false -> PushPredsResult { ok: true, new_sp: sp },
         true -> {
@@ -551,8 +540,7 @@ machine walk_preds_loop(
     steps_remaining: u64
 ) -> InvariantOutcome
     requires sp <= worklist.length
-    terminates by steps_remaining
-{
+    terminates by steps_remaining {
     transition sp > 0u64 && steps_remaining > 0u64 {
         false ->
             InvariantOutcome {
@@ -731,8 +719,7 @@ machine verify_reloads_loop(
     idx: u64
 ) -> InvariantOutcome
     requires idx <= victim_reloads.length
-    terminates by victim_reloads.length - idx
-{
+    terminates by victim_reloads.length - idx {
     transition idx < victim_reloads.length {
         false ->
             InvariantOutcome {
@@ -973,8 +960,7 @@ machine scan_frame_slots_loop(
     st: SortedScanState
 ) -> SortedScanState
     requires idx <= slots.length
-    terminates by slots.length - idx
-{
+    terminates by slots.length - idx {
     transition idx < slots.length {
         false -> st,
         true -> {
@@ -1110,8 +1096,7 @@ machine check_unsorted_pair_inner_loop(
     j: u64
 ) -> InvariantOutcome
     requires i < slots.length && j <= slots.length
-    terminates by slots.length - j
-{
+    terminates by slots.length - j {
     transition j < slots.length {
         false ->
             InvariantOutcome {
@@ -1149,8 +1134,7 @@ machine check_unsorted_pairs_loop(
     i: u64
 ) -> InvariantOutcome
     requires i <= slots.length
-    terminates by slots.length - i
-{
+    terminates by slots.length - i {
     transition i < slots.length {
         false ->
             InvariantOutcome {

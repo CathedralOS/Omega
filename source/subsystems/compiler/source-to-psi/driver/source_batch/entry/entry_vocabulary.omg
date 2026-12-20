@@ -47,8 +47,7 @@ public machine bind(
     surface: @mutable |entry|::LocalSurface,
     page: @mutable |syntax|::ParsedText
 ) -> Binding
-    crashes? Trap
-{
+    crashes? Trap {
     let position: u64 = surface.import_count;
     let policy: |calling|::Policy = surface.policy;
     let start: u64 = file.source.offset;
@@ -98,8 +97,7 @@ machine unique(
     found: u64
 ) -> u64
     requires index <= roots.count
-    terminates by roots.count - index
-{
+    terminates by roots.count - index {
     transition {
         index == roots.count -> found,
         index >= roots.items.length -> roots.count,

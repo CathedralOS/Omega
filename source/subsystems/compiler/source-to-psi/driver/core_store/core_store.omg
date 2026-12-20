@@ -86,8 +86,7 @@ public data PendingWriteQueue [copy] {
 public machine nibble_to_hex_byte(
     nibble: u8
 ) -> u8
-    reaches none
-{
+    reaches none {
     let masked: u8 = nibble & 15u8;
     match masked < 10u8 {
         true -> 48u8 + masked,
@@ -99,8 +98,7 @@ public machine format_hex_digest(
     digest: @[u8; 32],
     output: @mutable [u8; 64]
 )
-    reaches none
-{
+    reaches none {
     encode_byte(digest, 0u64, output);
 
     machine encode_byte(
@@ -110,8 +108,7 @@ public machine format_hex_digest(
     )
         reaches none
         requires byte_index <= 32u64
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         match byte_index < 32u64 {
             false -> {},
             true -> {
@@ -130,8 +127,7 @@ public machine format_hex_digest(
 public machine matches_base_magic(
     bytes: @[u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     match bytes.length < BASE_HEADER_BYTES {
         true -> false,
         false ->
@@ -144,8 +140,7 @@ public machine validate_core_entry_header(
     bytes: @[u8],
     need_full: bool
 ) -> CoreHeaderValidation
-    reaches none
-{
+    reaches none {
     let empty_result: CoreHeaderValidation = CoreHeaderValidation {
         status: CORE_HEADER_REJECT_SHORT_OR_MAGIC,
         has_no_pending: false,
@@ -246,8 +241,7 @@ public machine validate_core_entry_header(
         reaches none
         requires end_index <= buffer.length
         requires cursor <= end_index
-        terminates by end_index - cursor
-    {
+        terminates by end_index - cursor {
         match cursor < end_index {
             false -> true,
             true ->
@@ -284,8 +278,7 @@ public machine in_process_table_insert_into(
 ) -> InProcessInsertOutcome
     reaches none
     requires count <= entries.length
-    ensures result.entry_count <= entries.length
-{
+    ensures result.entry_count <= entries.length {
     match entries.length == 0u64 {
         true -> InProcessInsertOutcome { inserted: false, entry_count: 0u64 },
         false ->
@@ -315,8 +308,7 @@ public machine in_process_table_insert_into(
         reaches none
         requires count <= entries.length
         requires entry_index <= count
-        terminates by count - entry_index
-    {
+        terminates by count - entry_index {
         match entry_index < count {
             false -> false,
             true ->
@@ -335,8 +327,7 @@ public machine in_process_table_insert_into(
         requires entries.length >= 1u64
         requires entry_index >= 1u64
         requires entry_index <= entries.length
-        terminates by entries.length - entry_index
-    {
+        terminates by entries.length - entry_index {
         match entry_index < entries.length {
             false -> {},
             true -> {
@@ -352,8 +343,7 @@ public machine in_process_table_insert(
     key_id: u64,
     generation_id: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     let bounded_count: u64 = match table.entry_count <= MAX_IN_PROCESS_CORES {
         true -> table.entry_count,
         false -> MAX_IN_PROCESS_CORES
@@ -371,8 +361,7 @@ public machine enqueue_pending_write_into(
 ) -> PendingWriteEnqueueOutcome
     reaches none
     requires count <= queued.length
-    ensures result.queued_count <= queued.length
-{
+    ensures result.queued_count <= queued.length {
     let coalesced: bool = replace_existing(queued, count, job, 0u64);
     match !coalesced && count >= queued.length {
         true -> PendingWriteEnqueueOutcome {
@@ -407,8 +396,7 @@ public machine enqueue_pending_write_into(
         reaches none
         requires count <= target.length
         requires entry_index <= count
-        terminates by count - entry_index
-    {
+        terminates by count - entry_index {
         match entry_index < count {
             false -> false,
             true -> {
@@ -429,8 +417,7 @@ public machine enqueue_pending_write(
     queue: @mutable PendingWriteQueue,
     job: PendingWriteEntry
 ) -> bool
-    reaches none
-{
+    reaches none {
     let bounded_count: u64 = match queue.queued_count <= MAX_PENDING_WRITES {
         true -> queue.queued_count,
         false -> MAX_PENDING_WRITES
@@ -451,8 +438,7 @@ public machine has_pending_write_for_key_in_slice(
     key_id: u64
 ) -> bool
     reaches none
-    requires count <= queued.length
-{
+    requires count <= queued.length {
     let active_match: bool = has_active && active_sublane == sublane && active_key_id == key_id;
     match active_match {
         true -> true,
@@ -469,8 +455,7 @@ public machine has_pending_write_for_key_in_slice(
         reaches none
         requires count <= target.length
         requires entry_index <= count
-        terminates by count - entry_index
-    {
+        terminates by count - entry_index {
         match entry_index < count {
             false -> false,
             true -> {
@@ -489,8 +474,7 @@ public machine has_pending_write_for_key(
     sublane: u64,
     key_id: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     let bounded_count: u64 = match queue.queued_count <= MAX_PENDING_WRITES {
         true -> queue.queued_count,
         false -> MAX_PENDING_WRITES
@@ -520,8 +504,7 @@ public machine retained_base_table_insert_into(
 ) -> InProcessInsertOutcome
     reaches none
     requires count <= entries.length
-    ensures result.entry_count <= entries.length
-{
+    ensures result.entry_count <= entries.length {
     match entries.length == 0u64 {
         true -> InProcessInsertOutcome { inserted: false, entry_count: 0u64 },
         false ->
@@ -557,8 +540,7 @@ public machine retained_base_table_insert_into(
         reaches none
         requires count <= entries.length
         requires entry_index <= count
-        terminates by count - entry_index
-    {
+        terminates by count - entry_index {
         match entry_index < count {
             false -> false,
             true ->
@@ -577,8 +559,7 @@ public machine retained_base_table_insert_into(
         requires entries.length >= 1u64
         requires entry_index >= 1u64
         requires entry_index <= entries.length
-        terminates by entries.length - entry_index
-    {
+        terminates by entries.length - entry_index {
         match entry_index < entries.length {
             false -> {},
             true -> {
@@ -595,8 +576,7 @@ public machine retained_base_table_insert(
     generation_id: u64,
     declarations_only: bool
 ) -> bool
-    reaches none
-{
+    reaches none {
     let bounded_count: u64 = match table.entry_count <= MAX_IN_PROCESS_CORES {
         true -> table.entry_count,
         false -> MAX_IN_PROCESS_CORES
@@ -615,8 +595,7 @@ public machine release_declaration_bases_in_slice(
 ) -> ReleaseDeclarationBasesOutcome
     reaches none
     requires count <= entries.length
-    ensures result.kept_count <= count
-{
+    ensures result.kept_count <= count {
     let kept: u64 = compact_full_bases(entries, count, 0u64, 0u64);
     ReleaseDeclarationBasesOutcome { retired_count: count - kept, kept_count: kept }
 
@@ -631,8 +610,7 @@ public machine release_declaration_bases_in_slice(
         requires read_idx <= count
         requires write_idx <= read_idx
         ensures result <= count
-        terminates by count - read_idx
-    {
+        terminates by count - read_idx {
         match read_idx < count {
             false -> write_idx,
             true -> {
@@ -652,8 +630,7 @@ public machine release_declaration_bases_in_slice(
 public machine release_declaration_bases(
     table: @mutable RetainedBaseTable
 ) -> u64
-    reaches none
-{
+    reaches none {
     let bounded_count: u64 = match table.entry_count <= MAX_IN_PROCESS_CORES {
         true -> table.entry_count,
         false -> MAX_IN_PROCESS_CORES
@@ -672,8 +649,7 @@ machine copy_digest32_at_loop(
     reaches none
     requires src_idx <= 32u64
     requires dst_pos <= dst.length
-    terminates by 32u64 - src_idx
-{
+    terminates by 32u64 - src_idx {
     match src_idx < 32u64 && dst_pos < dst.length {
         false -> {},
         true -> {
@@ -689,8 +665,7 @@ public machine seal_base_entry_header_in_place(
     entry: @mutable [u8],
     digest: @[u8; 32]
 ) -> bool
-    reaches none
-{
+    reaches none {
     match entry.length < BASE_HEADER_BYTES {
         true -> false,
         false -> {
@@ -718,8 +693,7 @@ public machine seal_core_entry_header_in_place(
     fast_digest: @[u8; 32],
     full_digest: @[u8; 32]
 ) -> bool
-    reaches none
-{
+    reaches none {
     match entry.length < CORE_HEADER_BYTES {
         true -> false,
         false -> {
@@ -755,8 +729,7 @@ machine write_u64_le_at(
     value: u64
 )
     reaches none
-    requires offset <= out.length && 8u64 <= out.length - offset
-{
+    requires offset <= out.length && 8u64 <= out.length - offset {
     let slice: @mutable [u8] = @mutable out[offset..offset + 8u64];
     slice[0u64] = (value & 255u64) as u8;
     slice[1u64] = ((value >> 8u64) & 255u64) as u8;
@@ -775,8 +748,7 @@ machine copy_bytes_at(
 )
     reaches none
     requires src.length <= dst.length && index <= src.length
-    terminates by src.length - index
-{
+    terminates by src.length - index {
     transition index < src.length {
         false -> {},
         true -> {
@@ -791,8 +763,7 @@ machine copy_bytes_at(
 public machine validate_selected_declaration_key_inputs(
     inputs: SelectedDeclarationKeyInputs
 ) -> u8
-    reaches none
-{
+    reaches none {
     match !inputs.has_toolchain_sources {
         true -> SELECTED_DECL_KEY_ERR_NO_TOOLCHAIN_SOURCES,
         false ->
@@ -819,8 +790,7 @@ public machine write_selected_sources_domain_header(
     out: @mutable [u8],
     encoded_sources_len: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     let domain: @[u8] = "omega-prechecked-core-selected-sources-v1";
     match out.length >= SELECTED_SOURCES_DOMAIN_HEADER_BYTES && domain.length == 41u64 {
         false -> 0u64,
@@ -839,8 +809,7 @@ public machine write_prechecked_core_key_domain_prefix(
     out: @mutable [u8],
     purpose: u8
 ) -> u64
-    reaches none
-{
+    reaches none {
     let domain: @[u8] = "omega-prechecked-core-key-v1";
     match purpose <= PURPOSE_BYTE_PRODUCT && out.length >= PRECHECKED_CORE_KEY_PREFIX_BYTES && domain.length == 28u64 {
         false -> 0u64,

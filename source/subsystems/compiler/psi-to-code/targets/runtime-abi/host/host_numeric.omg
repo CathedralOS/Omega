@@ -106,8 +106,7 @@ machine signed_from_mag(
     mag: u64,
     negative: bool
 ) -> i64
-    requires (!negative && mag <= I64_MAX_U64) || (negative && mag <= I64_MIN_MAG_U64)
-{
+    requires (!negative && mag <= I64_MAX_U64) || (negative && mag <= I64_MIN_MAG_U64) {
     match negative {
         false -> mag as i64,
         true ->
@@ -205,8 +204,7 @@ machine skip_spaces(
 ) -> u64
     requires pos <= bytes.length
     ensures result <= bytes.length
-    terminates by bytes.length - pos
-{
+    terminates by bytes.length - pos {
     match pos == bytes.length {
         true -> pos,
         false ->
@@ -239,8 +237,7 @@ machine scan_digits(
     requires mag <= limit
     ensures result.end_pos <= bytes.length
     ensures result.mag <= limit
-    terminates by bytes.length - pos
-{
+    terminates by bytes.length - pos {
     match pos == bytes.length {
         true -> DigitAccum {
                 mag: mag,

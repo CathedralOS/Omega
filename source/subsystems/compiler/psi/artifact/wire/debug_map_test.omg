@@ -22,8 +22,7 @@ machine require_true(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         _ -> {
@@ -35,8 +34,7 @@ machine require_true(
 machine sample_fp(
     seed: u8
 ) -> [u8; 32]
-    requires seed <= 200u8
-{
+    requires seed <= 200u8 {
     mutable out: [u8; 32] = |loading|::bytes32_zero();
     fill(@mutable out, seed, 0u64);
     out
@@ -47,8 +45,7 @@ machine sample_fp(
         byte_index: u64
     )
         requires seed <= 200u8 && byte_index <= 32u64
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             true -> {
                 out[byte_index] = seed + (byte_index as u8);
@@ -61,8 +58,7 @@ machine sample_fp(
 
 public machine test_debug_map_wire_roundtrip_and_refusals()
     satisfies DebugMapTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable storage: DebugMapTestBufs;
     let bufs: @mutable DebugMapTestBufs = @mutable storage;
     bufs.enc = |de|::DomainDigestEncoder { hasher: |blake3|::init() };

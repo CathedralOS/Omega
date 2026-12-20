@@ -10,8 +10,7 @@ public trait ProjectBuildAndCompileFlagsTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -22,8 +21,7 @@ machine assert_true(
 
 public machine test_batch_outcome_and_product_planning()
     satisfies ProjectBuildAndCompileFlagsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let batch1: [|pb|::BatchOutcomeKind; 3] = [
         |pb|::BatchOutcomeKind::Complete,
         |pb|::BatchOutcomeKind::Incomplete,
@@ -78,8 +76,7 @@ public machine test_batch_outcome_and_product_planning()
 
 public machine test_compile_flag_combination_matrix()
     satisfies ProjectBuildAndCompileFlagsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     match |pb|::validate_compile_flag_combinations(true, true, false, false, false, false, false, false, false, false, false, false, false, false) {
         |pb|::CompileFlagValidation::NoOptWithDisableOptimization -> {},
         _ -> {
@@ -114,8 +111,7 @@ public machine test_compile_flag_combination_matrix()
 
 public machine test_build_help_and_mode_order()
     satisfies ProjectBuildAndCompileFlagsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable options: |pb|::BuildOptions = |pb|::BuildOptions { .. };
     assert_true(|pb|::finish_build_arguments(@options) in |pb|::BuildDecision::Refused);
     options.check_only = true;
@@ -157,8 +153,7 @@ public machine test_build_help_and_mode_order()
 
 public machine test_build_named_targets()
     satisfies ProjectBuildAndCompileFlagsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable names: |pb|::TargetNames = |pb|::TargetNames { .. };
     assert_true(|pb|::resolve_targets(@names) in |pb|::RequestedTargets::Host);
     |pb|::add_target(@mutable names, "windows_x86_64");
@@ -194,8 +189,7 @@ public machine test_build_named_targets()
 
 public machine test_exact_package_target_requests()
     satisfies ProjectBuildAndCompileFlagsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable names: |pb|::TargetNames = |pb|::TargetNames { .. };
     let defaults: |sets|::ExplicitTargetSetResult = |pb|::exact_targets(@names);
     assert_true(defaults.ok && defaults.count == 0);
@@ -218,8 +212,7 @@ public machine test_exact_package_target_requests()
 
 public machine test_target_refusal_rendering()
     satisfies ProjectBuildAndCompileFlagsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable output: [u8; 512];
     let written: u64 = |pb|::render_target_refusal("*", true, false, @mutable output[..]);
     assert_true(written <= output.length && |tp|::bytes_eq(
@@ -233,8 +226,7 @@ public machine test_target_refusal_rendering()
 
 public machine test_portable_output_preserves_zero_quota()
     satisfies ProjectBuildAndCompileFlagsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable options: |pb|::BuildOptions = |pb|::BuildOptions { root_arg_index: 4, .. };
     options.psi.limited = true;
     match |pb|::finish_build_arguments(@options) {
@@ -255,8 +247,7 @@ public machine test_portable_output_preserves_zero_quota()
 
 public machine test_bare_source_checks_select_no_product()
     satisfies ProjectBuildAndCompileFlagsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable options: |pb|::BuildOptions = |pb|::BuildOptions { root_arg_index: 4, check_only: true, .. };
     match |pb|::finish_build_arguments(@options) {
         |pb|::BuildDecision::Refused { reason } -> assert_true(reason in |pb|::BuildRefusal::CheckOnly),
@@ -296,8 +287,7 @@ public machine test_bare_source_checks_select_no_product()
 
 public machine test_saved_native_input()
     satisfies ProjectBuildAndCompileFlagsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable options: |pb|::BuildOptions = |pb|::BuildOptions { bare: true, root_arg_index: 3, .. };
     options.input.limited = true;
     match |pb|::finish_build_arguments(@options) {
@@ -329,8 +319,7 @@ public machine test_saved_native_input()
 
 public machine test_check_after_root_discovery()
     satisfies ProjectBuildAndCompileFlagsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable options: |pb|::BuildOptions = |pb|::BuildOptions { bare: true, check_only: true, offline: true, .. };
     assert_true(|pb|::finish_build_arguments(@options) in |pb|::BuildDecision::DiscoverRoot);
     options.discovered_length = 24;
@@ -351,8 +340,7 @@ public machine test_check_after_root_discovery()
 
 public machine test_wired_build_flags_and_refusal_twins()
     satisfies ProjectBuildAndCompileFlagsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Exact validator lookup.
     assert_true(|pb|::validator_flag_bit("TargetOperationCorrespondence") == 1u8);
     assert_true(|pb|::validator_flag_bit("FixedFrameCorrespondence") == 2u8);

@@ -118,8 +118,7 @@ public machine structural_types_are_dense(
         idx: u64
     ) -> bool
         requires idx <= declarations.length
-        terminates by declarations.length - idx
-    {
+        terminates by declarations.length - idx {
         transition idx < declarations.length {
             false -> true,
             true ->
@@ -154,8 +153,7 @@ machine lookup_unique_type(
         first_idx: u64
     ) -> LookupResult
         requires idx <= declarations.length
-        terminates by declarations.length - idx
-    {
+        terminates by declarations.length - idx {
         transition idx < declarations.length {
             false -> LookupResult { found: hits == 1u64, index: first_idx },
             true ->
@@ -210,8 +208,7 @@ public machine validate_access_view_referent(
             idx: u64
         ) -> bool
             requires idx <= quals.length
-            terminates by quals.length - idx
-        {
+            terminates by quals.length - idx {
             transition idx < quals.length {
                 false -> true,
                 true -> {
@@ -234,8 +231,7 @@ public machine validate_access_view_referent(
         acc: FieldMatch
     ) -> FieldMatch
         requires offset <= len
-        terminates by len - offset
-    {
+        terminates by len - offset {
         transition offset < len {
             false -> acc,
             true ->
@@ -267,8 +263,7 @@ public machine validate_access_view_referent(
     ) -> bool
         requires cur_decl_idx < declarations.length
         requires seg_idx <= path.length
-        terminates by path.length - seg_idx
-    {
+        terminates by path.length - seg_idx {
         transition seg_idx < path.length {
             false -> true,
             true -> {
@@ -325,8 +320,7 @@ public machine validate_access_view_referent(
         first_idx: u64
     ) -> LookupResult
         requires idx <= domains.length
-        terminates by domains.length - idx
-    {
+        terminates by domains.length - idx {
         transition idx < domains.length {
             false -> LookupResult { found: hits == 1u64, index: first_idx },
             true ->
@@ -348,8 +342,7 @@ public machine validate_access_view_referent(
         idx: u64
     ) -> u8
         requires idx <= quals.length
-        terminates by quals.length - idx
-    {
+        terminates by quals.length - idx {
         transition idx < quals.length {
             false -> ERR_OK,
             true -> {
@@ -441,8 +434,7 @@ public machine validate_access_view_input_parameter(
         acc: CarrierScan
     ) -> CarrierScan
         requires idx <= declarations.length
-        terminates by declarations.length - idx
-    {
+        terminates by declarations.length - idx {
         transition idx < declarations.length {
             false -> acc,
             true -> {
@@ -529,8 +521,7 @@ public machine resolve_ram_region_resident_with_scratch(
         idx: u64
     )
         requires count <= visited.length && idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             true -> {
                 visited[idx] = false;
@@ -549,8 +540,7 @@ public machine resolve_ram_region_resident_with_scratch(
         depth: u64
     ) -> ResidentResolution
         requires declarations.length <= visited.length && depth <= declarations.length
-        terminates by declarations.length - depth
-    {
+        terminates by declarations.length - depth {
         transition depth < declarations.length {
             false -> ResidentResolution { kind: RESIDENT_INVALID, leaf_type: 0u64, depth: depth },
             true ->
@@ -603,8 +593,7 @@ public machine resolve_ram_region_resident(
         depth: u64
     ) -> ResidentResolution
         requires depth <= declarations.length
-        terminates by declarations.length - depth
-    {
+        terminates by declarations.length - depth {
         transition depth < declarations.length {
             false -> ResidentResolution { kind: RESIDENT_INVALID, leaf_type: 0u64, depth: depth },
             true ->

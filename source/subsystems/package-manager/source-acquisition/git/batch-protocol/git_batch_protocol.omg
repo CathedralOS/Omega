@@ -335,8 +335,7 @@ machine decimal_digit_count_loop(
 ) -> u64
     requires digits <= 20u64
     ensures result <= 20u64
-    terminates by 20u64 - digits
-{
+    terminates by 20u64 - digits {
     transition (value >= 10u64 && digits < 20u64) {
         true -> decimal_digit_count_loop(value / 10u64, digits + 1u64),
         false -> digits
@@ -346,8 +345,7 @@ machine decimal_digit_count_loop(
 public machine decimal_digit_count(
     value: u64
 ) -> u64
-    ensures result <= 20u64
-{
+    ensures result <= 20u64 {
     decimal_digit_count_loop(value, 1u64)
 }
 
@@ -358,8 +356,7 @@ machine format_dec_loop(
 ) -> u64
     requires cursor <= 20u64
     ensures result <= 20u64
-    terminates by cursor
-{
+    terminates by cursor {
     transition (cursor > 0u64) {
         true -> {
             let next_cur: u64 = cursor - 1u64;
@@ -398,8 +395,7 @@ machine git_batch_output_limit_slice_loop(
     output_bytes: u64
 ) -> BatchLimitResult
     requires idx <= count && count <= entries.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx >= count) {
         true -> BatchLimitResult { err: ERR_OK, output_bytes: output_bytes },
         false -> {
@@ -472,8 +468,7 @@ machine validate_request_entries_slice_loop(
     count: u64
 ) -> u64
     requires idx <= count && count <= entries.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx >= count) {
         true -> ERR_OK,
         false -> {
@@ -503,8 +498,7 @@ machine sum_request_capacity_slice_loop(
     acc: u64
 ) -> RequestCapResult
     requires idx <= count && count <= entries.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx >= count) {
         true -> RequestCapResult { ok: true, capacity: acc },
         false -> {
@@ -536,8 +530,7 @@ machine copy_oid_to_slice(
     dst_base: u64
 )
     requires pos <= oid_len && oid_len <= 64u64 && dst_base <= out.length && oid_len <= out.length - dst_base
-    terminates by oid_len - pos
-{
+    terminates by oid_len - pos {
     transition (pos >= oid_len) {
         true -> {},
         false -> {
@@ -557,8 +550,7 @@ machine git_batch_request_slice_loop(
 ) -> u64
     requires idx <= count && count <= entries.length && cur <= out.length
     ensures result <= out.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx >= count) {
         true -> cur,
         false -> {
@@ -591,8 +583,7 @@ public machine git_batch_request_bytes_into(
     count: u64,
     out: @mutable [u8]
 ) -> BatchRequestSliceResult
-    ensures result.len <= out.length
-{
+    ensures result.len <= out.length {
     transition (count > entries.length) {
         true -> BatchRequestSliceResult { err: ERR_OVERFLOW, len: 0u64, exact_capacity: 0u64 },
         false -> {
@@ -663,8 +654,7 @@ machine count_blob_entries_slice_loop(
 ) -> u64
     requires idx <= count && count <= entries.length && acc <= idx
     ensures result <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx >= count) {
         true -> acc,
         false -> {
@@ -683,8 +673,7 @@ machine validate_assign_kinds_slice_loop(
     count: u64
 ) -> bool
     requires idx <= count && count <= entries.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx >= count) {
         true -> true,
         false -> {
@@ -703,8 +692,7 @@ machine find_newline_slice(
 ) -> u64
     requires pos <= len && len <= buf.length
     ensures result <= len
-    terminates by len - pos
-{
+    terminates by len - pos {
     transition (pos >= len) {
         true -> len,
         false -> {
@@ -723,8 +711,7 @@ machine slice_eq_bytes(
     pos: u64
 ) -> bool
     requires pos <= needle.length && offset <= buf.length && needle.length <= buf.length - offset
-    terminates by needle.length - pos
-{
+    terminates by needle.length - pos {
     transition (pos >= needle.length) {
         true -> true,
         false -> {
@@ -751,8 +738,7 @@ machine slice_eq_digits_in_slice(
         && digits_len <= 20u64 - digits_start
         && offset <= buf.length
         && digits_len <= buf.length - offset
-    terminates by digits_len - pos
-{
+    terminates by digits_len - pos {
     transition (pos >= digits_len) {
         true -> true,
         false -> {
@@ -842,8 +828,7 @@ machine validate_git_batch_slice_loop(
     blob_entries: u64
 ) -> BatchAssignResult
     requires idx <= count && count <= entries.length && offset <= output.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx < count) {
         false -> {
             transition (offset == output.length) {
@@ -967,8 +952,7 @@ machine write_git_batch_slice_loop(
     offset: u64
 )
     requires idx <= count && count <= entries.length && offset <= output.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx < count) {
         false -> {},
         true -> {
@@ -1098,8 +1082,7 @@ machine validate_requested_oid_slice_loop(
     pos: u64
 ) -> bool
     requires pos <= oid.length
-    terminates by oid.length - pos
-{
+    terminates by oid.length - pos {
     transition (pos >= oid.length) {
         true -> true,
         false -> {
@@ -1137,8 +1120,7 @@ machine find_space_slice(
 ) -> u64
     requires pos <= end && end <= buf.length
     ensures result <= end
-    terminates by end - pos
-{
+    terminates by end - pos {
     transition (pos >= end) {
         true -> end,
         false -> {
@@ -1226,8 +1208,7 @@ machine parse_strict_decimal_slice_loop(
     acc: u64
 ) -> SizeParseResult
     requires pos <= end && end <= buf.length
-    terminates by end - pos
-{
+    terminates by end - pos {
     transition (pos >= end) {
         true -> SizeParseResult { ok: true, value: acc },
         false -> {
@@ -1262,8 +1243,7 @@ machine parse_present_availability_slice(
     tail_start: u64,
     line_end: u64
 ) -> AvailabilityResult
-    requires tail_start <= line_end && line_end <= stdout.length
-{
+    requires tail_start <= line_end && line_end <= stdout.length {
     let sep: u64 = find_space_slice(stdout, tail_start, line_end);
     transition (sep >= line_end) {
         true -> AvailabilityResult {

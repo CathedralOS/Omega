@@ -153,8 +153,7 @@ machine path_is_static_loop(
     off: u64
 ) -> bool
     requires off <= len
-    terminates by len - off
-{
+    terminates by len - off {
     match off < len {
         false -> true,
         true ->
@@ -192,8 +191,7 @@ machine cmp_path_loop(
     off: u64
 ) -> u64
     requires off <= min_len
-    terminates by min_len - off
-{
+    terminates by min_len - off {
     match off < min_len {
         false ->
             match a_len < b_len {
@@ -302,8 +300,7 @@ machine cmp_input_slices_loop(
     off: u64
 ) -> u64
     requires off <= min_len
-    terminates by min_len - off
-{
+    terminates by min_len - off {
     match off < min_len {
         false ->
             match a_len < b_len {
@@ -341,8 +338,7 @@ machine cmp_result_slices_loop(
     off: u64
 ) -> u64
     requires off <= min_len
-    terminates by min_len - off
-{
+    terminates by min_len - off {
     match off < min_len {
         false ->
             match a_len < b_len {
@@ -409,8 +405,7 @@ machine check_groups_strictly_sorted_loop(
     idx: u64
 ) -> bool
     requires idx <= groups.length
-    terminates by groups.length - idx
-{
+    terminates by groups.length - idx {
     match groups.length > 1u64 && idx < groups.length - 1u64 {
         false -> true,
         true ->
@@ -429,8 +424,7 @@ machine check_inputs_canonical_and_static_loop(
     off: u64
 ) -> u64
     requires off <= len
-    terminates by len - off
-{
+    terminates by len - off {
     match off < len {
         false -> STATUS_OK,
         true ->
@@ -473,8 +467,7 @@ machine check_results_canonical_and_static_loop(
     off: u64
 ) -> u64
     requires off <= len
-    terminates by len - off
-{
+    terminates by len - off {
     match off < len {
         false -> STATUS_OK,
         true ->
@@ -512,8 +505,7 @@ machine validate_groups_loop(
     count: u64
 ) -> GroupValidationResult
     requires idx <= groups.length
-    terminates by groups.length - idx
-{
+    terminates by groups.length - idx {
     match idx < groups.length {
         false -> GroupValidationResult { status: STATUS_OK, leaf_count: count },
         true -> {
@@ -562,8 +554,7 @@ machine find_type_loop(
     idx: u64
 ) -> LookupU64
     requires idx <= types.length
-    terminates by types.length - idx
-{
+    terminates by types.length - idx {
     match idx < types.length {
         false -> LookupU64 { found: false, value: 0u64 },
         true ->
@@ -582,8 +573,7 @@ machine find_field_loop(
     off: u64
 ) -> LookupU64
     requires off <= len
-    terminates by len - off
-{
+    terminates by len - off {
     match off < len {
         false -> LookupU64 { found: false, value: 0u64 },
         true ->
@@ -613,8 +603,7 @@ machine path_tip_loop(
     allow_all_elements: bool
 ) -> LookupU64
     requires off <= len
-    terminates by len - off
-{
+    terminates by len - off {
     let hit: LookupU64 = find_type_loop(types, cur_type, 0u64);
     match hit.found && hit.value < types.length {
         false -> LookupU64 { found: false, value: 0u64 },
@@ -849,8 +838,7 @@ machine group_contains_path_loop(
     off: u64
 ) -> bool
     requires off <= len
-    terminates by len - off
-{
+    terminates by len - off {
     match off < len {
         false -> false,
         true ->
@@ -877,8 +865,7 @@ machine find_unique_group_for_leaf_loop(
     found_idx: u64
 ) -> RegionCheckResult
     requires idx <= groups.length
-    terminates by groups.length - idx
-{
+    terminates by groups.length - idx {
     match idx < groups.length {
         false ->
             match found {
@@ -926,8 +913,7 @@ machine validate_group_inputs_loop(
     off: u64
 ) -> u64
     requires off <= len
-    terminates by len - off
-{
+    terminates by len - off {
     match off < len {
         false -> STATUS_OK,
         true ->
@@ -958,8 +944,7 @@ machine validate_frontier_leaves_loop(
     idx: u64
 ) -> u64
     requires idx <= leaves.length
-    terminates by leaves.length - idx
-{
+    terminates by leaves.length - idx {
     match idx < leaves.length {
         false -> STATUS_OK,
         true -> {
@@ -1032,8 +1017,7 @@ machine advance_inputs_lt_loop(
 ) -> u64
     requires input_cursor <= sig_inputs.length
     ensures result >= input_cursor && result <= sig_inputs.length
-    terminates by sig_inputs.length - input_cursor
-{
+    terminates by sig_inputs.length - input_cursor {
     transition input_cursor < sig_inputs.length {
         false -> input_cursor,
         true -> {
@@ -1058,8 +1042,7 @@ machine copy_dedup_inputs_loop(
     requires out_pos <= out_inputs.length
     ensures result.next_source_index >= input_cursor && result.next_source_index <= sig_inputs.length
     ensures result.next_output_pos >= out_pos && result.next_output_pos <= out_inputs.length
-    terminates by sig_inputs.length - input_cursor
-{
+    terminates by sig_inputs.length - input_cursor {
     transition input_cursor < sig_inputs.length {
         false -> GroupCopyProgress {
                 next_source_index: input_cursor,
@@ -1116,8 +1099,7 @@ machine copy_dedup_results_loop(
     requires out_pos <= out_results.length
     ensures result.next_source_index >= result_cursor && result.next_source_index <= sig_results.length
     ensures result.next_output_pos >= out_pos && result.next_output_pos <= out_results.length
-    terminates by sig_results.length - result_cursor
-{
+    terminates by sig_results.length - result_cursor {
     transition result_cursor < sig_results.length {
         false -> GroupCopyProgress {
                 next_source_index: result_cursor,
@@ -1177,8 +1159,7 @@ machine group_sig_lifetimes_loop(
     requires result_cursor <= sig_results.length
     requires in_out_pos <= out_inputs.length
     requires res_out_pos <= out_results.length
-    terminates by sig_results.length - result_cursor
-{
+    terminates by sig_results.length - result_cursor {
     transition result_cursor < sig_results.length {
         false -> GroupSignatureResult { ok: true, group_count: group_pos },
         true -> {

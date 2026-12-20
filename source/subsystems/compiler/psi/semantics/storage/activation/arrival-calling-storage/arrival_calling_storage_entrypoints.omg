@@ -29,8 +29,7 @@ public machine acs_collect_storage_names(
     behind: @mutable [|arrival|::BlockPlacePair],
     fuel: u64
 ) -> |arrival|::CollectStorageNamesResult
-    ensures result.count <= behind.length
-{
+    ensures result.count <= behind.length {
     |arrival|::collect_storage_names(places, forwards, edges, block_id, root_place, pending, behind, fuel)
 }
 
@@ -45,8 +44,7 @@ public machine acs_foreign_storage_extent_dependencies(
     fuel: u64
 ) -> |calling|::ExtentDepResult
     requires states.length == types.length
-    ensures result.count <= apps.length
-{
+    ensures result.count <= apps.length {
     |calling|::foreign_storage_extent_dependencies(types, fields, roots, states, stack, apps, fuel)
 }
 

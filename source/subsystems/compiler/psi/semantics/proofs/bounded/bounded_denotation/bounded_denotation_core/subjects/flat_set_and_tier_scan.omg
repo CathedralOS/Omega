@@ -115,8 +115,7 @@ machine flat_u64_next_slot(
     bucket_count: u64
 ) -> u64
     requires slot < bucket_count
-    ensures result < bucket_count
-{
+    ensures result < bucket_count {
     let next: u64 = slot + 1u64;
     match next == bucket_count {
         true -> 0u64,
@@ -129,8 +128,7 @@ machine zero_u64_buckets(
     idx: u64
 )
     requires idx <= buckets.length
-    terminates by buckets.length - idx
-{
+    terminates by buckets.length - idx {
     transition idx == buckets.length {
         true -> {},
         false -> {
@@ -147,8 +145,7 @@ machine inline_contains_loop(
     idx: u64
 ) -> bool
     requires len <= keys.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx == len {
         true -> false,
         false ->
@@ -168,8 +165,7 @@ machine table_probe_contains_slice(
     rem: u64
 ) -> bool
     requires len <= keys.length && slot < buckets.length
-    terminates by rem
-{
+    terminates by rem {
     match rem == 0u64 {
         true -> false,
         false -> {
@@ -225,8 +221,7 @@ machine bucket_insert_entry_slice(
     rem: u64
 ) -> bool
     requires slot < buckets.length
-    terminates by rem
-{
+    terminates by rem {
     match rem == 0u64 {
         true -> false,
         false ->
@@ -247,8 +242,7 @@ machine spill_populate_buckets_loop(
     idx: u64
 ) -> bool
     requires idx <= len && len <= keys.length && len < 18446744073709551615u64 && buckets.length > 0u64
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx == len {
         true -> true,
         false -> {
@@ -270,8 +264,7 @@ machine table_probe_insert_slice(
     rem: u64
 ) -> FlatU64InsertSliceResult
     requires len <= keys.length && slot < buckets.length
-    terminates by rem
-{
+    terminates by rem {
     match rem == 0u64 {
         true -> FlatU64InsertSliceResult { ok: false, inserted: false, len: len, spilled: true },
         false -> {
@@ -530,8 +523,7 @@ machine scan_proof_dag_slice_loop(
     rem_unvisited: u64
 ) -> DagScanSliceResult
     requires stack_len <= stack.length && stack_len <= 4611686018427387900u64 && rem_unvisited <= 4611686018427387900u64
-    terminates by 2u64 * rem_unvisited + stack_len
-{
+    terminates by 2u64 * rem_unvisited + stack_len {
     match stack_len == 0u64 {
         true -> DagScanSliceResult {
                 ok: true,
@@ -737,8 +729,7 @@ machine bfs_expand_edges_slice(
 ) -> BfsExpandResult
     requires tail <= queue_node.length && tail <= queue_hops.length && edge_idx <= edges.length
     ensures result.tail <= queue_node.length && result.tail <= queue_hops.length
-    terminates by edges.length - edge_idx
-{
+    terminates by edges.length - edge_idx {
     match edge_idx == edges.length {
         true -> BfsExpandResult { ok: true, tail: tail },
         false -> {
@@ -819,8 +810,7 @@ machine bfs_loop_slice(
     seen_hdr: @mutable FlatU64SetHeader
 ) -> PathSearchSliceResult
     requires head <= queue_node.length && tail <= queue_node.length && tail <= queue_hops.length
-    terminates by queue_node.length - head
-{
+    terminates by queue_node.length - head {
     match head >= tail {
         true -> PathSearchSliceResult { ok: true, found: false, hops: 0u64, cached_failure: false },
         false -> {

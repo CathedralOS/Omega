@@ -172,8 +172,7 @@ machine batch_end(
     profile: u8
 ) -> u64
     requires first <= total
-    ensures result <= total
-{
+    ensures result <= total {
     let _profile: u8 = profile;
     transition total - first <= 16 {
         true -> total,
@@ -196,8 +195,7 @@ machine compile_batches(
     remaining: u64
 ) -> CanonicalNativeResult
     requires first <= limit && limit <= input.function_count
-    terminates by remaining
-{
+    terminates by remaining {
     transition !front.admitted {
         true ->
             CanonicalNativeResult {

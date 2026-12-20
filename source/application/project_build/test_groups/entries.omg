@@ -67,8 +67,7 @@ public machine publish(
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     output: @mutable [u8]
 ) -> |frontend|::ApplicationPublication
-    crashes? Trap
-{
+    crashes? Trap {
     publish_pools(session, pool, build, roots, resolved, typed, pool, file, product, binding, page, group, symbol, target, publication, output)
 }
 
@@ -90,8 +89,7 @@ public machine publish_pools(
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     output: @mutable [u8]
 ) -> |frontend|::ApplicationPublication
-    crashes? Trap
-{
+    crashes? Trap {
     mutable rows: [|policy|::AdmittedTestGroupRow; 512];
     let accepted: |policy|::DeclarationAdmission = |admission|::admit_pools(
         session,
@@ -156,8 +154,7 @@ public machine interpret(
     vm: @mutable |storage|::InterpreterState
 ) -> |engine|::RunEvent
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     interpret_pools(
         session,
         pool,
@@ -209,8 +206,7 @@ public machine interpret_pools(
     vm: @mutable |storage|::InterpreterState
 ) -> |engine|::RunEvent
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     let artifact: |frontend|::ApplicationPublication = publish_pools(
         session,
         build_pool,
@@ -279,8 +275,7 @@ public machine admit_and_discover(
     rows: @mutable [|policy|::AdmittedTestGroupRow],
     discovered: @mutable [|test_entry|::Entry]
 ) -> DiscoveryOutcome
-    crashes? Trap
-{
+    crashes? Trap {
     let accepted: |policy|::DeclarationAdmission = |admission|::admit_pools(
         session,
         build_pool,
@@ -348,8 +343,7 @@ public machine execute_page_groups(
     vm: @mutable |storage|::InterpreterState
 ) -> GroupRunResult
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     mutable rows: [|policy|::AdmittedTestGroupRow; 512];
     mutable discovered: [|test_entry|::Entry; |parser|::ROOT_ITEM_CAPACITY];
     transition admit_and_discover(
@@ -428,8 +422,7 @@ machine run_groups_loop(
 ) -> GroupRunResult
     requires group_index <= rows.length && rows.length <= totals.unmatched.length
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     transition {
         group_index == rows.length ->
             GroupRunResult::Completed {
@@ -560,8 +553,7 @@ machine run_group_entries(
     last_failed_symbol: u32
 ) -> GroupStep
     terminates?
-    crashes? Trap
-{
+    crashes? Trap {
     transition {
         root_index >= root_count || root_index >= discovered.length ->
             GroupStep {

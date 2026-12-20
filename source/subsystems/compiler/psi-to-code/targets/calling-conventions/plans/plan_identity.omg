@@ -144,8 +144,7 @@ public machine ph_register_set(
         register_index: u64
     )
         requires register_index <= regs.length
-        terminates by regs.length - register_index
-    {
+        terminates by regs.length - register_index {
         transition register_index < regs.length {
             true -> {
                 ph_register(h, regs[register_index]);
@@ -264,8 +263,7 @@ public machine ph_value_placement(
         location_index: u64
     )
         requires location_index <= locations.length
-        terminates by locations.length - location_index
-    {
+        terminates by locations.length - location_index {
         transition location_index < locations.length {
             true -> {
                 ph_value_location(h, locations[location_index]);
@@ -398,8 +396,7 @@ public machine ph_call_plan(
         param_index: u64
     )
         requires param_index <= params.length
-        terminates by params.length - param_index
-    {
+        terminates by params.length - param_index {
         transition param_index < params.length {
             true -> {
                 encode_one_placement(h, params[param_index], loc_pool);
@@ -430,8 +427,7 @@ public machine ph_call_plan(
         value_index: u64
     )
         requires value_index <= vals.length
-        terminates by vals.length - value_index
-    {
+        terminates by vals.length - value_index {
         transition value_index < vals.length {
             true -> {
                 ph_u64(h, vals[value_index]);
@@ -493,8 +489,7 @@ public machine ph_call_plan(
         callback_index: u64
     )
         requires callback_index <= callbacks.length
-        terminates by callbacks.length - callback_index
-    {
+        terminates by callbacks.length - callback_index {
         transition callback_index < callbacks.length {
             true -> {
                 encode_one_callback(h, callbacks[callback_index], slot_pool);

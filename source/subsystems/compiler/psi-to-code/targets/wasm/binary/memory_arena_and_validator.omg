@@ -65,8 +65,7 @@ public machine align_up_u64(
 ) -> u64
     requires align >= 1u64 && align <= 65536u64
     requires value <= 1073741824u64
-    ensures result >= value && result <= value + align
-{
+    ensures result >= value && result <= value + align {
     let rem: u64 = value % align;
     match rem == 0u64 {
         true -> value,
@@ -81,8 +80,7 @@ public machine finalize_memory_layout(
     req_max_pages: u64,
     static_len: u64
 ) -> WasmMemoryLayout
-    requires static_len <= 16777216u64
-{
+    requires static_len <= 16777216u64 {
     let data_start: u64 = NULL_GUARD_END;
     let data_end: u64 = NULL_GUARD_END + static_len;
     let flag_reserve_end: u64 = match is_shared {
@@ -133,8 +131,7 @@ machine find_blob_loop(
 ) -> u64
     requires count <= blobs.length && i <= count
     ensures result <= count
-    terminates by count - i
-{
+    terminates by count - i {
     transition i < count {
         false -> count,
         _ ->
@@ -155,8 +152,7 @@ public machine intern_static_blob(
 ) -> StaticInternResult
     requires blob_count <= blobs.length
     requires static_len <= 16777216u64 && byte_len <= 1048576u64
-    requires raw_align <= 65536u64
-{
+    requires raw_align <= 65536u64 {
     let align: u64 = match raw_align == 0u64 {
         true -> 1u64,
         _ -> raw_align
@@ -218,8 +214,7 @@ machine seen_hash_before(
     j: u64
 ) -> bool
     requires limit <= exports.length && j <= limit
-    terminates by limit - j
-{
+    terminates by limit - j {
     transition j < limit {
         false -> false,
         _ ->
@@ -239,8 +234,7 @@ machine validate_exports_loop(
     i: u64
 ) -> u8
     requires i <= exports.length
-    terminates by exports.length - i
-{
+    terminates by exports.length - i {
     transition i < exports.length {
         false -> EXP_OK,
         _ -> {
@@ -302,8 +296,7 @@ machine contains_u64(
     i: u64
 ) -> bool
     requires i <= vals.length
-    terminates by vals.length - i
-{
+    terminates by vals.length - i {
     transition i < vals.length {
         false -> false,
         _ ->
@@ -320,8 +313,7 @@ machine check_ambient_imports(
     i: u64
 ) -> bool
     requires i <= seen.length
-    terminates by seen.length - i
-{
+    terminates by seen.length - i {
     transition i < seen.length {
         false -> false,
         _ ->
@@ -338,8 +330,7 @@ machine check_missing_imports(
     i: u64
 ) -> bool
     requires i <= allowed.length
-    terminates by allowed.length - i
-{
+    terminates by allowed.length - i {
     transition i < allowed.length {
         false -> false,
         _ ->
@@ -406,8 +397,7 @@ machine encode_private_memory(
         memory64: bool,
         address: u64
     ) -> |module_codec|::WasmGlobal
-        requires memory64 || address <= 0xFFFFFFFFu64
-    {
+        requires memory64 || address <= 0xFFFFFFFFu64 {
         let value_type: u8 = |atomics|::memory64_addr_val_type(|atomics|::Memory64Config { is_memory64: memory64,.. });
         let init: |module_codec|::WasmConstOp = match memory64 {
             true -> |module_codec|::WasmConstOp {

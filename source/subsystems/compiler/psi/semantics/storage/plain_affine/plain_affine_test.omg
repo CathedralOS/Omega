@@ -11,8 +11,7 @@ public trait PlainAffineTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -22,16 +21,14 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_permissions_and_disposition()
     satisfies PlainAffineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // declared_multiplicity & required_parameter_multiplicity.
     require_true(|pm|::declared_multiplicity(|pm|::MULT_LINEAR, |pm|::ACCESS_OWNED) == |pm|::MULT_LINEAR);
     require_true(|pm|::declared_multiplicity(|pm|::MULT_LINEAR, |pm|::ACCESS_SHARED_BORROW) == |pm|::MULT_UNRESTRICTED);
@@ -123,8 +120,7 @@ public machine test_permissions_and_disposition()
 
 public machine test_backward_liveness_and_borrowed_address()
     satisfies PlainAffineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 3-block loop: 0 -> 1, 1 -> {1, 2}, 2 -> exit.
     // Block 0 defines p0; Block 1 uses p1 (defined nowhere locally) and defines p2; Block 2 uses p0 and p2.
     let uses_m: [u64; 3] = [
@@ -154,8 +150,7 @@ public machine test_backward_liveness_and_borrowed_address()
 
 public machine test_call_fences_and_propagation()
     satisfies PlainAffineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // requirement_fence precedence: UnknownAccess > Callback > ServiceReach > Suspension > None.
     require_true(|fn_|::requirement_fence(false, false, false, false, false, false, false, false) == |fn_|::FENCE_UNKNOWN_ACCESS);
     require_true(|fn_|::requirement_fence(true, true, false, true, false, false, true, false) == |fn_|::FENCE_CALLBACK);
@@ -258,8 +253,7 @@ public machine test_call_fences_and_propagation()
 
 public machine test_wired_plain_affine_subpackages()
     satisfies PlainAffineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. affine-schedule-and-prepared-owner
     require_true(|pae|::pa_classify_activation_transfer(0u64) == 1u64);
     require_true(|pae|::pa_classify_activation_transfer(8u64) == 0u64);
@@ -323,8 +317,7 @@ machine init_callable_chain(
     leaf_kind: u32
 )
     requires node_count > 0u64 && node_count <= 1024u64 && node_count <= types.length && node_count * 4u64 <= children.length && node_index <= node_count
-    terminates by node_count - node_index
-{
+    terminates by node_count - node_index {
     transition node_index < node_count {
         false -> {},
         true -> {
@@ -363,8 +356,7 @@ machine init_reverse_chain_graph(
         && machine_count + 1u64 <= rev_offsets.length
         && machine_count <= rev_callers.length
         && machine_index <= machine_count
-    terminates by machine_count - machine_index
-{
+    terminates by machine_count - machine_index {
     transition machine_index < machine_count {
         false -> {
             rev_offsets[machine_count] = machine_count - 1u64;
@@ -397,8 +389,7 @@ machine verify_all_fenced(
     machine_index: u64
 ) -> bool
     requires machine_count <= fences.length && machine_index <= machine_count
-    terminates by machine_count - machine_index
-{
+    terminates by machine_count - machine_index {
     transition machine_index < machine_count {
         false -> true,
         true ->
@@ -411,8 +402,7 @@ machine verify_all_fenced(
 
 public machine test_unbounded_fences_over_64_nodes()
     satisfies PlainAffineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 80-type callable DAG (> 64 legacy type cap) with 316 child entries (> 256 legacy child cap).
     mutable types: [|fn_|::CallableTypeDesc; 80];
     mutable children: [u64; 320];
@@ -521,8 +511,7 @@ machine init_liveness_chain(
         && count + 1u64 <= succ_offsets.length
         && count <= succ_targets.length
         && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> {
             succ_offsets[count] = count - 1u64;
@@ -555,8 +544,7 @@ machine init_wide_perm_catalog(
     idx: u64
 )
     requires count >= 1u64 && count <= 80u64 && count <= types.length && 320u64 <= children.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx == count {
         true -> {},
         false -> {
@@ -612,8 +600,7 @@ machine init_wide_perm_catalog(
 
 public machine test_liveness_and_permissions_unbounded_above_64()
     satisfies PlainAffineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 80-block CSR backward liveness chain (> 64 MAX_BLOCKS cap):
     // block 79 uses bits {0, 2} (mask 5), block 40 kills bit 0 (mask 1).
     mutable uses_masks: [u64; 80];

@@ -47,8 +47,7 @@ machine word_at_off(
     bytes: @[u8],
     off: u64
 ) -> u32
-    requires bytes.length >= 4u64 && off <= bytes.length - 4u64
-{
+    requires bytes.length >= 4u64 && off <= bytes.length - 4u64 {
     |cb|::u32_from_le_bytes(bytes[off], bytes[off + 1u64], bytes[off + 2u64], bytes[off + 3u64])
 }
 
@@ -73,8 +72,7 @@ public machine decode_address_bytes(
         rem_seen: bool
     ) -> OptU64
         requires pos <= bytes.length
-        terminates by bytes.length - pos
-    {
+        terminates by bytes.length - pos {
         transition bytes.length - pos >= 4u64 {
             true -> {
                 let word: u32 = word_at_off(bytes, pos);
@@ -126,8 +124,7 @@ machine all_shifted_page_steps(
     pos: u64
 ) -> bool
     requires pos <= bytes.length
-    terminates by bytes.length - pos
-{
+    terminates by bytes.length - pos {
     transition bytes.length - pos >= 4u64 {
         true -> {
             let word: u32 = word_at_off(bytes, pos);
@@ -315,8 +312,7 @@ public machine decode_hosted_write_byte_register(
         bytes: @[u8],
         prefix_len: u64
     ) -> WriteByteRegDecode
-        requires prefix_len >= 16u64 && prefix_len <= bytes.length
-    {
+        requires prefix_len >= 16u64 && prefix_len <= bytes.length {
         transition prefix_len == 16u64 {
             true -> {
                 let store: u32 = word_at_off(bytes, 0u64);

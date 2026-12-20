@@ -165,8 +165,7 @@ machine accept_judgment_step(
     failing_witnesses_out: @mutable [u64]
 ) -> PublicationDecision
     requires pos <= verdicts.length && failing_witness_count <= failing_witnesses_out.length
-    terminates by verdicts.length - pos
-{
+    terminates by verdicts.length - pos {
     match pos < verdicts.length {
         false ->
             match total_diagnostics > 0u64 {
@@ -323,8 +322,7 @@ machine zero_u64_buf_loop(
     cursor_index: u64
 )
     requires clear_len <= buf.length && cursor_index <= clear_len
-    terminates by clear_len - cursor_index
-{
+    terminates by clear_len - cursor_index {
     transition cursor_index >= clear_len {
         true -> {},
         false -> {
@@ -344,8 +342,7 @@ machine count_dom_children_loop(
     requires edge_count <= parent_slots.length
     requires block_count < dom_child_offsets.length
     requires edge_index <= edge_count
-    terminates by edge_count - edge_index
-{
+    terminates by edge_count - edge_index {
     transition edge_index >= edge_count {
         true -> true,
         false -> {
@@ -388,8 +385,7 @@ machine prefix_sum_dom_children_loop(
     requires block_count < dom_child_offsets.length
     requires block_count <= write_cursors.length
     requires block_index <= block_count
-    terminates by block_count - block_index
-{
+    terminates by block_count - block_index {
     transition block_index >= block_count {
         true -> PrefixSumResult { ok: true, total: running_total },
         false -> {
@@ -420,8 +416,7 @@ machine scatter_dom_children_loop(
     requires edge_count <= parent_slots.length && edge_count <= child_blocks.length
     requires block_count <= write_cursors.length
     requires edge_index <= edge_count
-    terminates by edge_count - edge_index
-{
+    terminates by edge_count - edge_index {
     transition edge_index >= edge_count {
         true -> true,
         false -> {
@@ -455,8 +450,7 @@ public machine build_dom_children_csr(
 ) -> u64
     requires block_count < dom_child_offsets.length
     requires block_count <= write_cursors.length
-    requires edge_count <= parent_slots.length && edge_count <= child_blocks.length
-{
+    requires edge_count <= parent_slots.length && edge_count <= child_blocks.length {
     match edge_count <= dom_child_blocks.length && edge_count < DOM_CSR_INVALID {
         false -> DOM_CSR_INVALID,
         true -> {
@@ -493,8 +487,7 @@ machine seed_dead_scalar_worklist_step(
     requires value_count <= eliminated.length
     requires value_index <= value_count
     requires worklist_length <= worklist.length
-    terminates by value_count - value_index
-{
+    terminates by value_count - value_index {
     transition value_index == value_count {
         true -> worklist_length,
         false -> {
@@ -523,8 +516,7 @@ machine decrement_dead_scalar_operand(
     requires value_count <= is_eliminable.length
     requires value_count <= use_counts.length
     requires value_count <= eliminated.length
-    requires worklist_length <= worklist.length
-{
+    requires worklist_length <= worklist.length {
     match has_operand && operand_value < value_count && operand_value < use_counts.length && operand_value < is_eliminable.length && operand_value < eliminated.length {
         false -> worklist_length,
         true -> {
@@ -572,8 +564,7 @@ machine dead_scalar_worklist_loop(
     requires value_count <= eliminated.length
     requires worklist_length <= worklist.length
     requires eliminated_count <= 4294967295u64
-    terminates by budget
-{
+    terminates by budget {
     transition budget == 0u64 || worklist_length == 0u64 {
         true -> eliminated_count,
         false -> {
@@ -670,8 +661,7 @@ public machine eliminate_dead_pure_scalars_worklist(
     requires value_count <= is_eliminable.length
     requires value_count <= use_counts.length
     requires value_count <= eliminated.length
-    requires value_count <= worklist.length
-{
+    requires value_count <= worklist.length {
     let initial_length: u64 = seed_dead_scalar_worklist_step(0u64, value_count, is_eliminable, use_counts, eliminated, worklist, 0u64);
     match initial_length <= worklist.length {
         true ->
@@ -729,8 +719,7 @@ machine seed_loop_param_worklist_step(
     requires param_index <= param_count
     requires worklist_length <= worklist.length
     ensures result.len <= worklist.length
-    terminates by param_count - param_index
-{
+    terminates by param_count - param_index {
     transition param_index == param_count {
         true -> ParamWorklistPush { ok: true, len: worklist_length },
         false ->
@@ -769,8 +758,7 @@ machine propagate_loop_param_deps_step(
     requires param_count <= in_worklist.length
     requires worklist_length <= worklist.length
     ensures result.len <= worklist.length
-    terminates by dep_edge_end - dep_edge_index
-{
+    terminates by dep_edge_end - dep_edge_index {
     transition dep_edge_index == dep_edge_end {
         true -> ParamWorklistPush { ok: true, len: worklist_length },
         false -> {
@@ -851,8 +839,7 @@ machine loop_param_sources_worklist_loop(
     requires param_count <= param_slots.length
     requires param_count <= in_worklist.length
     requires worklist_length <= worklist.length
-    terminates by budget
-{
+    terminates by budget {
     transition budget == 0u64 || worklist_length == 0u64 {
         true -> worklist_length,
         false -> {
@@ -916,8 +903,7 @@ public machine solve_loop_param_sources_worklist(
     requires param_count + 1u64 <= dep_offsets.length
     requires param_count <= param_slots.length
     requires param_count <= in_worklist.length
-    requires param_count <= worklist.length
-{
+    requires param_count <= worklist.length {
     let seeded: ParamWorklistPush = seed_loop_param_worklist_step(0u64, param_count, param_slots, in_worklist, worklist, 0u64);
     let budget: u64 = (param_count * 2u64) + 1u64;
     match seeded.ok {
@@ -985,8 +971,7 @@ machine clear_reported_diag_slots_step(
 ) -> u64
     requires slot_count <= slots.length
     requires slot_index <= slot_count
-    terminates by slot_count - slot_index
-{
+    terminates by slot_count - slot_index {
     transition slot_index == slot_count {
         true -> slot_count,
         false -> {
@@ -1007,8 +992,7 @@ machine place_reported_diag_slot_step(
     requires slot_count <= slots.length
     requires slot_index < slot_count
     requires probe_step <= slot_count
-    terminates by slot_count - probe_step
-{
+    terminates by slot_count - probe_step {
     transition probe_step == slot_count {
         true -> false,
         false ->
@@ -1039,8 +1023,7 @@ machine rebuild_reported_diag_slots_step(
     requires slot_count <= slots.length
     requires entry_limit <= entries.length
     requires entry_index <= entry_limit
-    terminates by entry_limit - entry_index
-{
+    terminates by entry_limit - entry_index {
     transition entry_index == entry_limit {
         true -> true,
         false -> {
@@ -1065,8 +1048,7 @@ machine contains_reported_diag_inline_step(
 ) -> bool
     requires entry_limit <= entries.length
     requires entry_index <= entry_limit
-    terminates by entry_limit - entry_index
-{
+    terminates by entry_limit - entry_index {
     transition entry_index == entry_limit {
         true -> false,
         false -> {
@@ -1097,8 +1079,7 @@ machine contains_reported_diag_open_step(
     requires slot_index < slot_count
     requires probe_step <= slot_count
     requires entry_limit <= entries.length
-    terminates by slot_count - probe_step
-{
+    terminates by slot_count - probe_step {
     transition probe_step == slot_count {
         true -> false,
         false -> {
@@ -1238,8 +1219,7 @@ machine deduplicate_reported_step(
     requires cursor <= input_count
     requires kept_count <= cursor
     ensures result <= input_count
-    terminates by input_count - cursor
-{
+    terminates by input_count - cursor {
     transition cursor == input_count {
         true -> kept_count,
         false -> {
@@ -1268,8 +1248,7 @@ public machine deduplicate_reported_diagnostics_open(
 ) -> u64
     requires input_count <= items.length
     requires input_count <= keep_flags.length
-    ensures result <= input_count
-{
+    ensures result <= input_count {
     deduplicate_reported_step(0u64, input_count, items, state, entries, slots, keep_flags, 0u64)
 }
 
@@ -1312,8 +1291,7 @@ machine collect_sccp_word_bits_step(
     requires bit_offset <= 64u64
     requires out_len <= out_blocks.length
     ensures result <= out_blocks.length
-    terminates by 64u64 - bit_offset
-{
+    terminates by 64u64 - bit_offset {
     transition bit_offset == 64u64 {
         true -> out_len,
         false -> {
@@ -1338,8 +1316,7 @@ machine collect_sccp_words_step(
     requires word_index <= words.length
     requires out_len <= out_blocks.length
     ensures result <= out_blocks.length
-    terminates by words.length - word_index
-{
+    terminates by words.length - word_index {
     transition word_index == words.length {
         true -> out_len,
         false -> {
@@ -1360,7 +1337,6 @@ public machine collect_sccp_reader_blocks_ascending(
     words: @[u64],
     out_blocks: @mutable [u64]
 ) -> u64
-    ensures result <= out_blocks.length
-{
+    ensures result <= out_blocks.length {
     collect_sccp_words_step(words, 0u64, out_blocks, 0u64)
 }

@@ -206,8 +206,7 @@ machine collect_entries_loop(
     requires entry_count <= entries.length && idx <= entry_count && tag_count <= tags.length && offset_count <= offsets.length
     ensures result.tag_count <= tags.length && result.offset_count <= offsets.length
     reaches none
-    terminates by entry_count - idx
-{
+    terminates by entry_count - idx {
     match idx == entry_count {
         true ->
             CollectState {
@@ -325,8 +324,7 @@ machine sift_down_kv(
 )
     requires heap_size <= rows.length && root_index < heap_size
     reaches none
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -363,8 +361,7 @@ machine build_kv_heap(
 )
     requires row_count <= rows.length && remaining_roots <= row_count
     reaches none
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -381,8 +378,7 @@ machine drain_kv_heap(
 )
     requires heap_size <= rows.length
     reaches none
-    terminates by heap_size
-{
+    terminates by heap_size {
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -401,8 +397,7 @@ machine sort_kv_heapsort(
     row_count: u64
 )
     requires row_count <= rows.length
-    reaches none
-{
+    reaches none {
     match row_count <= 1u64 {
         true -> {},
         false -> {
@@ -419,8 +414,7 @@ machine find_duplicate_key_loop(
 ) -> DupCheck
     requires len <= arr.length && idx <= len
     reaches none
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx < len {
         false -> DupCheck { found: false, dup_key: 0u64 },
         true -> {
@@ -446,8 +440,7 @@ machine kv_binary_search(
     requires lo <= arr.length && span <= arr.length - lo
     ensures result.slot < arr.length || !result.found
     reaches none
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> LookupResult { found: false, slot: 0u64 },
         false -> {
@@ -480,8 +473,7 @@ machine find_first_unused_loop(
 ) -> UnusedCheck
     requires len <= arr.length && len <= used.length && idx <= len
     reaches none
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx == len {
         true -> UnusedCheck { found: false, unused_key: 0u64 },
         false ->
@@ -499,8 +491,7 @@ machine init_order_loop(
 )
     requires len <= order.length && idx <= len
     reaches none
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx == len {
         true -> {},
         false -> {
@@ -517,8 +508,7 @@ machine field_order_lt(
     right_rel: u64
 ) -> bool
     requires base <= fields.length
-    reaches none
-{
+    reaches none {
     let left_decl_pos: u64 = match left_rel < fields.length - base {
         true -> fields[base + left_rel].declaration_position,
         false -> 0u64
@@ -539,8 +529,7 @@ machine sift_down_field_order(
 )
     requires base <= fields.length && heap_size <= order.length && root_index < heap_size
     reaches none
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -579,8 +568,7 @@ machine build_field_order_heap(
 )
     requires base <= fields.length && field_count <= order.length && remaining_roots <= field_count
     reaches none
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -599,8 +587,7 @@ machine drain_field_order_heap(
 )
     requires base <= fields.length && heap_size <= order.length
     reaches none
-    terminates by heap_size
-{
+    terminates by heap_size {
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -621,8 +608,7 @@ machine sort_field_order_heapsort(
     order: @mutable [u64]
 )
     requires base <= fields.length && field_count <= fields.length - base && field_count <= order.length
-    reaches none
-{
+    reaches none {
     match field_count <= 1u64 {
         true -> {},
         false -> {
@@ -653,8 +639,7 @@ machine resolve_ordered_fields_loop(
         && out_cursor <= out_regions.length
     ensures result.written <= out_regions.length
     reaches none
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx == len {
         true -> FieldsOutcome {
                 error: FIXED_TAGGED_ERR_NONE,
@@ -716,8 +701,7 @@ machine case_order_lt(
     left_index: u64,
     right_index: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     let left_ordinal: u64 = match left_index < cases.length {
         true -> cases[left_index].ordinal,
         false -> 0u64
@@ -737,8 +721,7 @@ machine sift_down_case_order(
 )
     requires heap_size <= order.length && root_index < heap_size
     reaches none
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -776,8 +759,7 @@ machine build_case_order_heap(
 )
     requires case_count <= order.length && remaining_roots <= case_count
     reaches none
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -795,8 +777,7 @@ machine drain_case_order_heap(
 )
     requires heap_size <= order.length
     reaches none
-    terminates by heap_size
-{
+    terminates by heap_size {
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -816,8 +797,7 @@ machine sort_case_order_heapsort(
     order: @mutable [u64]
 )
     requires case_count <= cases.length && case_count <= order.length
-    reaches none
-{
+    reaches none {
     match case_count <= 1u64 {
         true -> {},
         false -> {
@@ -855,8 +835,7 @@ machine resolve_cases_loop(
         && payload_cursor <= out_payloads.length
     ensures result.case_count <= out_cases.length && result.payload_count <= out_payloads.length
     reaches none
-    terminates by case_count - idx
-{
+    terminates by case_count - idx {
     match idx == case_count {
         true -> CasesOutcome {
                 error: FIXED_TAGGED_ERR_NONE,
@@ -966,8 +945,7 @@ machine clear_bool_slice_loop(
 )
     requires count <= flags.length && idx <= count
     reaches none
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx == count {
         true -> {},
         false -> {
@@ -1149,8 +1127,7 @@ public machine resolve_tagged_sum_layout(
         && cases.length <= MAX_SCHEMA_CASES
         && common_fields.length <= out_common.length
         && cases.length <= out_cases.length
-        && out_payloads.length <= MAX_CASE_PAYLOAD_FIELDS
-{
+        && out_payloads.length <= MAX_CASE_PAYLOAD_FIELDS {
     mutable tags: [KeyValuePair; 64];
     mutable offsets: [KeyValuePair; 64];
     mutable used_tags: [bool; 64];

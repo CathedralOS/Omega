@@ -64,8 +64,7 @@ public machine sorted_u64_contains(
         remaining_span: u64
     ) -> bool
         requires low_index <= sorted_ids.length && remaining_span <= sorted_ids.length - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span == 0u64 {
             true -> false,
             false -> {
@@ -118,8 +117,7 @@ public machine should_rebuild_witness_without_summaries(
         requirement_index: u64
     ) -> bool
         requires requirement_index <= requirement_ids.length
-        terminates by requirement_ids.length - requirement_index
-    {
+        terminates by requirement_ids.length - requirement_index {
         transition requirement_index >= requirement_ids.length {
             true -> false,
             false ->
@@ -149,8 +147,7 @@ public machine clear_abstract_requirement_envelopes(
         cleared_count: u64
     ) -> u64
         requires slot_index <= envelope_slots.length && cleared_count <= slot_index
-        terminates by envelope_slots.length - slot_index
-    {
+        terminates by envelope_slots.length - slot_index {
         transition slot_index >= envelope_slots.length {
             true -> cleared_count,
             false -> {
@@ -174,8 +171,7 @@ machine find_relocated_point(
     remaining_span: u64
 ) -> u64
     requires low_index <= sorted_relocations.length && remaining_span <= sorted_relocations.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span == 0u64 {
         true -> sorted_relocations.length,
         false -> {
@@ -232,8 +228,7 @@ public machine remap_relocated_program_points(
         updated_count: u64
     ) -> u64
         requires obligation_index <= obligations.length && updated_count <= obligation_index
-        terminates by obligations.length - obligation_index
-    {
+        terminates by obligations.length - obligation_index {
         transition obligation_index >= obligations.length {
             true -> updated_count,
             false -> {
@@ -265,8 +260,7 @@ public machine remap_relocated_program_points(
         updated_count: u64
     ) -> u64
         requires contract_index <= contract_points.length && updated_count <= contract_index
-        terminates by contract_points.length - contract_index
-    {
+        terminates by contract_points.length - contract_index {
         transition contract_index >= contract_points.length {
             true -> updated_count,
             false -> {

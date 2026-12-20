@@ -255,8 +255,7 @@ public machine spill_integer_byte_width(
     requires bit_width >= 1u64
     requires bit_width <= 64u64
     ensures result >= 1u64
-    ensures result <= 8u64
-{
+    ensures result <= 8u64 {
     (bit_width + 7u64) / 8u64
 }
 
@@ -315,8 +314,7 @@ machine decode_le_bytes_step(
     accumulator: u64
 ) -> u64
     requires byte_index <= 8u64
-    terminates by 8u64 - byte_index
-{
+    terminates by 8u64 - byte_index {
     match byte_index < 8u64 {
         false -> accumulator,
         true -> {

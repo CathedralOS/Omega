@@ -96,8 +96,7 @@ machine plan_chunks_loop(
     out_len: u64
 ) -> u64
     requires offset <= byte_size && out_len <= out.length
-    terminates by out.length - out_len
-{
+    terminates by out.length - out_len {
     match offset >= byte_size || out_len >= out.length {
         true -> out_len,
         false -> {
@@ -127,8 +126,7 @@ machine validate_bulk_specs_loop(
     idx: u64
 ) -> bool
     requires idx <= specs.length
-    terminates by specs.length - idx
-{
+    terminates by specs.length - idx {
     match idx >= specs.length {
         true -> true,
         false -> {
@@ -269,8 +267,7 @@ machine find_view_loop(
     slot_id: u64
 ) -> u64
     requires idx <= views.length
-    terminates by views.length - idx
-{
+    terminates by views.length - idx {
     match idx >= views.length {
         true -> NO_ID,
         false ->
@@ -287,8 +284,7 @@ machine find_slot_decl_loop(
     slot_id: u64
 ) -> u64
     requires idx <= decls.length
-    terminates by decls.length - idx
-{
+    terminates by decls.length - idx {
     match idx >= decls.length {
         true -> NO_ID,
         false ->
@@ -306,8 +302,7 @@ machine contains_u64_loop(
     needle: u64
 ) -> bool
     requires len <= buf.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx >= len {
         true -> false,
         false ->
@@ -326,8 +321,7 @@ machine contains_root_loop(
     extent_val: u64
 ) -> bool
     requires len <= roots.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx >= len {
         true -> false,
         false ->
@@ -350,8 +344,7 @@ machine push_unique_root(
     extent_val: u64
 ) -> RootPushResult
     requires root_len <= roots.length
-    ensures result.len <= roots.length
-{
+    ensures result.len <= roots.length {
     match contains_root_loop(roots, root_len, 0u64, slot_id, extent_val) {
         true -> RootPushResult { ok: true, len: root_len },
         false ->
@@ -388,8 +381,7 @@ machine enqueue_edges_for_param_loop(
     unbound_edges: u64
 ) -> ExploreCounts
     requires idx <= edges.length && root_len <= roots.length && work_len <= work_slots.length && work_slots.length == work_extents.length
-    terminates by edges.length - idx
-{
+    terminates by edges.length - idx {
     match idx >= edges.length {
         true -> ExploreCounts {
                 ok: bound_edges > 0u64 && unbound_edges == 0u64,
@@ -572,8 +564,7 @@ machine resolve_worklist_loop(
         && explored_len <= explored.length
         && rem_explored <= explored.length
     requires work_slots.length <= 1048576u64 && explored.length <= 1048576u64
-    terminates by 1048577u64 * rem_explored + work_len
-{
+    terminates by 1048577u64 * rem_explored + work_len {
     match work_len == 0u64 {
         true -> RootResolveResult { ok: root_len > 0u64, count: root_len },
         false -> {
@@ -777,8 +768,7 @@ machine view_homes_non_decreasing_loop(
     idx: u64
 ) -> bool
     requires home_count <= homes.length && idx >= 1u64 && idx <= home_count
-    terminates by home_count - idx
-{
+    terminates by home_count - idx {
     transition (idx >= home_count) {
         true -> true,
         false ->
@@ -793,8 +783,7 @@ machine view_homes_non_decreasing(
     homes: @[ViewPlaceHome],
     home_count: u64
 ) -> bool
-    requires home_count <= homes.length
-{
+    requires home_count <= homes.length {
     match home_count <= 1u64 {
         true -> true,
         false -> view_homes_non_decreasing_loop(homes, home_count, 1u64)
@@ -810,8 +799,7 @@ machine lower_bound_view_home_span(
 ) -> u64
     requires home_count <= homes.length && low_index <= home_count && span_length <= home_count - low_index
     ensures result <= home_count
-    terminates by span_length
-{
+    terminates by span_length {
     transition (span_length == 0u64) {
         true -> low_index,
         false -> {
@@ -847,8 +835,7 @@ machine upper_bound_view_home_span(
 ) -> u64
     requires home_count <= homes.length && low_index <= home_count && span_length <= home_count - low_index
     ensures result <= home_count
-    terminates by span_length
-{
+    terminates by span_length {
     transition (span_length == 0u64) {
         true -> low_index,
         false -> {
@@ -881,8 +868,7 @@ machine shift_view_homes_right_loop(
     cursor_index: u64
 )
     requires cursor_index < homes.length && insert_index <= cursor_index
-    terminates by cursor_index - insert_index
-{
+    terminates by cursor_index - insert_index {
     transition (cursor_index == insert_index) {
         true -> {},
         false -> {
@@ -899,8 +885,7 @@ public machine insert_view_home_sorted(
     entry: ViewPlaceHome
 ) -> u64
     requires home_count <= homes.length
-    ensures result <= homes.length
-{
+    ensures result <= homes.length {
     match home_count >= homes.length || !view_homes_non_decreasing(homes, home_count) {
         true -> home_count,
         false -> {
@@ -927,8 +912,7 @@ public machine find_view_home_sorted(
     place_id: u64
 ) -> u64
     requires home_count <= homes.length
-    ensures result <= home_count
-{
+    ensures result <= home_count {
     match view_homes_non_decreasing(homes, home_count) {
         false -> home_count,
         true -> {

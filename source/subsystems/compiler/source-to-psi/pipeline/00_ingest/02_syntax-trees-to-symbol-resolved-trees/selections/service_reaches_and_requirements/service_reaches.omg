@@ -140,8 +140,7 @@ machine expand_service_closure(
         remaining_count: u64,
         queue_tail: u64
     ) -> u64
-        terminates by remaining_count
-    {
+        terminates by remaining_count {
         transition remaining_count == 0u64 || edge_index >= edges.length {
             true -> queue_tail,
             false -> {
@@ -172,8 +171,7 @@ machine expand_service_closure(
         written_count: u64
     ) -> u64
         requires queue_head <= queue.length
-        terminates by queue.length - queue_head
-    {
+        terminates by queue.length - queue_head {
         transition queue_head >= queue_tail || queue_head >= queue.length {
             true -> written_count,
             false -> {
@@ -256,8 +254,7 @@ public machine resolve_authored_service_reaches_single_pass(
         seeded_count: u64
     ) -> ServiceReachResolutionOutcome
         requires reference_index <= references.length
-        terminates by references.length - reference_index
-    {
+        terminates by references.length - reference_index {
         transition reference_index == references.length {
             true -> {
                 let closure_count: u64 = expand_service_closure(service_table, edges, visited, queue, output, seeded_count);
@@ -321,8 +318,7 @@ machine name_hash_in_slice(
         item_index: u64
     ) -> bool
         requires item_index <= values.length
-        terminates by values.length - item_index
-    {
+        terminates by values.length - item_index {
         transition item_index == values.length {
             true -> false,
             false -> {
@@ -419,8 +415,7 @@ machine find_state_symbol_in_range(
         remaining: u64,
         target_hash: u64
     ) -> u32
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 || state_index >= rows.length {
             true -> STAGE02_ABSENT,
             false -> {
@@ -448,8 +443,7 @@ machine has_requires_binding_in_range(
         remaining: u64,
         target_hash: u64
     ) -> bool
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 || binding_index >= hashes.length {
             true -> false,
             false -> {
@@ -477,8 +471,7 @@ machine lookup_sorted_conformance_alias(
     ) -> u32
         requires high <= rows.length
         requires low <= high
-        terminates by high - low
-    {
+        terminates by high - low {
         match low == high {
             true -> STAGE02_ABSENT,
             false -> {
@@ -531,8 +524,7 @@ public machine bind_evidence_forwarding_owners(
         forwarding_index: u64
     )
         requires forwarding_index <= rows.length
-        terminates by rows.length - forwarding_index
-    {
+        terminates by rows.length - forwarding_index {
         transition forwarding_index == rows.length {
             true -> {},
             false -> {

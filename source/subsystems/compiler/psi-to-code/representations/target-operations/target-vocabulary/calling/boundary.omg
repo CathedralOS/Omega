@@ -802,8 +802,7 @@ public machine ieee_float_op_signature_matches(
         i: u64
     ) -> bool
         requires i <= params.length
-        terminates by params.length - i
-    {
+        terminates by params.length - i {
         transition i < params.length {
             true -> {
                 transition scalar_type_eq(params[i], expected) {
@@ -1216,8 +1215,7 @@ public machine foreign_call_operands_semantic_positions(
         prev: u64
     ) -> bool
         requires i <= priv_idx.length
-        terminates by priv_idx.length - i
-    {
+        terminates by priv_idx.length - i {
         transition i < priv_idx.length {
             true -> {
                 let idx: u64 = priv_idx[i];
@@ -1238,8 +1236,7 @@ public machine foreign_call_operands_semantic_positions(
         written: u64
     ) -> SemanticPositionsResult
         requires cur <= end
-        terminates by end - cur
-    {
+        terminates by end - cur {
         transition cur < end {
             true -> {
                 transition written < dst.length {
@@ -1263,8 +1260,7 @@ public machine foreign_call_operands_semantic_positions(
         written: u64
     ) -> SemanticPositionsResult
         requires pi <= priv_idx.length
-        terminates by priv_idx.length - pi
-    {
+        terminates by priv_idx.length - pi {
         transition pi < priv_idx.length {
             true -> {
                 let skip: u64 = priv_idx[pi];

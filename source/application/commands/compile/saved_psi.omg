@@ -13,8 +13,7 @@ public machine check(
     options: |compile|::PsiInput,
     workspace: @mutable |executable|::Workspace
 ) -> bool
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     match |executable|::inspect_saved_with_slots(bytes, options.identity, ids, workspace) {
         |executable|::SavedInspection::Malformed { reason } -> {
             |err|::ErrorConsole::write("error: ");

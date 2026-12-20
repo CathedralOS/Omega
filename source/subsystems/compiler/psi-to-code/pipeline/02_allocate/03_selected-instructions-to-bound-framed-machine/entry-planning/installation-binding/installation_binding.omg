@@ -97,8 +97,7 @@ machine copy_rows_step(
     requires count <= input_rows.length
     requires count <= out_rows.length
     requires row_index <= count
-    terminates by count - row_index
-{
+    terminates by count - row_index {
     match row_index < count {
         false -> {},
         true -> {
@@ -114,8 +113,7 @@ machine sift_down_rows(
     heap_len: u64
 )
     requires heap_len <= rows.length && root_index < heap_len
-    terminates by heap_len - root_index
-{
+    terminates by heap_len - root_index {
     let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
     transition root_index < remaining_after_root {
         true -> {
@@ -151,8 +149,7 @@ machine heapify_rows(
     remaining: u64
 )
     requires count <= rows.length && remaining <= count
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> {},
         false -> {
@@ -168,8 +165,7 @@ machine drain_heap_rows(
     heap_len: u64
 )
     requires heap_len <= rows.length
-    terminates by heap_len
-{
+    terminates by heap_len {
     match heap_len <= 1u64 {
         true -> {},
         false -> {
@@ -187,8 +183,7 @@ machine heapsort_rows(
     rows: @mutable [HandlerRow],
     count: u64
 )
-    requires count <= rows.length
-{
+    requires count <= rows.length {
     match count <= 1u64 {
         true -> {},
         false -> {
@@ -203,8 +198,7 @@ machine validate_measurements_step(
     row_index: u64
 ) -> bool
     requires row_index <= input_rows.length
-    terminates by input_rows.length - row_index
-{
+    terminates by input_rows.length - row_index {
     match row_index < input_rows.length {
         false -> true,
         true -> {
@@ -223,8 +217,7 @@ machine row_key_matches_later_step(
     other_index: u64
 ) -> bool
     requires other_index <= input_rows.length
-    terminates by input_rows.length - other_index
-{
+    terminates by input_rows.length - other_index {
     match other_index < input_rows.length {
         false -> false,
         true ->
@@ -240,8 +233,7 @@ machine has_duplicate_keys_step(
     row_index: u64
 ) -> bool
     requires row_index <= input_rows.length
-    terminates by input_rows.length - row_index
-{
+    terminates by input_rows.length - row_index {
     match row_index < input_rows.length {
         false -> false,
         true ->
@@ -259,8 +251,7 @@ machine catalog_strictly_sorted_step(
 ) -> bool
     requires count <= rows.length
     requires row_index >= 1u64 && row_index <= count
-    terminates by count - row_index
-{
+    terminates by count - row_index {
     match row_index < count {
         false -> true,
         true ->
@@ -275,8 +266,7 @@ machine catalog_strictly_sorted(
     rows: @[HandlerRow],
     count: u64
 ) -> bool
-    requires count <= rows.length
-{
+    requires count <= rows.length {
     match count <= 1u64 {
         true -> true,
         false -> catalog_strictly_sorted_step(rows, count, 1u64)
@@ -354,8 +344,7 @@ machine binary_search_handler_step(
 ) -> u64
     requires lo <= hi
     requires hi <= rows.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     match lo == hi {
         true -> rows.length,
         false -> {
@@ -409,8 +398,7 @@ public machine measure_guard(
     catalog_count: u64,
     guard: HandlerRow
 ) -> GuardMatchResult
-    requires catalog_count <= catalog.length
-{
+    requires catalog_count <= catalog.length {
     match !catalog_strictly_sorted(catalog, catalog_count) {
         true -> GuardMatchResult {
                 status: ERR_INVALID_MEASUREMENT,
@@ -470,8 +458,7 @@ machine seen_fixed_before_step(
     requires call_has_fixed.length == call_binding_ids.length
     requires limit <= call_has_fixed.length
     requires idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     match idx < limit {
         false -> false,
         true ->
@@ -490,8 +477,7 @@ machine fixed_bindings_fit_step(
 ) -> bool
     requires call_has_fixed.length == call_binding_ids.length
     requires call_index <= call_has_fixed.length
-    terminates by call_has_fixed.length - call_index
-{
+    terminates by call_has_fixed.length - call_index {
     match call_index < call_has_fixed.length {
         false -> true,
         true ->
@@ -517,8 +503,7 @@ machine contains_u64_step(
     entry_index: u64
 ) -> bool
     requires entry_index <= buf.length
-    terminates by buf.length - entry_index
-{
+    terminates by buf.length - entry_index {
     match entry_index < count && entry_index < buf.length {
         false -> false,
         true ->
@@ -538,8 +523,7 @@ machine dedup_fixed_activations_step(
 ) -> u64
     requires call_has_fixed.length == call_binding_ids.length
     requires call_index <= call_has_fixed.length
-    terminates by call_has_fixed.length - call_index
-{
+    terminates by call_has_fixed.length - call_index {
     match call_index < call_has_fixed.length {
         false -> written,
         true -> {

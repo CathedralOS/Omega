@@ -37,8 +37,7 @@ public machine validate_physical_authority_closure(
         i: u64
     ) -> PhysicalClosureResult
         requires i <= leaves.length
-        terminates by leaves.length - i
-    {
+        terminates by leaves.length - i {
         transition i < leaves.length {
             true -> {
                 let leaf: AuthorityClosureLeaf = leaves[i];

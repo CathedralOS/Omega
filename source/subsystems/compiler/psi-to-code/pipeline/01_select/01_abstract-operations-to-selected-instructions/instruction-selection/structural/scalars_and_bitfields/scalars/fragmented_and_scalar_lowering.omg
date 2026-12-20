@@ -486,8 +486,7 @@ machine load_container_loop(
     acc_vreg: u32
 ) -> EmitVregResult
     requires pos <= width && width <= 8u32
-    terminates by width - pos
-{
+    terminates by width - pos {
     transition pos >= width {
         true -> {
             transition has_acc {
@@ -589,8 +588,7 @@ machine store_container_loop(
     pos: u32
 ) -> u8
     requires pos <= width && width <= 8u32
-    terminates by width - pos
-{
+    terminates by width - pos {
     transition pos >= width {
         true -> SEL_OK,
         false -> {
@@ -667,8 +665,7 @@ machine envelope_first_loop(
     min_off: u64
 ) -> EnvelopeFirstResult
     requires idx <= frags.length
-    terminates by frags.length - idx
-{
+    terminates by frags.length - idx {
     transition idx >= frags.length {
         true -> EnvelopeFirstResult { ok: true, first: min_off },
         false -> {
@@ -704,8 +701,7 @@ machine shl_u64_exact(
     shift: u64
 ) -> u64
     requires shift < 64u64
-    terminates by shift
-{
+    terminates by shift {
     transition shift == 0u64 {
         true -> val,
         false -> {
@@ -728,8 +724,7 @@ machine fragmented_read_loop(
     acc_vreg: u32
 ) -> EmitVregResult
     requires idx <= frags.length
-    terminates by frags.length - idx
-{
+    terminates by frags.length - idx {
     transition idx >= frags.length {
         true -> {
             transition has_val {
@@ -871,8 +866,7 @@ machine fragmented_write_loop(
     idx: u64
 ) -> u8
     requires idx <= frags.length
-    terminates by frags.length - idx
-{
+    terminates by frags.length - idx {
     transition idx >= frags.length {
         true -> SEL_OK,
         false -> {
@@ -1524,8 +1518,7 @@ public machine emit_atomic_outcome(
         spec: AtomicOutcomeSpec,
         value_vreg: u32
     ) -> u8
-        requires spec.payload_size <= 255u32 && spec.tag_size <= 255u32
-    {
+        requires spec.payload_size <= 255u32 && spec.tag_size <= 255u32 {
         let keys: ConstraintKeys = st.keys;
         let si: u64 = st.slot_len;
         let pi: u64 = st.ptr_len;
@@ -1643,8 +1636,7 @@ machine slot_already_exists_loop(
     place: u64
 ) -> bool
     requires len <= slots.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx >= len {
         true -> false,
         false -> {

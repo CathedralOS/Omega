@@ -88,8 +88,7 @@ public machine popcount_u64(
         count: u64
     ) -> u64
         requires bit_index <= 64u64 && count <= bit_index
-        terminates by 64u64 - bit_index
-    {
+        terminates by 64u64 - bit_index {
         transition (bit_index < 64u64) {
             false -> count,
             true -> {
@@ -154,8 +153,7 @@ public machine find_unique_jump_preheader(
     requires
     blocks.length == in_loop.length
     requires
-    blocks.length == block_is_jump.length
-{
+    blocks.length == block_is_jump.length {
     match header_block == entry_block || header_block >= blocks.length {
         true -> NO_PREHEADER,
         false -> {
@@ -201,8 +199,7 @@ public machine find_unique_jump_preheader(
         requires idom.length == in_loop.length
         requires pred_start <= pred_pool.length && pred_count <= pred_pool.length - pred_start
         requires edge_index <= pred_count
-        terminates by pred_count - edge_index
-    {
+        terminates by pred_count - edge_index {
         transition (edge_index < pred_count) {
             false -> state,
             true -> {
@@ -247,8 +244,7 @@ public machine compute_loop_fp_liveness_and_peaks_with_scratch(
     blocks.length == live_out.length
     requires
     blocks.length <= param_mask_by_block.length
-    requires loop_blocks.length <= 18446744073709551613u64
-{
+    requires loop_blocks.length <= 18446744073709551613u64 {
     init_liveness(live_in, live_out, param_mask_by_block, 0u64);
     seed_loop_live_in_and_params(loop_blocks, live_in, param_mask_by_block, 0u64);
     let max_rounds: u64 = loop_blocks.length + 2u64;
@@ -262,8 +258,7 @@ public machine compute_loop_fp_liveness_and_peaks_with_scratch(
         block_index: u64
     )
         requires live_in.length == live_out.length && live_in.length <= param_mask_by_block.length && block_index <= live_in.length
-        terminates by live_in.length - block_index
-    {
+        terminates by live_in.length - block_index {
         transition (block_index < live_in.length) {
             false -> {},
             true -> {
@@ -282,8 +277,7 @@ public machine compute_loop_fp_liveness_and_peaks_with_scratch(
         loop_index: u64
     )
         requires live_in.length <= param_mask_by_block.length && loop_index <= loop_blocks.length
-        terminates by loop_blocks.length - loop_index
-    {
+        terminates by loop_blocks.length - loop_index {
         transition (loop_index < loop_blocks.length) {
             false -> {},
             true -> {
@@ -313,8 +307,7 @@ public machine compute_loop_fp_liveness_and_peaks_with_scratch(
         requires in_loop.length == live_in.length && in_loop.length <= param_mask_by_block.length
         requires succ_start <= succ_pool.length && succ_count <= succ_pool.length - succ_start
         requires edge_index <= succ_count
-        terminates by succ_count - edge_index
-    {
+        terminates by succ_count - edge_index {
         transition (edge_index < succ_count) {
             false -> acc_mask,
             true -> {
@@ -348,8 +341,7 @@ public machine compute_loop_fp_liveness_and_peaks_with_scratch(
         blocks.length == live_out.length &&
         blocks.length <= param_mask_by_block.length
         requires remaining <= loop_blocks.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition (remaining == 0u64) {
             true -> changed,
             false -> {
@@ -414,8 +406,7 @@ public machine compute_loop_fp_liveness_and_peaks_with_scratch(
         blocks.length == live_in.length &&
         blocks.length == live_out.length &&
         blocks.length <= param_mask_by_block.length
-        terminates by budget
-    {
+        terminates by budget {
         transition (budget == 0u64) {
             true -> {},
             false -> {
@@ -456,8 +447,7 @@ public machine compute_loop_fp_liveness_and_peaks_with_scratch(
         peaks: PeakFpLiveness
     ) -> PeakFpLiveness
         requires inst_start <= 4294967295u64 && remaining <= 4294967295u64
-        terminates by remaining
-    {
+        terminates by remaining {
         transition (remaining == 0u64) {
             true -> peaks,
             false -> {
@@ -494,8 +484,7 @@ public machine compute_loop_fp_liveness_and_peaks_with_scratch(
         peaks: PeakFpLiveness
     ) -> PeakFpLiveness
         requires loop_index <= loop_blocks.length
-        terminates by loop_blocks.length - loop_index
-    {
+        terminates by loop_blocks.length - loop_index {
         transition (loop_index < loop_blocks.length) {
             false -> peaks,
             true -> {
@@ -533,8 +522,7 @@ public machine compute_loop_fp_liveness_and_peaks(
     blocks.length == live_in.length
     requires
     blocks.length == live_out.length
-    requires loop_blocks.length <= 256u64
-{
+    requires loop_blocks.length <= 256u64 {
     mutable param_mask_by_block: [u64; 256];
     compute_loop_fp_liveness_and_peaks_with_scratch(blocks, succ_pool, in_loop, loop_blocks, instructions, @mutable param_mask_by_block[..], live_in, live_out)
 }
@@ -564,8 +552,7 @@ machine candidate_index_comes_before(
     left_index: u64,
     right_index: u64
 ) -> bool
-    requires left_index < candidates.length && right_index < candidates.length
-{
+    requires left_index < candidates.length && right_index < candidates.length {
     let left: FloatConstCandidate = candidates[left_index];
     let right: FloatConstCandidate = candidates[right_index];
     match candidate_has_higher_priority(left, right) {
@@ -583,8 +570,7 @@ machine candidates_in_priority_order(
     index: u64
 ) -> bool
     requires index <= candidates.length
-    terminates by candidates.length - index
-{
+    terminates by candidates.length - index {
     transition index < candidates.length {
         false -> true,
         true -> {
@@ -607,8 +593,7 @@ machine find_hoisted_key_entry(
     entry_index: u64
 ) -> HoistedLookupResult
     requires hoisted_count <= hoisted_keys.length && entry_index <= hoisted_count
-    terminates by hoisted_count - entry_index
-{
+    terminates by hoisted_count - entry_index {
     transition (entry_index < hoisted_count) {
         false -> HoistedLookupResult { found: false, dest_register: 0u32 },
         true -> {
@@ -634,8 +619,7 @@ machine emit_sorted_candidates_direct(
     requires capped_budget <= 4u64 && hoisted_keys.length == 4u64 && hoisted_count <= 4u64
     requires max_actions == actions_out.length && action_count <= max_actions
     requires scan_index <= candidates.length
-    terminates by candidates.length - scan_index
-{
+    terminates by candidates.length - scan_index {
     transition scan_index < candidates.length {
         false -> action_count,
         true -> {
@@ -723,8 +707,7 @@ public machine select_hoisted_float_constants_with_order(
     actions_out: @mutable [FloatHoistAction]
 ) -> u64
     requires candidates.length <= order_scratch.length
-    requires candidates.length <= actions_out.length
-{
+    requires candidates.length <= actions_out.length {
     let capped_budget: u64 = match budget < 4u64 {
         true -> budget,
         false -> 4u64
@@ -753,8 +736,7 @@ public machine select_hoisted_float_constants_with_order(
         idx: u64
     )
         requires count <= order.length && idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         transition idx < count {
             false -> {},
             true -> {
@@ -782,8 +764,7 @@ public machine select_hoisted_float_constants_with_order(
         heap_size: u64
     )
         requires heap_size <= order.length && root_index < heap_size
-        terminates by heap_size - root_index
-    {
+        terminates by heap_size - root_index {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         transition root_index < remaining_after_root {
             false -> {},
@@ -820,8 +801,7 @@ public machine select_hoisted_float_constants_with_order(
         remaining: u64
     )
         requires count <= order.length && remaining <= count
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             true -> {
                 let root_index: u64 = remaining - 1u64;
@@ -838,8 +818,7 @@ public machine select_hoisted_float_constants_with_order(
         end_index: u64
     )
         requires end_index <= order.length
-        terminates by end_index
-    {
+        terminates by end_index {
         transition end_index > 1u64 {
             true -> {
                 let last_index: u64 = end_index - 1u64;
@@ -869,8 +848,7 @@ public machine select_hoisted_float_constants_with_order(
         requires capped_budget <= 4u64 && hoisted_keys.length == 4u64 && hoisted_count <= 4u64
         requires max_actions == actions_out.length && action_count <= max_actions
         requires pos <= count
-        terminates by count - pos
-    {
+        terminates by count - pos {
         transition pos < count {
             false -> action_count,
             true -> {
@@ -980,8 +958,7 @@ public machine select_hoisted_float_constants_with_scratch(
     actions_out: @mutable [FloatHoistAction]
 ) -> u64
     requires candidates.length <= visited.length
-    requires candidates.length <= actions_out.length
-{
+    requires candidates.length <= actions_out.length {
     let capped_budget: u64 = match budget < 4u64 {
         true -> budget,
         false -> 4u64
@@ -1007,8 +984,7 @@ public machine select_hoisted_float_constants_with_scratch(
         slot_index: u64
     )
         requires count <= visited.length && slot_index <= count
-        terminates by count - slot_index
-    {
+        terminates by count - slot_index {
         transition (slot_index < count) {
             false -> {},
             true -> {
@@ -1028,8 +1004,7 @@ public machine select_hoisted_float_constants_with_scratch(
         requires candidates.length <= visited.length
         requires scan_index <= candidates.length
         requires !has_best || best_index < candidates.length
-        terminates by candidates.length - scan_index
-    {
+        terminates by candidates.length - scan_index {
         transition (scan_index < candidates.length) {
             false ->
                 match has_best {
@@ -1068,8 +1043,7 @@ public machine select_hoisted_float_constants_with_scratch(
         requires candidates.length <= visited.length
         requires capped_budget <= 4u64 && hoisted_keys.length == 4u64 && hoisted_count <= 4u64
         requires max_actions == actions_out.length && action_count <= max_actions
-        terminates by remaining
-    {
+        terminates by remaining {
         transition (remaining == 0u64) {
             true -> action_count,
             false -> {
@@ -1164,8 +1138,7 @@ public machine select_hoisted_float_constants(
     actions_out: @mutable [FloatHoistAction]
 ) -> u64
     requires candidates.length <= 32u64
-    requires candidates.length <= actions_out.length
-{
+    requires candidates.length <= actions_out.length {
     mutable order_scratch: [u64; 32];
     select_hoisted_float_constants_with_order(candidates, budget, @mutable order_scratch[..], actions_out)
 }

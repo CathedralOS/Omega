@@ -72,8 +72,7 @@ machine lower_bound_block_writes(
     requires max_bound <= log.length
     ensures min_bound <= result
     ensures result <= max_bound
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     match lo < hi {
         false -> lo,
         true -> {
@@ -105,8 +104,7 @@ machine upper_bound_block_writes(
     requires max_bound <= log.length
     ensures min_bound <= result
     ensures result <= max_bound
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     match lo < hi {
         false -> lo,
         true -> {
@@ -140,8 +138,7 @@ machine scan_writes_rev_overlap_step(
 ) -> u64
     requires begin <= cursor
     requires cursor <= log.length
-    terminates by cursor - begin
-{
+    terminates by cursor - begin {
     match cursor > begin {
         false -> |sel|::NO_ID,
         true -> {
@@ -182,8 +179,7 @@ machine clear_visited_step(
 ) -> u64
     requires count <= visited.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> count,
         true -> {
@@ -207,8 +203,7 @@ machine push_predecessors_step(
     requires block_count <= visited.length
     requires pending_len <= pending.length
     ensures result.len <= pending.length
-    terminates by end - pos
-{
+    terminates by end - pos {
     match pos < end {
         false -> PushPredsResult { ok: true, len: pending_len },
         true -> {
@@ -250,8 +245,7 @@ machine payloads_unchanged_walk_step(
     requires block_count < pred_offsets.length
     requires block_count <= visited.length
     requires pending_len <= pending.length
-    terminates by steps_left
-{
+    terminates by steps_left {
     match pending_len == 0u64 {
         true -> true,
         false ->

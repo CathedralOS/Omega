@@ -32,8 +32,7 @@ public machine fixed_array_consequences(
         position: u64
     )
         requires position <= cells.length
-        terminates by cells.length - position
-    {
+        terminates by cells.length - position {
         transition position < cells.length {
             false -> {},
             true -> {
@@ -49,8 +48,7 @@ public machine fixed_array_consequences(
         position: u64
     )
         requires position <= bounds.length
-        terminates by bounds.length - position
-    {
+        terminates by bounds.length - position {
         transition {
             position == bounds.length -> {},
             bounds[position].index >= cells.length -> collect(bounds, cells, position + 1),
@@ -76,8 +74,7 @@ public machine fixed_array_consequences(
         common: u8
     ) -> u8
         requires position <= cells.length
-        terminates by cells.length - position
-    {
+        terminates by cells.length - position {
         transition {
             position == cells.length || common == 0u8 -> common,
             _ -> intersect(cells, position + 1, common & cells[position])
@@ -116,8 +113,7 @@ public machine enclosing_suffix_is_pure_fields(
         pos: u64
     ) -> bool
         requires pos <= steps.length
-        terminates by steps.length - pos
-    {
+        terminates by steps.length - pos {
         transition pos >= steps.length {
             true -> true,
             false ->
@@ -153,8 +149,7 @@ public machine fixed_array_consequences_at(
         position: u64
     )
         requires position <= cells.length
-        terminates by cells.length - position
-    {
+        terminates by cells.length - position {
         transition position < cells.length {
             false -> {},
             true -> {
@@ -174,8 +169,7 @@ public machine fixed_array_consequences_at(
         requires len == expected.length
         requires start <= fields.length && len <= fields.length - start
         requires offset <= len
-        terminates by len - offset
-    {
+        terminates by len - offset {
         transition offset >= len {
             true -> true,
             false ->
@@ -194,8 +188,7 @@ public machine fixed_array_consequences_at(
         position: u64
     )
         requires position <= bounds.length
-        terminates by bounds.length - position
-    {
+        terminates by bounds.length - position {
         transition position >= bounds.length {
             true -> {},
             false -> {
@@ -230,8 +223,7 @@ public machine fixed_array_consequences_at(
         common: u8
     ) -> u8
         requires position <= cells.length
-        terminates by cells.length - position
-    {
+        terminates by cells.length - position {
         transition {
             position == cells.length || common == 0u8 -> common,
             _ -> intersect(cells, position + 1u64, common & cells[position])

@@ -74,8 +74,7 @@ machine init_scope_scratch_loop(
     idx: u64
 )
     requires node_count <= visited_out.length && node_count <= head_scratch.length && idx <= node_count
-    terminates by node_count - idx
-{
+    terminates by node_count - idx {
     transition (idx >= node_count) {
         true -> {},
         false -> {
@@ -96,8 +95,7 @@ machine build_visible_adj_loop(
     idx: u64
 ) -> bool
     requires edge_count <= edges.length && edge_count <= next_scratch.length && node_count <= head_scratch.length && idx <= edge_count
-    terminates by edge_count - idx
-{
+    terminates by edge_count - idx {
     transition (idx >= edge_count) {
         true -> true,
         false -> {
@@ -135,8 +133,7 @@ machine visit_neighbors_loop(
     requires edge_count <= edges.length && edge_count <= next_scratch.length && node_count <= visited_out.length && node_count <= queue_scratch.length
     requires edge_idx < edge_count && q_tail <= node_count
     ensures result >= q_tail && result <= node_count
-    terminates by edge_idx
-{
+    terminates by edge_idx {
     let tgt: u64 = edges[edge_idx].target;
     let next_edge: u64 = next_scratch[edge_idx];
     let next_tail: u64 = match (tgt < node_count && !visited_out[tgt] && q_tail < node_count) {
@@ -168,8 +165,7 @@ machine bfs_scope_loop(
     requires node_count <= visited_out.length && node_count <= queue_scratch.length
     requires q_head <= q_tail && q_tail <= node_count
     ensures result <= node_count
-    terminates by node_count - q_head
-{
+    terminates by node_count - q_head {
     transition (q_head >= q_tail) {
         true -> q_tail,
         false -> {
@@ -230,8 +226,7 @@ machine pack_visited_mask8_loop(
     acc: u64
 ) -> u64
     requires idx <= 8u64
-    terminates by 8u64 - idx
-{
+    terminates by 8u64 - idx {
     transition (idx >= 8u64) {
         true -> acc,
         false -> {
@@ -349,8 +344,7 @@ machine role_prefix_contains(
 ) -> bool
     requires prefix_count <= roles.length
     requires probe_index <= prefix_count
-    terminates by prefix_count - probe_index
-{
+    terminates by prefix_count - probe_index {
     transition probe_index < prefix_count {
         false -> false,
         true -> {
@@ -371,8 +365,7 @@ machine scan_host_roles(
     requires role_count <= roles.length
     requires role_index >= 1u64
     requires role_index <= role_count
-    terminates by role_count - role_index
-{
+    terminates by role_count - role_index {
     transition role_index < role_count {
         false -> {
             HostRoleCheckResult { is_unique: true, strictly_ascending: strictly_ascending }
@@ -412,8 +405,7 @@ public machine validate_host_semantic_roles_monotonic(
     roles: @[u64],
     role_count: u64
 ) -> HostRoleCheckResult
-    requires role_count <= roles.length
-{
+    requires role_count <= roles.length {
     transition role_count <= 1u64 {
         true -> {
             HostRoleCheckResult { is_unique: true, strictly_ascending: true }

@@ -161,8 +161,7 @@ public machine retain_product(
         after: u64,
         names: @mutable |symbols|::NamePool
     ) -> |types|::ProductOperand
-        requires index < table.static_arguments.length && index < table.static_argument_ends.length
-    {
+        requires index < table.static_arguments.length && index < table.static_argument_ends.length {
         let item: |exprs|::StaticMachineArgument = table.static_arguments[index];
         let empty: |types|::ProductOperand = |types|::ProductOperand { .. };
         transition item {

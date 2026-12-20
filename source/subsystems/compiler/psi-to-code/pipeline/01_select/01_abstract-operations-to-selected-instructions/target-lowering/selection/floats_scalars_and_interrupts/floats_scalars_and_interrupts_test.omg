@@ -12,8 +12,7 @@ public data FloatsScalarsAndInterruptsTestFn = machine() crashes? Trap reaches n
 
 public machine run_floats_scalars_and_interrupts_test<const Test: FloatsScalarsAndInterruptsTestFn>()
     crashes? Trap
-    reaches none
-{
+    reaches none {
     Test();
 }
 
@@ -21,20 +20,19 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    reaches none
-{
+    reaches none {
     transition cond {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass()
-        reaches none
-    {
+        reaches none {
     }
+
     machine fail()
         crashes? Trap
-        reaches none
-    {
+        reaches none {
         crash Trap;
     }
 }
@@ -42,8 +40,7 @@ machine require_true(
 public machine test_float_calls_and_static_interrupts()
     satisfies FloatsScalarsAndInterruptsTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     let empty_e: |fsi|::ScalarDefEntry = |fsi|::ScalarDefEntry {
         value_id: 0u64,
         source_kind: |fsi|::SRC_NONE,
@@ -248,8 +245,7 @@ public machine test_float_calls_and_static_interrupts()
 public machine test_scalar_sources_widen_and_constants()
     satisfies FloatsScalarsAndInterruptsTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     let empty_e: |fsi|::ScalarDefEntry = |fsi|::ScalarDefEntry {
         value_id: 0u64,
         source_kind: |fsi|::SRC_NONE,
@@ -348,8 +344,7 @@ public machine test_scalar_sources_widen_and_constants()
 public machine test_scalar_shapes_param_locations_and_expression_folding()
     satisfies FloatsScalarsAndInterruptsTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     // 1. scalar_shape: native vs non-native, float vs int, sub-word, multiword u128, unsupported u96.
     let s_u12: |sev|::ValueShapeResult = |sev|::scalar_shape(
         |sev|::ClosedScalarSpec {
@@ -552,8 +547,7 @@ public machine test_scalar_shapes_param_locations_and_expression_folding()
 public machine test_descriptor_operands_and_element_view_establishment()
     satisfies FloatsScalarsAndInterruptsTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     let empty_e: |fsi|::ScalarDefEntry = |fsi|::ScalarDefEntry {
         value_id: 0u64,
         source_kind: |fsi|::SRC_NONE,
@@ -925,8 +919,7 @@ public machine test_descriptor_operands_and_element_view_establishment()
 public machine test_wired_floats_scalars_and_interrupts_entrypoints()
     satisfies FloatsScalarsAndInterruptsTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     require_true(|ep|::floats_scalars_can_widen_int(false, 8u16, false, 64u16));
     require_true(!|ep|::floats_scalars_can_widen_int(false, 64u16, false, 8u16));
     let empty: |sev|::KnownScalar = |ep|::floats_scalars_empty_known_scalar();
@@ -952,8 +945,7 @@ machine insert_int_consts_loop(
     ensures counts.int_count <= integers.length
     ensures counts.home_count <= scalar_homes.length
     terminates by count - idx
-    crashes? Trap
-{
+    crashes? Trap {
     transition idx < count {
         false -> {},
         true -> {
@@ -977,8 +969,7 @@ machine insert_int_consts_loop(
 public machine test_unbounded_scalar_tables_over_64()
     satisfies FloatsScalarsAndInterruptsTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     // Insert 70 u16 integer constants (exceeding legacy MAX_ENTRIES = 16 and >64), then widen #69 -> #70 (71 total).
     mutable integers: [|fsi|::ScalarDefEntry; 71];
     mutable scalar_homes: [|fsi|::ScalarDefEntry; 70];

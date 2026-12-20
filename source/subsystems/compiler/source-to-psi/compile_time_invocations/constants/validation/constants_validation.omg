@@ -39,7 +39,9 @@ public data ConstantDeclRow [copy] {
 
 public data EvaluationReceiptRow [copy] {
     requester: SymbolKey;
+
     machine: SymbolKey;
+
     machine_generated_from_wanted: bool;
     has_constant_input: bool;
     source_owner_id: u64;
@@ -134,8 +136,7 @@ machine family_bsearch_loop(
 ) -> LookupIndex
     requires lo <= family.length
     requires span <= family.length - lo
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> LookupIndex { found: false, index: lo },
         false -> {
@@ -165,8 +166,7 @@ public machine family_position(
     len: u64,
     target: SymbolKey
 ) -> LookupIndex
-    requires len <= family.length
-{
+    requires len <= family.length {
     family_bsearch_loop(family, 0u64, len, target)
 }
 
@@ -177,8 +177,7 @@ machine shift_right_sym_loop(
 )
     requires pos < family.length
     requires insert_at <= pos
-    terminates by pos - insert_at
-{
+    terminates by pos - insert_at {
     match pos > insert_at {
         false -> {},
         true -> {
@@ -201,8 +200,7 @@ public machine insert_sorted_symbol(
     symbol: SymbolKey
 ) -> InsertSymOutcome
     requires len <= family.length
-    ensures result.len <= family.length
-{
+    ensures result.len <= family.length {
     match len > 0u64 {
         true -> {
             let last: SymbolKey = family[len - 1u64];
@@ -263,8 +261,7 @@ machine copy_valid_decl_symbols_loop(
 ) -> bool
     requires decls.length <= out.length
     requires idx <= decls.length
-    terminates by decls.length - idx
-{
+    terminates by decls.length - idx {
     match idx < decls.length {
         false -> true,
         true -> {
@@ -288,8 +285,7 @@ machine syms_sorted_asc_loop(
     requires count <= buf.length
     requires idx >= 1u64
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> true,
         true ->
@@ -307,8 +303,7 @@ machine sift_down_syms(
 )
     requires heap_size <= symbols.length
     requires root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -345,8 +340,7 @@ machine heapify_syms(
 )
     requires symbol_count <= symbols.length
     requires remaining_roots <= symbol_count
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -362,8 +356,7 @@ machine drain_heap_syms(
     heap_size: u64
 )
     requires heap_size <= symbols.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -388,8 +381,7 @@ machine dedup_sorted_syms_loop(
     requires write_len <= read_idx
     requires read_idx <= count
     ensures result <= count
-    terminates by count - read_idx
-{
+    terminates by count - read_idx {
     match read_idx < count {
         false -> write_len,
         true -> {
@@ -410,8 +402,7 @@ machine sort_and_dedup_syms(
     count: u64
 ) -> u64
     requires count <= buf.length
-    ensures result <= buf.length
-{
+    ensures result <= buf.length {
     match count <= 1u64 {
         true -> count,
         false -> {
@@ -453,8 +444,7 @@ machine slots_sorted_asc_loop(
     requires count <= slots.length
     requires idx >= 1u64
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> true,
         true ->
@@ -472,8 +462,7 @@ machine sift_down_slots(
 )
     requires heap_size <= slots.length
     requires root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -510,8 +499,7 @@ machine heapify_slots(
 )
     requires slot_count <= slots.length
     requires remaining_roots <= slot_count
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -527,8 +515,7 @@ machine drain_heap_slots(
     heap_size: u64
 )
     requires heap_size <= slots.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -546,8 +533,7 @@ machine sort_receipt_slots_heapsort(
     slots: @mutable [ReceiptSlot],
     count: u64
 ) -> u64
-    requires count <= slots.length
-{
+    requires count <= slots.length {
     match count <= 1u64 {
         true -> count,
         false ->
@@ -570,8 +556,7 @@ machine has_sorted_slot_conflict_loop(
     requires count <= slots.length
     requires idx >= 1u64
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> false,
         true -> {
@@ -596,8 +581,7 @@ machine lower_bound_slot_const(
     requires lo <= slot_len
     requires span <= slot_len - lo
     ensures result <= slot_len
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> lo,
         false -> {
@@ -632,8 +616,7 @@ machine has_conflicting_receipt_loop(
 ) -> bool
     requires slot_len <= slots.length
     requires idx <= slot_len
-    terminates by slot_len - idx
-{
+    terminates by slot_len - idx {
     match idx < slot_len {
         false -> false,
         true -> {
@@ -655,8 +638,7 @@ machine insert_wanted_decls_loop(
     requires idx <= decls.length
     requires wanted_len <= wanted.length
     ensures result.len <= wanted.length
-    terminates by decls.length - idx
-{
+    terminates by decls.length - idx {
     match idx < decls.length {
         false -> InsertSymOutcome { inserted: true, overflow: false, len: wanted_len },
         true -> {
@@ -693,8 +675,7 @@ machine index_receipts_loop(
     requires idx <= receipts.length
     requires slot_len <= slots.length
     ensures result.slot_len <= slots.length
-    terminates by receipts.length - idx
-{
+    terminates by receipts.length - idx {
     match idx < receipts.length {
         false -> IndexReceiptsOutcome { status: CONST_VAL_OK, slot_len: slot_len },
         true -> {
@@ -750,8 +731,7 @@ machine count_sorted_slot_run_loop(
     requires slot_len <= slots.length
     requires idx <= slot_len
     requires acc <= idx
-    terminates by slot_len - idx
-{
+    terminates by slot_len - idx {
     match idx < slot_len {
         false -> acc,
         true ->
@@ -772,8 +752,7 @@ machine verify_sorted_const_receipts_loop(
 ) -> u8
     requires slot_len <= slots.length
     requires idx <= slot_len
-    terminates by slot_len - idx
-{
+    terminates by slot_len - idx {
     match idx < slot_len {
         false -> CONST_VAL_OK,
         true -> {
@@ -816,8 +795,7 @@ machine verify_all_decls_loop(
     requires wanted_len <= wanted.length
     requires slot_len <= slots.length
     requires idx <= decls.length
-    terminates by decls.length - idx
-{
+    terminates by decls.length - idx {
     match idx < decls.length {
         false -> CONST_VAL_OK,
         true -> {
@@ -921,8 +899,7 @@ machine owners_sorted_loop(
 ) -> bool
     requires idx >= 1u64
     requires idx <= owners.length
-    terminates by owners.length - idx
-{
+    terminates by owners.length - idx {
     match idx < owners.length {
         false -> true,
         true ->
@@ -942,8 +919,7 @@ machine lower_bound_owner_row(
     requires lo <= owners.length
     requires span <= owners.length - lo
     ensures result <= owners.length
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> lo,
         false -> {
@@ -974,8 +950,7 @@ machine find_owner_row_loop(
     idx: u64
 ) -> LookupIndex
     requires idx <= owners.length
-    terminates by owners.length - idx
-{
+    terminates by owners.length - idx {
     match idx < owners.length {
         false -> LookupIndex { found: false, index: 0u64 },
         true ->
@@ -1009,8 +984,7 @@ machine conformances_sorted_loop(
 ) -> bool
     requires idx >= 1u64
     requires idx <= conformances.length
-    terminates by conformances.length - idx
-{
+    terminates by conformances.length - idx {
     match idx < conformances.length {
         false -> true,
         true ->
@@ -1030,8 +1004,7 @@ machine lower_bound_conformance_row(
     requires lo <= conformances.length
     requires span <= conformances.length - lo
     ensures result <= conformances.length
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> lo,
         false -> {
@@ -1062,8 +1035,7 @@ machine edges_sorted_loop(
 ) -> bool
     requires idx >= 1u64
     requires idx <= edges.length
-    terminates by edges.length - idx
-{
+    terminates by edges.length - idx {
     match idx < edges.length {
         false -> true,
         true ->
@@ -1083,8 +1055,7 @@ machine lower_bound_edge_row(
     requires lo <= edges.length
     requires span <= edges.length - lo
     ensures result <= edges.length
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> lo,
         false -> {
@@ -1117,8 +1088,7 @@ machine expand_symbol_and_owners(
     reached_len: u64
 ) -> InsertSymOutcome
     requires reached_len <= reached.length
-    ensures result.len <= reached.length
-{
+    ensures result.len <= reached.length {
     let r1: InsertSymOutcome = insert_sorted_symbol(reached, reached_len, symbol);
     match r1.overflow {
         true -> r1,
@@ -1165,8 +1135,7 @@ machine expand_all_symbols_loop(
     requires idx <= len
     requires reached_len <= reached.length
     ensures result.len <= reached.length
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx < len {
         false -> InsertSymOutcome { inserted: true, overflow: false, len: reached_len },
         true -> {
@@ -1192,8 +1161,7 @@ machine subject_coords_reached_loop(
 ) -> bool
     requires reached_len <= reached.length
     requires start <= coords.length && len <= coords.length - start && rel <= len
-    terminates by len - rel
-{
+    terminates by len - rel {
     match rel < len {
         false -> false,
         true -> {
@@ -1230,8 +1198,7 @@ machine subject_is_reached(
     coords: @[SymbolKey],
     sel: ProviderSelectionRow
 ) -> bool
-    requires reached_len <= reached.length
-{
+    requires reached_len <= reached.length {
     let span_ok: bool = sel.coord_start <= coords.length && sel.coord_len <= coords.length - sel.coord_start;
     match !span_ok {
         true -> false,
@@ -1261,8 +1228,7 @@ machine push_conformance_realizations_loop(
     requires idx <= conformances.length
     requires calls_len <= calls.length
     ensures result.calls_len <= calls.length
-    terminates by conformances.length - idx
-{
+    terminates by conformances.length - idx {
     match idx < conformances.length {
         false -> PushCallsOutcome { ok: true, calls_len: calls_len },
         true -> {
@@ -1292,8 +1258,7 @@ machine push_conformance_run_sorted_loop(
     requires idx <= conformances.length
     requires calls_len <= calls.length
     ensures result.calls_len <= calls.length
-    terminates by conformances.length - idx
-{
+    terminates by conformances.length - idx {
     match idx < conformances.length {
         false -> PushCallsOutcome { ok: true, calls_len: calls_len },
         true -> {
@@ -1321,8 +1286,7 @@ machine enqueue_provider_calls(
     calls_len: u64
 ) -> PushCallsOutcome
     requires calls_len <= calls.length
-    ensures result.calls_len <= calls.length
-{
+    ensures result.calls_len <= calls.length {
     match !sel.has_provider {
         true -> PushCallsOutcome { ok: true, calls_len: calls_len },
         false ->
@@ -1391,8 +1355,7 @@ machine visit_machine_edges_loop(
     requires calls_len <= calls.length
     ensures result.symbols_len <= symbols.length
     ensures result.calls_len <= calls.length
-    terminates by edges.length - idx
-{
+    terminates by edges.length - idx {
     match idx < edges.length {
         false -> FollowEdgesOutcome { ok: true, symbols_len: symbols_len, calls_len: calls_len },
         true -> {
@@ -1436,8 +1399,7 @@ machine visit_machine_edges_sorted_run(
     requires calls_len <= calls.length
     ensures result.symbols_len <= symbols.length
     ensures result.calls_len <= calls.length
-    terminates by edges.length - idx
-{
+    terminates by edges.length - idx {
     match idx < edges.length {
         false -> FollowEdgesOutcome { ok: true, symbols_len: symbols_len, calls_len: calls_len },
         true -> {
@@ -1490,8 +1452,7 @@ machine follow_calls_dfs_loop(
     requires calls_len <= calls.length
     ensures result.symbols_len <= symbols.length
     ensures result.visited_len <= visited.length
-    terminates by 1048577u64 * (visited.length - visited_len) + calls_len
-{
+    terminates by 1048577u64 * (visited.length - visited_len) + calls_len {
     match calls_len == 0u64 {
         true -> FollowCallsOutcome { ok: true, symbols_len: symbols_len, visited_len: visited_len },
         false -> {
@@ -1557,8 +1518,7 @@ machine mark_reached_providers_loop(
     requires added <= idx
     requires calls_len <= calls.length
     ensures result.calls_len <= calls.length
-    terminates by selections.length - idx
-{
+    terminates by selections.length - idx {
     match idx < selections.length {
         false -> MarkProvidersOutcome { ok: true, added: added, calls_len: calls_len },
         true ->
@@ -1669,8 +1629,7 @@ machine reached_providers_fixpoint_loop(
     requires visited.length <= 1048576u64
     requires visited_len <= visited.length
     requires calls.length <= 1048576u64
-    terminates by rem_unmatched
-{
+    terminates by rem_unmatched {
     let exp: InsertSymOutcome = expand_all_symbols_loop(owners, owners_sorted, @symbols[..], 0u64, symbols_len, reached, reached_len);
     match exp.overflow {
         true -> false,
@@ -1779,8 +1738,7 @@ machine count_true_loop(
     requires len <= flags.length
     requires idx <= len
     requires acc <= idx
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx < len {
         false -> acc,
         true -> {
@@ -1813,8 +1771,7 @@ public machine filter_reached_providers(
 ) -> ReachedProvidersOutcome
     requires overrides.length <= override_used.length
     requires defaults.length <= default_used.length
-    requires symbols_len <= symbols.length
-{
+    requires symbols_len <= symbols.length {
     match overrides.length == 0u64 && defaults.length == 0u64 {
         true -> ReachedProvidersOutcome { ok: true, override_count: 0u64, default_count: 0u64 },
         false ->

@@ -12,8 +12,7 @@ public machine check_csr_acyclic(
     requires node_count <= |vi|::MAX_POSITIONS
     requires indegree.length == |vi|::MAX_POSITIONS
     requires edge_offsets.length == |csr|::CSR_MAX_OFFSETS
-    requires edge_targets.length <= |vi|::MAX_EDGES
-{
+    requires edge_targets.length <= |vi|::MAX_EDGES {
     |csr|::check_csr_acyclic(node_count, expected_visited, entry, indegree, edge_offsets, edge_targets)
 }
 

@@ -101,8 +101,7 @@ public machine bytes_is_valid_utf8(
         byte_index: u64
     ) -> bool
         requires byte_index <= bytes.length
-        terminates by bytes.length - byte_index
-    {
+        terminates by bytes.length - byte_index {
         transition byte_index < bytes.length {
             true -> {
                 let b0: u8 = bytes[byte_index];
@@ -212,8 +211,7 @@ public machine bp_set_holding(
         no_nul: bool
     ) -> ByteSequencePredicateSet
         requires byte_index <= bytes.length
-        terminates by bytes.length - byte_index
-    {
+        terminates by bytes.length - byte_index {
         transition byte_index < bytes.length {
             true -> {
                 let b: u8 = bytes[byte_index];

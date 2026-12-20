@@ -23,8 +23,7 @@ public trait ClosedPredicatesTests {
 public data ClosedTestFn = machine(bufs: @mutable ClosedTestBufs) crashes? Trap;
 
 public machine with_closed_test_bufs<const Test: ClosedTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: ClosedTestBufs;
     Test(@mutable bufs);
 }
@@ -32,8 +31,7 @@ public machine with_closed_test_bufs<const Test: ClosedTestFn>()
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> {},
         _ -> {
@@ -158,8 +156,7 @@ public machine test_wide_literals_and_kleene_guard(
     bufs: @mutable ClosedTestBufs
 )
     satisfies ClosedPredicatesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let one: |bn|::BigInt = |bn|::bi_one();
     let high: |bn|::BigInt = |bn|::bi_shl_bits(one, 256u64);
     let high_plus_one: |bn|::BigInt = |bn|::bi_add(high, one);
@@ -353,8 +350,7 @@ public machine test_ieee_fma_meaning_and_raw_identity(
     bufs: @mutable ClosedTestBufs
 )
     satisfies ClosedPredicatesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let scalars: [|bud|::ScalarNode; 15] = [
         scalar_f32(1065353217u64), // 0: 0x3f80_0001
         scalar_f32(3212836866u64), // 1: 0xbf80_0002
@@ -563,8 +559,7 @@ public machine test_closed_integer_evaluator(
     bufs: @mutable ClosedTestBufs
 )
     satisfies ClosedPredicatesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let u64_max: u64 = 18446744073709551615u64;
     let i128_min_hi: u64 = 9223372036854775808u64;
     let no_wide: [|bn|::BigInt; 0] = [];
@@ -726,8 +721,7 @@ public machine test_closed_integer_evaluator(
         iteration_index: u64
     ) -> bool
         requires iteration_index <= 4096u64
-        terminates by 4096u64 - iteration_index
-    {
+        terminates by 4096u64 - iteration_index {
         transition iteration_index < 4096u64 {
             true -> {
                 let r: |int_eval|::EvalCompareResult = |int_eval|::evaluator_compare(ev, maths, scalars, wide_pool, val_stack, 1u32, 1u32);
@@ -746,8 +740,7 @@ public machine test_depth_and_shared_node_budget(
     bufs: @mutable ClosedTestBufs
 )
     satisfies ClosedPredicatesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let no_scalars: [|bud|::ScalarNode; 0] = [];
     let no_wide: [|bn|::BigInt; 0] = [];
 
@@ -801,8 +794,7 @@ public machine test_depth_and_shared_node_budget(
         node_index: u64
     )
         requires arr.length == 130u64, node_index >= 2u64, node_index <= 130u64
-        terminates by 130u64 - node_index
-    {
+        terminates by 130u64 - node_index {
         transition node_index < 130u64 {
             true -> {
                 let prev: u32 = match node_index == 2u64 {
@@ -821,8 +813,7 @@ public machine test_depth_and_shared_node_budget(
         node_index: u64
     )
         requires arr.length == 14u64, node_index >= 1u64, node_index <= 13u64
-        terminates by 13u64 - node_index
-    {
+        terminates by 13u64 - node_index {
         transition node_index <= 12u64 {
             true -> {
                 let prev: u32 = (node_index - 1u64) as u32;
@@ -838,8 +829,7 @@ public machine test_wired_closed_predicates_entrypoints(
     bufs: @mutable ClosedTestBufs
 )
     satisfies ClosedPredicatesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|cp|::closed_predicates_admits_literal_bits(64u64));
     require_true(!|cp|::closed_predicates_admits_literal_bits(1000000u64));
 

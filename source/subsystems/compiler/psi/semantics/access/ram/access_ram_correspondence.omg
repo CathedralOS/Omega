@@ -140,8 +140,7 @@ machine dense_types(
     position: u64
 ) -> bool
     requires position <= types.length
-    terminates by types.length - position
-{
+    terminates by types.length - position {
     transition {
         position == types.length -> true,
         types[position].type_id != position + 1u64 -> false,
@@ -156,8 +155,7 @@ machine type_handle(
     position: u64
 ) -> u64
     requires position <= types.length
-    terminates by types.length - position
-{
+    terminates by types.length - position {
     transition {
         type_id == NO_TYPE_ID || position == types.length -> 0u64,
         dense && type_id > types.length -> 0u64,
@@ -174,8 +172,7 @@ machine unique_schema_field(
     selected: u64
 ) -> u64
     requires position <= fields.length
-    terminates by fields.length - position
-{
+    terminates by fields.length - position {
     transition {
         position == fields.length -> selected,
         fields[position].erased || fields[position].identity != identity -> unique_schema_field(fields, identity, position + 1u64, selected),
@@ -198,8 +195,7 @@ machine resolve_region_resident(
     observation: u8,
     remaining: u64
 ) -> RegionResident
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining == 0u64 || observation > OBS_ATOMIC -> RegionResident::Invalid,
         _ -> {
@@ -344,8 +340,7 @@ machine check_ram_plan(
         position: u64
     ) -> bool
         requires position <= fields.length
-        terminates by fields.length - position
-    {
+        terminates by fields.length - position {
         transition {
             position == fields.length -> false,
             fields[position].has_region && !fields[position].inaccessible -> true,
@@ -364,8 +359,7 @@ machine check_ram_plan(
         written: u64
     ) -> PlanCorrResult
         requires position <= plan_fields.length && written <= output.length
-        terminates by plan_fields.length - position
-    {
+        terminates by plan_fields.length - position {
         transition {
             position == plan_fields.length -> PlanCorrResult { status: CORR_OK, field_count: written },
             plan_fields[position].inaccessible -> check_fields(types, dense, schema_fields, plan_fields, write_fields, output, position + 1u64, written),

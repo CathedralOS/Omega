@@ -31,6 +31,7 @@ public data D29RefRow [copy] {
 
 public data SourceOccurrenceRow [copy] {
     machine: u64;
+
     has_operation: bool;
     operation: u64;
     has_boundary: bool;
@@ -55,8 +56,7 @@ machine bsearch_u64_loop(
 ) -> BSearchHit
     requires lo <= arr.length
     requires span <= arr.length - lo
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> BSearchHit { found: false, idx: 0u64 },
         _ -> {
@@ -91,8 +91,7 @@ machine check_d29_refs_loop(
 ) -> u8
     requires idx <= refs.length
     requires refs.length <= ops_out.length
-    terminates by refs.length - idx
-{
+    terminates by refs.length - idx {
     transition idx < refs.length {
         false -> ERR_OK,
         true -> {
@@ -119,8 +118,7 @@ machine clear_bool_prefix_loop(
 )
     requires idx <= count
     requires count <= buf.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -139,8 +137,7 @@ machine has_pair_in_prefix_loop(
 ) -> bool
     requires remaining <= machines.length
     requires remaining <= ops.length
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> false,
         _ -> {
@@ -173,8 +170,7 @@ machine scan_occurrences_loop(
     requires seen_count <= idx
     requires op_hits <= idx
     requires boundary_hits <= idx
-    terminates by occs.length - idx
-{
+    terminates by occs.length - idx {
     transition idx < occs.length {
         false -> ProjectionSummary {
                 status: ERR_OK,
@@ -188,19 +184,7 @@ machine scan_occurrences_loop(
                 _ -> boundary_hits
             };
             match !row.has_operation {
-                true ->
-                    scan_occurrences_loop(
-                        occs,
-                        idx + 1u64,
-                        d29_ops,
-                        d29_count,
-                        surviving_d29,
-                        seen_machines,
-                        seen_ops,
-                        seen_count,
-                        op_hits,
-                        next_b
-                    ),
+                true -> scan_occurrences_loop(occs, idx + 1u64, d29_ops, d29_count, surviving_d29, seen_machines, seen_ops, seen_count, op_hits, next_b),
                 _ ->
                     match has_pair_in_prefix_loop(seen_machines, seen_ops, seen_count, row.machine, row.operation) {
                         true -> ProjectionSummary {
@@ -209,7 +193,10 @@ machine scan_occurrences_loop(
                                 surviving_boundaries: 0u64
                             },
                         _ -> {
-                            seen_machines[seen_count] = row.machine;
+                            seen_machines[seen_count] = row.
+
+                            machine;
+
                             seen_ops[seen_count] = row.operation;
                             let hit: BSearchHit = match d29_count > 0u64 {
                                 true -> bsearch_u64_loop(d29_ops, 0u64, d29_count, row.operation),
@@ -277,21 +264,15 @@ public machine validate_optimized_projection_with_scratch(
                 surviving_boundaries: 0u64
             },
         _ ->
-            match d29_ops_scratch.length < sorted_d29_refs.length || surviving_d29_scratch.length < sorted_d29_refs.length || seen_machines_scratch.length < occurrences.length || seen_ops_scratch.length < occurrences.length {
+            match d29_ops_scratch.length < sorted_d29_refs.length || surviving_d29_scratch.length < sorted_d29_refs.length || seen_machines_scratch.length < occurrences.length
+                    || seen_ops_scratch.length < occurrences.length {
                 true -> ProjectionSummary {
                         status: ERR_CAPACITY,
                         surviving_operators: 0u64,
                         surviving_boundaries: 0u64
                     },
                 _ -> {
-                    let ref_status: u8 = check_d29_refs_loop(
-                        sorted_d29_refs,
-                        0u64,
-                        authority_terminal,
-                        false,
-                        0u64,
-                        d29_ops_scratch
-                    );
+                    let ref_status: u8 = check_d29_refs_loop(sorted_d29_refs, 0u64, authority_terminal, false, 0u64, d29_ops_scratch);
                     match ref_status != ERR_OK {
                         true -> ProjectionSummary {
                                 status: ref_status,
@@ -340,20 +321,76 @@ public machine validate_optimized_projection(
                     },
                 _ -> {
                     mutable d29_ops: [u64; 16] = [
-                        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,
-                        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64
                     ];
                     mutable surviving_d29: [bool; 16] = [
-                        false, false, false, false, false, false, false, false,
-                        false, false, false, false, false, false, false, false
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false
                     ];
                     mutable seen_machines: [u64; 16] = [
-                        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,
-                        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64
                     ];
                     mutable seen_ops: [u64; 16] = [
-                        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,
-                        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64
                     ];
                     validate_optimized_projection_with_scratch(
                         authority_terminal,
@@ -391,8 +428,7 @@ machine contains_u64_prefix_loop(
     needle: u64
 ) -> bool
     requires remaining <= arr.length
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> false,
         _ -> {
@@ -410,8 +446,7 @@ machine check_unique_ids_loop(
     idx: u64
 ) -> u8
     requires idx <= ids.length
-    terminates by ids.length - idx
-{
+    terminates by ids.length - idx {
     transition idx < ids.length {
         false -> ERR_OK,
         true ->
@@ -438,8 +473,7 @@ machine check_roster_subset_loop(
     emitted: @[u64]
 ) -> u8
     requires remaining <= originals.length
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> ERR_OK,
         _ -> {
@@ -513,8 +547,7 @@ public machine nearest_float_builtin_tag(
     op_ordinal: u8,
     is_binary64: bool
 ) -> u8
-    requires op_ordinal <= 100u8
-{
+    requires op_ordinal <= 100u8 {
     let fmt: u8 = match is_binary64 {
         true -> 1u8,
         _ -> 0u8

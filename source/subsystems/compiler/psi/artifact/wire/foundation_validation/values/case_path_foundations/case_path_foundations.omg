@@ -133,8 +133,7 @@ public machine has_case_step(
         requires start <= steps.length
         requires count <= steps.length - start
         requires idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         match idx >= count {
             true -> false,
             false -> {
@@ -191,8 +190,7 @@ public machine scan_machine(
         requires op_start <= ops.length
         requires op_count <= ops.length - op_start
         requires idx <= op_count
-        terminates by op_count - idx
-    {
+        terminates by op_count - idx {
         match idx >= op_count {
             true -> false,
             false -> {
@@ -220,8 +218,7 @@ public machine scan_machine(
         requires block_count <=
         blocks.length - block_start
         requires idx <= block_count
-        terminates by block_count - idx
-    {
+        terminates by block_count - idx {
         match idx >= block_count {
             true -> MachineScan {
                     relevant: has_elim || needs_desc,
@@ -278,8 +275,7 @@ public machine lookup_slot_type(
         requires start <= slots.length
         requires count <= slots.length - start
         requires idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         match idx >= count {
             true -> SlotLookup { found: false, structural_type: 0u64 },
             false -> {
@@ -317,8 +313,7 @@ public machine is_write_only_slot(
         requires start <= slots.length
         requires count <= slots.length - start
         requires idx <= count
-        terminates by count - idx
-    {
+        terminates by count - idx {
         match idx >= count {
             true -> false,
             false -> {
@@ -364,8 +359,7 @@ public machine cases_established_with_root(
         case_id: u64
     ) -> bool
         requires idx <= facts.length
-        terminates by facts.length - idx
-    {
+        terminates by facts.length - idx {
         match idx >= facts.length {
             true -> false,
             false -> {
@@ -394,8 +388,7 @@ public machine cases_established_with_root(
         requires step_start <= steps.length
         requires step_count <= steps.length - step_start
         requires idx <= step_count
-        terminates by step_count - idx
-    {
+        terminates by step_count - idx {
         match idx >= step_count {
             true -> true,
             false -> {
@@ -433,8 +426,7 @@ public machine validate_case_path_foundations(
         idx: u64
     ) -> bool
         requires idx <= machines.length
-        terminates by machines.length - idx
-    {
+        terminates by machines.length - idx {
         match idx >= machines.length {
             true -> false,
             false -> {
@@ -462,8 +454,7 @@ public machine validate_case_path_foundations(
         requires op_start <= ops.length
         requires op_count <= ops.length - op_start
         requires idx <= op_count
-        terminates by op_count - idx
-    {
+        terminates by op_count - idx {
         match idx >= op_count {
             true -> outcome_ok(desc_used),
             false -> {
@@ -531,8 +522,7 @@ public machine validate_case_path_foundations(
         requires block_count <=
         blocks.length - block_start
         requires idx <= block_count
-        terminates by block_count - idx
-    {
+        terminates by block_count - idx {
         match idx >= block_count {
             true -> outcome_ok(desc_used),
             false -> {
@@ -639,8 +629,7 @@ public machine validate_case_path_foundations(
         idx: u64
     ) -> ValidationOutcome
         requires idx <= machines.length
-        terminates by machines.length - idx
-    {
+        terminates by machines.length - idx {
         match idx >= machines.length {
             true -> outcome_ok(desc_used),
             false -> {

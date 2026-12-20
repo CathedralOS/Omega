@@ -104,8 +104,7 @@ machine find_op_cut_loop(
     found_pos: u64
 ) -> UseCutResult
     requires idx <= ops.length
-    terminates by ops.length - idx
-{
+    terminates by ops.length - idx {
     match idx >= ops.length {
         true -> UseCutResult {
                 found: found_count == 1u64,
@@ -138,8 +137,7 @@ machine find_term_cut_loop(
     requires idx <=
     blocks.length
     terminates by
-    blocks.length - idx
-{
+    blocks.length - idx {
     match idx >= blocks.length {
         true -> UseCutResult {
                 found: found_count == 1u64,
@@ -170,8 +168,7 @@ machine find_cleanup_cut_loop(
     found_pos: u64
 ) -> UseCutResult
     requires idx <= cleanups.length
-    terminates by cleanups.length - idx
-{
+    terminates by cleanups.length - idx {
     match idx >= cleanups.length {
         true -> UseCutResult {
                 found: found_count == 1u64,
@@ -228,8 +225,7 @@ machine find_producer_loop(
     found_entry: OpEntry
 ) -> ProducerResult
     requires idx <= ops.length
-    terminates by ops.length - idx
-{
+    terminates by ops.length - idx {
     match idx >= ops.length {
         true ->
             match found_count == 1u64 && !(found_entry.block_id == used_block && found_entry.position >= used_pos) {
@@ -300,8 +296,7 @@ machine find_cleanup_call_loop(
     found_call: u64
 ) -> SingleIdResult
     requires idx <= cleanups.length
-    terminates by cleanups.length - idx
-{
+    terminates by cleanups.length - idx {
     match idx >= cleanups.length {
         true -> SingleIdResult { found: found_count == 1u64, id: found_call },
         false -> {
@@ -339,8 +334,7 @@ machine find_no_normal_loop(
     requires idx <=
     blocks.length
     terminates by
-    blocks.length - idx
-{
+    blocks.length - idx {
     match idx >= blocks.length {
         true -> SingleIdResult {
                 found: found_count == 1u64 && call_matches,
@@ -438,8 +432,7 @@ public machine validate_owned_block_parameter_source(
 public machine cabi_is_exclusive_borrow(
     access: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     |ba|::is_exclusive_borrow(access)
 }
 
@@ -453,7 +446,6 @@ public machine cabi_abi_shape_integer(
     byte_size: u32,
     alignment: u16
 ) -> |nf|::AbiValueShape
-    reaches none
-{
+    reaches none {
     |nf|::abi_shape_integer(byte_size, alignment)
 }

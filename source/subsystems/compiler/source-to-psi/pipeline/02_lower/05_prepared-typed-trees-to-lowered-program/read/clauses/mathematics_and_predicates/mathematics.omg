@@ -69,8 +69,7 @@ machine find_binder_index(
     idx: u64
 ) -> LevelValue
     requires idx <= binders.length
-    terminates by binders.length - idx
-{
+    terminates by binders.length - idx {
     match idx < binders.length {
         false -> LevelValue { kind: LEVEL_INVALID, value: 0u64 },
         true ->
@@ -92,8 +91,7 @@ machine zero_u64_slice(
 )
     requires count <= buf.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> {},
         false -> {
@@ -110,8 +108,7 @@ machine zero_bool_slice(
 )
     requires count <= buf.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx >= count {
         true -> {},
         false -> {
@@ -138,8 +135,7 @@ machine eval_level_stack(
     requires exprs.length <= MAX_MATH_NODES
     requires exprs.length <= state.length
     requires rem_unvisited <= exprs.length
-    terminates by MATH_MEASURE_STRIDE * rem_unvisited + sp
-{
+    terminates by MATH_MEASURE_STRIDE * rem_unvisited + sp {
     match sp == 0u64 {
         true -> true,
         false -> {
@@ -281,8 +277,7 @@ public machine sort_level_into(
     state: @mutable [u64]
 ) -> LevelValue
     requires work_idx.length == work_phase.length
-    requires vals.length == exprs.length
-{
+    requires vals.length == exprs.length {
     match is_named_arg {
         true -> find_binder_index(binders, arg_symbol_or_expr, 0u64),
         false ->
@@ -315,8 +310,7 @@ public machine sort_level(
 ) -> LevelValue
     requires work_idx.length <= 64u64
     requires work_idx.length == work_phase.length
-    requires vals.length == exprs.length
-{
+    requires vals.length == exprs.length {
     mutable state: [u64; 128];
     sort_level_into(exprs, binders, is_named_arg, arg_symbol_or_expr, work_idx, work_phase, vals, @mutable state [..])
 }
@@ -334,8 +328,7 @@ public machine type_reference_sort_with_levels_into(
     state: @mutable [u64]
 ) -> u64
     requires work_idx.length == work_phase.length
-    requires vals.length == exprs.length
-{
+    requires vals.length == exprs.length {
     match sort_kind == SORT_NONE {
         true -> SORT_NONE,
         false ->
@@ -372,8 +365,7 @@ public machine type_reference_sort_with_levels(
 ) -> u64
     requires work_idx.length <= 64u64
     requires work_idx.length == work_phase.length
-    requires vals.length == exprs.length
-{
+    requires vals.length == exprs.length {
     mutable state: [u64; 128];
     type_reference_sort_with_levels_into(exprs, level_binders, sort_kind, is_named_arg, arg_symbol_or_expr, work_idx, work_phase, vals, @mutable state [..])
 }
@@ -390,8 +382,7 @@ machine is_math_term_loop(
     requires nodes.length <= MAX_MATH_NODES
     requires nodes.length <= visited.length
     requires rem_unvisited <= nodes.length
-    terminates by MATH_MEASURE_STRIDE * rem_unvisited + sp
-{
+    terminates by MATH_MEASURE_STRIDE * rem_unvisited + sp {
     match sp == 0u64 {
         true -> false,
         false -> {
@@ -480,8 +471,7 @@ public machine is_mathematical_term(
     root: u64,
     stack: @mutable [u64]
 ) -> bool
-    requires stack.length <= 64u64
-{
+    requires stack.length <= 64u64 {
     mutable visited: [bool; 128];
     is_mathematical_term_into(nodes, root, stack, @mutable visited[..])
 }
@@ -492,8 +482,7 @@ machine count_leading_levels(
 ) -> u64
     requires idx <= binder_kinds.length
     ensures result <= binder_kinds.length
-    terminates by binder_kinds.length - idx
-{
+    terminates by binder_kinds.length - idx {
     match idx < binder_kinds.length {
         false -> idx,
         true ->
@@ -549,8 +538,7 @@ machine witness_record_loop(
     idx: u64
 ) -> bool
     requires idx <= entries.length
-    terminates by entries.length - idx
-{
+    terminates by entries.length - idx {
     match idx < entries.length {
         false -> false,
         true -> {

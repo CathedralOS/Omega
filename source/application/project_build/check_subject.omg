@@ -37,8 +37,7 @@ public machine absent_main(
 ) -> bool
     reaches |auth|::FilesystemMetadataQuery
     blocks?
-    terminates?
-{
+    terminates? {
     let name: @[u8] = "main.omg";
     let start: u64 = |src|::append_bytes(path, 0, prefix);
     let end: u64 = |src|::append_bytes(path, start, name);
@@ -61,8 +60,7 @@ public machine retain(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let name: @[u8] = "main.omg";
     let start: u64 = |src|::append_bytes(@mutable subject.path[..], 0, prefix);
     let end: u64 = |src|::append_bytes(@mutable subject.path[..], start, name);

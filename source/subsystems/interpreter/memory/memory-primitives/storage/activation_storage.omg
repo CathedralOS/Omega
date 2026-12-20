@@ -227,8 +227,7 @@ machine binary_search_sorted_place(
 ) -> bool
     requires low_index <= places.length
     requires remaining_span <= places.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     match remaining_span == 0u64 {
         true -> false,
         false -> {
@@ -342,8 +341,7 @@ machine slice_has_active_claim_loop(
     scan_index: u64
 ) -> bool
     requires scan_index <= claims.length
-    terminates by claims.length - scan_index
-{
+    terminates by claims.length - scan_index {
     match scan_index >= claim_count || scan_index >= claims.length {
         true -> false,
         false ->
@@ -368,8 +366,7 @@ machine find_active_claim_slot_slice(
     scan_index: u64
 ) -> u64
     requires scan_index <= claims.length
-    terminates by claims.length - scan_index
-{
+    terminates by claims.length - scan_index {
     match scan_index >= claim_count || scan_index >= claims.length {
         true -> claims.length,
         false -> {
@@ -388,8 +385,7 @@ machine find_free_claim_slot_slice(
     scan_index: u64
 ) -> u64
     requires scan_index <= claims.length
-    terminates by claims.length - scan_index
-{
+    terminates by claims.length - scan_index {
     match scan_index >= claim_count || scan_index >= claims.length {
         true -> claim_count,
         false ->
@@ -747,8 +743,7 @@ machine has_live_site_grant_slice_loop(
     scan_index: u64
 ) -> bool
     requires scan_index <= grants.length
-    terminates by grants.length - scan_index
-{
+    terminates by grants.length - scan_index {
     match scan_index >= grant_count || scan_index >= grants.length {
         true -> false,
         false -> {
@@ -768,8 +763,7 @@ machine find_live_grant_slot_slice_loop(
     scan_index: u64
 ) -> u64
     requires scan_index <= grants.length
-    terminates by grants.length - scan_index
-{
+    terminates by grants.length - scan_index {
     match scan_index >= grant_count || scan_index >= grants.length {
         true -> grants.length,
         false -> {
@@ -788,8 +782,7 @@ machine find_free_grant_slot_slice_loop(
     scan_index: u64
 ) -> u64
     requires scan_index <= grants.length
-    terminates by grants.length - scan_index
-{
+    terminates by grants.length - scan_index {
     match scan_index >= grant_count || scan_index >= grants.length {
         true -> grant_count,
         false ->
@@ -806,8 +799,7 @@ machine find_free_descriptor_slot_slice_loop(
     scan_index: u64
 ) -> u64
     requires scan_index <= descriptors.length
-    terminates by descriptors.length - scan_index
-{
+    terminates by descriptors.length - scan_index {
     match scan_index >= descriptor_count || scan_index >= descriptors.length {
         true -> descriptor_count,
         false ->
@@ -879,8 +871,7 @@ machine retire_descriptors_for_home_slice_loop(
     scan_index: u64
 )
     requires scan_index <= descriptors.length
-    terminates by descriptors.length - scan_index
-{
+    terminates by descriptors.length - scan_index {
     match scan_index >= descriptor_count || scan_index >= descriptors.length {
         true -> {},
         false -> {
@@ -903,8 +894,7 @@ machine retain_descriptors_for_case_slice_loop(
     scan_index: u64
 )
     requires scan_index <= descriptors.length
-    terminates by descriptors.length - scan_index
-{
+    terminates by descriptors.length - scan_index {
     match scan_index >= descriptor_count || scan_index >= descriptors.length {
         true -> {},
         false -> {
@@ -927,8 +917,7 @@ machine is_live_descriptor_slice_loop(
     scan_index: u64
 ) -> bool
     requires scan_index <= descriptors.length
-    terminates by descriptors.length - scan_index
-{
+    terminates by descriptors.length - scan_index {
     match scan_index >= descriptor_count || scan_index >= descriptors.length {
         true -> false,
         false -> {
@@ -1006,8 +995,7 @@ machine has_live_reference_loan_slice_loop(
     scan_index: u64
 ) -> bool
     requires scan_index <= reference_loans.length
-    terminates by reference_loans.length - scan_index
-{
+    terminates by reference_loans.length - scan_index {
     match scan_index >= reference_loan_count || scan_index >= reference_loans.length {
         true -> false,
         false -> {
@@ -1038,8 +1026,7 @@ machine has_retained_byte_loan_slice_loop(
     scan_index: u64
 ) -> bool
     requires scan_index <= byte_loans.length
-    terminates by byte_loans.length - scan_index
-{
+    terminates by byte_loans.length - scan_index {
     match scan_index >= byte_loan_count || scan_index >= byte_loans.length {
         true -> false,
         false -> {
@@ -1099,8 +1086,7 @@ machine find_split_link_slot_slice_loop(
     scan_index: u64
 ) -> u64
     requires scan_index <= split_children.length
-    terminates by split_children.length - scan_index
-{
+    terminates by split_children.length - scan_index {
     match scan_index >= split_child_count || scan_index >= split_children.length {
         true -> split_children.length,
         false -> {
@@ -1133,8 +1119,7 @@ machine find_ledger_header_slot_slice_loop(
     scan_index: u64
 ) -> u64
     requires scan_index <= ledgers.length
-    terminates by ledgers.length - scan_index
-{
+    terminates by ledgers.length - scan_index {
     match scan_index >= ledger_count || scan_index >= ledgers.length {
         true -> ledgers.length,
         false -> {
@@ -1180,8 +1165,7 @@ machine pooled_ledger_has_active_claim_loop(
     scan_index: u64
 ) -> bool
     requires scan_index <= claims.length
-    terminates by claims.length - scan_index
-{
+    terminates by claims.length - scan_index {
     match scan_index >= claim_count || scan_index >= claims.length {
         true -> false,
         false -> {
@@ -1202,8 +1186,7 @@ machine find_pooled_active_claim_slot_loop(
     scan_index: u64
 ) -> u64
     requires scan_index <= claims.length
-    terminates by claims.length - scan_index
-{
+    terminates by claims.length - scan_index {
     match scan_index >= claim_count || scan_index >= claims.length {
         true -> claims.length,
         false -> {
@@ -1222,8 +1205,7 @@ machine find_pooled_free_claim_slot_loop(
     scan_index: u64
 ) -> u64
     requires scan_index <= claims.length
-    terminates by claims.length - scan_index
-{
+    terminates by claims.length - scan_index {
     match scan_index >= claim_count || scan_index >= claims.length {
         true -> claim_count,
         false ->
@@ -2235,8 +2217,7 @@ machine find_ledger_slot(
     scan_index: u64
 ) -> u64
     requires scan_index <= MAX_ACTIVATION_LEDGERS
-    terminates by MAX_ACTIVATION_LEDGERS - scan_index
-{
+    terminates by MAX_ACTIVATION_LEDGERS - scan_index {
     match scan_index >= storage.ledger_count || scan_index >= MAX_ACTIVATION_LEDGERS {
         true -> MAX_ACTIVATION_LEDGERS,
         false -> {

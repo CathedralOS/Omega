@@ -15,8 +15,7 @@ machine check(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     transition ok {
         true -> {},
         false -> {
@@ -27,8 +26,7 @@ machine check(
 
 public machine test_requirement_signatures_keep_their_declaring_scope()
     satisfies TraitRequirementTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "boundary trait Reader { machine read(x: u32) -> bool reaches none; machine read(x: u64) -> u32 reaches none; } trait Other { machine read(x: bool) -> u64; } boundary trait Checked { machine read(x: u64) -> u64 reaches none requires x > 0; }";
     mutable page: |syntax|::ParsedText;
     mutable resolved: |side|::ResolvedSyntaxSideTable;
@@ -57,8 +55,7 @@ machine requirement(
     output: u32,
     boundary: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let owner: u32 = |side|::find_child_by_name_and_kind(resolved, |side|::ROOT_SYMBOL, |side|::lookup_name_id(@resolved.names, name), |side|::KIND_TRAIT);
     let member: u32 = |side|::find_child_by_decl_and_kind(resolved, owner, ordinal, |side|::KIND_STATE);
     check(owner != 0 && member > 0 && (member as u64) <= typed.sym_types.length);
@@ -74,8 +71,7 @@ machine invalid(
     source: @[u8],
     kind: u8
 )
-    crashes? Trap
-{
+    crashes? Trap {
     mutable page: |syntax|::ParsedText;
     mutable resolved: |side|::ResolvedSyntaxSideTable;
     check(|syntax|::parse_text(source, @mutable page) in |syntax|::ParseResult::Complete);
@@ -85,8 +81,7 @@ machine invalid(
 
 public machine test_static_requirement_calls_use_the_declared_trait()
     satisfies TraitRequirementTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     typed_call(
         "public boundary trait Reader { machine read(x: u64) -> u64 reaches none; } public boundary trait Other { machine read(x: bool) -> bool reaches none; } machine read(x: bool) -> bool { x } machine check(x: u64) -> u64 reaches Reader invokes Reader { Reader::read(x) }",
         |types|::TYPE_REFUSAL_NONE,
@@ -123,8 +118,7 @@ machine typed_call(
     refusal: u8,
     ordinal: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     mutable page: |syntax|::ParsedText;
     mutable resolved: |side|::ResolvedSyntaxSideTable;
     mutable typed: |types|::TypedSyntaxSideTable;
@@ -158,8 +152,7 @@ machine typed_call(
 
 public machine test_boundary_requirements_admit_ensures_and_plain_generics_while_refusing_caller_obligations()
     satisfies TraitRequirementTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let source: @[u8] = "boundary trait Guaranteed { machine source(x: u64) -> u64 reaches none ensures result == 7; } boundary trait GenericMark { machine record<T>(value: @T, label: u64) reaches none; } boundary trait Preconditioned { machine read(x: u64) -> u64 reaches none requires x > 0; } boundary trait Crashing { machine fail(x: u64) -> u64 reaches none crashes? Trap; } boundary trait ConstGeneric { machine take<const N: u64>(x: u64) -> u64 reaches none; } boundary trait BothClauses { machine read(x: u64) -> u64 reaches none requires x > 0 ensures result == 7; } boundary trait GuardedTrap { machine check(x: u64) -> u64 reaches none crashes? Trap x == 0; } boundary trait GuardedGuaranteed { machine halt(x: u64) -> u64 reaches none crashes Trap x == 0; }";
     mutable page: |syntax|::ParsedText;
     mutable resolved: |side|::ResolvedSyntaxSideTable;
@@ -193,8 +186,7 @@ public machine test_boundary_requirements_admit_ensures_and_plain_generics_while
         expected: bool,
         expected_crash: u8
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         let owner: u32 = |side|::find_child_by_name_and_kind(resolved, |side|::ROOT_SYMBOL, |side|::lookup_name_id(@resolved.names, name), |side|::KIND_TRAIT);
         let member: u32 = |side|::find_child_by_decl_and_kind(resolved, owner, ordinal, |side|::KIND_STATE);
         check(owner != 0 && member > 0 && (member as u64) <= typed.sym_types.length && (member as u64) <= typed.boundary_crashes.length);
@@ -205,8 +197,7 @@ public machine test_boundary_requirements_admit_ensures_and_plain_generics_while
 
 public machine test_boundary_requirement_preconditions_discharge_and_fail_closed()
     satisfies TraitRequirementTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable workspace: |pipeline|::Stage06Workspace;
 
     // Like ExtentRootProvider in the installed prelude, this declaration
@@ -261,8 +252,7 @@ public machine test_boundary_requirement_preconditions_discharge_and_fail_closed
         refusal: u8,
         workspace: @mutable |pipeline|::Stage06Workspace
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         let result: |pipeline|::ParseThroughCheckResult = |pipeline|::parse_through_check_text(source, workspace);
         let matches: bool = match result {
             |pipeline|::ParseThroughCheckResult::Complete -> refusal == |verdict|::CHECK_REFUSAL_NONE,

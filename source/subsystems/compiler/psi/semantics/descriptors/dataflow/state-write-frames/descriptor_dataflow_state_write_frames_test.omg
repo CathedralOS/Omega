@@ -11,8 +11,7 @@ public trait DescriptorDataflowStateWriteFramesTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -23,8 +22,7 @@ machine assert_true(
 
 public machine test_alias_index_and_unknown_ancestor()
     satisfies DescriptorDataflowStateWriteFramesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable missing: |al|::RootStorage;
     assert_true(|al|::may_redirect_for_root(missing, 0u64, false, false));
     let fields: |al|::RootStorage = |al|::RootStorage::DirectFields;
@@ -47,8 +45,7 @@ public machine test_alias_index_and_unknown_ancestor()
 
 public machine test_initial_alias_lookup_handles_out_of_order_places()
     satisfies DescriptorDataflowStateWriteFramesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable rows: [|al|::RootAlias; 6];
     let fields: |al|::RootStorage = |al|::RootStorage::DirectFields;
     let reference: |al|::RootStorage = |al|::RootStorage::DirectRoot;
@@ -89,8 +86,7 @@ machine written_aliases(
 
 public machine test_alias_insertion_keeps_existing_descendants()
     satisfies DescriptorDataflowStateWriteFramesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let parent: |rd|::DestPath = |rd|::dest_path_make(1u64, 1u64, 0u64, 0u64, 0u64);
     let child: |rd|::DestPath = |rd|::dest_path_make(2u64, 1u64, 1u64, 0u64, 0u64);
     let sibling: |rd|::DestPath = |rd|::dest_path_make(2u64, 1u64, 2u64, 0u64, 0u64);
@@ -121,8 +117,7 @@ public machine test_alias_insertion_keeps_existing_descendants()
 
 public machine test_alias_replacement_preserves_the_chosen_input()
     satisfies DescriptorDataflowStateWriteFramesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let parent: |rd|::DestPath = |rd|::dest_path_make(1u64, 1u64, 0u64, 0u64, 0u64);
     let child: |rd|::DestPath = |rd|::dest_path_make(2u64, 1u64, 7u64, 0u64, 0u64);
     let sibling: |rd|::DestPath = |rd|::dest_path_make(1u64, 2u64, 8u64, 0u64, 0u64);
@@ -145,8 +140,7 @@ public machine test_alias_replacement_preserves_the_chosen_input()
 
 public machine test_nested_alias_replacements_cover_later_siblings()
     satisfies DescriptorDataflowStateWriteFramesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let parent: |rd|::DestPath = |rd|::dest_path_make(1u64, 1u64, 0u64, 0u64, 0u64);
     let child: |rd|::DestPath = |rd|::dest_path_make(2u64, 1u64, 1u64, 0u64, 0u64);
     let leaf: |rd|::DestPath = |rd|::dest_path_make(3u64, 1u64, 1u64, 1u64, 0u64);
@@ -187,8 +181,7 @@ public machine test_nested_alias_replacements_cover_later_siblings()
 
 public machine test_direct_alias_parent_and_invalid_path()
     satisfies DescriptorDataflowStateWriteFramesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let whole: |rd|::DestPath = |rd|::dest_path_make(0u64, 0u64, 0u64, 0u64, 0u64);
     let child: |rd|::DestPath = |rd|::dest_path_make(1u64, 1u64, 0u64, 0u64, 0u64);
     let sibling: |rd|::DestPath = |rd|::dest_path_make(1u64, 2u64, 0u64, 0u64, 0u64);
@@ -226,8 +219,7 @@ public machine test_direct_alias_parent_and_invalid_path()
 
 public machine test_invalid_existing_alias_cannot_match_a_four_segment_replacement()
     satisfies DescriptorDataflowStateWriteFramesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let path: |rd|::DestPath = |rd|::dest_path_make(4u64, 1u64, 2u64, 3u64, 4u64);
     mutable existing: [|rd|::DestPath; 1] = [path];
     existing[0u64].len = 5u64;
@@ -244,8 +236,7 @@ public machine test_invalid_existing_alias_cannot_match_a_four_segment_replaceme
 
 public machine test_resolved_coordinates_retain_their_handles()
     satisfies DescriptorDataflowStateWriteFramesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable missing: |al|::StorageResolution;
     assert_true(|al|::local_coordinate(missing) == 0u64 && |al|::resolution_is_unavailable(missing));
     let unique: |al|::StorageResolution = |al|::StorageResolution::Unique { location: 71u64 };
@@ -299,8 +290,7 @@ public machine test_resolved_coordinates_retain_their_handles()
 
 public machine test_unknown_ancestors_across_words()
     satisfies DescriptorDataflowStateWriteFramesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let eighth: [u64; 1] = [128u64];
     assert_true(!|al|::has_unknown_ancestor(8u64, true, @eighth[..]));
     assert_true(|al|::has_unknown_ancestor(9u64, true, @eighth[..]));
@@ -315,8 +305,7 @@ public machine test_unknown_ancestors_across_words()
 
 public machine test_slot_merge_lattice()
     satisfies DescriptorDataflowStateWriteFramesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable absent: |al|::SlotValue;
     let unknown: |al|::SlotValue = |al|::SlotValue::Unknown;
     let no_origins: |al|::SlotValue = |al|::SlotValue::Known { origins: 0u64 };
@@ -344,8 +333,7 @@ public machine test_slot_merge_lattice()
         changed: bool,
         expected: |al|::SlotValue
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         let actual: |al|::SlotValue = joined.value;
         let same: bool = match expected {
             |al|::SlotValue::Absent ->
@@ -370,8 +358,7 @@ public machine test_slot_merge_lattice()
 
 public machine test_write_frame_policy_and_scc_publication()
     satisfies DescriptorDataflowStateWriteFramesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Access-view provider vs resident extent view vs plain RAM (mirrors slice12 test)
     assert_true(|wf|::is_extent_access_view_origin(0u64, true, false));
     assert_true(|wf|::is_extent_access_view_origin(1u64, false, true));
@@ -410,8 +397,7 @@ machine rank_is(
     lookup: |rd|::RankLookup,
     expected: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     match lookup {
         |rd|::RankLookup::Missing -> false,
         |rd|::RankLookup::Found { rank as actual } -> actual == expected
@@ -421,8 +407,7 @@ machine rank_is(
 machine rank_missing(
     lookup: |rd|::RankLookup
 ) -> bool
-    reaches none
-{
+    reaches none {
     match lookup {
         |rd|::RankLookup::Missing -> true,
         _ -> false
@@ -431,8 +416,7 @@ machine rank_missing(
 
 public machine test_sparse_flow_ranks_require_a_permutation()
     satisfies DescriptorDataflowStateWriteFramesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let first: |rd|::FlowPosition = |rd|::FlowPosition { block_id: 1u64, op_index: 0u64 };
     let second: |rd|::FlowPosition = |rd|::FlowPosition { block_id: 1u64, op_index: 5u64 };
     let last: |rd|::FlowPosition = |rd|::FlowPosition { block_id: 90u64, op_index: 2u64 };
@@ -462,8 +446,7 @@ public machine test_sparse_flow_ranks_require_a_permutation()
 
 public machine test_flow_ranks_beyond_sixteen_rows()
     satisfies DescriptorDataflowStateWriteFramesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable rows: [|rd|::FlowPosition; 17];
     mutable links: [|rd|::RankLink; 17];
     fill(@mutable rows[..], 0u64);
@@ -477,8 +460,7 @@ public machine test_flow_ranks_beyond_sixteen_rows()
     )
         requires index <= positions.length
         reaches none
-        terminates by positions.length - index
-    {
+        terminates by positions.length - index {
         transition index < positions.length {
             true -> {
                 positions[index] = |rd|::FlowPosition { block_id: 7u64, op_index: index };
@@ -491,8 +473,7 @@ public machine test_flow_ranks_beyond_sixteen_rows()
 
 public machine test_repeated_destination_writes_with_parameter_zero()
     satisfies DescriptorDataflowStateWriteFramesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable rows: [|rd|::Destination; 2];
     let single: |rd|::DestPath = |rd|::dest_path_make(1u64, 1u64, 0u64, 0u64, 0u64);
     let shared: |rd|::DestPath = |rd|::dest_path_make(1u64, 2u64, 0u64, 0u64, 0u64);
@@ -516,8 +497,7 @@ public machine test_repeated_destination_writes_with_parameter_zero()
 
 public machine test_root_destinations()
     satisfies DescriptorDataflowStateWriteFramesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable rows: [|rd|::Destination; 4];
     let parent: |rd|::DestPath = |rd|::dest_path_make(1u64, 10u64, 0u64, 0u64, 0u64);
     let first: |rd|::DestPath = |rd|::dest_path_make(2u64, 10u64, 1u64, 0u64, 0u64);
@@ -556,8 +536,7 @@ machine record_write(
 ) -> u64
     requires count <= rows.length
     ensures result <= rows.length
-    crashes? Trap
-{
+    crashes? Trap {
     let outcome: |rd|::DestinationInsert = |rd|::root_destinations_insert(rows, count, path, strong, parameter);
     assert_true(outcome.inserted);
     outcome.count
@@ -565,8 +544,7 @@ machine record_write(
 
 public machine test_rejected_strong_destination_leaves_no_conflict()
     satisfies DescriptorDataflowStateWriteFramesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable rows: [|rd|::Destination; 17];
     fill(@mutable rows[..16u64], 0u64);
     let extra: |rd|::DestPath = |rd|::dest_path_make(1u64, 17u64, 0u64, 0u64, 0u64);
@@ -588,8 +566,7 @@ public machine test_rejected_strong_destination_leaves_no_conflict()
     )
         requires index <= rows.length
         crashes? Trap
-        terminates by rows.length - index
-    {
+        terminates by rows.length - index {
         transition index < rows.length {
             true -> {
                 let path: |rd|::DestPath = |rd|::dest_path_make(1u64, index + 1u64, 0u64, 0u64, 0u64);
@@ -603,8 +580,7 @@ public machine test_rejected_strong_destination_leaves_no_conflict()
 
 public machine test_sorted_contents_writes_at_capacity()
     satisfies DescriptorDataflowStateWriteFramesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let first: |al|::ContentsEntry = |al|::ContentsEntry { root: 1u64, path_tag: 1u64, known: true, origin_mask: 1u64 };
     let last: |al|::ContentsEntry = |al|::ContentsEntry { root: 1u64, path_tag: 5u64, known: true, origin_mask: 2u64 };
     let middle: |al|::ContentsEntry = |al|::ContentsEntry { root: 1u64, path_tag: 3u64, known: true, origin_mask: 4u64 };
@@ -633,8 +609,7 @@ public machine test_sorted_contents_writes_at_capacity()
 
 public machine test_flat_sorted_contents_map_and_root_range()
     satisfies DescriptorDataflowStateWriteFramesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty: |al|::ContentsEntry = |al|::ContentsEntry { root: 0u64, path_tag: 0u64, known: false, origin_mask: 0u64 };
     mutable entries: [|al|::ContentsEntry; 4] = [empty, empty, empty, empty];
 
@@ -717,8 +692,7 @@ public machine test_flat_sorted_contents_map_and_root_range()
 
 public machine test_retiring_contents_respects_active_rows_and_extreme_roots()
     satisfies DescriptorDataflowStateWriteFramesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let largest: u64 = 18446744073709551615u64;
     mutable entries: [|al|::ContentsEntry; 6] = [
         |al|::ContentsEntry { root: 1u64, path_tag: 0u64, known: true, origin_mask: 1u64 },
@@ -763,8 +737,7 @@ public machine test_retiring_contents_respects_active_rows_and_extreme_roots()
 
 public machine test_sorted_static_callback_site_lookup()
     satisfies DescriptorDataflowStateWriteFramesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Sorted unique `(site_kind, site_id) -> earliest row_index` mirroring
     // `sorted_static_callback_site_lookup_matches_linear_position_and_dual_keys`.
     let entries: [|wf|::SortedSiteEntry; 5] = [
@@ -886,8 +859,7 @@ public machine test_sorted_static_callback_site_lookup()
 
 public machine test_wired_all_state_write_frames_entrypoints()
     satisfies DescriptorDataflowStateWriteFramesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable rows: [|al|::RootAlias; 2];
     let n: u64 = |entry|::state_write_frames_index_root(@mutable rows[..], 0u64, 0u64, |al|::RootStorage::Dependent);
     assert_true(n == 0u64);
@@ -901,8 +873,7 @@ public machine test_wired_all_state_write_frames_entrypoints()
 
 public machine test_unbounded_destination_spans_and_site_lookup()
     satisfies DescriptorDataflowStateWriteFramesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 12-segment CSR destination paths (> RD_MAX_SEGMENTS=4):
     // segs[0..12]  = [10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21] (deep path p12)
     // segs[12..22] = [10, 11, 12, 13, 14, 15, 16, 17, 18, 99]         (sibling p10_sib diverging at depth 9 > 4!)
@@ -984,8 +955,7 @@ public machine test_unbounded_destination_spans_and_site_lookup()
         idx: u64
     )
         requires buf.length == 22u64 && idx <= 22u64
-        terminates by 22u64 - idx
-    {
+        terminates by 22u64 - idx {
         transition idx == 22u64 {
             true -> {},
             false -> {

@@ -43,11 +43,11 @@ public data Task<T> [linear] {
 public domain<T> Task<T>::Live<T> access TaskClaimAccess;
 
 public TaskClaimAccess satisfies |layout|::AccessPolicy {
-    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
-    reaches none {
-        |access|::new_plan(@schema, |layout|::Issuance::Only {
-            routes: [|reflect|::callable(TaskRuntime::start), |reflect|::callable(TaskRuntime::try_start)]
-        })
+    machine plan(
+        schema: |reflect|::TypeSchema
+    ) -> |layout|::AccessPlan
+        reaches none {
+        |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [|reflect|::callable(TaskRuntime::start), |reflect|::callable(TaskRuntime::try_start)] })
     }
 }
 
@@ -67,28 +67,45 @@ public data TaskRuntimeAuthority [copy] {
 public domain TaskRuntimeAuthority::Authorized access TaskRuntimeAuthorityAccess;
 
 public TaskRuntimeAuthorityAccess satisfies |layout|::AccessPolicy {
-    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
-    reaches none {
-        |access|::new_plan(@schema, |layout|::Issuance::Only {
-            routes: [|reflect|::callable(TaskRuntimeAuthorityIssuer::authorize)]
-        })
+    machine plan(
+        schema: |reflect|::TypeSchema
+    ) -> |layout|::AccessPlan
+        reaches none {
+        |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [|reflect|::callable(TaskRuntimeAuthorityIssuer::authorize)] })
     }
 }
 
 // Provider trait that issues an `Authorized` `TaskRuntimeAuthority` handle
 // during startup, keeping task creation explicit rather than ambient.
 public boundary trait TaskRuntimeAuthorityIssuer {
-    machine authorize(runtime: u64, context: u64) -> TaskRuntimeAuthority in Authorized
-    reaches none crashes? Trap crashes? Abort;
+    machine authorize(
+        runtime: u64,
+        context: u64
+    ) -> TaskRuntimeAuthority in Authorized
+        reaches none
+        crashes? Trap
+        crashes? Abort;
 }
 
 // Task cancellation and completion operations. `request_cancel` borrows the
 // live task handle; `finish` consumes it once and may suspend or block until
 // the task produces a `TaskOutcome<T>`.
 public boundary trait TaskLifecycle {
-    machine request_cancel<T>(task: @Task<T> in Live<T>) reaches none crashes? Trap crashes? Abort;
+    machine request_cancel<T>(
+        task: @Task<T> in Live<T>
+    )
+        reaches none
+        crashes? Trap
+        crashes? Abort;
 
-    machine finish<T>(task: Task<T> in Live<T>) -> TaskOutcome<T> reaches none suspends? blocks? crashes? Trap crashes? Abort;
+    machine finish<T>(
+        task: Task<T> in Live<T>
+    ) -> TaskOutcome<T>
+        reaches none
+        suspends?
+        blocks?
+        crashes? Trap
+        crashes? Abort;
 }
 
 // Stack storage strategy chosen at compile time when starting a task.
@@ -108,13 +125,19 @@ public boundary trait TaskRuntime {
         authority: TaskRuntimeAuthority in Authorized,
         arguments: Arguments
     ) -> Task<T> in Live<T>
-    ensures true reaches none
-    blocks? crashes? Trap crashes? Abort;
+        ensures true
+        reaches none
+        blocks?
+        crashes? Trap
+        crashes? Abort;
 
     machine try_start<T, Arguments, const Target: TaskWorker<Arguments, T>, const Plan: ActivationStorage>(
         authority: TaskRuntimeAuthority in Authorized,
         arguments: Arguments
     ) -> StartOutcome<T, Arguments>
-    ensures true reaches none
-    blocks? crashes? Trap crashes? Abort;
+        ensures true
+        reaches none
+        blocks?
+        crashes? Trap
+        crashes? Abort;
 }

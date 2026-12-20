@@ -11,8 +11,7 @@ machine require_true(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         _ -> {
@@ -23,8 +22,7 @@ machine require_true(
 
 public machine test_callable_display_call_parsing_and_top_level_splitter()
     satisfies DisplayAndPackageAppsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. parse_call_bounds: "ref(a(b),c)" -> ok, tag_len=3, inner_start=4, inner_end=10
     let call_ok: [u8; 11] = [
         114u8,
@@ -97,8 +95,7 @@ public machine test_callable_display_call_parsing_and_top_level_splitter()
 
 public machine test_package_application_witness_substitution_and_uses()
     satisfies DisplayAndPackageAppsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Nodes:
     // 0: Leaf(atom=100) -- witness T
     // 1: Leaf(atom=200) -- concrete u64
@@ -144,8 +141,7 @@ public machine test_package_application_witness_substitution_and_uses()
 
 public machine test_wired_display_and_package_apps_entrypoints()
     satisfies DisplayAndPackageAppsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ok_call: |cdp|::CallBoundsResult = |ep|::display_and_package_apps_parse_call_bounds("foo(x)");
     let bad_call: |cdp|::CallBoundsResult = |ep|::display_and_package_apps_parse_call_bounds("no_parens");
     require_true(ok_call.ok && ok_call.tag_len == 3u64);

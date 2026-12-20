@@ -138,8 +138,7 @@ public machine lp_edge_push_disposition_slice(
     obligation: u64,
     fate: |lp_edges|::Fate
 ) -> |lp_edges|::PushSliceOutcome
-    ensures result.next_len <= dispositions.length || !result.ok
-{
+    ensures result.next_len <= dispositions.length || !result.ok {
     |sub|::lp_edge_push_disposition_slice(dispositions, disposition_len, obligation, fate)
 }
 
@@ -172,8 +171,7 @@ public machine lp_invocation_push_actual_slice(
     actual_len: u64,
     actual: |lp_edges|::Actual
 ) -> |lp_edges|::PushSliceOutcome
-    ensures result.next_len <= actuals.length || !result.ok
-{
+    ensures result.next_len <= actuals.length || !result.ok {
     |sub|::lp_invocation_push_actual_slice(actuals, actual_len, actual)
 }
 
@@ -182,8 +180,7 @@ public machine lp_invocation_push_requirement_slice(
     requirement_len: u64,
     obligation: u64
 ) -> |lp_edges|::PushSliceOutcome
-    ensures result.next_len <= requirements.length || !result.ok
-{
+    ensures result.next_len <= requirements.length || !result.ok {
     |sub|::lp_invocation_push_requirement_slice(requirements, requirement_len, obligation)
 }
 
@@ -205,8 +202,7 @@ public machine lp_crash_summary_upsert_slices(
     machine_id: u64,
     route_mask: u64
 ) -> |lp_ref|::CrashSummaryUpsertResult
-    ensures result.state.len <= rows.length || !result.ok
-{
+    ensures result.state.len <= rows.length || !result.ok {
     |sub|::lp_crash_summary_upsert_slices(state, rows, slots, machine_id, route_mask)
 }
 
@@ -223,8 +219,7 @@ public machine lp_crash_summary_routes_slices(
 public machine lp_knowledge_init(
     mk: @mutable |lp_know|::MachineKnowledge
 )
-    ensures !mk.has_shared_body && mk.body_len == 0u64 && mk.phase_len == 0u64
-{
+    ensures !mk.has_shared_body && mk.body_len == 0u64 && mk.phase_len == 0u64 {
     |sub|::lp_knowledge_init(mk);
 }
 
@@ -239,8 +234,7 @@ public machine lp_knowledge_slice_push(
     phase: @mutable [|lp_know|::KnowledgeRow],
     row: |lp_know|::KnowledgeRow
 ) -> |lp_know|::KnowledgePushSliceResult
-    ensures result.state.phase_len <= phase.length || result.id == 0u64
-{
+    ensures result.state.phase_len <= phase.length || result.id == 0u64 {
     |sub|::lp_knowledge_slice_push(state, body_cap, phase, row)
 }
 
@@ -249,8 +243,7 @@ public machine lp_knowledge_slice_share_body(
     body: @mutable [|lp_know|::KnowledgeRow],
     phase: @[|lp_know|::KnowledgeRow]
 ) -> |lp_know|::KnowledgeShareSliceResult
-    ensures result.state.body_len <= body.length || !result.ok
-{
+    ensures result.state.body_len <= body.length || !result.ok {
     |sub|::lp_knowledge_slice_share_body(state, body, phase)
 }
 
@@ -284,8 +277,7 @@ public machine lp_obligation_slice_push(
     len: u64,
     row: |lp_obl|::ObligationRow
 ) -> |lp_obl|::ObligationPushSliceResult
-    ensures result.next_len <= rows.length || result.id == 0u64
-{
+    ensures result.next_len <= rows.length || result.id == 0u64 {
     |sub|::lp_obligation_slice_push(rows, len, row)
 }
 
@@ -395,8 +387,7 @@ public machine lp_place_collect_sorted_children_slices(
     parent_id: u64,
     out_children: @mutable [u64]
 ) -> u64
-    ensures result <= out_children.length
-{
+    ensures result <= out_children.length {
     |sub|::lp_place_collect_sorted_children_slices(meta, nodes, parent_id, out_children)
 }
 
@@ -503,8 +494,7 @@ public machine lp_names_intern_text_slice(
     text_len: u64,
     value: @[u8]
 ) -> |lp_names|::InternTextOutcome
-    ensures result.next_text_len <= text.length || !result.ok
-{
+    ensures result.next_text_len <= text.length || !result.ok {
     |sub|::lp_names_intern_text_slice(text, text_len, value)
 }
 
@@ -515,8 +505,7 @@ public machine lp_names_push_formal_slice(
     formal_count: u64,
     name: @[u8]
 ) -> |lp_names|::PushTextEntryOutcome
-    ensures result.next_count <= formals.length || !result.ok
-{
+    ensures result.next_count <= formals.length || !result.ok {
     |sub|::lp_names_push_formal_slice(text, text_len, formals, formal_count, name)
 }
 
@@ -525,8 +514,7 @@ public machine lp_names_push_formal_source_slice(
     formal_source_count: u64,
     authored_pos: u32
 ) -> |lp_names|::PushCountOutcome
-    ensures result.next_count <= formal_sources.length || !result.ok
-{
+    ensures result.next_count <= formal_sources.length || !result.ok {
     |sub|::lp_names_push_formal_source_slice(formal_sources, formal_source_count, authored_pos)
 }
 
@@ -546,8 +534,7 @@ public machine lp_names_push_binding_slice(
     site: |lp_names|::SourceSpanKey,
     binder: |lp_names|::BinderRef
 ) -> |lp_names|::PushCountOutcome
-    ensures result.next_count <= bindings.length || !result.ok
-{
+    ensures result.next_count <= bindings.length || !result.ok {
     |sub|::lp_names_push_binding_slice(bindings, binding_count, site, binder)
 }
 
@@ -567,8 +554,7 @@ public machine lp_names_push_span_name_slice(
     site: |lp_names|::SourceSpanKey,
     name: @[u8]
 ) -> |lp_names|::PushTextEntryOutcome
-    ensures result.next_count <= entries.length || !result.ok
-{
+    ensures result.next_count <= entries.length || !result.ok {
     |sub|::lp_names_push_span_name_slice(text, text_len, entries, count, site, name)
 }
 
@@ -589,8 +575,7 @@ public machine lp_names_push_loan_slice(
     position: u32,
     lender: @[u8]
 ) -> |lp_names|::PushTextEntryOutcome
-    ensures result.next_count <= loans.length || !result.ok
-{
+    ensures result.next_count <= loans.length || !result.ok {
     |sub|::lp_names_push_loan_slice(text, text_len, loans, loan_count, site, position, lender)
 }
 
@@ -609,8 +594,7 @@ public machine lp_names_push_exit_slice(
     site: |lp_names|::SourceSpanKey,
     statement_index: u32
 ) -> |lp_names|::PushCountOutcome
-    ensures result.next_count <= exits.length || !result.ok
-{
+    ensures result.next_count <= exits.length || !result.ok {
     |sub|::lp_names_push_exit_slice(exits, exit_count, site, statement_index)
 }
 
@@ -631,8 +615,7 @@ public machine lp_clause_push_text_slice(
     piece_count: u64,
     value: @[u8]
 ) -> |lp_names|::PushTextEntryOutcome
-    ensures result.next_count <= pieces.length || !result.ok
-{
+    ensures result.next_count <= pieces.length || !result.ok {
     |sub|::lp_clause_push_text_slice(text, text_len, pieces, piece_count, value)
 }
 
@@ -641,8 +624,7 @@ public machine lp_clause_push_formal_slice(
     piece_count: u64,
     formal_index: u32
 ) -> |lp_names|::PushCountOutcome
-    ensures result.next_count <= pieces.length || !result.ok
-{
+    ensures result.next_count <= pieces.length || !result.ok {
     |sub|::lp_clause_push_formal_slice(pieces, piece_count, formal_index)
 }
 
@@ -655,8 +637,7 @@ public machine lp_names_render_authored_slice(
     piece_count: u64,
     out_bytes: @mutable [u8]
 ) -> |lp_names|::RenderClauseOutcome
-    ensures result.len <= out_bytes.length
-{
+    ensures result.len <= out_bytes.length {
     |sub|::lp_names_render_authored_slice(text, text_len, formals, formal_count, pieces, piece_count, out_bytes)
 }
 
@@ -785,7 +766,6 @@ public machine lp_mp_conjuncts_slice(
 public machine lp_pa_hash_u32_slice(
     elems: @[u32]
 ) -> u64
-    reaches none
-{
+    reaches none {
     |lp_pa|::pa_hash_u32_slice(elems)
 }

@@ -83,8 +83,7 @@ machine resolve_case_info_loop(
 ) -> CaseInfoSchemaResult
     requires fields.length == CASE_INFO_FIELD_COUNT
     requires cursor <= fields.length
-    terminates by fields.length - cursor
-{
+    terminates by fields.length - cursor {
     transition cursor == fields.length {
         true -> CaseInfoSchemaResult {
                 valid: seen_mask == 127u8,
@@ -203,8 +202,7 @@ machine filter_live_payload_fields(
     requires cursor <= len
     requires live_len <= live_out.length
     ensures result.new_live_len <= live_out.length
-    terminates by len - cursor
-{
+    terminates by len - cursor {
     transition cursor == len {
         true -> FilterPayloadResult { new_live_len: live_len, ok: true },
         false -> {
@@ -246,8 +244,7 @@ machine build_active_case_plans(
     requires cursor <= variants.length
     requires live_len <= live_fields_out.length
     requires refused_count <= cursor
-    terminates by variants.length - cursor
-{
+    terminates by variants.length - cursor {
     transition cursor < variants.length {
         false -> BuildCasesResult {
                 err_kind: AC_ERR_NONE,
@@ -315,8 +312,7 @@ public machine plan_active_cases_dispatch(
     live_fields_out: @mutable [u32]
 ) -> ActiveCasesPlanResult
     requires all_fields.length <= 1048576u64
-    requires live_fields_out.length <= 1048576u64
-{
+    requires live_fields_out.length <= 1048576u64 {
     transition has_lexical_owner {
         false ->
             ActiveCasesPlanResult {

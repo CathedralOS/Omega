@@ -89,8 +89,7 @@ public machine verify_function_register_homes(
         slot_index: u64
     )
         requires slot_count <= buf.length && slot_index <= slot_count
-        terminates by slot_count - slot_index
-    {
+        terminates by slot_count - slot_index {
         transition slot_index < slot_count {
             true -> {
                 buf[slot_index] = AssignedSlot { assigned: false, view_id: 0u32 };
@@ -108,8 +107,7 @@ public machine verify_function_register_homes(
         assignment_index: u64
     ) -> InvariantResult
         requires vreg_count <= buf.length && assignment_index <= assignments.length
-        terminates by assignments.length - assignment_index
-    {
+        terminates by assignments.length - assignment_index {
         transition assignment_index < assignments.length {
             true -> {
                 let row: HomeAssignmentRow = assignments[assignment_index];
@@ -156,8 +154,7 @@ public machine verify_function_register_homes(
         range_index: u64
     ) -> InvariantResult
         requires vreg_count <= buf.length && range_index <= ranges.length
-        terminates by ranges.length - range_index
-    {
+        terminates by ranges.length - range_index {
         transition range_index < ranges.length {
             true -> {
                 let range: LiveRangeRow = ranges[range_index];
@@ -197,8 +194,7 @@ public machine verify_function_register_homes(
         edge_index: u64
     ) -> InvariantResult
         requires vreg_count <= buf.length && edge_index <= edges.length
-        terminates by edges.length - edge_index
-    {
+        terminates by edges.length - edge_index {
         transition edge_index < edges.length {
             true -> {
                 let edge: InterferenceEdge = edges[edge_index];
@@ -269,8 +265,7 @@ public machine verify_spill_slot_disjointness(
         cell_index: u64
     )
         requires cell_count <= buf.length && cell_index <= cell_count
-        terminates by cell_count - cell_index
-    {
+        terminates by cell_count - cell_index {
         transition cell_index < cell_count {
             true -> {
                 buf[cell_index] = SpillSlotCell { assigned: false, slot_id: 0u64 };
@@ -287,8 +282,7 @@ public machine verify_spill_slot_disjointness(
         spill_index: u64
     ) -> InvariantResult
         requires cell_count <= buf.length && spill_index <= spills.length
-        terminates by spills.length - spill_index
-    {
+        terminates by spills.length - spill_index {
         transition spill_index < spills.length {
             true -> {
                 let spill: SpillSlotAssignment = spills[spill_index];
@@ -325,8 +319,7 @@ public machine verify_spill_slot_disjointness(
         edge_index: u64
     ) -> InvariantResult
         requires cell_count <= buf.length && edge_index <= edges.length
-        terminates by edges.length - edge_index
-    {
+        terminates by edges.length - edge_index {
         transition edge_index < edges.length {
             true -> {
                 let edge: InterferenceEdge = edges[edge_index];
@@ -385,8 +378,7 @@ public machine verify_frame_layout_disjointness(
         ov_second: u64
     ) -> InvariantResult
         requires slot_index <= slots.length
-        terminates by slots.length - slot_index
-    {
+        terminates by slots.length - slot_index {
         transition slot_index < slots.length {
             true -> {
                 let slot: FrameSlotInterval = slots[slot_index];
@@ -549,8 +541,7 @@ public machine verify_frame_layout_disjointness(
         out_len: u64
     ) -> InvariantResult
         requires slot_index <= slots.length && out_len <= buf.length
-        terminates by slots.length - slot_index
-    {
+        terminates by slots.length - slot_index {
         transition slot_index < slots.length {
             true -> {
                 let slot: FrameSlotInterval = slots[slot_index];
@@ -590,8 +581,7 @@ public machine verify_frame_layout_disjointness(
         heap_count: u64
     )
         requires heap_count <= buf.length && root_index < heap_count
-        terminates by heap_count - root_index
-    {
+        terminates by heap_count - root_index {
         let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
         transition root_index < remaining_after_root {
             false -> {},
@@ -627,8 +617,7 @@ public machine verify_frame_layout_disjointness(
         slot_count: u64
     )
         requires slot_count <= buf.length && remaining_roots <= slot_count
-        terminates by remaining_roots
-    {
+        terminates by remaining_roots {
         match remaining_roots == 0u64 {
             true -> {},
             false -> {
@@ -644,8 +633,7 @@ public machine verify_frame_layout_disjointness(
         heap_count: u64
     )
         requires heap_count <= buf.length
-        terminates by heap_count
-    {
+        terminates by heap_count {
         match heap_count <= 1u64 {
             true -> {},
             false -> {
@@ -663,8 +651,7 @@ public machine verify_frame_layout_disjointness(
         buf: @mutable [FrameSlotInterval],
         slot_count: u64
     )
-        requires slot_count <= buf.length
-    {
+        requires slot_count <= buf.length {
         match slot_count <= 1u64 {
             true -> {},
             false -> {
@@ -680,8 +667,7 @@ public machine verify_frame_layout_disjointness(
         slot_index: u64
     ) -> InvariantResult
         requires slot_count <= buf.length && slot_index >= 1u64 && slot_index <= slot_count
-        terminates by slot_count - slot_index
-    {
+        terminates by slot_count - slot_index {
         transition slot_index < slot_count {
             true -> {
                 let prev: FrameSlotInterval = buf[slot_index - 1u64];

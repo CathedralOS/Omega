@@ -317,8 +317,7 @@ machine flatten_optional_slots_loop(
     requires slot_index <= slots.length
     requires write_index <= output_values.length
     requires total_populated <= slot_index
-    terminates by slots.length - slot_index
-{
+    terminates by slots.length - slot_index {
     transition {
         slot_index >= slots.length -> FlattenOutcome {
                 written_count: write_index,
@@ -359,8 +358,7 @@ machine copy_u64_slice_loop(
 )
     requires item_index <= source_values.length
     requires source_values.length <= output_values.length
-    terminates by source_values.length - item_index
-{
+    terminates by source_values.length - item_index {
     transition {
         item_index >= source_values.length -> {},
         _ -> {
@@ -381,8 +379,7 @@ machine flatten_segmented_slots_loop(
 ) -> FlattenOutcome
     requires segment_index <= segments.length
     requires write_index <= output_values.length
-    terminates by segments.length - segment_index
-{
+    terminates by segments.length - segment_index {
     transition {
         segment_index >= segments.length ->
             FlattenOutcome {
@@ -443,8 +440,7 @@ machine collect_result_slots_loop(
 ) -> ResultCollectOutcome
     requires slot_index <= slots.length
     requires slots.length <= output_values.length
-    terminates by slots.length - slot_index
-{
+    terminates by slots.length - slot_index {
     transition {
         slot_index >= slots.length -> ResultCollectOutcome {
                 is_ok: true,
@@ -492,8 +488,7 @@ machine collect_option_slots_loop(
 ) -> OptionCollectOutcome
     requires slot_index <= slots.length
     requires slots.length <= output_values.length
-    terminates by slots.length - slot_index
-{
+    terminates by slots.length - slot_index {
     transition {
         slot_index >= slots.length -> OptionCollectOutcome {
                 is_some: true,
@@ -540,8 +535,7 @@ machine min_by_key_loop(
     best_key: u64
 ) -> MinByKeyResult
     requires item_index <= items.length
-    terminates by items.length - item_index
-{
+    terminates by items.length - item_index {
     transition {
         item_index >= items.length -> MinByKeyResult {
                 found: best_found,

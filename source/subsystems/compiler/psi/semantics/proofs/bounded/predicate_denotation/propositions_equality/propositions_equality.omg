@@ -90,8 +90,7 @@ public data CoercionResult [copy] {
 machine arena_to_header(
     arena: @EqArena
 ) -> EqArenaHeader
-    reaches none
-{
+    reaches none {
     EqArenaHeader {
         count: arena.count,
         two: arena.two,
@@ -106,8 +105,7 @@ machine header_to_arena(
     arena: @mutable EqArena,
     header: EqArenaHeader
 )
-    reaches none
-{
+    reaches none {
     arena.count = header.count;
     arena.two = header.two;
     arena.two_zero = header.two_zero;
@@ -120,8 +118,7 @@ machine eq_term_equal(
     left_term: EqTerm,
     right_term: EqTerm
 ) -> bool
-    reaches none
-{
+    reaches none {
     left_term.kind == right_term.kind && left_term.a == right_term.a && left_term.b == right_term.b && left_term.c == right_term.c && left_term.val == right_term.val
 }
 
@@ -133,8 +130,7 @@ machine find_interned_term(
 ) -> u32
     requires term_index <= terms.length
     reaches none
-    terminates by terms.length - term_index
-{
+    terminates by terms.length - term_index {
     match term_index >= (count as u64) || term_index >= terms.length || term_index >= (INVALID_U32 as u64) {
         true -> INVALID_U32,
         _ ->
@@ -148,8 +144,7 @@ machine find_interned_term(
 machine eq_term_children_valid(
     term: EqTerm
 ) -> bool
-    reaches none
-{
+    reaches none {
     match term.kind {
         8u8 -> term.a != INVALID_U32 && term.b != INVALID_U32 && term.c != INVALID_U32,
         9u8 -> term.a != INVALID_U32 && term.b != INVALID_U32,
@@ -184,8 +179,7 @@ public machine eq_intern_slice(
     terms: @mutable [EqTerm],
     term: EqTerm
 ) -> u32
-    reaches none
-{
+    reaches none {
     match eq_term_children_valid(term) {
         false -> INVALID_U32,
         true -> {
@@ -211,8 +205,7 @@ public machine eq_intern(
     arena: @mutable EqArena,
     term: EqTerm
 ) -> u32
-    reaches none
-{
+    reaches none {
     mutable header: EqArenaHeader = arena_to_header(arena);
     let term_id: u32 = eq_intern_slice(@mutable header, @mutable arena.terms[..], term);
     header_to_arena(arena, header);
@@ -223,8 +216,7 @@ public machine eq_arena_header_init(
     header: @mutable EqArenaHeader,
     terms: @mutable [EqTerm]
 ) -> bool
-    reaches none
-{
+    reaches none {
     header.count = 0u32;
     header.two = eq_intern_slice(header, terms, EqTerm { kind: TK_TWO, a: 0u32, b: 0u32, c: 0u32, val: 0i64 });
     header.two_zero = eq_intern_slice(header, terms, EqTerm { kind: TK_TWO_ZERO, a: 0u32, b: 0u32, c: 0u32, val: 0i64 });
@@ -237,8 +229,7 @@ public machine eq_arena_header_init(
 public machine eq_arena_init(
     arena: @mutable EqArena
 )
-    reaches none
-{
+    reaches none {
     mutable header: EqArenaHeader = arena_to_header(arena);
     let _initialized: bool = eq_arena_header_init(@mutable header, @mutable arena.terms[..]);
     header_to_arena(arena, header);
@@ -249,8 +240,7 @@ public machine mk_int_lit_slice(
     terms: @mutable [EqTerm],
     value: i64
 ) -> u32
-    reaches none
-{
+    reaches none {
     eq_intern_slice(header, terms, EqTerm { kind: TK_INT_LIT, a: 0u32, b: 0u32, c: 0u32, val: value })
 }
 
@@ -258,8 +248,7 @@ public machine mk_int_lit(
     arena: @mutable EqArena,
     value: i64
 ) -> u32
-    reaches none
-{
+    reaches none {
     eq_intern(arena, EqTerm { kind: TK_INT_LIT, a: 0u32, b: 0u32, c: 0u32, val: value })
 }
 
@@ -268,8 +257,7 @@ public machine mk_atom_slice(
     terms: @mutable [EqTerm],
     atom_id: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     eq_intern_slice(header, terms, EqTerm { kind: TK_ATOM, a: atom_id, b: 0u32, c: 0u32, val: 0i64 })
 }
 
@@ -277,8 +265,7 @@ public machine mk_atom(
     arena: @mutable EqArena,
     atom_id: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     eq_intern(arena, EqTerm { kind: TK_ATOM, a: atom_id, b: 0u32, c: 0u32, val: 0i64 })
 }
 
@@ -289,8 +276,7 @@ public machine mk_id_slice(
     left: u32,
     right: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     eq_intern_slice(header, terms, EqTerm { kind: TK_ID, a: carrier, b: left, c: right, val: 0i64 })
 }
 
@@ -300,8 +286,7 @@ public machine mk_id(
     left: u32,
     right: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     eq_intern(arena, EqTerm { kind: TK_ID, a: carrier, b: left, c: right, val: 0i64 })
 }
 
@@ -311,8 +296,7 @@ public machine mk_lt_slice(
     left: u32,
     right: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     eq_intern_slice(header, terms, EqTerm { kind: TK_LT, a: left, b: right, c: 0u32, val: 0i64 })
 }
 
@@ -321,8 +305,7 @@ public machine mk_lt(
     left: u32,
     right: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     eq_intern(arena, EqTerm { kind: TK_LT, a: left, b: right, c: 0u32, val: 0i64 })
 }
 
@@ -332,8 +315,7 @@ public machine mk_le_slice(
     left: u32,
     right: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     eq_intern_slice(header, terms, EqTerm { kind: TK_LE, a: left, b: right, c: 0u32, val: 0i64 })
 }
 
@@ -342,8 +324,7 @@ public machine mk_le(
     left: u32,
     right: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     eq_intern(arena, EqTerm { kind: TK_LE, a: left, b: right, c: 0u32, val: 0i64 })
 }
 
@@ -353,8 +334,7 @@ public machine mk_sigma_slice(
     domain: u32,
     codomain: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     eq_intern_slice(header, terms, EqTerm { kind: TK_SIGMA, a: domain, b: codomain, c: 0u32, val: 0i64 })
 }
 
@@ -363,8 +343,7 @@ public machine mk_sigma(
     domain: u32,
     codomain: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     eq_intern(arena, EqTerm { kind: TK_SIGMA, a: domain, b: codomain, c: 0u32, val: 0i64 })
 }
 
@@ -374,8 +353,7 @@ public machine mk_tagged_sum_slice(
     zero_branch: u32,
     one_branch: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     eq_intern_slice(header, terms, EqTerm { kind: TK_TAGGED_SUM, a: zero_branch, b: one_branch, c: 0u32, val: 0i64 })
 }
 
@@ -384,8 +362,7 @@ public machine mk_tagged_sum(
     zero_branch: u32,
     one_branch: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     eq_intern(arena, EqTerm { kind: TK_TAGGED_SUM, a: zero_branch, b: one_branch, c: 0u32, val: 0i64 })
 }
 
@@ -395,8 +372,7 @@ public machine mk_pi_slice(
     domain: u32,
     codomain: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     eq_intern_slice(header, terms, EqTerm { kind: TK_PI, a: domain, b: codomain, c: 0u32, val: 0i64 })
 }
 
@@ -405,8 +381,7 @@ public machine mk_pi(
     domain: u32,
     codomain: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     eq_intern(arena, EqTerm { kind: TK_PI, a: domain, b: codomain, c: 0u32, val: 0i64 })
 }
 
@@ -415,8 +390,7 @@ machine get_term_slice(
     terms: @[EqTerm],
     term_id: u32
 ) -> EqTerm
-    reaches none
-{
+    reaches none {
     match term_id < header.count && (term_id as u64) < terms.length {
         true -> terms[term_id as u64],
         _ -> EqTerm {
@@ -435,8 +409,7 @@ machine make_refl_slice(
     carrier: u32,
     endpoint: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     eq_intern_slice(header, terms, EqTerm { kind: TK_REFL, a: carrier, b: endpoint, c: 0u32, val: 0i64 })
 }
 
@@ -447,8 +420,7 @@ machine make_sym_slice(
     to: u32,
     evidence: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     eq_intern_slice(header, terms, EqTerm { kind: TK_SYM, a: from, b: to, c: evidence, val: 0i64 })
 }
 
@@ -459,8 +431,7 @@ machine make_trans_slice(
     left_evidence: u32,
     right_evidence: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     eq_intern_slice(header, terms, EqTerm { kind: TK_TRANS, a: left_evidence, b: right_evidence, c: middle_term, val: 0i64 })
 }
 
@@ -470,8 +441,7 @@ machine make_pair_slice(
     first_term: u32,
     second_term: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     eq_intern_slice(header, terms, EqTerm { kind: TK_PAIR, a: first_term, b: second_term, c: 0u32, val: 0i64 })
 }
 
@@ -480,8 +450,7 @@ machine make_fst_slice(
     terms: @mutable [EqTerm],
     pair_term: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     eq_intern_slice(header, terms, EqTerm { kind: TK_FST, a: pair_term, b: 0u32, c: 0u32, val: 0i64 })
 }
 
@@ -490,8 +459,7 @@ machine make_snd_slice(
     terms: @mutable [EqTerm],
     pair_term: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     eq_intern_slice(header, terms, EqTerm { kind: TK_SND, a: pair_term, b: 0u32, c: 0u32, val: 0i64 })
 }
 
@@ -501,8 +469,7 @@ machine make_lam_slice(
     domain: u32,
     body: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     eq_intern_slice(header, terms, EqTerm { kind: TK_LAM, a: domain, b: body, c: 0u32, val: 0i64 })
 }
 
@@ -512,8 +479,7 @@ machine make_app_slice(
     function_term: u32,
     argument_term: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     eq_intern_slice(header, terms, EqTerm { kind: TK_APP, a: function_term, b: argument_term, c: 0u32, val: 0i64 })
 }
 
@@ -522,8 +488,7 @@ machine make_var_slice(
     terms: @mutable [EqTerm],
     var_index: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     eq_intern_slice(header, terms, EqTerm { kind: TK_VAR, a: var_index, b: 0u32, c: 0u32, val: 0i64 })
 }
 
@@ -534,8 +499,7 @@ public machine symmetry_evidence_slice(
     goal: u32,
     evidence: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     match premise == goal {
         true -> evidence,
         _ -> {
@@ -555,8 +519,7 @@ public machine symmetry_evidence(
     goal: u32,
     evidence: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     mutable header: EqArenaHeader = arena_to_header(arena);
     let evidence_id: u32 = symmetry_evidence_slice(@mutable header, @mutable arena.terms[..], premise, goal, evidence);
     header_to_arena(arena, header);
@@ -569,8 +532,7 @@ machine orient_equation_slice(
     equation: Equation,
     start: u32
 ) -> Equation
-    reaches none
-{
+    reaches none {
     match start == equation.from {
         true -> equation,
         _ ->
@@ -601,8 +563,7 @@ public machine transitivity_evidence_slice(
     second_evidence: u32,
     goal: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     let first_term: EqTerm = get_term_slice(header, terms, first_type);
     let second_term: EqTerm = get_term_slice(header, terms, second_type);
     let goal_term: EqTerm = get_term_slice(header, terms, goal);
@@ -660,8 +621,7 @@ public machine transitivity_evidence(
     second_evidence: u32,
     goal: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     mutable header: EqArenaHeader = arena_to_header(arena);
     let evidence_id: u32 = transitivity_evidence_slice(
         @mutable header,
@@ -703,8 +663,7 @@ data BfsState [copy] {
 
 machine empty_equation(
 ) -> Equation
-    reaches none
-{
+    reaches none {
     Equation {
         carrier: INVALID_U32,
         from: INVALID_U32,
@@ -721,8 +680,7 @@ machine fill_u32_prefix(
 )
     requires limit <= values.length && slot_index <= limit
     reaches none
-    terminates by limit - slot_index
-{
+    terminates by limit - slot_index {
     match slot_index >= limit {
         true -> {},
         _ -> {
@@ -739,8 +697,7 @@ machine fill_u8_slice(
 )
     requires slot_index <= values.length
     reaches none
-    terminates by values.length - slot_index
-{
+    terminates by values.length - slot_index {
     match slot_index >= values.length {
         true -> {},
         _ -> {
@@ -757,8 +714,7 @@ machine fill_bool_slice(
 )
     requires slot_index <= values.length
     reaches none
-    terminates by values.length - slot_index
-{
+    terminates by values.length - slot_index {
     match slot_index >= values.length {
         true -> {},
         _ -> {
@@ -776,8 +732,7 @@ machine find_vertex_linear(
 ) -> u32
     requires vertex_index <= verts.length
     reaches none
-    terminates by verts.length - vertex_index
-{
+    terminates by verts.length - vertex_index {
     match vertex_index >= (vert_count as u64) || vertex_index >= verts.length || vertex_index >= (INVALID_U32 as u64) {
         true -> INVALID_U32,
         _ ->
@@ -794,8 +749,7 @@ machine find_graph_vertex(
     term_to_vert: @[u32],
     term: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     match term < graph.term_map_len && (term as u64) < term_to_vert.length {
         true -> term_to_vert[term as u64],
         _ -> find_vertex_linear(verts, graph.vert_count, term, 0u64)
@@ -808,8 +762,7 @@ machine intern_graph_vertex(
     term_to_vert: @mutable [u32],
     term: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     let existing_vertex: u32 = find_graph_vertex(graph, verts, term_to_vert, term);
     match existing_vertex != INVALID_U32 {
         true -> existing_vertex,
@@ -848,8 +801,7 @@ machine add_directed_graph_edge(
     to_vertex: u32,
     equation: Equation
 )
-    reaches none
-{
+    reaches none {
     match (from_vertex as u64) < verts.length && (graph.edge_count as u64) < edges.length && graph.edge_count < 4294967294u32 {
         true -> {
             let edge_id: u32 = graph.edge_count;
@@ -881,8 +833,7 @@ machine build_identity_graph(
 )
     requires entry_index <= id_types.length
     reaches none
-    terminates by id_types.length - entry_index
-{
+    terminates by id_types.length - entry_index {
     match entry_index >= id_types.length || entry_index >= id_evs.length || graph.overflow {
         true -> {},
         _ -> {
@@ -922,8 +873,7 @@ machine relax_bfs_neighbors(
     bfs_state: @mutable BfsState
 )
     reaches none
-    terminates by current_edge
-{
+    terminates by current_edge {
     match current_edge == INVALID_U32 || (current_edge as u64) >= edges.length || bfs_state.overflow {
         true -> {},
         _ -> {
@@ -966,8 +916,7 @@ machine search_identity_bfs(
 )
     requires cursor <= queue.length
     reaches none
-    terminates by queue.length - cursor
-{
+    terminates by queue.length - cursor {
     match cursor >= (bfs_state.q_len as u64) || cursor >= queue.length || bfs_state.overflow {
         true -> {},
         _ -> {
@@ -996,8 +945,7 @@ machine extract_identity_path(
     requires path_len <= path.length
     ensures result <= path.length
     reaches none
-    terminates by path.length - path_len
-{
+    terminates by path.length - path_len {
     match current_vertex == end_vertex {
         true -> path_len,
         _ ->
@@ -1034,8 +982,7 @@ machine reduce_equation_pairs(
 ) -> u64
     requires equation_count <= equations.length && read_index <= equation_count && write_index <= read_index
     reaches none
-    terminates by equation_count - read_index
-{
+    terminates by equation_count - read_index {
     match read_index >= equation_count {
         true -> write_index,
         _ -> {
@@ -1076,8 +1023,7 @@ machine join_equations_balanced(
 ) -> u32
     requires equation_count <= equations.length
     reaches none
-    terminates by equation_count
-{
+    terminates by equation_count {
     match equation_count == 0u64 {
         true -> INVALID_U32,
         _ ->
@@ -1106,8 +1052,7 @@ machine find_direct_identity_edge(
 ) -> u32
     requires edge_index <= id_types.length
     reaches none
-    terminates by id_types.length - edge_index
-{
+    terminates by id_types.length - edge_index {
     match edge_index >= id_types.length || edge_index >= id_evs.length {
         true -> INVALID_U32,
         _ -> {
@@ -1140,8 +1085,7 @@ public machine identity_chain_evidence_slice(
     queue: @mutable [u32],
     path: @mutable [Equation]
 ) -> u32
-    reaches none
-{
+    reaches none {
     let goal_term: EqTerm = get_term_slice(header, terms, goal);
     match goal_term.kind == 8u8 {
         false -> INVALID_U32,
@@ -1208,8 +1152,7 @@ public machine identity_chain_evidence(
     id_types: @[u32],
     id_evs: @[u32]
 ) -> u32
-    reaches none
-{
+    reaches none {
     mutable header: EqArenaHeader = arena_to_header(arena);
     mutable verts: [IdVertSlot; 32];
     mutable term_to_vert: [u32; 128];
@@ -1239,8 +1182,7 @@ public machine weakening_evidence_slice(
     evidence: u32,
     goal_type: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     let premise_term: EqTerm = get_term_slice(header, terms, premise_type);
     let goal_term: EqTerm = get_term_slice(header, terms, goal_type);
     match goal_term.kind == 10u8 {
@@ -1281,8 +1223,7 @@ public machine weakening_evidence(
     evidence: u32,
     goal_type: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     mutable header: EqArenaHeader = arena_to_header(arena);
     let evidence_id: u32 = weakening_evidence_slice(@mutable header, @mutable arena.terms[..], premise_type, evidence, goal_type);
     header_to_arena(arena, header);
@@ -1298,8 +1239,7 @@ public machine order_transitivity_evidence_slice(
     second_evidence: u32,
     goal_type: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     let first_term: EqTerm = get_term_slice(header, terms, first_type);
     let second_term: EqTerm = get_term_slice(header, terms, second_type);
     let goal_term: EqTerm = get_term_slice(header, terms, goal_type);
@@ -1337,8 +1277,7 @@ public machine order_transitivity_evidence(
     second_evidence: u32,
     goal_type: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     mutable header: EqArenaHeader = arena_to_header(arena);
     let evidence_id: u32 = order_transitivity_evidence_slice(
         @mutable header,
@@ -1363,8 +1302,7 @@ public machine order_substitution_evidence_slice(
     endpoint_side: u8,
     goal_type: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     let relation_term: EqTerm = get_term_slice(header, terms, relation_type);
     let goal_term: EqTerm = get_term_slice(header, terms, goal_type);
     let equation_term: EqTerm = get_term_slice(header, terms, equation_type);
@@ -1422,8 +1360,7 @@ public machine order_substitution_evidence(
     endpoint_side: u8,
     goal_type: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     mutable header: EqArenaHeader = arena_to_header(arena);
     let evidence_id: u32 = order_substitution_evidence_slice(
         @mutable header,
@@ -1444,8 +1381,7 @@ public machine closed_atomic_inhabitant_slice(
     terms: @mutable [EqTerm],
     term_id: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     let term: EqTerm = get_term_slice(header, terms, term_id);
     match term.kind {
         8u8 ->
@@ -1492,8 +1428,7 @@ public machine closed_atomic_inhabitant(
     arena: @mutable EqArena,
     term_id: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     mutable header: EqArenaHeader = arena_to_header(arena);
     let inhabitant_id: u32 = closed_atomic_inhabitant_slice(@mutable header, @mutable arena.terms[..], term_id);
     header_to_arena(arena, header);
@@ -1510,8 +1445,7 @@ public machine order_contradiction_slice(
     right_value: i64,
     evidence: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     match strict && left_value == right_value {
         true -> eq_intern_slice(header, terms, EqTerm { kind: TK_IRREFL, a: left_term, b: evidence, c: 0u32, val: 0i64 }),
         _ -> {
@@ -1535,8 +1469,7 @@ public machine order_contradiction(
     right_value: i64,
     evidence: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     mutable header: EqArenaHeader = arena_to_header(arena);
     let contradiction_id: u32 = order_contradiction_slice(
         @mutable header,
@@ -1560,8 +1493,7 @@ machine closed_relation_refutation_core_slice(
     evidence: u32,
     goal: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     let premise_term: EqTerm = get_term_slice(header, terms, premise);
     let two_type: u32 = header.two;
     let two_zero: u32 = header.two_zero;
@@ -1707,8 +1639,7 @@ machine search_closed_inhabitant(
         && remaining_second_branches <= 1000000u32
         && remaining_unvisited <= 1000000u32
     reaches none
-    terminates by 10u32 * remaining_unvisited + 3u32 * remaining_second_branches + 2u32 * stack_depth + phase
-{
+    terminates by 10u32 * remaining_unvisited + 3u32 * remaining_second_branches + 2u32 * stack_depth + phase {
     match phase == 1u32 {
         true ->
             match (current_term as u64) >= term_state.length || (current_term as u64) >= term_val.length {
@@ -2116,8 +2047,7 @@ public machine closed_inhabitant_slice(
     term_state: @mutable [u8],
     term_val: @mutable [u32]
 ) -> u32
-    reaches none
-{
+    reaches none {
     let state_limit: u64 = match (header.count as u64) <= term_state.length {
         true -> header.count as u64,
         _ -> term_state.length
@@ -2150,8 +2080,7 @@ public machine closed_inhabitant(
     arena: @mutable EqArena,
     goal: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     mutable header: EqArenaHeader = arena_to_header(arena);
     mutable stack: [InhFrame; 32];
     mutable term_state: [u8; 128] = zero_value::<[u8; 128]>();
@@ -2178,8 +2107,7 @@ public machine closed_relation_refutation_slice(
     term_state: @mutable [u8],
     term_val: @mutable [u32]
 ) -> u32
-    reaches none
-{
+    reaches none {
     let premise_term: EqTerm = get_term_slice(header, terms, premise);
     let empty_type: u32 = header.empty_ty;
     match premise_term.kind == 13u8 && premise_term.b == empty_type {
@@ -2203,8 +2131,7 @@ public machine closed_relation_refutation(
     evidence: u32,
     goal: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     mutable header: EqArenaHeader = arena_to_header(arena);
     mutable stack: [InhFrame; 32];
     mutable term_state: [u8; 128] = zero_value::<[u8; 128]>();
@@ -2253,8 +2180,7 @@ machine memo_contains_key(
 ) -> bool
     requires memo_index <= memo.length
     reaches none
-    terminates by memo.length - memo_index
-{
+    terminates by memo.length - memo_index {
     match memo_index >= memo_count || memo_index >= memo.length {
         true -> false,
         _ ->
@@ -2271,8 +2197,7 @@ machine memo_insert(
     key: u64
 )
     requires memo_len.length >= 1u64
-    reaches none
-{
+    reaches none {
     let memo_count: u32 = memo_len[0u64];
     match memo_contains_key(memo, memo_count as u64, key, 0u64) {
         true -> {},
@@ -2291,8 +2216,7 @@ machine pack_pair_key(
     premise: u32,
     goal: u32
 ) -> u64
-    reaches none
-{
+    reaches none {
     (premise as u64) | ((goal as u64) << 32u64)
 }
 
@@ -2311,8 +2235,7 @@ machine search_conjunction_refutation(
 ) -> u32
     requires stack_depth <= premise_stack.length && stack_depth <= evidence_stack.length && stack_depth <= 1000000u64 && remaining_unvisited <= 1000000u64
     reaches none
-    terminates by 2u64 * remaining_unvisited + stack_depth
-{
+    terminates by 2u64 * remaining_unvisited + stack_depth {
     match stack_depth == 0u64 {
         true -> INVALID_U32,
         _ -> {
@@ -2415,8 +2338,7 @@ machine leaf_may_be_refutable(
     terms: @[EqTerm],
     premise_term_id: u32
 ) -> bool
-    reaches none
-{
+    reaches none {
     let premise_term: EqTerm = get_term_slice(header, terms, premise_term_id);
     match premise_term.kind {
         4u8 -> true,
@@ -2459,8 +2381,7 @@ machine conjunction_has_refutable_leaf(
 ) -> bool
     requires stack_depth <= premise_stack.length && stack_depth <= 1000000u64 && remaining_unvisited <= 1000000u64
     reaches none
-    terminates by 2u64 * remaining_unvisited + stack_depth
-{
+    terminates by 2u64 * remaining_unvisited + stack_depth {
     match stack_depth == 0u64 {
         true -> false,
         _ -> {
@@ -2511,8 +2432,7 @@ public machine refute_conjunction_slice(
     term_state: @mutable [u8],
     term_val: @mutable [u32]
 ) -> u32
-    reaches none
-{
+    reaches none {
     match premise_stack.length == 0u64 || evidence_stack.length == 0u64 {
         true -> INVALID_U32,
         _ -> {
@@ -2585,8 +2505,7 @@ machine run_coercion_search(
         && potential <= 65000u32
         && memo_len.length >= 1u64
     reaches none
-    terminates by 65536u64 * (remaining_budget as u64) + (potential as u64)
-{
+    terminates by 65536u64 * (remaining_budget as u64) + (potential as u64) {
     match descending {
         true ->
             match work.kind {
@@ -3902,8 +3821,7 @@ public machine oriented_coercion_slice(
     ref_e_stack: @mutable [u32],
     ref_visited: @mutable [bool]
 ) -> CoercionResult
-    reaches none
-{
+    reaches none {
     mutable memo_len: [u32; 1];
     memo_len[0u64] = 0u32;
     let clamped_budget: u32 = match budget <= 4000000u32 {
@@ -3938,8 +3856,7 @@ public machine oriented_coercion(
     evidence: u32,
     budget: u32
 ) -> CoercionResult
-    reaches none
-{
+    reaches none {
     mutable header: EqArenaHeader = arena_to_header(arena);
     mutable frames: [CoerceFrame; 64];
     mutable memo: [u64; 64];

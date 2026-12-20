@@ -24,8 +24,7 @@ machine find_type_linear_step(
 ) -> u64
     requires type_index <= type_count
     requires type_count <= types.length
-    terminates by type_count - type_index
-{
+    terminates by type_count - type_index {
     transition type_index == type_count {
         true -> NOT_FOUND,
         false -> {
@@ -43,8 +42,7 @@ public machine find_structural_type(
     type_count: u64,
     id: u64
 ) -> u64
-    requires type_count <= types.length
-{
+    requires type_count <= types.length {
     transition id >= 1u64 {
         false -> find_type_linear_step(types, 0u64, type_count, id),
         true -> {
@@ -83,8 +81,7 @@ machine field_by_identity_step(
 ) -> u64
     requires field_index <= end
     requires end <= fields.length
-    terminates by end - field_index
-{
+    terminates by end - field_index {
     transition field_index == end {
         true -> NOT_FOUND,
         false -> {
@@ -105,8 +102,7 @@ public machine field_by_identity(
     identity: u32
 ) -> u64
     requires start <= fields.length
-    requires len <= fields.length - start
-{
+    requires len <= fields.length - start {
     field_by_identity_step(fields, start, start + len, identity, false)
 }
 
@@ -117,8 +113,7 @@ public machine live_field_by_identity(
     identity: u32
 ) -> u64
     requires start <= fields.length
-    requires len <= fields.length - start
-{
+    requires len <= fields.length - start {
     field_by_identity_step(fields, start, start + len, identity, true)
 }
 
@@ -132,8 +127,7 @@ machine count_field_id_capped_step(
     requires field_index <= end
     requires end <= fields.length
     requires seen <= 2u64
-    terminates by end - field_index
-{
+    terminates by end - field_index {
     transition field_index == end || seen == 2u64 {
         true -> seen,
         false -> {
@@ -154,8 +148,7 @@ machine live_field_in_range(
     identity: u32
 ) -> u64
     requires start <= end
-    requires end <= fields.length
-{
+    requires end <= fields.length {
     let first: u64 = field_by_identity_step(fields, start, end, identity, false);
     transition first < end {
         false -> NOT_FOUND,
@@ -184,8 +177,7 @@ public machine live_field(
     identity: u32
 ) -> u64
     requires start <= fields.length
-    requires len <= fields.length - start
-{
+    requires len <= fields.length - start {
     live_field_in_range(fields, start, start + len, identity)
 }
 
@@ -197,8 +189,7 @@ machine contains_u64_step(
 ) -> bool
     requires item_index <= item_count
     requires item_count <= items.length
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_index == item_count {
         true -> false,
         false -> {
@@ -218,8 +209,7 @@ public machine unique_structural_declaration(
     visiting_len: u64
 ) -> u64
     requires type_count <= types.length
-    requires visiting_len <= visiting.length
-{
+    requires visiting_len <= visiting.length {
     transition contains_u64_step(visiting, 0u64, visiting_len, id) {
         true -> NOT_FOUND,
         false -> {
@@ -246,8 +236,7 @@ machine find_case_step(
 ) -> u64
     requires case_index <= end
     requires end <= cases.length
-    terminates by end - case_index
-{
+    terminates by end - case_index {
     transition case_index == end {
         true -> NOT_FOUND,
         false -> {
@@ -267,8 +256,7 @@ public machine find_structural_case(
     id: u64
 ) -> u64
     requires start <= cases.length
-    requires len <= cases.length - start
-{
+    requires len <= cases.length - start {
     let end: u64 = start + len;
     transition len > 0u64 && start < cases.length {
         false -> NOT_FOUND,
@@ -323,8 +311,7 @@ machine live_field_by_id_step(
 ) -> u64
     requires field_index <= end
     requires end <= fields.length
-    terminates by end - field_index
-{
+    terminates by end - field_index {
     transition field_index == end {
         true -> NOT_FOUND,
         false -> {
@@ -345,8 +332,7 @@ public machine live_field_by_id(
     id: u64
 ) -> u64
     requires start <= fields.length
-    requires len <= fields.length - start
-{
+    requires len <= fields.length - start {
     let end: u64 = start + len;
     transition len > 0u64 && start < fields.length {
         false -> NOT_FOUND,
@@ -495,8 +481,7 @@ machine scan_fields_step(
 ) -> bool
     requires field_index <= end
     requires end <= fields.length
-    terminates by end - field_index
-{
+    terminates by end - field_index {
     transition field_index == end {
         true -> scratch.overflowed,
         false -> {
@@ -550,8 +535,7 @@ machine scan_cases_step(
 ) -> bool
     requires case_index <= end
     requires end <= cases.length
-    terminates by end - case_index
-{
+    terminates by end - case_index {
     transition case_index == end {
         true -> scratch.overflowed,
         false -> {
@@ -653,8 +637,7 @@ machine walk_loop(
     requires types_len <= types.length
     requires rem_unvisited <= 64u64
     requires sp <= 64u64
-    terminates by 65u64 * rem_unvisited + sp
-{
+    terminates by 65u64 * rem_unvisited + sp {
     transition scratch.overflowed {
         true -> true,
         false -> {
@@ -716,8 +699,7 @@ machine walk_structural_type(
     root: u64,
     mode: u8
 ) -> bool
-    requires types_len <= types.length
-{
+    requires types_len <= types.length {
     let root_index: u64 = find_structural_type(types, types_len, root);
     transition root_index < types_len {
         false -> false,
@@ -761,8 +743,7 @@ public machine structural_type_contains_reference(
     fields: @[|f|::StructuralFieldDecl],
     root: u64
 ) -> bool
-    requires types_len <= types.length
-{
+    requires types_len <= types.length {
     walk_structural_type(types, types_len, cases, fields, root, WALK_MODE_REFERENCE)
 }
 
@@ -773,8 +754,7 @@ public machine structural_type_contains_concrete_reference(
     fields: @[|f|::StructuralFieldDecl],
     root: u64
 ) -> bool
-    requires types_len <= types.length
-{
+    requires types_len <= types.length {
     walk_structural_type(types, types_len, cases, fields, root, WALK_MODE_CONCRETE_REFERENCE)
 }
 
@@ -785,8 +765,7 @@ public machine structural_type_has_borrowed_storage(
     fields: @[|f|::StructuralFieldDecl],
     root: u64
 ) -> bool
-    requires types_len <= types.length
-{
+    requires types_len <= types.length {
     walk_structural_type(types, types_len, cases, fields, root, WALK_MODE_BORROWED_STORAGE)
 }
 
@@ -801,8 +780,7 @@ machine clear_visited_flags(
     count: u64
 )
     requires count <= visited.length && index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     transition index < count {
         true -> {
             visited[index] = false;
@@ -820,8 +798,7 @@ machine push_unique_type_slice(
     visited: @mutable [bool],
     state: @mutable WalkSliceState
 )
-    requires types_len <= types.length && types_len <= visited.length
-{
+    requires types_len <= types.length && types_len <= visited.length {
     let child_idx: u64 = find_structural_type(types, types_len, child_id);
     transition child_idx < types_len {
         false -> {},
@@ -859,8 +836,7 @@ machine scan_fields_step_slices(
 ) -> bool
     requires types_len <= types.length && types_len <= visited.length
     requires field_index <= end && end <= fields.length
-    terminates by end - field_index
-{
+    terminates by end - field_index {
     transition field_index == end {
         true -> state.overflowed,
         false -> {
@@ -896,8 +872,7 @@ machine scan_fields_range_slices(
     visited: @mutable [bool],
     state: @mutable WalkSliceState
 ) -> bool
-    requires types_len <= types.length && types_len <= visited.length
-{
+    requires types_len <= types.length && types_len <= visited.length {
     transition start <= fields.length {
         false -> {
             state.overflowed = true;
@@ -929,8 +904,7 @@ machine scan_cases_step_slices(
 ) -> bool
     requires types_len <= types.length && types_len <= visited.length
     requires case_index <= end && end <= cases.length
-    terminates by end - case_index
-{
+    terminates by end - case_index {
     transition case_index == end {
         true -> state.overflowed,
         false -> {
@@ -955,8 +929,7 @@ machine scan_cases_range_slices(
     visited: @mutable [bool],
     state: @mutable WalkSliceState
 ) -> bool
-    requires types_len <= types.length && types_len <= visited.length
-{
+    requires types_len <= types.length && types_len <= visited.length {
     transition start <= cases.length {
         false -> {
             state.overflowed = true;
@@ -985,8 +958,7 @@ machine step_decl_children_slices(
     visited: @mutable [bool],
     state: @mutable WalkSliceState
 ) -> bool
-    requires types_len <= types.length && types_len <= visited.length
-{
+    requires types_len <= types.length && types_len <= visited.length {
     let shape_kind: u8 = decl.shape_kind;
     transition shape_kind == |f|::SHAPE_TYPE_PARAMETER || shape_kind == |f|::SHAPE_BORROWING_OPAQUE {
         true -> mode != WALK_MODE_CONCRETE_REFERENCE,
@@ -1069,8 +1041,7 @@ machine walk_slices_loop(
     steps_left: u64
 ) -> bool
     requires types_len <= types.length && types_len <= visited.length
-    terminates by steps_left
-{
+    terminates by steps_left {
     transition state.overflowed {
         true -> true,
         false -> {
@@ -1122,8 +1093,7 @@ machine walk_structural_type_with_scratch(
     pending: @mutable [u64],
     visited: @mutable [bool]
 ) -> bool
-    requires types_len <= types.length
-{
+    requires types_len <= types.length {
     transition visited.length < types_len {
         true -> true,
         false -> {
@@ -1160,8 +1130,7 @@ public machine structural_type_contains_reference_with_scratch(
     pending: @mutable [u64],
     visited: @mutable [bool]
 ) -> bool
-    requires types_len <= types.length
-{
+    requires types_len <= types.length {
     walk_structural_type_with_scratch(types, types_len, cases, fields, root, WALK_MODE_REFERENCE, pending, visited)
 }
 
@@ -1174,8 +1143,7 @@ public machine structural_type_contains_concrete_reference_with_scratch(
     pending: @mutable [u64],
     visited: @mutable [bool]
 ) -> bool
-    requires types_len <= types.length
-{
+    requires types_len <= types.length {
     walk_structural_type_with_scratch(types, types_len, cases, fields, root, WALK_MODE_CONCRETE_REFERENCE, pending, visited)
 }
 
@@ -1188,8 +1156,7 @@ public machine structural_type_has_borrowed_storage_with_scratch(
     pending: @mutable [u64],
     visited: @mutable [bool]
 ) -> bool
-    requires types_len <= types.length
-{
+    requires types_len <= types.length {
     walk_structural_type_with_scratch(types, types_len, cases, fields, root, WALK_MODE_BORROWED_STORAGE, pending, visited)
 }
 
@@ -1214,8 +1181,7 @@ machine find_nth_live_field_step(
 ) -> u64
     requires field_index <= end
     requires end <= fields.length
-    terminates by end - field_index
-{
+    terminates by end - field_index {
     transition field_index == end {
         true -> NOT_FOUND,
         false -> {
@@ -1242,8 +1208,7 @@ machine count_live_fields_step(
     requires field_index <= end
     requires end <= fields.length
     requires live_count <= field_index
-    terminates by end - field_index
-{
+    terminates by end - field_index {
     transition field_index == end {
         true -> live_count,
         false -> {
@@ -1271,8 +1236,7 @@ machine field_target_in_range(
     expected_field_id: u64
 ) -> InitializerTarget
     requires start <= end
-    requires end <= fields.length
-{
+    requires end <= fields.length {
     let invalid: InitializerTarget = InitializerTarget {
         valid: false,
         has_case: false,

@@ -87,8 +87,7 @@ machine issue_rows(
     index: u64
 ) -> bool
     requires index <= requests.length
-    terminates by requests.length - index
-{
+    terminates by requests.length - index {
     transition index < requests.length {
         false -> true,
         true -> {
@@ -116,8 +115,7 @@ machine seen(
     index: u64
 ) -> bool
     requires index <= previous.length
-    terminates by previous.length - index
-{
+    terminates by previous.length - index {
     transition index < previous.length {
         false -> false,
         true -> {

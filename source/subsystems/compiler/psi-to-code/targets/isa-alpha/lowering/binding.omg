@@ -230,8 +230,7 @@ machine validate_saved_registers(
     idx: u64
 ) -> u8
     requires idx <= saved.length
-    terminates by saved.length - idx
-{
+    terminates by saved.length - idx {
     match idx == saved.length {
         true -> BIND_OK,
         false ->
@@ -253,8 +252,7 @@ machine validate_homes(
     idx: u64
 ) -> u8
     requires idx <= homes.length
-    terminates by homes.length - idx
-{
+    terminates by homes.length - idx {
     match idx == homes.length {
         true -> BIND_OK,
         false -> {
@@ -294,8 +292,7 @@ machine lookup_home_bsearch(
     steps_left: u64
 ) -> ResolvedLocation
     requires lo <= hi && hi <= homes.length
-    terminates by steps_left
-{
+    terminates by steps_left {
     match lo == hi || steps_left == 0u64 {
         true -> ResolvedLocation { found: false, is_slot: false, phys_reg: 0u8, offset: 0u64 },
         false -> {
@@ -407,8 +404,7 @@ machine emit_save_all(
     idx: u64
 ) -> EmitCursor
     requires idx <= saved.length
-    terminates by saved.length - idx
-{
+    terminates by saved.length - idx {
     match idx == saved.length || cursor.status != BIND_OK {
         true -> cursor,
         false -> {
@@ -426,8 +422,7 @@ machine emit_restore_all_rev(
     remaining: u64
 ) -> EmitCursor
     requires remaining <= saved.length
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 || cursor.status != BIND_OK {
         true -> cursor,
         false -> {
@@ -687,8 +682,7 @@ machine lower_all(
     cursor: EmitCursor
 ) -> EmitCursor
     requires idx <= code.length
-    terminates by code.length - idx
-{
+    terminates by code.length - idx {
     match idx == code.length || cursor.status != BIND_OK {
         true -> cursor,
         false -> {

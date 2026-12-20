@@ -122,8 +122,7 @@ machine clear_bool_prefix(
     count: u64
 )
     requires idx <= count && count <= buf.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -140,8 +139,7 @@ machine next_unvisited_succ(
     cursor: u64
 ) -> u64
     requires num_blocks <= 64u64 && num_blocks <= visited.length && cursor <= num_blocks
-    terminates by num_blocks - cursor
-{
+    terminates by num_blocks - cursor {
     transition cursor < num_blocks {
         true -> {
             match (succ_mask & |licm|::bit_u64(cursor)) != 0u64 && !visited[cursor] {
@@ -175,8 +173,7 @@ machine dfs_postorder_loop(
     requires succ_masks.length <= postorder.length
     requires stack_depth <= stack_nodes.length && stack_depth <= stack_cursor.length && post_len <= postorder.length
     ensures result.post_len <= postorder.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition remaining_steps > 0u64 && stack_depth > 0u64 {
         true -> {
             let num_blocks: u64 = succ_masks.length;
@@ -221,8 +218,7 @@ machine assign_rpo_positions_loop(
     rpo_pos: @mutable [u64]
 )
     requires post_len <= postorder.length && step_index <= post_len
-    terminates by post_len - step_index
-{
+    terminates by post_len - step_index {
     transition step_index < post_len {
         true -> {
             let node: u64 = postorder[post_len - 1u64 - step_index];
@@ -247,8 +243,7 @@ machine check_node_backedge_loop(
     v: u64
 ) -> bool
     requires num_blocks <= 64u64 && num_blocks <= visited.length && num_blocks <= rpo_pos.length && v <= num_blocks
-    terminates by num_blocks - v
-{
+    terminates by num_blocks - v {
     transition v < num_blocks {
         true -> {
             match (succ_mask & |licm|::bit_u64(v)) != 0u64 && visited[v] && rpo_pos[v] <= u_rpo {
@@ -267,8 +262,7 @@ machine check_any_backedge_loop(
     u: u64
 ) -> bool
     requires succ_masks.length <= 64u64 && succ_masks.length <= visited.length && succ_masks.length <= rpo_pos.length && u <= succ_masks.length
-    terminates by succ_masks.length - u
-{
+    terminates by succ_masks.length - u {
     transition u < succ_masks.length {
         true -> {
             match visited[u] && check_node_backedge_loop(succ_masks[u], rpo_pos[u], succ_masks.length, visited, rpo_pos, 0u64) {
@@ -356,8 +350,7 @@ machine seed_inst_origins_loop(
     escapes: @mutable PtrEscapeMasks
 )
     requires inst_index <= insts.length
-    terminates by insts.length - inst_index
-{
+    terminates by insts.length - inst_index {
     transition inst_index < insts.length {
         true -> {
             let inst: PtrAnalysisInst = insts[inst_index];
@@ -424,8 +417,7 @@ machine propagate_origins_once(
     changed: bool
 ) -> bool
     requires inst_index <= insts.length
-    terminates by insts.length - inst_index
-{
+    terminates by insts.length - inst_index {
     transition inst_index < insts.length {
         true -> {
             let inst: PtrAnalysisInst = insts[inst_index];
@@ -477,8 +469,7 @@ machine propagate_origins_rounds(
     origins: @mutable [PtrOrigin],
     remaining_rounds: u64
 )
-    terminates by remaining_rounds
-{
+    terminates by remaining_rounds {
     transition remaining_rounds > 0u64 {
         true -> {
             let changed: bool = propagate_origins_once(insts, 0u64, multi_def_mask, origins, false);
@@ -574,8 +565,7 @@ machine scan_escapes_loop(
     escapes: @mutable PtrEscapeMasks
 )
     requires inst_index <= insts.length
-    terminates by insts.length - inst_index
-{
+    terminates by insts.length - inst_index {
     transition inst_index < insts.length {
         true -> {
             let inst: PtrAnalysisInst = insts[inst_index];
@@ -629,8 +619,7 @@ machine copy_or_zero_origins_loop(
     escapes: @mutable PtrEscapeMasks
 )
     requires idx <= dst.length
-    terminates by dst.length - idx
-{
+    terminates by dst.length - idx {
     transition idx < dst.length {
         true -> {
             let empty: PtrOrigin = PtrOrigin { root_kind: PTR_NONE, root_id: 0u32, byte_offset: 0u32 };
@@ -664,8 +653,7 @@ machine mark_truncated_initial_origins_loop(
     escapes: @mutable PtrEscapeMasks
 )
     requires idx <= src.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     transition idx < src.length {
         true -> {
             let entry: PtrOrigin = src[idx];
@@ -725,8 +713,7 @@ machine inst_has_rostered_write(
     target_id: u32
 ) -> bool
     requires access_index <= accesses.length
-    terminates by accesses.length - access_index
-{
+    terminates by accesses.length - access_index {
     transition access_index < accesses.length {
         true -> {
             let entry: MemoryAccessEntry = accesses[access_index];
@@ -835,8 +822,7 @@ machine inst_is_in_loop_lookup(
     target_id: u32
 ) -> bool
     requires inst_index <= insts.length
-    terminates by insts.length - inst_index
-{
+    terminates by insts.length - inst_index {
     transition inst_index < insts.length {
         true -> {
             let inst: PtrAnalysisInst = insts[inst_index];
@@ -857,8 +843,7 @@ machine scan_loop_inst_writes_loop(
     summary: @mutable LoopWriteSummary
 )
     requires inst_index <= insts.length
-    terminates by insts.length - inst_index
-{
+    terminates by insts.length - inst_index {
     transition inst_index < insts.length {
         true -> {
             let inst: PtrAnalysisInst = insts[inst_index];
@@ -957,8 +942,7 @@ machine scan_loop_mem_accesses_loop(
     summary: @mutable LoopWriteSummary
 )
     requires access_index <= accesses.length
-    terminates by accesses.length - access_index
-{
+    terminates by accesses.length - access_index {
     transition access_index < accesses.length {
         true -> {
             let entry: MemoryAccessEntry = accesses[access_index];
@@ -1058,8 +1042,7 @@ public machine prune_cse_deleted_memory_accesses_into(
     out_accesses: @mutable [MemoryAccessEntry]
 ) -> u64
     requires out_accesses.length >= accesses.length
-    ensures result <= accesses.length
-{
+    ensures result <= accesses.length {
     prune_loop(accesses, deleted_inst_ids, out_accesses, 0u64, 0u64)
 
     machine contains_inst_id(
@@ -1068,8 +1051,7 @@ public machine prune_cse_deleted_memory_accesses_into(
         index: u64
     ) -> bool
         requires index <= ids.length
-        terminates by ids.length - index
-    {
+        terminates by ids.length - index {
         transition index < ids.length {
             false -> false,
             true ->
@@ -1090,8 +1072,7 @@ public machine prune_cse_deleted_memory_accesses_into(
         requires dst.length >= src.length
         requires read_index <= src.length && write_index <= read_index
         ensures result <= src.length
-        terminates by src.length - read_index
-    {
+        terminates by src.length - read_index {
         transition read_index < src.length {
             false -> write_index,
             true -> {
@@ -1132,8 +1113,7 @@ machine scan_loop_edge_writes_loop(
     summary: @mutable LoopWriteSummary
 )
     requires edge_index <= edge_writes.length
-    terminates by edge_writes.length - edge_index
-{
+    terminates by edge_writes.length - edge_index {
     transition edge_index < edge_writes.length {
         false -> {},
         true -> {
@@ -1199,8 +1179,7 @@ public machine loop_has_call_in_body_or_terminators(
         pos: u64
     ) -> bool
         requires pos <= rows.length
-        terminates by rows.length - pos
-    {
+        terminates by rows.length - pos {
         transition pos < rows.length {
             false -> false,
             true -> {
@@ -1230,8 +1209,7 @@ public machine collect_loop_def_mask_with_terminators(
         acc: u64
     ) -> u64
         requires pos <= rows.length
-        terminates by rows.length - pos
-    {
+        terminates by rows.length - pos {
         transition pos < rows.length {
             false -> acc,
             true -> {
@@ -1261,8 +1239,7 @@ public machine prune_cse_deleted_memory_accesses_sorted_into(
     out_accesses: @mutable [MemoryAccessEntry]
 ) -> PruneAccessesResult
     requires out_accesses.length >= accesses.length
-    ensures result.kept_count <= accesses.length
-{
+    ensures result.kept_count <= accesses.length {
     match deleted_inst_ids.length == 0u64 {
         true -> {
             copy_all(accesses, out_accesses, 0u64);
@@ -1284,8 +1261,7 @@ public machine prune_cse_deleted_memory_accesses_sorted_into(
         i: u64
     )
         requires dst.length >= src.length && i <= src.length
-        terminates by src.length - i
-    {
+        terminates by src.length - i {
         transition i < src.length {
             true -> {
                 dst[i] = src[i];
@@ -1300,8 +1276,7 @@ public machine prune_cse_deleted_memory_accesses_sorted_into(
         i: u64
     ) -> bool
         requires i >= 1u64 && i <= ids.length
-        terminates by ids.length - i
-    {
+        terminates by ids.length - i {
         transition i < ids.length {
             true ->
                 match ids[i - 1u64] <= ids[i] {
@@ -1319,8 +1294,7 @@ public machine prune_cse_deleted_memory_accesses_sorted_into(
         target: u32
     ) -> bool
         requires lo <= hi && hi <= ids.length
-        terminates by hi - lo
-    {
+        terminates by hi - lo {
         transition lo < hi {
             true -> {
                 let mid: u64 = lo + (hi - lo) / 2u64;
@@ -1352,8 +1326,7 @@ public machine prune_cse_deleted_memory_accesses_sorted_into(
     ) -> u64
         requires dst.length >= src.length && read_index <= src.length && write_index <= read_index
         ensures result <= src.length
-        terminates by src.length - read_index
-    {
+        terminates by src.length - read_index {
         transition read_index < src.length {
             false -> write_index,
             true -> {
@@ -1390,8 +1363,7 @@ public machine collect_loop_defs_slice_with_terminators(
         i: u64
     )
         requires i <= buf.length
-        terminates by buf.length - i
-    {
+        terminates by buf.length - i {
         transition i < buf.length {
             true -> {
                 buf[i] = false;
@@ -1407,8 +1379,7 @@ public machine collect_loop_defs_slice_with_terminators(
         out_flags: @mutable [bool]
     ) -> bool
         requires pos <= rows.length
-        terminates by rows.length - pos
-    {
+        terminates by rows.length - pos {
         transition pos < rows.length {
             false -> true,
             true -> {

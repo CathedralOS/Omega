@@ -63,8 +63,7 @@ data SingleOwnerOutcome [copy] {
 public machine has_product_application(
     request: DeclaredRequestSummary
 ) -> bool
-    reaches none
-{
+    reaches none {
     let supports_application: bool = request.operation == OP_PROVIDER_SELECTION || request.operation == OP_BOUNDARY_ACCEPTANCE || request.operation == OP_TEST_GROUP_REGISTRATION;
     supports_application && request.has_applied_operand
 }
@@ -73,8 +72,7 @@ machine span_key_equals(
     left: RequestSpanKey,
     right: RequestSpanKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     left.source_id == right.source_id && left.span_start == right.span_start && left.span_end == right.span_end
 }
 
@@ -82,8 +80,7 @@ machine span_key_less_than(
     left: RequestSpanKey,
     right: RequestSpanKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     left.source_id < right.source_id || (left.source_id == right.source_id && (left.span_start < right.span_start || (left.span_start == right.span_start
         && left.span_end < right.span_end)))
 }
@@ -96,8 +93,7 @@ public machine resolve_formation_authors_into(
     sorted_occurrences: @[SelectionOccurrenceRow],
     rows: @mutable [FormationAuthorRow]
 ) -> FormationAuthorsOutcome
-    reaches none
-{
+    reaches none {
     walk_declared(declared, 0u64, sorted_occurrences, rows, 0u64)
 
     machine partition_point_span(
@@ -108,8 +104,7 @@ public machine resolve_formation_authors_into(
     ) -> u64
         reaches none
         requires low_index <= high_index && high_index <= occurrences.length
-        terminates by high_index - low_index
-    {
+        terminates by high_index - low_index {
         match low_index >= high_index {
             true -> low_index,
             false -> {
@@ -142,8 +137,7 @@ public machine resolve_formation_authors_into(
     ) -> SingleOwnerOutcome
         reaches none
         requires occ_index <= occurrences.length
-        terminates by occurrences.length - occ_index
-    {
+        terminates by occurrences.length - occ_index {
         match occ_index == occurrences.length {
             true ->
                 match has_owner {
@@ -194,8 +188,7 @@ public machine resolve_formation_authors_into(
         reaches none
         requires declared_index <= declared.length
         requires count <= rows.length
-        terminates by declared.length - declared_index
-    {
+        terminates by declared.length - declared_index {
         match declared_index == declared.length {
             true -> FormationAuthorsOutcome { status: FORMATION_OK, count: count },
             false -> {
@@ -230,8 +223,7 @@ public machine resolve_formation_authors(
     sorted_occurrences: @[SelectionOccurrenceRow],
     output: @mutable FormationAuthorTable
 ) -> u8
-    reaches none
-{
+    reaches none {
     let outcome: FormationAuthorsOutcome = resolve_formation_authors_into(declared, sorted_occurrences, @mutable output.rows[..]);
     output.status = outcome.status;
     output.count = outcome.count;

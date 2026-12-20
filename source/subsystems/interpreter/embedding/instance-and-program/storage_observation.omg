@@ -90,8 +90,7 @@ machine borrowed_entry_handle(
         remaining: u64
     ) -> u64
         requires start <= indices.length && remaining <= indices.length - start
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             true -> {
                 let last: u64 = remaining - 1u64;
@@ -152,6 +151,7 @@ public machine admit_observation_root(
             borrowed_entry_handle: 0u64
         }
     }
+
     machine result_target(
         kind: u32
     ) -> ObservationRootAdmitResult {
@@ -173,8 +173,7 @@ machine verify_live_owners_for_walker(
     found_match: bool
 ) -> bool
     requires owner_index <= owner_count
-    terminates by owner_count - owner_index
-{
+    terminates by owner_count - owner_index {
     match owner_index == owner_count || owner_index >= live_owners.length {
         true -> found_match,
         false -> {
@@ -216,8 +215,7 @@ machine any_byte_storage_for_identity(
     target_opaque_identity: u64
 ) -> bool
     requires entry_index <= entry_count
-    terminates by entry_count - entry_index
-{
+    terminates by entry_count - entry_index {
     match entry_index == entry_count || entry_index >= byte_storage_identities.length {
         true -> false,
         false ->
@@ -354,8 +352,7 @@ machine count_matching_field_ids_capped(
     matches_found: u64
 ) -> u64
     requires field_index <= field_count
-    terminates by field_count - field_index
-{
+    terminates by field_count - field_index {
     match matches_found >= 2u64 || field_index == field_count || field_index >= field_ids.length {
         true -> matches_found,
         false -> {
@@ -460,8 +457,7 @@ machine walk_scalar_array_dimensions(
     accumulated_offset: u64
 ) -> ArrayOffsetResult
     requires step_index <= step_count
-    terminates by step_count - step_index
-{
+    terminates by step_count - step_index {
     match step_index == step_count || step_index >= steps.length {
         true ->
             match remaining_elements == 1u64 {
@@ -728,8 +724,7 @@ machine walk_host_atom_path(
     step_count: u64
 ) -> bool
     requires step_index <= step_count
-    terminates by step_count - step_index
-{
+    terminates by step_count - step_index {
     match step_index == step_count || step_index >= steps.length {
         true -> true,
         false -> {
@@ -860,6 +855,7 @@ public machine classify_leaf_observation(
             pass_returned_root_to_byte_view: false
         }
     }
+
     machine empty_bytes(
     ) -> LeafObservationPlan {
         LeafObservationPlan {

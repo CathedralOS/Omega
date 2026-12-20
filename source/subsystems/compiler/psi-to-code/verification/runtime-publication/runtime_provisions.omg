@@ -194,8 +194,7 @@ machine digest32_eq(
         byte_index: u64
     ) -> bool
         requires left_bytes.length == 32u64 && right_bytes.length == 32u64 && byte_index <= 32u64
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             true ->
                 match left_bytes[byte_index] == right_bytes[byte_index] {
@@ -210,8 +209,7 @@ machine digest32_eq(
 machine digest32_is_zero(
     d: @[u8]
 ) -> bool
-    requires d.length == 32u64
-{
+    requires d.length == 32u64 {
     scan(d, 0u64)
 
     machine scan(
@@ -219,8 +217,7 @@ machine digest32_is_zero(
         byte_index: u64
     ) -> bool
         requires bytes.length == 32u64 && byte_index <= 32u64
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             true ->
                 match bytes[byte_index] == 0u8 {
@@ -331,8 +328,7 @@ public machine admit_runtime_foreign_call(
         param_index: u64
     ) -> bool
         requires param_index <= order.length
-        terminates by order.length - param_index
-    {
+        terminates by order.length - param_index {
         transition param_index < order.length {
             false -> true,
             true -> {
@@ -351,8 +347,7 @@ public machine admit_runtime_foreign_call(
         scalar_count: u64
     ) -> u64
         requires param_index <= order.length && scalar_count <= param_index
-        terminates by order.length - param_index
-    {
+        terminates by order.length - param_index {
         transition param_index < order.length {
             true ->
                 match order[param_index] == PARAM_KIND_SCALAR {
@@ -371,8 +366,7 @@ public machine admit_runtime_foreign_call(
         scalar_index: u64
     )
         requires param_index <= order.length && scalar_index <= types.length && types.length <= dst.length
-        terminates by order.length - param_index
-    {
+        terminates by order.length - param_index {
         transition param_index < order.length {
             true ->
                 match order[param_index] == PARAM_KIND_SCALAR {
@@ -388,6 +382,7 @@ public machine admit_runtime_foreign_call(
                 },
             _ -> done()
         }
+
         machine done() {
         }
     }
@@ -421,8 +416,7 @@ public machine lookup_unique_boundary_sorted(
         idx: u64
     ) -> bool
         requires idx <= ids.length
-        terminates by ids.length - idx
-    {
+        terminates by ids.length - idx {
         transition ids.length > 1u64 && idx < ids.length - 1u64 {
             false -> true,
             true ->
@@ -440,8 +434,7 @@ public machine lookup_unique_boundary_sorted(
         hits: u64
     ) -> u8
         requires idx <= ids.length && hits <= 2u64
-        terminates by ids.length - idx
-    {
+        terminates by ids.length - idx {
         transition idx < ids.length {
             false ->
                 match hits == 1u64 {
@@ -472,8 +465,7 @@ public machine lookup_unique_boundary_sorted(
     ) -> u64
         requires low_index <= ids.length && remaining_span <= ids.length - low_index
         ensures result <= ids.length
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
@@ -595,8 +587,7 @@ public machine admit_host_provision_entry(
         seen: bool
     ) -> u8
         requires boundary_index <= ids.length
-        terminates by ids.length - boundary_index
-    {
+        terminates by ids.length - boundary_index {
         transition boundary_index < ids.length {
             true ->
                 match ids[boundary_index] == target_id {
@@ -648,8 +639,7 @@ public machine host_requirements_sorted_by_boundary(
         row_index: u64
     ) -> bool
         requires 1u64 <= row_index && row_index <= requirements.length
-        terminates by requirements.length - row_index
-    {
+        terminates by requirements.length - row_index {
         transition row_index < requirements.length {
             true ->
                 match requirements[row_index].boundary_id < requirements[row_index - 1u64].boundary_id {
@@ -667,8 +657,7 @@ public machine lookup_host_requirement_sorted(
     sorted_rows: @[HostRequirementRow],
     boundary_id: u64
 ) -> HostRequirementLookupResult
-    ensures result.status != PROV_OK || result.row_index < sorted_rows.length
-{
+    ensures result.status != PROV_OK || result.row_index < sorted_rows.length {
     match host_requirements_sorted_by_boundary(sorted_rows) {
         false -> lookup_linear(sorted_rows, boundary_id, 0u64, false, 0u64),
         true -> {
@@ -696,8 +685,7 @@ public machine lookup_host_requirement_sorted(
         requires idx <= requirements.length
         requires !seen || found_idx < requirements.length
         ensures result.status != PROV_OK || result.row_index < requirements.length
-        terminates by requirements.length - idx
-    {
+        terminates by requirements.length - idx {
         transition idx < requirements.length {
             false ->
                 match seen {
@@ -724,8 +712,7 @@ public machine lookup_host_requirement_sorted(
     ) -> u64
         requires low_index <= requirements.length && remaining_span <= requirements.length - low_index
         ensures result <= requirements.length
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
@@ -777,8 +764,7 @@ public machine matches_host_requirement(
         first_ok: bool
     ) -> bool
         requires row_index <= requirements.length && found_count <= row_index
-        terminates by requirements.length - row_index
-    {
+        terminates by requirements.length - row_index {
         transition row_index < requirements.length {
             true ->
                 match requirements[row_index].boundary_id == target_boundary {
@@ -885,8 +871,7 @@ public machine external_binding_unique_match_linear(
         found_row_index: u64
     ) -> ExternalBindingMatchResult
         requires entry_index <= targets.length
-        terminates by targets.length - entry_index
-    {
+        terminates by targets.length - entry_index {
         transition entry_index < targets.length {
             true -> {
                 let row: ExternalBindingTargetRow = targets[entry_index];
@@ -942,8 +927,7 @@ public machine external_binding_unique_match_sorted(
         idx: u64
     ) -> bool
         requires 1u64 <= idx && idx <= targets.length
-        terminates by targets.length - idx
-    {
+        terminates by targets.length - idx {
         transition idx < targets.length {
             false -> true,
             true -> {
@@ -974,8 +958,7 @@ public machine external_binding_unique_match_sorted(
     ) -> u64
         requires low_index <= targets.length && remaining_span <= targets.length - low_index
         ensures result <= targets.length
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
@@ -1010,8 +993,7 @@ public machine external_binding_unique_match_sorted(
         found_row_index: u64
     ) -> ExternalBindingMatchResult
         requires entry_index <= targets.length
-        terminates by targets.length - entry_index
-    {
+        terminates by targets.length - entry_index {
         transition entry_index < targets.length {
             true -> {
                 let row: ExternalBindingTargetRow = targets[entry_index];
@@ -1041,8 +1023,7 @@ public machine external_binding_unique_match_sorted(
         found_row_index: u64
     ) -> ExternalBindingMatchResult
         requires entry_index <= targets.length
-        terminates by targets.length - entry_index
-    {
+        terminates by targets.length - entry_index {
         transition entry_index < targets.length {
             true -> {
                 let row: ExternalBindingTargetRow = targets[entry_index];

@@ -311,8 +311,7 @@ machine accumulate_write_units(
     acc: StoreWriteMask
 ) -> StoreWriteMask
     requires idx <= units.length
-    terminates by units.length - idx
-{
+    terminates by units.length - idx {
     match idx < units.length {
         false -> acc,
         true -> {
@@ -344,8 +343,7 @@ machine unit_in_slice(
     target: u32
 ) -> bool
     requires idx <= units.length
-    terminates by units.length - idx
-{
+    terminates by units.length - idx {
     match idx < units.length {
         false -> false,
         true ->
@@ -388,8 +386,7 @@ machine any_unit_in_range_written(
 ) -> bool
     requires end <= pool.length
     requires idx <= end
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx < end {
         false -> false,
         true ->
@@ -413,8 +410,7 @@ machine any_class_view_written(
     addr_imp_defs: @[u32]
 ) -> bool
     requires idx <= class_view_ids.length
-    terminates by class_view_ids.length - idx
-{
+    terminates by class_view_ids.length - idx {
     match idx < class_view_ids.length {
         false -> false,
         true -> {
@@ -550,8 +546,7 @@ machine slice_contains_u32(
 ) -> bool
     requires len <= buf.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx < len {
         false -> false,
         true ->
@@ -578,8 +573,7 @@ machine resolve_chunks_step(
     requires idx <= accesses.length
     requires loads_len <= out_loads.length
     requires seen_len <= seen_reads.length
-    terminates by accesses.length - idx
-{
+    terminates by accesses.length - idx {
     match idx < accesses.length {
         false ->
             match offset == req.byte_size && has_first {

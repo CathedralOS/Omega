@@ -244,8 +244,7 @@ machine cmp_bytes_loop(
     min_len: u64
 ) -> u8
     requires min_len <= a.length && min_len <= b.length && idx <= min_len
-    terminates by min_len - idx
-{
+    terminates by min_len - idx {
     match idx >= min_len {
         true ->
             match a.length < b.length {
@@ -302,8 +301,7 @@ machine machines_strictly_sorted_loop(
     idx: u64
 ) -> bool
     requires idx <= machines.length
-    terminates by machines.length - idx
-{
+    terminates by machines.length - idx {
     match idx < machines.length {
         false -> true,
         true -> {
@@ -327,8 +325,7 @@ machine bsearch_machine_loop(
     hi: u64
 ) -> MachineLookupResult
     requires lo <= hi && hi <= machines.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     match lo >= hi {
         true -> MachineLookupResult { found: false, index: 0u64 },
         false -> {
@@ -374,8 +371,7 @@ machine find_machine_unique_linear_loop(
     found_index: u64
 ) -> MachineLookupResult
     requires idx <= machines.length
-    terminates by machines.length - idx
-{
+    terminates by machines.length - idx {
     match idx >= machines.length {
         true ->
             match found_count == 1u64 {
@@ -434,8 +430,7 @@ machine validate_mixed_structural_scalar_loop(
     idx: u64
 ) -> u64
     requires idx <= functions.length
-    terminates by functions.length - idx
-{
+    terminates by functions.length - idx {
     match idx >= functions.length {
         true -> NAR_OK,
         false -> {
@@ -521,8 +516,7 @@ machine demand_rows_eq_loop(
     idx: u64
 ) -> bool
     requires a.length == b.length && idx <= a.length
-    terminates by a.length - idx
-{
+    terminates by a.length - idx {
     match idx >= a.length {
         true -> true,
         false -> {
@@ -543,8 +537,7 @@ machine count_op_matches_loop(
     count: u64
 ) -> u64
     requires idx <= module_operation_ids.length
-    terminates by module_operation_ids.length - idx
-{
+    terminates by module_operation_ids.length - idx {
     match idx >= module_operation_ids.length || count >= 2u64 {
         true -> count,
         false ->
@@ -561,8 +554,7 @@ machine validate_coverage_references_loop(
     idx: u64
 ) -> bool
     requires idx <= references.length
-    terminates by references.length - idx
-{
+    terminates by references.length - idx {
     match idx >= references.length {
         true -> true,
         false -> {
@@ -614,8 +606,7 @@ machine encode_coverage_references_loop(
     idx: u64
 )
     requires idx <= references.length
-    terminates by references.length - idx
-{
+    terminates by references.length - idx {
     match idx >= references.length {
         true -> {},
         false -> {
@@ -636,8 +627,7 @@ machine encode_opaque_operands_loop(
     idx: u64
 )
     requires idx <= operands.length
-    terminates by operands.length - idx
-{
+    terminates by operands.length - idx {
     match idx >= operands.length {
         true -> {},
         false -> {
@@ -673,8 +663,7 @@ machine encode_opaque_applications_loop(
     idx: u64
 )
     requires idx <= applications.length
-    terminates by applications.length - idx
-{
+    terminates by applications.length - idx {
     match idx >= applications.length {
         true -> {},
         false -> {
@@ -764,8 +753,7 @@ machine encode_commitments_loop(
     idx: u64
 )
     requires idx <= commitments.length
-    terminates by commitments.length - idx
-{
+    terminates by commitments.length - idx {
     match idx >= commitments.length {
         true -> {},
         false -> {
@@ -840,8 +828,7 @@ machine u64_slice_contains_loop(
     idx: u64
 ) -> bool
     requires idx <= values.length
-    terminates by values.length - idx
-{
+    terminates by values.length - idx {
     match idx >= values.length {
         true -> false,
         false ->
@@ -859,8 +846,7 @@ machine validate_fma_loop(
     idx: u64
 ) -> u64
     requires idx <= machines.length
-    terminates by machines.length - idx
-{
+    terminates by machines.length - idx {
     match idx >= machines.length {
         true -> NAR_OK,
         false -> {
@@ -898,8 +884,7 @@ machine bsearch_sorted_req_span_loop(
     hi: u64
 ) -> bool
     requires lo <= hi && hi <= plan_reqs.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     match lo >= hi {
         true -> false,
         false -> {
@@ -931,8 +916,7 @@ machine closed_rows_disagree_loop(
     idx: u64
 ) -> bool
     requires idx <= closed_rows.length
-    terminates by closed_rows.length - idx
-{
+    terminates by closed_rows.length - idx {
     match idx >= closed_rows.length {
         true -> false,
         false -> {
@@ -959,8 +943,7 @@ machine validate_ext_req_apps_loop(
     prev_req: |aid|::ByteSliceSpan
 ) -> u64
     requires idx <= external_apps.length
-    terminates by external_apps.length - idx
-{
+    terminates by external_apps.length - idx {
     match idx >= external_apps.length {
         true -> NAR_OK,
         false -> {
@@ -1029,8 +1012,7 @@ machine find_ext_app_selected_loop(
     idx: u64
 ) -> |aid|::ByteSliceSpan
     requires idx <= external_apps.length
-    terminates by external_apps.length - idx
-{
+    terminates by external_apps.length - idx {
     match idx >= external_apps.length {
         true -> |aid|::ByteSliceSpan { start: 0u64, len: 0u64 },
         false -> {
@@ -1051,8 +1033,7 @@ machine find_closed_selected_loop(
     idx: u64
 ) -> |aid|::ByteSliceSpan
     requires idx <= closed_rows.length
-    terminates by closed_rows.length - idx
-{
+    terminates by closed_rows.length - idx {
     match idx >= closed_rows.length {
         true -> |aid|::ByteSliceSpan { start: 0u64, len: 0u64 },
         false -> {

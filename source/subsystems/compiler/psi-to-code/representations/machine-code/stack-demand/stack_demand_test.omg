@@ -11,16 +11,14 @@ public trait NativeStackDemandTests {
 public data NativeStackDemandTestFn = machine() crashes? Trap;
 
 public machine run_native_stack_demand_test<const Test: NativeStackDemandTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_ok(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         _ -> {
@@ -31,8 +29,7 @@ machine require_ok(
 
 public machine test_diamond_call_graph_ceiling_and_peak_path()
     satisfies NativeStackDemandTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Diamond CFG (sorted by machine_id 10, 20, 30, 40):
     // 10 (local=64) calls 20 (live=48) and 30 (live=32)
     // 20 (local=128) calls 40 (live=96)
@@ -139,8 +136,7 @@ public machine test_diamond_call_graph_ceiling_and_peak_path()
 
 public machine test_foreign_callback_composition_and_hosted_flags()
     satisfies NativeStackDemandTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Entry 1 (local=32) makes an Admitted foreign call (live=48, foreign=64)
     // invoking callbacks 100 (ceiling=96) and 200 (ceiling=144, requires_hosted=true).
     // Composed = 48 + 64 + max(96, 144) = 256, has_hosted = true.
@@ -199,8 +195,7 @@ public machine test_foreign_callback_composition_and_hosted_flags()
 
 public machine test_cycle_and_missing_entry_rejection()
     satisfies NativeStackDemandTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Cycle: 1 -> 2 -> 1 must fail closed with ERR_CYCLE.
     let funcs: [|sd|::StackFunctionRow; 2] = [
         |sd|::StackFunctionRow {
@@ -278,8 +273,7 @@ public machine test_cycle_and_missing_entry_rejection()
 
 public machine test_hosted_frames_merge_and_open_addressed_intern()
     satisfies NativeStackDemandTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let r1: |hfi|::DigestWords = |hfi|::DigestWords { w0: 1u64, w1: 0u64, w2: 0u64, w3: 0u64 };
     let r2: |hfi|::DigestWords = |hfi|::DigestWords { w0: 2u64, w1: 0u64, w2: 0u64, w3: 0u64 };
     let r3: |hfi|::DigestWords = |hfi|::DigestWords { w0: 3u64, w1: 0u64, w2: 0u64, w3: 0u64 };
@@ -321,8 +315,7 @@ public machine test_hosted_frames_merge_and_open_addressed_intern()
 
 public machine test_stack_demand_and_cohort_demand_fail_closed()
     satisfies NativeStackDemandTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let no_calls: [|sd|::InternalCallRow; 0] = [];
     let no_foreign: [|sd|::ForeignCallRow; 0] = [];
     let no_cbs: [u32; 0] = [];
@@ -565,8 +558,7 @@ public machine test_stack_demand_and_cohort_demand_fail_closed()
 // callback with `has_hosted_instruction` propagates the host-stack requirement.
 public machine test_reachable_hosted_instructions_keep_frame_and_require_host_stack()
     satisfies NativeStackDemandTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Cohort demand (`demand.omg`): entry(1, 32B) -> callee(2, HostedInstruction(688B)) with caller_live=48B.
     mutable ps_fns: [|ps|::PhysicalStackFunction; 2] = [
         |ps|::PhysicalStackFunction {
@@ -736,8 +728,7 @@ public machine test_reachable_hosted_instructions_keep_frame_and_require_host_st
 
 public machine test_wired_stack_demand_entrypoints()
     satisfies NativeStackDemandTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let dm_z: |dm|::StackDemandResult = zero_value::<|dm|::StackDemandResult>();
     require_ok(!|sd|::nsd_stack_demand_requires_host_stack(dm_z) || |sd|::nsd_stack_demand_has_finite_ceiling(dm_z));
     let dw_a: |hfi|::DigestWords = zero_value::<|hfi|::DigestWords>();

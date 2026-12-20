@@ -113,8 +113,7 @@ public machine is_acknowledgement_application(
         i: u64
     ) -> bool
         requires i <= entries.length
-        terminates by entries.length - i
-    {
+        terminates by entries.length - i {
         transition i < entries.length {
             true ->
                 match entries[i].application == app {
@@ -143,8 +142,7 @@ public machine find_unique_installation(
         found_idx: u64
     ) -> |cb|::OptU64
         requires i <= rows.length
-        terminates by rows.length - i
-    {
+        terminates by rows.length - i {
         transition i < rows.length {
             true ->
                 match rows[i].machine_id == m && rows[i].operation_id == op {
@@ -185,8 +183,7 @@ machine gather_matching_entries(
     requires i <= src.length
     requires w <= dst.length
     ensures result.count <= dst.length
-    terminates by src.length - i
-{
+    terminates by src.length - i {
     transition i < src.length {
         true ->
             match src[i].machine_id == m && src[i].operation_id == op {
@@ -211,8 +208,7 @@ machine insertion_sort_entries_by_app(
     entry_index: u64
 )
     requires entry_index <= xs.length
-    terminates by xs.length - entry_index
-{
+    terminates by xs.length - entry_index {
     transition entry_index < xs.length {
         true -> {
             let candidate: BoundInterruptEntry = xs[entry_index];
@@ -235,8 +231,7 @@ machine insertion_sort_entries_by_app(
     ) -> u64
         requires hole_index < arr.length
         ensures result <= hole_index
-        terminates by hole_index
-    {
+        terminates by hole_index {
         transition hole_index > 0u64 {
             true -> {
                 let previous_entry: BoundInterruptEntry = arr[hole_index - 1u64];
@@ -260,8 +255,7 @@ machine copy_entry_range(
     end: u64
 )
     requires idx <= end && end <= dst.length && end <= src.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx < end {
         true -> {
             dst[idx] = src[idx];
@@ -278,8 +272,7 @@ machine merge_entry_runs(
     mid: u64,
     hi: u64
 )
-    requires lo <= mid && mid <= hi && hi <= xs.length && hi <= scratch.length
-{
+    requires lo <= mid && mid <= hi && hi <= xs.length && hi <= scratch.length {
     merge_loop(@xs[..], scratch, lo, mid, mid, hi, lo);
     copy_entry_range(xs, @scratch[..], lo, hi);
 
@@ -294,8 +287,7 @@ machine merge_entry_runs(
     )
         requires left <= mid_bound && mid_bound <= right && right <= hi_bound && hi_bound <= src.length && hi_bound <= dst.length
         requires out_i <= hi_bound
-        terminates by hi_bound - out_i
-    {
+        terminates by hi_bound - out_i {
         transition out_i < hi_bound {
             true ->
                 match left < mid_bound {
@@ -337,8 +329,7 @@ machine stable_merge_sort_entries(
     scratch: @mutable [BoundInterruptEntry],
     n: u64
 )
-    requires n <= xs.length && n <= scratch.length
-{
+    requires n <= xs.length && n <= scratch.length {
     transition n <= 1u64 {
         true -> {},
         _ -> merge_sort_pass(xs, scratch, n, 1u64)
@@ -352,8 +343,7 @@ machine stable_merge_sort_entries(
         low_index: u64
     )
         requires len <= arr.length && len <= buf.length && width >= 1u64 && width < len && low_index <= len
-        terminates by len - low_index
-    {
+        terminates by len - low_index {
         let remaining_after_low: u64 = len - low_index;
         transition width < remaining_after_low {
             true -> {
@@ -392,8 +382,7 @@ machine stable_merge_sort_entries(
         width: u64
     )
         requires len <= arr.length && len <= buf.length && width >= 1u64 && width <= len
-        terminates by len - width
-    {
+        terminates by len - width {
         transition width < len {
             true -> {
                 merge_all_pairs(arr, buf, len, width, 0u64);
@@ -525,8 +514,7 @@ public machine require_helper(
     ) -> u8
         requires i <= rows.length
         requires found_idx < rows.length || matches == 0u64
-        terminates by rows.length - i
-    {
+        terminates by rows.length - i {
         transition i < rows.length {
             true ->
                 match rows[i].machine_id == m && rows[i].operation_id == op {
@@ -569,8 +557,7 @@ public machine find_unique_stack_requirement(
         found_idx: u64
     ) -> |cb|::OptU64
         requires i <= rows.length
-        terminates by rows.length - i
-    {
+        terminates by rows.length - i {
         transition i < rows.length {
             true ->
                 match rows[i].installation_machine == m && rows[i].operation_id == op && rows[i].placement_index == p {

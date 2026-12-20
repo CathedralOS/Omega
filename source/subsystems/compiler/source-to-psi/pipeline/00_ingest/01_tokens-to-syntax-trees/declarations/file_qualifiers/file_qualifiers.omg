@@ -35,8 +35,7 @@ public machine analyze_root_scan_requirements(
         operands: bool
     ) -> RootScanRequirements
         requires index <= uses.length
-        terminates by uses.length - index
-    {
+        terminates by uses.length - index {
         transition index == uses.length || (descriptions && operands) {
             true -> RootScanRequirements {
                     needs_description_apis: descriptions,
@@ -60,8 +59,7 @@ machine first_at_or_after(
 ) -> u64
     requires low <= high, high <= uses.length
     ensures result <= uses.length
-    terminates by high - low
-{
+    terminates by high - low {
     transition low == high {
         true -> low,
         false -> {
@@ -84,8 +82,7 @@ public machine record(
     offset: u64,
     alias: |rel|::SyntaxSpan
 ) -> bool
-    requires alias.start < alias.end
-{
+    requires alias.start < alias.end {
     let used: u64 = $count;
     transition used <= uses.length {
         false -> false,
@@ -113,8 +110,7 @@ public machine record(
         end: u64
     )
         requires slot <= end, end < uses.length
-        terminates by end - slot
-    {
+        terminates by end - slot {
         transition slot < end {
             true -> {
                 uses[end] = uses[end - 1];
@@ -159,8 +155,7 @@ public machine close_declaration(
     owner: |rel|::SyntaxSpan,
     body: |rel|::SyntaxSpan
 )
-    requires owner.start < owner.end
-{
+    requires owner.start < owner.end {
     let count: u64 = uses.length;
     let first: u64 = first_at_or_after(uses, region.start, 0, count);
     assign(uses, first, region.end, owner, body)
@@ -173,8 +168,7 @@ public machine close_declaration(
         body: |rel|::SyntaxSpan
     )
         requires index <= uses.length
-        terminates by uses.length - index
-    {
+        terminates by uses.length - index {
         transition index < uses.length && uses[index].offset < end {
             true -> {
                 let usage: Occurrence = uses[index];
@@ -214,8 +208,7 @@ public machine has_unresolved_root_operand_in_range(
         end: u64
     ) -> bool
         requires index <= uses.length
-        terminates by uses.length - index
-    {
+        terminates by uses.length - index {
         transition {
             index == uses.length || uses[index].offset >= end -> false,
             unresolved(uses[index].role) -> true,
@@ -245,8 +238,7 @@ public machine record_build_binder(
         role: QualifierUse
     )
         requires index <= uses.length
-        terminates by uses.length - index
-    {
+        terminates by uses.length - index {
         transition index < uses.length && uses[index].offset < end {
             true -> {
                 match unresolved(uses[index].role) {
@@ -318,8 +310,7 @@ public machine mark_range(
         role: QualifierUse
     )
         requires i <= rows.length
-        terminates by rows.length - i
-    {
+        terminates by rows.length - i {
         transition i < rows.length && rows[i].offset < end {
             true -> {
                 rows[i].role = role;

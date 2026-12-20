@@ -24,8 +24,7 @@ public trait DiagnosticsTests {
 public data DiagTestFn = machine(bufs: @mutable DiagTestBufs) crashes? Trap;
 
 public machine with_diag_test_bufs<const Test: DiagTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: DiagTestBufs;
     Test(@mutable bufs);
 }
@@ -33,17 +32,17 @@ public machine with_diag_test_bufs<const Test: DiagTestFn>()
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -57,6 +56,7 @@ machine bytes_eq(
         true -> cmp(left, right, left_len, 0),
         _ -> false
     }
+
     machine cmp(
         left: @[u8],
         right: @[u8],
@@ -64,8 +64,7 @@ machine bytes_eq(
         byte_index: u64
     ) -> bool
         requires compare_len <= left.length && compare_len <= right.length && byte_index <= compare_len
-        terminates by compare_len - byte_index
-    {
+        terminates by compare_len - byte_index {
         transition byte_index < compare_len {
             true ->
                 match left[byte_index] == right[byte_index] {
@@ -81,8 +80,7 @@ public machine test_provision_limits_codes_and_retained_validation(
     bufs: @mutable DiagTestBufs
 )
     satisfies DiagnosticsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let full: |prov|::ExceededProvision = |prov|::provision_exceeded(|prov|::COV_PROOF_GOAL_STEPS, 9);
     require_true(full.limit == 100000u64 && full.requested == 100001u64 && full.coordinate == 9);
     require_true(|prov|::coverage_form_code(|prov|::COV_PROOF_GOAL_STEPS) == 37u16);
@@ -121,8 +119,7 @@ public machine test_provision_limits_codes_and_retained_validation(
     )
         requires form >= 1u8 && form <= 11u8
         terminates by 11u8 - form
-        crashes? Trap
-    {
+        crashes? Trap {
         transition form <= 10u8 {
             true -> {
                 let res: |prov|::TextWriteResult = |prov|::coverage_form_write_resource(form, scratch, 0u64);
@@ -142,8 +139,7 @@ public machine test_refusal_kind_identities_across_families(
     bufs: @mutable DiagTestBufs
 )
     satisfies DiagnosticsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let k_none: |rk|::RefusalKind = |rk|::refusal_kind_none();
     require_true(!|rk|::refusal_kind_is_some(k_none));
 
@@ -162,8 +158,7 @@ public machine test_diagnostic_rendering_locations_and_join_messages(
     bufs: @mutable DiagTestBufs
 )
     satisfies DiagnosticsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Pool holds: "resolved problem" (0..16), "packaged problem" (16..32),
     // "unresolved problem" (32..50), "unlocated problem" (50..67),
     // "main.omg" (67..75), "app" (75..78)
@@ -212,8 +207,7 @@ public machine test_windows_verbatim_path_prefix_stripping(
     bufs: @mutable DiagTestBufs
 )
     satisfies DiagnosticsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     check_path("\\\\?\\C:\\Development\\Omega\\main.omg", "C:\\Development\\Omega\\main.omg", bufs);
     check_path("\\\\?\\UNC\\server\\share\\main.omg", "\\\\server\\share\\main.omg", bufs);
     check_path("\\\\?\\UNC\\", "\\\\", bufs);
@@ -238,8 +232,7 @@ public machine test_windows_verbatim_path_prefix_stripping(
         expected: @[u8],
         buffers: @mutable DiagTestBufs
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         let path_span: |st|::Span = |st|::span_new(0, path.length);
         require_true(|txt|::display_diagnostic_path_len(path, path_span) == expected.length);
         let written: |txt|::FormatOut = |txt|::write_display_diagnostic_path(path, path_span, @mutable buffers.out[..], 0);
@@ -251,8 +244,7 @@ public machine test_bounded_escaped_diagnostics_and_bracketed_names(
     bufs: @mutable DiagTestBufs
 )
     satisfies DiagnosticsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Escaped warning message with control characters and quotes.
     let message_pool: [u8; 15] = [
         108u8,
@@ -313,8 +305,7 @@ public machine test_diagnostics_fail_closed_tags_spans_and_overflow(
     bufs: @mutable DiagTestBufs
 )
     satisfies DiagnosticsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Out-of-range refusal family/code fails refusal_kind_is_some.
     require_true(!|rk|::refusal_kind_is_some(|rk|::refusal_kind_new(|rk|::REFUSAL_FAMILY_CLI, 99u16)));
     require_true(!|rk|::refusal_kind_is_some(|rk|::refusal_kind_new(99u8, 1u16)));
@@ -365,8 +356,7 @@ public machine test_line_cursor_lf_crlf_utf8_and_batch(
     bufs: @mutable DiagTestBufs
 )
     satisfies DiagnosticsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.out[0u64] = 0u8;
     // "ab\ncd\r\nef" ->
     // 0:'a'(1,1), 1:'b'(1,2), 2:'\n'(1,3), 3:'c'(2,1), 4:'d'(2,2),
@@ -409,8 +399,7 @@ public machine test_unified_diagnostics_entrypoints(
     bufs: @mutable DiagTestBufs
 )
     satisfies DiagnosticsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // diagnostic: error vs warning severity construction.
     let err_d: |diag|::Diagnostic = |entry|::diagnostic_error(|st|::span_new(0u64, 5u64));
     let warn_d: |diag|::Diagnostic = |entry|::diagnostic_warning(|st|::span_new(0u64, 5u64));
@@ -455,8 +444,7 @@ machine require_full_scan_location(
     source: @[u8],
     diagnostic: |diag|::Diagnostic
 )
-    crashes? Trap
-{
+    crashes? Trap {
     let expected: |st|::SourcePosition = |st|::source_position_of(source, diagnostic.source_span.span.start);
     require_true(diagnostic.has_resolved_location);
     require_true((diagnostic.resolved_location.line as u64) == expected.line);
@@ -467,8 +455,7 @@ public machine test_sorted_span_locations_match_every_full_scan(
     bufs: @mutable DiagTestBufs
 )
     satisfies DiagnosticsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.out[0] = 0u8;
     // Include every byte boundary, even inside UTF-8 and CRLF, plus a tied start.
     let source: [u8; 7] = [0xC3u8, 0xA9u8, 13u8, 10u8, 10u8, 13u8, 97u8];
@@ -495,8 +482,7 @@ public machine test_sorted_span_locations_match_every_full_scan(
     )
         requires diagnostic_index <= diagnostics.length
         terminates by diagnostics.length - diagnostic_index
-        crashes? Trap
-    {
+        crashes? Trap {
         transition diagnostic_index < diagnostics.length {
             true -> {
                 require_full_scan_location(source, diagnostics[diagnostic_index]);
@@ -512,8 +498,7 @@ public machine test_invalid_spans_stay_unresolved_and_backward_lookup_matches_sc
     bufs: @mutable DiagTestBufs
 )
     satisfies DiagnosticsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     bufs.out[0] = 0u8;
     let existing: |diag|::ResolvedLocation = |diag|::ResolvedLocation {
         has_package: false,
@@ -545,8 +530,7 @@ public machine test_diagnostic_line_cursor_and_byte_line_cursor_parity(
     bufs: @mutable DiagTestBufs
 )
     satisfies DiagnosticsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. DiagnosticLineCursor switches sources and rewinds while preserving scalar columns.
     mutable diagnostic_cursor: |lc|::DiagnosticLineCursor = |entry|::diagnostic_line_cursor_new();
     let accented_lines: [u8; 6] = [0xC3u8, 0xA9u8, 10u8, 97u8, 98u8, 99u8]; // "é\nabc"
@@ -682,8 +666,7 @@ public machine test_diagnostic_line_cursor_and_byte_line_cursor_parity(
     )
         requires query_index <= offsets.length && offsets.length == actual.length
         terminates by offsets.length - query_index
-        crashes? Trap
-    {
+        crashes? Trap {
         transition query_index < offsets.length {
             true -> {
                 let expected: |lc|::LineColumn = |entry|::resolve_line_column(text, offsets[query_index]);
@@ -699,8 +682,7 @@ public machine test_located_message_bounded_list_and_stage_batch_parity(
     bufs: @mutable DiagTestBufs
 )
     satisfies DiagnosticsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. located_message_len + write_located_message parity across UTF-8, u64::MAX, and Windows verbatim paths.
     let utf8_path: [u8; 6] = [0xCEu8, 0xB1u8, 46u8, 111u8, 109u8, 103u8]; // "α.omg"
     let max_pos: |st|::SourcePosition = |st|::SourcePosition { line: 18446744073709551615u64, column: 0u64 };

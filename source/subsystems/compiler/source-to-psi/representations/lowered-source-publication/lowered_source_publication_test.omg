@@ -19,8 +19,7 @@ public trait LoweredSourcePublicationTests {
 public data LspTestFn = machine(bufs: @mutable LspTestBufs) crashes? Trap;
 
 public machine with_lsp_bufs<const Test: LspTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: LspTestBufs;
     Test(@mutable bufs);
 }
@@ -28,8 +27,7 @@ public machine with_lsp_bufs<const Test: LspTestFn>()
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         _ -> {
@@ -42,8 +40,7 @@ public machine test_roster_preparation_and_publication_custody(
     bufs: @mutable LspTestBufs
 )
     satisfies LoweredSourcePublicationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Mirrors `source_roster::tests::preparation_compilation_refuses_unbound_normalization_choices`.
     let norm_nonempty: |sr|::SourceNormalizationInputs = |sr|::SourceNormalizationInputs {
         calling: |sr|::SourceCallingInputs {
@@ -142,8 +139,7 @@ public machine test_mathematical_bodies_exclude_assumptions_and_preserve_exact_o
     bufs: @mutable LspTestBufs
 )
     satisfies LoweredSourcePublicationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let _: u32 = bufs.custody[0u64].custody_code;
     let owner: |corr|::SymbolOwnerKey = |corr|::SymbolOwnerKey { arena_index: 4u32, generation: 1u32 };
     let other_gen: |corr|::SymbolOwnerKey = |corr|::SymbolOwnerKey { arena_index: 4u32, generation: 2u32 };
@@ -194,8 +190,7 @@ public machine test_wired_lowered_source_publication_entrypoints(
     bufs: @mutable LspTestBufs
 )
     satisfies LoweredSourcePublicationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|lsp|::compilation_purpose_is_build(|comp|::PURPOSE_BUILD));
     require_true(!|lsp|::compilation_purpose_is_build(|comp|::PURPOSE_PRODUCT));
 

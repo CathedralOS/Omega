@@ -646,8 +646,7 @@ machine wrapping_shift_count(
     width: u64
 ) -> u64
     requires width >= 1u64 && width <= 64u64
-    ensures result < width
-{
+    ensures result < width {
     transition {
         !count.is_signed -> count.unsigned_val % width,
         count.signed_val >= 0i64 -> (count.signed_val as u64) % width,
@@ -736,8 +735,7 @@ public machine lower_integer_operation(
         idx: u64,
         slot: ScalarSlot
     ) -> LowerOpResult
-        requires idx < vs.length
-    {
+        requires idx < vs.length {
         vs[idx] = slot;
         LowerOpResult { error: SC_OK, handled: true }
     }
@@ -746,8 +744,7 @@ public machine lower_integer_operation(
         spec: IntegerOpSpec,
         vs: @mutable [ScalarSlot]
     ) -> LowerOpResult
-        requires spec.result_idx < vs.length
-    {
+        requires spec.result_idx < vs.length {
         transition {
             spec.op_kind == OP_CONST -> {
                 transition {
@@ -933,8 +930,7 @@ public machine lower_integer_operation(
         spec: IntegerOpSpec,
         values: @mutable [ScalarSlot]
     ) -> LowerOpResult
-        requires spec.result_idx < values.length
-    {
+        requires spec.result_idx < values.length {
         transition spec.left_idx >= values.length || spec.right_idx >= values.length {
             true -> LowerOpResult { error: SC_ERR_UNKNOWN_VALUE, handled: false },
             _ -> {
@@ -1011,8 +1007,7 @@ public machine lower_integer_operation(
         spec: IntegerOpSpec,
         values: @mutable [ScalarSlot]
     ) -> LowerOpResult
-        requires spec.result_idx < values.length
-    {
+        requires spec.result_idx < values.length {
         transition spec.left_idx >= values.length || spec.right_idx >= values.length {
             true -> LowerOpResult { error: SC_ERR_UNKNOWN_VALUE, handled: false },
             _ -> {

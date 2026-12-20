@@ -13,8 +13,7 @@ machine assert_true(
     cond: bool
 )
     ensures cond
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -26,8 +25,7 @@ machine assert_true(
 // Test 1: Query-point dedup, narrowed-to-full promotion, and first-contradiction policy.
 public machine test_branch_query_points_and_first_contradiction()
     satisfies Stage06ReportsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let blocks: [|bw|::BlockTail; 4] = [
         |bw|::BlockTail { block_id: 1u64, has_last_op: true, last_op_id: 10u64 },
         |bw|::BlockTail { block_id: 2u64, has_last_op: false, last_op_id: 0u64 },
@@ -128,8 +126,7 @@ public machine test_branch_query_points_and_first_contradiction()
 // Test 2: Citation verification preserves authored order and rejects mismatched hashes.
 public machine test_branch_citation_verification()
     satisfies Stage06ReportsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let assumption_rows: [u64; 4] = [11u64, 22u64, 33u64, 44u64];
     let assumption_hashes: [u64; 4] = [901u64, 902u64, 903u64, 904u64];
     let cited_indices: [u64; 3] = [3u64, 1u64, 3u64];
@@ -189,8 +186,7 @@ public machine test_branch_citation_verification()
 // Test 3: Slow-check threshold resolution, poll clamping, stats fallback, and subphase tracking.
 public machine test_slow_check_threshold_and_subphases()
     satisfies Stage06ReportsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let disabled: |sc|::ThresholdConfig = |sc|::effective_threshold_ms(true, 0u64, 2u64);
     assert_true(!disabled.enabled);
 
@@ -252,8 +248,7 @@ public machine test_slow_check_threshold_and_subphases()
 // Test 4: Watch-loop stall fallback and deterministic top-5 slowest closure ranking.
 public machine test_slow_check_polling_and_top_five_ranking()
     satisfies Stage06ReportsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let e0: |sc|::InFlightMachine = |sc|::empty_in_flight();
     mutable slots: [|sc|::InFlightMachine; 4] = [e0, e0, e0, e0];
     let _sr: |sc|::StartResult = |sc|::start_in_flight(@mutable slots[..], 1u64, 1u64, 7u64, 100u64, 5u64, 12u64);
@@ -339,8 +334,7 @@ public machine test_slow_check_polling_and_top_five_ranking()
 
 public machine test_wired_reports_entrypoints()
     satisfies Stage06ReportsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let clamped_poll: u64 = |ep|::reports_watch_poll_interval_ms(1u64);
     let normal_poll: u64 = |ep|::reports_watch_poll_interval_ms(10000u64);
     assert_true(clamped_poll >= 1u64 && normal_poll >= clamped_poll);

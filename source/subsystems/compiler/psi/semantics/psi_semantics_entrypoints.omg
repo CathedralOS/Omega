@@ -40,15 +40,13 @@ public machine psi_semantics_verify_dataflow_private_cells_and_spin(
 public machine psi_semantics_standalone_integer_geometry(
     bits: u16
 ) -> |int_layouts|::StorageGeometryResult
-    reaches none
-{
+    reaches none {
     |int_layouts|::standalone_integer_geometry(bits)
 }
 
 public machine psi_semantics_field_integer_geometry(
     bits: u16
 ) -> |int_layouts|::StorageGeometryResult
-    reaches none
-{
+    reaches none {
     |int_layouts|::field_integer_geometry(bits)
 }

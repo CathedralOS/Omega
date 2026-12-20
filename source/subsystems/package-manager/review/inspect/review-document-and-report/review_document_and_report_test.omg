@@ -19,8 +19,7 @@ public trait ReviewDocumentAndReportTests {
 public data TestFn = machine(bufs: @mutable DocTestBufs) crashes? Trap;
 
 public machine with_doc_bufs<const Test: TestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: DocTestBufs;
     Test(@mutable bufs);
 }
@@ -28,8 +27,7 @@ public machine with_doc_bufs<const Test: TestFn>()
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         _ -> {
@@ -43,8 +41,7 @@ public machine test_review_document_recovery(
     bufs: @mutable DocTestBufs
 )
     satisfies ReviewDocumentAndReportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let tmpl: @[u8] = "omega-package-review 1\ncomparison deadbeef\ndecision root-role pending\ndecision row 01 pending\nend-review\n";
 
     // Valid edit: accept first, reject second.
@@ -137,8 +134,7 @@ public machine test_report_validation_and_disambiguation(
     bufs: @mutable DocTestBufs
 )
     satisfies ReviewDocumentAndReportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable inp: |rd|::ReportCheckInput = |rd|::ReportCheckInput {
         requested_target: 1u32,
         has_accepted: true,
@@ -200,8 +196,7 @@ public machine test_unbounded_review_document_recovery_slices(
     _bufs: @mutable DocTestBufs
 )
     satisfies ReviewDocumentAndReportTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 25-line review document (> MAX_LINES = 16): header + comparison + 22 decisions + end-review.
     let tmpl25: @[u8] = "omega-package-review 1\ncomparison deadbeef\ndecision r00 pending\ndecision r01 pending\ndecision r02 pending\ndecision r03 pending\ndecision r04 pending\ndecision r05 pending\ndecision r06 pending\ndecision r07 pending\ndecision r08 pending\ndecision r09 pending\ndecision r10 pending\ndecision r11 pending\ndecision r12 pending\ndecision r13 pending\ndecision r14 pending\ndecision r15 pending\ndecision r16 pending\ndecision r17 pending\ndecision r18 pending\ndecision r19 pending\ndecision r20 pending\ndecision r21 pending\nend-review\n";
     let edit25_ok: @[u8] = "omega-package-review 1\ncomparison deadbeef\ndecision r00 accept\ndecision r01 reject\ndecision r02 accept\ndecision r03 reject\ndecision r04 accept\ndecision r05 reject\ndecision r06 accept\ndecision r07 reject\ndecision r08 accept\ndecision r09 reject\ndecision r10 accept\ndecision r11 reject\ndecision r12 accept\ndecision r13 reject\ndecision r14 accept\ndecision r15 reject\ndecision r16 accept\ndecision r17 reject\ndecision r18 accept\ndecision r19 reject\ndecision r20 accept\ndecision r21 reject\nend-review\n";

@@ -47,8 +47,7 @@ machine scan_service_providers(
     found_reach: u64
 ) -> ServiceResolveResult
     requires idx <= traits.length
-    terminates by traits.length - idx
-{
+    terminates by traits.length - idx {
     match idx < traits.length {
         false ->
             match found_count == 0u64 {
@@ -106,8 +105,7 @@ machine ceiling_contains(
     idx: u64
 ) -> bool
     requires idx <= ceiling.length
-    terminates by ceiling.length - idx
-{
+    terminates by ceiling.length - idx {
     match idx < ceiling.length {
         false -> false,
         true ->
@@ -174,8 +172,7 @@ machine widths_match_loop(
 ) -> bool
     requires actual_bits.length == expected_bits.length
     requires idx <= actual_bits.length
-    terminates by actual_bits.length - idx
-{
+    terminates by actual_bits.length - idx {
     match idx < actual_bits.length {
         false -> true,
         true ->
@@ -263,8 +260,7 @@ machine pop_assembly_scc_members(
     requires member_count <= block_count
     ensures result.tarjan_length <= block_count
     ensures result.member_count <= block_count
-    terminates by budget
-{
+    terminates by budget {
     transition budget == 0u64 || tarjan_length == 0u64 {
         true -> AssemblySccPopResult { tarjan_length: tarjan_length, member_count: member_count },
         false -> {
@@ -307,8 +303,7 @@ machine mark_assembly_scc_cycle_members(
     requires on_cycle.length >= block_count
     requires member_count <= block_count
     requires member_index <= member_count
-    terminates by member_count - member_index
-{
+    terminates by member_count - member_index {
     transition member_index == member_count {
         true -> member_count,
         false -> {
@@ -356,8 +351,7 @@ machine run_assembly_tarjan_dfs(
     requires dfs_length <= block_count
     requires tarjan_length <= block_count
     requires next_time <= MAX_TARJAN_TIME
-    terminates by budget
-{
+    terminates by budget {
     transition budget == 0u64 || dfs_length == 0u64 {
         true -> next_time,
         false -> {
@@ -604,8 +598,7 @@ machine scan_assembly_scc_roots(
     requires succ_targets.length <= MAX_ASSEMBLY_EDGES
     requires start_block <= block_count
     requires next_time <= MAX_TARJAN_TIME
-    terminates by block_count - start_block
-{
+    terminates by block_count - start_block {
     transition start_block == block_count {
         true -> next_time,
         false ->
@@ -691,8 +684,7 @@ machine find_first_unranked_cyclic_step(
     requires block_count <= has_ranking.length
     requires block_index <= block_count
     ensures result <= block_count
-    terminates by block_count - block_index
-{
+    terminates by block_count - block_index {
     transition block_index == block_count {
         true -> block_count,
         false ->
@@ -716,8 +708,7 @@ machine zero_assembly_scc_scratch_step(
     requires block_count <= on_stack.length
     requires block_count <= on_cycle.length
     requires block_index <= block_count
-    terminates by block_count - block_index
-{
+    terminates by block_count - block_index {
     transition block_index == block_count {
         true -> {},
         false -> {
@@ -762,8 +753,7 @@ public machine find_first_unranked_cyclic_block_scc_into(
     requires block_count <= dfs_nodes.length
     requires block_count <= dfs_edges.length
     requires block_count <= scc_members.length
-    ensures result <= block_count
-{
+    ensures result <= block_count {
     zero_assembly_scc_scratch_step(0u64, block_count, disc, low, on_stack, on_cycle);
     _ = scan_assembly_scc_roots(
         0u64,
@@ -796,8 +786,7 @@ public machine find_first_unranked_cyclic_block_scc(
     requires block_count <= has_ranking.length
     requires block_count + 1u64 <= succ_offsets.length
     requires succ_targets.length <= 4096u64
-    ensures result <= block_count
-{
+    ensures result <= block_count {
     mutable disc: [u64; 64];
     mutable low: [u64; 64];
     mutable on_stack: [bool; 64];
@@ -844,8 +833,7 @@ machine init_assembly_must_init_step(
     requires block_count <= in_worklist.length
     requires block_index <= block_count
     requires worklist_length <= worklist.length
-    terminates by block_count - block_index
-{
+    terminates by block_count - block_index {
     transition block_index == block_count {
         true -> worklist_length,
         false -> {
@@ -909,8 +897,7 @@ machine intersect_pred_out_init_step(
     requires pred_edge_end <= pred_sources.length
     requires pred_edge_index <= pred_edge_end
     requires block_count <= out_init.length
-    terminates by pred_edge_end - pred_edge_index
-{
+    terminates by pred_edge_end - pred_edge_index {
     transition pred_edge_index == pred_edge_end {
         true -> accumulated_mask,
         false -> {
@@ -940,8 +927,7 @@ machine enqueue_assembly_succs_step(
     requires block_count <= in_worklist.length
     requires worklist_length <= worklist.length
     ensures result <= worklist.length
-    terminates by succ_edge_end - succ_edge_index
-{
+    terminates by succ_edge_end - succ_edge_index {
     transition succ_edge_index == succ_edge_end {
         true -> worklist_length,
         false -> {
@@ -1005,8 +991,7 @@ machine assembly_must_init_worklist_loop(
     requires block_count <= out_init.length
     requires block_count <= in_worklist.length
     requires worklist_length <= worklist.length
-    terminates by budget
-{
+    terminates by budget {
     transition budget == 0u64 || worklist_length == 0u64 {
         true -> worklist_length,
         false -> {
@@ -1118,8 +1103,7 @@ public machine solve_assembly_must_init_worklist(
     requires block_count <= in_init.length
     requires block_count <= out_init.length
     requires block_count <= in_worklist.length
-    requires block_count <= worklist.length
-{
+    requires block_count <= worklist.length {
     let initial_length: u64 = init_assembly_must_init_step(
         0u64,
         block_count,

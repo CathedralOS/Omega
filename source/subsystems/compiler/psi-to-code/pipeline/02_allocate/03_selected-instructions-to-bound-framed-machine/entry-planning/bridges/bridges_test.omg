@@ -10,8 +10,7 @@ public trait EntryBridgesTests {
 public data EntryBridgesTestFn = machine() crashes? Trap;
 
 public machine run_entry_bridges_test<const Test: EntryBridgesTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
@@ -19,8 +18,7 @@ machine assert_eq_u64(
     actual: u64,
     expected: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match actual == expected {
         true -> {},
         false -> {
@@ -32,8 +30,7 @@ machine assert_eq_u64(
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -44,8 +41,7 @@ machine assert_true(
 
 public machine test_value_pieces_expansion_sorting_and_gap_rejection()
     satisfies EntryBridgesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Unsorted 13-byte value: stack tail at offset 8 (5B -> 4B + 1B) and register head at offset 0 (8B).
     let locs: [|bv|::ValueLocationSpec; 2] = [
         |bv|::ValueLocationSpec {
@@ -96,8 +92,7 @@ public machine test_value_pieces_expansion_sorting_and_gap_rejection()
 
 public machine test_overaligned_home_allocation_and_dynamic_mask_lowering()
     satisfies EntryBridgesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable homes: [|bv|::AlignedHome; 2] = [|bv|::empty_aligned_home(), |bv|::empty_aligned_home()];
     // cursor=8, byte_size=32, alignment=32 -> aligned to 16 -> offset=16, slack=16 -> next_cursor=64.
     let alloc: |bv|::AllocHomeResult = |bv|::allocate_home(8u32, 32u32, 32u16, @mutable homes[..], 0u64);
@@ -128,8 +123,7 @@ public machine test_overaligned_home_allocation_and_dynamic_mask_lowering()
 
 public machine test_foreign_call_frame_x86_64_sign_extend_and_aligned_copy()
     satisfies EntryBridgesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let pieces: [|bv|::ValuePiece; 1] = [|bv|::ValuePiece { is_register: true, reg_id: 7u64, stack_offset: 0u32, value_byte_offset: 0u32, byte_size: 1u8 }];
     let args: [|nf|::ForeignArgPlanRow; 1] = [|nf|::ForeignArgPlanRow { is_borrowed: false, byte_size: 1u32, alignment: 1u16, is_indirect: false, has_indirect_copy: false, indirect_copy_offset: 0u32, piece_start: 0u64, piece_count: 1u64, signed_extend_bits: 8u16 }];
     let req: |nf|::ForeignCallPlanRequest = |nf|::ForeignCallPlanRequest {
@@ -187,8 +181,7 @@ public machine test_foreign_call_frame_x86_64_sign_extend_and_aligned_copy()
 
 public machine test_foreign_call_frame_aarch64_lr_save_and_guards()
     satisfies EntryBridgesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let pieces: [|bv|::ValuePiece; 0] = [];
     let args: [|nf|::ForeignArgPlanRow; 0] = [];
     mutable homes: [|bv|::AlignedHome; 2] = [|bv|::empty_aligned_home(), |bv|::empty_aligned_home()];
@@ -272,8 +265,7 @@ public machine test_foreign_call_frame_aarch64_lr_save_and_guards()
 
 public machine test_foreign_call_frame_fail_closed_alignment_result_pieces_and_sext()
     satisfies EntryBridgesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let pieces: [|bv|::ValuePiece; 2] = [
         |bv|::ValuePiece {
             is_register: true,
@@ -431,8 +423,7 @@ public machine test_foreign_call_frame_fail_closed_alignment_result_pieces_and_s
 
 public machine test_bridges_entrypoints_wiring()
     satisfies EntryBridgesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|ep|::bridges_widest_word(8u32) == 8u8);
     assert_true(|ep|::bridges_widest_word(3u32) == 2u8);
     assert_true(|ep|::bridges_is_pow2_u16(16u16));
@@ -447,8 +438,7 @@ machine fill_reverse_value_locs_step(
 )
     requires idx <= 24u64
     requires locs.length == 24u64
-    terminates by 24u64 - idx
-{
+    terminates by 24u64 - idx {
     transition idx < 24u64 {
         false -> {},
         true -> {
@@ -473,8 +463,7 @@ machine verify_sorted_pieces_step(
 ) -> bool
     requires idx <= 24u64
     requires pieces.length == 24u64
-    terminates by 24u64 - idx
-{
+    terminates by 24u64 - idx {
     transition idx < 24u64 {
         false -> true,
         true ->
@@ -487,8 +476,7 @@ machine verify_sorted_pieces_step(
 
 public machine test_build_value_pieces_24_reverse_locations_heapsort()
     satisfies EntryBridgesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable locs: [|bv|::ValueLocationSpec; 24];
     fill_reverse_value_locs_step(@mutable locs[..], 0u64);
     mutable pieces: [|bv|::ValuePiece; 24];

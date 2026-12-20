@@ -21,8 +21,7 @@ public machine sync_facts_merge_reach_state(
 
 public machine sync_facts_empty_page(
 ) -> |branch_facts|::SortedPage
-    ensures result.len <= 16u64
-{
+    ensures result.len <= 16u64 {
     |branch_facts|::empty_page()
 }
 

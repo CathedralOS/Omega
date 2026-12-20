@@ -146,8 +146,7 @@ public machine propagate_base_views(
     edge_bindings: @[EdgeParameterBinding],
     base_views: @mutable [BaseViewBinding]
 ) -> u64
-    requires base_views.length <= 1048576u64
-{
+    requires base_views.length <= 1048576u64 {
     match copy_edges.length == 0u64 && edge_bindings.length == 0u64 {
         true -> 0u64,
         false -> {
@@ -163,8 +162,7 @@ public machine propagate_base_views(
         changed: bool
     ) -> bool
         requires edge_index <= copy_edges.length
-        terminates by copy_edges.length - edge_index
-    {
+        terminates by copy_edges.length - edge_index {
         transition (edge_index < copy_edges.length) {
             false -> changed,
             true -> {
@@ -212,8 +210,7 @@ public machine propagate_base_views(
         changed: bool
     ) -> bool
         requires edge_index <= edge_bindings.length
-        terminates by edge_bindings.length - edge_index
-    {
+        terminates by edge_bindings.length - edge_index {
         transition (edge_index < edge_bindings.length) {
             false -> apply_group(base_views, has_active, active_parameter, uniform, agreed, changed),
             true -> {
@@ -298,8 +295,7 @@ public machine propagate_base_views(
     ) -> u64
         requires rounds_done <= 1048576u64 && budget <= 1048576u64
         requires rounds_done + budget <= 1048576u64
-        terminates by budget
-    {
+        terminates by budget {
         transition (budget == 0u64) {
             true -> rounds_done,
             false -> {
@@ -329,8 +325,7 @@ public machine collect_and_select_hoist_candidates(
 ) -> u64
     requires entry_param_count <= 1048576u64
     requires entry_param_count * 2u64 <= candidates.length
-    requires entry_param_count * 2u64 <= hoist_selected.length
-{
+    requires entry_param_count * 2u64 <= hoist_selected.length {
     let total_slots: u64 = entry_param_count * 2u64;
     clear_slots(candidates, hoist_selected, total_slots, 0u64);
     accumulate(load_events, entry_param_count, candidates, 0u64);
@@ -344,8 +339,7 @@ public machine collect_and_select_hoist_candidates(
     )
         requires total_slots <= candidates.length && total_slots <= hoist_selected.length
         requires slot_index <= total_slots
-        terminates by total_slots - slot_index
-    {
+        terminates by total_slots - slot_index {
         transition (slot_index < total_slots) {
             false -> {},
             true -> {
@@ -372,8 +366,7 @@ public machine collect_and_select_hoist_candidates(
         requires entry_param_count <= 1048576u64
         requires entry_param_count * 2u64 <= candidates.length
         requires event_index <= load_events.length
-        terminates by load_events.length - event_index
-    {
+        terminates by load_events.length - event_index {
         transition (event_index < load_events.length) {
             false -> {},
             true -> {
@@ -424,8 +417,7 @@ public machine collect_and_select_hoist_candidates(
         requires total_slots <= 2097152u64
         requires total_slots <= candidates.length && total_slots <= hoist_selected.length
         requires slot_index <= total_slots && selected_count <= slot_index
-        terminates by total_slots - slot_index
-    {
+        terminates by total_slots - slot_index {
         transition (slot_index < total_slots) {
             false -> selected_count,
             true -> {
@@ -449,8 +441,7 @@ machine slice_contains_u32(
     value_index: u64
 ) -> bool
     requires count <= values.length && value_index <= count
-    terminates by count - value_index
-{
+    terminates by count - value_index {
     transition (value_index < count) {
         false -> false,
         true ->
@@ -471,8 +462,7 @@ public machine expand_aliased_written_places(
     has_opaque_write: bool
 ) -> u64
     requires written_count <= written_places.length
-    ensures result <= written_places.length
-{
+    ensures result <= written_places.length {
     match has_opaque_write || aliases.length == 0u64 || written_count == 0u64 {
         true -> written_count,
         false -> {
@@ -490,8 +480,7 @@ public machine expand_aliased_written_places(
     ) -> u64
         requires max_capacity == written_places.length
         requires current_count <= max_capacity
-        ensures result >= current_count && result <= max_capacity
-    {
+        ensures result >= current_count && result <= max_capacity {
         match should_push && current_count < max_capacity && !slice_contains_u32(@written_places[..], current_count, place_id, 0u64) {
             true -> {
                 written_places[current_count] = place_id;
@@ -512,8 +501,7 @@ public machine expand_aliased_written_places(
         requires current_count <= max_capacity
         requires alias_index <= aliases.length
         ensures result <= max_capacity
-        terminates by aliases.length - alias_index
-    {
+        terminates by aliases.length - alias_index {
         transition (alias_index < aliases.length) {
             false -> current_count,
             true -> {
@@ -537,8 +525,7 @@ public machine expand_aliased_written_places(
         requires max_capacity == written_places.length
         requires current_count <= max_capacity
         ensures result <= max_capacity
-        terminates by remaining_rounds
-    {
+        terminates by remaining_rounds {
         transition (remaining_rounds == 0u64) {
             true -> current_count,
             false -> {
@@ -565,8 +552,7 @@ public machine is_descriptor_function_immutable(
     written_slot_count: u64
 ) -> bool
     requires written_place_count <= written_places.length
-    requires written_slot_count <= written_slots.length
-{
+    requires written_slot_count <= written_slots.length {
     match has_opaque_write || slice_contains_u32(written_places, written_place_count, place_id, 0u64) {
         true -> false,
         false ->
@@ -583,8 +569,7 @@ public machine binary_search_sorted_u32(
     count: u64,
     target: u32
 ) -> bool
-    requires count <= values.length
-{
+    requires count <= values.length {
     search_loop(values, count, target, 0u64, count)
 
     machine search_loop(
@@ -597,8 +582,7 @@ public machine binary_search_sorted_u32(
         requires count <= values.length
         requires low_index <= count
         requires span_length <= count - low_index
-        terminates by span_length
-    {
+        terminates by span_length {
         transition (span_length == 0u64) {
             true -> false,
             false -> {
@@ -637,8 +621,7 @@ machine is_sorted_u32_loop(
 ) -> bool
     requires count <= values.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx < count) {
         false -> true,
         true ->
@@ -660,8 +643,7 @@ machine insertion_shift_u32_loop(
 ) -> u64
     requires pos < values.length
     ensures result <= pos
-    terminates by pos
-{
+    terminates by pos {
     transition (pos > 0u64) {
         false -> 0u64,
         true -> {
@@ -684,8 +666,7 @@ machine insertion_sort_u32_loop(
 )
     requires count <= values.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx < count) {
         false -> {},
         true -> {
@@ -704,8 +685,7 @@ machine sift_down_max_heap_u32(
 )
     requires heap_size <= values.length
     requires root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -742,8 +722,7 @@ machine build_max_heap_u32_loop(
 )
     requires count <= values.length
     requires remaining <= count
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining == 0u64 {
         true -> {},
         false -> {
@@ -759,8 +738,7 @@ machine drain_max_heap_u32_loop(
     heap_size: u64
 )
     requires heap_size <= values.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     transition (heap_size > 1u64) {
         false -> {},
         true -> {
@@ -784,8 +762,7 @@ machine dedup_sorted_u32_loop(
     requires read_idx <= count
     requires write_idx > 0u64 && write_idx <= read_idx
     ensures result <= count
-    terminates by count - read_idx
-{
+    terminates by count - read_idx {
     transition (read_idx < count) {
         false -> write_idx,
         true -> {
@@ -809,8 +786,7 @@ public machine sort_and_dedup_u32(
     count: u64
 ) -> u64
     requires count <= values.length
-    ensures result <= count
-{
+    ensures result <= count {
     match count <= 1u64 {
         true -> count,
         false -> {
@@ -840,8 +816,7 @@ public machine expand_aliased_written_places_sorted(
     has_opaque_write: bool
 ) -> u64
     requires written_count <= written_places.length
-    ensures result <= written_places.length
-{
+    ensures result <= written_places.length {
     let initial_unique: u64 = sort_and_dedup_u32(written_places, written_count);
     match has_opaque_write || aliases.length == 0u64 || initial_unique == 0u64 {
         true -> initial_unique,
@@ -859,8 +834,7 @@ public machine expand_aliased_written_places_sorted(
     ) -> u64
         requires max_capacity == written_places.length
         requires current_count <= max_capacity
-        ensures result >= current_count && result <= max_capacity
-    {
+        ensures result >= current_count && result <= max_capacity {
         match current_count < max_capacity {
             true -> {
                 written_places[current_count] = place_id;
@@ -882,8 +856,7 @@ public machine expand_aliased_written_places_sorted(
         requires sorted_count <= current_count && current_count <= max_capacity
         requires alias_index <= aliases.length
         ensures result >= sorted_count && result <= max_capacity
-        terminates by aliases.length - alias_index
-    {
+        terminates by aliases.length - alias_index {
         transition (alias_index < aliases.length) {
             false -> current_count,
             true -> {
@@ -913,8 +886,7 @@ public machine expand_aliased_written_places_sorted(
         requires max_capacity == written_places.length
         requires sorted_count <= max_capacity
         ensures result <= max_capacity
-        terminates by remaining_rounds
-    {
+        terminates by remaining_rounds {
         transition (remaining_rounds == 0u64) {
             true -> sorted_count,
             false -> {
@@ -949,8 +921,7 @@ public machine is_descriptor_function_immutable_sorted(
     written_slot_count: u64
 ) -> bool
     requires written_place_count <= written_places.length
-    requires written_slot_count <= written_slots.length
-{
+    requires written_slot_count <= written_slots.length {
     match has_opaque_write || binary_search_sorted_u32(written_places, written_place_count, place_id) {
         true -> false,
         false ->
@@ -973,8 +944,7 @@ public machine resolve_substitution_chain(
         current_register: u32,
         remaining_hops: u64
     ) -> u32
-        terminates by remaining_hops
-    {
+        terminates by remaining_hops {
         transition (remaining_hops == 0u64) {
             true -> current_register,
             false -> {
@@ -1010,8 +980,7 @@ public machine scan_block_pure_cse(
     substitutions: @mutable [u32]
 ) -> PureCseBlockResult
     requires instructions.length <= 1048576u64
-    requires initial_dom_expr_count <= dom_exprs.length
-{
+    requires initial_dom_expr_count <= dom_exprs.length {
     let initial_counts: PureCseLoopCounts = PureCseLoopCounts {
         reused_count: 0u64,
         dom_expr_count: initial_dom_expr_count,
@@ -1046,8 +1015,7 @@ public machine scan_block_pure_cse(
         register_id: u32
     ) -> ImmLookupResult
         requires remaining <= entries.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition (remaining == 0u64) {
             true -> ImmLookupResult { found: false, bits: 0u64 },
             false -> {
@@ -1067,8 +1035,7 @@ public machine scan_block_pure_cse(
         entry_index: u64
     ) -> ExprLookupResult
         requires count <= entries.length && entry_index <= count
-        terminates by count - entry_index
-    {
+        terminates by count - entry_index {
         transition (entry_index < count) {
             false -> ExprLookupResult { found: false, register_id: 0u32, type_tag: 0u8 },
             true -> {
@@ -1094,8 +1061,7 @@ public machine scan_block_pure_cse(
         entry_index: u64
     ) -> FpLookupResult
         requires count <= entries.length && entry_index <= count
-        terminates by count - entry_index
-    {
+        terminates by count - entry_index {
         transition (entry_index < count) {
             false -> FpLookupResult { found: false, register_id: 0u32, call_epoch: 0u64 },
             true -> {
@@ -1134,8 +1100,7 @@ public machine scan_block_pure_cse(
         requires counts.imm64_count <= imm64_of_vreg.length
         requires counts.cross_call_fp_count <= cross_call_fp_consts.length
         requires counts.extended_fp_count <= extended_fp_consts.length
-        terminates by instructions.length - inst_index
-    {
+        terminates by instructions.length - inst_index {
         transition (inst_index < instructions.length) {
             false -> counts,
             true -> {

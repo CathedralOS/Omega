@@ -22,8 +22,7 @@ public trait InterpreterMemoryStorageTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -34,8 +33,7 @@ machine assert_true(
 
 public machine test_scalar_slots_and_runtime_rows()
     satisfies InterpreterMemoryStorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Dense index boundaries and slab recycling limits.
     let d1: |slots|::DenseIndexResult = |slots|::dense_index(1u64);
     let d_max: |slots|::DenseIndexResult = |slots|::dense_index(65536u64);
@@ -99,8 +97,7 @@ public machine test_scalar_slots_and_runtime_rows()
 
 public machine test_scalar_storage_and_loans()
     satisfies InterpreterMemoryStorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let shared_atomic: |ss|::ScalarLoanAccess = |ss|::ScalarLoanAccess {
         borrow: |ss|::ACCESS_SHARED,
         has_atomic: true,
@@ -154,8 +151,7 @@ public machine test_scalar_storage_and_loans()
 
 public machine test_resident_hint_tracks_promotion_and_transfer()
     satisfies InterpreterMemoryStorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let zero_row: |ss|::CellRow = |ss|::CellRow {
         key: 0u64,
         cell: |ss|::ScalarCellMeta {
@@ -231,8 +227,7 @@ public machine test_resident_hint_tracks_promotion_and_transfer()
 
 public machine test_entry_identities_borrow_arguments_and_referents()
     satisfies InterpreterMemoryStorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let arguments: [u64; 2] = [5u64, 0u64];
     let referents: [u64; 3] = [1u64, 5u64, 3u64];
     mutable reserved: [u64; 7] = [3u64, 9u64, 9u64, 9u64, 9u64, 9u64, 9u64];
@@ -252,8 +247,7 @@ public machine test_entry_identities_borrow_arguments_and_referents()
 
 public machine test_structural_identities()
     satisfies InterpreterMemoryStorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let reserved: [u64; 3] = [0u64, 1u64, 3u64];
     // Allocation skips reserved 0 and 1, returns 2 with next=3.
     let a1: |si|::AllocIdentityResult = |si|::allocate_staged_loop(@reserved[..], 3u64, true, 0u64, 16u64);
@@ -274,8 +268,7 @@ public machine test_structural_identities()
 
 public machine test_resident_custody_transfer_and_receipts()
     satisfies InterpreterMemoryStorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let projected_one: [|rc|::ProjectedClaimEntry; 1] = [|rc|::ProjectedClaimEntry { claim_identity: 7u64, path_tag: 3u64 }];
     let receipt_ok: [|rc|::CompletionReceiptEntry; 1] = [|rc|::CompletionReceiptEntry { argument_index: 1u64, claim_identity: 7u64, path_tag: 3u64 }];
     let receipt_wrong_arg: [|rc|::CompletionReceiptEntry; 1] = [|rc|::CompletionReceiptEntry { argument_index: 0u64, claim_identity: 7u64, path_tag: 3u64 }];
@@ -352,8 +345,7 @@ public machine test_resident_custody_transfer_and_receipts()
 
 public machine test_byte_sequence_binding_domains_reborrow_and_arguments()
     satisfies InterpreterMemoryStorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Structural domain dense-probe + binary-search lookup & sorted domain membership.
     let dense_domains: [|bsb|::StructuralDomainEntry; 3] = [
         |bsb|::StructuralDomainEntry {
@@ -652,8 +644,7 @@ public machine test_byte_sequence_binding_domains_reborrow_and_arguments()
 
 public machine test_element_view_provider_windows_and_sibling_codecs()
     satisfies InterpreterMemoryStorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Mirrors `provider_window_scales_only_element_indices`:
     //    Provider(alloc=9, offset=20, len=24), layout=u32(size 4), start=2, element_length=3.
     let len0: |evr|::RepLengthOutcome = |evr|::of_provider_bytes_length(24u64, 4u64);
@@ -744,8 +735,7 @@ public machine test_element_view_provider_windows_and_sibling_codecs()
 
 public machine test_element_view_endpoints_le_codec_and_typed_selection()
     satisfies InterpreterMemoryStorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Byte binding, byte_endpoint, whole_representation_view_length, and LE scalar codec.
     assert_true(|evr|::validate_of_byte_binding(|evr|::BINDING_MUTABLE_ARRAY, 1u64) == |evr|::EVR_OK);
     assert_true(|evr|::validate_of_byte_binding(|evr|::BINDING_MUTABLE_OWNER, 1u64) == |evr|::EVR_ERR_UNSUPPORTED_VARIANT);
@@ -805,8 +795,7 @@ public machine test_element_view_endpoints_le_codec_and_typed_selection()
 
 public machine test_byte_sequence_read_storage_and_concat()
     satisfies InterpreterMemoryStorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Mirrors `read.rs` unit tests: contiguous vs scalar cells equality, copy, and full-window validation.
     let backing: [u8; 2] = [8u8, 15u8];
     let good_cells: [|bso|::ByteCellValue; 2] = [
@@ -864,8 +853,7 @@ public machine test_byte_sequence_read_storage_and_concat()
 
 public machine test_byte_sequence_subslice_write_store_and_fields()
     satisfies InterpreterMemoryStorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Subslice admission & narrowing across MutableArray / MutableOwner / Representation.
     let sub_spec: |bso|::ByteSubsliceSpec = |bso|::ByteSubsliceSpec {
         has_structural_result: true,
@@ -1031,8 +1019,7 @@ public machine test_byte_sequence_subslice_write_store_and_fields()
 
 public machine test_element_view_descriptor_home_and_backing_rules()
     satisfies InterpreterMemoryStorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Mirrors `tests.rs::immutable_sequence_requires_complete_backing_and_exact_relocated_home`.
     let clean_elem: |evc|::ImmutableElemSpec = |evc|::ImmutableElemSpec {
         segment_empty: true,
@@ -1144,8 +1131,7 @@ public machine test_element_view_descriptor_home_and_backing_rules()
 
 public machine test_element_view_execution_ops()
     satisfies InterpreterMemoryStorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let home: |evc|::DescriptorHomeSummary = |evc|::DescriptorHomeSummary {
         opaque_identity: 42u64,
         structural_type: 10u64,
@@ -1302,8 +1288,7 @@ public machine test_element_view_execution_ops()
 
 public machine test_structural_storage_subtrees_atoms_and_allocations()
     satisfies InterpreterMemoryStorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let z: |sstor|::SegAtom = |sstor|::SegAtom { tag: |sstor|::SS_SEG_TAG_FIXED_INDEX, val: 0u64 };
     let one: |sstor|::SegAtom = |sstor|::SegAtom { tag: |sstor|::SS_SEG_TAG_FIXED_INDEX, val: 1u64 };
     let empty_seg: |sstor|::SegChain3 = |sstor|::SegChain3 { len: 0u32, s0: z, s1: z, s2: z };
@@ -1422,8 +1407,7 @@ public machine test_structural_storage_subtrees_atoms_and_allocations()
 
 public machine test_structural_storage_contents_and_retained_tracker()
     satisfies InterpreterMemoryStorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Replacement key binary search & leaf validation (`contents.rs`).
     let keys: [u64; 5] = [10u64, 20u64, 30u64, 40u64, 50u64];
     let k1: |sstor|::KeyLookupOutcome = |sstor|::lookup_replacement_key(@keys[..], 10u64);
@@ -1519,8 +1503,7 @@ public machine test_structural_storage_contents_and_retained_tracker()
 
 public machine test_scalar_array_bindings_retirement_and_funding()
     satisfies InterpreterMemoryStorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Mirrors `bindings.rs` unit tests: logical retirement preserves payload token & refuses
     // rebinding, funding stays live until GC releases retired rows, and peak tracks 2 cells.
     mutable table: |sab|::ScalarArrayBindingTable = |sab|::new_binding_table(2u64);
@@ -1556,8 +1539,7 @@ public machine test_scalar_array_bindings_retirement_and_funding()
 
 public machine test_scalar_array_initialization_and_loans()
     satisfies InterpreterMemoryStorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let idx0: |sstor|::SegAtom = |sstor|::SegAtom { tag: |sstor|::SS_SEG_TAG_FIXED_INDEX, val: 0u64 };
     let idx1: |sstor|::SegAtom = |sstor|::SegAtom { tag: |sstor|::SS_SEG_TAG_FIXED_INDEX, val: 1u64 };
     let empty_seg: |sstor|::SegChain3 = |sstor|::SegChain3 { len: 0u32, s0: idx0, s1: idx0, s2: idx0 };
@@ -1619,8 +1601,7 @@ public machine test_scalar_array_initialization_and_loans()
 
 public machine test_record_constructor_claim_binding_and_operands()
     satisfies InterpreterMemoryStorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let f1: |sstor|::SegAtom = |sstor|::SegAtom { tag: |sstor|::SS_SEG_TAG_FIELD, val: 1u64 };
     let f2: |sstor|::SegAtom = |sstor|::SegAtom { tag: |sstor|::SS_SEG_TAG_FIELD, val: 2u64 };
     let c1: |sstor|::SegAtom = |sstor|::SegAtom { tag: |sstor|::SS_SEG_TAG_CASE, val: 1u64 };
@@ -1720,8 +1701,7 @@ public machine test_record_constructor_claim_binding_and_operands()
 
 public machine test_record_construction_byte_fields_move_and_resident_storage()
     satisfies InterpreterMemoryStorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Constructor byte field admission (`byte_fields.rs`).
     let bf_owned: |rcon|::ConstructorByteFieldSpec = |rcon|::ConstructorByteFieldSpec {
         is_access_child: true,
@@ -1833,8 +1813,7 @@ public machine test_record_construction_byte_fields_move_and_resident_storage()
 
 public machine test_scalar_array_cow_resident_and_strides()
     satisfies InterpreterMemoryStorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Mirrors `tests.rs::payload_is_funded_before_reading_elements_and_refusal_preserves_inspection`.
     let cow_denied: |sao|::CowWriteOutcome = |sao|::admit_packed_set_element(0u64, 2u64, true, true, 2u64, 0u64);
     assert_true(cow_denied.status == |sao|::SAO_ERR_STORAGE_LIMIT && !cow_denied.copied_backing);
@@ -1864,8 +1843,7 @@ public machine test_scalar_array_cow_resident_and_strides()
 
 public machine test_scalar_array_packed_simd_and_clmul()
     satisfies InterpreterMemoryStorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Mirrors `tests.rs::packed_integer_lanes_wrap_shift_shuffle_and_clip_independently`.
     let left: [i16; 8] = [32767i16, -32768i16, -3i16, -1i16, 0i16, 1i16, 254i16, 256i16];
     let right: [i16; 8] = [1i16, 1i16, -3i16, 2i16, 4i16, 8i16, 16i16, 32i16];
@@ -2026,8 +2004,7 @@ public machine test_scalar_array_packed_simd_and_clmul()
 
 public machine test_memory_storage_entrypoints_facade_wiring()
     satisfies InterpreterMemoryStorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. scalar_slots + runtime_rows
     let sl_ok: |mse|::SlotAndLeaseOutcome = |mse|::admit_dense_scalar_slot_and_lease(2u64, 777u64, 8u64, 1u64, 1u64);
     assert_true(sl_ok.status == |mse|::MSE_OK && sl_ok.dense_slot_index == 1u64 && sl_ok.stored_value == 777u64 && sl_ok.leased_cells == 2u64);
@@ -2151,8 +2128,7 @@ machine fill_unbounded_claim_fixture(
         && claim_count <= result_claims.length
         && claim_count <= dirty_consumed.length
         && claim_cursor <= claim_count
-    terminates by claim_count - claim_cursor
-{
+    terminates by claim_count - claim_cursor {
     transition claim_cursor < claim_count {
         true -> {
             let field_atom: |sstor|::SegAtom = |sstor|::SegAtom { tag: |sstor|::SS_SEG_TAG_FIELD, val: claim_cursor + 1u64 };
@@ -2174,8 +2150,7 @@ machine fill_unbounded_claim_fixture(
 
 public machine test_record_construction_unbounded_claims_with_scratch()
     satisfies InterpreterMemoryStorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable transported: [|rcon|::TransportedClaim; 24];
     mutable result_claims: [|rcon|::ResultClaimSpec; 24];
     mutable consumed_scratch: [bool; 24];
@@ -2242,8 +2217,7 @@ machine insert_140_whole_identities(
     id_count: u64
 ) -> bool
     requires id_count == 140u64 && id_cursor <= id_count
-    terminates by id_count - id_cursor
-{
+    terminates by id_count - id_cursor {
     transition id_cursor < id_count {
         false -> true,
         true -> {
@@ -2264,8 +2238,7 @@ machine insert_70_partial_regions(
     region_count: u64
 ) -> bool
     requires region_count == 70u64 && region_cursor <= region_count
-    terminates by region_count - region_cursor
-{
+    terminates by region_count - region_cursor {
     transition region_cursor < region_count {
         false -> true,
         true -> {
@@ -2297,8 +2270,7 @@ machine insert_40_frame_arrays(
     entry_count: u64
 ) -> bool
     requires entry_count == 40u64 && entry_cursor <= entry_count
-    terminates by entry_count - entry_cursor
-{
+    terminates by entry_count - entry_cursor {
     transition entry_cursor < entry_count {
         false -> true,
         true -> {
@@ -2313,8 +2285,7 @@ machine insert_40_frame_arrays(
 
 public machine test_retained_tracker_unbounded_slices()
     satisfies InterpreterMemoryStorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable header: |sstor|::RetainedTrackerHeader = |sstor|::empty_retained_tracker_header();
     // Non-power-of-two 200-slot table holds 140 whole identities (> legacy 128 cap) plus identity 0.
     mutable whole_slots: [u64; 200];
@@ -2383,8 +2354,7 @@ machine publish_48_bindings_loop(
 )
     requires index <= 48u64
     crashes? Trap
-    terminates by 48u64 - index
-{
+    terminates by 48u64 - index {
     transition index < 48u64 {
         false -> {},
         true -> {
@@ -2401,8 +2371,7 @@ machine remove_16_bindings_loop(
 )
     requires index <= 16u64
     crashes? Trap
-    terminates by 16u64 - index
-{
+    terminates by 16u64 - index {
     transition index < 16u64 {
         false -> {},
         true -> {
@@ -2417,8 +2386,7 @@ machine fill_indices_100_loop(
     index: u64
 )
     requires indices.length == 100u64 && index <= 100u64
-    terminates by 100u64 - index
-{
+    terminates by 100u64 - index {
     transition index < 100u64 {
         false -> {},
         true -> {
@@ -2431,8 +2399,7 @@ machine fill_indices_100_loop(
 
 public machine test_scalar_array_bindings_unbounded_slices_48_and_coverage_100()
     satisfies InterpreterMemoryStorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 48 packed bindings (> legacy 32 cap), each reserving 3 + 1 = 4 cells -> 192 live/peak cells.
     mutable hdr: |sab|::ScalarArrayBindingHeader = |sab|::new_binding_header(256u64);
     mutable rows: [|sab|::PackedBindingRow; 48] = zero_value::<[|sab|::PackedBindingRow; 48]>();

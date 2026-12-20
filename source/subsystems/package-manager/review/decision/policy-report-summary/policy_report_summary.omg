@@ -106,8 +106,7 @@ machine compare_digest32(
     pos: u64
 ) -> i8
     requires pos <= 32
-    terminates by 32 - pos
-{
+    terminates by 32 - pos {
     transition pos < 32 {
         true -> {
             let av: u8 = a.bytes[pos];
@@ -132,8 +131,7 @@ machine binary_search_digest(
     span: u64
 ) -> bool
     requires lo <= sorted_digests.length && span <= sorted_digests.length - lo
-    terminates by span
-{
+    terminates by span {
     transition span == 0 {
         true -> false,
         false -> {
@@ -200,8 +198,7 @@ machine count_boundary_uses(
     acc: u64
 ) -> u64
     requires idx <= uses.length, acc <= idx
-    terminates by uses.length - idx
-{
+    terminates by uses.length - idx {
     transition idx < uses.length {
         true -> {
             let next_acc: u64 = match uses[idx].at_boundary_or_service {
@@ -239,8 +236,7 @@ machine u64_binary_search(
     span: u64
 ) -> bool
     requires count <= items.length && lo <= count && span <= count - lo
-    terminates by span
-{
+    terminates by span {
     transition span == 0 {
         true -> false,
         false -> {
@@ -270,8 +266,7 @@ machine u64_contains_sorted(
     count: u64,
     target: u64
 ) -> bool
-    requires count <= items.length
-{
+    requires count <= items.length {
     match count == 0 {
         true -> false,
         false -> {
@@ -310,8 +305,7 @@ machine insert_sorted_unique_u64_shift(
     idx: u64
 ) -> u64
     requires idx < out.length
-    terminates by idx
-{
+    terminates by idx {
     transition idx > 0 {
         true -> {
             let prev: u64 = out[idx - 1];
@@ -341,8 +335,7 @@ machine collect_unique_sorted_services_loop(
 ) -> DangerousExposureCollectResult
     requires idx <= raw_services.length, out_len <= out.length
     ensures result.count <= out.length
-    terminates by raw_services.length - idx
-{
+    terminates by raw_services.length - idx {
     transition idx < raw_services.length {
         true -> {
             let svc: u64 = raw_services[idx];
@@ -420,8 +413,7 @@ machine pair_binary_search(
     span: u64
 ) -> bool
     requires count <= items.length && lo <= count && span <= count - lo
-    terminates by span
-{
+    terminates by span {
     transition span == 0 {
         true -> false,
         false -> {
@@ -451,8 +443,7 @@ machine pair_contains_sorted(
     count: u64,
     target: DangerousExposurePair
 ) -> bool
-    requires count <= items.length
-{
+    requires count <= items.length {
     match count == 0 {
         true -> false,
         false -> {
@@ -491,8 +482,7 @@ machine insert_sorted_pair_shift(
     idx: u64
 ) -> u64
     requires idx < out.length
-    terminates by idx
-{
+    terminates by idx {
     transition idx > 0 {
         true -> {
             let prev: DangerousExposurePair = out[idx - 1];
@@ -524,8 +514,7 @@ machine map_dangerous_exposures_loop(
 ) -> DangerousExposureCollectResult
     requires danger_count <= sorted_danger_services.length, idx <= exposures.length, out_len <= out_pairs.length
     ensures result.count <= out_pairs.length
-    terminates by exposures.length - idx
-{
+    terminates by exposures.length - idx {
     transition idx < exposures.length {
         true -> {
             let ex: CallableServiceExposure = exposures[idx];
@@ -599,8 +588,7 @@ public machine collect_dangerous_service_exposures(
     scratch_services: @mutable [u64],
     out_pairs: @mutable [DangerousExposurePair]
 ) -> DangerousExposureCollectResult
-    ensures result.count <= out_pairs.length
-{
+    ensures result.count <= out_pairs.length {
     transition dangerous_services.length == 0 {
         true -> DangerousExposureCollectResult { ok: true, count: 0 },
         false -> {
@@ -667,8 +655,7 @@ machine count_matching_u64(
 ) -> u64
     requires idx <= items.length, acc <= idx
     ensures result <= items.length
-    terminates by items.length - idx
-{
+    terminates by items.length - idx {
     transition idx < items.length {
         true -> {
             let next_acc: u64 = match items[idx] == target {
@@ -686,8 +673,7 @@ public machine count_native_execution_providers(
     provider_row_requirements: @[u64],
     native_binding_requirements: @[u64]
 ) -> u64
-    requires provider_row_requirements.length <= 1000000, native_binding_requirements.length <= 1000000
-{
+    requires provider_row_requirements.length <= 1000000, native_binding_requirements.length <= 1000000 {
     let p_count: u64 = count_matching_u64(provider_row_requirements, operation_callable, 0, 0);
     let n_count: u64 = count_matching_u64(native_binding_requirements, operation_callable, 0, 0);
     p_count + n_count
@@ -711,8 +697,7 @@ machine contains_u64(
     idx: u64
 ) -> bool
     requires idx <= items.length
-    terminates by items.length - idx
-{
+    terminates by items.length - idx {
     transition idx < items.length {
         true -> {
             match items[idx] == target {
@@ -729,8 +714,7 @@ machine is_u64_non_decreasing(
     idx: u64
 ) -> bool
     requires idx <= items.length
-    terminates by items.length - idx
-{
+    terminates by items.length - idx {
     transition items.length > 0 && idx < items.length - 1 {
         true ->
             match items[idx] <= items[idx + 1] {
@@ -748,8 +732,7 @@ machine all_targets_in_closure_loop(
     idx: u64
 ) -> bool
     requires idx <= edge_targets.length
-    terminates by edge_targets.length - idx
-{
+    terminates by edge_targets.length - idx {
     transition idx < edge_targets.length {
         true -> {
             let hit: bool = match closure_sorted {
@@ -783,8 +766,7 @@ machine copy_u64_slice(
     idx: u64
 ) -> u64
     requires src.length <= dst.length, idx <= src.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     transition idx < src.length {
         true -> {
             dst[idx] = src[idx];
@@ -800,8 +782,7 @@ machine sift_down_u64(
     heap_size: u64
 )
     requires heap_size <= items.length && root_index < heap_size
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -837,8 +818,7 @@ machine build_heap_u64(
     remaining: u64
 )
     requires len <= items.length && remaining <= len
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         false -> {},
         true -> {
@@ -854,8 +834,7 @@ machine drain_heap_u64(
     heap_size: u64
 )
     requires heap_size <= items.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     transition heap_size > 1u64 {
         false -> {},
         true -> {
@@ -879,8 +858,7 @@ machine classify_u64_order(
     scan_index: u64
 ) -> u8
     requires len <= items.length, scan_index <= len
-    terminates by len - scan_index
-{
+    terminates by len - scan_index {
     transition len > 0 && scan_index < len - 1 {
         true -> {
             let left_value: u64 = items[scan_index];
@@ -904,8 +882,7 @@ machine has_adjacent_duplicate_u64(
     idx: u64
 ) -> bool
     requires len <= items.length, idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition len > 0 && idx < len - 1 {
         true -> {
             match items[idx] == items[idx + 1] {
@@ -925,8 +902,7 @@ machine all_present_in_accepted(
     idx: u64
 ) -> bool
     requires len <= selected.length, idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         true -> {
             let hit: bool = match accepted_sorted {
@@ -946,8 +922,7 @@ machine heapsort_u64(
     items: @mutable [u64],
     len: u64
 )
-    requires len <= items.length
-{
+    requires len <= items.length {
     transition len > 1u64 {
         true -> {
             build_heap_u64(items, len, len / 2u64);

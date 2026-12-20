@@ -8,8 +8,7 @@ public trait SpinConditionsTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -19,16 +18,14 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_conditions_and_cell_updates()
     satisfies SpinConditionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Operand::intersect: identical param keeps param; two literals mask; literal+param fails.
     let p0: |sc|::Operand = |sc|::Operand { kind: |sc|::OPERAND_PARAM, val: 0u64, width: 8u64 };
     let l_0f: |sc|::Operand = |sc|::Operand { kind: |sc|::OPERAND_LITERAL, val: 15u64, width: 8u64 };
@@ -172,8 +169,7 @@ public machine test_conditions_and_cell_updates()
 
 public machine test_subjects_forwarding_and_atomic_cases()
     satisfies SpinConditionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let seg_field: |sc|::PathSegment = |sc|::PathSegment { kind: |sc|::SEG_FIELD, id_or_index: 7u64, range_end: 0u64 };
     let seg_range: |sc|::PathSegment = |sc|::PathSegment {
         kind: |sc|::SEG_FIXED_RANGE,
@@ -244,8 +240,7 @@ public machine test_subjects_forwarding_and_atomic_cases()
 
 public machine test_spin_excluded_by_unbounded_slices()
     satisfies SpinConditionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let lt5: |sc|::SpinCondition = |sc|::SpinCondition {
         pivot: 5u64,
         order: |sc|::ORDER_LESS,
@@ -303,8 +298,7 @@ public machine test_spin_excluded_by_unbounded_slices()
         limit: u64
     )
         requires limit <= clauses.length && idx <= limit && limit <= 1000u64
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         match idx >= limit {
             true -> {},
             false -> {
@@ -327,8 +321,7 @@ public machine test_spin_excluded_by_unbounded_slices()
         idx: u64
     )
         requires idx <= buf.length
-        terminates by buf.length - idx
-    {
+        terminates by buf.length - idx {
         match idx >= buf.length {
             true -> {},
             false -> {

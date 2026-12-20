@@ -152,8 +152,7 @@ machine collect_entry_reads_step(
     written: u64
 ) -> u64
     requires idx <= ops.length
-    terminates by ops.length - idx
-{
+    terminates by ops.length - idx {
     match idx < ops.length {
         false -> written,
         true -> {
@@ -196,8 +195,7 @@ machine edge_cleanup_writes_step(
     idx: u64
 ) -> bool
     requires idx <= cleanup_writes.length
-    terminates by cleanup_writes.length - idx
-{
+    terminates by cleanup_writes.length - idx {
     match idx < cleanup_writes.length {
         false -> false,
         true ->
@@ -232,8 +230,7 @@ machine no_op_changes_storage(
     idx: u64
 ) -> bool
     requires idx <= ops.length
-    terminates by ops.length - idx
-{
+    terminates by ops.length - idx {
     match idx < ops.length {
         false -> true,
         true ->
@@ -257,8 +254,7 @@ machine apply_value_renaming_step(
     idx: u64
 ) -> u64
     requires idx <= renaming.length
-    terminates by renaming.length - idx
-{
+    terminates by renaming.length - idx {
     match idx < renaming.length {
         false -> value_id,
         true ->
@@ -314,8 +310,7 @@ machine find_entry_read(
     idx: u64
 ) -> u64
     requires idx <= entry_reads.length
-    terminates by entry_reads.length - idx
-{
+    terminates by entry_reads.length - idx {
     match idx < entry_reads.length {
         false -> |base|::NOT_FOUND,
         true ->
@@ -352,8 +347,7 @@ machine rebind_snapshot_rev(
     seen_referent: bool
 ) -> u64
     requires remaining <= path.length && path.length <= out.length
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> path.length,
         false -> {
@@ -388,8 +382,7 @@ machine find_formal_by_place_step(
     idx: u64
 ) -> u64
     requires idx <= formals.length
-    terminates by formals.length - idx
-{
+    terminates by formals.length - idx {
     match idx < formals.length {
         false -> |base|::NOT_FOUND,
         true ->
@@ -553,8 +546,7 @@ machine theorem_subjects_sum_lookup_step(
     idx: u64
 ) -> u64
     requires idx <= sums.length
-    terminates by sums.length - idx
-{
+    terminates by sums.length - idx {
     match idx < sums.length {
         false -> |base|::NOT_FOUND,
         true ->

@@ -14,8 +14,7 @@ public trait Stage05SelectionQuestionsTests {
 machine expect_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -26,8 +25,7 @@ machine expect_true(
 
 public machine test_completed_reads_vacuous_and_binary_search_calls()
     satisfies Stage05SelectionQuestionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable reads: [|ops|::CompletedOperatorRead; 4] = [
         |ops|::CompletedOperatorRead { owner_id: 2u64, expression_id: 10u64, occurrence: 5u64 },
         |ops|::CompletedOperatorRead { owner_id: 1u64, expression_id: 3u64, occurrence: 1u64 },
@@ -97,8 +95,7 @@ public machine test_completed_reads_vacuous_and_binary_search_calls()
 
 public machine test_transition_reads_widest_wins_and_compaction()
     satisfies Stage05SelectionQuestionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // All GuardAndTarget -> compacts to 0 in fast path.
     mutable all_full: [|ops|::TransitionReadRow; 2] = [
         |ops|::TransitionReadRow {
@@ -155,8 +152,7 @@ public machine test_transition_reads_widest_wins_and_compaction()
 
 public machine test_capture_target_classification_and_product_alias()
     satisfies Stage05SelectionQuestionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let local_ok: |cap|::TargetClassification = |cap|::classify_selection_target(false, true, true, true, 42u64, 7u64);
     expect_true(local_ok.kind == |cap|::TARGET_LOCAL_BINDING);
     expect_true(local_ok.symbol_id == 42u64);
@@ -205,8 +201,7 @@ public machine test_capture_target_classification_and_product_alias()
 
 public machine test_designated_inputs_and_refinement_view_matching()
     satisfies Stage05SelectionQuestionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let attached: [u64; 2] = [100u64, 200u64];
     let good_inputs: [|cap|::DesignatedInputRow; 2] = [
         |cap|::DesignatedInputRow {
@@ -251,8 +246,7 @@ public machine test_designated_inputs_and_refinement_view_matching()
 
 public machine test_single_designated_input_and_template_proof_fact_fast_paths()
     satisfies Stage05SelectionQuestionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Single-input fast path succeeds even with a zero-length seen buffer.
     let attached: [u64; 2] = [100u64, 200u64];
     let single_ok: [|cap|::DesignatedInputRow; 1] = [|cap|::DesignatedInputRow { occurrence: 200u64, target_id: 9u64, ledger_target_id: 9u64, has_static_pos: true, static_pos: 1u64, argument_ordinal: 1u64 }];
@@ -303,8 +297,7 @@ public machine test_single_designated_input_and_template_proof_fact_fast_paths()
 
 public machine test_selection_questions_entrypoints_wiring()
     satisfies Stage05SelectionQuestionsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let tgt: |cap|::TargetClassification = |entry|::classify_selection_target(false, false, true, true, 10u64, 20u64);
     expect_true((tgt.kind == |cap|::TARGET_DECLARATION) && (tgt.symbol_id == 10u64));
 

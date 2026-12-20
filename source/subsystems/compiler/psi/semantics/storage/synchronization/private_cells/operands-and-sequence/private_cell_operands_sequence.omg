@@ -61,8 +61,7 @@ machine find_choice_loop(
 ) -> u64
     requires idx <= choices.length
     ensures result <= choices.length
-    terminates by choices.length - idx
-{
+    terminates by choices.length - idx {
     match idx < choices.length {
         false -> choices.length,
         true -> {

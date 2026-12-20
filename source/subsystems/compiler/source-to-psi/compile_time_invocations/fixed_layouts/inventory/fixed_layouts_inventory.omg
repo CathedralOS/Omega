@@ -80,8 +80,7 @@ public machine has_access_policy_domain(
     nodes: @[ConstrainedTypeNode],
     start: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     match start < nodes.length {
         false -> false,
         true -> walk(nodes, start, nodes.length)
@@ -95,8 +94,7 @@ public machine has_access_policy_domain(
         requires idx < table.length
         requires rem_hops <= table.length
         reaches none
-        terminates by rem_hops
-    {
+        terminates by rem_hops {
         let node: ConstrainedTypeNode = table[idx];
         match !node.is_constrained {
             true -> false,
@@ -116,8 +114,7 @@ public machine has_access_policy_domain(
 machine validate_one_scope_facts(
     scope: TargetScopeRow
 ) -> u8
-    reaches none
-{
+    reaches none {
     match !scope.has_facts {
         true -> SCOPE_OK,
         false ->
@@ -136,8 +133,7 @@ machine scopes_agree_pair(
     a: TargetScopeRow,
     b: TargetScopeRow
 ) -> bool
-    reaches none
-{
+    reaches none {
     match a.target_id != b.target_id {
         true -> true,
         false -> a.has_facts == b.has_facts && (!a.has_facts || a.facts_hash == b.facts_hash)
@@ -149,8 +145,7 @@ machine scopes_agree_pair(
 public machine validate_scope_facts(
     scopes: @[TargetScopeRow]
 ) -> u8
-    reaches none
-{
+    reaches none {
     match scopes.length == 0u64 {
         true -> SCOPE_OK,
         false ->
@@ -172,8 +167,7 @@ public machine validate_scope_facts(
         requires i < rows.length
         requires j <= rows.length
         reaches none
-        terminates by rows.length - j
-    {
+        terminates by rows.length - j {
         match j == rows.length {
             true -> true,
             false ->
@@ -190,8 +184,7 @@ public machine validate_scope_facts(
     ) -> bool
         requires i <= rows.length
         reaches none
-        terminates by rows.length - i
-    {
+        terminates by rows.length - i {
         match i == rows.length {
             true -> true,
             false ->
@@ -208,8 +201,7 @@ public machine validate_scope_facts(
     ) -> u8
         requires idx <= rows.length
         reaches none
-        terminates by rows.length - idx
-    {
+        terminates by rows.length - idx {
         match idx == rows.length {
             true -> SCOPE_OK,
             false -> {
@@ -227,8 +219,7 @@ public machine validate_scope_facts(
 public machine any_scope_requests_geometry(
     scopes: @[TargetScopeRow]
 ) -> bool
-    reaches none
-{
+    reaches none {
     scan(scopes, 0u64)
 
     machine scan(
@@ -237,8 +228,7 @@ public machine any_scope_requests_geometry(
     ) -> bool
         requires idx <= rows.length
         reaches none
-        terminates by rows.length - idx
-    {
+        terminates by rows.length - idx {
         match idx == rows.length {
             true -> false,
             false -> {
@@ -259,8 +249,7 @@ machine contains_u32(
 ) -> bool
     requires idx <= buf.length
     reaches none
-    terminates by buf.length - idx
-{
+    terminates by buf.length - idx {
     match idx == buf.length {
         true -> false,
         false ->
@@ -280,8 +269,7 @@ public machine is_invariant_const_policy(
     plan_refs: @[u32],
     trait_arg_deps: @[u32]
 ) -> bool
-    reaches none
-{
+    reaches none {
     let header_ok: bool = summary.semantic_type_closed && summary.policy_is_generic && !summary.has_lifetime_args && summary.base_symbol_valid
         && summary.conformance_found && !summary.conformance_has_lifetimes && params.length > 0u64 && params.length == summary.arg_count && summary.plan_row_count == 1u64
         && summary.plan_machine_found;
@@ -300,8 +288,7 @@ public machine is_invariant_const_policy(
     ) -> bool
         requires idx <= rows.length
         reaches none
-        terminates by rows.length - idx
-    {
+        terminates by rows.length - idx {
         match idx == rows.length {
             true -> true,
             false -> {
@@ -322,8 +309,7 @@ public machine is_invariant_const_policy(
     ) -> bool
         requires idx <= rows.length
         reaches none
-        terminates by rows.length - idx
-    {
+        terminates by rows.length - idx {
         match idx == rows.length {
             true -> true,
             false -> {
@@ -346,8 +332,7 @@ public machine partition_written_holders(
     requires count <= written.length
     ensures result.start <= result.end
     ensures result.end <= count
-    reaches none
-{
+    reaches none {
     let start: u64 = lower_bound(written, 0u64, count, target_identity);
     let end: u64 = scan_equal(written, count, start, target_identity);
     HolderRange { start: start, end: end }
@@ -362,8 +347,7 @@ public machine partition_written_holders(
         requires lo <= hi
         ensures result <= hi
         reaches none
-        terminates by hi - lo
-    {
+        terminates by hi - lo {
         match lo == hi {
             true -> lo,
             false -> {
@@ -391,8 +375,7 @@ public machine partition_written_holders(
         ensures result >= idx
         ensures result <= limit
         reaches none
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         match idx == limit {
             true -> idx,
             false ->
@@ -413,8 +396,7 @@ machine bsearch_u32(
     requires hi <= sorted.length
     requires lo <= hi
     reaches none
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     match lo == hi {
         true -> false,
         false -> {
@@ -449,8 +431,7 @@ machine is_u32_nondecreasing(
 ) -> bool
     requires idx >= 1u64 && idx <= arr.length
     reaches none
-    terminates by arr.length - idx
-{
+    terminates by arr.length - idx {
     match idx == arr.length {
         true -> true,
         false ->
@@ -474,8 +455,7 @@ public machine policy_depends_on_non_layout_with_scratch(
     stack: @mutable [u32],
     visited: @mutable [u8]
 ) -> bool
-    reaches none
-{
+    reaches none {
     match sorted_holders.length == 0u64 || roots.length == 0u64 {
         true -> false,
         false -> {
@@ -505,8 +485,7 @@ public machine policy_depends_on_non_layout_with_scratch(
         requires len <= buf.length
         requires idx <= len
         reaches none
-        terminates by len - idx
-    {
+        terminates by len - idx {
         match idx == len {
             true -> {},
             false -> {
@@ -533,8 +512,7 @@ public machine policy_depends_on_non_layout_with_scratch(
         requires end <= src.length
         ensures result.sp <= stack.length
         reaches none
-        terminates by end - cur
-    {
+        terminates by end - cur {
         match cur == end {
             true -> PushRangeOutcome { hit_holder: false, overflow: false, sp: sp },
             false -> {
@@ -578,8 +556,7 @@ public machine policy_depends_on_non_layout_with_scratch(
         requires nodes.length <= visited.length
         requires sp <= stack.length
         reaches none
-        terminates by budget
-    {
+        terminates by budget {
         match sp == 0u64 {
             true -> false,
             false ->
@@ -628,8 +605,7 @@ public machine policy_depends_on_non_layout(
     sorted_holders: @[u32]
 ) -> bool
     requires nodes.length <= 64u64
-    reaches none
-{
+    reaches none {
     mutable stack: [u32; 64];
     mutable visited: [u8; 64];
     policy_depends_on_non_layout_with_scratch(roots, nodes, edges, sorted_holders, @mutable stack[..], @mutable visited[..])
@@ -643,8 +619,7 @@ public machine select_target_layout_install(
     target_identity: u64,
     target_id: u32
 ) -> InstallDecision
-    reaches none
-{
+    reaches none {
     let pos: u64 = find_layout(existing, target_identity, 0u64);
     match pos == existing.length {
         true -> InstallDecision { status: INSTALL_NEW, layout_index: pos },
@@ -673,8 +648,7 @@ public machine select_target_layout_install(
         requires idx <= rows.length
         ensures result <= rows.length
         reaches none
-        terminates by rows.length - idx
-    {
+        terminates by rows.length - idx {
         match idx == rows.length {
             true -> idx,
             false ->
@@ -694,8 +668,7 @@ public machine select_target_layout_install(
         requires cur <= end
         requires end <= targets.length
         reaches none
-        terminates by end - cur
-    {
+        terminates by end - cur {
         match cur == end {
             true -> false,
             false ->

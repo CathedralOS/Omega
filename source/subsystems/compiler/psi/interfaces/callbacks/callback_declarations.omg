@@ -75,6 +75,7 @@ public data TerminalCallbackApplication [copy] {
 
 public data TerminalInstalledInterruptRegistration [copy] {
     machine: u64;
+
     operation: u64;
     installer: u64;
     service: u64;
@@ -119,8 +120,7 @@ public machine roster_callback_declaration(
     req_len: u64,
     usage: CallbackUseDeclaration
 ) -> CallbackDeclarationView
-    requires req_len <= requirements.length
-{
+    requires req_len <= requirements.length {
     let idx: u64 = usage.requirement_index;
     transition idx < req_len {
         false ->
@@ -160,8 +160,7 @@ public machine count_admitted_interrupt_callbacks_step(
 ) -> u64
     requires callback_index <= end
     requires end <= callbacks.length
-    terminates by end - callback_index
-{
+    terminates by end - callback_index {
     transition callback_index == end {
         true -> admitted_count,
         false -> {
@@ -179,7 +178,6 @@ public machine count_admitted_interrupt_callbacks(
     callbacks: @[TerminalCallbackApplication]
 ) -> u64
     requires registration.callbacks_start <= callbacks.length
-    requires registration.callbacks_len <= callbacks.length - registration.callbacks_start
-{
+    requires registration.callbacks_len <= callbacks.length - registration.callbacks_start {
     count_admitted_interrupt_callbacks_step(callbacks, registration.callbacks_start, registration.callbacks_start + registration.callbacks_len, 0u64)
 }

@@ -111,8 +111,7 @@ public machine compute_block_transfer(
     term_uses: u64,
     entry_defs: u64
 ) -> BlockTransfer
-    requires num_ops <= op_defs.length && num_ops <= op_uses.length
-{
+    requires num_ops <= op_defs.length && num_ops <= op_uses.length {
     let after_ops: BlockTransfer = rev_ops(op_defs, op_uses, num_ops, term_uses, 0u64);
     BlockTransfer {
         uses: after_ops.uses & ~entry_defs,
@@ -127,8 +126,7 @@ public machine compute_block_transfer(
         defs: u64
     ) -> BlockTransfer
         requires rem <= op_defs.length && rem <= op_uses.length
-        terminates by rem
-    {
+        terminates by rem {
         transition rem > 0u64 {
             true -> {
                 let idx: u64 = rem - 1u64;
@@ -156,8 +154,7 @@ public machine compute_live_in(
         && num_blocks <= block_uses.length
         && num_blocks <= block_defs.length
         && num_blocks <= succ_masks.length
-        && num_blocks <= live_in.length
-{
+        && num_blocks <= live_in.length {
     // Seed `live_in` from `block_uses` and fast-exit when no CFG edges exist.
     seed_live_in_from_uses(num_blocks, block_uses, live_in, 0u64);
     match has_any_successor_edge(num_blocks, succ_masks, 0u64) {
@@ -191,8 +188,7 @@ public machine compute_live_in(
         block_index: u64
     )
         requires num_blocks <= block_uses.length && num_blocks <= live_in.length && block_index <= num_blocks
-        terminates by num_blocks - block_index
-    {
+        terminates by num_blocks - block_index {
         transition block_index < num_blocks {
             false -> {},
             true -> {
@@ -208,8 +204,7 @@ public machine compute_live_in(
         block_index: u64
     ) -> bool
         requires num_blocks <= succ_masks.length && block_index <= num_blocks
-        terminates by num_blocks - block_index
-    {
+        terminates by num_blocks - block_index {
         transition block_index < num_blocks {
             false -> false,
             true ->
@@ -228,8 +223,7 @@ public machine compute_live_in(
         pred_masks: @mutable [u64]
     )
         requires num_blocks <= MAX_BLOCKS && num_blocks <= pred_masks.length && pred_block < num_blocks && target_block <= num_blocks
-        terminates by num_blocks - target_block
-    {
+        terminates by num_blocks - target_block {
         transition target_block < num_blocks {
             false -> {},
             true -> {
@@ -251,8 +245,7 @@ public machine compute_live_in(
         pred_masks: @mutable [u64]
     )
         requires num_blocks <= MAX_BLOCKS && num_blocks <= succ_masks.length && num_blocks <= pred_masks.length && block_index <= num_blocks
-        terminates by num_blocks - block_index
-    {
+        terminates by num_blocks - block_index {
         transition block_index < num_blocks {
             false -> {},
             true -> {
@@ -276,8 +269,7 @@ public machine compute_live_in(
             && block_index <= num_blocks
             && worklist_len <= worklist.length
         ensures result <= worklist.length
-        terminates by num_blocks - block_index
-    {
+        terminates by num_blocks - block_index {
         transition block_index < num_blocks {
             false -> worklist_len,
             true -> {
@@ -304,8 +296,7 @@ public machine compute_live_in(
     ) -> u64
         requires num_blocks <= MAX_BLOCKS && num_blocks <= in_worklist.length && pred_index <= num_blocks && worklist_len <= worklist.length
         ensures result <= worklist.length
-        terminates by num_blocks - pred_index
-    {
+        terminates by num_blocks - pred_index {
         transition pred_index < num_blocks {
             false -> worklist_len,
             true -> {
@@ -330,8 +321,7 @@ public machine compute_live_in(
         acc: u64
     ) -> u64
         requires num_blocks <= MAX_BLOCKS && num_blocks <= live_in.length && s <= num_blocks
-        terminates by num_blocks - s
-    {
+        terminates by num_blocks - s {
         transition s < num_blocks {
             true -> {
                 let add: u64 = match (succ_mask & bit_u64(s)) != 0u64 {
@@ -364,8 +354,7 @@ public machine compute_live_in(
             && num_blocks <= in_worklist.length
             && num_blocks <= live_in.length
             && worklist_len <= worklist.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition remaining_steps > 0u64 && worklist_len > 0u64 {
             false -> {},
             true -> {
@@ -403,8 +392,7 @@ public machine compute_live_after_call(
     term_uses: u64,
     live_out: u64
 ) -> u64
-    requires num_ops <= op_defs.length && num_ops <= op_uses.length && call_pos < num_ops
-{
+    requires num_ops <= op_defs.length && num_ops <= op_uses.length && call_pos < num_ops {
     let after_call: u64 = rev_tail(op_defs, op_uses, num_ops, call_pos + 1u64, live_out | term_uses);
     // The parked call has not completed, so its own result is not established.
     after_call & ~op_defs[call_pos]
@@ -417,8 +405,7 @@ public machine compute_live_after_call(
         live: u64
     ) -> u64
         requires rem <= op_defs.length && rem <= op_uses.length && stop <= rem
-        terminates by rem - stop
-    {
+        terminates by rem - stop {
         transition rem > stop {
             true -> {
                 let idx: u64 = rem - 1u64;
@@ -449,8 +436,7 @@ public machine call_needs_loans_words(
         word_index: u64
     ) -> bool
         requires live_words.length == borrow_words.length && word_index <= live_words.length
-        terminates by live_words.length - word_index
-    {
+        terminates by live_words.length - word_index {
         transition word_index < live_words.length {
             false -> false,
             true ->
@@ -558,8 +544,7 @@ public machine compute_live_in_csr_with_scratch(
             && num_blocks <= pred_counts.length
             && num_blocks <= in_worklist.length
             && block_index <= num_blocks
-        terminates by num_blocks - block_index
-    {
+        terminates by num_blocks - block_index {
         transition block_index < num_blocks {
             false -> {},
             true -> {
@@ -586,8 +571,7 @@ public machine compute_live_in_csr_with_scratch(
             && offset <= count
             && acc_total <= succ_targets.length
         ensures result.total <= succ_targets.length
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset < count {
             false -> EdgeCountResult { ok: true, total: acc_total },
             true -> {
@@ -618,8 +602,7 @@ public machine compute_live_in_csr_with_scratch(
             && block_index <= num_blocks
             && acc_total <= succ_targets.length
         ensures result.total <= succ_targets.length
-        terminates by num_blocks - block_index
-    {
+        terminates by num_blocks - block_index {
         transition block_index < num_blocks {
             false -> EdgeCountResult { ok: true, total: acc_total },
             true -> {
@@ -648,8 +631,7 @@ public machine compute_live_in_csr_with_scratch(
         cap: u64
     ) -> bool
         requires num_blocks <= pred_counts.length && num_blocks <= pred_starts.length && block_index <= num_blocks && cursor <= cap
-        terminates by num_blocks - block_index
-    {
+        terminates by num_blocks - block_index {
         transition block_index < num_blocks {
             false -> true,
             true -> {
@@ -682,8 +664,7 @@ public machine compute_live_in_csr_with_scratch(
             && num_blocks <= pred_starts.length
             && num_blocks <= pred_counts.length
             && offset <= count
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset < count {
             false -> true,
             true -> {
@@ -720,8 +701,7 @@ public machine compute_live_in_csr_with_scratch(
         pcur: u64,
         pred_block: u64
     )
-        requires pstart <= pred_targets.length && span <= pred_targets.length - pstart && pcur < span
-    {
+        requires pstart <= pred_targets.length && span <= pred_targets.length - pstart && pcur < span {
         pred_targets[pstart + pcur] = pred_block;
     }
 
@@ -740,8 +720,7 @@ public machine compute_live_in_csr_with_scratch(
             && num_blocks <= pred_starts.length
             && num_blocks <= pred_counts.length
             && block_index <= num_blocks
-        terminates by num_blocks - block_index
-    {
+        terminates by num_blocks - block_index {
         transition block_index < num_blocks {
             false -> true,
             true -> {
@@ -770,8 +749,7 @@ public machine compute_live_in_csr_with_scratch(
     ) -> u64
         requires num_blocks <= succ_counts.length && num_blocks <= in_worklist.length && block_index <= num_blocks && worklist_len <= worklist.length
         ensures result <= worklist.length
-        terminates by num_blocks - block_index
-    {
+        terminates by num_blocks - block_index {
         transition block_index < num_blocks {
             false -> worklist_len,
             true -> {
@@ -798,8 +776,7 @@ public machine compute_live_in_csr_with_scratch(
         acc: u64
     ) -> u64
         requires num_blocks <= live_in.length && start <= succ_targets.length && count <= succ_targets.length - start && offset <= count
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset < count {
             false -> acc,
             true -> {
@@ -829,8 +806,7 @@ public machine compute_live_in_csr_with_scratch(
             && offset <= count
             && worklist_len <= worklist.length
         ensures result <= worklist.length
-        terminates by count - offset
-    {
+        terminates by count - offset {
         transition offset < count {
             false -> worklist_len,
             true -> {
@@ -873,8 +849,7 @@ public machine compute_live_in_csr_with_scratch(
             && num_blocks <= in_worklist.length
             && num_blocks <= live_in.length
             && worklist_len <= worklist.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition remaining_steps > 0u64 && worklist_len > 0u64 {
             false -> {},
             true -> {

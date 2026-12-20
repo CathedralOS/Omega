@@ -76,8 +76,7 @@ machine scan_headers_step(
 ) -> HeaderScanAcc
     requires idx <= len
     requires len <= headers.length
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx == len || acc.count > 1u64 {
         true -> acc,
         false -> {
@@ -96,8 +95,7 @@ public machine lookup_evaluation_header(
     decl_id: u32,
     require_no_refusal: bool
 ) -> HeaderLookupResult
-    requires headers_len <= headers.length
-{
+    requires headers_len <= headers.length {
     let acc: HeaderScanAcc = scan_headers_step(headers, 0u64, headers_len, decl_id, HeaderScanAcc { count: 0u64, index: 0u64 });
     transition acc.count == 0u64 {
         true -> HeaderLookupResult { status: HEADER_ERR_MISSING, index: 0u64 },
@@ -129,8 +127,7 @@ machine u32_span_contains_step(
 ) -> bool
     requires idx <= end
     requires end <= items.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx == end {
         true -> false,
         false -> {
@@ -169,8 +166,7 @@ machine calls_span_contains_step(
 ) -> bool
     requires idx <= end
     requires end <= calls.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx == end {
         true -> false,
         false -> {
@@ -212,8 +208,7 @@ machine covered_by_component_step(
 ) -> bool
     requires idx <= len
     requires len <= comps.length
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx == len {
         true -> false,
         false -> {
@@ -237,8 +232,7 @@ public machine covered_recursive_edge(
     calls: @[RecursiveCallRow],
     edge: InvocationEdgeRow
 ) -> bool
-    requires comps_len <= comps.length
-{
+    requires comps_len <= comps.length {
     transition edge.provider || !edge.has_call_ordinal {
         true -> false,
         false -> covered_by_component_step(comps, 0u64, comps_len, members, calls, edge)
@@ -253,8 +247,7 @@ machine u64_contains_step(
 ) -> bool
     requires idx <= len
     requires len <= items.length
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx == len {
         true -> false,
         false -> {
@@ -286,8 +279,7 @@ machine push_outgoing_apps_step(
     requires edges_len <= edges.length
     requires stack_pointer <= pending.length
     ensures result.stack_pointer <= pending.length
-    terminates by edges_len - edge_cursor
-{
+    terminates by edges_len - edge_cursor {
     transition edge_cursor == edges_len {
         true -> PushOutgoingResult { ok: true, stack_pointer: stack_pointer },
         false -> {
@@ -327,8 +319,7 @@ machine edge_recurrent_dfs_step(
     requires stack_pointer <= pending.length
     requires visited_count <= visited.length
     requires remaining_unvisited <= MAX_UNBOUNDED_INVOCATION_EDGES
-    terminates by stack_stride * remaining_unvisited + stack_pointer
-{
+    terminates by stack_stride * remaining_unvisited + stack_pointer {
     transition stack_pointer == 0u64 {
         true -> false,
         false -> {
@@ -391,8 +382,7 @@ public machine edge_is_recurrent_with_scratch(
     pending: @mutable [u64],
     visited: @mutable [u64]
 ) -> bool
-    requires edges_len <= edges.length
-{
+    requires edges_len <= edges.length {
     transition edges_len >= MAX_UNBOUNDED_INVOCATION_EDGES || pending.length == 0u64 || pending.length > MAX_UNBOUNDED_PENDING {
         true -> true,
         false -> {
@@ -408,8 +398,7 @@ public machine edge_is_recurrent(
     edges_len: u64,
     edge: InvocationEdgeRow
 ) -> bool
-    requires edges_len <= edges.length
-{
+    requires edges_len <= edges.length {
     mutable pending: [u64; 32];
     mutable visited: [u64; 32];
     edge_is_recurrent_with_scratch(edges, edges_len, edge, @mutable pending[..], @mutable visited[..])
@@ -429,8 +418,7 @@ machine has_uncovered_recurrent_edge_with_scratch_step(
     requires edge_cursor <= edges_len
     requires edges_len <= edges.length
     requires comps_len <= comps.length
-    terminates by edges_len - edge_cursor
-{
+    terminates by edges_len - edge_cursor {
     transition edge_cursor == edges_len {
         true -> false,
         false -> {
@@ -479,8 +467,7 @@ machine accumulate_one_machine_floor(
     headers_len: u64,
     acc_viols: u32
 ) -> u32
-    requires headers_len <= headers.length
-{
+    requires headers_len <= headers.length {
     let h: HeaderLookupResult = lookup_evaluation_header(headers, headers_len, machine_id, !is_supplied);
     transition h.status != HEADER_OK {
         true -> {
@@ -516,8 +503,7 @@ machine accumulate_machine_floor_step(
     requires machine_cursor <= machines_len
     requires machines_len <= machines.length
     requires headers_len <= headers.length
-    terminates by machines_len - machine_cursor
-{
+    terminates by machines_len - machine_cursor {
     transition machine_cursor == machines_len {
         true -> acc_viols,
         false -> {
@@ -545,8 +531,7 @@ machine accumulate_machine_floor_with_flags_step(
     requires machines_len <= machines.length
     requires machines_len <= supplied_flags.length
     requires headers_len <= headers.length
-    terminates by machines_len - machine_cursor
-{
+    terminates by machines_len - machine_cursor {
     transition machine_cursor == machines_len {
         true -> acc_viols,
         false -> {
@@ -585,8 +570,7 @@ public machine require_hermetic_evaluation_with_scratch(
     requires machines_len <= supplied_flags.length
     requires headers_len <= headers.length
     requires edges_len <= edges.length
-    requires comps_len <= comps.length
-{
+    requires comps_len <= comps.length {
     let base: u32 = accumulate_machine_floor_with_flags_step(closure_machines, 0u64, machines_len, supplied_flags, headers, headers_len, 0u32);
     let with_sel: u32 = or_if(base, has_selection_violation, FLOOR_VIOL_SELECTION);
     transition has_uncovered_recurrent_edge_with_scratch_step(edges, 0u64, edges_len, comps, comps_len, members, calls, pending, visited) {
@@ -616,8 +600,7 @@ public machine require_hermetic_evaluation(
     requires machines_len <= closure_machines.length
     requires headers_len <= headers.length
     requires edges_len <= edges.length
-    requires comps_len <= comps.length
-{
+    requires comps_len <= comps.length {
     mutable pending: [u64; 32];
     mutable visited: [u64; 32];
     let base: u32 = accumulate_machine_floor_step(closure_machines, 0u64, machines_len, supplied_mask, headers, headers_len, 0u32);

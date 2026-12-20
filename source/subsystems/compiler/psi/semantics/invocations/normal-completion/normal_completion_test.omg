@@ -8,8 +8,7 @@ public trait NormalCompletionTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -19,16 +18,14 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
 
 public machine test_return_carrier_and_uninhabited_exception()
     satisfies NormalCompletionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Exact match.
     let exact: |nc|::StructuralReturnDesc = |nc|::StructuralReturnDesc {
         result_type: 1u64,
@@ -92,8 +89,7 @@ public machine test_return_carrier_and_uninhabited_exception()
 
 public machine test_whole_discard_custody()
     satisfies NormalCompletionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Owned affine without linear claim -> OK.
     let ok_affine: |nc|::DiscardCustodyInput = |nc|::DiscardCustodyInput {
         has_source: true,

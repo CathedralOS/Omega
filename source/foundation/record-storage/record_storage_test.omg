@@ -26,8 +26,7 @@ public trait RecordStorageTests {
 public data RecordTestFn = machine(bufs: @mutable RecordTestBufs) crashes? Trap;
 
 public machine with_record_test_bufs<const Test: RecordTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: RecordTestBufs;
     Test(@mutable bufs);
 }
@@ -35,17 +34,17 @@ public machine with_record_test_bufs<const Test: RecordTestFn>()
 machine require_true(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition ok {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -54,8 +53,7 @@ public machine test_primitives_utf8_and_limits_roundtrip(
     bufs: @mutable RecordTestBufs
 )
     satisfies RecordStorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let limits: |lim|::RecordLimits = |lim|::record_limits_default();
     |wr|::rw_init(@mutable bufs.writer, limits);
 
@@ -123,8 +121,7 @@ public machine test_shared_identity_external_and_cycle_rejection(
     bufs: @mutable RecordTestBufs
 )
     satisfies RecordStorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let limits: |lim|::RecordLimits = |lim|::record_limits_default();
     let ext_type: u64 = 100u64;
     let ext_ptr: u64 = 0x1000u64;
@@ -167,8 +164,7 @@ public machine test_malformed_inputs_and_budgets_rejected(
     bufs: @mutable RecordTestBufs
 )
     satisfies RecordStorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let limits: |lim|::RecordLimits = |lim|::record_limits_default();
 
     // Allocation abuse: u64::MAX sequence length rejected.
@@ -232,8 +228,7 @@ public machine test_renumbering_generations_and_shared_budget(
     bufs: @mutable RecordTestBufs
 )
     satisfies RecordStorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let limits: |lim|::RecordLimits = |lim|::record_limits_default();
     |wr|::rw_init(@mutable bufs.writer, limits);
 
@@ -294,8 +289,7 @@ public machine test_values_codecs_and_canonical_order(
     bufs: @mutable RecordTestBufs
 )
     satisfies RecordStorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let limits: |lim|::RecordLimits = |lim|::record_limits_default();
     |wr|::rw_init(@mutable bufs.writer, limits);
 
@@ -487,8 +481,7 @@ public machine test_varint_wire_limits(
     bufs: @mutable RecordTestBufs
 )
     satisfies RecordStorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let limits: |lim|::RecordLimits = |lim|::record_limits_default();
     |wr|::rw_init(@mutable bufs.writer, limits);
     require_true(|wr|::rw_write_var_u64(@mutable bufs.writer, @mutable bufs.buf[..], 127).code == |lim|::REC_OK);
@@ -552,8 +545,7 @@ public machine test_wired_record_storage_entrypoints(
     bufs: @mutable RecordTestBufs
 )
     satisfies RecordStorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let lims: |lim|::RecordLimits = |entrypoints|::record_limits_default();
     |entrypoints|::rw_init(@mutable bufs.writer, lims);
     let r_ok: |lim|::RecordStatus = |entrypoints|::rr_init(@mutable bufs.reader, 16u64, lims);
@@ -567,8 +559,7 @@ public machine test_reader_and_writer_unbounded_slices(
     bufs: @mutable RecordTestBufs
 )
     satisfies RecordStorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let lims: |lim|::RecordLimits = |lim|::record_limits_default();
 
     // 1. Reader shared slots beyond RR_MAX_SHARED (64): 80 slots.
@@ -655,8 +646,7 @@ public machine test_reader_and_writer_unbounded_slices(
     )
         requires slots.length == 80u64 && i <= 80u64
         terminates by 80u64 - i
-        crashes? Trap
-    {
+        crashes? Trap {
         transition i < 80u64 {
             true -> {
                 let id: u64 = i + 1u64;
@@ -676,8 +666,7 @@ public machine test_reader_and_writer_unbounded_slices(
     )
         requires domains.length == 20u64 && entries.length == 80u64 && i <= 80u64
         terminates by 80u64 - i
-        crashes? Trap
-    {
+        crashes? Trap {
         transition i < 80u64 {
             true -> {
                 let rev: u64 = 79u64 - i;
@@ -699,8 +688,7 @@ public machine test_reader_and_writer_unbounded_slices(
     )
         requires keys.length == 80u64 && i <= 80u64
         terminates by 80u64 - i
-        crashes? Trap
-    {
+        crashes? Trap {
         transition i < 80u64 {
             true -> {
                 let res: |wr|::SharedIdentityResult = |entrypoints|::rw_shared_identity_slice(h, keys, 9u64, 5000u64 + i, 16u64);
@@ -716,8 +704,7 @@ public machine test_reader_and_writer_unbounded_slices(
         i: u64
     )
         requires out.length == 300u64 && i <= 300u64
-        terminates by 300u64 - i
-    {
+        terminates by 300u64 - i {
         transition i < 300u64 {
             true -> {
                 out[i] = (299u64 - i) as u32;
@@ -732,8 +719,7 @@ public machine test_shared_values_flat_table_rehash_and_reset(
     bufs: @mutable RecordTestBufs
 )
     satisfies RecordStorageTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let lims: |lim|::RecordLimits = |lim|::record_limits_default();
     mutable hdr: |wr|::RecordWriterHeader;
     |wr|::rw_init_header(@mutable hdr, lims);
@@ -787,8 +773,7 @@ public machine test_shared_values_flat_table_rehash_and_reset(
     )
         requires idx <= end_idx && end_idx <= 128u64
         terminates by end_idx - idx
-        crashes? Trap
-    {
+        crashes? Trap {
         transition idx < end_idx {
             false -> {},
             true -> {
@@ -807,8 +792,7 @@ public machine test_shared_values_flat_table_rehash_and_reset(
     )
         requires idx <= end_idx && end_idx <= 128u64
         terminates by end_idx - idx
-        crashes? Trap
-    {
+        crashes? Trap {
         transition idx < end_idx {
             false -> {},
             true -> {

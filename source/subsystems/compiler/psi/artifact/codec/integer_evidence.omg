@@ -89,6 +89,7 @@ machine tag(
         false -> {}
     };
 }
+
 machine count(
     writer: @mutable Payload,
     item_count: u32
@@ -100,6 +101,7 @@ machine count(
         false -> {}
     };
 }
+
 machine word(
     writer: @mutable Payload,
     item_count: u64
@@ -111,6 +113,7 @@ machine word(
         false -> {}
     };
 }
+
 machine short(
     writer: @mutable Payload,
     item_count: u16
@@ -560,8 +563,7 @@ public machine encode(
         index: u64
     ) -> bool
         requires index <= 3
-        terminates by 3 - index
-    {
+        terminates by 3 - index {
         let part: |goal|::ScalarClause = match index {
             0 -> goal_question.first,
             1 -> goal_question.positive,
@@ -923,8 +925,7 @@ machine operand_bounds(
     item_index: u32
 )
     requires item_index <= premise_count
-    terminates by premise_count - item_index
-{
+    terminates by premise_count - item_index {
     transition item_index < premise_count {
         false -> {},
         true -> {
@@ -1115,8 +1116,7 @@ machine affine_bound(
         offset_index: u32
     )
         requires offset_index <= size
-        terminates by size - offset_index
-    {
+        terminates by size - offset_index {
         transition offset_index < size {
             false -> {},
             true -> {
@@ -2082,8 +2082,7 @@ machine u64_le_less_at(
     shift: u64
 ) -> bool
     requires shift <= 64u64
-    terminates by 64u64 - shift
-{
+    terminates by 64u64 - shift {
     transition shift >= 64u64 {
         true -> false,
         false -> {
@@ -2148,8 +2147,7 @@ machine lex_compare_slices_at(
     index: u64
 ) -> i8
     requires index <= first.length, index <= second.length
-    terminates by first.length - index
-{
+    terminates by first.length - index {
     transition {
         index == first.length && index == second.length -> 0i8,
         index == first.length -> -1i8,
@@ -2171,8 +2169,7 @@ machine compare_prop_slots(
     left_slot: u64,
     right_slot: u64
 ) -> i8
-    requires left_slot < starts.length && left_slot < lengths.length && right_slot < starts.length && right_slot < lengths.length
-{
+    requires left_slot < starts.length && left_slot < lengths.length && right_slot < starts.length && right_slot < lengths.length {
     let left_start: u64 = starts[left_slot];
     let left_length: u64 = lengths[left_slot];
     let right_start: u64 = starts[right_slot];
@@ -2197,8 +2194,7 @@ machine encode_props_into_pool(
 ) -> bool
     requires props.length <= starts.length && props.length <= lengths.length && props.length <= order.length
     requires index <= props.length && pool_position <= pool.length
-    terminates by props.length - index
-{
+    terminates by props.length - index {
     transition index < props.length {
         false -> true,
         true -> {
@@ -2233,8 +2229,7 @@ machine classify_prop_order(
     index: u64
 ) -> u8
     requires item_count <= starts.length && item_count <= lengths.length && item_count <= order.length && item_count > 1u64 && index <= item_count - 1u64
-    terminates by item_count - 1u64 - index
-{
+    terminates by item_count - 1u64 - index {
     transition index < item_count - 1u64 {
         false -> PROP_ORDER_STRICTLY_ASCENDING,
         true -> {
@@ -2269,8 +2264,7 @@ machine sift_down_prop_order(
 )
     requires proposition_count <= starts.length && proposition_count <= lengths.length && proposition_count <= order.length
     requires heap_length <= proposition_count && root_index < heap_length
-    terminates by heap_length - root_index
-{
+    terminates by heap_length - root_index {
     let tail_count: u64 = heap_length - root_index;
     transition tail_count > root_index + 1u64 {
         true -> {
@@ -2313,8 +2307,7 @@ machine build_prop_heap(
     remaining: u64
 )
     requires proposition_count <= starts.length && proposition_count <= lengths.length && proposition_count <= order.length && remaining <= proposition_count
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         false -> {},
         true -> {
@@ -2334,8 +2327,7 @@ machine extract_prop_heap(
     heap_length: u64
 )
     requires proposition_count <= starts.length && proposition_count <= lengths.length && proposition_count <= order.length && heap_length <= proposition_count
-    terminates by heap_length
-{
+    terminates by heap_length {
     transition heap_length > 1u64 {
         false -> {},
         true -> {
@@ -2356,8 +2348,7 @@ machine sort_prop_order_heapsort(
     order: @mutable [u64],
     proposition_count: u64
 )
-    requires proposition_count <= starts.length && proposition_count <= lengths.length && proposition_count <= order.length
-{
+    requires proposition_count <= starts.length && proposition_count <= lengths.length && proposition_count <= order.length {
     match proposition_count <= 1u64 {
         true -> {},
         false -> {
@@ -2380,8 +2371,7 @@ machine has_duplicate_prop_order(
         && proposition_count <= order.length
         && proposition_count > 1u64
         && index <= proposition_count - 1u64
-    terminates by proposition_count - 1u64 - index
-{
+    terminates by proposition_count - 1u64 - index {
     transition index < proposition_count - 1u64 {
         false -> false,
         true -> {
@@ -2410,8 +2400,7 @@ machine write_sorted_props_slice_loop(
     index: u64
 ) -> |bytes|::WriteResult
     requires count <= starts.length && count <= lengths.length && count <= order.length && index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     transition index < count {
         false -> |bytes|::WriteResult { ok: true, next_pos: offset },
         true -> {
@@ -2539,8 +2528,7 @@ machine write_contract_ensures_loop(
     index: u64
 ) -> |bytes|::WriteResult
     requires index <= props.length && props.length <= 4294967295u64
-    terminates by props.length - index
-{
+    terminates by props.length - index {
     transition index == props.length {
         true -> |bytes|::WriteResult { ok: true, next_pos: offset },
         false -> {

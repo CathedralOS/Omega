@@ -39,8 +39,7 @@ machine contains_domain_loop(
 ) -> bool
     requires count <= values.length
     requires value_index <= count
-    terminates by count - value_index
-{
+    terminates by count - value_index {
     transition (value_index == count) {
         true -> false,
         false -> {
@@ -61,8 +60,7 @@ machine advance_right_sorted(
     requires right_len <= right.length
     requires right_index <= right_len
     ensures result <= right_len
-    terminates by right_len - right_index
-{
+    terminates by right_len - right_index {
     transition (right_index == right_len) {
         true -> right_index,
         false -> {
@@ -89,8 +87,7 @@ machine intersect_sorted_loop(
     requires left_write_index <= left_len
     requires right_index <= right_len
     ensures result <= left_len
-    terminates by left_len - left_read_index
-{
+    terminates by left_len - left_read_index {
     transition (left_read_index >= left_len || left_write_index >= left_len) {
         true -> left_write_index,
         false -> {
@@ -116,8 +113,7 @@ public machine intersect_sorted_u64(
 ) -> u64
     requires left_len <= left.length
     requires right_len <= right.length
-    ensures result <= left_len
-{
+    ensures result <= left_len {
     transition (left_len == 0u64 || right_len == 0u64) {
         true -> 0u64,
         false -> intersect_sorted_loop(left, left_len, right, right_len, 0u64, 0u64, 0u64)
@@ -131,8 +127,7 @@ machine clear_coverage_words(
 )
     requires word_index <= active_words
     requires active_words <= words.length
-    terminates by active_words - word_index
-{
+    terminates by active_words - word_index {
     transition (word_index == active_words) {
         true -> {},
         false -> {
@@ -155,8 +150,7 @@ machine scan_fixed_indices_loop(
     requires seen_words.length <= MAX_UNBOUNDED_SEEN_WORDS
     requires bit_capacity == seen_words.length * 64u64
     requires distinct_in_bounds_count <= bit_capacity
-    terminates by rows.length - row_index
-{
+    terminates by rows.length - row_index {
     transition (row_index == rows.length) {
         true -> FixedIndexScanSummary {
                 has_fixed_index: has_fixed_index,
@@ -224,8 +218,7 @@ machine domain_covers_all_indices_loop(
     requires array_length <= bit_capacity
     requires row_index <= rows.length
     requires covered_count <= array_length
-    terminates by rows.length - row_index
-{
+    terminates by rows.length - row_index {
     transition (covered_count >= array_length) {
         true -> true,
         false -> {
@@ -314,8 +307,7 @@ machine collect_for_index_loop(
     requires row_index <= rows.length
     requires count <= out.length
     ensures result <= out.length
-    terminates by rows.length - row_index
-{
+    terminates by rows.length - row_index {
     transition (row_index == rows.length) {
         true -> count,
         false -> {
@@ -355,8 +347,7 @@ machine retain_full_coverage_domains_loop(
     requires read_index <= count
     requires write_index <= count
     ensures result <= out.length
-    terminates by count - read_index
-{
+    terminates by count - read_index {
     transition (read_index >= count || write_index >= count) {
         true -> write_index,
         false -> {
@@ -393,8 +384,7 @@ machine collect_all_elements_loop(
     requires row_index <= rows.length
     requires count <= out.length
     ensures result <= out.length
-    terminates by rows.length - row_index
-{
+    terminates by rows.length - row_index {
     transition (row_index == rows.length) {
         true -> count,
         false -> {
@@ -420,8 +410,7 @@ machine has_any_fixed_index_loop(
     row_index: u64
 ) -> bool
     requires row_index <= rows.length
-    terminates by rows.length - row_index
-{
+    terminates by rows.length - row_index {
     transition (row_index == rows.length) {
         true -> false,
         false -> {
@@ -445,8 +434,7 @@ public machine select_element_memberships_with_scratch(
     out: @mutable [u64],
     seen_words: @mutable [u64]
 ) -> IncomingSelectResult
-    ensures result.qual_count <= out.length
-{
+    ensures result.qual_count <= out.length {
     transition (actual_element != requested_element) {
         true -> IncomingSelectResult {
                 valid: false,
@@ -580,8 +568,7 @@ public machine select_element_memberships(
     projected: @[ProjectedQualRow],
     out: @mutable [u64]
 ) -> IncomingSelectResult
-    ensures result.qual_count <= out.length
-{
+    ensures result.qual_count <= out.length {
     mutable seen_words: [u64; 64];
     select_element_memberships_with_scratch(carrier_shape, actual_element, requested_element, array_length, projected, out, @mutable seen_words[..])
 }

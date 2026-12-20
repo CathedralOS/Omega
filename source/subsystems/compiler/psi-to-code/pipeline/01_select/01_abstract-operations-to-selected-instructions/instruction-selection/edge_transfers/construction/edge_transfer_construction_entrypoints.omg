@@ -16,7 +16,6 @@ public machine edge_transfer_scalar_branch_targets(
     term: |ir|::AbstractTerminatorEntry,
     slot: u64
 ) -> |ir|::AbstractTerminatorEntry
-    requires slot < |selected|::MAX_SELECTED_BLOCKS
-{
+    requires slot < |selected|::MAX_SELECTED_BLOCKS {
     |sb|::branch_targets(term, slot)
 }

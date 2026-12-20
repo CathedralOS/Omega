@@ -118,8 +118,7 @@ machine contains_u64_loop(
 ) -> bool
     requires count <= items.length
     requires pos <= count
-    terminates by count - pos
-{
+    terminates by count - pos {
     match pos >= count {
         true -> false,
         false ->
@@ -143,8 +142,7 @@ machine validate_designated_loop(
     requires attached_count <= attached.length
     requires pos <= input_count
     requires seen_len <= seen.length
-    terminates by input_count - pos
-{
+    terminates by input_count - pos {
     match pos >= input_count {
         true -> DESIG_OK,
         false -> {
@@ -186,8 +184,7 @@ public machine validate_designated_inputs(
     seen: @mutable [u64]
 ) -> u64
     requires input_count <= inputs.length
-    requires attached_count <= attached.length
-{
+    requires attached_count <= attached.length {
     match !request_matches || !owner_matches {
         true -> DESIG_BAD_REQUEST_OR_OWNER,
         false ->
@@ -238,8 +235,7 @@ machine bsearch_sorted_u64_loop(
 ) -> bool
     requires low <= high
     requires high <= items.length
-    terminates by high - low
-{
+    terminates by high - low {
     match low >= high {
         true -> false,
         false -> {
@@ -275,8 +271,7 @@ machine applied_domain_has_ok_theory_loop(
 ) -> bool
     requires count <= applied.length
     requires pos <= count
-    terminates by count - pos
-{
+    terminates by count - pos {
     match pos >= count {
         true -> false,
         false -> {
@@ -304,8 +299,7 @@ public machine proof_fact_owned_by_template_domain(
 ) -> bool
     requires domain_fact_count <= domain_facts.length
     requires template_count <= template_requirements.length
-    requires applied_count <= applied_domains.length
-{
+    requires applied_count <= applied_domains.length {
     match contains_u64_loop(domain_facts, domain_fact_count, fact_id, 0u64) {
         false -> false,
         true ->
@@ -329,8 +323,7 @@ machine all_have_spans_loop(
 ) -> bool
     requires count <= contracts.length
     requires pos <= count
-    terminates by count - pos
-{
+    terminates by count - pos {
     match pos >= count {
         true -> true,
         false ->
@@ -349,8 +342,7 @@ machine carried_contains_contract_loop(
 ) -> bool
     requires carried_count <= carried.length
     requires pos <= carried_count
-    terminates by carried_count - pos
-{
+    terminates by carried_count - pos {
     match pos >= carried_count {
         true -> false,
         false -> {
@@ -373,8 +365,7 @@ machine all_contracts_carried_loop(
     requires ref_count <= refinement.length
     requires carried_count <= carried.length
     requires pos <= ref_count
-    terminates by ref_count - pos
-{
+    terminates by ref_count - pos {
     match pos >= ref_count {
         true -> true,
         false ->
@@ -393,8 +384,7 @@ public machine refinement_carried_by_view(
     carried_count: u64
 ) -> bool
     requires ref_count <= refinement.length
-    requires carried_count <= carried.length
-{
+    requires carried_count <= carried.length {
     match same_symbol || ref_count == 0u64 {
         true -> false,
         false ->

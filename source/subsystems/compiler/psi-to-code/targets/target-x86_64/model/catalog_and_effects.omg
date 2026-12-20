@@ -422,8 +422,7 @@ machine fixed_op(
 public machine packed_clobber_unit_count(
     clob_set: u8
 ) -> u64
-    ensures result <= 16u64
-{
+    ensures result <= 16u64 {
     match clob_set {
         0u8 -> 0u64,
         1u8 -> 4u64,
@@ -451,8 +450,7 @@ machine write_xmm_range_units(
     xmm_count: u64
 )
     requires xmm_index <= xmm_count && xmm_count <= 8u64 && base <= 1000000008u64 && base + xmm_count <= unit_pool.length
-    terminates by xmm_count - xmm_index
-{
+    terminates by xmm_count - xmm_index {
     transition xmm_index < xmm_count {
         true -> {
             unit_pool[base + xmm_index] = (64u64 + xmm_index * 2u64) as u16;
@@ -470,8 +468,7 @@ machine write_ymm_range_units(
     ymm_count: u64
 )
     requires ymm_index <= ymm_count && ymm_count <= 8u64 && base <= 1000000008u64 && base + ymm_count * 2u64 <= unit_pool.length
-    terminates by ymm_count - ymm_index
-{
+    terminates by ymm_count - ymm_index {
     transition ymm_index < ymm_count {
         true -> {
             let dst: u64 = base + ymm_index * 2u64;
@@ -495,8 +492,7 @@ machine write_packed_clobbers(
     clob_set: u8
 ) -> u64
     requires clob_set <= PACKED_CLOB_YMM0123 && base <= 1000000000u64 && base + 16u64 <= unit_pool.length
-    ensures result >= base && result <= base + 16u64
-{
+    ensures result >= base && result <= base + 16u64 {
     match clob_set {
         0u8 -> base,
         1u8 -> {
@@ -580,8 +576,7 @@ machine write_packed_clobbers(
 public machine packed_reg_shape_operand_count(
     shape: u8
 ) -> u64
-    ensures result >= 1u64 && result <= 6u64
-{
+    ensures result >= 1u64 && result <= 6u64 {
     match shape {
         0u8 -> 1u64,
         1u8 -> 2u64,
@@ -657,8 +652,7 @@ public machine append_packed_lane_row(
             && op_s <= 1000000000u64
             && u_s <= 1000000000u64
             && operands <= 16u64
-            && inputs <= operands
-    {
+            && inputs <= operands {
         let op_e: u64 = op_s + operands;
         transition op_e <= op_pool.length && u_s + 16u64 <= unit_pool.length {
             true -> {
@@ -691,8 +685,7 @@ public machine append_packed_lane_row(
         inputs: u64
     )
         requires operand_index <= operands && operands <= 16u64 && inputs <= operands && base <= 1000000000u64 && base + operands <= op_pool.length
-        terminates by operands - operand_index
-    {
+        terminates by operands - operand_index {
         transition operand_index < operands {
             true -> {
                 let acc: u8 = match operand_index < inputs {
@@ -743,8 +736,7 @@ public machine append_packed_reg_row(
             && row_i < rows.length
             && row_i <= 65535u64
             && op_s <= 1000000000u64
-            && u_s <= 1000000000u64
-    {
+            && u_s <= 1000000000u64 {
         let n_ops: u64 = packed_reg_shape_operand_count(shape);
         let op_e: u64 = op_s + n_ops;
         transition op_s + 6u64 <= op_pool.length && u_s + 16u64 <= unit_pool.length {
@@ -775,8 +767,7 @@ public machine append_packed_reg_row(
         b: u64,
         shape: u8
     )
-        requires b <= 1000000000u64 && b + 6u64 <= op_pool.length
-    {
+        requires b <= 1000000000u64 && b + 6u64 <= op_pool.length {
         let u: u8 = |cc|::OP_ACCESS_USE;
         let d: u8 = |cc|::OP_ACCESS_DEF;
         let g: u16 = |pm|::CLASS_GPR64;
@@ -964,8 +955,7 @@ public machine append_vzeroupper_row(
         op_s: u64,
         u_s: u64
     ) -> |ck|::CallRowPoolCursor
-        requires row_i < rows.length && row_i <= 65535u64 && u_s <= 1000000000u64
-    {
+        requires row_i < rows.length && row_i <= 65535u64 && u_s <= 1000000000u64 {
         transition u_s + 16u64 <= unit_pool.length {
             true -> {
                 write_ymm_high(unit_pool, u_s, 0u64);
@@ -994,8 +984,7 @@ public machine append_vzeroupper_row(
         reg_index: u64
     )
         requires reg_index <= 16u64 && base <= 1000000000u64 && base + 16u64 <= unit_pool.length
-        terminates by 16u64 - reg_index
-    {
+        terminates by 16u64 - reg_index {
         transition reg_index < 16u64 {
             true -> {
                 unit_pool[base + reg_index] = (65u64 + reg_index * 2u64) as u16;
@@ -1011,8 +1000,7 @@ public machine append_vzeroupper_row(
 machine core_op_shape_count(
     op_shape: u8
 ) -> u64
-    ensures result <= 4u64
-{
+    ensures result <= 4u64 {
     match op_shape {
         0u8 -> 0u64,
         1u8 -> 1u64,
@@ -1071,8 +1059,7 @@ public machine append_core_instruction_row(
             && row_i < rows.length
             && row_i <= 65535u64
             && op_s <= 1000000000u64
-            && u_s <= 1000000000u64
-    {
+            && u_s <= 1000000000u64 {
         let n_ops: u64 = core_op_shape_count(op_shape);
         let op_e: u64 = op_s + n_ops;
         transition op_s + 4u64 <= op_pool.length && u_s + 32u64 <= unit_pool.length {
@@ -1105,8 +1092,7 @@ public machine append_core_instruction_row(
         b: u64,
         op_shape: u8
     )
-        requires b <= 1000000000u64 && b + 4u64 <= op_pool.length
-    {
+        requires b <= 1000000000u64 && b + 4u64 <= op_pool.length {
         let u: u8 = |cc|::OP_ACCESS_USE;
         let d: u8 = |cc|::OP_ACCESS_DEF;
         let g: u16 = |pm|::CLASS_GPR64;
@@ -1184,8 +1170,7 @@ public machine append_core_instruction_row(
         imp_tag: u8
     ) -> u64
         requires b <= 1000000000u64 && b + 8u64 <= unit_pool.length
-        ensures result >= b && result <= b + 5u64
-    {
+        ensures result >= b && result <= b + 5u64 {
         match imp_tag {
             2u8 -> {
                 unit_pool[b] = |fe|::UNIT_CONDITION_FLAGS;
@@ -1241,8 +1226,7 @@ public machine append_core_instruction_row(
         imp_tag: u8
     ) -> u64
         requires b <= 1000000005u64 && b + 8u64 <= unit_pool.length
-        ensures result >= b && result <= b + 5u64
-    {
+        ensures result >= b && result <= b + 5u64 {
         match imp_tag {
             1u8 -> {
                 unit_pool[b] = |fe|::UNIT_CONDITION_FLAGS;
@@ -1282,8 +1266,7 @@ public machine append_core_instruction_row(
         clob_tag: u8
     ) -> u64
         requires b <= 1000000010u64 && b + 16u64 <= unit_pool.length
-        ensures result >= b && result <= b + 16u64
-    {
+        ensures result >= b && result <= b + 16u64 {
         match clob_tag {
             1u8 -> {
                 unit_pool[b] = |fe|::UNIT_CONDITION_FLAGS;
@@ -2258,8 +2241,7 @@ public machine x86_64_normalized_foreign_call_decl(
         fail: X86ScalarCallDecl
     ) -> X86ScalarCallDecl
         requires callback_index <= callbacks.length
-        terminates by callbacks.length - callback_index
-    {
+        terminates by callbacks.length - callback_index {
         transition callback_index < callbacks.length {
             true -> {
                 let cb: ForeignCallbackSpec = callbacks[callback_index];

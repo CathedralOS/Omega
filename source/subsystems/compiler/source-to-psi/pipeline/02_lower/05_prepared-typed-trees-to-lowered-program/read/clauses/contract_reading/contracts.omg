@@ -65,8 +65,7 @@ public machine push_prop(
     requires nodes.length > 0u64
     requires cur_len <= nodes.length
     ensures result.len <= nodes.length
-    ensures result.id < nodes.length
-{
+    ensures result.id < nodes.length {
     match cur_len < nodes.length {
         false -> PropInsertResult { ok: false, id: 0u64, len: cur_len },
         true -> {
@@ -82,8 +81,7 @@ public machine props_equal(
     a: u64,
     b: u64
 ) -> bool
-    requires len <= nodes.length
-{
+    requires len <= nodes.length {
     match a == b {
         true -> true,
         false ->
@@ -107,8 +105,7 @@ public machine negated_prop(
     requires nodes.length > 0u64
     requires cur_len <= nodes.length
     ensures result.len <= nodes.length
-    ensures result.id < nodes.length
-{
+    ensures result.id < nodes.length {
     match prop_id < cur_len {
         false -> PropInsertResult { ok: false, id: 0u64, len: cur_len },
         true -> {
@@ -205,8 +202,7 @@ public machine compare_conditions(
     requires nodes.length > 0u64
     requires cur_len <= nodes.length
     ensures result.len <= nodes.length
-    ensures result.id < nodes.length
-{
+    ensures result.id < nodes.length {
     match props_equal(@nodes[..], cur_len, left, right) {
         true -> {
             let refl: PropInsertResult = push_prop(nodes, cur_len, PropNode { kind: PROP_IMPLICATION, left: left, right: right });
@@ -334,8 +330,7 @@ machine count_places_loop(
     requires idx <= limit
     requires acc <= idx
     ensures result <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     match idx < limit {
         false -> acc,
         true -> {

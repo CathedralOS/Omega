@@ -10,8 +10,7 @@ public data OriginsInterruptsAndBorrowsTestFn = machine() crashes? Trap reaches 
 
 public machine run_origins_interrupts_and_borrows_test<const Test: OriginsInterruptsAndBorrowsTestFn>()
     crashes? Trap
-    reaches none
-{
+    reaches none {
     Test();
 }
 
@@ -19,20 +18,19 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    reaches none
-{
+    reaches none {
     transition cond {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass()
-        reaches none
-    {
+        reaches none {
     }
+
     machine fail()
         crashes? Trap
-        reaches none
-    {
+        reaches none {
         crash Trap;
     }
 }
@@ -40,8 +38,7 @@ machine require_true(
 public machine test_origins_and_interrupt_authorization()
     satisfies OriginsInterruptsAndBorrowsTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     // Qualified numeric ops: empty fast path passes, qualified exact match passes,
     // mismatch or duplicate boundary declaration fails closed (supports >16 entries via slices).
     mutable ops: [|oib|::FloatOpRow; 18];
@@ -172,8 +169,7 @@ public machine test_origins_and_interrupt_authorization()
 public machine test_aggregate_borrows_concat_and_selected_calls()
     satisfies OriginsInterruptsAndBorrowsTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     // Aggregate borrow routing: borrowed ingress -> storage_arg, owned home -> owned_home,
     // owned ingress -> owned_ingress, invalid ingress tag or mismatched access -> invalid.
     mutable ab: |oib|::AggregateBorrowSpec;
@@ -242,8 +238,7 @@ public machine test_aggregate_borrows_concat_and_selected_calls()
 public machine test_presorted_bsearch_and_fail_closed()
     satisfies OriginsInterruptsAndBorrowsTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     // Sorted boundary decls (positive) + duplicate boundary refusal + unsorted refusal.
     mutable decls: [|oib|::BoundaryDeclRow; 3] = [
         |oib|::BoundaryDeclRow {

@@ -10,8 +10,7 @@ public trait Stage05ExpressionBinaryAndErasedTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -22,8 +21,7 @@ machine assert_true(
 
 public machine test_binary_selection_policies_and_comparisons()
     satisfies Stage05ExpressionBinaryAndErasedTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let u32_plain: |bin|::OperandType = |bin|::OperandType {
         present: true,
         is_scalar: true,
@@ -85,8 +83,7 @@ public machine test_binary_selection_policies_and_comparisons()
 
 public machine test_address_arithmetic_and_operand_hints()
     satisfies Stage05ExpressionBinaryAndErasedTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|bin|::arithmetic_operand_hint(|bin|::OP_ADD, |bin|::SCALAR_ADDR, |bin|::SCALAR_NONE, true) == |bin|::SCALAR_U64);
     assert_true(|bin|::arithmetic_operand_hint(|bin|::OP_SUB, |bin|::SCALAR_ADDR, |bin|::SCALAR_NONE, false) == |bin|::SCALAR_ADDR);
     assert_true(|bin|::arithmetic_operand_hint(|bin|::OP_MUL, |bin|::SCALAR_U32, |bin|::SCALAR_U64, true) == |bin|::SCALAR_U32);
@@ -116,8 +113,7 @@ public machine test_address_arithmetic_and_operand_hints()
 
 public machine test_slot_lookup_reverse_and_missing_classification()
     satisfies Stage05ExpressionBinaryAndErasedTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Shadowed symbol 10 at indices 0 and 2 -> reverse lookup finds index 2.
     let slots: [|expr|::ExprSlot; 3] = [
         |expr|::ExprSlot {
@@ -165,8 +161,7 @@ public machine test_slot_lookup_reverse_and_missing_classification()
 
 public machine test_erased_term_formation_and_single_anonymous_dispatch()
     satisfies Stage05ExpressionBinaryAndErasedTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Terms: 0=Value, 1=IntLit, 2=PartialOp, 3=DeclApp(0, 1), 4=DeclApp(3, 2).
     let terms: [|expr|::ScalarTermNode; 5] = [
         |expr|::ScalarTermNode { kind: |expr|::TERM_VALUE, args_start: 0u64, args_len: 0u64 },
@@ -226,8 +221,7 @@ public machine test_erased_term_formation_and_single_anonymous_dispatch()
 
 public machine test_wired_all_expression_binary_and_erased_entrypoints()
     satisfies Stage05ExpressionBinaryAndErasedTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // binary.omg through facade
     assert_true(|ep|::arithmetic_operand_hint(|bin|::OP_ADD, |bin|::SCALAR_ADDR, |bin|::SCALAR_NONE, false) == |bin|::SCALAR_U64);
     assert_true(|ep|::arithmetic_operand_hint(|bin|::OP_SUB, |bin|::SCALAR_ADDR, |bin|::SCALAR_NONE, false) == |bin|::SCALAR_ADDR);
@@ -244,8 +238,7 @@ machine init_wide_100_arg_terms(
     idx: u64
 )
     requires terms.length == 101u64 && arg_idx.length == 100u64 && idx <= 100u64
-    terminates by 100u64 - idx
-{
+    terminates by 100u64 - idx {
     transition idx < 100u64 {
         false -> {},
         true -> {
@@ -262,8 +255,7 @@ machine init_deep_80_binary_terms(
     idx: u64
 )
     requires terms.length == 161u64 && arg_idx.length == 160u64 && idx <= 80u64
-    terminates by 80u64 - idx
-{
+    terminates by 80u64 - idx {
     transition idx < 80u64 {
         false -> {},
         true -> {
@@ -282,8 +274,7 @@ machine init_deep_80_binary_terms(
 
 public machine test_erased_term_operands_unbounded_stack_and_fail_closed()
     satisfies Stage05ExpressionBinaryAndErasedTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 100-argument DeclApp (> old 64-element stack cap).
     mutable wide_terms: [|expr|::ScalarTermNode; 101];
     mutable wide_args: [u64; 100];

@@ -15,8 +15,7 @@ public machine hash_span_key(
     span_len: u64,
     parent_decl: u32
 ) -> u64
-    requires span_len <= source_pool.length && span_start <= source_pool.length - span_len
-{
+    requires span_len <= source_pool.length && span_start <= source_pool.length - span_len {
     |fnv_ht|::fnv_hash_span_key(source_pool, span_start, span_len, parent_decl)
 }
 

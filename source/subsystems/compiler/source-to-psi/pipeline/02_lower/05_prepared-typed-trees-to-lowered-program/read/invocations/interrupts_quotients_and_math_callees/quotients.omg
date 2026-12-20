@@ -90,8 +90,7 @@ machine check_equivalence_loop(
     slot: u64
 ) -> u64
     requires slot <= 4u64
-    terminates by 4u64 - slot
-{
+    terminates by 4u64 - slot {
     match slot < 4u64 && slot < rows.length {
         false -> 0u64,
         true -> {

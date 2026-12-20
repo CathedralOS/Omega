@@ -10,8 +10,7 @@ public data ArtifactEmissionAndIdentityTestFn = machine() crashes? Trap reaches 
 
 public machine run_artifact_emission_and_identity_test<const Test: ArtifactEmissionAndIdentityTestFn>()
     crashes? Trap
-    reaches none
-{
+    reaches none {
     Test();
 }
 
@@ -19,20 +18,19 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    reaches none
-{
+    reaches none {
     transition cond {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass()
-        reaches none
-    {
+        reaches none {
     }
+
     machine fail()
         crashes? Trap
-        reaches none
-    {
+        reaches none {
         crash Trap;
     }
 }
@@ -40,8 +38,7 @@ machine require_true(
 public machine test_coverage_and_external_requirements()
     satisfies ArtifactEmissionAndIdentityTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     // Boundary application coverage: single-pass unique rejoin, missing op, duplicate op, missing coverage.
     let ref_targets: [u64; 3] = [10u64, 25u64, 40u64];
     let good_ops: [u64; 5] = [5u64, 40u64, 10u64, 99u64, 25u64];
@@ -185,8 +182,7 @@ public machine test_coverage_and_external_requirements()
 public machine test_retained_validation_fma_and_identity_tags()
     satisfies ArtifactEmissionAndIdentityTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     let ok_spec: |aeai|::RetainedValidationSpec = |aeai|::RetainedValidationSpec {
         manifest_semantic: 42u64,
         object_psi: 42u64,

@@ -16,8 +16,7 @@ machine assert_check(
     cond: bool
 )
     ensures cond
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         _ -> {
@@ -29,8 +28,7 @@ machine assert_check(
 // Mirrors `only_binders_introduced_during_inference_receive_scope_keys` 1:1.
 public machine test_initial_bindings_and_scope_trie_sharing()
     satisfies InferredTypesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable storage: InferredTypesTestBufs;
     let bufs: @mutable InferredTypesTestBufs = @mutable storage;
     let two: |it|::GenHandle = |it|::GenHandle { index: 1u32, generation: 1u32 };
@@ -65,8 +63,7 @@ public machine test_initial_bindings_and_scope_trie_sharing()
 // Tests prefix vs dense scope_zero, generation mismatch rejection, scoped isolation, and clear_scoped.
 public machine test_prefix_dense_generation_and_clear_scoped()
     satisfies InferredTypesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable storage: InferredTypesTestBufs;
     let bufs: @mutable InferredTypesTestBufs = @mutable storage;
     let base_term: |it|::GenHandle = |it|::GenHandle { index: 5u32, generation: 1u32 };
@@ -109,8 +106,7 @@ machine fill_bindings(
     idx: u64
 )
     requires count <= bindings.length && count <= 100000u64 && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             bindings[idx] = |it|::GenHandle { index: (idx + 1u64) as u32, generation: 1u32 };
@@ -130,8 +126,7 @@ machine insert_prefix_range(
 )
     requires idx <= count && count <= 100000u32
     terminates by count - idx
-    crashes? Trap
-{
+    crashes? Trap {
     transition idx < count {
         true -> {
             let term: |it|::GenHandle = |it|::GenHandle { index: idx, generation: 1u32 };
@@ -154,8 +149,7 @@ machine insert_dense_range(
 )
     requires offset <= count && base_len <= 100000u32 && count <= 100000u32
     terminates by count - offset
-    crashes? Trap
-{
+    crashes? Trap {
     transition offset < count {
         true -> {
             let slot_idx: u32 = offset + 1u32;
@@ -179,8 +173,7 @@ machine insert_scoped_range(
 )
     requires idx <= count && count <= 100000u32
     terminates by count - idx
-    crashes? Trap
-{
+    crashes? Trap {
     transition idx < count {
         true -> {
             let term: |it|::GenHandle = |it|::GenHandle { index: idx + 500u32, generation: 2u32 };
@@ -197,8 +190,7 @@ machine insert_scoped_range(
 // `IT_MAX_PREFIX_ZERO = 32`, `IT_MAX_SCOPE_ZERO = 64`, `IT_MAX_SCOPED_TYPES = 64`.
 public machine test_slice_tables_beyond_legacy_caps()
     satisfies InferredTypesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable storage: InferredTypesTestBufs;
     let bufs: @mutable InferredTypesTestBufs = @mutable storage;
     mutable header: |it|::InferredTypesHeader;

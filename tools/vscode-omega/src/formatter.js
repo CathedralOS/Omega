@@ -709,8 +709,8 @@ function needsSpace(prev, curr) {
   // Member access `.` and ranges `..` / `..=` never have surrounding spaces.
   if (p === '.' || c === '.' || p === '..' || c === '..' || p === '..=' || c === '..=') return false;
 
-  // Borrow `@` attaches directly to its target (`@x`, `@mutable x`, `@'a T`, `@[u8]`, `@|a|::T`).
-  if (p === '@') return false;
+  // Borrow `@` and dereference `$` attach directly to their target (`@x`, `$view`, `@mutable x`, `@'a T`, `@[u8]`, `@|a|::T`).
+  if (p === '@' || p === '$') return false;
 
   // Postfix `as` cast entry signs (`+Wrapping`, `-Km`, `=Valid`) attach to their
   // domain path, except before `|alias|::...` where `+ |a|::D` and `- |a|::D`

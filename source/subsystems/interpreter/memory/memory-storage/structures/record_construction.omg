@@ -134,8 +134,7 @@ machine bsearch_transported_claims_step(
     span: u64
 ) -> ClaimLookupOutcome
     requires limit_idx <= transported.length && low_idx <= limit_idx && span <= limit_idx - low_idx
-    terminates by span
-{
+    terminates by span {
     match span == 0u64 {
         true -> ClaimLookupOutcome { found: false, index: 0u64 },
         false -> {
@@ -196,8 +195,7 @@ machine claims_strictly_increasing_step(
     idx: u64
 ) -> bool
     requires idx <= transported.length
-    terminates by transported.length - idx
-{
+    terminates by transported.length - idx {
     match transported.length == 0u64 || idx >= transported.length - 1u64 {
         true -> true,
         false ->
@@ -215,8 +213,7 @@ machine bound_contains_id_step(
     idx: u64
 ) -> bool
     requires count <= bound.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx == count {
         true -> false,
         false ->
@@ -243,8 +240,7 @@ machine bind_claims_loop(
         && idx <= result_claims.length
         && remaining_transported <= transported.length
         && bound_count <= out_bound.length
-    terminates by result_claims.length - idx
-{
+    terminates by result_claims.length - idx {
     match idx == result_claims.length {
         true ->
             match remaining_transported == 0u64 {
@@ -338,8 +334,7 @@ machine clear_consumed_scratch(
     claim_cursor: u64
 )
     requires claim_count <= consumed_scratch.length && claim_cursor <= claim_count
-    terminates by claim_count - claim_cursor
-{
+    terminates by claim_count - claim_cursor {
     transition claim_cursor < claim_count {
         true -> {
             consumed_scratch[claim_cursor] = false;
@@ -651,8 +646,7 @@ machine relocated_atom_at(
     src_len: u32,
     pos: u32
 ) -> |sstor|::SegAtom
-    requires src_len <= 3u32 && pos <= 2u32
-{
+    requires src_len <= 3u32 && pos <= 2u32 {
     match pos < dest.len {
         true -> |sstor|::seg_atom_at(dest, pos),
         false -> |sstor|::seg_atom_at(home, src_len + (pos - dest.len))

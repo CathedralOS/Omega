@@ -75,8 +75,7 @@ machine binary_search_pending_loop(
 ) -> u32
     requires low_index <= entries.length
     requires remaining_span <= entries.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     match remaining_span == 0u64 {
         true -> PENDING_NOT_FOUND,
         false -> {
@@ -114,8 +113,7 @@ machine clear_u8_slice(
     index: u64
 ) -> u64
     requires index <= buf.length
-    terminates by buf.length - index
-{
+    terminates by buf.length - index {
     match index < buf.length {
         false -> index,
         true -> {
@@ -168,8 +166,7 @@ machine propagate_callable_loop(
     count: u32
 ) -> u32
     requires index <= machines.length
-    terminates by machines.length - index
-{
+    terminates by machines.length - index {
     match index < machines.length {
         false -> count,
         true -> {
@@ -244,8 +241,7 @@ machine find_symbol_in_pending(
     index: u64
 ) -> u64
     requires index <= pending_symbols.length
-    terminates by pending_symbols.length - index
-{
+    terminates by pending_symbols.length - index {
     match index < pending_symbols.length {
         false -> pending_symbols.length,
         true ->
@@ -270,8 +266,7 @@ machine mark_selected_pending_loop(
     taken_count: u32
 ) -> MarkSelectedResult
     requires index <= selected_symbols.length
-    terminates by selected_symbols.length - index
-{
+    terminates by selected_symbols.length - index {
     match index < selected_symbols.length {
         false -> MarkSelectedResult { ok: true, taken_count: taken_count },
         true -> {
@@ -305,8 +300,7 @@ machine collect_remaining_pending_loop(
     written: u32
 ) -> u32
     requires index <= pending_symbols.length
-    terminates by pending_symbols.length - index
-{
+    terminates by pending_symbols.length - index {
     match index < pending_symbols.length {
         false -> written,
         true -> {

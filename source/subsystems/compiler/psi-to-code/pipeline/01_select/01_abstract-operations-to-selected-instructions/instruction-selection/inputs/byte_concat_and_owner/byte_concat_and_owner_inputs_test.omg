@@ -10,16 +10,14 @@ public trait ByteConcatAndOwnerInputsTests {
 public data ByteConcatAndOwnerInputsTestFn = machine() crashes? Trap;
 
 public machine run_byte_concat_and_owner_inputs_test<const Test: ByteConcatAndOwnerInputsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -30,8 +28,7 @@ machine assert_true(
 
 public machine test_byte_concat_owner_type_and_capacity()
     satisfies ByteConcatAndOwnerInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let is_bounded: [bool; 4] = [false, true, false, true];
     let ops: [|bc|::ByteOwnerOpResult; 2] = [
         |bc|::ByteOwnerOpResult {
@@ -128,8 +125,7 @@ public machine test_byte_concat_owner_type_and_capacity()
 
 public machine test_byte_owner_view_header_and_sources()
     satisfies ByteConcatAndOwnerInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let hdr_ok: |bc|::ByteOwnerViewHeaderSpec = |bc|::ByteOwnerViewHeaderSpec {
         use_cut_found: true,
         semantic_access: |bc|::ACCESS_SHARED_BORROW,
@@ -203,8 +199,7 @@ public machine test_byte_owner_view_header_and_sources()
 
 public machine test_established_view_access_descriptor_and_accepts()
     satisfies ByteConcatAndOwnerInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // supplies & reference-chain authority narrowing & ceiling checks.
     assert_true(|ev|::supplies(|ev|::ACCESS_OWNED, |ev|::ACCESS_MUTABLE_BORROW));
     assert_true(|ev|::supplies(|ev|::ACCESS_MUTABLE_BORROW, |ev|::ACCESS_SHARED_BORROW));
@@ -509,8 +504,7 @@ public machine test_established_view_access_descriptor_and_accepts()
 
 public machine test_wired_all_byte_concat_and_owner_entrypoints()
     satisfies ByteConcatAndOwnerInputsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable op: |bc|::ConcatOperandSpec;
     let res: |bc|::ConcatCapacityResult = |entry|::byte_concat_validate_concatenation_capacity(true, true, false, true, true, 16u64, 1u64, op, op);
     assert_true(!res.valid);

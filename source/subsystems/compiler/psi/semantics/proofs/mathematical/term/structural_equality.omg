@@ -38,8 +38,7 @@ machine effective_term_len(
     terms: @[|tw|::TermNode],
     term_len: u32
 ) -> u64
-    ensures result <= terms.length
-{
+    ensures result <= terms.length {
     let n: u64 = term_len as u64;
     match n <= terms.length {
         true -> n,
@@ -54,8 +53,7 @@ machine complete_contains_pair(
     right: u32,
     depth: u32
 ) -> bool
-    requires len <= complete.length
-{
+    requires len <= complete.length {
     scan(complete, len, left, right, depth, 0u64)
 
     machine scan(
@@ -67,8 +65,7 @@ machine complete_contains_pair(
         entry_index: u64
     ) -> bool
         requires len <= complete.length && entry_index <= len
-        terminates by len - entry_index
-    {
+        terminates by len - entry_index {
         transition entry_index < len {
             true -> {
                 let entry: ShiftedKey = complete[entry_index];
@@ -88,8 +85,7 @@ machine active_contains_pair(
     left: u32,
     right: u32
 ) -> bool
-    requires len <= active.length
-{
+    requires len <= active.length {
     scan(active, len, left, right, 0u64)
 
     machine scan(
@@ -100,8 +96,7 @@ machine active_contains_pair(
         entry_index: u64
     ) -> bool
         requires len <= active.length && entry_index <= len
-        terminates by len - entry_index
-    {
+        terminates by len - entry_index {
         transition entry_index < len {
             true -> {
                 let entry: PairKey = active[entry_index];
@@ -226,8 +221,7 @@ public machine seq_structurally_equal_dag_slice(
         remaining_steps: u64
     ) -> bool
         requires eff <= terms.length && pending_len <= pending.length && complete_len <= complete.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition remaining_steps == 0u64 {
             true -> false,
             _ -> {
@@ -316,8 +310,7 @@ public machine seq_structurally_equal_dag_slice(
     ) -> u64
         requires eff <= terms.length && rem <= 4u64 && pending_cap == pending.length && pending_len <= pending_cap
         ensures result <= pending_cap
-        terminates by rem
-    {
+        terminates by rem {
         transition rem == 0u64 {
             true -> pending_len,
             _ -> {
@@ -402,8 +395,7 @@ public machine seq_structurally_equal_shifted_slice(
         remaining_steps: u64
     ) -> bool
         requires eff <= terms.length && pending_len <= pending.length && active_len <= active.length && complete_len <= complete.length
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition remaining_steps == 0u64 {
             true -> false,
             _ -> {
@@ -539,8 +531,7 @@ public machine seq_structurally_equal_shifted_slice(
     ) -> PushShiftedResult
         requires rem <= 4u64 && pending_cap == pending.length && pending_len <= pending_cap
         ensures result.next_len <= pending_cap
-        terminates by rem
-    {
+        terminates by rem {
         transition rem == 0u64 {
             true -> PushShiftedResult { ok: true, next_len: pending_len },
             _ ->

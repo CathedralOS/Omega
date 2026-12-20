@@ -45,8 +45,7 @@ public machine emit_parallel_edge_copies(
     ) -> ParallelCopyResult
         requires idx <= pairs.length
         requires cursor <= output.length
-        terminates by pairs.length - idx
-    {
+        terminates by pairs.length - idx {
         transition idx == pairs.length {
             true -> ParallelCopyResult { ok: true, op_count: cursor },
             false -> {
@@ -71,8 +70,7 @@ public machine emit_parallel_edge_copies(
     ) -> ParallelCopyResult
         requires remaining <= pairs.length
         requires cursor <= output.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> ParallelCopyResult { ok: true, op_count: cursor },
             false -> {
@@ -121,8 +119,7 @@ public machine is_any_scc_irreducible(
     ) -> bool
         requires count <= sizes.length
         requires scc_index <= count
-        terminates by count - scc_index
-    {
+        terminates by count - scc_index {
         transition scc_index >= count {
             true -> false,
             _ ->
@@ -140,8 +137,7 @@ public machine is_any_scc_irreducible(
     )
         requires count <= entries.length
         requires scc_index <= count
-        terminates by count - scc_index
-    {
+        terminates by count - scc_index {
         transition scc_index >= count {
             true -> {},
             _ -> {
@@ -166,8 +162,7 @@ public machine is_any_scc_irreducible(
         requires n_sccs <= sizes.length
         requires n_sccs <= first_entry.length
         requires edge_index <= edge_list.length
-        terminates by edge_list.length - edge_index
-    {
+        terminates by edge_list.length - edge_index {
         transition edge_index >= edge_list.length {
             true -> false,
             _ -> {
@@ -260,8 +255,7 @@ public machine compute_natural_loop_max_pos(
         remaining: u64
     ) -> u64
         requires count <= pending.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition {
             count == 0 -> last,
             remaining == 0 -> NO_ENTRY_NODE,
@@ -301,8 +295,7 @@ public machine compute_natural_loop_max_pos(
     ) -> Frontier
         requires end <= rows.length
         requires idx <= end
-        terminates by end - idx
-    {
+        terminates by end - idx {
         transition idx == end {
             true -> Frontier { count: count, last: last },
             false -> {
@@ -363,8 +356,7 @@ machine scope_opens_is_sorted_loop(
     idx: u64
 ) -> bool
     requires entry_count <= entries.length && idx <= entry_count
-    terminates by entry_count - idx
-{
+    terminates by entry_count - idx {
     transition idx >= entry_count {
         true -> true,
         false ->
@@ -381,8 +373,7 @@ machine scope_opens_sift_down(
     heap_len: u64
 )
     requires heap_len <= entries.length && root < heap_len
-    terminates by heap_len - root
-{
+    terminates by heap_len - root {
     let tail_count: u64 = heap_len - root;
     transition tail_count > root + 1u64 {
         true -> {
@@ -418,8 +409,7 @@ machine scope_opens_heapify_loop(
     entry_count: u64
 )
     requires entry_count <= entries.length && idx <= entry_count
-    terminates by idx
-{
+    terminates by idx {
     transition idx > 0u64 {
         true -> {
             let parent: u64 = idx - 1u64;
@@ -435,8 +425,7 @@ machine scope_opens_extract_loop(
     end: u64
 )
     requires end <= entries.length
-    terminates by end
-{
+    terminates by end {
     transition end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
@@ -454,8 +443,7 @@ public machine sort_scope_opens_flat(
     entries: @mutable [ScopeOpenEntry],
     entry_count: u64
 )
-    requires entry_count <= entries.length
-{
+    requires entry_count <= entries.length {
     match entry_count > 1u64 && !scope_opens_is_sorted_loop(entries, entry_count, 1u64) {
         true -> {
             scope_opens_heapify_loop(entries, entry_count / 2u64, entry_count);
@@ -471,8 +459,7 @@ machine zero_rpo_pred_buf_loop(
     slot_index: u64
 )
     requires limit <= buf.length && slot_index <= limit
-    terminates by limit - slot_index
-{
+    terminates by limit - slot_index {
     transition slot_index >= limit {
         true -> {},
         false -> {
@@ -490,8 +477,7 @@ machine count_rpo_preds_loop(
     edge_index: u64
 )
     requires edge_count <= edge_list.length && node_count < pred_offsets.length && edge_index <= edge_count
-    terminates by edge_count - edge_index
-{
+    terminates by edge_count - edge_index {
     transition edge_index >= edge_count {
         true -> {},
         false -> {
@@ -521,8 +507,7 @@ machine prefix_sum_rpo_preds_loop(
     running_total: u64
 ) -> u64
     requires node_count < pred_offsets.length && node_count <= write_cursors.length && node_index <= node_count
-    terminates by node_count - node_index
-{
+    terminates by node_count - node_index {
     transition node_index >= node_count {
         true -> running_total,
         false -> {
@@ -548,8 +533,7 @@ machine scatter_rpo_preds_loop(
     edge_index: u64
 )
     requires edge_count <= edge_list.length && node_count <= write_cursors.length && edge_index <= edge_count
-    terminates by edge_count - edge_index
-{
+    terminates by edge_count - edge_index {
     transition edge_index >= edge_count {
         true -> {},
         false -> {
@@ -581,8 +565,7 @@ public machine build_rpo_predecessors_csr(
     write_cursors: @mutable [u64],
     pred_nodes: @mutable [u64]
 ) -> u64
-    requires node_count < pred_offsets.length && node_count <= write_cursors.length && edge_count <= edge_list.length
-{
+    requires node_count < pred_offsets.length && node_count <= write_cursors.length && edge_count <= edge_list.length {
     zero_rpo_pred_buf_loop(pred_offsets, node_count + 1u64, 0u64);
     count_rpo_preds_loop(node_count, edge_list, edge_count, pred_offsets, 0u64);
     let total_preds: u64 = prefix_sum_rpo_preds_loop(node_count, pred_offsets, write_cursors, 0u64, 0u64);
@@ -605,8 +588,7 @@ machine init_dsu_identity_loop(
     requires node_count <= parent.length
     requires node_count <= loop_min_start.length
     requires pos <= node_count
-    terminates by node_count - pos
-{
+    terminates by node_count - pos {
     transition pos >= node_count {
         true -> {},
         false -> {
@@ -627,8 +609,7 @@ machine scatter_loop_min_starts_loop(
     requires loop_count <= loops.length
     requires node_count <= loop_min_start.length
     requires loop_index <= loop_count
-    terminates by loop_count - loop_index
-{
+    terminates by loop_count - loop_index {
     transition loop_index >= loop_count {
         true -> {},
         false -> {
@@ -653,8 +634,7 @@ machine find_leftmost_root_loop(
     requires node_count <= parent.length
     requires node < node_count
     ensures result < node_count
-    terminates by fuel
-{
+    terminates by fuel {
     transition fuel == 0u64 {
         true -> node,
         false -> {
@@ -677,8 +657,7 @@ machine compress_leftmost_path_loop(
     requires node_count <= parent.length
     requires node < node_count
     requires root < node_count
-    terminates by fuel
-{
+    terminates by fuel {
     transition fuel == 0u64 {
         true -> {},
         false -> {
@@ -701,8 +680,7 @@ machine find_leftmost_position_dsu(
 ) -> u64
     requires node_count <= parent.length
     requires node < node_count
-    ensures result < node_count
-{
+    ensures result < node_count {
     let root: u64 = find_leftmost_root_loop(@parent[..], node_count, node, node_count);
     compress_leftmost_path_loop(parent, node_count, node, root, node_count);
     root
@@ -717,8 +695,7 @@ machine merge_half_open_leftmost_loop(
     requires node_count <= parent.length
     requires target < node_count
     requires current < node_count
-    terminates by current
-{
+    terminates by current {
     transition current <= target {
         true -> {},
         false -> {
@@ -746,8 +723,7 @@ machine sweep_forward_span_crossings_loop(
     requires fwd_count <= fwd_spans.length
     requires close_pos <= node_count
     requires span_cursor <= fwd_count
-    terminates by node_count - close_pos
-{
+    terminates by node_count - close_pos {
     transition close_pos >= node_count {
         true -> {},
         false -> {
@@ -817,8 +793,7 @@ public machine resolve_forward_span_crossings_dsu(
     requires node_count <= loop_min_start_scratch.length
     requires node_count <= parent_scratch.length
     requires loop_count <= loops.length
-    requires fwd_count <= fwd_spans.length
-{
+    requires fwd_count <= fwd_spans.length {
     match node_count == 0u64 || fwd_count == 0u64 {
         true -> {},
         false -> {

@@ -20,8 +20,7 @@ machine find_structural_formal_loop(
     count: u64
 ) -> FormalMatch
     requires idx <= structural_param_places.length
-    terminates by structural_param_places.length - idx
-{
+    terminates by structural_param_places.length - idx {
     transition (idx >= structural_param_places.length) {
         true -> FormalMatch { count: count, pos: found_pos },
         false -> {
@@ -44,8 +43,7 @@ machine all_field_segments_loop(
     idx: u64
 ) -> bool
     requires idx <= segment_kinds.length
-    terminates by segment_kinds.length - idx
-{
+    terminates by segment_kinds.length - idx {
     transition (idx >= segment_kinds.length) {
         true -> true,
         false -> {
@@ -87,8 +85,7 @@ machine find_scalar_formal_loop(
     idx: u64
 ) -> FormalMatch
     requires idx <= scalar_param_ids.length
-    terminates by scalar_param_ids.length - idx
-{
+    terminates by scalar_param_ids.length - idx {
     transition (idx >= scalar_param_ids.length) {
         true -> FormalMatch { count: 0u64, pos: 0u64 },
         false -> {
@@ -141,8 +138,7 @@ machine check_machines_frames_loop(
     idx: u64
 ) -> WriteFrameValidationResult
     requires idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     transition (idx >= rows.length) {
         true -> WriteFrameValidationResult { ok: true, code: 0u64, failing_machine: 0u64 },
         false -> {
@@ -228,8 +224,7 @@ public machine build_scc_callers_csr(
         write_cursor: u64
     ) -> u64
         requires clear_len <= buffer.length && write_cursor <= clear_len
-        terminates by clear_len - write_cursor
-    {
+        terminates by clear_len - write_cursor {
         transition write_cursor < clear_len {
             false -> write_cursor,
             true -> {
@@ -251,8 +246,7 @@ public machine build_scc_callers_csr(
         requires edge_count <= dep_callee_sccs.length && edge_count <= dep_caller_sccs.length
         requires scc_count < scc_caller_offsets.length && scc_count <= remaining_callees.length
         requires edge_cursor <= edge_count
-        terminates by edge_count - edge_cursor
-    {
+        terminates by edge_count - edge_cursor {
         transition edge_cursor < edge_count {
             false -> true,
             true -> {
@@ -300,8 +294,7 @@ public machine build_scc_callers_csr(
     ) -> SccPrefixSumOutcome
         requires scc_count < scc_caller_offsets.length && scc_count <= write_cursors.length
         requires scc_cursor <= scc_count
-        terminates by scc_count - scc_cursor
-    {
+        terminates by scc_count - scc_cursor {
         transition scc_cursor < scc_count {
             false -> SccPrefixSumOutcome { ok: true, total: running_total },
             true -> {
@@ -332,8 +325,7 @@ public machine build_scc_callers_csr(
         requires edge_count <= dep_callee_sccs.length && edge_count <= dep_caller_sccs.length
         requires edge_count <= scc_caller_values.length && scc_count <= write_cursors.length
         requires edge_cursor <= edge_count
-        terminates by edge_count - edge_cursor
-    {
+        terminates by edge_count - edge_cursor {
         transition edge_cursor < edge_count {
             false -> true,
             true -> {
@@ -374,8 +366,7 @@ public machine count_initial_ready_sccs(
         ready_count: u64
     ) -> u64
         requires scc_count <= remaining_callees.length && scc_cursor <= scc_count && ready_count <= scc_cursor
-        terminates by scc_count - scc_cursor
-    {
+        terminates by scc_count - scc_cursor {
         transition scc_cursor < scc_count {
             false -> ready_count,
             true -> {
@@ -413,8 +404,7 @@ machine validate_callee_scalar_spans_loop(
 ) -> bool
     requires site_cursor <= site_callee_indices.length
     requires planned_total <= flat_capacity
-    terminates by site_callee_indices.length - site_cursor
-{
+    terminates by site_callee_indices.length - site_cursor {
     transition site_cursor >= site_callee_indices.length {
         true -> true,
         false -> {
@@ -455,8 +445,7 @@ machine copy_callee_scalars_loop(
     requires dest_base <= flat_scalar_ids.length && scalar_count <= flat_scalar_ids.length - dest_base
     requires offset <= scalar_count
     ensures result <= flat_scalar_ids.length
-    terminates by scalar_count - offset
-{
+    terminates by scalar_count - offset {
     transition offset >= scalar_count {
         true -> dest_base + scalar_count,
         false -> {
@@ -478,8 +467,7 @@ machine pack_callee_scalar_spans_loop(
     requires site_cursor <= site_callee_indices.length
     requires site_callee_indices.length <= site_spans.length
     requires write_cursor <= flat_scalar_ids.length
-    terminates by site_callee_indices.length - site_cursor
-{
+    terminates by site_callee_indices.length - site_cursor {
     transition site_cursor >= site_callee_indices.length {
         true -> write_cursor,
         false -> {
@@ -530,8 +518,7 @@ public machine pack_callee_scalar_spans(
     flat_scalar_ids: @mutable [u64],
     site_spans: @mutable [CalleeScalarSpan]
 ) -> u64
-    requires site_callee_indices.length <= site_spans.length
-{
+    requires site_callee_indices.length <= site_spans.length {
     transition flat_scalar_ids.length < PACK_SCALAR_SPANS_FAILED && validate_callee_scalar_spans_loop(
             callee_descriptors,
             site_callee_indices,
@@ -658,8 +645,7 @@ public machine forwarded_arg_targets_finish_slot(
         end: u64
     ) -> bool
         requires pos > 0u64 && pos <= end && end <= targets.length
-        terminates by end - pos
-    {
+        terminates by end - pos {
         transition pos < end {
             false -> true,
             true -> {
@@ -677,8 +663,7 @@ public machine forwarded_arg_targets_finish_slot(
         end: u64
     ) -> bool
         requires pos > 0u64 && pos <= end && end <= targets.length
-        terminates by end - pos
-    {
+        terminates by end - pos {
         transition pos < end {
             false -> true,
             true -> {
@@ -696,8 +681,7 @@ public machine forwarded_arg_targets_finish_slot(
         root: u64
     )
         requires heap_len <= arr.length && root < heap_len
-        terminates by heap_len - root
-    {
+        terminates by heap_len - root {
         let tail_count: u64 = heap_len - root;
         transition tail_count > root + 1u64 {
             true -> {
@@ -733,8 +717,7 @@ public machine forwarded_arg_targets_finish_slot(
         remaining: u64
     )
         requires len <= arr.length && remaining <= len
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             false -> {},
             true -> {
@@ -750,8 +733,7 @@ public machine forwarded_arg_targets_finish_slot(
         heap_len: u64
     )
         requires heap_len <= arr.length
-        terminates by heap_len
-    {
+        terminates by heap_len {
         transition heap_len > 1u64 {
             false -> {},
             true -> {
@@ -787,8 +769,7 @@ public machine forwarded_arg_targets_finish_slot(
     ) -> u64
         requires start < write_idx && write_idx <= read_idx && read_idx <= end && end <= targets.length
         ensures result >= start && result <= end
-        terminates by end - read_idx
-    {
+        terminates by end - read_idx {
         transition read_idx < end {
             false -> write_idx,
             true -> {

@@ -318,8 +318,7 @@ machine order_is_identity_loop(
     order_index: u64
 ) -> bool
     requires order_index <= order.length
-    terminates by order.length - order_index
-{
+    terminates by order.length - order_index {
     match order_index >= order.length {
         true -> true,
         false ->
@@ -337,8 +336,7 @@ machine operands_sorted_below_limit_loop(
     order_length: u64
 ) -> bool
     requires operand_index <= operands.length
-    terminates by operands.length - operand_index
-{
+    terminates by operands.length - operand_index {
     match operand_index >= operands.length {
         true -> true,
         false -> {
@@ -357,8 +355,7 @@ machine copy_operand_registers_loop(
     out_registers: @mutable [u64]
 )
     requires operand_index <= operands.length && operands.length <= out_registers.length
-    terminates by operands.length - operand_index
-{
+    terminates by operands.length - operand_index {
     match operand_index >= operands.length {
         true -> {},
         false -> {

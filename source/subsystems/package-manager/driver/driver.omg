@@ -271,8 +271,7 @@ machine contains_carriage_return_loop(
     byte_index: u64
 ) -> bool
     requires byte_index <= text.length
-    terminates by text.length - byte_index
-{
+    terminates by text.length - byte_index {
     transition byte_index < text.length {
         false -> false,
         true ->
@@ -301,8 +300,7 @@ machine find_byte_in_range(
 ) -> u64
     requires byte_index <= end_index && end_index <= text.length
     ensures result >= byte_index, result <= end_index
-    terminates by end_index - byte_index
-{
+    terminates by end_index - byte_index {
     transition byte_index < end_index {
         false -> end_index,
         true ->
@@ -320,8 +318,7 @@ machine find_byte_loop(
 ) -> u64
     requires byte_index <= text.length
     ensures result >= byte_index, result <= text.length
-    terminates by text.length - byte_index
-{
+    terminates by text.length - byte_index {
     transition byte_index < text.length {
         false -> text.length,
         true ->
@@ -503,8 +500,7 @@ machine mix_bytes_digest_loop(
     hash_state: u64
 ) -> u64
     requires byte_index <= bytes.length
-    terminates by bytes.length - byte_index
-{
+    terminates by bytes.length - byte_index {
     transition byte_index < bytes.length {
         false -> hash_state,
         true -> {
@@ -521,8 +517,7 @@ machine digest_bytes_nonzero(
     byte_index: u64
 ) -> bool
     requires byte_index <= DIGEST_BYTE_LENGTH
-    terminates by DIGEST_BYTE_LENGTH - byte_index
-{
+    terminates by DIGEST_BYTE_LENGTH - byte_index {
     transition byte_index < DIGEST_BYTE_LENGTH {
         false -> false,
         true ->
@@ -568,8 +563,7 @@ machine scan_source_section_body_loop(
     graph_digest: u64,
     saw_end: bool
 ) -> SourceSectionSummary
-    terminates by remaining_lines
-{
+    terminates by remaining_lines {
     transition remaining_lines == 0u64 || cursor.position >= section.length {
         true ->
             match saw_end && found_packages && cursor.position == section.length {
@@ -791,8 +785,7 @@ machine parse_acceptance_rows_loop(
     previous_kind: u64,
     previous_key: [u8; 32]
 ) -> LockfileStatus
-    terminates by remaining_rows
-{
+    terminates by remaining_rows {
     transition remaining_rows == 0u64 {
         true -> LockfileStatus::Valid,
         false -> {
@@ -943,8 +936,7 @@ machine parse_compilation_permissions_loop(
     cursor: @mutable TextCursor,
     remaining_permissions: u64
 ) -> LockfileStatus
-    terminates by remaining_permissions
-{
+    terminates by remaining_permissions {
     transition remaining_permissions == 0u64 {
         true -> LockfileStatus::Valid,
         false -> {
@@ -985,8 +977,7 @@ machine parse_compilation_permissions_loop(
         inner_cursor: @mutable TextCursor,
         remaining_classes: u64
     ) -> LockfileStatus
-        terminates by remaining_classes
-    {
+        terminates by remaining_classes {
         transition remaining_classes == 0u64 {
             true -> LockfileStatus::Valid,
             false -> {
@@ -1005,8 +996,7 @@ machine parse_compilation_bindings_loop(
     cursor: @mutable TextCursor,
     remaining_bindings: u64
 ) -> LockfileStatus
-    terminates by remaining_bindings
-{
+    terminates by remaining_bindings {
     transition remaining_bindings == 0u64 {
         true -> LockfileStatus::Valid,
         false -> {
@@ -1100,8 +1090,7 @@ machine validate_lower_hex_even_loop(
     byte_index: u64
 ) -> bool
     requires byte_index <= bytes.length
-    terminates by bytes.length - byte_index
-{
+    terminates by bytes.length - byte_index {
     transition byte_index < bytes.length {
         false -> true,
         true ->
@@ -1248,8 +1237,7 @@ machine parse_decision_rows_loop(
     previous_subject_kind: u64,
     previous_digest: [u8; 32]
 ) -> LockfileStatus
-    terminates by remaining_decisions
-{
+    terminates by remaining_decisions {
     transition remaining_decisions == 0u64 {
         true -> LockfileStatus::Valid,
         false -> {
@@ -1445,8 +1433,7 @@ machine parse_target_occurrences_loop(
     target_profile_id: u64,
     accumulator: @mutable LockParseAccumulator
 ) -> LockfileStatus
-    terminates by remaining_occurrences
-{
+    terminates by remaining_occurrences {
     transition remaining_occurrences == 0u64 {
         true -> LockfileStatus::Valid,
         false -> {
@@ -1625,8 +1612,7 @@ machine parse_lock_targets_loop(
     remaining_targets: u64,
     accumulator: @mutable LockParseAccumulator
 ) -> LockfileStatus
-    terminates by remaining_targets
-{
+    terminates by remaining_targets {
     transition remaining_targets == 0u64 {
         true -> LockfileStatus::Valid,
         false -> {
@@ -1867,8 +1853,7 @@ machine insert_sorted_u64_loop(
     key_value: u64
 )
     requires slot_index < |graph_reconcile|::MAX_RECONCILED_PACKAGES
-    terminates by slot_index
-{
+    terminates by slot_index {
     transition slot_index > 0u64 {
         false -> {
             values[0u64] = key_value;
@@ -1895,8 +1880,7 @@ machine collect_sorted_package_keys_loop(
     sorted_keys: @mutable [u64; |graph_reconcile|::MAX_RECONCILED_PACKAGES]
 )
     requires package_count <= |graph_reconcile|::MAX_RECONCILED_PACKAGES && node_index <= package_count
-    terminates by package_count - node_index
-{
+    terminates by package_count - node_index {
     transition node_index >= package_count {
         true -> {},
         false -> {
@@ -1913,8 +1897,7 @@ machine insert_sorted_edge_loop(
     candidate: |occurrence_roster|::DependencyRequestEdge
 )
     requires slot_index < |graph_reconcile|::MAX_RECONCILED_EDGES
-    terminates by slot_index
-{
+    terminates by slot_index {
     transition slot_index > 0u64 {
         false -> {
             edges[0u64] = candidate;
@@ -1941,8 +1924,7 @@ machine collect_sorted_request_edges_loop(
     sorted_edges: @mutable [|occurrence_roster|::DependencyRequestEdge; |graph_reconcile|::MAX_RECONCILED_EDGES]
 )
     requires edge_count <= |graph_reconcile|::MAX_RECONCILED_EDGES && edge_index <= edge_count
-    terminates by edge_count - edge_index
-{
+    terminates by edge_count - edge_index {
     transition edge_index >= edge_count {
         true -> {},
         false -> {
@@ -2225,8 +2207,7 @@ public machine render_local_source_audit_report(
     byte_count: u64,
     output_buffer: @mutable [u8]
 ) -> u64
-    ensures result <= output_buffer.length
-{
+    ensures result <= output_buffer.length {
     mutable pool: [u8; 4200];
     mutable pool_writer: |review_render|::TextWriter = |review_render|::TextWriter { len: 0u64 };
     let status_locator: u8 = |review_render|::writer_push(@mutable pool_writer, @mutable pool[..], locator_text);
@@ -2271,8 +2252,7 @@ public machine render_project_lock_audit_report(
     include_details: bool,
     output_buffer: @mutable [u8]
 ) -> u64
-    ensures result <= output_buffer.length
-{
+    ensures result <= output_buffer.length {
     mutable bounded: |package_report|::BoundedOutput = |package_report|::bounded_output_new(output_buffer.length);
     _ = |package_report|::bounded_push(@mutable bounded, output_buffer, "package audit\nproject: ");
     _ = |package_report|::bounded_push(@mutable bounded, output_buffer, project_path);

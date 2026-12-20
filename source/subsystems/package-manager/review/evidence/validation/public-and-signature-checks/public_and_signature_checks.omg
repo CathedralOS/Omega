@@ -54,8 +54,7 @@ public machine matches_normalized_lifetime_partition(
     entry_count: u64
 ) -> bool
     requires entry_count <= lifetime_arguments.length
-    requires entry_count <= partition.length
-{
+    requires entry_count <= partition.length {
     mutable first_seen: [u32; 32] = [
         0u32,
         0u32,
@@ -104,8 +103,7 @@ public machine matches_normalized_lifetime_partition(
         requires entry_count <= partition.length
         requires entry_index <= entry_count
         requires next_fresh <= entry_index
-        terminates by entry_count - entry_index
-    {
+        terminates by entry_count - entry_index {
         transition entry_index < entry_count {
             false -> {
                 true
@@ -188,8 +186,7 @@ public machine matches_normalized_lifetime_partition(
     ) -> bool
         requires limit <= values.length
         requires probe_index <= limit
-        terminates by limit - probe_index
-    {
+        terminates by limit - probe_index {
         transition probe_index < limit {
             false -> {
                 false
@@ -216,8 +213,7 @@ public machine matches_normalized_lifetime_partition(
         requires limit <= partition.length
         requires probe_index <= limit
         ensures result <= limit
-        terminates by limit - probe_index
-    {
+        terminates by limit - probe_index {
         transition probe_index < limit {
             false -> {
                 limit
@@ -243,8 +239,7 @@ public machine find_earliest_duplicate_coordinate(
     entries: @[MemberCoordinateEntry],
     entry_count: u64
 ) -> u64
-    requires entry_count <= entries.length
-{
+    requires entry_count <= entries.length {
     transition entry_count <= 1u64 {
         true -> {
             NO_DUPLICATE_FOUND
@@ -268,8 +263,7 @@ public machine find_earliest_duplicate_coordinate(
         requires entry_count <= entries.length
         requires entry_index >= 1u64
         requires entry_index <= entry_count
-        terminates by entry_count - entry_index
-    {
+        terminates by entry_count - entry_index {
         transition entry_index < entry_count {
             false -> {
                 NO_DUPLICATE_FOUND
@@ -342,8 +336,7 @@ public machine find_earliest_duplicate_coordinate(
     ) -> bool
         requires prefix_count <= entries.length
         requires probe_index <= prefix_count
-        terminates by prefix_count - probe_index
-    {
+        terminates by prefix_count - probe_index {
         transition probe_index < prefix_count {
             false -> {
                 false
@@ -369,8 +362,7 @@ public machine find_earliest_duplicate_coordinate(
     ) -> bool
         requires prefix_count <= entries.length
         requires probe_index <= prefix_count
-        terminates by prefix_count - probe_index
-    {
+        terminates by prefix_count - probe_index {
         transition probe_index < prefix_count {
             false -> {
                 false
@@ -398,8 +390,7 @@ public machine validate_public_trait_requirement_rules(
     structural_positions: @[u32],
     position_count: u64
 ) -> u8
-    requires position_count <= structural_positions.length
-{
+    requires position_count <= structural_positions.length {
     transition input.admitted_same_stack_bytes != 0u64 && (!input.is_boundary_trait || input.has_default_realization) {
         true -> {
             TRAIT_REQ_ERR_STACK_NON_BOUNDARY
@@ -445,8 +436,7 @@ public machine validate_public_trait_requirement_rules(
     ) -> bool
         requires position_count <= positions.length
         requires entry_index <= position_count
-        terminates by position_count - entry_index
-    {
+        terminates by position_count - entry_index {
         transition entry_index < position_count {
             false -> {
                 true

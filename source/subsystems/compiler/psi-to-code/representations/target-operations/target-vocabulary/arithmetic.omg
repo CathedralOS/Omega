@@ -194,8 +194,7 @@ public machine saturating_carrier_maximum_bits(
 public machine trapping_form_ordinal(
     form: TrappingForm
 ) -> u8
-    requires form.operation < TRAP_OP_COUNT && form.carrier < SAT_CARRIER_COUNT
-{
+    requires form.operation < TRAP_OP_COUNT && form.carrier < SAT_CARRIER_COUNT {
     form.operation * SAT_CARRIER_COUNT + form.carrier
 }
 

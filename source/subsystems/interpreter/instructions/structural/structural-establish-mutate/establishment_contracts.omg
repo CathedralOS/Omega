@@ -52,8 +52,7 @@ machine all_projected_start_with_referent(
     requires row_count <= rows.length
     requires row_index <= row_count
     reaches none
-    terminates by row_count - row_index
-{
+    terminates by row_count - row_index {
     match row_index == row_count {
         true -> true,
         false ->
@@ -72,8 +71,7 @@ machine all_projected_are_element_memberships(
     requires row_count <= rows.length
     requires row_index <= row_count
     reaches none
-    terminates by row_count - row_index
-{
+    terminates by row_count - row_index {
     match row_index == row_count {
         true -> true,
         false ->
@@ -93,8 +91,7 @@ public machine validate_vacant_structural_local_contract(
     projected_rows: @[ProjectedQualificationSummary],
     projected_count: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     match shape_kind > SHAPE_OTHER || projected_count > projected_rows.length {
         true -> VACANT_LOCAL_INVALID_QUALIFICATIONS,
         false ->
@@ -142,8 +139,7 @@ machine match_common_fields_loop(
     requires initializer_count <= initializer_field_ids.length
     requires initializer_index <= initializer_count
     reaches none
-    terminates by common_count - common_index
-{
+    terminates by common_count - common_index {
     match common_index == common_count {
         true -> RosterPhaseOutcome { status: ROSTER_OK, next_initializer_index: initializer_index },
         false -> {
@@ -198,8 +194,7 @@ machine match_case_payload_fields_loop(
     requires initializer_count <= initializer_field_ids.length
     requires initializer_index <= initializer_count
     reaches none
-    terminates by payload_count - payload_index
-{
+    terminates by payload_count - payload_index {
     match payload_index == payload_count {
         true -> RosterPhaseOutcome { status: ROSTER_OK, next_initializer_index: initializer_index },
         false -> {
@@ -258,8 +253,7 @@ public machine validate_case_constructor_roster(
     initializer_field_ids: @[u64],
     initializer_count: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     match common_count > common_fields.length || payload_count > payload_fields.length || initializer_count > initializer_field_ids.length {
         true -> ROSTER_LENGTH_MISMATCH,
         false -> {
@@ -299,8 +293,7 @@ machine verify_strictly_increasing_loop(
     requires key_count <= keys.length
     requires key_index <= key_count
     reaches none
-    terminates by key_count - key_index
-{
+    terminates by key_count - key_index {
     match key_index == key_count {
         true -> true,
         false -> {
@@ -320,8 +313,7 @@ machine verify_strictly_increasing_u64(
 ) -> bool
     requires key_count <= keys.length
     requires key_index <= key_count
-    reaches none
-{
+    reaches none {
     verify_strictly_increasing_loop(keys, key_index, key_count, false, 0u64)
 }
 
@@ -337,8 +329,7 @@ machine verify_lockstep_triple_paths(
     requires entry_count <= value_path_keys.length
     requires entry_index <= entry_count
     reaches none
-    terminates by entry_count - entry_index
-{
+    terminates by entry_count - entry_index {
     match entry_index == entry_count {
         true -> true,
         false -> {
@@ -364,8 +355,7 @@ public machine validate_resident_host_referent_contract(
     value_path_keys: @[u64],
     value_count: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     let access_ok: bool = (access == ACCESS_SHARED_BORROW) || (access == ACCESS_MUTABLE_BORROW);
     match nested_reference_count != 0u64 || (!access_ok) || requires_erased_establishment || requires_atomic_storage {
         true -> RESIDENT_INVALID_HEADER,
@@ -399,8 +389,7 @@ machine verify_lockstep_pair_paths(
     requires entry_count <= right_keys.length
     requires entry_index <= entry_count
     reaches none
-    terminates by entry_count - entry_index
-{
+    terminates by entry_count - entry_index {
     match entry_index == entry_count {
         true -> true,
         false ->
@@ -418,8 +407,7 @@ public machine validate_sorted_reference_path_set(
     offered_path_keys: @[u64],
     offered_count: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     match declared_count != offered_count || declared_count > declared_path_keys.length || offered_count > offered_path_keys.length {
         true -> false,
         false ->
@@ -455,8 +443,7 @@ machine span_in_bounds(
     segs_len: u64,
     span: ReferentPathSpan
 ) -> bool
-    reaches none
-{
+    reaches none {
     span.start <= segs_len && span.len <= segs_len - span.start
 }
 
@@ -468,8 +455,7 @@ machine all_spans_in_bounds(
 ) -> bool
     requires count <= spans.length && idx <= count
     reaches none
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> true,
         true ->
@@ -494,8 +480,7 @@ machine compare_two_ref_spans_loop(
     requires b_start <= b_segs.length && b_len <= b_segs.length - b_start
     requires min_len <= a_len && min_len <= b_len && offset <= min_len
     reaches none
-    terminates by min_len - offset
-{
+    terminates by min_len - offset {
     transition offset < min_len {
         false ->
             match a_len < b_len {
@@ -535,8 +520,7 @@ machine compare_ref_spans(
     b_segs: @[ReferentPathSegment],
     b: ReferentPathSpan
 ) -> i8
-    reaches none
-{
+    reaches none {
     let a_start: u64 = a.start;
     let a_len: u64 = a.len;
     let b_start: u64 = b.start;
@@ -563,8 +547,7 @@ machine lockstep_ref_spans_equal(
 ) -> bool
     requires count <= a_spans.length && count <= b_spans.length && idx <= count
     reaches none
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> true,
         true ->
@@ -583,8 +566,7 @@ machine ref_spans_is_sorted(
 ) -> bool
     requires count <= spans.length && count >= 1u64 && idx <= count - 1u64
     reaches none
-    terminates by count - 1u64 - idx
-{
+    terminates by count - 1u64 - idx {
     transition idx < count - 1u64 {
         false -> true,
         true ->
@@ -603,8 +585,7 @@ machine ref_spans_sift_down(
 )
     requires heap_len <= spans.length && root < heap_len && heap_len <= 9223372036854775807u64
     reaches none
-    terminates by heap_len - root
-{
+    terminates by heap_len - root {
     let left: u64 = root * 2u64 + 1u64;
     transition left < heap_len {
         false -> {},
@@ -640,8 +621,7 @@ machine sort_ref_spans_in_place(
     spans: @mutable [ReferentPathSpan],
     count: u64
 )
-    reaches none
-{
+    reaches none {
     transition count <= spans.length && count > 1u64 && count <= 9223372036854775807u64 {
         false -> {},
         true -> {
@@ -663,8 +643,7 @@ machine sort_ref_spans_in_place(
     )
         requires heap_len <= spans.length && heap_len <= 9223372036854775807u64 && remaining <= heap_len
         reaches none
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 {
             true -> {},
             false -> {
@@ -682,8 +661,7 @@ machine sort_ref_spans_in_place(
     )
         requires end_idx <= spans.length && end_idx <= 9223372036854775807u64
         reaches none
-        terminates by end_idx
-    {
+        terminates by end_idx {
         transition end_idx <= 1u64 {
             true -> {},
             false -> {
@@ -708,8 +686,7 @@ machine small_contains_ref_span(
 ) -> bool
     requires count <= hay_spans.length && idx <= count
     reaches none
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> false,
         true ->
@@ -730,8 +707,7 @@ machine small_all_contained(
 ) -> bool
     requires count <= a_spans.length && count <= b_spans.length && idx <= count
     reaches none
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> true,
         true ->
@@ -750,8 +726,7 @@ machine small_has_duplicates(
 ) -> bool
     requires count <= spans.length && i <= count
     reaches none
-    terminates by count - i
-{
+    terminates by count - i {
     transition i < count {
         false -> false,
         true ->
@@ -774,8 +749,7 @@ public machine validate_referent_reference_paths_csr(
     offered_spans: @mutable [ReferentPathSpan],
     offered_count: u64
 ) -> ReferentPathMatchResult
-    reaches none
-{
+    reaches none {
     transition declared_count != offered_count || declared_count > declared_spans.length || offered_count > offered_spans.length {
         true -> ReferentPathMatchResult { matched: false, used_lockstep_fast_path: false },
         false -> {

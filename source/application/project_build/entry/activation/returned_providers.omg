@@ -75,8 +75,7 @@ machine collect(
     cursor: u64
 ) -> bool
     requires cursor <= executed.length
-    terminates by executed.length - cursor
-{
+    terminates by executed.length - cursor {
     transition {
         cursor == executed.length -> true,
         cursor >= output.rows.length -> false,
@@ -232,8 +231,7 @@ machine matches(
     cursor: u64
 ) -> bool
     requires cursor <= events.length
-    terminates by events.length - cursor
-{
+    terminates by events.length - cursor {
     transition {
         cursor == events.length -> true,
         cursor >= retained.rows.length -> false,
@@ -274,8 +272,7 @@ machine retain_product(
     cursor: u64
 ) -> bool
     requires cursor <= input.count
-    terminates by input.count - cursor
-{
+    terminates by input.count - cursor {
     transition {
         cursor == input.count -> true,
         cursor >= input.rows.length -> false,

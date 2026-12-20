@@ -57,8 +57,7 @@ machine app_has_matching_row_loop(
     callable: u64
 ) -> bool
     requires idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     transition idx < rows.length {
         true -> {
             let r: ConformanceRow = rows[idx];
@@ -81,8 +80,7 @@ machine app_has_matching_callable_loop(
     machine_id: u64
 ) -> bool
     requires idx <= callables.length
-    terminates by callables.length - idx
-{
+    terminates by callables.length - idx {
     transition idx < callables.length {
         true -> {
             let c: RealizationCallableRow = callables[idx];
@@ -106,8 +104,7 @@ machine closed_conformance_apps_loop(
     req_id: u64
 ) -> bool
     requires idx <= app_ids.length
-    terminates by app_ids.length - idx
-{
+    terminates by app_ids.length - idx {
     transition idx < app_ids.length {
         true -> {
             let aid: u32 = app_ids[idx];
@@ -147,8 +144,7 @@ machine provider_candidates_authorize_loop(
     req_id: u64
 ) -> bool
     requires idx <= candidates.length
-    terminates by candidates.length - idx
-{
+    terminates by candidates.length - idx {
     transition idx < candidates.length {
         true -> {
             let c: ProviderCandidateRow = candidates[idx];
@@ -212,8 +208,7 @@ machine any_route_authorizes_loop(
     candidates: @[ProviderCandidateRow]
 ) -> bool
     requires idx <= routes.length
-    terminates by routes.length - idx
-{
+    terminates by routes.length - idx {
     transition idx < routes.length {
         true -> {
             transition issuer_route_authorizes(info, routes[idx], app_ids, rows, callables, candidates) {

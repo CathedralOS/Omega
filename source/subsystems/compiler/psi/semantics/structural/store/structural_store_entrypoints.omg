@@ -15,8 +15,7 @@ public machine st_atomic_cell_type(
     path_len: u64
 ) -> |ac|::AtomicCellResolution
     requires types_len <= types.length
-    requires path_len <= path.length
-{
+    requires path_len <= path.length {
     |ac|::atomic_cell_type(types, types_len, fields, root_type_id, path, path_len)
 }
 
@@ -38,8 +37,7 @@ public machine st_discardable_store_value(
     multiplicity: u8,
     has_claims: bool
 ) -> bool
-    requires types_len <= types.length
-{
+    requires types_len <= types.length {
     |ss|::discardable_store_value(types, types_len, fields, root_type_id, multiplicity, has_claims)
 }
 
@@ -53,8 +51,7 @@ public machine st_discardable_store_value_with_scratch(
     frames: @mutable [|ss|::WalkFrame],
     visit_marks: @mutable [u8]
 ) -> bool
-    requires types_len <= types.length
-{
+    requires types_len <= types.length {
     |ss|::discardable_store_value_with_scratch(types, types_len, fields, root_type_id, multiplicity, has_claims, frames, visit_marks)
 }
 
@@ -72,8 +69,7 @@ public machine st_validate_structural_store_values(
     requires types_len <= types.length
     requires decls_len <= decls.length
     requires entry_claims_len <= entry_claimed_places.length
-    requires stores_len <= stores.length
-{
+    requires stores_len <= stores.length {
     |ss|::validate_structural_store_values(types, types_len, fields, decls, decls_len, entry_claimed_places, entry_claims_len, stores, stores_len)
 }
 
@@ -93,8 +89,7 @@ public machine st_validate_structural_store_values_with_scratch(
     requires types_len <= types.length
     requires decls_len <= decls.length
     requires entry_claims_len <= entry_claimed_places.length
-    requires stores_len <= stores.length
-{
+    requires stores_len <= stores.length {
     |ss|::validate_structural_store_values_with_scratch(
         types,
         types_len,

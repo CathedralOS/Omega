@@ -9,8 +9,7 @@ public trait Stage06PublicationTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> {},
         _ -> {
@@ -21,8 +20,7 @@ machine assert_true(
 
 public machine test_judgment_witness_retry_and_span_dedup()
     satisfies Stage06PublicationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Witness-only failure reports failing witness indices (0-based from witness_start).
     mutable verdicts: [|publication|::VerdictRow; 5];
     verdicts[0u64] = |publication|::VerdictRow {
@@ -138,8 +136,7 @@ public machine test_judgment_witness_retry_and_span_dedup()
 
 public machine test_advisory_grouping_and_dedup()
     satisfies Stage06PublicationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable out: [|publication|::AdvisoryEntry; 8];
     mutable part1: [|publication|::AdvisoryEntry; 3];
     part1[0u64] = |publication|::AdvisoryEntry { is_note: false, message_id: 10u64, span_key: 1u64 };
@@ -167,8 +164,7 @@ public machine test_advisory_grouping_and_dedup()
 
 public machine test_mathematical_carrier_publication_and_sort_guard()
     satisfies Stage06PublicationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable rows: [|publication|::MathCarrierRow; 6];
     mutable incoming: [|publication|::MathCarrierRow; 3];
 
@@ -205,8 +201,7 @@ public machine test_mathematical_carrier_publication_and_sort_guard()
 
 public machine test_wired_verdict_publication_entrypoints()
     satisfies Stage06PublicationTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Goal form provision classification positive + negative twins
     assert_true(|entrypoints|::verdict_classify_goal_form_provision(1u64, true) != 0u64);
     assert_true(|entrypoints|::verdict_classify_goal_form_provision(1u64, false) == 0u64);

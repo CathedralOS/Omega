@@ -16,8 +16,7 @@ public trait OperatorTests {
 machine check(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match ok {
         true -> {},
         false -> {
@@ -28,8 +27,7 @@ machine check(
 
 public machine test_arithmetic_chain_handles_and_source_spans()
     satisfies OperatorTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let source: @[u8] = "machine f() { 1 + 2 *% 3 - 4 }";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
@@ -67,8 +65,7 @@ public machine test_arithmetic_chain_handles_and_source_spans()
 
 public machine test_logical_chains_groups_and_array_expressions()
     satisfies OperatorTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine f() { (a < b) == c || d && e }", @mutable file) in |syntax|::ParseResult::Complete);
     match file.roots.tables.expressions.nodes[8] {
@@ -98,8 +95,7 @@ public machine test_logical_chains_groups_and_array_expressions()
 
 public machine test_right_shift_and_constant_policy()
     satisfies OperatorTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine f() { a >>! 2 + 1 }", @mutable file) in |syntax|::ParseResult::Complete);
     match file.roots.tables.expressions.nodes[4] {
@@ -125,8 +121,7 @@ public machine test_right_shift_and_constant_policy()
 
 public machine test_member_binding_across_group_and_assignment()
     satisfies OperatorTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine f() { x.y = (a + b).c * d.e; }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.count == 9 && file.roots.tables.statements.count == 1);
@@ -153,8 +148,7 @@ public machine test_member_binding_across_group_and_assignment()
 
 public machine test_operand_start_is_not_a_path_separator()
     satisfies OperatorTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("use lib.omg; machine f() { flags | |lib|::MASK }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.qualifiers.used == 1);
@@ -171,8 +165,7 @@ public machine test_operand_start_is_not_a_path_separator()
         start: u64,
         end: u64
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         match |syntax|::parse_text(source, file) {
             |syntax|::ParseResult::Parse { error } -> {
                 check(error.start == start && error.end == end);
@@ -190,8 +183,7 @@ public machine test_operand_start_is_not_a_path_separator()
 
 public machine test_bare_constructors_do_not_consume_path_members()
     satisfies OperatorTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("machine f() { T { x: U { y: n }, z: Q /*c*/ :: value } }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.path_count == 3 && file.roots.tables.expressions.field_count == 3);
@@ -220,8 +212,7 @@ public machine test_bare_constructors_do_not_consume_path_members()
 // cursors available for another parse on the same page.
 public machine test_last_expression_and_statement_slots()
     satisfies OperatorTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable file: |syntax|::ParsedText;
     let nodes: u64 = file.roots.tables.expressions.nodes.length;
     let paths: u32 = file.roots.tables.expressions.path_members.length as u32;

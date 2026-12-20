@@ -9,16 +9,14 @@ public trait BytesViewHomesAndExtentTests {
 public data BytesViewHomesAndExtentTestFn = machine() crashes? Trap;
 
 public machine run_bytes_view_homes_and_extent_test<const Test: BytesViewHomesAndExtentTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -29,8 +27,7 @@ machine assert_true(
 
 public machine test_extent_chunks_and_bulk_operands()
     satisfies BytesViewHomesAndExtentTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let zc: |bve|::ExtentChunk = |bve|::ExtentChunk { offset: 0u64, width: 0u64 };
     mutable chunks: [|bve|::ExtentChunk; 8] = [zc, zc, zc, zc, zc, zc, zc, zc];
 
@@ -103,8 +100,7 @@ public machine test_extent_chunks_and_bulk_operands()
 
 public machine test_view_backing_roots_and_field_bytes()
     satisfies BytesViewHomesAndExtentTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|bve|::own_view_root(|bve|::SLOT_KIND_PARAM, 5u64) == 5u64);
     assert_true(|bve|::own_view_root(|bve|::SLOT_KIND_BLOCK_PARAM, 5u64) == |bve|::NO_ID);
 
@@ -286,8 +282,7 @@ public machine test_view_backing_roots_and_field_bytes()
 
 public machine test_projected_byte_view_requires_the_declared_type_and_each_index_proof()
     satisfies BytesViewHomesAndExtentTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let steps: [|inputs|::RuntimeElement; 1] = [|inputs|::RuntimeElement { index: 4, obligation: 7, stride: 16,.. }];
     mutable indices: [|inputs|::RuntimeIndexOperand; 1] = [|inputs|::RuntimeIndexOperand { value: 4, obligation: 7, stride: 16,.. }];
     let shared: u64 = |bve|::STRUCT_ACCESS_SHARED;

@@ -44,8 +44,7 @@ public data CallsPipelineOutcome [copy] {
 machine empty_calls_outcome(
     refusal: |ref|::CtiRefusal
 ) -> CallsPipelineOutcome
-    reaches none
-{
+    reaches none {
     CallsPipelineOutcome {
         refusal: refusal,
         selection_declaration_count: 0u64,
@@ -188,8 +187,7 @@ public machine orchestrate_compile_time_calls(
     planned_targets: @mutable [|calls_exec_pkg|::InvocationTarget],
     merged_scalars: @mutable [u64]
 ) -> CallsPipelineOutcome
-    reaches none
-{
+    reaches none {
     // 1. Source selection and invocation consent check.
     let sel_header: |source_sel_pkg|::InvocationSelectionHeader = |source_sel_pkg|::build_invocation_selection(
         selection_input.build_input,
@@ -398,8 +396,7 @@ machine orchestrate_arguments_and_schema_with_scratch(
     planned_targets: @mutable [|calls_exec_pkg|::InvocationTarget],
     merged_scalars: @mutable [u64]
 ) -> CallsPipelineOutcome
-    reaches none
-{
+    reaches none {
     // 3. Classify argument binding mode, match field/case arguments, verify owned literal tree, and plan array runs.
     let binding_mode: u8 = |call_args_pkg|::classify_argument_binding_mode(
         arg_check_input.is_ref,
@@ -558,8 +555,7 @@ machine orchestrate_program_rounds_and_execution_with_scratch(
     planned_targets: @mutable [|calls_exec_pkg|::InvocationTarget],
     merged_scalars: @mutable [u64]
 ) -> CallsPipelineOutcome
-    reaches none
-{
+    reaches none {
     // 5. Program precheck, tight scope root collection, and accepted entry verification.
     let tight_capacity_ok: bool = tight_method_reqs.length == tight_method_syms.length && scope_supplies.length <= tight_roots.length && scope_supplies.length <= tight_headers.length
         && scope_header_deps.length <= tight_roots.length && scope_requirements.length <= tight_method_reqs.length;

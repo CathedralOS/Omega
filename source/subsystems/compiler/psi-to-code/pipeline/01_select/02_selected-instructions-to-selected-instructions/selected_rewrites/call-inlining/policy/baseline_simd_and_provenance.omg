@@ -140,8 +140,7 @@ machine machine_entries_sorted_loop(
     entry_count: u64
 ) -> bool
     requires check_index <= entry_count && entry_count <= entries.length
-    terminates by entry_count - check_index
-{
+    terminates by entry_count - check_index {
     transition check_index < entry_count {
         true ->
             match check_index > 0 && machine_entry_less(entries[check_index], entries[check_index - 1]) {
@@ -158,8 +157,7 @@ machine machine_entries_sift_down(
     heap_len: u64
 )
     requires heap_len <= entries.length && root < heap_len
-    terminates by heap_len - root
-{
+    terminates by heap_len - root {
     let tail_count: u64 = heap_len - root;
     transition tail_count > root + 1u64 {
         true -> {
@@ -195,8 +193,7 @@ machine machine_entries_heapify_loop(
     entry_count: u64
 )
     requires entry_count <= entries.length && idx <= entry_count
-    terminates by idx
-{
+    terminates by idx {
     transition idx > 0u64 {
         true -> {
             let parent: u64 = idx - 1u64;
@@ -212,8 +209,7 @@ machine machine_entries_extract_loop(
     end: u64
 )
     requires end <= entries.length
-    terminates by end
-{
+    terminates by end {
     transition end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
@@ -231,8 +227,7 @@ machine sort_machine_entries_heapsort(
     entries: @mutable [MachineIndexEntry],
     entry_count: u64
 )
-    requires entry_count <= entries.length
-{
+    requires entry_count <= entries.length {
     match entry_count > 1u64 {
         true -> {
             machine_entries_heapify_loop(entries, entry_count / 2u64, entry_count);
@@ -248,8 +243,7 @@ machine populate_machine_index_loop(
     entries: @mutable [MachineIndexEntry]
 )
     requires fill_index <= functions.length && functions.length <= entries.length
-    terminates by functions.length - fill_index
-{
+    terminates by functions.length - fill_index {
     transition fill_index < functions.length {
         true -> {
             entries[fill_index] = MachineIndexEntry {
@@ -268,8 +262,7 @@ machine populate_machine_index_flat_loop(
     entries: @mutable [MachineIndexEntry]
 )
     requires fill_index <= functions.length && functions.length <= entries.length
-    terminates by functions.length - fill_index
-{
+    terminates by functions.length - fill_index {
     transition fill_index < functions.length {
         true -> {
             entries[fill_index] = MachineIndexEntry {
@@ -287,8 +280,7 @@ public machine build_machine_index_flat_into(
     entries: @mutable [MachineIndexEntry]
 ) -> u64
     requires functions.length <= entries.length
-    ensures result == functions.length
-{
+    ensures result == functions.length {
     let count: u64 = functions.length;
     populate_machine_index_flat_loop(functions, 0u64, entries);
     match count > 1u64 && !machine_entries_sorted_loop(entries, 0u64, count) {
@@ -305,8 +297,7 @@ public machine build_machine_index_into(
     entries: @mutable [MachineIndexEntry]
 ) -> u64
     requires functions.length <= entries.length
-    ensures result == functions.length
-{
+    ensures result == functions.length {
     let count: u64 = functions.length;
     populate_machine_index_loop(functions, 0, entries);
     match count > 1 && !machine_entries_sorted_loop(entries, 0, count) {
@@ -322,8 +313,7 @@ public machine build_machine_index(
     functions: @[FunctionCallGraphRow]
 ) -> MachineIndex
     requires functions.length <= MAX_FUNCTIONS
-    ensures result.entry_count == functions.length
-{
+    ensures result.entry_count == functions.length {
     mutable index: MachineIndex;
     index.entry_count = build_machine_index_into(functions, @mutable index.entries[..]);
     index
@@ -338,8 +328,7 @@ machine machine_partition_point_loop(
 ) -> u64
     requires limit_count <= entries.length && low_index <= limit_count && span_length <= limit_count - low_index
     ensures result <= limit_count
-    terminates by span_length
-{
+    terminates by span_length {
     transition span_length > 0u64 {
         false -> low_index,
         true -> {
@@ -371,8 +360,7 @@ public machine lookup_machine_function_in_slice(
     target_machine_id: u64
 ) -> u64
     requires entry_count <= entries.length
-    ensures result <= entry_count
-{
+    ensures result <= entry_count {
     let first_index: u64 = machine_partition_point_loop(entries, entry_count, 0u64, entry_count, target_machine_id);
     match first_index < entry_count && entries[first_index].machine_id == target_machine_id {
         true ->
@@ -390,8 +378,7 @@ public machine lookup_machine_function(
     target_machine_id: u64
 ) -> u64
     requires index.entry_count <= MAX_FUNCTIONS
-    ensures result <= index.entry_count
-{
+    ensures result <= index.entry_count {
     lookup_machine_function_in_slice(@index.entries[..], index.entry_count, target_machine_id)
 }
 
@@ -406,8 +393,7 @@ machine set_bool_prefix(
     value: bool
 )
     requires count <= buf.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -422,8 +408,7 @@ machine clear_bool_prefix(
     idx: u64,
     count: u64
 )
-    requires count <= buf.length && idx <= count
-{
+    requires count <= buf.length && idx <= count {
     set_bool_prefix(buf, idx, count, false)
 }
 
@@ -433,8 +418,7 @@ machine clear_u64_prefix(
     count: u64
 )
     requires count <= buf.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -451,8 +435,7 @@ machine target_in_edge_slice_loop(
     target_index: u64
 ) -> bool
     requires scan_index <= end_index && end_index <= edge_targets.length
-    terminates by end_index - scan_index
-{
+    terminates by end_index - scan_index {
     transition scan_index < end_index {
         true ->
             match edge_targets[scan_index] == target_index {
@@ -475,8 +458,7 @@ machine record_call_edge(
 ) -> u64
     requires caller_index < has_self_loop.length && target_index < call_counts.length
     requires row_start <= edge_len && edge_len <= edge_targets.length
-    ensures result <= edge_targets.length
-{
+    ensures result <= edge_targets.length {
     let prev_count: u64 = call_counts[target_index];
     call_counts[target_index] = match prev_count < 18446744073709551615 {
         true -> prev_count + 1,
@@ -524,8 +506,7 @@ machine collect_body_calls_loop(
     requires call_slot_index <= body_call_count && body_call_count <= body_targets.length
     requires row_start <= edge_len && edge_len <= edge_targets.length
     ensures result >= row_start && result <= edge_targets.length
-    terminates by body_call_count - call_slot_index
-{
+    terminates by body_call_count - call_slot_index {
     transition call_slot_index < body_call_count {
         true -> {
             let target_machine: u64 = body_targets[call_slot_index];
@@ -574,8 +555,7 @@ machine build_csr_graph_flat_loop(
     requires functions.length <= has_self_loop.length && functions.length <= call_counts.length
     requires edge_len <= edge_targets.length
     ensures result <= edge_targets.length
-    terminates by functions.length - caller_index
-{
+    terminates by functions.length - caller_index {
     transition caller_index < functions.length {
         false -> edge_len,
         true -> {
@@ -646,8 +626,7 @@ machine build_csr_graph_loop(
     requires functions.length <= has_self_loop.length && functions.length <= call_counts.length
     requires edge_len <= edge_targets.length
     ensures result <= edge_targets.length
-    terminates by functions.length - caller_index
-{
+    terminates by functions.length - caller_index {
     transition caller_index < functions.length {
         true -> {
             let row: FunctionCallGraphRow = functions[caller_index];
@@ -723,8 +702,7 @@ machine mark_scc_cyclic_loop(
     in_cycle: @mutable [bool]
 )
     requires mark_index <= order_len && order_len <= order.length
-    terminates by order_len - mark_index
-{
+    terminates by order_len - mark_index {
     transition mark_index < order_len {
         true -> {
             let member: u64 = order[mark_index];
@@ -752,8 +730,7 @@ machine pop_tarjan_scc_loop(
     requires order_len <= order.length
     ensures result.next_tarjan_depth <= tarjan_stack.length
     ensures result.next_order_len <= order.length
-    terminates by tarjan_depth
-{
+    terminates by tarjan_depth {
     transition tarjan_depth > 0 {
         true -> {
             let member: u64 = tarjan_stack[tarjan_depth - 1];
@@ -822,8 +799,7 @@ machine tarjan_dfs_loop(
     requires dfs_depth <= dfs_stack.length
     requires order_len <= order.length
     ensures result <= order.length
-    terminates by remaining_steps
-{
+    terminates by remaining_steps {
     transition remaining_steps > 0 {
         true ->
             match dfs_depth > 0 {
@@ -1075,8 +1051,7 @@ machine fill_unvisited_loop(
     function_count: u64
 )
     requires fill_index <= function_count && function_count <= discovery_index.length
-    terminates by function_count - fill_index
-{
+    terminates by function_count - fill_index {
     transition fill_index < function_count {
         true -> {
             discovery_index[fill_index] = UNVISITED_INDEX;
@@ -1119,8 +1094,7 @@ machine finish_bottom_up_tarjan(
         && function_count <= tarjan_stack.length
         && function_count <= dfs_stack.length
         && function_count <= order.length
-        && function_count <= in_cycle.length
-{
+        && function_count <= in_cycle.length {
     match edge_overflow {
         true -> {
             set_bool_prefix(in_cycle, 0u64, function_count, true);
@@ -1284,8 +1258,7 @@ public machine compute_bottom_up_order_into(
 public machine compute_bottom_up_order(
     functions: @[FunctionCallGraphRow]
 ) -> BottomUpOrderResult
-    requires functions.length <= MAX_FUNCTIONS
-{
+    requires functions.length <= MAX_FUNCTIONS {
     mutable result: BottomUpOrderResult;
     mutable machine_entries: [MachineIndexEntry; 16];
     mutable edge_offsets: [u64; 17];
@@ -1331,8 +1304,7 @@ machine has_vector_size_loop(
     scan_index: u64
 ) -> bool
     requires scan_index <= size_count && size_count <= sizes.length
-    terminates by size_count - scan_index
-{
+    terminates by size_count - scan_index {
     transition scan_index < size_count {
         true ->
             match is_vector_byte_size(sizes[scan_index]) {
@@ -1462,8 +1434,7 @@ machine edge_in_list_loop(
     edge_index: u64
 ) -> bool
     requires edge_index <= edge_count && edge_count <= edges.length
-    terminates by edge_count - edge_index
-{
+    terminates by edge_count - edge_index {
     transition edge_index < edge_count {
         true ->
             match edges[edge_index] == target_edge_id {
@@ -1482,8 +1453,7 @@ machine work_site_seen_before_loop(
     site_id: u64
 ) -> bool
     requires prior_index <= limit && limit <= work.length
-    terminates by limit - prior_index
-{
+    terminates by limit - prior_index {
     transition prior_index < limit {
         true -> {
             let prior: WorkSettlementRow = work[prior_index];
@@ -1506,8 +1476,7 @@ machine work_settles_only_claimed_sites_loop(
 ) -> bool
     requires work_index <= work_count && work_count <= work.length
     requires entry_edge_count <= entry_edges.length
-    terminates by work_count - work_index
-{
+    terminates by work_count - work_index {
     transition work_index < work_count {
         true -> {
             let item: WorkSettlementRow = work[work_index];
@@ -1544,8 +1513,7 @@ machine filter_non_return_edges_loop(
     requires edge_index <= edge_count && edge_count <= edges.length && edge_count <= out_edges.length
     requires out_count <= edge_index
     ensures result <= edge_count
-    terminates by edge_count - edge_index
-{
+    terminates by edge_count - edge_index {
     transition edge_index < edge_count {
         true -> {
             let edge_id: u64 = edges[edge_index];
@@ -1576,8 +1544,7 @@ machine partition_tail_work_loop(
     requires entry_work_count <= work_index
     requires tail_exit_work_count <= work_index
     ensures result.entry_work_count <= work_count && result.tail_exit_work_count <= work_count
-    terminates by work_count - work_index
-{
+    terminates by work_count - work_index {
     transition work_index < work_count {
         true -> {
             let settlement: WorkSettlementRow = work[work_index];
@@ -1624,8 +1591,7 @@ machine copy_work_rows_loop(
     dest_work: @mutable [WorkSettlementRow]
 )
     requires copy_index <= work_count && work_count <= source_work.length && work_count <= dest_work.length
-    terminates by work_count - copy_index
-{
+    terminates by work_count - copy_index {
     transition copy_index < work_count {
         true -> {
             dest_work[copy_index] = source_work[copy_index];
@@ -1787,8 +1753,7 @@ public machine split_call_site_provenance(
     input: @CallSiteProvenanceInput
 ) -> SplitCallProvenanceResult
     requires input.edge_count <= MAX_EDGES
-    requires input.work_count <= MAX_WORK
-{
+    requires input.work_count <= MAX_WORK {
     mutable out: SplitCallProvenanceResult;
     let summary: SplitCallProvenanceSliceSummary = split_call_site_provenance_into(
         input.call_operation_id,

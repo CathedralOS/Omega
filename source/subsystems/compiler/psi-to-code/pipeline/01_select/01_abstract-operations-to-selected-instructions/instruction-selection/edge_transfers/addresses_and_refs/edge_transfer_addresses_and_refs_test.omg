@@ -8,16 +8,14 @@ public trait EdgeTransferAddressesAndRefsTests {
 public data EdgeTransferAddressesAndRefsTestFn = machine() crashes? Trap;
 
 public machine run_edge_transfer_addresses_and_refs_test<const Test: EdgeTransferAddressesAndRefsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -28,8 +26,7 @@ machine assert_true(
 
 public machine test_address_stores_and_instruction_counts()
     satisfies EdgeTransferAddressesAndRefsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let block_lens: [u64; 3] = [4u64, 0u64, 7u64];
     assert_true(|et|::count_function_instructions(@block_lens[..]) == 14u64);
 
@@ -104,8 +101,7 @@ public machine test_address_stores_and_instruction_counts()
 
 public machine test_scalar_reference_snapshot_and_store_emission()
     satisfies EdgeTransferAddressesAndRefsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let desc_ref: |et|::StructuralBindingSpec = |et|::StructuralBindingSpec {
         transport_kind: |et|::TRANSPORT_SCALAR_REF,
         base_kind: |et|::BASE_LOCAL,
@@ -177,8 +173,7 @@ public machine test_scalar_reference_snapshot_and_store_emission()
 
 public machine test_edge_transfer_fail_closed_soundness()
     satisfies EdgeTransferAddressesAndRefsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. count_function_instructions does not clamp blocks > 65536.
     let big_blocks: [u64; 2] = [70000u64, 5u64];
     assert_true(|et|::count_function_instructions(@big_blocks[..]) == 70007u64);

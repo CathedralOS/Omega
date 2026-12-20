@@ -53,8 +53,7 @@ public machine x86_rex(
     x: u8,
     b: u8
 ) -> u8
-    requires r < 16u8 && x < 16u8 && b < 16u8
-{
+    requires r < 16u8 && x < 16u8 && b < 16u8 {
     |sfe|::rex(w, r, x, b)
 }
 
@@ -66,8 +65,7 @@ public machine x86_assemble_labeled_stream_into(
     patch_offs_scratch: @mutable [u64],
     patch_targets_scratch: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     |sfe|::assemble_labeled_stream_into(steps, out, label_ids_scratch, label_offs_scratch, patch_offs_scratch, patch_targets_scratch)
 }
 
@@ -113,8 +111,7 @@ public machine x86_append_callback_field_fragment(
     placement: |sf|::LayoutPlacementReport
 ) -> |sfe|::AppendResult
     requires position <= output.length
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     |cfe|::append_x86_64_callback_field_fragment(output, position, source, root, fragment, container, placement)
 }
 
@@ -123,8 +120,7 @@ public machine x86_encode_cpu_feature_probe(
     destination: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     |cpu|::encode_x86_64_cpu_feature_probe(feature, destination, output)
 }
 
@@ -144,16 +140,14 @@ public machine x86_encode_materialize_i64(
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
     requires dst < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     |sff|::encode_materialize_i64(dst, bits, self_clear_zero, out)
 }
 
 public machine x86_gpr_register_code_of_view(
     view_id: u16
 ) -> |fp|::OptRegCode
-    ensures result.code < 16u8
-{
+    ensures result.code < 16u8 {
     |fp|::gpr_register_code_of_view(view_id)
 }
 
@@ -166,8 +160,7 @@ public machine x86_encode_ordinary_memory(
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
     requires base < 16u8 && reg < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     |mbl|::encode_ordinary_memory(kind, width, base, reg, byte_offset, out)
 }
 
@@ -185,8 +178,7 @@ public machine x86_encode_avx2_zero_or_copy_256(
     destination_ymm: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     |pa256|::encode_avx2_zero_or_copy_256(is_zero, source_ymm, destination_ymm, output)
 }
 
@@ -198,8 +190,7 @@ public machine x86_append_crypto_instruction(
     source_xmm: u8
 ) -> |sfe|::AppendResult
     requires position <= output.length
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     |pmo|::append_crypto_instruction(output, position, operation, destination_xmm, source_xmm)
 }
 
@@ -209,8 +200,7 @@ public machine x86_encode_concat_u8x8(
     destination_gpr: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     |ppu|::encode_concat_u8x8(left_gpr, right_gpr, destination_gpr, output)
 }
 
@@ -221,8 +211,7 @@ public machine x86_encode_clmul_xor_u64x2_reg(
     destination_xmm: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     |pro|::encode_clmul_xor_u64x2_reg(left_xmm, right_xmm, xor_xmm, destination_xmm, output)
 }
 
@@ -236,7 +225,6 @@ public machine x86_encode_saturating_f32x4_to_i32x4(
     destination_xmm: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length
-{
+    ensures result.next_len <= output.length {
     |pwc|::encode_saturating_f32x4_to_i32x4(destination_xmm, output)
 }

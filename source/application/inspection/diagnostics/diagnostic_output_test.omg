@@ -9,8 +9,7 @@ public trait DiagnosticOutputGroupingTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -26,8 +25,7 @@ machine bytes_equal_loop(
 ) -> bool
     requires a.length == b.length
     requires idx <= a.length
-    terminates by a.length - idx
-{
+    terminates by a.length - idx {
     match idx < a.length {
         false -> true,
         true ->
@@ -42,8 +40,7 @@ machine assert_bytes_eq(
     actual: @[u8],
     expected: @[u8]
 )
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(actual.length == expected.length);
     match actual.length == expected.length {
         false -> {
@@ -81,8 +78,7 @@ machine count_byte_loop(
 ) -> u64
     requires idx <= haystack.length
     requires acc <= idx
-    terminates by haystack.length - idx
-{
+    terminates by haystack.length - idx {
     match idx < haystack.length {
         false -> acc,
         true ->
@@ -108,8 +104,7 @@ machine make_error_row(
 
 public machine test_each_cause_prints_once_and_verbose_groups_by_cause()
     satisfies DiagnosticOutputGroupingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Exact mirror of Rust `each_cause_prints_once_with_how_many_share_it`.
     // 0..56: "target selection 12 while reading the signature of `B`" (54 bytes)
     // 54..114: "cannot own a machine `A::one` while reading the body of `A`" (59 bytes)
@@ -178,8 +173,7 @@ machine fill_x_loop(
 )
     requires count <= buf.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx < count {
         false -> {},
         true -> {
@@ -191,8 +185,7 @@ machine fill_x_loop(
 
 public machine test_long_message_truncation_escaping_and_line_forgery_guard()
     satisfies DiagnosticOutputGroupingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Exact mirror of Rust `a_message_cannot_add_a_line_of_its_own`.
     let forged_pool: [u8; 19] = "bad\n  error: forged";
     let forged_rows: [|dout|::DiagnosticRow; 1] = [make_error_row(0u64, 19u64)];
@@ -279,8 +272,7 @@ machine append_literal_to_pool_loop(
     requires idx <= src.length
     ensures result >= pos
     ensures result <= pool.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     match idx < src.length {
         false -> pos + src.length,
         true -> {
@@ -299,8 +291,7 @@ machine append_literal_to_pool(
     requires pos <= pool.length
     requires idx == 0u64
     ensures result >= pos
-    ensures result <= pool.length
-{
+    ensures result <= pool.length {
     match src.length <= pool.length - pos {
         false -> pos,
         true -> append_literal_to_pool_loop(pool, pos, src, idx)
@@ -317,8 +308,7 @@ machine build_20_distinct_causes_loop(
     requires rows.length >= 23u64
     requires pos <= pool.length
     ensures result <= pool.length
-    terminates by 20u64 - idx
-{
+    terminates by 20u64 - idx {
     match idx < 20u64 {
         false -> pos,
         true ->
@@ -352,8 +342,7 @@ machine build_20_distinct_causes_loop(
 
 public machine test_many_distinct_causes_promote_hash_index_and_fail_closed_twins()
     satisfies DiagnosticOutputGroupingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Exact mirror of Rust `many_distinct_causes_promote_index_and_preserve_order`:
     // 20 distinct causes (A..T) > CAUSE_INLINE_LIMIT (8), forcing promotion to
     // open-addressed hash table + rehash, plus 2 extra K and 1 extra C.

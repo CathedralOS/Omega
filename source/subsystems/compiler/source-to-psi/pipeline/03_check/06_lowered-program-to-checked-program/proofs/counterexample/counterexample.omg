@@ -40,8 +40,7 @@ public machine counterexample_relax_var_orders_csr_worklist(
     requires var_count <= intervals.length
     requires var_count <= in_worklist.length
     requires var_count <= pop_counts.length
-    requires var_count <= worklist.length
-{
+    requires var_count <= worklist.length {
     |rg|::relax_var_orders_csr_worklist(
         var_count,
         constraints,
@@ -78,8 +77,7 @@ public machine counterexample_propagate_determined_equations_kahn(
     requires remaining_inputs.length >= rules.length
     requires queue.length >= value_count
     requires queued.length >= value_count
-    ensures result <= value_count
-{
+    ensures result <= value_count {
     |rg|::propagate_determined_equations_kahn(
         value_count,
         rules,
@@ -117,8 +115,7 @@ public machine counterexample_propagate_equalities_worklist(
     requires node_count <= node_targets.length
     requires eq_count <= eval_counts.length
     requires eq_count <= in_worklist.length
-    requires eq_count <= worklist.length
-{
+    requires eq_count <= worklist.length {
     |kb|::propagate_equalities_worklist(
         eq_count,
         node_count,

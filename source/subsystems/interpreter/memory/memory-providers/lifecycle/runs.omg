@@ -256,8 +256,7 @@ machine set_run_slot(
     slot_index: u64,
     value: ResidentRunSlot
 ) -> [ResidentRunSlot; 8]
-    requires slot_index < |storage|::MAX_SLOTS
-{
+    requires slot_index < |storage|::MAX_SLOTS {
     [
         pick_run_slot(slot_index == 0u64, value, residents[0u64]),
         pick_run_slot(slot_index == 1u64, value, residents[1u64]),
@@ -280,8 +279,7 @@ machine find_free_run_slot_loop(
     index: u64
 ) -> FreeSlotLookup
     requires index <= |storage|::MAX_SLOTS
-    terminates by |storage|::MAX_SLOTS - index
-{
+    terminates by |storage|::MAX_SLOTS - index {
     transition (index == |storage|::MAX_SLOTS) {
         true -> FreeSlotLookup { found: false, slot_index: 0u64 },
         false -> {
@@ -363,8 +361,7 @@ machine domain_set_is_subset_loop(
 ) -> bool
     requires subset.count <= |life|::MAX_DOMAINS
     requires index <= subset.count
-    terminates by subset.count - index
-{
+    terminates by subset.count - index {
     transition (index == subset.count) {
         true -> true,
         false -> {
@@ -1431,8 +1428,7 @@ machine bytes_all_zero_loop(
 ) -> bool
     requires count <= |backing|::MAX_BACKING_BYTES
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     transition (index == count) {
         true -> true,
         false -> {
@@ -1865,8 +1861,7 @@ machine find_free_run_slot_slice_loop(
     slot_index: u64
 ) -> FreeSlotLookup
     requires slot_index <= residents.length
-    terminates by residents.length - slot_index
-{
+    terminates by residents.length - slot_index {
     transition (slot_index == residents.length) {
         true -> FreeSlotLookup { found: false, slot_index: 0u64 },
         false -> {
@@ -1885,8 +1880,7 @@ machine find_free_run_slot_with_virtual_free_loop(
     slot_index: u64
 ) -> FreeSlotLookup
     requires slot_index <= residents.length
-    terminates by residents.length - slot_index
-{
+    terminates by residents.length - slot_index {
     transition (slot_index == residents.length) {
         true -> FreeSlotLookup { found: false, slot_index: 0u64 },
         false -> {
@@ -1906,8 +1900,7 @@ machine find_free_run_slot_with_two_virtual_free_loop(
     slot_index: u64
 ) -> FreeSlotLookup
     requires slot_index <= residents.length
-    terminates by residents.length - slot_index
-{
+    terminates by residents.length - slot_index {
     transition (slot_index == residents.length) {
         true -> FreeSlotLookup { found: false, slot_index: 0u64 },
         false -> {
@@ -1993,8 +1986,7 @@ machine domain_slice_is_subset_loop(
     requires subset_count <= subset.length
     requires superset_count <= superset.length
     requires domain_index <= subset_count
-    terminates by subset_count - domain_index
-{
+    terminates by subset_count - domain_index {
     transition (domain_index == subset_count) {
         true -> true,
         false -> {
@@ -2014,8 +2006,7 @@ machine domain_slice_is_subset(
     superset_count: u64
 ) -> bool
     requires subset_count <= subset.length
-    requires superset_count <= superset.length
-{
+    requires superset_count <= superset.length {
     domain_slice_is_subset_loop(subset, subset_count, superset, superset_count, 0u64)
 }
 
@@ -2030,8 +2021,7 @@ machine bytes_all_zero_slice_loop(
     requires start_offset <= byte_limit
     requires length <= byte_limit - start_offset
     requires byte_index <= length
-    terminates by length - byte_index
-{
+    terminates by length - byte_index {
     transition (byte_index == length) {
         true -> true,
         false -> {
@@ -2052,8 +2042,7 @@ public machine release_empty_run_plan_slice(
     result_domain_count: u64
 ) -> u8
     requires backing_domain_count <= backing_domains.length
-    requires result_domain_count <= result_domains.length
-{
+    requires result_domain_count <= result_domains.length {
     transition (request.has_live_loan || !request.requirements_satisfied) {
         true -> RUN_ERR_CLAIM_TRANSFER,
         false -> {
@@ -3173,8 +3162,7 @@ public machine retire_byte_run_plan_slice(
     request: RetireByteRunRequest
 ) -> RetireByteRunSliceResult
     requires backing_domain_count <= backing_domains.length
-    requires result_domain_count <= result_domains.length
-{
+    requires result_domain_count <= result_domains.length {
     transition (request.retire_op > RETIRE_PLAIN_RUN) {
         true -> fail_retire_byte_run_slice(RUN_ERR_MALFORMED),
         false -> {
@@ -3417,8 +3405,7 @@ public machine relocate_access_run_plan_slice(
     destination_backing_bytes: @mutable [u8],
     request: RelocateRunRequest
 ) -> RelocateRunSliceResult
-    requires owner_domain_count <= owner_domains.length
-{
+    requires owner_domain_count <= owner_domains.length {
     transition (!|life|::domain_slice_contains(owner_domains, owner_domain_count, request.live_domain)) {
         true -> fail_relocate_slice(RUN_ERR_CLAIM_TRANSFER, 0u8, request, destination_backing_header),
         false -> {

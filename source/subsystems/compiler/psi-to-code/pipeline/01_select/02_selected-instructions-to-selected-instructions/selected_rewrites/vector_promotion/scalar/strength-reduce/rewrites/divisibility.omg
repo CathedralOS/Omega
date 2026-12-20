@@ -31,8 +31,7 @@ machine refine_inverse(
     inverse: u64,
     rounds: u8
 ) -> u64
-    terminates by rounds
-{
+    terminates by rounds {
     match rounds == 0u8 {
         true -> inverse,
         false -> refine_inverse(odd, inverse *% (2u64 -% (odd *% inverse)), rounds - 1u8)
@@ -81,6 +80,7 @@ public machine plan_divisibility(
             }
     }
 }
+
 public const DIV_MATERIALIZE: u8 = 1u8;
 public const DIV_MULTIPLY: u8 = 2u8;
 public const DIV_ROTATE_RIGHT: u8 = 3u8;

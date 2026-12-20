@@ -36,8 +36,7 @@ machine clear_bool_slice(
     idx: u64
 ) -> u64
     requires idx <= buf.length
-    terminates by buf.length - idx
-{
+    terminates by buf.length - idx {
     transition idx < buf.length {
         true -> {
             buf[idx] = false;
@@ -52,8 +51,7 @@ machine fill_remap_absent(
     idx: u64
 ) -> u64
     requires idx <= buf.length
-    terminates by buf.length - idx
-{
+    terminates by buf.length - idx {
     transition idx < buf.length {
         true -> {
             buf[idx] = REMAP_ABSENT;
@@ -69,8 +67,7 @@ machine mark_ids_loop(
     idx: u64
 ) -> u64
     requires idx <= ids.length
-    terminates by ids.length - idx
-{
+    terminates by ids.length - idx {
     transition idx < ids.length {
         true -> {
             let v: u64 = ids[idx] as u64;
@@ -93,8 +90,7 @@ machine mark_spill_targets_loop(
     idx: u64
 ) -> u64
     requires len <= vregs.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         true -> {
             let r: VregMeta = vregs[idx];
@@ -163,8 +159,7 @@ machine retain_and_renumber_vregs_loop(
 ) -> u64
     requires len <= vregs.length && idx <= len && written <= idx
     ensures result <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         true -> {
             let r: VregMeta = vregs[idx];
@@ -203,8 +198,7 @@ machine remap_spill_targets_loop(
     idx: u64
 ) -> u64
     requires len <= vregs.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         true -> {
             let r: VregMeta = vregs[idx];
@@ -241,8 +235,7 @@ public machine prune_and_renumber_vregs(
     ws: @mutable CompactionWorkspace
 ) -> u64
     requires vreg_len <= vregs.length
-    ensures result <= vreg_len
-{
+    ensures result <= vreg_len {
     _ = clear_bool_slice(@mutable ws.live_vregs[..], 0u64);
     _ = clear_bool_slice(@mutable ws.live_insts[..], 0u64);
     _ = fill_remap_absent(@mutable ws.remap[..], 0u64);
@@ -261,8 +254,7 @@ machine slot_in_slice(
     idx: u64
 ) -> bool
     requires idx <= live_slots.length
-    terminates by live_slots.length - idx
-{
+    terminates by live_slots.length - idx {
     transition idx < live_slots.length {
         true -> {
             match live_slots[idx] == target {
@@ -283,8 +275,7 @@ machine prune_slots_loop(
 ) -> u64
     requires len <= slots.length && idx <= len && written <= idx
     ensures result <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         true -> {
             let s: LocalSlotRow = slots[idx];
@@ -306,8 +297,7 @@ public machine prune_dead_local_slots(
     live_slots: @[u64]
 ) -> u64
     requires len <= slots.length
-    ensures result <= len
-{
+    ensures result <= len {
     prune_slots_loop(slots, len, live_slots, 0u64, 0u64)
 }
 
@@ -321,8 +311,7 @@ machine clear_u64_words(
     idx: u64
 )
     requires idx <= words.length
-    terminates by words.length - idx
-{
+    terminates by words.length - idx {
     transition idx < words.length {
         true -> {
             words[idx] = 0u64;
@@ -367,8 +356,7 @@ machine mark_ids_bitset(
     idx: u64
 )
     requires idx <= ids.length
-    terminates by ids.length - idx
-{
+    terminates by ids.length - idx {
     transition idx < ids.length {
         true -> {
             _ = bitset_set_u32(words, ids[idx]);
@@ -388,8 +376,7 @@ machine collect_spill_targets_u32(
 ) -> u64
     requires len <= vregs.length && idx <= len && written <= extra_vregs.length
     ensures result <= extra_vregs.length
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         true -> {
             let r: VregMeta = vregs[idx];
@@ -416,8 +403,7 @@ machine apply_extra_vregs_bitset(
     idx: u64
 )
     requires len <= extra_vregs.length && idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         true -> {
             _ = bitset_set_u32(live_vreg_words, extra_vregs[idx]);
@@ -453,8 +439,7 @@ machine retain_and_renumber_vregs_u32_loop(
 ) -> u64
     requires len <= vregs.length && idx <= len && written <= idx
     ensures result <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         true -> {
             let r: VregMeta = vregs[idx];
@@ -501,8 +486,7 @@ public machine prune_and_renumber_vregs_u32(
     remap: @mutable [u32]
 ) -> u64
     requires vreg_len <= vregs.length
-    ensures result <= vreg_len
-{
+    ensures result <= vreg_len {
     clear_u64_words(live_vreg_words, 0u64);
     clear_u64_words(live_block_words, 0u64);
     _ = fill_remap_absent(remap, 0u64);
@@ -522,8 +506,7 @@ machine slot_binary_search(
     remaining_span: u64
 ) -> bool
     requires low_index <= sorted_live_slots.length && remaining_span <= sorted_live_slots.length - low_index
-    terminates by remaining_span
-{
+    terminates by remaining_span {
     transition remaining_span > 0u64 {
         true -> {
             let half_span: u64 = remaining_span / 2u64;
@@ -563,8 +546,7 @@ machine prune_slots_sorted_loop(
 ) -> u64
     requires len <= slots.length && idx <= len && written <= idx
     ensures result <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         true -> {
             let s: LocalSlotRow = slots[idx];
@@ -588,8 +570,7 @@ public machine prune_dead_local_slots_sorted(
     sorted_live_slots: @[u64]
 ) -> u64
     requires len <= slots.length
-    ensures result <= len
-{
+    ensures result <= len {
     prune_slots_sorted_loop(slots, len, sorted_live_slots, 0u64, 0u64)
 }
 
@@ -616,8 +597,7 @@ machine key_seen_earlier(
     scan: u64
 ) -> bool
     requires limit <= keys.length && scan <= limit
-    terminates by limit - scan
-{
+    terminates by limit - scan {
     transition scan < limit {
         true -> {
             match keys[scan] == target {
@@ -634,8 +614,7 @@ machine keys_all_unique(
     idx: u64
 ) -> bool
     requires idx <= keys.length
-    terminates by keys.length - idx
-{
+    terminates by keys.length - idx {
     transition idx < keys.length {
         true -> {
             match key_seen_earlier(keys, keys[idx], idx, 0u64) {
@@ -652,8 +631,7 @@ machine decls_non_decreasing(
     idx: u64
 ) -> bool
     requires idx <= decls.length
-    terminates by decls.length - idx
-{
+    terminates by decls.length - idx {
     transition idx < decls.length {
         true -> {
             let ok: bool = match idx == 0u64 {
@@ -675,8 +653,7 @@ machine decls_match_expected(
     idx: u64
 ) -> bool
     requires actual.length == expected.length && idx <= actual.length
-    terminates by actual.length - idx
-{
+    terminates by actual.length - idx {
     transition idx < actual.length {
         true -> {
             let a: CatalogDeclPair = actual[idx];
@@ -761,8 +738,7 @@ machine emit_foreign_arg_pass(
 ) -> u64
     requires idx <= operands.length && written <= out.length
     ensures result <= out.length
-    terminates by operands.length - idx
-{
+    terminates by operands.length - idx {
     transition idx < operands.length {
         true -> {
             let op: ForeignOperandSpec = operands[idx];
@@ -789,8 +765,7 @@ public machine collect_foreign_argument_registers(
     operands: @[ForeignOperandSpec],
     out: @mutable [ForeignArgReg]
 ) -> u64
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     let after_int: u64 = emit_foreign_arg_pass(operands, false, 0u64, out, 0u64);
     emit_foreign_arg_pass(operands, true, 0u64, out, after_int)
 }

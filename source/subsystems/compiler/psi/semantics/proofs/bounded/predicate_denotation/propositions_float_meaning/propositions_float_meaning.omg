@@ -154,8 +154,7 @@ public machine can_exactly_widen(
     source_format: u8,
     target_format: u8
 ) -> bool
-    reaches none
-{
+    reaches none {
     source_format == FMT_F32 && target_format == FMT_F64
 }
 
@@ -163,8 +162,7 @@ public machine eval_closed_negate_bits(
     format: u8,
     bits: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     match format == FMT_F32 {
         true -> {
             bits ^ 2147483648u64
@@ -179,8 +177,7 @@ machine raw_values_equal(
     left_value: RawFloatValue,
     right_value: RawFloatValue
 ) -> bool
-    reaches none
-{
+    reaches none {
     left_value.kind == right_value.kind && left_value.format == right_value.format && left_value.contract == right_value.contract && left_value.arg_count == right_value.arg_count
         && left_value.symbol_or_has_lit == right_value.symbol_or_has_lit && left_value.lit_bits == right_value.lit_bits && left_value.arg0 == right_value.arg0
         && left_value.arg1 == right_value.arg1 && left_value.arg2 == right_value.arg2
@@ -190,8 +187,7 @@ machine canonical_keys_equal(
     left_key: CanonAppKey,
     right_key: CanonAppKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     left_key.valid && right_key.valid && left_key.contract == right_key.contract && left_key.format == right_key.format && left_key.arg_count == right_key.arg_count
         && left_key.arg0 == right_key.arg0 && left_key.arg1 == right_key.arg1 && left_key.arg2 == right_key.arg2
 }
@@ -202,8 +198,7 @@ machine init_egraph_nodes(
 )
     requires node_index <= 32u32
     reaches none
-    terminates by 32u32 - node_index
-{
+    terminates by 32u32 - node_index {
     match node_index >= 32u32 {
         true -> {},
         _ -> {
@@ -234,8 +229,7 @@ machine init_egraph_nodes(
 public machine egraph_init(
     egraph: @mutable FloatEGraphState
 )
-    reaches none
-{
+    reaches none {
     egraph.node_count = 0u32;
     egraph.edge_count = 0u32;
     egraph.adj_count = 0u32;
@@ -249,8 +243,7 @@ machine popcount16(
     mask: u64
 ) -> u64
     reaches none
-    ensures result <= 16u64
-{
+    ensures result <= 16u64 {
     let masked_bits: u64 = mask & 65535u64;
     let pair_counts: u64 = (masked_bits & 21845u64) + ((masked_bits >> 1u64) & 21845u64);
     let nibble_counts: u64 = (pair_counts & 13107u64) + ((pair_counts >> 2u64) & 13107u64);
@@ -266,8 +259,7 @@ machine popcount32(
     mask: u64
 ) -> u64
     reaches none
-    ensures result <= 32u64
-{
+    ensures result <= 32u64 {
     popcount16(mask & 65535u64) + popcount16((mask >> 16u64) & 65535u64)
 }
 
@@ -279,8 +271,7 @@ machine find_class_root(
 ) -> u32
     requires unseen_count <= 32u64
     reaches none
-    terminates by unseen_count
-{
+    terminates by unseen_count {
     match current_node >= 32u32 {
         true -> current_node,
         _ -> {
@@ -310,8 +301,7 @@ public machine egraph_root(
     egraph: @FloatEGraphState,
     node_id: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     find_class_root(egraph, node_id, 0u64, 32u64)
 }
 
@@ -319,8 +309,7 @@ machine egraph_queue_node(
     egraph: @mutable FloatEGraphState,
     node_id: u32
 )
-    reaches none
-{
+    reaches none {
     match node_id < 32u32 {
         false -> {},
         true ->
@@ -341,8 +330,7 @@ machine queue_class_users(
     user_cursor: u32
 )
     reaches none
-    terminates by user_cursor
-{
+    terminates by user_cursor {
     match user_cursor == INVALID_U32 || user_cursor >= 64u32 {
         true -> {},
         _ -> {
@@ -361,8 +349,7 @@ machine add_user_link(
     class_root: u32,
     user_id: u32
 )
-    reaches none
-{
+    reaches none {
     match class_root >= 32u32 || egraph.user_count >= 64u32 {
         true -> {},
         _ -> {
@@ -381,8 +368,7 @@ machine move_class_users(
     user_cursor: u32
 )
     reaches none
-    terminates by user_cursor
-{
+    terminates by user_cursor {
     match user_cursor == INVALID_U32 || user_cursor >= 64u32 {
         true -> {},
         _ -> {
@@ -403,8 +389,7 @@ machine add_adjacency_edge(
     target_node: u32,
     edge_index: u32
 )
-    reaches none
-{
+    reaches none {
     match source_node >= 32u32 || egraph.adj_count >= 128u32 {
         true -> {},
         _ -> {
@@ -424,8 +409,7 @@ public machine egraph_join(
     reason: u8,
     extra: u32
 )
-    reaches none
-{
+    reaches none {
     match left_node_id >= egraph.node_count || right_node_id >= egraph.node_count || egraph.edge_count >= 64u32 {
         true -> {},
         _ -> {
@@ -494,8 +478,7 @@ machine find_raw_value_node(
 ) -> u32
     requires node_index <= egraph.node_count
     reaches none
-    terminates by egraph.node_count - node_index
-{
+    terminates by egraph.node_count - node_index {
     match node_index >= egraph.node_count || node_index >= 32u32 {
         true -> INVALID_U32,
         _ ->
@@ -510,8 +493,7 @@ machine raw_value_valid(
     egraph: @FloatEGraphState,
     raw_value: RawFloatValue
 ) -> bool
-    reaches none
-{
+    reaches none {
     match raw_value.kind > VAL_APPLICATION || raw_value.format > FMT_F64 {
         true -> false,
         _ ->
@@ -528,8 +510,7 @@ public machine egraph_intern(
     egraph: @mutable FloatEGraphState,
     raw_value: RawFloatValue
 ) -> u32
-    reaches none
-{
+    reaches none {
     match !raw_value_valid(egraph, raw_value) {
         true -> INVALID_U32,
         _ -> {
@@ -621,8 +602,7 @@ machine egraph_intern_literal_direct(
     egraph: @mutable FloatEGraphState,
     literal_value: RawFloatValue
 ) -> u32
-    reaches none
-{
+    reaches none {
     let existing_node_id: u32 = find_raw_value_node(egraph, literal_value, 0u32);
     match existing_node_id != INVALID_U32 {
         true -> existing_node_id,
@@ -653,8 +633,7 @@ machine find_other_canonical_key(
 ) -> u32
     requires node_index <= egraph.node_count
     reaches none
-    terminates by egraph.node_count - node_index
-{
+    terminates by egraph.node_count - node_index {
     match node_index >= egraph.node_count || node_index >= 32u32 {
         true -> INVALID_U32,
         _ ->
@@ -669,8 +648,7 @@ machine build_canonical_key(
     egraph: @FloatEGraphState,
     raw_value: RawFloatValue
 ) -> CanonAppKey
-    reaches none
-{
+    reaches none {
     let arg0_root: u32 = match raw_value.arg_count >= 1u8 {
         true -> egraph_root(egraph, raw_value.arg0),
         _ -> 0u32
@@ -700,8 +678,7 @@ machine drain_egraph_worklist(
 )
     requires queue_head <= 128u32
     reaches none
-    terminates by 128u32 - queue_head
-{
+    terminates by 128u32 - queue_head {
     match queue_head >= egraph.q_tail || queue_head >= 128u32 {
         true -> {},
         _ -> {
@@ -850,8 +827,7 @@ machine drain_egraph_worklist(
 public machine egraph_finish(
     egraph: @mutable FloatEGraphState
 )
-    reaches none
-{
+    reaches none {
     let start_head: u32 = egraph.q_head;
     match start_head <= 128u32 {
         true -> drain_egraph_worklist(egraph, start_head),
@@ -877,8 +853,7 @@ machine scan_adjacency_neighbors(
         && bfs_queue.length >= 32u64
         && queue_tail_cell.length >= 1u64
     reaches none
-    terminates by adj_cursor
-{
+    terminates by adj_cursor {
     match adj_cursor == INVALID_U32 || adj_cursor >= 128u32 {
         true -> false,
         _ -> {
@@ -960,8 +935,7 @@ machine search_proof_forest_bfs(
         && bfs_queue.length >= 32u64
         && queue_tail_cell.length >= 1u64
     reaches none
-    terminates by 32u32 - queue_head
-{
+    terminates by 32u32 - queue_head {
     match queue_head >= queue_tail_cell[0u64] || queue_head >= 32u32 {
         true -> false,
         _ -> {
@@ -1002,8 +976,7 @@ machine collect_reversed_path(
     requires step_count <= 32u32
     requires parent_node.length >= 32u64 && parent_edge.length >= 32u64
     reaches none
-    terminates by 32u32 - step_count
-{
+    terminates by 32u32 - step_count {
     match current_node == start_node || current_node >= 32u32 || step_count >= 32u32 || (step_count as u64) >= reversed_steps.length {
         true -> step_count,
         _ -> {
@@ -1032,8 +1005,7 @@ machine reverse_path_steps(
 )
     requires step_index <= total_steps
     reaches none
-    terminates by total_steps - step_index
-{
+    terminates by total_steps - step_index {
     match step_index >= total_steps {
         true -> {},
         _ -> {
@@ -1057,8 +1029,7 @@ public machine egraph_find_path(
     max_time: u32,
     out_steps: @mutable [PathStep]
 ) -> PathResult
-    reaches none
-{
+    reaches none {
     match start_node >= egraph.node_count || target_node >= egraph.node_count || start_node >= 32u32 || target_node >= 32u32 {
         true -> PathResult { found: false, step_count: 0u32 },
         _ ->
@@ -1118,8 +1089,7 @@ machine compute_balanced_depth(
     depth: u32
 ) -> u32
     reaches none
-    terminates by chain_length
-{
+    terminates by chain_length {
     match chain_length <= 1u32 {
         true -> depth,
         _ -> {
@@ -1132,8 +1102,7 @@ machine compute_balanced_depth(
 public machine balanced_identity_join_depth(
     chain_len: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     compute_balanced_depth(chain_len, 0u32)
 }
 
@@ -1143,8 +1112,7 @@ public machine egraph_slice_init(
     header: @mutable FloatEGraphHeader,
     nodes: @mutable [FloatEGraphNode]
 )
-    reaches none
-{
+    reaches none {
     match nodes.length >= 4294967295u64 {
         true -> {
             header.ok = false;
@@ -1173,8 +1141,7 @@ public machine egraph_slice_init(
     )
         requires nodes.length < 4294967295u64 && node_index <= nodes.length
         reaches none
-        terminates by nodes.length - node_index
-    {
+        terminates by nodes.length - node_index {
         transition node_index < nodes.length {
             false -> {},
             true -> {
@@ -1220,8 +1187,7 @@ public machine egraph_slice_root(
     nodes: @[FloatEGraphNode],
     node_id: u32
 ) -> u32
-    reaches none
-{
+    reaches none {
     let node_count: u64 = header.node_count as u64;
     match node_count > nodes.length || (node_id as u64) >= node_count {
         true -> node_id,
@@ -1236,8 +1202,7 @@ public machine egraph_slice_root(
     ) -> u32
         requires node_count <= nodes.length
         reaches none
-        terminates by steps_remaining
-    {
+        terminates by steps_remaining {
         transition steps_remaining == 0u64 || (current_node as u64) >= node_count {
             true -> current_node,
             false -> {
@@ -1257,8 +1222,7 @@ machine slice_queue_node(
     pending_queue: @mutable [u32],
     node_id: u32
 )
-    reaches none
-{
+    reaches none {
     let node_count: u64 = header.node_count as u64;
     match !header.ok || node_count > nodes.length || (node_id as u64) >= node_count {
         true -> {},
@@ -1290,8 +1254,7 @@ machine slice_queue_users(
     user_cursor: u32
 )
     reaches none
-    terminates by user_cursor
-{
+    terminates by user_cursor {
     match !header.ok || user_cursor == INVALID_U32 || (user_cursor as u64) >= users.length {
         true -> {},
         false -> {
@@ -1312,8 +1275,7 @@ machine slice_add_user_link(
     class_root: u32,
     user_id: u32
 )
-    reaches none
-{
+    reaches none {
     let node_count: u64 = header.node_count as u64;
     let user_slot: u64 = header.user_count as u64;
     match !header.ok || node_count > nodes.length || (class_root as u64) >= node_count {
@@ -1342,8 +1304,7 @@ machine slice_move_users(
     user_cursor: u32
 )
     reaches none
-    terminates by user_cursor
-{
+    terminates by user_cursor {
     match !header.ok || user_cursor == INVALID_U32 || (user_cursor as u64) >= users.length {
         true -> {},
         false -> {
@@ -1366,8 +1327,7 @@ machine slice_add_adjacency_edge(
     target_node: u32,
     edge_index: u32
 )
-    reaches none
-{
+    reaches none {
     let node_count: u64 = header.node_count as u64;
     let adj_slot: u64 = header.adj_count as u64;
     match !header.ok || node_count > nodes.length || (source_node as u64) >= node_count {
@@ -1399,8 +1359,7 @@ public machine egraph_slice_join(
     reason: u8,
     extra: u32
 )
-    reaches none
-{
+    reaches none {
     let node_count: u64 = header.node_count as u64;
     match !header.ok || node_count > nodes.length || (left_node_id as u64) >= node_count || (right_node_id as u64) >= node_count {
         true -> {},
@@ -1477,8 +1436,7 @@ machine slice_find_raw_value(
 ) -> u32
     requires node_count <= nodes.length && node_count < 4294967295u64 && node_index <= node_count
     reaches none
-    terminates by node_count - node_index
-{
+    terminates by node_count - node_index {
     transition node_index < node_count {
         false -> INVALID_U32,
         true ->
@@ -1493,8 +1451,7 @@ machine slice_raw_value_valid(
     node_count: u32,
     raw_value: RawFloatValue
 ) -> bool
-    reaches none
-{
+    reaches none {
     match raw_value.kind > VAL_APPLICATION || raw_value.format > FMT_F64 {
         true -> false,
         false ->
@@ -1512,8 +1469,7 @@ machine slice_intern_literal_direct(
     nodes: @mutable [FloatEGraphNode],
     literal_value: RawFloatValue
 ) -> u32
-    reaches none
-{
+    reaches none {
     let node_count: u64 = header.node_count as u64;
     match !header.ok || node_count > nodes.length || node_count >= 4294967295u64 {
         true -> INVALID_U32,
@@ -1558,8 +1514,7 @@ public machine egraph_slice_intern(
     pending_queue: @mutable [u32],
     raw_value: RawFloatValue
 ) -> u32
-    reaches none
-{
+    reaches none {
     let node_count: u64 = header.node_count as u64;
     match !header.ok || node_count > nodes.length || node_count >= 4294967295u64 || !slice_raw_value_valid(header.node_count, raw_value) {
         true -> INVALID_U32,
@@ -1675,8 +1630,7 @@ public machine egraph_slice_finish(
     proof_edges: @mutable [ProofEdge],
     pending_queue: @mutable [u32]
 )
-    reaches none
-{
+    reaches none {
     let start_head: u64 = header.q_head as u64;
     match header.ok && start_head <= pending_queue.length {
         true -> drain_queue(header, nodes, users, adj_nodes, proof_edges, pending_queue, start_head),
@@ -1688,8 +1642,7 @@ public machine egraph_slice_finish(
         nodes: @[FloatEGraphNode],
         raw_value: RawFloatValue
     ) -> CanonAppKey
-        reaches none
-    {
+        reaches none {
         let arg0_root: u32 = match raw_value.arg_count >= 1u8 {
             true -> egraph_slice_root(header, nodes, raw_value.arg0),
             false -> 0u32
@@ -1722,8 +1675,7 @@ public machine egraph_slice_finish(
     ) -> u32
         requires node_count <= nodes.length && node_count < 4294967295u64 && node_index <= node_count
         reaches none
-        terminates by node_count - node_index
-    {
+        terminates by node_count - node_index {
         transition node_index < node_count {
             false -> INVALID_U32,
             true ->
@@ -1745,8 +1697,7 @@ public machine egraph_slice_finish(
     )
         requires queue_head <= pending_queue.length
         reaches none
-        terminates by pending_queue.length - queue_head
-    {
+        terminates by pending_queue.length - queue_head {
         transition !header.ok || queue_head >= (header.q_tail as u64) || queue_head >= pending_queue.length || queue_head >= 4294967294u64 {
             true -> {},
             false -> {
@@ -1987,8 +1938,7 @@ public machine egraph_slice_find_path(
     rev_steps: @mutable [PathStep],
     out_steps: @mutable [PathStep]
 ) -> SlicePathResult
-    reaches none
-{
+    reaches none {
     let node_count: u64 = header.node_count as u64;
     match !header.ok || node_count > nodes.length || node_count >= 4294967295u64 {
         true -> SlicePathResult { ok: false, found: false, step_count: 0u32 },
@@ -2060,8 +2010,7 @@ public machine egraph_slice_find_path(
     )
         requires node_count <= visited.length && node_index <= node_count
         reaches none
-        terminates by node_count - node_index
-    {
+        terminates by node_count - node_index {
         transition node_index < node_count {
             false -> {},
             true -> {
@@ -2088,8 +2037,7 @@ public machine egraph_slice_find_path(
         requires queue_tail <= node_count
         ensures result.tail >= queue_tail && result.tail <= node_count
         reaches none
-        terminates by adj_cursor
-    {
+        terminates by adj_cursor {
         match adj_cursor == INVALID_U32 || (adj_cursor as u64) >= adj_nodes.length {
             true -> SliceBfsStep { ok: true, found: false, tail: queue_tail },
             false -> {
@@ -2171,8 +2119,7 @@ public machine egraph_slice_find_path(
             && node_count <= bfs_queue.length
         requires queue_head <= queue_tail && queue_tail <= node_count
         reaches none
-        terminates by node_count - queue_head
-    {
+        terminates by node_count - queue_head {
         transition queue_head < queue_tail {
             false -> SliceBfsStep { ok: true, found: false, tail: queue_tail },
             true -> {
@@ -2229,8 +2176,7 @@ public machine egraph_slice_find_path(
         requires node_count <= parent_node.length && node_count <= parent_edge.length
         requires step_count <= node_count
         reaches none
-        terminates by node_count - step_count
-    {
+        terminates by node_count - step_count {
         transition current_node == start_node {
             true -> step_count,
             false ->
@@ -2273,8 +2219,7 @@ public machine egraph_slice_find_path(
         requires total_steps <= reversed_steps.length && total_steps <= out_steps.length
         requires step_index <= total_steps
         reaches none
-        terminates by total_steps - step_index
-    {
+        terminates by total_steps - step_index {
         transition step_index < total_steps {
             false -> {},
             true -> {

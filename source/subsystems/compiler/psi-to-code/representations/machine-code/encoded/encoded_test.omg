@@ -14,16 +14,14 @@ public trait EncodedBodyTests {
 public data EncodedBodyTestFn = machine() crashes? Trap;
 
 public machine run_encoded_body_test<const Test: EncodedBodyTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -33,8 +31,7 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -79,8 +76,7 @@ machine sample_fingerprint(
 
 public machine test_issuer_and_encoded_function_body()
     satisfies EncodedBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let issuer: |iss|::EncodingIssuer = |iss|::encoder();
     require_true(|iss|::issuer_is_valid(issuer));
     let origin: |iss|::EncodingOrigin = |iss|::encoding_origin(issuer);
@@ -122,8 +118,7 @@ public machine test_issuer_and_encoded_function_body()
 
 public machine test_encoded_entries()
     satisfies EncodedBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let issuer: |iss|::EncodingIssuer = |iss|::encoder();
     let plan: |pr_be|::CallPlanSummary = |pr_be|::CallPlanSummary {
         policy: |pr_fa|::POLICY_DARWIN_AAPCS64,
@@ -213,8 +208,7 @@ public machine test_encoded_entries()
 
 public machine test_wired_encoded_entrypoints()
     satisfies EncodedBodyTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let issuer: |iss|::EncodingIssuer = |iss|::encoder();
     mutable bad_issuer: |iss|::EncodingIssuer;
     require_true(|iss|::issuer_is_valid(issuer));

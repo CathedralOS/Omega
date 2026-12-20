@@ -10,8 +10,7 @@ public trait Stage04CallableBinderTests {
 machine assert_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -27,8 +26,7 @@ machine empty_pair(
 
 public machine test_bound_partitioning_and_lazy_carrier_comparison()
     satisfies Stage04CallableBinderTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let bound_entries: [|cb|::BoundEntry; 2] = [
         |cb|::BoundEntry {
             parameter_symbol: 10u64,
@@ -153,8 +151,7 @@ public machine test_bound_partitioning_and_lazy_carrier_comparison()
 
 public machine test_finite_multiplicity_bounds_and_admits_types_only()
     satisfies Stage04CallableBinderTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let shared_only: [u8; 2] = [
         |cb|::MULTIPLICITY_UNRESTRICTED,
         |cb|::MULTIPLICITY_UNRESTRICTED
@@ -186,8 +183,7 @@ public machine test_finite_multiplicity_bounds_and_admits_types_only()
 
 public machine test_evaluate_callable_binder_contracts_effects_and_termination()
     satisfies Stage04CallableBinderTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let binder: |cb|::CallbackBinderContract = |cb|::CallbackBinderContract {
         has_invokes: false,
         reaches_closed: false,
@@ -249,8 +245,7 @@ public machine test_evaluate_callable_binder_contracts_effects_and_termination()
 
 public machine test_binder_shape_preflight_order()
     satisfies Stage04CallableBinderTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let standard_params: [|cb|::StaticParameterSpec; 1] = [|cb|::StaticParameterSpec { symbol: 1u64, kind: |cb|::PARAM_KIND_TYPE, multiplicity_bound: |cb|::MULTIPLICITY_AFFINE, carrier_type_id: 0u64, carrier_valid: true }];
     let other_params: [|cb|::StaticParameterSpec; 1] = [|cb|::StaticParameterSpec { symbol: 2u64, kind: |cb|::PARAM_KIND_OTHER, multiplicity_bound: |cb|::MULTIPLICITY_AFFINE, carrier_type_id: 0u64, carrier_valid: true }];
     let binder: |cb|::CallbackBinderContract = |cb|::CallbackBinderContract {

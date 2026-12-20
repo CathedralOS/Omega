@@ -19,8 +19,7 @@ public trait BundledConsumptionTests {
 machine check(
     ok: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match ok {
         true -> {},
         false -> {
@@ -123,8 +122,7 @@ machine retain(
 
 public machine test_child_commitment_requires_selected_pages()
     satisfies BundledConsumptionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable work: |consumed|::Workspace;
     mutable selection: |sources|::SourceSelection;
     mutable units: |prelude|::PreludeSources;
@@ -143,8 +141,7 @@ public machine test_child_commitment_requires_selected_pages()
 
 public machine test_child_must_retain_entry_bytes_and_valid_installed_ids()
     satisfies BundledConsumptionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable work: |consumed|::Workspace;
     mutable selection: |sources|::SourceSelection;
     selection.kind = |sources|::SEL_ALL;
@@ -229,8 +226,7 @@ machine start_union(
 
 public machine test_product_union_is_independent_of_batch_order_and_source_ids()
     satisfies BundledConsumptionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable work: |consumed|::Workspace;
     let rows: [|member|::Entry; 4] = inventory();
     let pages: [|custody|::SourceFile; 2] = [product(0, 0, 5), product(1, 8, 7)];
@@ -263,8 +259,7 @@ public machine test_product_union_is_independent_of_batch_order_and_source_ids()
 
 public machine test_product_union_refuses_duplicates_conflicts_and_unpinned_pages()
     satisfies BundledConsumptionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable work: |consumed|::Workspace;
     let rows: [|member|::Entry; 4] = inventory();
     let duplicate: [|custody|::SourceFile; 2] = [product(0, 0, 5), product(1, 8, 5)];
@@ -286,8 +281,7 @@ public machine test_product_union_refuses_duplicates_conflicts_and_unpinned_page
 
 public machine test_product_union_authenticates_optional_core_on_every_batch()
     satisfies BundledConsumptionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable work: |consumed|::Workspace;
     let rows: [|member|::Entry; 4] = inventory();
     // First optional core slot after the eight installed Build library files.
@@ -374,8 +368,7 @@ machine begin_suffix(
 
 public machine test_selected_build_core_is_reused_by_product()
     satisfies BundledConsumptionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable work: |consumed|::Workspace;
     mutable files: [|custody|::SourceFile; |prelude|::LOCAL_BASE + 1];
     mutable selection: |sources|::SourceSelection;
@@ -408,8 +401,7 @@ public machine test_selected_build_core_is_reused_by_product()
 
 public machine test_selected_build_core_rejects_wrong_order_selection_or_bytes()
     satisfies BundledConsumptionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable work: |consumed|::Workspace;
     mutable files: [|custody|::SourceFile; |prelude|::LOCAL_BASE + 2];
     mutable selection: |sources|::SourceSelection;
@@ -449,8 +441,7 @@ public machine test_selected_build_core_rejects_wrong_order_selection_or_bytes()
 
 public machine test_build_helpers_share_the_pinned_product_source_set()
     satisfies BundledConsumptionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable work: |consumed|::Workspace;
     mutable files: [|custody|::SourceFile; |prelude|::LOCAL_BASE + 2];
     mutable selection: |sources|::SourceSelection;

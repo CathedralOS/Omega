@@ -40,8 +40,7 @@ machine scalar_fields(
     start: u64,
     count: u64
 ) -> bool
-    terminates by count
-{
+    terminates by count {
     transition {
         input.structural_field_count > input.structural_fields.length || start > input.structural_field_count -> false,
         count > input.structural_field_count - start -> false,
@@ -258,8 +257,7 @@ public machine push_declaration_path(
         input: @mutable |canonical_publish|::CanonicalPublishInput,
         fuel: u64
     ) -> Name
-        terminates by fuel
-    {
+        terminates by fuel {
         let slot: u64 = (symbol as u64) -| 1;
         transition {
             fuel == 0 || symbol == 0 || symbol > resolved.symbol_count || slot >= resolved.symbol_kind.length || slot >= resolved.symbol_parent.length ->
@@ -463,8 +461,7 @@ machine application_name(
             to: u64,
             remaining: u64
         ) -> bool
-            terminates by remaining
-        {
+            terminates by remaining {
             transition {
                 remaining == 0 -> true,
                 from >= pool.length || to >= pool.length -> false,
@@ -700,8 +697,7 @@ machine visit(
     depth: u64,
     fuel: u64
 ) -> Declaration
-    terminates by fuel
-{
+    terminates by fuel {
     transition {
         depth == 0 || depth > pending.length || fuel == 0 -> Declaration::Full,
         _ -> {
@@ -1003,8 +999,7 @@ machine variants(
     consumed: u64
 ) -> Declaration
     requires offset <= cases.length && consumed <= fields.length
-    terminates by cases.length - offset
-{
+    terminates by cases.length - offset {
     let at: u64 = input.structural_case_count;
     transition {
         offset == cases.length && consumed == fields.length -> Declaration::Ready { id: spec.id },
@@ -1099,8 +1094,7 @@ machine members(
     offset: u64
 ) -> Declaration
     requires offset <= fields.length
-    terminates by fields.length - offset
-{
+    terminates by fields.length - offset {
     let at: u64 = input.structural_field_count;
     transition {
         offset == fields.length -> Declaration::Ready { id: spec.id },

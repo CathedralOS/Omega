@@ -37,8 +37,7 @@ public machine plan_bound_parent(
     relative: @[u8],
     reject_colon: bool
 ) -> ParentSplitResult
-    reaches none
-{
+    reaches none {
     let invalid: ParentSplitResult = ParentSplitResult {
         status: BOUND_ERR_INVALID_INPUT,
         uses_borrowed_root: false,
@@ -59,8 +58,7 @@ public machine plan_bound_parent(
         leaf_start: u64
     ) -> ParentSplitResult
         requires i <= s.length && leaf_start <= i && slash_count <= i
-        terminates by s.length - i
-    {
+        terminates by s.length - i {
         transition i < s.length {
             false ->
                 ParentSplitResult {
@@ -86,8 +84,7 @@ public machine verify_bound_open_read(
     pre_metadata_is_file: bool,
     opened_handle_is_file: bool
 ) -> u8
-    reaches none
-{
+    reaches none {
     match pre_metadata_is_file && opened_handle_is_file {
         true -> BOUND_OK,
         false -> BOUND_ERR_NOT_REGULAR_FILE
@@ -101,8 +98,7 @@ public machine verify_bound_open_write(
     pre_metadata_is_file: bool,
     opened_handle_is_file: bool
 ) -> u8
-    reaches none
-{
+    reaches none {
     match pre_entry_exists && !pre_metadata_is_file {
         true -> BOUND_ERR_NOT_REGULAR_FILE,
         false ->
@@ -119,8 +115,7 @@ public machine verify_resolved_regular_file(
     canonical_within_host_root: bool,
     same_os_handle_identity: bool
 ) -> u8
-    reaches none
-{
+    reaches none {
     match canonical_within_host_root && same_os_handle_identity {
         true -> BOUND_OK,
         false -> BOUND_ERR_PERMISSION_DENIED
@@ -135,8 +130,7 @@ public machine classify_bound_directory_entry(
     is_dir: bool,
     is_file: bool
 ) -> StagedEntryDecision
-    reaches none
-{
+    reaches none {
     match !is_utf8_name {
         true -> StagedEntryDecision { status: BOUND_ERR_INVALID_INPUT, entry_kind: 0u8 },
         false ->

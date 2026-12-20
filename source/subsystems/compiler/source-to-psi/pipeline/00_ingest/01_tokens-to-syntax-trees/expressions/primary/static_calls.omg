@@ -108,8 +108,7 @@ machine after_static_path(
         single_member: bool,
         remaining: u64
     ) -> PathEnd
-        terminates by remaining
-    {
+        terminates by remaining {
         let rest: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
         transition {
             !|tokens|::compact_is_identifier_for_parser(|input|::cursor_code(stream, cursor)) -> PathEnd::Invalid,
@@ -141,8 +140,7 @@ machine called_member(
     receiver_end: u64,
     remaining: u64
 ) -> RequirementHead
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0 && |input|::at_path_member(stream, separator) {
         false -> RequirementHead::Uninvoked { rest: separator },
         true -> {
@@ -293,8 +291,7 @@ machine finish_selection(
     position: SelectionPosition,
     remaining: u64
 ) -> Result
-    terminates by remaining
-{
+    terminates by remaining {
     transition result {
         Result::Invalid -> {
             transition selection.path.count != 0 && position in SelectionPosition::Expression {
@@ -567,8 +564,7 @@ machine copy_arguments(
     index: u64
 )
     requires index <= items.length, items.length == destination.length, ends.length == items.length, out_ends.length == items.length
-    terminates by items.length - index
-{
+    terminates by items.length - index {
     transition index == items.length {
         true -> {},
         false -> {
@@ -605,8 +601,7 @@ machine run_arguments(
     step: ArgumentStep,
     remaining: u64
 ) -> Result
-    terminates by remaining
-{
+    terminates by remaining {
     transition step {
         ArgumentStep::Stop { result } -> result,
         _ -> {
@@ -786,8 +781,7 @@ machine link_members(
     owner_count: u64,
     count: u64
 ) -> bool
-    terminates by count
-{
+    terminates by count {
     transition {
         owner_count == 0 || count == owner_count -> true,
         count < 2 || count > pending.items.length -> false,

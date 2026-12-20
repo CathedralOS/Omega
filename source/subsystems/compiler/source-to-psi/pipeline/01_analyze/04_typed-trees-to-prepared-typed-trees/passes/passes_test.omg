@@ -33,8 +33,7 @@ machine require_true(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         _ -> {
@@ -45,8 +44,7 @@ machine require_true(
 
 public machine test_integer_family_settlement_and_refusals()
     satisfies Stage04PreparationPassesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Symbols: 1 = signed `i<W>`, 2 = unsigned `u<W>`, 3 = open param `N`.
     let sym_families: [u8; 4] = [
         |ifam|::INT_FAMILY_NONE,
@@ -261,8 +259,7 @@ public machine test_integer_family_settlement_and_refusals()
 
 public machine test_domain_applications_isolation_and_idempotence()
     satisfies Stage04PreparationPassesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Mirrors Rust test `a_refused_domain_coordinate_does_not_block_a_later_application_or_change_on_retry`:
     // TypeRefs: 0 = Unit, 1 = Named(param 10), 2 = Named(param 11).
     let type_references: [|ifam|::TypeRefNode; 3] = [
@@ -426,8 +423,7 @@ public machine test_domain_applications_isolation_and_idempotence()
 
 public machine test_cleanup_capacity_refusal_preserves_both_arenas_and_the_next_row()
     satisfies Stage04PreparationPassesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let type_references: [|ifam|::TypeRefNode; 1] = [|ifam|::type_ref_unit()];
     let parameters: [u32; 1] = [10];
     let arguments: [u32; 1] = [0];
@@ -482,8 +478,7 @@ public machine test_cleanup_capacity_refusal_preserves_both_arenas_and_the_next_
 
 public machine test_quotient_closing_prop_dedup_defaults_and_callable_peel()
     satisfies Stage04PreparationPassesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // TypeRefs: 0 = Named(u8 = 10), 1 = Unit (non-named!), 2 = Callable(contract 77), 3 = Constrained(ref 2).
     let type_refs: [|ifam|::TypeRefNode; 4] = [
         |ifam|::TypeRefNode {
@@ -687,8 +682,7 @@ public machine test_quotient_closing_prop_dedup_defaults_and_callable_peel()
 
 public machine test_callback_binder_conformance_closure_requirements_and_providers()
     satisfies Stage04PreparationPassesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Structural callback binder judgment (generics.md).
     let base_binder: |cb|::CallbackBinderSpec = |cb|::CallbackBinderSpec {
         static_param_count: 1u32,
@@ -878,8 +872,7 @@ public machine test_callback_binder_conformance_closure_requirements_and_provide
 
 public machine test_specialization_requires_complete_argument_rows()
     satisfies Stage04PreparationPassesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let parameters: [u8; 2] = [|hsrf|::PARAM_KIND_TYPE, |hsrf|::PARAM_KIND_MACHINE];
     let bindings: [u8; 2] = [|hsrf|::BINDING_STATIC, |hsrf|::BINDING_STATIC];
     mutable application: |hsrf|::ApplicationSiteInfo = |hsrf|::ApplicationSiteInfo { has_valid_application: true, argument_count: 3, .. };
@@ -904,8 +897,7 @@ public machine test_specialization_requires_complete_argument_rows()
 
 public machine test_specialization_preserves_proof_and_runtime_precedence()
     satisfies Stage04PreparationPassesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let parameters: [u8; 2] = [|hsrf|::PARAM_KIND_PROOF, |hsrf|::PARAM_KIND_TYPE];
     let bindings: [u8; 2] = [|hsrf|::BINDING_STATIC, |hsrf|::BINDING_RUNTIME_VALUE];
     mutable application: |hsrf|::ApplicationSiteInfo = |hsrf|::ApplicationSiteInfo { has_valid_application: true, .. };
@@ -926,8 +918,7 @@ machine fill_constrained_chain(
 )
     requires 40u64 <= nodes.length
     requires position <= 40u64
-    terminates by 40u64 - position
-{
+    terminates by 40u64 - position {
     transition position < 40u64 {
         true -> {
             nodes[position] = |ifam|::TypeRefNode {
@@ -943,8 +934,7 @@ machine fill_constrained_chain(
 
 public machine test_deep_callable_carrier_at_discovery_and_specialization()
     satisfies Stage04PreparationPassesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable nodes: [|ifam|::TypeRefNode; 41];
     fill_constrained_chain(@mutable nodes[..], 0u64);
     nodes[40] = |ifam|::TypeRefNode { tag: |ifam|::TY_CALLABLE, symbol: 7u32, .. };
@@ -959,8 +949,7 @@ public machine test_deep_callable_carrier_at_discovery_and_specialization()
 
 public machine test_finite_contract_word_boundaries()
     satisfies Stage04PreparationPassesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let nodes: [|ifam|::TypeRefNode; 6] = [
         |ifam|::TypeRefNode { tag: |ifam|::TY_CALLABLE, symbol: 0u32, .. },
         |ifam|::TypeRefNode { tag: |ifam|::TY_CALLABLE, symbol: 63u32, .. },
@@ -981,8 +970,7 @@ public machine test_finite_contract_word_boundaries()
 
 public machine test_header_selection_and_scoped_requirements()
     satisfies Stage04PreparationPassesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let owner: |selection|::SymbolKey = |selection|::SymbolKey { arena_index: 65u32, generation: 4u32 };
     let realization: |selection|::SymbolKey = |selection|::SymbolKey { arena_index: 129u32, generation: 7u32 };
     let other: |selection|::SymbolKey = |selection|::SymbolKey { arena_index: 129u32, generation: 6u32 };
@@ -1121,8 +1109,7 @@ machine fill_refined_conformances(
     requires 17u64 <= conformances.length
     requires 17u64 <= bound_symbols.length
     requires position <= 17u64
-    terminates by 17u64 - position
-{
+    terminates by 17u64 - position {
     transition position < 17u64 {
         false -> {},
         true -> {
@@ -1139,8 +1126,7 @@ machine fill_refined_conformances(
 
 public machine test_header_roots_fill_the_supplied_span_in_declaration_order()
     satisfies Stage04PreparationPassesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable conformances: [|hsrf|::ConformanceDecl; 17];
     mutable bound_symbols: [u32; 20];
     fill_refined_conformances(@mutable conformances[..], @mutable bound_symbols[..], 0u64);
@@ -1175,8 +1161,7 @@ public machine test_header_roots_fill_the_supplied_span_in_declaration_order()
 
 public machine test_header_bounds_skip_invalid_spans_and_stop_inside_a_span()
     satisfies Stage04PreparationPassesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let conformances: [|hsrf|::ConformanceDecl; 4] = [
         |hsrf|::ConformanceDecl { .. },
         |hsrf|::ConformanceDecl {
@@ -1221,8 +1206,7 @@ public machine test_header_bounds_skip_invalid_spans_and_stop_inside_a_span()
 
 public machine test_call_sites_application_classification_and_reflected_fields()
     satisfies Stage04PreparationPassesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 2. Call-site discovery, finite-family lookup, and runtime argument promotion.
     let type_references: [|ifam|::TypeRefNode; 4] = [
         // 0: Callable contract 129 (finite)
@@ -1531,8 +1515,7 @@ public machine test_call_sites_application_classification_and_reflected_fields()
 
 public machine test_active_cases_schema_and_dispatch_planning()
     satisfies Stage04PreparationPassesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. CaseInfo 7-field schema resolves out-of-order fields into canonical slots
     //    and rejects duplicate or missing keys.
     let valid_ci: [|ac|::CaseInfoFieldSlot; 7] = [
@@ -1607,8 +1590,7 @@ public machine test_active_cases_schema_and_dispatch_planning()
 
 public machine test_active_cases_validation_refusals_and_empty_sum()
     satisfies Stage04PreparationPassesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let valid_ci: [|ac|::CaseInfoFieldSlot; 7] = [
         |ac|::CaseInfoFieldSlot { key_id: 0u8, field_symbol: 10u32 },
         |ac|::CaseInfoFieldSlot { key_id: 1u8, field_symbol: 11u32 },
@@ -1677,8 +1659,7 @@ public machine test_active_cases_validation_refusals_and_empty_sum()
 
 public machine test_reflected_field_query_lookup_and_close_sizing()
     satisfies Stage04PreparationPassesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Vocabulary-first lookup finds unique `reflect::field` in the declaring file
     //    and rejects missing or duplicate declarations in that file.
     let machines: [|rfr|::MachineVocabEntry; 4] = [
@@ -1732,8 +1713,7 @@ public machine test_reflected_field_query_lookup_and_close_sizing()
 
 public machine test_reflected_statement_replacement_splicing()
     satisfies Stage04PreparationPassesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let original: [u32; 3] = [100u32, 200u32, 300u32];
     let replacement: [|rfr|::ReplacementStmtSpec; 3] = [
         |rfr|::ReplacementStmtSpec { stmt_id: 901u32, shares_original_operands: false },
@@ -1752,8 +1732,7 @@ public machine test_reflected_statement_replacement_splicing()
 
 public machine test_conformance_preflight_and_owned_member_dedup()
     satisfies Stage04PreparationPassesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Conformance preflight accepts valid closed-arity lifetime-free conformances and
     //    rejects non-conformances, lifetime-parameterized apps, and arity mismatches.
     let ok_spec: |cspec|::ConformanceAppPreflight = |cspec|::ConformanceAppPreflight {
@@ -1831,8 +1810,7 @@ public machine test_conformance_preflight_and_owned_member_dedup()
 
 public machine test_capture_group_lookup_and_named_conformance_routing()
     satisfies Stage04PreparationPassesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Capture-group lookup finds unique match, reports none on miss, and short-circuits on duplicate.
     let groups: [|cspec|::CaptureGroupEntry; 3] = [
         |cspec|::CaptureGroupEntry {
@@ -1904,8 +1882,7 @@ public machine test_capture_group_lookup_and_named_conformance_routing()
 
 public machine test_domain_application_telescope_and_identity_fast_path()
     satisfies Stage04PreparationPassesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let params: [u32; 2] = [10u32, 20u32];
     let own_args: [|dmd|::DomainArgBinding; 2] = [
         |dmd|::DomainArgBinding { is_named_type: true, named_symbol: 10u32 },
@@ -1924,8 +1901,7 @@ public machine test_domain_application_telescope_and_identity_fast_path()
 
 public machine test_math_definition_binder_validation_and_deferred_formula_cache()
     satisfies Stage04PreparationPassesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Binder validation accepts closed named type args meeting bounds and rejects others.
     let valid_specs: [|dmd|::MathBinderArgSpec; 2] = [
         |dmd|::MathBinderArgSpec {
@@ -1978,8 +1954,7 @@ public machine test_math_definition_binder_validation_and_deferred_formula_cache
 // `shared_read_refuses_two_selected_realizations`.
 public machine test_default_arguments_selection_closure_and_shared_refusal()
     satisfies Stage04PreparationPassesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Symbols:
     // 0: invalid
     // 1: Default (trait)
@@ -2175,8 +2150,7 @@ public machine test_default_arguments_selection_closure_and_shared_refusal()
 
 public machine test_default_arguments_member_binding_plan()
     satisfies Stage04PreparationPassesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let member: |darg|::DefaultMember = |darg|::DefaultMember {
         machine_sym: 4u32,
         declaring_sym: 1u32,
@@ -2277,8 +2251,7 @@ public machine test_default_arguments_member_binding_plan()
 
 public machine test_installed_interrupts_validation_and_target_selection()
     satisfies Stage04PreparationPassesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Registrar shape validation accepts valid sealed install and refuses invalid shapes.
     let valid_shape: |irq|::RegistrarShapeInput = |irq|::RegistrarShapeInput {
         has_request: true,
@@ -2389,8 +2362,7 @@ public machine test_installed_interrupts_validation_and_target_selection()
 
 public machine test_installed_interrupts_late_static_selection_collection()
     satisfies Stage04PreparationPassesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Node 0: registrar root (occ 1, sym 2), args [1], member 2
     // Node 1: nested arg (occ 2, sym 3)
     // Node 2: static member (occ 3, sym 4)
@@ -2501,8 +2473,7 @@ public machine test_installed_interrupts_late_static_selection_collection()
 
 public machine test_conformance_header_pre_enqueue_closed_filter()
     satisfies Stage04PreparationPassesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let rows: [|hsrf|::ConformanceRowDecl; 4] = [
         |hsrf|::ConformanceRowDecl { requirement: 2u32, operands_ok: true, .. },
         |hsrf|::ConformanceRowDecl {
@@ -2531,8 +2502,7 @@ public machine test_conformance_header_pre_enqueue_closed_filter()
 
 public machine test_domain_apply_empty_facts_and_cleanup_arg_gating()
     satisfies Stage04PreparationPassesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let own: |dom|::DomainApplyWorkPlan = |dom|::classify_domain_apply_work(true, true, 3u32, true, 2u32, 1u32);
     require_true(!own.needs_subject_generation && !own.needs_facts_substitution);
     require_true(!own.needs_cleanup_arg_substitution && !own.needs_cleanup_lifetime_copy);
@@ -2548,8 +2518,7 @@ public machine test_domain_apply_empty_facts_and_cleanup_arg_gating()
 
 public machine test_wired_stage04_passes_subpackages()
     satisfies Stage04PreparationPassesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. applications/applied_conformances
     require_true(|entrypoints|::applied_conformance_is_eligible(0u64, 2u64, 2u64, 0u64));
     require_true(!|entrypoints|::applied_conformance_is_eligible(1u64, 2u64, 2u64, 0u64));
@@ -2644,8 +2613,7 @@ public machine test_wired_stage04_passes_subpackages()
 
 public machine test_wired_stage04_sibling_pass_modules()
     satisfies Stage04PreparationPassesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. active_cases: valid 7-slot CaseInfo schema resolves; short roster fails closed.
     let case_fields: [|ac|::CaseInfoFieldSlot; 7] = [
         |ac|::CaseInfoFieldSlot { key_id: 0u8, field_symbol: 10u32 },
@@ -2807,8 +2775,7 @@ machine fill_80_deep_symbols(
     i: u64
 )
     requires symbols.length == 82u64 && i <= 82u64
-    terminates by 82u64 - i
-{
+    terminates by 82u64 - i {
     transition i < 82u64 {
         false -> {},
         true -> {
@@ -2832,8 +2799,7 @@ machine fill_48_deep_parent_edges(
     i: u64
 )
     requires parents.length == 50u64 && i <= 50u64
-    terminates by 50u64 - i
-{
+    terminates by 50u64 - i {
     transition i < 50u64 {
         false -> {},
         true -> {
@@ -2860,8 +2826,7 @@ machine fill_48_deep_parent_edges(
 
 public machine test_floyd_cycle_safe_deep_enclosing_default_walks()
     satisfies Stage04PreparationPassesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. `find_enclosing_default` resolves an 80-deep parent chain (exceeding old 64-depth cap).
     mutable symbols: [|darg|::SymbolInfo; 82];
     fill_80_deep_symbols(@mutable symbols[..], 0u64);
@@ -2904,8 +2869,7 @@ machine fill_300_static_arg_chain(
     i: u64
 )
     requires nodes.length == 300u64 && arg_children.length == 300u64 && visited.length == 300u64 && i <= 300u64
-    terminates by 300u64 - i
-{
+    terminates by 300u64 - i {
     transition i < 300u64 {
         false -> {},
         true -> {
@@ -2933,8 +2897,7 @@ machine fill_300_static_arg_chain(
 
 public machine test_unbounded_late_static_selections_and_domain_self_schema_words()
     satisfies Stage04PreparationPassesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 300-node cyclic chain (exceeds old 256-node cap) with pre-dirtied visited scratch.
     mutable nodes: [|irq|::StaticArgNode; 300];
     mutable arg_children: [u32; 300];
@@ -3015,8 +2978,7 @@ machine init_domain_params_and_args_4200(
     idx: u64
 )
     requires params.length == 4200u64 && args.length == 4200u64 && idx <= 4200u64
-    terminates by 4200u64 - idx
-{
+    terminates by 4200u64 - idx {
     transition idx < 4200u64 {
         false -> {},
         true -> {
@@ -3033,8 +2995,7 @@ machine init_math_binders_4200(
     idx: u64
 )
     requires specs.length == 4200u64 && idx <= 4200u64
-    terminates by 4200u64 - idx
-{
+    terminates by 4200u64 - idx {
     transition idx < 4200u64 {
         false -> {},
         true -> {
@@ -3056,8 +3017,7 @@ machine init_math_cache_4200(
     idx: u64
 )
     requires cache.length == 4200u64 && idx <= 4200u64
-    terminates by 4200u64 - idx
-{
+    terminates by 4200u64 - idx {
     transition idx < 4200u64 {
         false -> {},
         true -> {
@@ -3080,8 +3040,7 @@ machine init_conformance_rows_4200(
     idx: u64
 )
     requires rows.length == 4200u64 && idx <= 4200u64
-    terminates by 4200u64 - idx
-{
+    terminates by 4200u64 - idx {
     transition idx < 4200u64 {
         false -> {},
         true -> {
@@ -3100,8 +3059,7 @@ machine init_capture_groups_4200(
     idx: u64
 )
     requires groups.length == 4200u64 && idx <= 4200u64
-    terminates by 4200u64 - idx
-{
+    terminates by 4200u64 - idx {
     transition idx < 4200u64 {
         false -> {},
         true -> {
@@ -3123,8 +3081,7 @@ machine init_splice_inputs_4200(
     idx: u64
 )
     requires orig.length == 4200u64 && rep.length == 4200u64 && vocab.length == 4200u64 && idx <= 4200u64
-    terminates by 4200u64 - idx
-{
+    terminates by 4200u64 - idx {
     transition idx < 4200u64 {
         false -> {},
         true -> {
@@ -3150,8 +3107,7 @@ machine init_splice_inputs_4200(
 
 public machine test_stage04_passes_above_4096_and_checked_owned_members()
     satisfies Stage04PreparationPassesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. `domains_and_math_defs` beyond old 4,096 cap.
     mutable params: [u32; 4200];
     mutable args: [|dmd|::DomainArgBinding; 4200];
@@ -3241,8 +3197,7 @@ machine init_sum_variants_4200(
     idx: u64
 )
     requires variants.length == 4200u64 && fields.length == 4200u64 && idx <= 4200u64
-    terminates by 4200u64 - idx
-{
+    terminates by 4200u64 - idx {
     transition idx < 4200u64 {
         false -> {},
         true -> {
@@ -3267,8 +3222,7 @@ machine init_sum_variants_4200(
 
 public machine test_active_cases_and_applied_conformances_above_4096()
     satisfies Stage04PreparationPassesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. `plan_active_cases_dispatch` beyond old 4,096 variants cap (4,200 variants, 2,100 live fields, 1 refused case).
     let case_info_fields: [|ac|::CaseInfoFieldSlot; 7] = [
         |ac|::CaseInfoFieldSlot { key_id: 0u8, field_symbol: 10u32 },

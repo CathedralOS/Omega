@@ -12,8 +12,7 @@ machine require_true(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         _ -> {
@@ -24,8 +23,7 @@ machine require_true(
 
 public machine test_binary_numerals_msb_build_and_ordering()
     satisfies BinaryArithmeticAndWhnfTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let z: |bn|::BinPosNode = |bn|::BinPosNode { tag: 0u8, inner: 0u32 };
     mutable nodes: [|bn|::BinPosNode; 32] = [
         z,
@@ -95,8 +93,7 @@ public machine test_binary_numerals_msb_build_and_ordering()
 
 public machine test_whnf_focus_reduction_and_step_budget()
     satisfies BinaryArithmeticAndWhnfTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Term graph:
     // 0: TwoZero
     // 1: TwoOne
@@ -152,8 +149,7 @@ public machine test_whnf_focus_reduction_and_step_budget()
 
 public machine test_wired_all_binary_arithmetic_and_whnf_entrypoints()
     satisfies BinaryArithmeticAndWhnfTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let sum: |badl|::OptionalSignedInt = |entry|::binary_arithmetic_checked_add_signed(3i64, 4i64);
     require_true(sum.present && sum.value == 7i64);
     require_true(|entry|::binary_arithmetic_cmp3_flip(0u8) == 2u8);

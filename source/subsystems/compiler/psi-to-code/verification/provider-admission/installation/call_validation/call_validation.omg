@@ -212,8 +212,7 @@ machine u64_array4_equals(
     element_count: u64
 ) -> bool
     requires element_index <= element_count && element_count <= left_array.length && element_count <= right_array.length
-    terminates by element_count - element_index
-{
+    terminates by element_count - element_index {
     transition element_index < element_count {
         true ->
             match left_array[element_index] != right_array[element_index] {
@@ -231,8 +230,7 @@ machine u64_array4_contains(
     target_value: u64
 ) -> bool
     requires element_index <= element_count && element_count <= values.length
-    terminates by element_count - element_index
-{
+    terminates by element_count - element_index {
     transition element_index < element_count {
         true ->
             match values[element_index] == target_value {
@@ -251,8 +249,7 @@ machine u64_array4_is_subset(
     superset_count: u64
 ) -> bool
     requires subset_index <= subset_count && subset_count <= subset_items.length && superset_count <= superset_items.length
-    terminates by subset_count - subset_index
-{
+    terminates by subset_count - subset_index {
     transition subset_index < subset_count {
         true ->
             match !u64_array4_contains(superset_items, 0, superset_count, subset_items[subset_index]) {
@@ -367,8 +364,7 @@ machine installations_are_sorted(
     item_count: u64
 ) -> bool
     requires item_index <= item_count && item_count <= items.length
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_index < item_count {
         true ->
             match item_index > 0 && items[item_index].boundary_id < items[item_index - 1].boundary_id {
@@ -385,8 +381,7 @@ machine insert_installation_step(
     key: InstalledConformance
 )
     requires insert_index < items.length
-    terminates by insert_index
-{
+    terminates by insert_index {
     transition insert_index > 0 && key.boundary_id < items[insert_index - 1].boundary_id {
         true -> {
             items[insert_index] = items[insert_index - 1];
@@ -404,8 +399,7 @@ machine sort_installations_loop(
     item_count: u64
 )
     requires item_index <= item_count && item_count <= items.length
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_index < item_count {
         true -> {
             let key: InstalledConformance = items[item_index];
@@ -424,8 +418,7 @@ machine deduplicate_installations_loop(
 ) -> u64
     requires read_index <= item_count && write_index <= read_index && item_count <= items.length
     ensures result <= item_count
-    terminates by item_count - read_index
-{
+    terminates by item_count - read_index {
     transition read_index < item_count {
         true ->
             match write_index > 0 && items[read_index].boundary_id == items[write_index - 1].boundary_id {
@@ -447,8 +440,7 @@ machine binary_search_installation(
 ) -> u64
     requires low_index <= high_index && high_index <= items.length
     ensures result <= items.length
-    terminates by high_index - low_index
-{
+    terminates by high_index - low_index {
     transition low_index < high_index {
         true -> {
             let mid_index: u64 = low_index + (high_index - low_index) / 2;
@@ -475,8 +467,7 @@ machine boundary_decls_are_sorted(
     item_count: u64
 ) -> bool
     requires item_index <= item_count && item_count <= items.length
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_index < item_count {
         true ->
             match item_index > 0 && items[item_index].boundary_id < items[item_index - 1].boundary_id {
@@ -493,8 +484,7 @@ machine insert_boundary_decl_step(
     key: BoundaryDecl
 )
     requires insert_index < items.length
-    terminates by insert_index
-{
+    terminates by insert_index {
     transition insert_index > 0 && key.boundary_id < items[insert_index - 1].boundary_id {
         true -> {
             items[insert_index] = items[insert_index - 1];
@@ -512,8 +502,7 @@ machine sort_boundary_decls_loop(
     item_count: u64
 )
     requires item_index <= item_count && item_count <= items.length
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_index < item_count {
         true -> {
             let key: BoundaryDecl = items[item_index];
@@ -532,8 +521,7 @@ machine deduplicate_boundary_decls_loop(
 ) -> u64
     requires read_index <= item_count && write_index <= read_index && item_count <= items.length
     ensures result <= item_count
-    terminates by item_count - read_index
-{
+    terminates by item_count - read_index {
     transition read_index < item_count {
         true ->
             match write_index > 0 && items[read_index].boundary_id == items[write_index - 1].boundary_id {
@@ -555,8 +543,7 @@ machine binary_search_boundary_decl(
 ) -> u64
     requires low_index <= high_index && high_index <= items.length
     ensures result <= items.length
-    terminates by high_index - low_index
-{
+    terminates by high_index - low_index {
     transition low_index < high_index {
         true -> {
             let mid_index: u64 = low_index + (high_index - low_index) / 2;
@@ -583,8 +570,7 @@ machine machines_are_sorted(
     item_count: u64
 ) -> bool
     requires item_index <= item_count && item_count <= items.length
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_index < item_count {
         true ->
             match item_index > 0 && items[item_index].machine_id < items[item_index - 1].machine_id {
@@ -601,8 +587,7 @@ machine insert_machine_step(
     key: TerminalMachineInfo
 )
     requires insert_index < items.length
-    terminates by insert_index
-{
+    terminates by insert_index {
     transition insert_index > 0 && key.machine_id < items[insert_index - 1].machine_id {
         true -> {
             items[insert_index] = items[insert_index - 1];
@@ -620,8 +605,7 @@ machine sort_machines_loop(
     item_count: u64
 )
     requires item_index <= item_count && item_count <= items.length
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_index < item_count {
         true -> {
             let key: TerminalMachineInfo = items[item_index];
@@ -640,8 +624,7 @@ machine deduplicate_machines_loop(
 ) -> u64
     requires read_index <= item_count && write_index <= read_index && item_count <= items.length
     ensures result <= item_count
-    terminates by item_count - read_index
-{
+    terminates by item_count - read_index {
     transition read_index < item_count {
         true ->
             match write_index > 0 && items[read_index].machine_id == items[write_index - 1].machine_id {
@@ -663,8 +646,7 @@ machine binary_search_machine(
 ) -> u64
     requires low_index <= high_index && high_index <= items.length
     ensures result <= items.length
-    terminates by high_index - low_index
-{
+    terminates by high_index - low_index {
     transition low_index < high_index {
         true -> {
             let mid_index: u64 = low_index + (high_index - low_index) / 2;
@@ -695,8 +677,7 @@ machine projections_are_sorted(
     item_count: u64
 ) -> bool
     requires item_index <= item_count && item_count <= items.length
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_index < item_count {
         true ->
             match item_index > 0 && projection_less_than(items[item_index], items[item_index - 1]) {
@@ -715,8 +696,7 @@ machine deduplicate_projections_loop(
 ) -> u64
     requires read_index <= item_count && write_index <= read_index && item_count <= items.length
     ensures result <= item_count
-    terminates by item_count - read_index
-{
+    terminates by item_count - read_index {
     transition read_index < item_count {
         true ->
             match write_index > 0 && projection_equals(items[read_index], items[write_index - 1]) {
@@ -738,8 +718,7 @@ machine find_domain_linear(
 ) -> u64
     requires item_index <= item_count && item_count <= domains.length
     ensures result <= item_count
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_index < item_count {
         true ->
             match domains[item_index].domain_id == domain_id {
@@ -762,8 +741,7 @@ machine collect_param_projections(
     output_length: @mutable u64
 ) -> u64
     requires parameter_index < 4 && slot_index <= slot_count && slot_count <= 4 && domain_count <= domains.length
-    terminates by slot_count - slot_index
-{
+    terminates by slot_count - slot_index {
     transition slot_index < slot_count {
         true -> {
             let flat_projection_count: u64 = parameter_index * 4 + slot_index;
@@ -837,8 +815,7 @@ public machine claim_content_projections_into(
     domain_count: u64,
     out_projections: @mutable [ContentProjection]
 ) -> ProjectionsHeader
-    requires parameter_index < 4 && domain_count <= domains.length
-{
+    requires parameter_index < 4 && domain_count <= domains.length {
     let slot_count: u64 = boundary_decl.param_qual_domain_count[parameter_index];
     transition slot_count > 4 {
         true -> ProjectionsHeader { status: VALIDATION_ERR_CALL_MISMATCH, count: 0 },
@@ -892,8 +869,7 @@ public machine claim_content_projections(
     domains: @[DomainDecl],
     domain_count: u64
 ) -> ProjectionsResult
-    requires parameter_index < 4 && domain_count <= domains.length
-{
+    requires parameter_index < 4 && domain_count <= domains.length {
     mutable out: ProjectionsResult;
     let header: ProjectionsHeader = claim_content_projections_into(
         boundary_decl,
@@ -919,8 +895,7 @@ machine projection_arrays_equal(
     projection_count: u64
 ) -> bool
     requires projection_index <= projection_count && projection_count <= left_projections.length && projection_count <= right_projections.length
-    terminates by projection_count - projection_index
-{
+    terminates by projection_count - projection_index {
     transition projection_index < projection_count {
         true ->
             match !projection_equals(left_projections[projection_index], right_projections[projection_index]) {
@@ -937,8 +912,7 @@ machine all_entry_claims_valid(
     item_count: u64
 ) -> bool
     requires item_index <= item_count && item_count <= claims.length
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_index < item_count {
         true ->
             match !claims[item_index].valid_param {
@@ -963,8 +937,7 @@ machine find_matching_entry_claims(
     accumulated_match: ClaimMatch
 ) -> ClaimMatch
     requires item_index <= item_count && item_count <= claims.length && accumulated_match.count <= item_index
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_index < item_count {
         true ->
             match claims[item_index].param_index == argument_index && claims[item_index].path_hash == path_hash {
@@ -996,8 +969,7 @@ machine find_content_claim_by_id(
 ) -> u64
     requires item_index <= item_count && item_count <= cclaims.length
     ensures result <= item_count
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_index < item_count {
         true ->
             match cclaims[item_index].claim_id == claim_id {
@@ -1020,8 +992,7 @@ machine check_receipts_loop(
     domain_count: u64
 ) -> u64
     requires item_index <= receipt_count && receipt_count <= 8 && claim_count <= 8 && content_claim_count <= 8 && domain_count <= domains.length
-    terminates by receipt_count - item_index
-{
+    terminates by receipt_count - item_index {
     transition item_index < receipt_count {
         true -> {
             let receipt_record: CompletionReceipt = operation_record.receipts[item_index];
@@ -1109,8 +1080,7 @@ machine count_receipts_for_claim(
     accumulated_match: u64
 ) -> u64
     requires item_index <= item_count && item_count <= receipts.length && accumulated_match <= item_index
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_index < item_count {
         true ->
             match receipts[item_index].argument_index == argument_index && receipts[item_index].path_hash == path_hash {
@@ -1129,8 +1099,7 @@ machine check_claims_covered_once(
     receipt_count: u64
 ) -> bool
     requires item_index <= claim_count && claim_count <= claims.length && receipt_count <= receipts.length
-    terminates by claim_count - item_index
-{
+    terminates by claim_count - item_index {
     transition item_index < claim_count {
         true ->
             match count_receipts_for_claim(receipts, 0, receipt_count, claims[item_index].param_index, claims[item_index].path_hash, 0) != 1 {
@@ -1148,8 +1117,7 @@ machine has_entry_claim_id(
     claim_id: u64
 ) -> bool
     requires item_index <= item_count && item_count <= claims.length
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_index < item_count {
         true ->
             match claims[item_index].claim_id == claim_id {
@@ -1168,8 +1136,7 @@ machine all_content_claims_linked(
     claim_count: u64
 ) -> bool
     requires item_index <= content_claim_count && content_claim_count <= cclaims.length && claim_count <= claims.length
-    terminates by content_claim_count - item_index
-{
+    terminates by content_claim_count - item_index {
     transition item_index < content_claim_count {
         true ->
             match !has_entry_claim_id(claims, 0, claim_count, cclaims[item_index].claim_id) {
@@ -1205,8 +1172,7 @@ machine validate_operations_into(
         && boundary_decl_count <= boundary_decls.length
         && machine_count <= machines.length
         && domain_count <= domains.length
-    terminates by operation_count - item_index
-{
+    terminates by operation_count - item_index {
     transition item_index < operation_count {
         true -> {
             let operation_record: PlanOp = operations[item_index];
@@ -1703,8 +1669,7 @@ machine sift_down_key_index(
     heap_size: u64
 )
     requires root_index <= heap_size && heap_size <= items.length
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     transition root_index < heap_size {
         true -> {
             let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
@@ -1745,8 +1710,7 @@ machine heapify_key_index_loop(
     item_count: u64
 )
     requires remaining_roots <= item_count && item_count <= items.length
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     transition remaining_roots > 0 {
         true -> {
             let root_index: u64 = remaining_roots - 1;
@@ -1762,8 +1726,7 @@ machine drain_key_index_loop(
     heap_end: u64
 )
     requires heap_end <= items.length
-    terminates by heap_end
-{
+    terminates by heap_end {
     transition heap_end > 1 {
         true -> {
             let last_index: u64 = heap_end - 1;
@@ -1781,8 +1744,7 @@ machine heapsort_key_index(
     items: @mutable [KeyIndexEntry],
     item_count: u64
 )
-    requires item_count <= items.length
-{
+    requires item_count <= items.length {
     transition item_count > 1 {
         true -> {
             heapify_key_index_loop(items, item_count / 2, item_count);
@@ -1800,8 +1762,7 @@ machine deduplicate_key_index_loop(
 ) -> u64
     requires read_index <= item_count && write_index <= read_index && item_count <= items.length
     ensures result <= item_count
-    terminates by item_count - read_index
-{
+    terminates by item_count - read_index {
     transition read_index < item_count {
         true ->
             match write_index > 0 && items[read_index].key == items[write_index - 1].key {
@@ -1823,8 +1784,7 @@ machine binary_search_key_index(
 ) -> u64
     requires low_index <= high_index && high_index <= items.length
     ensures result <= items.length
-    terminates by high_index - low_index
-{
+    terminates by high_index - low_index {
     transition low_index < high_index {
         true -> {
             let mid_index: u64 = low_index + (high_index - low_index) / 2;
@@ -1853,8 +1813,7 @@ machine installations_strictly_sorted(
     item_count: u64
 ) -> bool
     requires item_index <= item_count && item_count <= items.length
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_index < item_count {
         true ->
             match item_index > 0 && items[item_index].boundary_id <= items[item_index - 1].boundary_id {
@@ -1871,8 +1830,7 @@ machine csr_boundary_decls_strictly_sorted(
     item_count: u64
 ) -> bool
     requires item_index <= item_count && item_count <= items.length
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_index < item_count {
         true ->
             match item_index > 0 && items[item_index].boundary_id <= items[item_index - 1].boundary_id {
@@ -1889,8 +1847,7 @@ machine csr_machines_strictly_sorted(
     item_count: u64
 ) -> bool
     requires item_index <= item_count && item_count <= items.length
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_index < item_count {
         true ->
             match item_index > 0 && items[item_index].machine_id <= items[item_index - 1].machine_id {
@@ -1907,8 +1864,7 @@ machine domains_strictly_sorted(
     item_count: u64
 ) -> bool
     requires item_index <= item_count && item_count <= items.length
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_index < item_count {
         true ->
             match item_index > 0 && items[item_index].domain_id <= items[item_index - 1].domain_id {
@@ -1926,8 +1882,7 @@ machine fill_installation_index_loop(
     item_count: u64
 )
     requires item_index <= item_count && item_count <= source_items.length && item_count <= destination.length
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_index < item_count {
         true -> {
             destination[item_index] = KeyIndexEntry {
@@ -1947,8 +1902,7 @@ machine fill_csr_boundary_decl_index_loop(
     item_count: u64
 )
     requires item_index <= item_count && item_count <= source_items.length && item_count <= destination.length
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_index < item_count {
         true -> {
             destination[item_index] = KeyIndexEntry {
@@ -1968,8 +1922,7 @@ machine fill_csr_machine_index_loop(
     item_count: u64
 )
     requires item_index <= item_count && item_count <= source_items.length && item_count <= destination.length
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_index < item_count {
         true -> {
             destination[item_index] = KeyIndexEntry {
@@ -1989,8 +1942,7 @@ machine fill_domains_index_loop(
     item_count: u64
 )
     requires item_index <= item_count && item_count <= source_items.length && item_count <= destination.length
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_index < item_count {
         true -> {
             destination[item_index] = KeyIndexEntry { key: source_items[item_index].domain_id, row_idx: item_index };
@@ -2008,8 +1960,7 @@ machine binary_search_csr_boundary_decl(
 ) -> u64
     requires low_index <= high_index && high_index <= items.length
     ensures result <= items.length
-    terminates by high_index - low_index
-{
+    terminates by high_index - low_index {
     transition low_index < high_index {
         true -> {
             let mid_index: u64 = low_index + (high_index - low_index) / 2;
@@ -2038,8 +1989,7 @@ machine binary_search_csr_machine(
 ) -> u64
     requires low_index <= high_index && high_index <= items.length
     ensures result <= items.length
-    terminates by high_index - low_index
-{
+    terminates by high_index - low_index {
     transition low_index < high_index {
         true -> {
             let mid_index: u64 = low_index + (high_index - low_index) / 2;
@@ -2068,8 +2018,7 @@ machine binary_search_domains(
 ) -> u64
     requires low_index <= high_index && high_index <= items.length
     ensures result <= items.length
-    terminates by high_index - low_index
-{
+    terminates by high_index - low_index {
     transition low_index < high_index {
         true -> {
             let mid_index: u64 = low_index + (high_index - low_index) / 2;
@@ -2098,8 +2047,7 @@ machine lookup_installation_row(
     boundary_id: u64
 ) -> u64
     requires installation_index_count <= installation_indices.length
-    ensures result <= installations.length
-{
+    ensures result <= installations.length {
     transition installations_direct {
         true -> binary_search_installation(installations, 0, installations.length, boundary_id),
         _ -> {
@@ -2120,8 +2068,7 @@ machine lookup_csr_boundary_decl_row(
     boundary_id: u64
 ) -> u64
     requires boundary_decl_index_count <= boundary_decl_indices.length
-    ensures result <= boundary_decls.length
-{
+    ensures result <= boundary_decls.length {
     transition boundary_decls_direct {
         true -> binary_search_csr_boundary_decl(boundary_decls, 0, boundary_decls.length, boundary_id),
         _ -> {
@@ -2142,8 +2089,7 @@ machine lookup_csr_machine_row(
     mid_key: u64
 ) -> u64
     requires machine_index_count <= machine_indices.length
-    ensures result <= machines.length
-{
+    ensures result <= machines.length {
     transition machines_direct {
         true -> binary_search_csr_machine(machines, 0, machines.length, mid_key),
         _ -> {
@@ -2164,8 +2110,7 @@ machine lookup_domain_row(
     domain_id: u64
 ) -> u64
     requires domain_index_count <= domain_indices.length
-    ensures result <= domains.length
-{
+    ensures result <= domains.length {
     transition domains_direct {
         true -> binary_search_domains(domains, 0, domains.length, domain_id),
         _ -> {
@@ -2186,8 +2131,7 @@ machine sift_down_projections(
     heap_size: u64
 )
     requires root_index <= heap_size && heap_size <= items.length
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     transition root_index < heap_size {
         true -> {
             let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
@@ -2228,8 +2172,7 @@ machine heapify_projections_loop(
     item_count: u64
 )
     requires remaining_roots <= item_count && item_count <= items.length
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     transition remaining_roots > 0 {
         true -> {
             let root_index: u64 = remaining_roots - 1;
@@ -2245,8 +2188,7 @@ machine drain_projections_loop(
     heap_end: u64
 )
     requires heap_end <= items.length
-    terminates by heap_end
-{
+    terminates by heap_end {
     transition heap_end > 1 {
         true -> {
             let last_index: u64 = heap_end - 1;
@@ -2264,8 +2206,7 @@ machine heapsort_projections(
     items: @mutable [ContentProjection],
     item_count: u64
 )
-    requires item_count <= items.length
-{
+    requires item_count <= items.length {
     transition item_count > 1 {
         true -> {
             heapify_projections_loop(items, item_count / 2, item_count);
@@ -2289,8 +2230,7 @@ machine u64_range_equals(
         && element_count <= pool.length - left_start
         && right_start <= pool.length
         && element_count <= pool.length - right_start
-    terminates by element_count - element_index
-{
+    terminates by element_count - element_index {
     transition element_index < element_count {
         true ->
             match pool[left_start + element_index] != pool[right_start + element_index] {
@@ -2309,8 +2249,7 @@ machine u64_range_contains(
     target_value: u64
 ) -> bool
     requires element_index <= element_count && start <= pool.length && element_count <= pool.length - start
-    terminates by element_count - element_index
-{
+    terminates by element_count - element_index {
     transition element_index < element_count {
         true ->
             match pool[start + element_index] == target_value {
@@ -2334,8 +2273,7 @@ machine u64_range_subset(
         && subset_count <= pool.length - sub_start
         && sup_start <= pool.length
         && superset_count <= pool.length - sup_start
-    terminates by subset_count - subset_index
-{
+    terminates by subset_count - subset_index {
     transition subset_index < subset_count {
         true ->
             match !u64_range_contains(pool, sup_start, 0, superset_count, pool[sub_start + subset_index]) {
@@ -2459,8 +2397,7 @@ machine collect_csr_param_projections_loop(
         && start <= param_quals.length
         && item_length <= param_quals.length - start
         && domain_index_count <= domain_indices.length
-    terminates by item_length - item_index
-{
+    terminates by item_length - item_index {
     transition item_index < item_length {
         true -> {
             let qualifier_value: CsrParamQual = param_quals[start + item_index];
@@ -2544,8 +2481,7 @@ machine csr_claim_content_projections(
     domain_index_count: u64,
     projection_scratch: @mutable [ContentProjection]
 ) -> ProjectionsHeader
-    requires domain_index_count <= domain_indices.length
-{
+    requires domain_index_count <= domain_indices.length {
     transition boundary_decl.param_qual_start > param_quals.length {
         true -> ProjectionsHeader { status: VALIDATION_ERR_CALL_MISMATCH, count: 0 },
         _ ->
@@ -2613,8 +2549,7 @@ machine csr_find_matching_entry_claims(
     accumulated_match: CsrClaimMatch
 ) -> CsrClaimMatch
     requires item_index <= item_length && start <= claims.length && item_length <= claims.length - start && accumulated_match.count <= item_index
-    terminates by item_length - item_index
-{
+    terminates by item_length - item_index {
     transition item_index < item_length {
         true -> {
             let row: EntryClaimRow = claims[start + item_index];
@@ -2656,8 +2591,7 @@ machine csr_all_entry_claims_valid(
     item_length: u64
 ) -> bool
     requires item_index <= item_length && start <= claims.length && item_length <= claims.length - start
-    terminates by item_length - item_index
-{
+    terminates by item_length - item_index {
     transition item_index < item_length {
         true ->
             match !claims[start + item_index].valid_param {
@@ -2677,8 +2611,7 @@ machine csr_find_content_claim_by_id(
 ) -> u64
     requires item_index <= item_length && start <= cclaims.length && item_length <= cclaims.length - start
     ensures result <= item_length
-    terminates by item_length - item_index
-{
+    terminates by item_length - item_index {
     transition item_index < item_length {
         true ->
             match cclaims[start + item_index].claim_id == claim_id {
@@ -2700,8 +2633,7 @@ machine csr_projections_range_equals(
         && projection_count <= left_projections.length
         && right_start <= right_projections.length
         && projection_count <= right_projections.length - right_start
-    terminates by projection_count - projection_index
-{
+    terminates by projection_count - projection_index {
     transition projection_index < projection_count {
         true ->
             match !projection_equals(left_projections[projection_index], right_projections[right_start + projection_index]) {
@@ -2720,8 +2652,7 @@ machine csr_has_entry_claim_id(
     claim_id: u64
 ) -> bool
     requires item_index <= item_length && start <= claims.length && item_length <= claims.length - start
-    terminates by item_length - item_index
-{
+    terminates by item_length - item_index {
     transition item_index < item_length {
         true ->
             match claims[start + item_index].claim_id == claim_id {
@@ -2746,8 +2677,7 @@ machine csr_all_content_claims_linked(
         && content_claim_count <= cclaims.length - cc_start
         && content_start <= claims.length
         && content_length <= claims.length - content_start
-    terminates by content_claim_count - item_index
-{
+    terminates by content_claim_count - item_index {
     transition item_index < content_claim_count {
         true ->
             match !csr_has_entry_claim_id(claims, content_start, 0, content_length, cclaims[cc_start + item_index].claim_id) {
@@ -2789,8 +2719,7 @@ machine csr_check_receipts_loop(
         && content_claim_count <= cclaims.length - cc_start
         && domain_index_count <= domain_indices.length
         && content_length <= claim_stamps.length
-    terminates by receipt_length - item_index
-{
+    terminates by receipt_length - item_index {
     transition item_index < receipt_length {
         true -> {
             let receipt_record: CompletionReceipt = receipts[receipt_start + item_index];
@@ -2912,8 +2841,7 @@ machine csr_zero_stamps_loop(
     item_count: u64
 )
     requires item_index <= item_count && item_count <= stamps.length
-    terminates by item_count - item_index
-{
+    terminates by item_count - item_index {
     transition item_index < item_count {
         true -> {
             stamps[item_index] = 0;
@@ -2960,8 +2888,7 @@ machine csr_validate_operations_loop(
         && boundary_decl_index_count <= boundary_decl_indices.length
         && machine_index_count <= machine_indices.length
         && domain_index_count <= domain_indices.length
-    terminates by operation_count - item_index
-{
+    terminates by operation_count - item_index {
     transition item_index < operation_count {
         true -> {
             let operation_record: CsrPlanOp = operations[item_index];

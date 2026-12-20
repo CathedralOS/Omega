@@ -252,8 +252,7 @@ machine projection_paths_equal_slice_loop(
     requires segment_count <= left_segments.length
     requires segment_count <= right_segments.length
     requires segment_index <= segment_count
-    terminates by segment_count - segment_index
-{
+    terminates by segment_count - segment_index {
     match segment_index == segment_count {
         true -> true,
         false -> {
@@ -274,8 +273,7 @@ public machine projection_paths_equal_slices(
     right_count: u64
 ) -> bool
     requires left_count <= left_segments.length
-    requires right_count <= right_segments.length
-{
+    requires right_count <= right_segments.length {
     left_count == right_count && projection_paths_equal_slice_loop(left_segments, right_segments, left_count, 0u64)
 }
 
@@ -308,8 +306,7 @@ machine find_scalar_binding_slice_loop(
     requires scalar_count <= scalars.length
     requires scan_index <= scalar_count
     ensures result <= scalar_count
-    terminates by scalar_count - scan_index
-{
+    terminates by scalar_count - scan_index {
     match scan_index == scalar_count {
         true -> scalar_count,
         false -> {
@@ -332,8 +329,7 @@ machine find_shape_row_slice_loop(
     requires shape_count <= shapes.length
     requires scan_index <= shape_count
     ensures result <= shape_count
-    terminates by shape_count - scan_index
-{
+    terminates by shape_count - scan_index {
     match scan_index == shape_count {
         true -> shape_count,
         false -> {
@@ -356,8 +352,7 @@ machine find_active_case_row_slice_loop(
     requires active_case_count <= active_cases.length
     requires scan_index <= active_case_count
     ensures result <= active_case_count
-    terminates by active_case_count - scan_index
-{
+    terminates by active_case_count - scan_index {
     match scan_index == active_case_count {
         true -> active_case_count,
         false -> {
@@ -377,8 +372,7 @@ machine validate_index_against_shape_slices(
     declared_prefix: @ProjectionPath,
     index_value: u64
 ) -> IndexSelectionOutcome
-    requires shape_count <= shapes.length
-{
+    requires shape_count <= shapes.length {
     let shape_slot: u64 = find_shape_row_slice_loop(shapes, shape_count, root_place, declared_prefix, 0u64);
     match shape_slot == shape_count {
         true -> IndexSelectionOutcome {
@@ -418,8 +412,7 @@ public machine select_runtime_index_slices(
     index_place: u64
 ) -> IndexSelectionOutcome
     requires scalar_count <= scalars.length
-    requires shape_count <= shapes.length
-{
+    requires shape_count <= shapes.length {
     let scalar_slot: u64 = find_scalar_binding_slice_loop(scalars, scalar_count, index_place, 0u64);
     match scalar_slot == scalar_count {
         true -> IndexSelectionOutcome {
@@ -485,8 +478,7 @@ machine active_case_matches_slices(
     prefix: @ProjectionPath,
     expected_case_id: u64
 ) -> bool
-    requires active_case_count <= active_cases.length
-{
+    requires active_case_count <= active_cases.length {
     let row_slot: u64 = find_active_case_row_slice_loop(active_cases, active_case_count, root_place, prefix, 0u64);
     match row_slot == active_case_count {
         true -> true,
@@ -512,8 +504,7 @@ machine select_operand_segments_slice_loop(
     requires shape_count <= shapes.length
     requires active_case_count <= active_cases.length
     requires segment_index <= MAX_PROJECTION_SEGMENTS
-    terminates by MAX_PROJECTION_SEGMENTS - segment_index
-{
+    terminates by MAX_PROJECTION_SEGMENTS - segment_index {
     match segment_index >= original_operand.path.segment_count || segment_index >= MAX_PROJECTION_SEGMENTS {
         true ->
             OperandProjectionOutcome {
@@ -627,8 +618,7 @@ public machine select_runtime_projection_slices(
 ) -> OperandProjectionOutcome
     requires scalar_count <= scalars.length
     requires shape_count <= shapes.length
-    requires active_case_count <= active_cases.length
-{
+    requires active_case_count <= active_cases.length {
     let empty_path: ProjectionPath = empty_projection_path();
     select_operand_segments_slice_loop(
         scalars,
@@ -684,8 +674,7 @@ machine copy_operands_slice_loop(
     requires operand_count <= source_operands.length
     requires operand_count <= out_operands.length
     requires operand_index <= operand_count
-    terminates by operand_count - operand_index
-{
+    terminates by operand_count - operand_index {
     match operand_index == operand_count {
         true -> {},
         false -> {
@@ -715,8 +704,7 @@ machine select_operation_operands_slice_loop(
     requires operand_count <= source_operands.length
     requires operand_count <= out_operands.length
     requires operand_index <= operand_count
-    terminates by operand_count - operand_index
-{
+    terminates by operand_count - operand_index {
     match operand_index == operand_count {
         true ->
             match any_case_error {
@@ -789,8 +777,7 @@ public machine select_operation_projections_slices(
     requires shape_count <= shapes.length
     requires active_case_count <= active_cases.length
     requires operand_count <= source_operands.length
-    requires operand_count <= out_operands.length
-{
+    requires operand_count <= out_operands.length {
     match operation_has_no_structural_projections(operation_kind) {
         true -> {
             copy_operands_slice_loop(source_operands, out_operands, operand_count, 0u64);

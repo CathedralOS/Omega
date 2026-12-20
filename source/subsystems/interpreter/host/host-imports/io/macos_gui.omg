@@ -174,8 +174,7 @@ machine bytes_equal_loop(
 ) -> bool
     requires left.length == right.length
     requires idx <= left.length
-    terminates by left.length - idx
-{
+    terminates by left.length - idx {
     match idx < left.length {
         true ->
             match left[idx] == right[idx] {
@@ -303,8 +302,7 @@ machine find_layout_loop(
     idx: u64
 ) -> MacosLayoutLookupResult
     requires idx <= layouts.length
-    terminates by layouts.length - idx
-{
+    terminates by layouts.length - idx {
     transition (idx >= layouts.length) {
         true -> MacosLayoutLookupResult { found: false, byte_size: 0u64 },
         false -> {
@@ -358,8 +356,7 @@ machine all_u64_scalars_loop(
 ) -> bool
     requires count <= scalars.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition (idx >= count) {
         true -> true,
         false -> {
@@ -739,8 +736,7 @@ machine find_slot_loop(
     found_slot: u64
 ) -> MacosSlotLookupResult
     requires idx <= buffer_arg_indices.length
-    terminates by buffer_arg_indices.length - idx
-{
+    terminates by buffer_arg_indices.length - idx {
     transition (idx >= buffer_arg_indices.length) {
         true ->
             match found_any {
@@ -829,8 +825,7 @@ machine check_u64_args_loop(
     end: u64
 ) -> u8
     requires start <= end
-    terminates by end - start
-{
+    terminates by end - start {
     transition (start >= end) {
         true -> MACOS_EXEC_OK,
         false -> {

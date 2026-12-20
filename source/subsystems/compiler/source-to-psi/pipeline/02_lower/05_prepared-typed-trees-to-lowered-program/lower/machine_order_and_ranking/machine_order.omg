@@ -242,8 +242,7 @@ public machine can_wave_schedule(
     idx: u64
 ) -> bool
     requires idx <= specs.length
-    terminates by specs.length - idx
-{
+    terminates by specs.length - idx {
     match (count >= 2u64) && (workers > 1u64) {
         false -> false,
         true ->
@@ -268,8 +267,7 @@ machine reads_all_ready(
     end: u64
 ) -> bool
     requires pos <= deps.length
-    terminates by deps.length - pos
-{
+    terminates by deps.length - pos {
     match (pos < end) && (pos < deps.length) {
         false -> true,
         true -> {
@@ -297,8 +295,7 @@ machine reads_any_mutated(
     end: u64
 ) -> bool
     requires pos <= deps.length
-    terminates by deps.length - pos
-{
+    terminates by deps.length - pos {
     match (pos < end) && (pos < deps.length) {
         false -> false,
         true -> {
@@ -343,8 +340,7 @@ machine partition_wave_loop(
     ensures result.wave_len <= rem_len
     ensures result.next_len <= rem_len
     ensures result.wave_len + result.next_len <= rem_len
-    terminates by rem_len - pos
-{
+    terminates by rem_len - pos {
     match pos < rem_len {
         false -> PartitionCounts { wave_len: wave_len, next_len: next_len },
         true -> {
@@ -385,8 +381,7 @@ machine shift_left_u64(
     requires arr.length > 0u64
     requires pos <= arr.length - 1u64
     ensures (len == 0u64 && result == 0u64) || (len > 0u64 && result == len - 1u64)
-    terminates by arr.length - pos
-{
+    terminates by arr.length - pos {
     match (pos < arr.length - 1u64) && ((pos + 1u64) < len) {
         false ->
             match len > 0u64 {
@@ -407,8 +402,7 @@ machine copy_u64_slice(
     pos: u64
 ) -> bool
     requires pos <= dst.length
-    terminates by dst.length - pos
-{
+    terminates by dst.length - pos {
     match (pos < len) && (pos < dst.length) && (pos < src.length) {
         false -> true,
         true -> {
@@ -428,8 +422,7 @@ machine count_stale_in_wave(
     acc: u64
 ) -> u64
     requires pos <= wave.length
-    terminates by wave.length - pos
-{
+    terminates by wave.length - pos {
     match (pos < wave_len) && (pos < wave.length) && (acc < MAX_SCHEDULE_COUNT) {
         false -> acc,
         true -> {
@@ -477,8 +470,7 @@ machine apply_wave_loop(
     mutated_added: u64
 ) -> WaveApplyDelta
     requires pos <= wave.length
-    terminates by wave.length - pos
-{
+    terminates by wave.length - pos {
     match (pos < wave_len) && (pos < wave.length) && (applied < MAX_SCHEDULE_COUNT) && (committed < MAX_SCHEDULE_COUNT) && (dirty < MAX_SCHEDULE_COUNT)
             && (mutated_added < MAX_SCHEDULE_COUNT) {
         false -> WaveApplyDelta {
@@ -523,8 +515,7 @@ machine init_wave_state(
     unapplied: @mutable [bool]
 ) -> bool
     requires pos <= remaining.length
-    terminates by remaining.length - pos
-{
+    terminates by remaining.length - pos {
     match (pos < count) && (pos < remaining.length) && (pos < unapplied.length) {
         false -> true,
         true -> {
@@ -560,8 +551,7 @@ machine run_wave_schedule_loop(
     requires rem_len <= remaining.length
     requires rem_len <= wave.length
     requires rem_len <= next.length
-    terminates by rem_len
-{
+    terminates by rem_len {
     match (rem_len > 0u64) && (wave_count < MAX_SCHEDULE_COUNT) && (replan_count < MAX_SCHEDULE_COUNT) && (stale_scans < MAX_SCHEDULE_COUNT) && (applied_count < MAX_SCHEDULE_COUNT)
             && (committed_edits < MAX_SCHEDULE_COUNT) && (dirty_count < MAX_SCHEDULE_COUNT) && (round_builds < MAX_SCHEDULE_COUNT) && (mutated_total < MAX_SCHEDULE_COUNT) {
         false ->
@@ -707,8 +697,7 @@ machine seq_in_place_prefix(
     requires specs.length <= changed.length
     ensures result.next_ordinal >= ordinal
     ensures result.next_ordinal <= specs.length
-    terminates by specs.length - ordinal
-{
+    terminates by specs.length - ordinal {
     match (ordinal < count) && (ordinal < specs.length) && (applied < MAX_SCHEDULE_COUNT) && (committed < MAX_SCHEDULE_COUNT) && (dirty < MAX_SCHEDULE_COUNT)
             && (mutated_added < MAX_SCHEDULE_COUNT) {
         false ->
@@ -789,8 +778,7 @@ machine seq_borrowed_round(
     requires specs.length <= changed.length
     ensures result.next_ordinal >= ordinal
     ensures result.next_ordinal <= specs.length
-    terminates by specs.length - ordinal
-{
+    terminates by specs.length - ordinal {
     match (ordinal < count) && (ordinal < specs.length) && (replans < MAX_SCHEDULE_COUNT) && (applied < MAX_SCHEDULE_COUNT) && (committed < MAX_SCHEDULE_COUNT)
             && (dirty < MAX_SCHEDULE_COUNT) {
         false ->
@@ -855,8 +843,7 @@ machine run_sequential_loop(
 ) -> ScheduleSummary
     requires ordinal <= specs.length
     requires specs.length <= changed.length
-    terminates by specs.length - ordinal
-{
+    terminates by specs.length - ordinal {
     match (ordinal < count) && (ordinal < specs.length) && (replan_count < MAX_SCHEDULE_COUNT) && (applied_count < MAX_SCHEDULE_COUNT) && (committed_edits < MAX_SCHEDULE_COUNT)
             && (dirty_count < MAX_SCHEDULE_COUNT) && (round_builds < MAX_SCHEDULE_COUNT) && (changed_count < MAX_SCHEDULE_COUNT) {
         false ->
@@ -961,8 +948,7 @@ machine zero_bool_scratch_loop(
     idx: u64
 )
     requires limit <= buf.length && idx <= limit
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx < limit {
         false -> {},
         true -> {
@@ -1176,8 +1162,7 @@ machine is_sorted_deps_loop(
 ) -> bool
     requires count <= buf.length
     requires pos <= count
-    terminates by count - pos
-{
+    terminates by count - pos {
     match pos >= count {
         true -> true,
         false ->
@@ -1198,8 +1183,7 @@ machine sift_down_deps(
     root_index: u64
 )
     requires heap_len <= buf.length && root_index < heap_len
-    terminates by heap_len - root_index
-{
+    terminates by heap_len - root_index {
     let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
     transition root_index < remaining_after_root {
         true -> {
@@ -1235,8 +1219,7 @@ machine build_deps_heap(
     remaining: u64
 )
     requires count <= buf.length && remaining <= count
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
@@ -1252,8 +1235,7 @@ machine extract_deps_heap(
     heap_len: u64
 )
     requires heap_len <= buf.length
-    terminates by heap_len
-{
+    terminates by heap_len {
     transition heap_len > 1u64 {
         true -> {
             let last_index: u64 = heap_len - 1u64;
@@ -1271,8 +1253,7 @@ machine sort_deps_heapsort(
     buf: @mutable [u64],
     count: u64
 )
-    requires count <= buf.length
-{
+    requires count <= buf.length {
     match count <= 1u64 {
         true -> {},
         false -> {
@@ -1293,8 +1274,7 @@ machine dedup_sorted_deps_loop(
     requires write_pos <= count
     requires write_pos > 0u64
     ensures result <= count
-    terminates by count - read_pos
-{
+    terminates by count - read_pos {
     match read_pos == count {
         true -> write_pos,
         false -> {
@@ -1321,8 +1301,7 @@ public machine dedup_sorted_deps(
     count: u64
 ) -> u64
     requires count <= deps.length
-    ensures result <= count
-{
+    ensures result <= count {
     match count <= 1u64 {
         true -> count,
         false -> {
@@ -1358,8 +1337,7 @@ machine append_active_scc_members_loop(
     requires member_cursor <= member_end
     requires wave_write_cursor <= wave_values.length
     ensures result <= wave_values.length
-    terminates by member_end - member_cursor
-{
+    terminates by member_end - member_cursor {
     transition member_cursor >= member_end {
         true -> wave_write_cursor,
         false -> {
@@ -1388,8 +1366,7 @@ machine release_scc_callers_loop(
     requires caller_cursor <= caller_end
     requires next_frontier_len <= next_frontier.length
     ensures result <= next_frontier.length
-    terminates by caller_end - caller_cursor
-{
+    terminates by caller_end - caller_cursor {
     transition caller_cursor >= caller_end {
         true -> next_frontier_len,
         false -> {
@@ -1421,8 +1398,7 @@ machine copy_u64_slice_loop(
 )
     requires copy_len <= source_buf.length && copy_len <= dest_buf.length
     requires cursor_index <= copy_len
-    terminates by copy_len - cursor_index
-{
+    terminates by copy_len - cursor_index {
     transition cursor_index >= copy_len {
         true -> {},
         false -> {
@@ -1458,8 +1434,7 @@ machine expand_frontier_loop(
     requires wave_write_cursor <= wave_values.length
     ensures result.wave_write_cursor <= wave_values.length
     ensures result.next_frontier_len <= next_frontier.length
-    terminates by frontier_len - frontier_cursor
-{
+    terminates by frontier_len - frontier_cursor {
     transition frontier_cursor >= frontier_len {
         true -> FrontierWaveStep {
                 wave_write_cursor: wave_write_cursor,
@@ -1519,8 +1494,7 @@ machine seed_initial_frontier_loop(
     requires scc_cursor <= scc_count
     requires frontier_len <= frontier.length
     ensures result <= frontier.length
-    terminates by scc_count - scc_cursor
-{
+    terminates by scc_count - scc_cursor {
     transition scc_cursor >= scc_count {
         true -> frontier_len,
         false -> {
@@ -1555,8 +1529,7 @@ machine schedule_csr_waves_rounds(
     requires frontier_len <= frontier.length
     requires wave_write_cursor <= wave_values.length
     requires wave_count < wave_offsets.length
-    terminates by remaining_rounds
-{
+    terminates by remaining_rounds {
     transition remaining_rounds == 0u64 || frontier_len == 0u64 {
         true -> CsrWaveScheduleSummary {
                 wave_count: wave_count,
@@ -1626,8 +1599,7 @@ public machine schedule_csr_scc_waves(
     wave_values: @mutable [u64]
 ) -> CsrWaveScheduleSummary
     requires scc_count <= remaining_callees.length
-    requires wave_offsets.length > 0u64
-{
+    requires wave_offsets.length > 0u64 {
     wave_offsets[0u64] = 0u64;
     let initial_len: u64 = seed_initial_frontier_loop(@remaining_callees[..], scc_count, 0u64, frontier, 0u64);
     schedule_csr_waves_rounds(

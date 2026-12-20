@@ -736,8 +736,7 @@ machine push_u32_item(
     item: u32
 ) -> u64
     requires current_length <= buffer.length
-    ensures result <= buffer.length
-{
+    ensures result <= buffer.length {
     match current_length < buffer.length {
         true -> {
             buffer[current_length] = item;
@@ -754,8 +753,7 @@ machine push_u64_if(
     item: u64
 ) -> u64
     requires current_length <= buffer.length
-    ensures result <= buffer.length
-{
+    ensures result <= buffer.length {
     match should_push && current_length < buffer.length {
         true -> {
             buffer[current_length] = item;
@@ -803,8 +801,7 @@ machine binary_search_u64_range(
 ) -> bool
     requires lower_bound <= upper_bound
     requires upper_bound <= values.length
-    terminates by upper_bound - lower_bound
-{
+    terminates by upper_bound - lower_bound {
     transition lower_bound == upper_bound {
         true -> false,
         false -> {
@@ -836,8 +833,7 @@ machine linear_contains_u64_range(
 ) -> bool
     requires current_index <= end_index
     requires end_index <= values.length
-    terminates by end_index - current_index
-{
+    terminates by end_index - current_index {
     transition current_index == end_index {
         true -> false,
         false ->
@@ -856,8 +852,7 @@ machine binary_search_entry_range(
 ) -> bool
     requires lower_bound <= upper_bound
     requires upper_bound <= entries.length
-    terminates by upper_bound - lower_bound
-{
+    terminates by upper_bound - lower_bound {
     transition lower_bound == upper_bound {
         true -> false,
         false -> {
@@ -887,8 +882,7 @@ machine insert_sorted_u64_shift(
     candidate_value: u64
 ) -> u64
     requires insert_index < output_buffer.length
-    terminates by insert_index
-{
+    terminates by insert_index {
     transition insert_index == 0u64 {
         true -> {
             output_buffer[0u64] = candidate_value;
@@ -918,8 +912,7 @@ machine union_one_u64(
 ) -> u64
     requires current_count <= output_buffer.length
     ensures result <= output_buffer.length
-    ensures result >= current_count
-{
+    ensures result >= current_count {
     let already_present: bool = binary_search_u64_range(output_buffer, 0u64, current_count, candidate_value);
     match already_present {
         true -> current_count,
@@ -945,8 +938,7 @@ machine union_u64_range(
     requires source_end <= source_values.length
     requires current_count <= output_buffer.length
     ensures result <= output_buffer.length
-    terminates by source_end - source_index
-{
+    terminates by source_end - source_index {
     transition source_index == source_end {
         true -> current_count,
         false -> {
@@ -964,8 +956,7 @@ machine union_u64_subrange_checked(
     current_count: u64
 ) -> u64
     requires current_count <= output_buffer.length
-    ensures result <= output_buffer.length
-{
+    ensures result <= output_buffer.length {
     let start_index: u64 = range_start as u64;
     let end_index: u64 = range_end as u64;
     match start_index <= end_index && end_index <= source_values.length {
@@ -985,8 +976,7 @@ machine union_one_u64_strict(
     candidate_value: u64
 ) -> UnionU64Result
     requires current_count <= output_buffer.length
-    ensures result.count <= output_buffer.length
-{
+    ensures result.count <= output_buffer.length {
     let already_present: bool = binary_search_u64_range(output_buffer, 0u64, current_count, candidate_value);
     match already_present {
         true -> UnionU64Result { ok: true, count: current_count },
@@ -1012,8 +1002,7 @@ machine union_u64_range_strict(
     requires source_end <= source_values.length
     requires current_count <= output_buffer.length
     ensures result.count <= output_buffer.length
-    terminates by source_end - source_index
-{
+    terminates by source_end - source_index {
     transition source_index == source_end {
         true -> UnionU64Result { ok: true, count: current_count },
         false -> {
@@ -1034,8 +1023,7 @@ machine union_u64_subrange_strict(
     current_count: u64
 ) -> UnionU64Result
     requires current_count <= output_buffer.length
-    ensures result.count <= output_buffer.length
-{
+    ensures result.count <= output_buffer.length {
     let start_index: u64 = range_start as u64;
     let end_index: u64 = range_end as u64;
     match start_index <= end_index && end_index <= source_values.length {
@@ -1050,8 +1038,7 @@ machine insert_sorted_entry_shift(
     candidate_entry: CeilingEntry
 ) -> u64
     requires insert_index < output_buffer.length
-    terminates by insert_index
-{
+    terminates by insert_index {
     transition insert_index == 0u64 {
         true -> {
             output_buffer[0u64] = candidate_entry;
@@ -1085,8 +1072,7 @@ machine union_one_entry_strict(
     candidate_entry: CeilingEntry
 ) -> UnionEntryResult
     requires current_count <= output_buffer.length
-    ensures result.count <= output_buffer.length
-{
+    ensures result.count <= output_buffer.length {
     let already_present: bool = binary_search_entry_range(output_buffer, 0u64, current_count, candidate_entry);
     match already_present {
         true -> UnionEntryResult { ok: true, count: current_count },
@@ -1113,8 +1099,7 @@ machine u64_ranges_equal_step(
     requires left_end <= left_values.length
     requires right_index <= right_end
     requires right_end <= right_values.length
-    terminates by left_end - left_index
-{
+    terminates by left_end - left_index {
     transition left_index == left_end {
         true -> {
             right_index == right_end
@@ -1163,8 +1148,7 @@ machine is_strictly_increasing_u64_step(
 ) -> bool
     requires last_index < values.length
     requires current_index <= last_index
-    terminates by last_index - current_index
-{
+    terminates by last_index - current_index {
     transition current_index == last_index {
         true -> true,
         false ->
@@ -1181,8 +1165,7 @@ machine is_strictly_increasing_u64_range(
     end_index: u64
 ) -> bool
     requires start_index <= end_index
-    requires end_index <= values.length
-{
+    requires end_index <= values.length {
     match end_index == 0u64 {
         true -> true,
         false -> {
@@ -1226,8 +1209,7 @@ public machine check_well_formed_reach(
 ) -> CeilingRefusal
     requires row_count <= service_row.length
     requires decl_count <= service_decls.length
-    requires row_count < 18446744073709551615u64
-{
+    requires row_count < 18446744073709551615u64 {
     let status: u8 = |operational|::validate_service_row(service_row, row_count, service_decls, decl_count, parent_ids, true);
     map_reach_error_to_refusal(status, machine_id, construct_kind, construct_id)
 }
@@ -1246,8 +1228,7 @@ public machine check_service_row(
 ) -> CeilingRefusal
     requires row_count <= service_row.length
     requires decl_count <= service_decls.length
-    requires row_count < 18446744073709551615u64
-{
+    requires row_count < 18446744073709551615u64 {
     let status: u8 = |operational|::validate_service_row(service_row, row_count, service_decls, decl_count, parent_ids, require_parents);
     map_reach_error_to_refusal(status, machine_id, construct_kind, construct_id)
 }
@@ -1261,8 +1242,7 @@ machine find_service_decl_index(
     requires decl_count <= service_decls.length
     requires current_index <= decl_count
     ensures result <= decl_count
-    terminates by decl_count - current_index
-{
+    terminates by decl_count - current_index {
     transition current_index == decl_count {
         true -> decl_count,
         false ->
@@ -1285,8 +1265,7 @@ machine check_parents_in_subrange(
     requires parent_end <= parent_ids.length
     requires range_start <= range_end
     requires range_end <= service_pool.length
-    terminates by parent_end - parent_index
-{
+    terminates by parent_end - parent_index {
     transition parent_index == parent_end {
         true -> true,
         false ->
@@ -1311,8 +1290,7 @@ machine check_subrange_services_step(
     requires current_index <= range_end
     requires range_end <= service_pool.length
     requires decl_count <= service_decls.length
-    terminates by range_end - current_index
-{
+    terminates by range_end - current_index {
     transition current_index == range_end {
         true -> |operational|::REACH_OK,
         false -> {
@@ -1371,8 +1349,7 @@ machine validate_service_subrange(
     require_parents: bool,
     machine_id: u64
 ) -> CeilingRefusal
-    requires decl_count <= service_decls.length
-{
+    requires decl_count <= service_decls.length {
     let start_index: u64 = range_start as u64;
     let end_index: u64 = range_end as u64;
     match start_index <= end_index && end_index <= service_pool.length {
@@ -1411,8 +1388,7 @@ machine services_match_entries_step(
     requires entry_end <= entries.length
     requires expected_index <= expected_end
     requires expected_end <= expected_services.length
-    terminates by entry_end - entry_index
-{
+    terminates by entry_end - entry_index {
     transition entry_index == entry_end {
         true -> (expected_index == expected_end),
         false -> {
@@ -1511,8 +1487,7 @@ machine scan_outside_reach_step(
     requires contributed_count <= contributed_reach.length
     requires ceiling_start <= ceiling_end
     requires ceiling_end <= ceiling_service_pool.length
-    terminates by contributed_count - current_index
-{
+    terminates by contributed_count - current_index {
     transition current_index == contributed_count {
         true -> accumulated,
         false -> {
@@ -1573,8 +1548,7 @@ machine scan_outside_entries_step(
     requires contributed_count <= contributed_entries.length
     requires ceiling_start <= ceiling_end
     requires ceiling_end <= ceiling_entry_pool.length
-    terminates by contributed_count - current_index
-{
+    terminates by contributed_count - current_index {
     transition current_index == contributed_count {
         true -> accumulated,
         false -> {
@@ -1620,8 +1594,7 @@ machine append_excess_row(
     row: CeilingExcess
 ) -> u64
     requires excess_count <= excess_buffer.length
-    ensures result <= excess_buffer.length
-{
+    ensures result <= excess_buffer.length {
     match excess_count < excess_buffer.length {
         true -> {
             excess_buffer[excess_count] = row;
@@ -1647,8 +1620,7 @@ machine contain_reach_axis(
 ) -> u64
     requires contributed_reach_count <= contributed_reach.length
     requires excess_count <= excess_buffer.length
-    ensures result <= excess_buffer.length
-{
+    ensures result <= excess_buffer.length {
     match (axes_mask & AXES_REACH) != 0u8 && ceiling.reach_closed {
         false -> excess_count,
         true -> {
@@ -1710,8 +1682,7 @@ machine contain_entries_axis(
 ) -> u64
     requires contributed_entry_count <= contributed_entries.length
     requires excess_count <= excess_buffer.length
-    ensures result <= excess_buffer.length
-{
+    ensures result <= excess_buffer.length {
     match (axes_mask & AXES_ENTRIES) != 0u8 && ceiling.entries_closed {
         false -> excess_count,
         true -> {
@@ -1768,8 +1739,7 @@ machine contain_boolean_axis(
     excess_count: u64
 ) -> u64
     requires excess_count <= excess_buffer.length
-    ensures result <= excess_buffer.length
-{
+    ensures result <= excess_buffer.length {
     match axis_enabled && ceiling_known && !ceiling_allows && contributed_requires {
         false -> excess_count,
         true ->
@@ -1812,8 +1782,7 @@ public machine contain_contributions(
     requires contributed_reach_count <= contributed_reach.length
     requires contributed_entry_count <= contributed_entries.length
     requires initial_excess_count <= excess_buffer.length
-    ensures result <= excess_buffer.length
-{
+    ensures result <= excess_buffer.length {
     let after_reach: u64 = contain_reach_axis(
         ceiling,
         ceiling_service_pool,
@@ -1939,8 +1908,7 @@ machine check_form_ordered_step(
 ) -> bool
     requires last_index < rows.length
     requires current_index <= last_index
-    terminates by last_index - current_index
-{
+    terminates by last_index - current_index {
     transition current_index == last_index {
         true -> true,
         false ->
@@ -1960,8 +1928,7 @@ machine validate_check_form_rows_step(
 ) -> CeilingRefusal
     requires current_index <= row_count
     requires row_count <= rows.length
-    terminates by row_count - current_index
-{
+    terminates by row_count - current_index {
     transition current_index == row_count {
         true -> make_ok_refusal(),
         false -> {
@@ -2010,8 +1977,7 @@ public machine validate_check_form_envelopes(
     service_pool: @[u64],
     entry_pool: @[CeilingEntry]
 ) -> CeilingRefusal
-    requires row_count <= rows.length
-{
+    requires row_count <= rows.length {
     match row_count == 0u64 {
         true -> make_ok_refusal(),
         false -> {
@@ -2120,8 +2086,7 @@ machine validate_requirement_envelopes_step(
 ) -> CeilingRefusal
     requires current_index <= row_count
     requires row_count <= rows.length
-    terminates by row_count - current_index
-{
+    terminates by row_count - current_index {
     transition current_index == row_count {
         true -> make_ok_refusal(),
         false -> {
@@ -2140,8 +2105,7 @@ public machine validate_requirement_envelopes(
     service_pool: @[u64],
     entry_pool: @[CeilingEntry]
 ) -> CeilingRefusal
-    requires row_count <= rows.length
-{
+    requires row_count <= rows.length {
     validate_requirement_envelopes_step(rows, 0u64, row_count, service_pool, entry_pool)
 }
 
@@ -2158,8 +2122,7 @@ machine all_services_in_ceiling(
     requires required_end <= required_pool.length
     requires ceiling_start <= ceiling_end
     requires ceiling_end <= ceiling_pool.length
-    terminates by required_end - required_index
-{
+    terminates by required_end - required_index {
     transition required_index == required_end {
         true -> true,
         false ->
@@ -2184,8 +2147,7 @@ machine check_machine_operation_requirements_step(
     requires operation_end <= operation_requirements.length
     requires excess_count <= excess_buffer.length
     ensures result.excess_count <= excess_buffer.length
-    terminates by operation_end - operation_index
-{
+    terminates by operation_end - operation_index {
     transition operation_index == operation_end {
         true -> CeilingAuditResult { refusal: make_ok_refusal(), excess_count: excess_count },
         false -> {
@@ -2300,8 +2262,7 @@ machine check_privilege_exits_step(
     requires exit_end <= privilege_exits.length
     requires published_begin <= published_finish
     requires published_finish <= service_pool.length
-    terminates by exit_end - exit_index
-{
+    terminates by exit_end - exit_index {
     transition exit_index == exit_end {
         true -> make_ok_refusal(),
         false -> {
@@ -2331,8 +2292,7 @@ machine validate_single_machine_ceiling(
 ) -> CeilingAuditResult
     requires decl_count <= service_decls.length
     requires excess_count <= excess_buffer.length
-    ensures result.excess_count <= excess_buffer.length
-{
+    ensures result.excess_count <= excess_buffer.length {
     let operation_begin: u64 = machine_record.operation_req_start as u64;
     let operation_finish: u64 = machine_record.operation_req_end as u64;
     let operation_audit: CeilingAuditResult = match operation_begin <= operation_finish && operation_finish <= operation_requirements.length {
@@ -2532,8 +2492,7 @@ machine validate_machines_loop(
     requires decl_count <= service_decls.length
     requires excess_count <= excess_buffer.length
     ensures result.excess_count <= excess_buffer.length
-    terminates by machine_count - current_index
-{
+    terminates by machine_count - current_index {
     transition current_index == machine_count {
         true -> CeilingAuditResult { refusal: make_ok_refusal(), excess_count: excess_count },
         false -> {
@@ -2587,8 +2546,7 @@ machine validate_boundaries_loop(
     requires current_index <= boundary_count
     requires boundary_count <= boundaries.length
     requires decl_count <= service_decls.length
-    terminates by boundary_count - current_index
-{
+    terminates by boundary_count - current_index {
     transition current_index == boundary_count {
         true -> make_ok_refusal(),
         false -> {
@@ -2738,8 +2696,7 @@ public machine validate_machine_and_boundary_ceilings(
     requires machine_count <= machines.length
     requires boundary_count <= boundaries.length
     requires decl_count <= service_decls.length
-    requires initial_excess_count <= excess_buffer.length
-{
+    requires initial_excess_count <= excess_buffer.length {
     match has_install_refinement_root && (!has_entry_machine || entry_machine_id != install_refinement_root) {
         true ->
             CeilingAuditResult {
@@ -2907,8 +2864,7 @@ machine collect_envelope_entries_step(
     requires entry_end <= entry_pool.length
     requires entry_count <= entry_buffer.length
     ensures result.entry_count <= entry_buffer.length
-    terminates by entry_end - entry_index
-{
+    terminates by entry_end - entry_index {
     transition entry_index == entry_end {
         true -> EntryCollectState { refusal: make_ok_refusal(), entry_count: entry_count },
         false -> {
@@ -2996,8 +2952,7 @@ machine accumulate_resolved_descriptors_step(
     requires state.entry_count <= entry_buffer.length
     ensures result.reach_count <= reach_buffer.length
     ensures result.entry_count <= entry_buffer.length
-    terminates by descriptor_end - descriptor_index
-{
+    terminates by descriptor_end - descriptor_index {
     transition descriptor_index == descriptor_end {
         true -> state,
         false -> {
@@ -3149,8 +3104,7 @@ machine accumulate_resolved_formals_step(
     requires state.entry_count <= entry_buffer.length
     ensures result.reach_count <= reach_buffer.length
     ensures result.entry_count <= entry_buffer.length
-    terminates by formal_end - formal_index
-{
+    terminates by formal_end - formal_index {
     transition formal_index == formal_end {
         true -> state,
         false -> {
@@ -3295,8 +3249,7 @@ machine accumulate_unresolved_ceilings_step(
     requires state.entry_count <= entry_buffer.length
     ensures result.reach_count <= reach_buffer.length
     ensures result.entry_count <= entry_buffer.length
-    terminates by ceiling_end - ceiling_index
-{
+    terminates by ceiling_end - ceiling_index {
     transition ceiling_index == ceiling_end {
         true -> state,
         false -> {
@@ -3415,8 +3368,7 @@ machine accumulate_resolved_callable(
     requires initial_state.reach_count <= reach_buffer.length
     requires initial_state.entry_count <= entry_buffer.length
     ensures result.reach_count <= reach_buffer.length
-    ensures result.entry_count <= entry_buffer.length
-{
+    ensures result.entry_count <= entry_buffer.length {
     let descriptor_begin: u64 = possibilities.descriptor_start as u64;
     let descriptor_finish: u64 = possibilities.descriptor_end as u64;
     let formal_begin: u64 = possibilities.formal_start as u64;
@@ -3511,8 +3463,7 @@ machine collect_initial_call_reach(
     reach_buffer: @mutable [u64]
 ) -> UnionU64Result
     requires narrowed_reach_count <= narrowed_or_refinement_reach.length
-    ensures result.count <= reach_buffer.length
-{
+    ensures result.count <= reach_buffer.length {
     match call_site.has_static_applied_reach {
         true -> union_u64_subrange_strict(service_pool, call_site.static_applied_start, call_site.static_applied_end, reach_buffer, 0u64),
         false ->
@@ -3547,8 +3498,7 @@ public machine judge_call_contribution(
     initial_excess_count: u64
 ) -> CallJudgeResult
     requires narrowed_reach_count <= narrowed_or_refinement_reach.length
-    requires initial_excess_count <= excess_buffer.length
-{
+    requires initial_excess_count <= excess_buffer.length {
     let zero_flags: OperationalFlags = OperationalFlags { may_suspend: false, may_block: false, may_diverge: false };
     match call_site.callee_kind == CALLEE_SELECTED {
         true -> {
@@ -3878,8 +3828,7 @@ machine clear_visited_flags(
 ) -> u64
     requires current_index <= count
     requires count <= visited.length
-    terminates by count - current_index
-{
+    terminates by count - current_index {
     transition current_index == count {
         true -> count,
         false -> {
@@ -3910,8 +3859,7 @@ machine union_refinement_boundary_services(
 ) -> UnionU64Result
     requires boundary_count <= boundaries.length
     requires service_count <= output_services.length
-    ensures result.count <= output_services.length
-{
+    ensures result.count <= output_services.length {
     match boundary_index < boundary_count {
         false -> UnionU64Result { ok: false, count: service_count },
         true -> {
@@ -3944,8 +3892,7 @@ machine push_refinement_edges_step(
     requires service_count <= output_services.length
     ensures result.worklist_length <= worklist.length
     ensures result.service_count <= output_services.length
-    terminates by edge_end - edge_index
-{
+    terminates by edge_end - edge_index {
     transition edge_index == edge_end {
         true -> RefinementStepOut {
                 ok: true,
@@ -4071,8 +4018,7 @@ machine refinement_reach_worklist_loop(
     requires boundary_count <= boundaries.length
     requires worklist_length <= worklist.length
     requires service_count <= output_services.length
-    terminates by step_budget
-{
+    terminates by step_budget {
     transition worklist_length == 0u64 {
         true -> ReachClosureResult { refusal: make_ok_refusal(), service_count: service_count },
         false ->
@@ -4266,8 +4212,7 @@ public machine compute_fixed_refinement_reach(
     requires machine_count <= visited.length
     requires boundary_count <= boundaries.length
     requires worklist.length > 0u64
-    requires machine_count <= 4096u64
-{
+    requires machine_count <= 4096u64 {
     _ = clear_visited_flags(visited, 0u64, machine_count);
     worklist[0u64] = root_machine_index;
     let step_budget: u64 = (machine_count * 4u64) + 16u64;
@@ -4311,8 +4256,7 @@ machine push_helper_edges_step(
     requires service_count <= output_services.length
     ensures result.worklist_length <= worklist.length
     ensures result.service_count <= output_services.length
-    terminates by edge_end - edge_index
-{
+    terminates by edge_end - edge_index {
     transition edge_index == edge_end {
         true -> WorklistStepOut {
                 worklist_length: worklist_length,
@@ -4483,8 +4427,7 @@ machine helper_direct_reach_loop(
     requires worklist_length <= worklist.length
     requires service_count <= output_services.length
     ensures result <= output_services.length
-    terminates by step_budget
-{
+    terminates by step_budget {
     transition worklist_length == 0u64 || step_budget == 0u64 {
         true -> service_count,
         false -> {
@@ -4621,8 +4564,7 @@ public machine compute_direct_reach_excluding_parameters(
     requires boundary_count <= boundaries.length
     requires worklist.length > 0u64
     requires machine_count <= 4096u64
-    ensures result <= output_services.length
-{
+    ensures result <= output_services.length {
     _ = clear_visited_flags(visited, 0u64, machine_count);
     worklist[0u64] = root_machine_index;
     let step_budget: u64 = (machine_count * 4u64) + 16u64;
@@ -4655,8 +4597,7 @@ machine push_prop_node(
     node: PropNode
 ) -> PropBuildResult
     requires node_count <= prop_buffer.length
-    ensures result.node_count <= prop_buffer.length
-{
+    ensures result.node_count <= prop_buffer.length {
     match node_count < prop_buffer.length && node_count <= 4294967295u64 {
         true -> {
             prop_buffer[node_count] = node;
@@ -4672,8 +4613,7 @@ machine push_prop_node_count(
     node: PropNode
 ) -> u64
     requires node_count <= prop_buffer.length
-    ensures result <= prop_buffer.length
-{
+    ensures result <= prop_buffer.length {
     let pushed: PropBuildResult = push_prop_node(prop_buffer, node_count, node);
     pushed.node_count
 }
@@ -4685,8 +4625,7 @@ machine bucket_has_truth_step(
 ) -> bool
     requires guard_index <= guard_end
     requires guard_end <= guards.length
-    terminates by guard_end - guard_index
-{
+    terminates by guard_end - guard_index {
     transition guard_index == guard_end {
         true -> false,
         false ->
@@ -4708,8 +4647,7 @@ machine push_bucket_predicate_children(
     requires guard_end <= guards.length
     requires node_count <= prop_buffer.length
     ensures result <= prop_buffer.length
-    terminates by guard_end - guard_index
-{
+    terminates by guard_end - guard_index {
     transition guard_index == guard_end {
         true -> node_count,
         false -> {
@@ -4737,8 +4675,7 @@ machine build_bucket_coverage(
     node_count: u64
 ) -> PropBuildResult
     requires node_count <= prop_buffer.length
-    ensures result.node_count <= prop_buffer.length
-{
+    ensures result.node_count <= prop_buffer.length {
     let alternative_begin: u64 = bucket.alternative_start as u64;
     let alternative_finish: u64 = bucket.alternative_end as u64;
     match alternative_begin <= alternative_finish && alternative_finish <= guards.length {
@@ -4811,8 +4748,7 @@ machine find_crash_bucket_index(
     requires bucket_index <= bucket_end
     requires bucket_end <= buckets.length
     ensures result <= bucket_end
-    terminates by bucket_end - bucket_index
-{
+    terminates by bucket_end - bucket_index {
     transition bucket_index == bucket_end {
         true -> bucket_end,
         false -> {
@@ -4837,8 +4773,7 @@ public machine crash_route_of_buckets(
     node_count: u64
 ) -> CrashRouteLookupResult
     requires node_count <= prop_buffer.length
-    ensures result.node_count <= prop_buffer.length
-{
+    ensures result.node_count <= prop_buffer.length {
     let start_index: u64 = bucket_start as u64;
     let end_index: u64 = bucket_end as u64;
     match start_index <= end_index && end_index <= buckets.length {
@@ -4872,8 +4807,7 @@ public machine crash_coverage_of_buckets(
     node_count: u64
 ) -> PropBuildResult
     requires node_count <= prop_buffer.length
-    ensures result.node_count <= prop_buffer.length
-{
+    ensures result.node_count <= prop_buffer.length {
     let route_lookup: CrashRouteLookupResult = crash_route_of_buckets(buckets, bucket_start, bucket_end, guards, cause, cause_user_id, prop_buffer, node_count);
     match route_lookup.found {
         true -> PropBuildResult {
@@ -4899,8 +4833,7 @@ machine prop_kind_at(
     node_count: u64,
     prop_index: u32
 ) -> u8
-    requires node_count <= prop_buffer.length
-{
+    requires node_count <= prop_buffer.length {
     let index_u64: u64 = prop_index as u64;
     match index_u64 < node_count {
         true -> prop_buffer[index_u64].kind,
@@ -4919,8 +4852,7 @@ machine copy_path_atoms_to_props(
     requires atom_end <= path_atoms.length
     requires node_count <= prop_buffer.length
     ensures result <= prop_buffer.length
-    terminates by atom_end - atom_index
-{
+    terminates by atom_end - atom_index {
     transition atom_index == atom_end {
         true -> node_count,
         false -> {
@@ -4951,8 +4883,7 @@ machine compose_path_conjunction(
     requires path_begin <= path_finish
     requires path_finish <= path_atoms.length
     requires node_count <= prop_buffer.length
-    ensures result.node_count <= prop_buffer.length
-{
+    ensures result.node_count <= prop_buffer.length {
     let child_start_u32: u32 = clamp_u64_to_u32(node_count);
     let after_path: u64 = copy_path_atoms_to_props(path_atoms, path_begin, path_finish, prop_buffer, node_count);
     let coverage_index_u64: u64 = coverage_root_index as u64;
@@ -4994,8 +4925,7 @@ machine compose_path_guard(
     requires path_begin <= path_finish
     requires path_finish <= path_atoms.length
     requires node_count <= prop_buffer.length
-    ensures result.node_count <= prop_buffer.length
-{
+    ensures result.node_count <= prop_buffer.length {
     let path_length: u64 = path_finish - path_begin;
     let include_coverage: bool = coverage_kind != PROP_TRUTH;
     match include_coverage {
@@ -5035,8 +4965,7 @@ public machine compose_crash_goal(
     node_count: u64
 ) -> PropBuildResult
     requires node_count <= prop_buffer.length
-    ensures result.node_count <= prop_buffer.length
-{
+    ensures result.node_count <= prop_buffer.length {
     let coverage_kind: u8 = prop_kind_at(prop_buffer, node_count, coverage_root_index);
     match site_guard.kind {
         2u8 ->
@@ -5130,8 +5059,7 @@ machine build_cpu_feature_guard_step(
     requires obligation_count <= cpu_obligations.length
     requires node_count <= prop_buffer.length
     ensures result.node_count <= prop_buffer.length
-    terminates by obligation_count - obligation_index
-{
+    terminates by obligation_count - obligation_index {
     transition obligation_index == obligation_count {
         true ->
             match matched_count == 0u64 {
@@ -5298,8 +5226,7 @@ machine find_unique_crash_invocation(
 ) -> UniqueInvocationMatch
     requires current_index <= invocation_count
     requires invocation_count <= invocations.length
-    terminates by invocation_count - current_index
-{
+    terminates by invocation_count - current_index {
     transition current_index == invocation_count {
         true -> accumulated,
         false -> {
@@ -5334,8 +5261,7 @@ machine find_crash_operation_index(
     requires current_index <= operation_count
     requires operation_count <= operations.length
     ensures result <= operation_count
-    terminates by operation_count - current_index
-{
+    terminates by operation_count - current_index {
     transition current_index == operation_count {
         true -> operation_count,
         false ->
@@ -5363,8 +5289,7 @@ machine evaluate_crash_call_site(
     node_count: u64
 ) -> CrashCoverageGoalResult
     requires invocation_count <= invocations.length
-    requires node_count <= prop_buffer.length
-{
+    requires node_count <= prop_buffer.length {
     let found: UniqueInvocationMatch = find_unique_crash_invocation(
         invocations,
         0u64,
@@ -5450,8 +5375,7 @@ public machine evaluate_crash_coverage_goal(
     blocks.length
     requires operation_count <= operations.length
     requires invocation_count <= invocations.length
-    requires cpu_obligation_count <= cpu_obligations.length
-{
+    requires cpu_obligation_count <= cpu_obligations.length {
     let coverage_built: PropBuildResult = crash_coverage_of_buckets(
         buckets,
         machine_bucket_start,
@@ -5686,8 +5610,7 @@ machine any_bucket_has_truth(
 ) -> bool
     requires bucket_index <= bucket_end
     requires bucket_end <= buckets.length
-    terminates by bucket_end - bucket_index
-{
+    terminates by bucket_end - bucket_index {
     transition bucket_index == bucket_end {
         true -> false,
         false -> {
@@ -5745,8 +5668,7 @@ machine postorder_dfs_loop(
     requires stack_length <= stack_cursors.length
     requires output_count <= output_order.length
     ensures result <= output_order.length
-    terminates by step_budget
-{
+    terminates by step_budget {
     transition stack_length == 0u64 || step_budget == 0u64 {
         true -> output_count,
         false -> {
@@ -5880,8 +5802,7 @@ machine mark_eligible_undeclared_step(
     requires machine_count <= machines.length
     requires machine_count <= eligible.length
     requires machine_count <= seen.length
-    terminates by machine_count - current_index
-{
+    terminates by machine_count - current_index {
     transition current_index == machine_count {
         true -> machine_count,
         false -> {
@@ -5914,8 +5835,7 @@ machine callees_first_roots_loop(
     requires machine_count <= 4096u64
     requires callee_indices.length <= 1048576u64
     ensures result <= output_order.length
-    terminates by machine_count - root_index
-{
+    terminates by machine_count - root_index {
     transition root_index == machine_count {
         true -> output_count,
         false ->
@@ -5987,8 +5907,7 @@ public machine compute_callees_first_undeclared(
     requires stack_cursors.length > 0u64
     requires machine_count <= 4096u64
     requires callee_indices.length <= 1048576u64
-    ensures result <= output_order.length
-{
+    ensures result <= output_order.length {
     _ = mark_eligible_undeclared_step(machines, 0u64, machine_count, buckets, guards, eligible, seen);
     callees_first_roots_loop(0u64, machine_count, machines, callee_indices, eligible, seen, stack_nodes, stack_cursors, output_order, 0u64)
 }
@@ -6003,8 +5922,7 @@ machine any_site_not_impossible(
 ) -> bool
     requires site_index <= site_count
     requires site_count <= site_decisions.length
-    terminates by site_count - site_index
-{
+    terminates by site_count - site_index {
     transition site_index == site_count {
         true -> false,
         false -> {
@@ -6023,8 +5941,7 @@ machine append_crash_guard_row(
     guard_row: CrashRouteGuardRow
 ) -> u64
     requires guard_count <= output_guards.length
-    ensures result <= output_guards.length
-{
+    ensures result <= output_guards.length {
     match guard_count < output_guards.length {
         true -> {
             output_guards[guard_count] = guard_row;
@@ -6040,8 +5957,7 @@ machine append_crash_bucket_row(
     bucket_row: CrashRouteBucketRow
 ) -> u64
     requires bucket_count <= output_buckets.length
-    ensures result <= output_buckets.length
-{
+    ensures result <= output_buckets.length {
     match bucket_count < output_buckets.length {
         true -> {
             output_buckets[bucket_count] = bucket_row;
@@ -6062,8 +5978,7 @@ machine copy_guards_step(
     requires source_end <= source_guards.length
     requires guard_count <= output_guards.length
     ensures result <= output_guards.length
-    terminates by source_end - source_index
-{
+    terminates by source_end - source_index {
     transition source_index == source_end {
         true -> guard_count,
         false ->
@@ -6097,8 +6012,7 @@ machine narrow_undeclared_buckets_step(
     requires accumulated.guard_count <= output_guards.length
     ensures result.bucket_count <= output_buckets.length
     ensures result.guard_count <= output_guards.length
-    terminates by bucket_end - bucket_index
-{
+    terminates by bucket_end - bucket_index {
     transition bucket_index == bucket_end {
         true -> accumulated,
         false -> {
@@ -6262,8 +6176,7 @@ public machine narrow_undeclared_crash_routes(
 ) -> NarrowedCrashResult
     requires site_count <= site_decisions.length
     ensures result.bucket_count <= output_buckets.length
-    ensures result.guard_count <= output_guards.length
-{
+    ensures result.guard_count <= output_guards.length {
     let start_index: u64 = bucket_start as u64;
     let end_index: u64 = bucket_end as u64;
     match start_index <= end_index && end_index <= source_buckets.length {
@@ -6296,8 +6209,7 @@ machine generic_decls_strictly_ordered_step(
 ) -> bool
     requires last_index < decls.length
     requires current_index <= last_index
-    terminates by last_index - current_index
-{
+    terminates by last_index - current_index {
     transition current_index == last_index {
         true -> true,
         false ->
@@ -6317,8 +6229,7 @@ machine find_generic_decl_index(
     requires current_index <= decl_count
     requires decl_count <= decls.length
     ensures result <= decl_count
-    terminates by decl_count - current_index
-{
+    terminates by decl_count - current_index {
     transition current_index == decl_count {
         true -> decl_count,
         false ->
@@ -6345,8 +6256,7 @@ machine check_generic_bodies_have_contracts_step(
     requires requirement_count <= requirements.length
     requires undeclared_count <= undeclared_ids.length
     requires generic_decl_count <= generic_decls.length
-    terminates by machine_count - current_index
-{
+    terminates by machine_count - current_index {
     transition current_index == machine_count {
         true -> make_ok_refusal(),
         false -> {
@@ -6398,8 +6308,7 @@ machine find_requirement_decl_index(
     requires current_index <= decl_count
     requires decl_count <= requirement_decls.length
     ensures result <= decl_count
-    terminates by decl_count - current_index
-{
+    terminates by decl_count - current_index {
     transition current_index == decl_count {
         true -> decl_count,
         false ->
@@ -6420,8 +6329,7 @@ machine has_static_reach_parameter(
 ) -> bool
     requires current_index <= parameter_count
     requires parameter_count <= parameters.length
-    terminates by parameter_count - current_index
-{
+    terminates by parameter_count - current_index {
     transition current_index == parameter_count {
         true -> false,
         false -> {
@@ -6445,8 +6353,7 @@ machine validate_static_parameters_step(
     requires current_index <= parameter_count
     requires parameter_count <= parameters.length
     requires requirement_decl_count <= requirement_decls.length
-    terminates by parameter_count - current_index
-{
+    terminates by parameter_count - current_index {
     transition current_index == parameter_count {
         true -> make_ok_refusal(),
         false -> {
@@ -6470,8 +6377,7 @@ machine parameter_nominal_matches(
     requirement_decls: @[RequirementDeclRow],
     requirement_decl_count: u64
 ) -> bool
-    requires requirement_decl_count <= requirement_decls.length
-{
+    requires requirement_decl_count <= requirement_decls.length {
     match !source.has_nominal_requirement {
         true -> true,
         false -> {
@@ -6498,8 +6404,7 @@ machine validate_callback_impl_matches(
     parameter_count: u64
 ) -> bool
     requires requirement_decl_count <= requirement_decls.length
-    requires parameter_count <= parameters.length
-{
+    requires parameter_count <= parameters.length {
     match question.impl_kind {
         0u8 -> (question.selected_machine_id == argument.selected_machine_id),
         1u8 -> {
@@ -6531,8 +6436,7 @@ machine validate_single_callback_argument(
 ) -> CeilingRefusal
     requires requirement_decl_count <= requirement_decls.length
     requires conformance_count <= conformances.length
-    requires parameter_count <= parameters.length
-{
+    requires parameter_count <= parameters.length {
     let decl_index: u64 = find_requirement_decl_index(requirement_decls, 0u64, requirement_decl_count, argument.requirement_machine_id);
     match decl_index < requirement_decl_count {
         false -> make_foreign_fault(DETAIL_STATIC_CALLBACK_NO_DECL, caller_machine_id, CONSTRUCT_MACHINE, caller_machine_id),
@@ -6590,8 +6494,7 @@ machine push_argument_range_to_stack(
     requires argument_end <= 4294967295u64
     requires stack_length <= pending_stack.length
     ensures result.len <= pending_stack.length
-    terminates by argument_end - argument_index
-{
+    terminates by argument_end - argument_index {
     transition argument_index == argument_end {
         true -> ArgPushResult { ok: true, len: stack_length },
         false ->
@@ -6624,8 +6527,7 @@ machine validate_application_args_dfs(
     requires conformance_count <= conformances.length
     requires parameter_count <= parameters.length
     requires stack_length <= pending_stack.length
-    terminates by step_budget
-{
+    terminates by step_budget {
     transition stack_length == 0u64 {
         true -> make_ok_refusal(),
         false ->
@@ -6707,8 +6609,7 @@ machine validate_static_applications_step(
     requires conformance_count <= conformances.length
     requires parameter_count <= parameters.length
     requires argument_count <= 4096u64
-    terminates by application_count - application_index
-{
+    terminates by application_count - application_index {
     transition application_index == application_count {
         true -> make_ok_refusal(),
         false -> {
@@ -6772,8 +6673,7 @@ machine find_summary_index(
     requires current_index <= summary_count
     requires summary_count <= summaries.length
     ensures result <= summary_count
-    terminates by summary_count - current_index
-{
+    terminates by summary_count - current_index {
     transition current_index == summary_count {
         true -> summary_count,
         false ->
@@ -6795,8 +6695,7 @@ machine check_summaries_equal_step(
     requires current_index <= summary_count
     requires summary_count <= derived.length
     requires summary_count <= published.length
-    terminates by summary_count - current_index
-{
+    terminates by summary_count - current_index {
     transition current_index == summary_count {
         true -> true,
         false -> {
@@ -6841,8 +6740,7 @@ machine projections_match_params_step(
     requires projection_end <= projections.length
     requires param_index <= param_end
     requires param_end <= param_pool.length
-    terminates by projection_end - projection_index
-{
+    terminates by projection_end - projection_index {
     transition projection_index == projection_end {
         true -> {
             param_index == param_end
@@ -6894,8 +6792,7 @@ machine validate_generic_projections_step(
     requires projection_end <= projections.length
     requires parameter_count <= parameters.length
     requires requirement_decl_count <= requirement_decls.length
-    terminates by projection_end - projection_index
-{
+    terminates by projection_end - projection_index {
     transition projection_index == projection_end {
         true -> make_ok_refusal(),
         false -> {
@@ -6953,8 +6850,7 @@ machine validate_generic_decls_step(
     requires derived_summary_count <= derived_summaries.length
     requires parameter_count <= parameters.length
     requires requirement_decl_count <= requirement_decls.length
-    terminates by generic_decl_count - decl_index
-{
+    terminates by generic_decl_count - decl_index {
     transition decl_index == generic_decl_count {
         true -> make_ok_refusal(),
         false -> {
@@ -7132,8 +7028,7 @@ machine all_requirements_have_ceilings_step(
     requires requirement_index <= requirement_count
     requires requirement_count <= requirements.length
     requires requirement_ceiling_count <= requirement_ceiling_machine_ids.length
-    terminates by requirement_count - requirement_index
-{
+    terminates by requirement_count - requirement_index {
     transition requirement_index == requirement_count {
         true -> true,
         false ->
@@ -7195,8 +7090,7 @@ public machine validate_static_reach(
     requires conformance_count <= conformances.length
     requires derived_summary_count <= derived_summaries.length
     requires published_summary_count <= published_summaries.length
-    requires generic_decl_count <= generic_decls.length
-{
+    requires generic_decl_count <= generic_decls.length {
     match generic_binder_count == 0u64 && parameter_count == 0u64 && application_count == 0u64 && published_summary_count == 0u64 && generic_decl_count == 0u64 {
         true -> make_ok_refusal(),
         false -> {
@@ -7321,8 +7215,7 @@ machine find_application_index(
     requires current_index <= application_count
     requires application_count <= applications.length
     ensures result <= application_count
-    terminates by application_count - current_index
-{
+    terminates by application_count - current_index {
     transition current_index == application_count {
         true -> application_count,
         false -> {
@@ -7344,8 +7237,7 @@ machine find_argument_for_requirement(
     requires argument_index <= argument_end
     requires argument_end <= arguments.length
     ensures result <= argument_end
-    terminates by argument_end - argument_index
-{
+    terminates by argument_end - argument_index {
     transition argument_index == argument_end {
         true -> argument_end,
         false ->
@@ -7365,8 +7257,7 @@ machine find_requirement_ceiling_row_index(
     requires current_index <= row_count
     requires row_count <= requirement_ceilings.length
     ensures result <= row_count
-    terminates by row_count - current_index
-{
+    terminates by row_count - current_index {
     transition current_index == row_count {
         true -> row_count,
         false ->
@@ -7390,8 +7281,7 @@ machine resolve_selected_param_open(
     requirement_ceiling_count: u64,
     currently_open: bool
 ) -> bool
-    requires requirement_ceiling_count <= requirement_ceilings.length
-{
+    requires requirement_ceiling_count <= requirement_ceilings.length {
     match has_summary {
         true -> currently_open,
         false ->
@@ -7413,8 +7303,7 @@ machine resolve_selected_param_services(
 ) -> UnionU64Result
     requires requirement_ceiling_count <= requirement_ceilings.length
     requires current_service_count <= output_services.length
-    ensures result.count <= output_services.length
-{
+    ensures result.count <= output_services.length {
     match has_summary {
         true -> UnionU64Result { ok: true, count: current_service_count },
         false ->
@@ -7456,8 +7345,7 @@ machine expand_call_reach_params_step(
     requires requirement_ceiling_count <= requirement_ceilings.length
     requires state.service_count <= output_services.length
     ensures result.service_count <= output_services.length
-    terminates by param_end - param_index
-{
+    terminates by param_end - param_index {
     transition param_index == param_end {
         true -> state,
         false -> {
@@ -7613,8 +7501,7 @@ public machine apply_static_call_reach(
 ) -> StaticCallReachResult
     requires application_count <= applications.length
     requires summary_count <= summaries.length
-    requires requirement_ceiling_count <= requirement_ceilings.length
-{
+    requires requirement_ceiling_count <= requirement_ceilings.length {
     match callee_kind != CALLEE_MACHINE || has_required_contract {
         true -> StaticCallReachResult {
                 refusal: make_ok_refusal(),
@@ -7757,8 +7644,7 @@ machine push_closure_edges_step(
     requires machine_count <= visited.length
     requires worklist_length <= worklist.length
     ensures result <= worklist.length
-    terminates by edge_end - edge_index
-{
+    terminates by edge_end - edge_index {
     transition edge_index == edge_end {
         true -> worklist_length,
         false -> {
@@ -7804,8 +7690,7 @@ machine static_closure_worklist_loop(
     requires worklist_length <= worklist.length
     requires service_count <= output_services.length
     requires param_count <= output_params.length
-    terminates by step_budget
-{
+    terminates by step_budget {
     transition worklist_length == 0u64 || step_budget == 0u64 {
         true -> StaticClosureResult { service_count: service_count, param_count: param_count },
         false -> {
@@ -7880,8 +7765,7 @@ public machine compute_static_reach_closure(
     requires machine_count <= machines.length
     requires machine_count <= visited.length
     requires worklist.length > 0u64
-    requires machine_count <= 4096u64
-{
+    requires machine_count <= 4096u64 {
     _ = clear_visited_flags(visited, 0u64, machine_count);
     let root_u64: u64 = root_machine_index as u64;
     match root_u64 < machine_count {

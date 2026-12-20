@@ -148,8 +148,7 @@ machine read_u16_le(
     bytes: @[u8],
     offset: u64
 ) -> u16
-    requires bytes.length >= 2u64 && offset <= bytes.length - 2u64
-{
+    requires bytes.length >= 2u64 && offset <= bytes.length - 2u64 {
     let low_byte: u16 = bytes[offset] as u16;
     let high_byte: u16 = bytes[offset + 1u64] as u16;
     low_byte | (high_byte * 256u16)
@@ -159,8 +158,7 @@ machine read_u32_le(
     bytes: @[u8],
     offset: u64
 ) -> u32
-    requires bytes.length >= 4u64 && offset <= bytes.length - 4u64
-{
+    requires bytes.length >= 4u64 && offset <= bytes.length - 4u64 {
     let byte_zero: u32 = bytes[offset] as u32;
     let byte_one: u32 = bytes[offset + 1u64] as u32;
     let byte_two: u32 = bytes[offset + 2u64] as u32;
@@ -171,8 +169,7 @@ machine read_u32_le(
 machine is_power_of_two_u32(
     alignment: u32
 ) -> bool
-    ensures !result || alignment >= 1u32
-{
+    ensures !result || alignment >= 1u32 {
     alignment != 0u32 && (alignment & (alignment - 1u32)) == 0u32
 }
 
@@ -576,8 +573,7 @@ public machine verify_published_object_custody(
     requires upstream_count <= upstream_tokens.length
     requires downstream_count <= downstream_tokens.length
     requires upstream_count <= retained_flags.length
-    requires upstream_count <= upstream_invalid.length
-{
+    requires upstream_count <= upstream_invalid.length {
     let originals_status: u8 = |published_objects|::check_object_originals(
         input.has_original_encoding,
         input.original_identity,
@@ -840,8 +836,7 @@ public machine verify_runtime_publication_custody(
     sorted_host_requirements: @[|runtime_provisions|::HostRequirementRow]
 ) -> DomainCheckResult
     requires components.length <= visit_states.length
-    requires dfs_stack_indices.length == dfs_stack_returns.length
-{
+    requires dfs_stack_indices.length == dfs_stack_returns.length {
     let reload_ok: bool = |runtime_pub|::validate_spilled_reload(input.expected_manifest, input.expected_semantic, input.actual_manifest, input.actual_semantic);
     transition !reload_ok {
         true -> DomainCheckResult {

@@ -11,8 +11,7 @@ machine assert_true(
     cond: bool
 )
     crashes? Trap
-    ensures cond
-{
+    ensures cond {
     match cond {
         true -> {},
         false -> {
@@ -23,8 +22,7 @@ machine assert_true(
 
 public machine test_declared_erased_and_member_resolution()
     satisfies Stage05StoragePlacesMembersAndIndicesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let good_erased: |mem|::ErasedDeclInput = |mem|::ErasedDeclInput {
         symbol_valid: true,
         in_case: false,
@@ -86,8 +84,7 @@ public machine test_declared_erased_and_member_resolution()
 
 public machine test_intrinsic_tag_equality_and_case_position()
     satisfies Stage05StoragePlacesMembersAndIndicesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable empty_fields: [u64; 4];
     mutable empty_payload: [u64; 4];
     mutable cases: [|mem|::CaseSourceSpec; 4];
@@ -121,8 +118,7 @@ public machine test_intrinsic_tag_equality_and_case_position()
 
 public machine test_value_indices_and_nullary_erased_determination()
     satisfies Stage05StoragePlacesMembersAndIndicesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable zero_counts: [u64; 4];
     mutable empty_erased: [|vi|::ErasedFieldRow; 4];
     let plain_rec: |vi|::RecordShapeInfo = |vi|::RecordShapeInfo {
@@ -188,8 +184,7 @@ public machine test_value_indices_and_nullary_erased_determination()
 
 public machine test_field_zero_expansion_plans()
     satisfies Stage05StoragePlacesMembersAndIndicesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable c_counts: [u64; 4];
     c_counts[0] = 2u64;
     mutable erased: [|vi|::ErasedFieldRow; 4];
@@ -253,8 +248,7 @@ public machine test_field_zero_expansion_plans()
 
 public machine test_value_records_dense_bitset()
     satisfies Stage05StoragePlacesMembersAndIndicesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable words: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     mutable set: |vi|::ValueRecordSet = |vi|::new_value_record_set();
     assert_true(!|vi|::value_record_contains(set, @words[..], 1u64));
@@ -275,8 +269,7 @@ public machine test_value_records_dense_bitset()
 
 public machine test_self_containing_record_set_ascending_iteration()
     satisfies Stage05StoragePlacesMembersAndIndicesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable words: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     mutable self_containing: |vi|::ValueRecordSet = |vi|::new_value_record_set();
     assert_true(|vi|::mark_value_record_id(@mutable self_containing, @mutable words[..], 131u64));
@@ -302,8 +295,7 @@ public machine test_self_containing_record_set_ascending_iteration()
 
 public machine test_wired_all_places_members_and_indices_entrypoints()
     satisfies Stage05StoragePlacesMembersAndIndicesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // members.omg through facade
     let ok_erased: |mem|::ErasedDeclInput = |mem|::ErasedDeclInput {
         symbol_valid: true,

@@ -100,8 +100,7 @@ machine check_access_view_pairs_loop(
     remaining: u64
 ) -> u8
     requires remaining <= loans.length && remaining <= recipes.length
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> ERR_OK,
         _ -> {
@@ -222,8 +221,7 @@ machine replay_foreign_calls_loop(
     all_matched: bool
 ) -> u8
     requires idx <= plans.length
-    terminates by plans.length - idx
-{
+    terminates by plans.length - idx {
     transition idx < plans.length {
         false ->
             match all_matched {
@@ -312,8 +310,7 @@ machine check_receipts_match_loop(
     remaining: u64
 ) -> u8
     requires remaining <= receipts.length && remaining <= components.length
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> ERR_OK,
         _ -> {
@@ -354,8 +351,7 @@ machine count_matching_products_loop(
     found_one: bool
 ) -> bool
     requires remaining <= components.length
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> found_one,
         _ -> {
@@ -380,8 +376,7 @@ machine check_imports_loop(
     object_psi: u64
 ) -> u8
     requires remaining <= import_locators.length
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> ERR_OK,
         _ -> {
@@ -400,8 +395,7 @@ machine contains_u64_loop(
     needle: u64
 ) -> bool
     requires remaining <= items.length
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> false,
         _ -> {
@@ -420,8 +414,7 @@ machine check_calls_loop(
     host_bindings: @[u64]
 ) -> u8
     requires remaining <= call_bindings.length
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> ERR_OK,
         _ -> {
@@ -454,8 +447,7 @@ machine check_process_receipts_loop(
     root_dir_id: u64
 ) -> u8
     requires remaining <= receipts.length
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> ERR_OK,
         _ -> {

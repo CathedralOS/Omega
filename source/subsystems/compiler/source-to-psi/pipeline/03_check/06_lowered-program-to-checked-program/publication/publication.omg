@@ -50,8 +50,7 @@ machine record_failing_witness(
     witness_idx: u64
 ) -> u64
     requires failing_count <= failing_witnesses.length
-    ensures result <= failing_witnesses.length
-{
+    ensures result <= failing_witnesses.length {
     transition failing_count < failing_witnesses.length {
         true -> {
             failing_witnesses[failing_count] = witness_idx;
@@ -77,8 +76,7 @@ machine classify_judgment_loop(
     any_diagnostic: bool
 ) -> JudgmentOutcome
     requires pos <= limit, limit <= verdicts.length, failing_count <= failing_witnesses.length
-    terminates by limit - pos
-{
+    terminates by limit - pos {
     transition pos < limit {
         true -> {
             let row: VerdictRow = verdicts[pos];
@@ -224,8 +222,7 @@ machine span_diag_seen(
     idx: u64
 ) -> bool
     requires idx <= write, write <= diagnostics.length
-    terminates by write - idx
-{
+    terminates by write - idx {
     transition idx < write {
         true -> {
             let existing: SpanDiagnostic = diagnostics[idx];
@@ -245,8 +242,7 @@ machine dedup_span_loop(
     write: u64
 ) -> u64
     requires write <= read, read <= limit, limit <= diagnostics.length
-    terminates by limit - read
-{
+    terminates by limit - read {
     transition read < limit {
         true -> {
             let candidate: SpanDiagnostic = diagnostics[read];
@@ -338,8 +334,7 @@ machine advisory_window_eq(
     r_idx: u64,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         true -> {
             transition l_idx < listed.length && r_idx < part.length {
@@ -365,8 +360,7 @@ machine slice_contains_advisory_loop(
     max_base: u64
 ) -> bool
     requires base <= max_base
-    terminates by max_base - base
-{
+    terminates by max_base - base {
     transition advisory_window_eq(listed, base, part, start, group_len) {
         true -> true,
         _ -> {
@@ -388,8 +382,7 @@ machine copy_advisory_group(
 ) -> u64
     requires start <= idx, idx <= end, end <= part.length, written <= out.length
     ensures result <= out.length
-    terminates by end - idx
-{
+    terminates by end - idx {
     transition idx < end {
         true -> {
             transition written < out.length {
@@ -412,8 +405,7 @@ machine emit_advisory_group(
     end: u64
 ) -> u64
     requires start < end, end <= part.length, written <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     let group_len: u64 = end - start;
     transition group_len <= written {
         true -> {
@@ -435,8 +427,7 @@ machine append_part_advisories_scan(
     cur: u64
 ) -> u64
     requires group_start < cur, cur <= limit, limit <= part.length, written <= out.length
-    terminates by limit - cur
-{
+    terminates by limit - cur {
     transition cur < limit {
         true -> {
             transition part[cur].is_note {
@@ -493,8 +484,7 @@ machine carriers_sorted_loop(
     idx: u64
 ) -> bool
     requires idx >= 1u64, idx <= limit, limit <= rows.length
-    terminates by limit - idx
-{
+    terminates by limit - idx {
     transition idx < limit {
         true -> {
             let prev: u64 = idx - 1u64;
@@ -514,8 +504,7 @@ machine sift_down_carriers(
 )
     requires heap_length <= rows.length
     requires root_index < heap_length
-    terminates by heap_length - root_index
-{
+    terminates by heap_length - root_index {
     let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
     match root_index < remaining_after_root {
         false -> {},
@@ -556,8 +545,7 @@ machine build_carriers_heap(
 )
     requires heap_length <= rows.length
     requires next_root <= heap_length
-    terminates by next_root
-{
+    terminates by next_root {
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -573,8 +561,7 @@ machine extract_carriers_heap(
     heap_length: u64
 )
     requires heap_length <= rows.length
-    terminates by heap_length
-{
+    terminates by heap_length {
     match heap_length <= 1u64 {
         true -> {},
         false -> {
@@ -592,8 +579,7 @@ machine sort_carriers_heapsort(
     rows: @mutable [MathCarrierRow],
     row_count: u64
 )
-    requires row_count <= rows.length
-{
+    requires row_count <= rows.length {
     match row_count <= 1u64 {
         true -> {},
         false -> {
@@ -611,8 +597,7 @@ machine find_carrier_status(
     idx: u64
 ) -> u8
     requires idx <= count, count <= rows.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         true -> {
             transition rows[idx].type_identity == candidate.type_identity {
@@ -638,8 +623,7 @@ machine publish_carriers_loop(
     added: bool
 ) -> MathPublishResult
     requires pos <= in_limit, in_limit <= incoming.length, count <= rows.length
-    terminates by in_limit - pos
-{
+    terminates by in_limit - pos {
     transition pos < in_limit {
         true -> {
             let candidate: MathCarrierRow = incoming[pos];

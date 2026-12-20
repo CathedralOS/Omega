@@ -22,8 +22,7 @@ public trait Stage07SourceTests {
 machine fail_if(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {
             crash Trap;
@@ -52,8 +51,7 @@ public trait EntryTests {
 public data EntryTest = machine(buffers: @mutable EntryBuffers) crashes? Trap;
 
 public machine with_entry_buffers<const Test: EntryTest>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buffers: EntryBuffers;
     buffers.artifact[0] = 7;
     buffers.artifact[31] = 9;
@@ -103,8 +101,7 @@ machine same_bytes(
     index: u64
 ) -> bool
     requires index <= left.length
-    terminates by left.length - index
-{
+    terminates by left.length - index {
     transition {
         left.length != right.length -> false,
         index == left.length -> true,
@@ -116,8 +113,7 @@ machine same_bytes(
 machine round_trip(
     buffers: @mutable EntryBuffers
 ) -> u64
-    crashes? Trap
-{
+    crashes? Trap {
     mutable output: |writer|::RecordWriter;
     mutable input: |reader|::RecordReader;
     let constraints: |limits|::RecordLimits = |limits|::record_limits_default();
@@ -141,8 +137,7 @@ public machine issue_package_record(
     buffers: @mutable EntryBuffers
 )
     satisfies EntryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Rust codegen_heavy owner row, with empty machine provenance and calling
     // lists, as in the publication codec's package-custody fixture.
     let expected: @[u8] = "\0\0\0\x01\x70\x09\0\0\0\0\x20\x25\x65\xfb\x40\x6e\x14\xda\xbd\xac\x9a\xef\xe6\x9f\x70\xc4\x31\xec\x30\x8a\x85\x75\x4d\xdc\x13\x6f\x49\x10\xc9\x1b\xe3\xdf\x01\0\0\0";
@@ -156,8 +151,7 @@ public machine linux_entry_and_policy_record(
     buffers: @mutable EntryBuffers
 )
     satisfies EntryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Rust --emit-psi --target linux_x86_64 with a ProgramEntry binding.
     // Compare the published record after machine provenance. Its one schema
     // declaration owns both the program entry and its calling policy.
@@ -186,8 +180,7 @@ public machine shared_schema_and_calling_owners(
     buffers: @mutable EntryBuffers
 )
     satisfies EntryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let missing: |selections|::TextSpan = |selections|::module_push_bytes(@mutable buffers.module_view, "pkg::Missing");
     buffers.module_view.schema_reqs[1] = |selections|::SchemaRequestInfo {
         identity_index: 20,
@@ -232,8 +225,7 @@ public machine foreign_and_conflicting_owners(
     buffers: @mutable EntryBuffers
 )
     satisfies EntryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     prepare_owners(buffers);
     buffers.artifact[31] = 10;
     fail_if(!issue(buffers, |ent|::OWNERS_OK, ""));
@@ -256,8 +248,7 @@ public machine absent_and_refused_owners(
     buffers: @mutable EntryBuffers
 )
     satisfies EntryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     buffers.module_view.schema_reqs[0].is_calling_policy = true;
     buffers.module_view.schema_reqs[1] = |selections|::SchemaRequestInfo { identity_index: 3000, is_entry: true, .. };
     buffers.module_view.schema_req_count = 2;
@@ -277,8 +268,7 @@ public machine capacity_refuses_incomplete_metadata(
     buffers: @mutable EntryBuffers
 )
     satisfies EntryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     buffers.module_view.schema_req_count = 33;
     fail_if(issue(buffers, |ent|::OWNERS_OK, ""));
     buffers.module_view.schema_req_count = 1;
@@ -294,8 +284,7 @@ public machine capacity_refuses_incomplete_metadata(
 
 public machine test_admit_captured_execution_single_and_multi_call()
     satisfies Stage07SourceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let meta: |sel|::SelectionMetadata = |sel|::SelectionMetadata {
         custody_lo: 111u64,
         custody_hi: 222u64,
@@ -492,8 +481,7 @@ public machine test_admit_captured_execution_single_and_multi_call()
 
 public machine test_invocation_consent_and_supplied_library()
     satisfies Stage07SourceTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let meta: |sel|::SelectionMetadata = |sel|::SelectionMetadata {
         custody_lo: 17u64,
         custody_hi: 29u64,
@@ -541,8 +529,7 @@ public machine test_wired_all_source_entrypoints(
     buffers: @mutable EntryBuffers
 )
     satisfies EntryTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // entry.omg through facade
     prepare_owners(buffers);
     fail_if(!|ep|::issue_entry_metadata(@buffers.artifact, @buffers.module_view, @buffers.owners, |ent|::OWNERS_OK, "", @mutable buffers.metadata));

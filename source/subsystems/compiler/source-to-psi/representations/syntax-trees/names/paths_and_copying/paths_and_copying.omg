@@ -38,8 +38,7 @@ public machine pac_expression_identifier_path(
     root_expr: u32,
     output: @mutable [u32]
 ) -> |sp|::PathExtractResult
-    ensures result.len <= output.length
-{
+    ensures result.len <= output.length {
     |sp|::expression_identifier_path(nodes, base_members, root_expr, output)
 }
 

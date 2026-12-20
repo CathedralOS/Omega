@@ -8,16 +8,14 @@ public trait LivenessFlowTests {
 public data LivenessFlowTestFn = machine() crashes? Trap;
 
 public machine run_liveness_flow_test<const Test: LivenessFlowTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_ok(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         _ -> {
@@ -38,8 +36,7 @@ machine require_ok(
 //   B0 live-in: {v1}, unit_in = {1}
 public machine test_multiword_loop_and_edge_substitution()
     satisfies LivenessFlowTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let edge_offsets: [u32; 4] = [0u32, 1u32, 3u32, 3u32];
     let edge_targets: [u32; 3] = [1u32, 1u32, 2u32];
     let edge_sub_offsets: [u32; 4] = [0u32, 1u32, 2u32, 2u32];
@@ -121,8 +118,7 @@ public machine test_multiword_loop_and_edge_substitution()
 
 public machine test_invalid_live_register_rejected()
     satisfies LivenessFlowTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let edge_offsets: [u32; 3] = [0u32, 1u32, 1u32];
     let edge_targets: [u32; 1] = [1u32];
     let edge_sub_offsets: [u32; 2] = [0u32, 0u32];
@@ -189,8 +185,7 @@ public machine test_invalid_live_register_rejected()
 
 public machine test_sorted_unit_union_diff_and_incoming_arg()
     satisfies LivenessFlowTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let exit_units: [u16; 4] = [10u16, 130u16, 140u16, 200u16];
     let kills: [u16; 2] = [130u16, 190u16];
     let uses: [u16; 3] = [5u16, 130u16, 200u16];
@@ -232,8 +227,7 @@ public machine test_sorted_unit_union_diff_and_incoming_arg()
 
 public machine test_sparse_liveness_flow_fail_closed_inputs()
     satisfies LivenessFlowTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let edge_offsets: [u32; 3] = [0u32, 1u32, 1u32];
     let edge_targets: [u32; 1] = [1u32];
     let ok_sub_offsets: [u32; 2] = [0u32, 1u32];
@@ -414,8 +408,7 @@ public machine test_sparse_liveness_flow_fail_closed_inputs()
 
 public machine test_predecessor_csr_in_place_matches_and_fails_closed()
     satisfies LivenessFlowTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 4-block diamond + back-edge CFG:
     //   0 -> {1, 2}, 1 -> {3}, 2 -> {3}, 3 -> {1}
     let edge_offsets: [u32; 5] = [0u32, 2u32, 3u32, 4u32, 5u32];

@@ -9,8 +9,7 @@ machine require_true(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     match ok {
         true -> {},
         _ -> {
@@ -21,8 +20,7 @@ machine require_true(
 
 public machine test_cast_chain_intervals_and_cycles()
     satisfies IntegerCastChainsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let i16_c: |icc|::CastCarrier = |icc|::CastCarrier {
         kind: |icc|::CARRIER_FIXED,
         is_signed: true,
@@ -94,8 +92,7 @@ public machine test_cast_chain_intervals_and_cycles()
 
 public machine test_param_width_and_cast_bound_conversion()
     satisfies IntegerCastChainsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let u32_c: |icc|::CastCarrier = |icc|::CastCarrier {
         kind: |icc|::CARRIER_FIXED,
         is_signed: false,
@@ -242,8 +239,7 @@ public machine test_param_width_and_cast_bound_conversion()
 
 public machine test_math_normalization_matching()
     satisfies IntegerCastChainsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let u8_c: |icc|::CastCarrier = |icc|::CastCarrier {
         kind: |icc|::CARRIER_FIXED,
         is_signed: false,
@@ -318,8 +314,7 @@ machine fill_cast_chain_24(
 )
     requires steps.length == 24u64
     requires idx <= 24u64
-    terminates by 24u64 - idx
-{
+    terminates by 24u64 - idx {
     transition idx == 24u64 {
         true -> {},
         false -> {
@@ -347,8 +342,7 @@ machine fill_cast_chain_24(
 
 public machine test_cast_chain_witness_slice_unbounded()
     satisfies IntegerCastChainsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let u8_c: |icc|::CastCarrier = |icc|::CastCarrier {
         kind: |icc|::CARRIER_FIXED,
         is_signed: false,

@@ -27,8 +27,7 @@ public LinuxX64ClockGettime satisfies |linux_time|::LinuxClockGettime {
         clock_id: u32,
         instant: @mutable |linux_time|::LinuxTimeHostInstant
     ) -> i64
-        reaches |time_host|::TimeHost
-    {
+        reaches |time_host|::TimeHost {
         LinuxX64TimeRead::clock_gettime(clock_id, instant)
     }
 }
@@ -38,8 +37,7 @@ machine linux_x86_64_time_host_wait_part(
 )
     reaches |time_host|::TimeHost
     blocks?
-    terminates?
-{
+    terminates? {
     transition {
         _ -> blocks? wait(timeout_milliseconds)
     }
@@ -48,8 +46,7 @@ machine linux_x86_64_time_host_wait_part(
         timeout_milliseconds: i32
     )
         blocks?
-        terminates?
-    {
+        terminates? {
         let outcome: i32 = blocks? LinuxX64TimeRead::poll(0, 0, timeout_milliseconds);
         transition outcome == 0 {
             true -> done(),

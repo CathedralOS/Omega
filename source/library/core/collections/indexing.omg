@@ -1,78 +1,89 @@
 // Compiler-supplied indexing operations governed by their preconditions;
 // callers must still prove indices are in bounds.
 public machine [] read<'backing, Element [copy]>(
-    items: @'backing [Element], index: u64
+    items: @'backing [Element],
+    index: u64
 ) -> Element
-reaches none
-requires index < items.length
-;
+    reaches none
+    requires index < items.length;
 
 public machine borrow<'backing, Element>(
-    items: @'backing [Element], index: u64
+    items: @'backing [Element],
+    index: u64
 ) -> @'backing Element
-reaches none
-requires index < items.length;
+    reaches none
+    requires index < items.length;
 
 public machine borrow_mut<'backing, Element>(
-    items: @'backing mutable [Element], index: u64
+    items: @'backing mutable [Element],
+    index: u64
 ) -> @'backing mutable Element
-reaches none
-requires index < items.length;
+    reaches none
+    requires index < items.length;
 
 public machine write<'backing, Element>(
-    items: @'backing mutable [Element], index: u64, value: Element
+    items: @'backing mutable [Element],
+    index: u64,
+    value: Element
 )
-reaches none
-requires index < items.length;
+    reaches none
+    requires index < items.length;
 
 public machine [..] range<'backing, Element>(
-    items: @'backing [Element], start: u64, end: u64
+    items: @'backing [Element],
+    start: u64,
+    end: u64
 ) -> @'backing [Element]
-reaches none
-requires start <= end && end <= items.length
-ensures result.length == end - start
-;
+    reaches none
+    requires start <= end && end <= items.length
+    ensures result.length == end - start;
 
 public machine range_mut<'backing, Element>(
-    items: @'backing mutable [Element], start: u64, end: u64
+    items: @'backing mutable [Element],
+    start: u64,
+    end: u64
 ) -> @'backing mutable [Element]
-reaches none
-requires start <= end && end <= items.length
-ensures result.length == end - start;
+    reaches none
+    requires start <= end && end <= items.length
+    ensures result.length == end - start;
 
 public machine view<'backing, Element, const Extent: u64>(
     items: @'backing [Element; Extent]
 ) -> @'backing [Element]
-reaches none
-ensures result.length == Extent
-;
+    reaches none
+    ensures result.length == Extent;
 
 public machine view_mut<'backing, Element, const Extent: u64>(
     items: @'backing mutable [Element; Extent]
 ) -> @'backing mutable [Element]
-reaches none
-ensures result.length == Extent;
+    reaches none
+    ensures result.length == Extent;
 
 public machine read_array<'backing, Element [copy], const Extent: u64, Index>(
-    items: @'backing [Element; Extent], index: Index
+    items: @'backing [Element; Extent],
+    index: Index
 ) -> Element
-reaches none
-requires 0 <= index && index < Extent;
+    reaches none
+    requires 0 <= index && index < Extent;
 
 public machine borrow_array<'backing, Element, const Extent: u64, Index>(
-    items: @'backing [Element; Extent], index: Index
+    items: @'backing [Element; Extent],
+    index: Index
 ) -> @'backing Element
-reaches none
-requires 0 <= index && index < Extent;
+    reaches none
+    requires 0 <= index && index < Extent;
 
 public machine borrow_array_mut<'backing, Element, const Extent: u64, Index>(
-    items: @'backing mutable [Element; Extent], index: Index
+    items: @'backing mutable [Element; Extent],
+    index: Index
 ) -> @'backing mutable Element
-reaches none
-requires 0 <= index && index < Extent;
+    reaches none
+    requires 0 <= index && index < Extent;
 
 public machine write_array<'backing, Element, const Extent: u64, Index>(
-    items: @'backing mutable [Element; Extent], index: Index, value: Element
+    items: @'backing mutable [Element; Extent],
+    index: Index,
+    value: Element
 )
-reaches none
-requires 0 <= index && index < Extent;
+    reaches none
+    requires 0 <= index && index < Extent;

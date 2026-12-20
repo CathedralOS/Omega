@@ -62,8 +62,7 @@ machine is_strictly_sorted_perm_rows(
     idx: u64
 ) -> bool
     requires idx <= rows.length
-    terminates by rows.length - idx
-{
+    terminates by rows.length - idx {
     transition idx < rows.length {
         false -> true,
         true ->
@@ -80,8 +79,7 @@ machine lockstep_perm_rows_match(
     idx: u64
 ) -> bool
     requires retained.length == accepted.length && idx <= retained.length
-    terminates by retained.length - idx
-{
+    terminates by retained.length - idx {
     transition idx < retained.length {
         false -> true,
         true -> {
@@ -104,8 +102,7 @@ machine binary_search_perm_row(
 ) -> u64
     requires lo <= rows.length && span <= rows.length - lo
     ensures result <= rows.length
-    terminates by span
-{
+    terminates by span {
     transition span == 0u64 {
         true -> rows.length,
         false -> {
@@ -144,8 +141,7 @@ machine copy_perm_rows(
     idx: u64
 )
     requires src.length <= dst.length && idx <= src.length
-    terminates by src.length - idx
-{
+    terminates by src.length - idx {
     transition idx < src.length {
         false -> done(),
         true -> {
@@ -164,8 +160,7 @@ machine sift_down_perm_rows(
     heap_size: u64
 )
     requires root_index <= heap_size && heap_size <= rows.length
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     transition root_index < heap_size {
         false -> {},
         true -> {
@@ -211,8 +206,7 @@ machine build_heap_perm_rows(
     idx: u64
 )
     requires count <= rows.length && idx <= count
-    terminates by idx
-{
+    terminates by idx {
     transition idx > 0u64 {
         false -> done(),
         true -> {
@@ -231,8 +225,7 @@ machine drain_heap_perm_rows(
     end: u64
 )
     requires end <= rows.length
-    terminates by end
-{
+    terminates by end {
     transition end > 1u64 {
         false -> done(),
         true -> {
@@ -253,8 +246,7 @@ machine sort_perm_rows_in_place(
     rows: @mutable [PermissionRow],
     count: u64
 )
-    requires count <= rows.length
-{
+    requires count <= rows.length {
     match count > 1u64 {
         false -> done(),
         true -> {
@@ -273,8 +265,7 @@ machine has_adjacent_dup_perm_rows(
     idx: u64
 ) -> bool
     requires count <= rows.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> false,
         true ->
@@ -293,8 +284,7 @@ machine find_permission_coord_from(
 ) -> u64
     requires i <= rows.length
     ensures result <= rows.length
-    terminates by rows.length - i
-{
+    terminates by rows.length - i {
     transition i < rows.length {
         false -> rows.length,
         _ ->
@@ -310,8 +300,7 @@ machine validate_custody_loop(
     i: u64
 ) -> u8
     requires i <= rows.length
-    terminates by rows.length - i
-{
+    terminates by rows.length - i {
     transition i < rows.length {
         false -> PERM_OK,
         _ -> {
@@ -362,8 +351,7 @@ machine check_retained_rows_loop(
     i: u64
 ) -> u8
     requires i <= retained.length
-    terminates by retained.length - i
-{
+    terminates by retained.length - i {
     transition i < retained.length {
         false -> PERM_OK,
         _ -> {
@@ -393,8 +381,7 @@ machine check_retained_against_sorted_accepted_nodup(
     i: u64
 ) -> u8
     requires i <= retained.length
-    terminates by retained.length - i
-{
+    terminates by retained.length - i {
     transition i < retained.length {
         false -> PERM_OK,
         true -> {
@@ -418,8 +405,7 @@ machine check_retained_against_sorted_accepted_unsorted(
     i: u64
 ) -> u8
     requires i <= retained.length
-    terminates by retained.length - i
-{
+    terminates by retained.length - i {
     transition i < retained.length {
         false -> PERM_OK,
         true -> {
@@ -493,8 +479,7 @@ machine validate_retained_against_sorted_accepted_indexed_into(
     sorted_accepted: @[PermissionRow],
     ret_scratch: @mutable [PermissionRow]
 ) -> u8
-    requires retained.length <= ret_scratch.length
-{
+    requires retained.length <= ret_scratch.length {
     match retained.length == sorted_accepted.length && lockstep_perm_rows_match(retained, sorted_accepted, 0u64) {
         true -> PERM_OK,
         false -> {
@@ -735,8 +720,7 @@ machine edges_sorted_by_source(
     idx: u64
 ) -> bool
     requires idx <= edges.length
-    terminates by edges.length - idx
-{
+    terminates by edges.length - idx {
     transition edges.length < 2u64 || idx >= edges.length - 1u64 {
         true -> true,
         false ->
@@ -778,8 +762,7 @@ public machine collect_handle_aliases_sorted_worklist(
     ) -> u64
         requires low_index <= edges.length && span_length <= edges.length - low_index
         ensures result <= edges.length
-        terminates by span_length
-    {
+        terminates by span_length {
         transition (span_length == 0u64) {
             true -> low_index,
             false -> {
@@ -816,8 +799,7 @@ public machine collect_handle_aliases_sorted_worklist(
     ) -> AliasExpandResult
         requires edge_index <= edges.length && tail_index <= worklist.length
         ensures result.tail_index <= worklist.length
-        terminates by edges.length - edge_index
-    {
+        terminates by edges.length - edge_index {
         transition edge_index < edges.length {
             false -> AliasExpandResult { tail_index: tail_index, alias_mask: alias_mask },
             true -> {
@@ -847,8 +829,7 @@ public machine collect_handle_aliases_sorted_worklist(
         alias_mask: u64
     ) -> u64
         requires head_index <= tail_index && tail_index <= worklist.length
-        terminates by worklist.length - head_index
-    {
+        terminates by worklist.length - head_index {
         transition head_index < tail_index {
             false -> alias_mask,
             true -> {

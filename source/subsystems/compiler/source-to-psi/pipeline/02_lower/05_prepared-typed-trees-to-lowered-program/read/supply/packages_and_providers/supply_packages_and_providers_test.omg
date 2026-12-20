@@ -12,8 +12,7 @@ machine assert_true(
     cond: bool
 )
     crashes? Trap
-    ensures cond
-{
+    ensures cond {
     match cond {
         true -> {},
         false -> {
@@ -106,8 +105,7 @@ machine base_construction_input(
 
 public machine test_package_construction_and_witness_storage()
     satisfies Stage05SupplyPackagesAndProvidersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let table: [|pkg|::TypeRefInfo; 16] = base_type_table();
     let base: |pkg|::CheckConstructionInput = base_construction_input();
 
@@ -307,8 +305,7 @@ machine base_native_machine(
 
 public machine test_native_providers_and_bindings()
     satisfies Stage05SupplyPackagesAndProvidersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let ext_sym: |pkg|::SymbolKey = |pkg|::sym_key(10u32, 1u32);
     let ext_req: |pkg|::SymbolKey = |pkg|::sym_key(20u32, 1u32);
     let sealed_sym: |pkg|::SymbolKey = |pkg|::sym_key(11u32, 1u32);
@@ -396,8 +393,7 @@ machine base_receipt(
 
 public machine test_provider_method_bodies_and_selection()
     satisfies Stage05SupplyPackagesAndProvidersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let req_sym: |pkg|::SymbolKey = |pkg|::sym_key(100u32, 1u32);
     let sup_sym: |pkg|::SymbolKey = |pkg|::sym_key(200u32, 1u32);
     let closed_a: |pkg|::SymbolKey = |pkg|::sym_key(302u32, 1u32);
@@ -466,8 +462,7 @@ machine base_param(
 
 public machine test_method_parameter_contracts_and_callbacks()
     satisfies Stage05SupplyPackagesAndProvidersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let empty_p: |pm|::StaticParam = base_param(|pm|::zero_sym(), |pm|::param_other());
     mutable pub_p: [|pm|::StaticParam; 4] = [empty_p, empty_p, empty_p, empty_p];
     mutable priv_p: [|pm|::StaticParam; 4] = [empty_p, empty_p, empty_p, empty_p];
@@ -518,8 +513,7 @@ machine insert_req_entries_loop(
 )
     requires step <= limit && limit <= 48u64
     crashes? Trap
-    terminates by limit - step
-{
+    terminates by limit - step {
     transition step < limit {
         false -> {},
         true -> {
@@ -541,8 +535,7 @@ machine verify_req_take_loop(
 )
     requires step <= limit && limit <= 48u64
     crashes? Trap
-    terminates by limit - step
-{
+    terminates by limit - step {
     transition step < limit {
         false -> {},
         true -> {
@@ -559,8 +552,7 @@ machine verify_req_take_loop(
 
 public machine test_requirement_table_and_visited_handle_set_rehash()
     satisfies Stage05SupplyPackagesAndProvidersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable requirements: |pkg|::RequirementTable = |pkg|::requirement_table_empty();
     mutable visited: |pkg|::VisitedHandleSet = |pkg|::visited_handle_set_empty();
     insert_req_entries_loop(@mutable requirements, @mutable visited, 0u64, 32u64);
@@ -573,8 +565,7 @@ public machine test_requirement_table_and_visited_handle_set_rehash()
 
 public machine test_wired_packages_and_providers_entrypoints()
     satisfies Stage05SupplyPackagesAndProvidersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let k1: |pkg|::SymbolKey = |entrypoints|::sym_key(4u32, 1u32);
     let k2: |pkg|::SymbolKey = |entrypoints|::sym_key(4u32, 2u32);
     assert_true(|entrypoints|::sym_key_eq(k1, k1));
@@ -598,8 +589,7 @@ machine fill_rev_receipts(
     count: u64
 )
     requires count <= 100u64 && count <= receipts.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx < count {
         false -> {},
         true -> {
@@ -635,8 +625,7 @@ machine verify_sorted_method_pairs(
 )
     requires count <= 100u64 && count <= headers.length && count <= bodies.length && idx <= count
     terminates by count - idx
-    crashes? Trap
-{
+    crashes? Trap {
     transition idx < count {
         false -> {},
         true -> {
@@ -651,8 +640,7 @@ machine verify_sorted_method_pairs(
 
 public machine test_unbounded_conformance_method_bodies_heapsort_and_capacity()
     satisfies Stage05SupplyPackagesAndProvidersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let supplied: |pkg|::SymbolKey = |pkg|::sym_key(10u32, 1u32);
     let required: |pkg|::SymbolKey = |pkg|::sym_key(20u32, 1u32);
     let zero: |pkg|::SymbolKey = |pm|::zero_sym();
@@ -717,8 +705,7 @@ public machine test_unbounded_conformance_method_bodies_heapsort_and_capacity()
 
 public machine test_unbounded_requirement_table_and_visited_handle_set_slices()
     satisfies Stage05SupplyPackagesAndProvidersTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. RequirementTable slices: insert 96 distinct keys (> legacy 64-entry cap), exercising 16 -> 64 -> 128 -> 256 growth.
     mutable req_state: |pkg|::RequirementTableSliceState = |entrypoints|::requirement_table_slice_empty();
     mutable req_entries: [|pkg|::RequirementTableEntry; 96] = zero_value::<[|pkg|::RequirementTableEntry; 96]>();
@@ -802,8 +789,7 @@ public machine test_unbounded_requirement_table_and_visited_handle_set_slices()
     )
         requires n <= 96u64 && i <= n
         crashes? Trap
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             false -> {},
             true -> {
@@ -823,8 +809,7 @@ public machine test_unbounded_requirement_table_and_visited_handle_set_slices()
     )
         requires n <= 96u64 && i <= n
         crashes? Trap
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             false -> {},
             true -> {
@@ -844,8 +829,7 @@ public machine test_unbounded_requirement_table_and_visited_handle_set_slices()
     )
         requires n <= 96u64 && i <= n
         crashes? Trap
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             false -> {},
             true -> {
@@ -865,8 +849,7 @@ public machine test_unbounded_requirement_table_and_visited_handle_set_slices()
     )
         requires n <= 96u64 && i <= n
         crashes? Trap
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             false -> {},
             true -> {

@@ -10,8 +10,7 @@ public trait ContentForwardingAndShapeTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -22,8 +21,7 @@ machine assert_true(
 
 public machine test_forwarding_projection_and_call_input()
     satisfies ContentForwardingAndShapeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Reversed equation: Current on left, Entry on right — still normalizes cleanly.
     let law: |fwd|::ContentLaw = |fwd|::ContentLaw {
         algebra: 1u64,
@@ -120,8 +118,7 @@ public machine test_forwarding_projection_and_call_input()
 
 public machine test_contract_disjoint_operands_and_rosters()
     satisfies ContentForwardingAndShapeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let src: |shape|::OperandArg = |shape|::OperandArg {
         place: 1u64,
         access_owned: true,
@@ -175,8 +172,7 @@ public machine test_contract_disjoint_operands_and_rosters()
 
 public machine test_result_memberships_and_claim_terms()
     satisfies ContentForwardingAndShapeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable single_bind: [|shape|::ClaimBindingRow; 1];
     single_bind[0u64] = |shape|::ClaimBindingRow {
         claim: 1u64,
@@ -226,8 +222,7 @@ public machine test_result_memberships_and_claim_terms()
 
 public machine test_wired_all_content_forwarding_and_shape_entrypoints()
     satisfies ContentForwardingAndShapeTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let op: |fwd|::ForwardingOp = |fwd|::ForwardingOp {
         kind: 0u64,
         has_structural_result: false,

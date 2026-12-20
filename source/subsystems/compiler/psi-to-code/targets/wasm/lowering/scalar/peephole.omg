@@ -24,8 +24,7 @@ machine compact_step_loop(
     requires read_off <= op_count
     requires written <= read_off
     ensures result <= op_count
-    terminates by op_count - read_off
-{
+    terminates by op_count - read_off {
     transition read_off >= op_count {
         true -> written,
         _ -> {
@@ -90,8 +89,7 @@ public machine compact_wasm_body_slice_in_place(
 ) -> u64
     requires start <= ops.length
     requires op_count <= ops.length - start
-    ensures result <= op_count
-{
+    ensures result <= op_count {
     compact_step_loop(@mutable ops[start..start + op_count], op_count, local_count, 0u64, 0u64)
 }
 
@@ -102,7 +100,6 @@ public machine compact_wasm_body_in_place(
     local_count: u32
 ) -> u64
     requires op_count <= ops.length
-    ensures result <= op_count
-{
+    ensures result <= op_count {
     compact_step_loop(ops, op_count, local_count, 0u64, 0u64)
 }

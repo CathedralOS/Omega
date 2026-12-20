@@ -46,8 +46,7 @@ public WindowsCpuTopologyHost satisfies |cpu_topology|::CpuTopologyHost {
     ) -> |cpu_topology|::CpuTopology
         reaches |core_wait|::WaitWake
         crashes? Trap
-        crashes? Abort
-    {
+        crashes? Abort {
         mutable buf: [u64; 1024];
         zero_buf(@mutable buf, 0u64, 1024u64);
         mutable returned_len: u32 = 8192u32;
@@ -64,8 +63,7 @@ public WindowsCpuTopologyHost satisfies |cpu_topology|::CpuTopologyHost {
         )
             requires idx <= 1024u64, rem <= 1024u64, idx + rem == 1024u64
             terminates by rem
-            reaches none
-        {
+            reaches none {
             transition rem > 0u64 {
                 true -> zero_one(buf, idx, rem),
                 false -> done()
@@ -79,23 +77,20 @@ public WindowsCpuTopologyHost satisfies |cpu_topology|::CpuTopologyHost {
         )
             requires idx < 1024u64, rem <= 1024u64, rem > 0u64, idx + rem == 1024u64
             terminates by rem
-            reaches none
-        {
+            reaches none {
             buf[idx] = 0u64;
             zero_buf(buf, idx + 1u64, rem - 1u64)
         }
 
         machine done()
-            reaches none
-        {
+            reaches none {
         }
 
         machine fallback_system_info(
         ) -> |cpu_topology|::CpuTopology
             reaches |core_wait|::WaitWake
             crashes? Trap
-            crashes? Abort
-        {
+            crashes? Abort {
             mutable info: [u64; 6];
             info[0] = 0u64;
             info[1] = 0u64;
@@ -124,8 +119,7 @@ public WindowsCpuTopologyHost satisfies |cpu_topology|::CpuTopologyHost {
             buf: @[u64; 1024],
             returned_len: u32
         ) -> |cpu_topology|::CpuTopology
-            reaches none
-        {
+            reaches none {
             let raw_count: u64 = (returned_len as u64) / 32u64;
             let count: u64 = clamp_256(raw_count);
             scan_records(buf, 0u64, count, 0u64, 0u64, 0u64, 0u64, 0u64)
@@ -135,8 +129,7 @@ public WindowsCpuTopologyHost satisfies |cpu_topology|::CpuTopologyHost {
             n: u64
         ) -> u64
             ensures result <= 256u64
-            reaches none
-        {
+            reaches none {
             transition n > 256u64 {
                 true -> 256u64,
                 false -> n
@@ -150,8 +143,7 @@ public WindowsCpuTopologyHost satisfies |cpu_topology|::CpuTopologyHost {
         ) -> u64
             requires bits_left <= 64u64
             terminates by bits_left
-            reaches none
-        {
+            reaches none {
             transition bits_left > 0u64 {
                 true -> popcount_u64(mask >> 1u64, bits_left - 1u64, acc +% (mask & 1u64)),
                 false -> acc
@@ -170,8 +162,7 @@ public WindowsCpuTopologyHost satisfies |cpu_topology|::CpuTopologyHost {
         ) -> |cpu_topology|::CpuTopology
             requires idx <= 256u64, rem <= 256u64
             terminates by rem
-            reaches none
-        {
+            reaches none {
             transition rem > 0u64 && idx < 256u64 {
                 true -> scan_one(buf, idx, rem, phys, log, line, l1d, l2),
                 false ->
@@ -199,8 +190,7 @@ public WindowsCpuTopologyHost satisfies |cpu_topology|::CpuTopologyHost {
         ) -> |cpu_topology|::CpuTopology
             requires idx < 256u64, rem <= 256u64, rem > 0u64
             terminates by rem
-            reaches none
-        {
+            reaches none {
             let base: u64 = idx * 4u64;
             let w0: u64 = buf[base];
             let w1: u64 = buf[base + 1u64];
@@ -228,8 +218,7 @@ public WindowsCpuTopologyHost satisfies |cpu_topology|::CpuTopologyHost {
         ) -> |cpu_topology|::CpuTopology
             requires idx < 256u64, rem <= 256u64, rem > 0u64
             terminates by rem
-            reaches none
-        {
+            reaches none {
             transition rel == 2u64 {
                 true -> apply_cache(buf, idx, rem, phys, log, line, l1d, l2, w2, w3),
                 false -> scan_records(buf, idx + 1u64, rem - 1u64, phys, log, line, l1d, l2)
@@ -250,8 +239,7 @@ public WindowsCpuTopologyHost satisfies |cpu_topology|::CpuTopologyHost {
         ) -> |cpu_topology|::CpuTopology
             requires idx < 256u64, rem <= 256u64, rem > 0u64
             terminates by rem
-            reaches none
-        {
+            reaches none {
             let level: u64 = w2 & 255u64;
             let line_size: u64 = (w2 >> 16u64) & 65535u64;
             let cache_size: u64 = (w2 >> 32u64) & 4294967295u64;

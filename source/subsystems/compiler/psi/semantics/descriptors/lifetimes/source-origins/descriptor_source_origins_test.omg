@@ -8,8 +8,7 @@ public trait DescriptorSourceOriginsTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -20,8 +19,7 @@ machine assert_true(
 
 public machine test_read_stages_and_selected_input_ref()
     satisfies DescriptorSourceOriginsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(|dso|::classify_try_symbolic_read_stage(|dso|::ReadStageInputs {
         prepared_ok: true,
         machine_present: true,
@@ -94,8 +92,7 @@ public machine test_read_stages_and_selected_input_ref()
 
 public machine test_incoming_origins_export_and_substitution()
     satisfies DescriptorSourceOriginsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let origins_ok: [|dso|::IncomingOriginSpec; 3] = [
         |dso|::IncomingOriginSpec {
             origin_kind: |dso|::ORIGIN_INCOMING_SLOT,

@@ -69,8 +69,7 @@ public machine segment_cmp(
 public machine place_table_init(
     tbl: @mutable PlaceTable
 )
-    ensures tbl.len == 0u64
-{
+    ensures tbl.len == 0u64 {
     tbl.len = 0u64;
 }
 
@@ -112,8 +111,7 @@ machine find_child_position(
     segment: PlaceSegment
 ) -> ChildPosResult
     requires parent_idx < BINDINGS_MAX_PLACES
-    ensures result.position <= BINDINGS_MAX_CHILDREN
-{
+    ensures result.position <= BINDINGS_MAX_CHILDREN {
     let n: u64 = tbl.rows[parent_idx].child_count;
     transition n == 0u64 || n > BINDINGS_MAX_CHILDREN {
         true -> ChildPosResult { found: false, position: 0u64 },
@@ -143,8 +141,7 @@ machine find_child_position(
         requires lo <= BINDINGS_MAX_CHILDREN
         requires span <= BINDINGS_MAX_CHILDREN - lo
         ensures result.position <= BINDINGS_MAX_CHILDREN
-        terminates by span
-    {
+        terminates by span {
         match span == 0u64 {
             true -> ChildPosResult { found: false, position: lo },
             false -> {
@@ -187,8 +184,7 @@ machine shift_children_right(
 )
     requires parent_idx < BINDINGS_MAX_PLACES
     requires pos <= cur && cur < BINDINGS_MAX_CHILDREN
-    terminates by cur - pos
-{
+    terminates by cur - pos {
     transition cur > pos {
         true -> {
             let prev: u64 = cur - 1u64;
@@ -314,8 +310,7 @@ public machine place_slice_clear_slots(
         idx: u64
     )
         requires idx <= buf.length
-        terminates by buf.length - idx
-    {
+        terminates by buf.length - idx {
         match idx < buf.length {
             false -> {},
             true -> {
@@ -332,8 +327,7 @@ machine place_child_slot_start(
     slot_count: u64
 ) -> u64
     requires slot_count > 0u64
-    ensures result < slot_count
-{
+    ensures result < slot_count {
     let k: u64 = segment.kind as u64;
     let mixed: u64 = (parent_id *% 0x9E37_79B9_7F4A_7C15u64) ^ (segment.value *% 0xBF58_476D_1CE4_E5B9u64) ^ (k *% 0x94D0_49BB_1331_11EBu64);
     let folded: u64 = mixed ^ (mixed >> 29u64) ^ (mixed >> 17u64);
@@ -345,8 +339,7 @@ machine place_next_slot(
     slot_count: u64
 ) -> u64
     requires slot_count > 0u64 && slot_index < slot_count
-    ensures result < slot_count
-{
+    ensures result < slot_count {
     match slot_index + 1u64 < slot_count {
         true -> slot_index + 1u64,
         false -> 0u64
@@ -364,8 +357,7 @@ machine place_probe_child_slot(
 ) -> u64
     requires len <= nodes.length && slots.length > 0u64 && slot_index < slots.length
     ensures result <= slots.length
-    terminates by steps_remaining
-{
+    terminates by steps_remaining {
     match steps_remaining == 0u64 {
         true -> slots.length,
         false -> {
@@ -399,8 +391,7 @@ machine place_link_sorted_child(
     child_id: u64,
     segment: PlaceSegment
 )
-    requires old_len < nodes.length && parent_idx < old_len && child_id == old_len + 1u64
-{
+    requires old_len < nodes.length && parent_idx < old_len && child_id == old_len + 1u64 {
     let first_id: u64 = nodes[parent_idx].first_child;
     match first_id == 0u64 {
         true -> {
@@ -454,8 +445,7 @@ machine place_link_sorted_child(
         remaining: u64
     )
         requires old_len < nodes.length && parent_idx < old_len && child_id == old_len + 1u64 && cur_id > 0u64 && cur_id <= old_len
-        terminates by remaining
-    {
+        terminates by remaining {
         match remaining == 0u64 {
             true -> {},
             false -> {
@@ -588,8 +578,7 @@ public machine place_collect_sorted_children_slices(
     parent_id: u64,
     out_children: @mutable [u64]
 ) -> u64
-    ensures result <= out_children.length
-{
+    ensures result <= out_children.length {
     let n: u64 = meta.len;
     match parent_id == 0u64 || parent_id > n || n > nodes.length {
         true -> 0u64,
@@ -606,8 +595,7 @@ public machine place_collect_sorted_children_slices(
     ) -> u64
         requires len <= nodes.length && written <= out_children.length
         ensures result <= out_children.length
-        terminates by remaining
-    {
+        terminates by remaining {
         match remaining == 0u64 || cur_id == 0u64 || cur_id > len || written >= out_children.length {
             true -> written,
             false -> {

@@ -143,8 +143,7 @@ public machine arm_instructions_are_safe(
     max_insts: u64,
     max_non_copy: u64
 ) -> bool
-    requires count <= insts.length
-{
+    requires count <= insts.length {
     match count > max_insts {
         true -> false,
         _ -> scan(insts, 0u64, count, allow_flag_clobber, max_non_copy, 0u64, false)
@@ -160,8 +159,7 @@ public machine arm_instructions_are_safe(
         local_flags_defined: bool
     ) -> bool
         requires n <= insts.length && i <= n && non_copy <= i
-        terminates by n - i
-    {
+        terminates by n - i {
         transition i < n {
             true -> {
                 let row: ArmInst = insts[i];
@@ -207,8 +205,7 @@ public machine follow_arm_chain(
     out_chain: @mutable [u64]
 ) -> ChainResult
     requires count <=
-    blocks.length && MAX_ARM_CHAIN_LEN <= out_chain.length
-{
+    blocks.length && MAX_ARM_CHAIN_LEN <= out_chain.length {
     step(blocks, count, start_idx, header_idx, entry_idx, out_chain, 0u64, MAX_ARM_CHAIN_LEN)
 
     machine in_chain(
@@ -218,8 +215,7 @@ public machine follow_arm_chain(
         target: u64
     ) -> bool
         requires len <= chain.length && i <= len
-        terminates by len - i
-    {
+        terminates by len - i {
         transition i < len {
             true ->
                 match chain[i] == target {
@@ -242,8 +238,7 @@ public machine follow_arm_chain(
     ) -> ChainResult
         requires count <=
         blocks.length && MAX_ARM_CHAIN_LEN <= out_chain.length && len <= MAX_ARM_CHAIN_LEN && rem <= MAX_ARM_CHAIN_LEN && len + rem == MAX_ARM_CHAIN_LEN
-        terminates by rem
-    {
+        terminates by rem {
         transition rem > 0u64 && cur_idx < count {
             true -> {
                 let blk: ChainBlock = blocks[cur_idx];
@@ -281,8 +276,7 @@ public machine audit_diamond_mdefs(
     binding_selects: u64,
     has_sunk_store: bool
 ) -> MdefAudit
-    requires then_len <= then_mdefs.length && else_len <= else_mdefs.length && live_len <= live_before_branch.length
-{
+    requires then_len <= then_mdefs.length && else_len <= else_mdefs.length && live_len <= live_before_branch.length {
     let then_sorted: bool = match then_len > 1u64 {
         true -> is_strictly_ascending(then_mdefs, then_len, 1u64),
         _ -> true
@@ -316,8 +310,7 @@ public machine audit_diamond_mdefs(
         idx: u64
     ) -> bool
         requires len <= arr.length && idx >= 1u64 && idx <= len
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx < len {
             true ->
                 match arr[idx - 1u64] < arr[idx] {
@@ -334,8 +327,7 @@ public machine audit_diamond_mdefs(
         idx: u64
     ) -> bool
         requires len <= arr.length && idx >= 1u64 && idx <= len
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx < len {
             true ->
                 match arr[idx - 1u64] <= arr[idx] {
@@ -354,8 +346,7 @@ public machine audit_diamond_mdefs(
         target: u32
     ) -> bool
         requires lo <= hi && hi <= arr.length
-        terminates by rem
-    {
+        terminates by rem {
         transition lo < hi && rem > 0u64 {
             true -> {
                 let mid: u64 = lo + (hi - lo) / 2u64;
@@ -390,8 +381,7 @@ public machine audit_diamond_mdefs(
         rem: u64
     ) -> MdefAudit
         requires na <= a.length && nb <= b.length && nl <= live.length && i <= na && j <= nb
-        terminates by rem
-    {
+        terminates by rem {
         transition (i < na || j < nb) && rem > 0u64 {
             true -> {
                 let take_a: bool = i < na && (j >= nb || a[i] < b[j]);
@@ -449,8 +439,7 @@ public machine find_trailing_flag_group_start(
     arm_read_registers: @[u32],
     arm_read_count: u64
 ) -> TrailingFlagGroupResult
-    requires header_count <= header_instructions.length && arm_read_count <= arm_read_registers.length
-{
+    requires header_count <= header_instructions.length && arm_read_count <= arm_read_registers.length {
     scan_header(header_instructions, header_count, header_defined_registers, arm_read_registers, arm_read_count, header_count, false)
 
     machine scan_header(
@@ -463,8 +452,7 @@ public machine find_trailing_flag_group_start(
         tail_has_defs: bool
     ) -> TrailingFlagGroupResult
         requires header_count <= header_instructions.length && arm_read_count <= arm_read_registers.length && remaining <= header_count
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             true -> {
                 let instruction_index: u64 = remaining - 1u64;
@@ -519,8 +507,7 @@ public machine find_trailing_flag_group_start(
         arm_read_count: u64
     ) -> bool
         requires header_count <= header_instructions.length && arm_read_count <= arm_read_registers.length && tail_index <= header_count
-        terminates by header_count - tail_index
-    {
+        terminates by header_count - tail_index {
         transition tail_index < header_count {
             true -> {
                 let row: TrailingHeaderInstruction = header_instructions[tail_index];
@@ -561,8 +548,7 @@ public machine find_trailing_flag_group_start(
         arm_read_count: u64
     ) -> bool
         requires def_end <= header_defined_registers.length && def_index <= def_end && arm_read_count <= arm_read_registers.length
-        terminates by def_end - def_index
-    {
+        terminates by def_end - def_index {
         transition def_index < def_end {
             true -> {
                 transition arm_reads_register(arm_read_registers, 0u64, arm_read_count, header_defined_registers[def_index]) {
@@ -581,8 +567,7 @@ public machine find_trailing_flag_group_start(
         target_register: u32
     ) -> bool
         requires arm_read_count <= arm_read_registers.length && read_index <= arm_read_count
-        terminates by arm_read_count - read_index
-    {
+        terminates by arm_read_count - read_index {
         transition read_index < arm_read_count {
             true -> {
                 transition arm_read_registers[read_index] == target_register {
@@ -609,8 +594,7 @@ public machine resolve_subst_vreg(
         cur_vreg: u32,
         remaining_hops: u64
     ) -> u32
-        terminates by remaining_hops
-    {
+        terminates by remaining_hops {
         transition remaining_hops > 0u64 {
             false -> cur_vreg,
             true -> {
@@ -636,8 +620,7 @@ public machine collect_resolved_subst_targets_mask(
     subst_targets: @[u32],
     vreg_count: u64
 ) -> u64
-    requires vreg_count <= subst_targets.length
-{
+    requires vreg_count <= subst_targets.length {
     scan_subst(subst_targets, vreg_count, 0u64, 0u64)
 
     machine scan_subst(
@@ -647,8 +630,7 @@ public machine collect_resolved_subst_targets_mask(
         acc_mask: u64
     ) -> u64
         requires limit_count <= targets.length && vreg_index <= limit_count
-        terminates by limit_count - vreg_index
-    {
+        terminates by limit_count - vreg_index {
         transition vreg_index < limit_count {
             false -> acc_mask,
             true -> {
@@ -720,8 +702,7 @@ machine trailing_zeros_u64(
     value: u64
 ) -> u64
     requires value > 0u64
-    ensures result < 64u64
-{
+    ensures result < 64u64 {
     scan(value, 0u64)
 
     machine scan(
@@ -730,8 +711,7 @@ machine trailing_zeros_u64(
     ) -> u64
         requires cur > 0u64 && tz < 64u64
         ensures result < 64u64
-        terminates by 64u64 - tz
-    {
+        terminates by 64u64 - tz {
         transition (cur & 1u64) == 1u64 {
             true -> tz,
             false -> {
@@ -770,8 +750,7 @@ machine find_arm_definition(
     instructions: @[ReturnArmOp],
     target_vreg: u32
 ) -> u64
-    ensures result <= instructions.length
-{
+    ensures result <= instructions.length {
     scan_rev(instructions, instructions.length, target_vreg)
 
     machine scan_rev(
@@ -781,8 +760,7 @@ machine find_arm_definition(
     ) -> u64
         requires remaining <= instructions.length
         ensures result <= instructions.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             true -> {
                 let idx: u64 = remaining - 1u64;
@@ -811,8 +789,7 @@ machine lookup_block_range(
         vreg_id: u32
     ) -> BlockRangeEntry
         requires entry_index <= block_ranges.length
-        terminates by block_ranges.length - entry_index
-    {
+        terminates by block_ranges.length - entry_index {
         transition entry_index < block_ranges.length {
             true -> {
                 let entry: BlockRangeEntry = block_ranges[entry_index];
@@ -944,8 +921,7 @@ public machine return_source_on_path(
         block_ranges: @[BlockRangeEntry]
     ) -> u32
         requires remaining <= instructions.length
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining > 0u64 {
             true -> {
                 let idx: u64 = remaining - 1u64;
@@ -985,8 +961,7 @@ machine vreg_is_select_input_compatible(
         vreg_id: u32
     ) -> bool
         requires idx <= compat.length
-        terminates by compat.length - idx
-    {
+        terminates by compat.length - idx {
         transition idx < compat.length {
             true -> {
                 let row: VregCompatibility = compat[idx];
@@ -1115,8 +1090,7 @@ public machine collect_resolved_subst_targets_slice(
     vreg_count: u64,
     out_is_target: @mutable [bool]
 ) -> bool
-    requires vreg_count <= subst_targets.length
-{
+    requires vreg_count <= subst_targets.length {
     clear_out(out_is_target, 0u64);
     scan_subst(subst_targets, vreg_count, 0u64, out_is_target)
 
@@ -1125,8 +1099,7 @@ public machine collect_resolved_subst_targets_slice(
         i: u64
     )
         requires i <= buf.length
-        terminates by buf.length - i
-    {
+        terminates by buf.length - i {
         transition i < buf.length {
             true -> {
                 buf[i] = false;
@@ -1143,8 +1116,7 @@ public machine collect_resolved_subst_targets_slice(
         out_flags: @mutable [bool]
     ) -> bool
         requires limit_count <= targets.length && vreg_index <= limit_count
-        terminates by limit_count - vreg_index
-    {
+        terminates by limit_count - vreg_index {
         transition vreg_index < limit_count {
             false -> true,
             true -> {

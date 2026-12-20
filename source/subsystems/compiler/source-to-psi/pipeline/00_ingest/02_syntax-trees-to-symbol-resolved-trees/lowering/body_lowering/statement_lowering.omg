@@ -78,8 +78,7 @@ machine scan_evidence_names(
     source_id: u32
 ) -> bool
     requires index <= evidence_name_ids.length
-    terminates by evidence_name_ids.length - index
-{
+    terminates by evidence_name_ids.length - index {
     match index < evidence_name_ids.length {
         false -> false,
         true -> {
@@ -114,8 +113,7 @@ machine classify_proof_outputs_loop(
     evidence_count: u32
 ) -> ProofOutputPlan
     requires index <= entries.length
-    terminates by entries.length - index
-{
+    terminates by entries.length - index {
     match index < entries.length {
         false -> {
             let stmt_count: u32 = match has_runtime_value {
@@ -175,8 +173,7 @@ machine peel_record_schema_loop(
     current: u32,
     remaining: u64
 ) -> bool
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> false,
         false -> {

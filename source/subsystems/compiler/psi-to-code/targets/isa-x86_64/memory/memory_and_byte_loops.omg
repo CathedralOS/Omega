@@ -27,8 +27,7 @@ const JCC_A: u8 = 135u8; // 0x87
 machine i32_le(
     v: i64
 ) -> [u8; 4]
-    requires v >= -2147483648i64 && v <= 2147483647i64
-{
+    requires v >= -2147483648i64 && v <= 2147483647i64 {
     let raw: u32 = match v >= 0i64 {
         true -> v as u32,
         _ -> (4294967296i64 + v) as u32
@@ -39,8 +38,7 @@ machine i32_le(
 machine i8_byte(
     v: i64
 ) -> u8
-    requires v >= -128i64 && v <= 127i64
-{
+    requires v >= -128i64 && v <= 127i64 {
     match v >= 0i64 {
         true -> v as u8,
         _ -> (256i64 + v) as u8
@@ -53,8 +51,7 @@ machine p1(
     b0: u8
 ) -> |sfe|::AppendResult
     requires pos <= out.length
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     match pos < out.length {
         true -> {
             out[pos] = b0;
@@ -71,8 +68,7 @@ machine p2(
     b1: u8
 ) -> |sfe|::AppendResult
     requires pos <= out.length
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     match out.length >= 2u64 && pos <= out.length - 2u64 {
         true -> {
             out[pos] = b0;
@@ -91,8 +87,7 @@ machine p3(
     b2: u8
 ) -> |sfe|::AppendResult
     requires pos <= out.length
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     match out.length >= 3u64 && pos <= out.length - 3u64 {
         true -> {
             out[pos] = b0;
@@ -113,8 +108,7 @@ machine p4(
     b3: u8
 ) -> |sfe|::AppendResult
     requires pos <= out.length
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     match out.length >= 4u64 && pos <= out.length - 4u64 {
         true -> {
             out[pos] = b0;
@@ -133,8 +127,7 @@ machine p_u32(
     v: u32
 ) -> |sfe|::AppendResult
     requires pos <= out.length
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let b: [u8; 4] = |cb|::u32_to_le_bytes(v);
     p4(out, pos, b[0u64], b[1u64], b[2u64], b[3u64])
 }
@@ -145,8 +138,7 @@ machine p_i32(
     v: i64
 ) -> |sfe|::AppendResult
     requires pos <= out.length && v >= -2147483648i64 && v <= 2147483647i64
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let b: [u8; 4] = i32_le(v);
     p4(out, pos, b[0u64], b[1u64], b[2u64], b[3u64])
 }
@@ -162,8 +154,7 @@ public machine encode_ordinary_memory(
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
     requires base < 16u8 && reg < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let valid_w: bool = width == 1u8 || width == 2u8 || width == 4u8 || width == 8u8;
     let address: bool = kind == MEM_ADDRESS_OFFSET && width == 8u8;
     transition {
@@ -227,8 +218,7 @@ public machine encode_ordinary_memory(
     ) -> |sfe|::AppendResult
         requires pos <= out.length && base < 16u8 && reg < 16u8
         ensures result.next_len <= out.length
-        terminates by remaining
-    {
+        terminates by remaining {
         let head: |sfe|::AppendResult = p2(out, pos, |sfe|::rex(true, reg, 0u8, base), 141u8);
         transition {
             !head.ok || head.next_len > out.length -> head,
@@ -252,8 +242,7 @@ public machine encode_compare_mem_i64(
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
     requires reg < 16u8 && base < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let op: u8 = match mem_on_left {
         true -> 57u8,
         _ -> 59u8
@@ -273,8 +262,7 @@ public machine encode_compare_mem_imm(
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
     requires base < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     transition {
         byte_size == 1u8 && imm >= 0i64 && imm <= 255i64 -> {
             let rb: u8 = |sfe|::rex(false, 0u8, 0u8, base);
@@ -335,8 +323,7 @@ public machine encode_add_mem_i64(
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
     requires acc < 16u8 && base < 16u8 && dst < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     transition {
         dst == acc -> {
             let r0: |sfe|::AppendResult = p2(out, 0u64, |sfe|::rex64(dst, 0u8, base), 3u8);
@@ -388,8 +375,7 @@ public machine encode_indexed_memory(
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
     requires base < 16u8 && index < 16u8 && reg < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let w_ok: bool = width == 1u8 || width == 2u8 || width == 4u8 || width == 8u8;
     let s_ok: bool = scale == 1u8 || scale == 2u8 || scale == 4u8 || scale == 8u8;
     let sign_ok: bool = !signed || (!is_store && width != 8u8);
@@ -522,8 +508,7 @@ public machine encode_packed_memory(
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
     requires base < 16u8 && value < 16u8 && scratch < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let w_ok: bool = width == 3u8 || width == 5u8 || width == 6u8 || width == 7u8;
     let reg_ok: bool = scratch != base && scratch != value && (!load || base != value);
     transition w_ok && reg_ok && disp <= 2147483640u32 {
@@ -553,8 +538,7 @@ public machine encode_packed_memory(
     ) -> |sfe|::AppendResult
         requires pos <= out.length && width <= 7u8 && i <= width && base < 16u8 && value < 16u8 && scratch < 16u8 && disp <= 2147483640u32
         ensures result.next_len <= out.length
-        terminates by width - i
-    {
+        terminates by width - i {
         transition i < width {
             true -> {
                 let reg: u8 = match load && i == 0u8 {
@@ -625,8 +609,7 @@ public machine encode_zero_bytes(
     count: u8,
     cursor: u8
 ) -> [u8; 54]
-    requires dst < 16u8 && count < 16u8 && cursor < 16u8
-{
+    requires dst < 16u8 && count < 16u8 && cursor < 16u8 {
     let sib: u8 = ((cursor & 7u8) << 3u8) | (dst & 7u8);
     let c0: u8 = |sfe|::rex64(count, 0u8, cursor);
     let c2: u8 = |sfe|::modrm(3u8, count, cursor);
@@ -695,8 +678,7 @@ public machine encode_copy_bytes(
     cursor: u8,
     tmp: u8
 ) -> [u8; 60]
-    requires src < 16u8 && dst < 16u8 && count < 16u8 && cursor < 16u8 && tmp < 16u8
-{
+    requires src < 16u8 && dst < 16u8 && count < 16u8 && cursor < 16u8 && tmp < 16u8 {
     let src_sib: u8 = ((cursor & 7u8) << 3u8) | (src & 7u8);
     let dst_sib: u8 = ((cursor & 7u8) << 3u8) | (dst & 7u8);
     let c0: u8 = |sfe|::rex64(count, 0u8, cursor);
@@ -777,8 +759,7 @@ public machine encode_compare_byte_sequences(
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
     requires lb < 16u8 && lc < 16u8 && rb < 16u8 && rc < 16u8 && cur < 16u8 && lbyte < 16u8 && rbyte < 16u8 && res < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     transition cur == 4u8 {
         true -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         _ -> {
@@ -970,8 +951,7 @@ machine es_cmp_imm32(
     imm: i32
 ) -> |sfe|::AppendResult
     requires pos <= out.length && reg < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let v: i64 = imm as i64;
     transition v >= -128i64 && v <= 127i64 {
         true -> p4(out, pos, |sfe|::rex64(0u8, 0u8, reg), 131u8, |sfe|::modrm(3u8, 7u8, reg), i8_byte(v)),
@@ -993,8 +973,7 @@ machine es_load_fast(
     kind: u16
 ) -> |sfe|::AppendResult
     requires pos <= out.length && addr < 16u8 && res_reg < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let r0: |sfe|::AppendResult = match kind == 8u16 {
         true -> p2(out, pos, |sfe|::rex64(res_reg, 0u8, addr), 139u8),
         _ -> {
@@ -1038,8 +1017,7 @@ machine es_store_fast(
     width: u8
 ) -> |sfe|::AppendResult
     requires pos <= out.length && addr < 16u8 && val_reg < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let r0: |sfe|::AppendResult = match width == 8u8 {
         true -> p2(out, pos, |sfe|::rex64(val_reg, 0u8, addr), 137u8),
         _ -> {
@@ -1086,8 +1064,7 @@ public machine encode_encoded_scalar_fast_prefix(
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
     requires address < 16u8 && codec < 16u8 && val_reg < 16u8 && scratch < 16u8 && result_reg < 16u8 && slow_len <= 1048576u64
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     mutable done_patches: [u64; 8];
     let r0: |sfe|::AppendResult = |sfe|::append_rr64(out, 0u64, 137u8, codec, scratch);
     transition !r0.ok {
@@ -1122,8 +1099,7 @@ public machine encode_encoded_scalar_fast_prefix(
     ) -> |sfe|::AppendResult
         requires prefix_len <= out.length && slow_len <= 1048576u64 && count <= patches.length && i <= count
         ensures result.next_len <= out.length
-        terminates by count - i
-    {
+        terminates by count - i {
         transition i < count {
             true -> {
                 let p_off: u64 = patches[i];
@@ -1154,8 +1130,7 @@ public machine encode_encoded_scalar_fast_prefix(
         p_idx: u64
     ) -> |sfe|::AppendResult
         requires pos <= out.length && cmp_reg < 16u8 && addr < 16u8 && res_reg < 16u8 && p_idx < patches.length
-        ensures result.next_len <= out.length
-    {
+        ensures result.next_len <= out.length {
         let r0: |sfe|::AppendResult = es_cmp_imm32(out, pos, cmp_reg, cmp_val);
         transition !r0.ok {
             true -> r0,
@@ -1204,8 +1179,7 @@ public machine encode_encoded_scalar_fast_prefix(
         p_idx: u64
     ) -> |sfe|::AppendResult
         requires pos <= out.length && scratch < 16u8 && addr < 16u8 && val_reg < 16u8 && p_idx < patches.length
-        ensures result.next_len <= out.length
-    {
+        ensures result.next_len <= out.length {
         let r0: |sfe|::AppendResult = es_cmp_imm32(out, pos, scratch, width as i32);
         transition !r0.ok {
             true -> r0,
@@ -1254,8 +1228,7 @@ public machine encode_encoded_scalar_fast_prefix(
         patches: @mutable [u64]
     ) -> |sfe|::AppendResult
         requires pos <= out.length && addr < 16u8 && codec < 16u8 && scratch < 16u8 && res_reg < 16u8 && slow_len <= 1048576u64 && patches.length >= 5u64
-        ensures result.next_len <= out.length
-    {
+        ensures result.next_len <= out.length {
         let r0: |sfe|::AppendResult = emit_load_case(out, pos, scratch, 8i32, addr, res_reg, 8u16, patches, 0u64);
         transition !r0.ok {
             true -> r0,
@@ -1297,8 +1270,7 @@ public machine encode_encoded_scalar_fast_prefix(
         patches: @mutable [u64]
     ) -> |sfe|::AppendResult
         requires pos <= out.length && addr < 16u8 && val_reg < 16u8 && scratch < 16u8 && slow_len <= 1048576u64 && patches.length >= 4u64
-        ensures result.next_len <= out.length
-    {
+        ensures result.next_len <= out.length {
         let r0: |sfe|::AppendResult = emit_store_case(out, pos, scratch, addr, val_reg, 8u8, patches, 0u64);
         transition !r0.ok {
             true -> r0,
@@ -1377,8 +1349,7 @@ machine push_scan_step(
     target: u8
 ) -> u64
     requires count <= steps.length
-    ensures result <= steps.length
-{
+    ensures result <= steps.length {
     match count < steps.length {
         true -> {
             steps[count] = ScanStep {
@@ -1406,8 +1377,7 @@ machine push_cmp_br(
     target: u8
 ) -> u64
     requires count <= steps.length
-    ensures result <= steps.length
-{
+    ensures result <= steps.length {
     let c1: u64 = push_scan_step(steps, count, label, SCAN_OP_CMP_IMM8, reg, 0u8, 0u8, imm, 0u8);
     push_scan_step(steps, c1, LBL_NONE, SCAN_OP_JCC, 0u8, 0u8, 0u8, cc, target)
 }
@@ -1425,8 +1395,7 @@ machine push_utf8_cont_group(
     byte_reg: u8
 ) -> u64
     requires count <= steps.length && conts >= 1u8 && conts <= 3u8
-    ensures result <= steps.length
-{
+    ensures result <= steps.length {
     let c0: u64 = push_scan_step(steps, count, lbl, SCAN_OP_LEA8, byte_reg, cur, 0u8, conts, 0u8);
     let c1: u64 = push_scan_step(steps, c0, LBL_NONE, SCAN_OP_CMP64, count_reg, byte_reg, 0u8, 0u8, 0u8);
     let c2: u64 = push_scan_step(steps, c1, LBL_NONE, SCAN_OP_JCC, 0u8, 0u8, 0u8, JCC_AE, LBL_FAIL);
@@ -1447,8 +1416,7 @@ machine push_utf8_cont_group(
     ) -> u64
         requires c <= steps.length && conts <= 3u8 && off >= 1u8 && off <= 4u8
         ensures result <= steps.length
-        terminates by 4u8 - off
-    {
+        terminates by 4u8 - off {
         transition off <= conts {
             true -> {
                 let l: u8 = match off == 1u8 {
@@ -1479,8 +1447,7 @@ public machine encode_scan_byte_sequence(
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
     requires base < 16u8 && count < 16u8 && cur < 16u8 && byte_reg < 16u8 && res < 16u8
-    ensures result.next_len <= out.length
-{
+    ensures result.next_len <= out.length {
     let pred_ok: bool = predicate == PRED_NON_EMPTY || predicate == PRED_NO_NUL || predicate == PRED_ASCII_ONLY || predicate == PRED_VALID_UTF8;
     transition pred_ok && cur != 4u8 && byte_reg != 4u8 {
         true -> {
@@ -1581,8 +1548,7 @@ public machine encode_scan_byte_sequence(
             && p_count <= p_targets.length
             && i <= p_count
         ensures result.next_len <= out.length
-        terminates by p_count - i
-    {
+        terminates by p_count - i {
         transition i < p_count {
             true -> {
                 let p_off: u64 = p_offs[i];
@@ -1625,8 +1591,7 @@ public machine encode_scan_byte_sequence(
             && p_count <= p_offs.length
             && p_count <= p_targets.length
         ensures result.next_len <= out.length
-        terminates by steps.length - idx
-    {
+        terminates by steps.length - idx {
         transition idx < steps.length {
             true -> {
                 let st: ScanStep = steps[idx];

@@ -10,8 +10,7 @@ public data ReviewContextTestFn = machine() crashes? Trap reaches none;
 
 public machine run_review_context_test<const Test: ReviewContextTestFn>()
     crashes? Trap
-    reaches none
-{
+    reaches none {
     Test();
 }
 
@@ -19,28 +18,26 @@ machine require_true(
     cond: bool
 )
     crashes? Trap
-    reaches none
-{
+    reaches none {
     transition cond {
         true -> pass(),
         _ -> fail()
     }
+
     machine pass()
-        reaches none
-    {
+        reaches none {
     }
+
     machine fail()
         crashes? Trap
-        reaches none
-    {
+        reaches none {
         crash Trap;
     }
 }
 
 machine make_valid_context_input(
 ) -> |rc|::ReviewContextInput
-    reaches none
-{
+    reaches none {
     mutable inp: |rc|::ReviewContextInput;
     inp.target_profile = 1;
 
@@ -121,8 +118,7 @@ machine make_valid_context_input(
 public machine test_build_and_settlements()
     satisfies ReviewContextTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     // 1. Valid construction + lookups (unsorted inputs sorted & indexed)
     let valid: |rc|::ReviewContextInput = make_valid_context_input();
     let ctx: |rc|::ReviewContext = |rc|::build_review_context(@valid);
@@ -195,8 +191,7 @@ public machine test_build_and_settlements()
 public machine test_queries_and_roles()
     satisfies ReviewContextTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     let valid: |rc|::ReviewContextInput = make_valid_context_input();
     let ctx: |rc|::ReviewContext = |rc|::build_review_context(@valid);
     require_true(ctx.status == |rc|::RC_OK);
@@ -340,8 +335,7 @@ machine fill_unbounded_review_tables(
     index: u64
 )
     requires index <= 24 && bounds.length >= 24 && mechs.length >= 24 && settlements.length >= 24 && comps.length >= 20 && cands.length >= 20
-    terminates by 24 - index
-{
+    terminates by 24 - index {
     transition index < 24 {
         true -> {
             // Insert in reverse boundary_id order (124..101) to exercise heapsort past 16.
@@ -387,8 +381,7 @@ machine fill_unbounded_review_tables(
 public machine test_unbounded_review_context_slices()
     satisfies ReviewContextTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     mutable bounds_in: [|rc|::BoundaryRow; 24];
     mutable mechs_in: [|rc|::MechanismInputRow; 24];
     mutable settlements: [|rc|::SettlementInputRow; 24];
@@ -510,8 +503,7 @@ machine fill_strict_and_unsorted_indexed_tables(
     index: u64
 )
     requires index <= 32 && bounds.length >= 32 && mechs.length >= 32 && settlements.length >= 24 && comps.length >= 32 && cands.length >= 32
-    terminates by 32 - index
-{
+    terminates by 32 - index {
     transition index < 32 {
         true -> {
             // Strictly ascending boundaries (id and identity) -> zero-scratch fast path.
@@ -574,8 +566,7 @@ machine fill_primitive_lifecycle_plans(
     index: u64
 )
     requires index <= 36 && plans.length >= 36
-    terminates by 36 - index
-{
+    terminates by 36 - index {
     transition index < 36 {
         true -> {
             // Every 3rd row is non-primitive (12 skipped -> 24 active primitives),
@@ -596,8 +587,7 @@ machine fill_primitive_lifecycle_plans(
 public machine test_indexed_queries_zero_scratch_and_primitive_lifecycles()
     satisfies ReviewContextTests::run
     crashes? Trap
-    reaches none
-{
+    reaches none {
     mutable bounds_in: [|rc|::BoundaryRow; 32];
     mutable mechs_in: [|rc|::MechanismInputRow; 32];
     mutable settlements: [|rc|::SettlementInputRow; 24];

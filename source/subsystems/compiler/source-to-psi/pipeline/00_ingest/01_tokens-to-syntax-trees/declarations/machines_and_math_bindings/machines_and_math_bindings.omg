@@ -106,8 +106,7 @@ public machine opens_dependent_arrow_binder_prefix(
     tokens: @[u32],
     start_index: u64
 ) -> bool
-    requires start_index <= tokens.length
-{
+    requires start_index <= tokens.length {
     let token_count: u64 = tokens.length;
     transition start_index < token_count {
         false -> false,
@@ -175,8 +174,7 @@ public machine classify_arrow_domain_head(
     tokens: @[u32],
     start_index: u64
 ) -> u32
-    requires start_index <= tokens.length
-{
+    requires start_index <= tokens.length {
     let token_count: u64 = tokens.length;
     transition start_index < token_count {
         false -> ARROW_DOMAIN_ORDINARY,
@@ -230,8 +228,7 @@ public machine machines_math_parse_clauses(
     page: @mutable |syntax|::ClausePage,
     table: @mutable |trees|::SyntaxTreeTables
 ) -> |clauses|::Result
-    crashes? Trap
-{
+    crashes? Trap {
     mutable stack: |refs|::Stack;
     |clauses|::parse_machine_clauses(source, stream, cursor, declaration, owner, page, table, @mutable stack)
 }
@@ -286,8 +283,7 @@ public machine machines_math_parse_machine_prefix(
     members: @mutable [|ids|::Identifier],
     used: u32
 ) -> |machines|::MachineResult
-    crashes? Trap
-{
+    crashes? Trap {
     mutable stack: |refs|::Stack;
     mutable seq_stack: |body|::SequenceStack;
     |machines|::parse_machine_prefix(

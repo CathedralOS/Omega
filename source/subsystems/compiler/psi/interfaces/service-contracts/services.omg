@@ -30,8 +30,7 @@ machine find_service_step(
 ) -> u64
     requires service_index <= len
     requires len <= services.length
-    terminates by len - service_index
-{
+    terminates by len - service_index {
     transition service_index == len {
         true -> NOT_FOUND,
         false -> {
@@ -48,8 +47,7 @@ public machine find_service(
     len: u64,
     id: u64
 ) -> u64
-    requires len <= services.length
-{
+    requires len <= services.length {
     let first: u64 = find_service_step(services, 0u64, len, id);
     transition first < len {
         false -> NOT_FOUND,
@@ -68,8 +66,7 @@ public machine service_has_unique_declaration(
     len: u64,
     id: u64
 ) -> bool
-    requires len <= services.length
-{
+    requires len <= services.length {
     let first: u64 = find_service_step(services, 0u64, len, id);
     transition first < len {
         false -> false,

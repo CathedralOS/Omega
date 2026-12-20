@@ -51,8 +51,7 @@ machine push_selected(
     inst: |bnd|::RvSelectedInst
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     transition count < out.length {
         true -> {
             out[count] = inst;
@@ -119,8 +118,7 @@ machine count_non_identity_loop(
 ) -> u64
     requires count <= bindings.length && idx <= count && acc <= idx
     ensures result <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx >= count {
         true -> acc,
         _ -> {
@@ -140,8 +138,7 @@ machine find_first_non_identity_loop(
     count: u64
 ) -> RvScalarEdgeBinding
     requires count <= bindings.length && idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx >= count {
         true -> RvScalarEdgeBinding { parameter_id: 0u64, argument_id: 0u64, is_float: false },
         _ -> {
@@ -165,8 +162,7 @@ machine stage_store_loop(
 ) -> u64
     requires out_count <= out.length && count <= bindings.length && idx <= count && stage_pos <= idx && base_slot <= 1073741824u64 && count <= 1073741824u64
     ensures result <= out.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx >= count {
         true -> out_count,
         _ -> {
@@ -202,8 +198,7 @@ machine stage_load_loop(
 ) -> u64
     requires out_count <= out.length && count <= bindings.length && idx <= count && stage_pos <= idx && base_slot <= 1073741824u64 && count <= 1073741824u64
     ensures result <= out.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     transition idx >= count {
         true -> out_count,
         _ -> {
@@ -242,8 +237,7 @@ public machine rv_select_scalar_edge_into(
     base_stage_slot: u64
 ) -> RvEdgeEmitResult
     requires count <= out.length && binding_count <= bindings.length && binding_count <= 1073741824u64 && base_stage_slot <= 1073741824u64
-    ensures result.emitted_count <= out.length
-{
+    ensures result.emitted_count <= out.length {
     let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
     let non_id: u64 = count_non_identity_loop(bindings, 0u64, binding_count, 0u64);
     transition non_id == 0u64 {
@@ -308,8 +302,7 @@ public machine rv_select_conditional_into(
         && true_count <= 1073741824u64
         && false_count <= 1073741824u64
         && base_stage_slot <= 1073741824u64
-    ensures result.emitted_count <= out.length
-{
+    ensures result.emitted_count <= out.length {
     let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
     transition false_count == 0u64 {
         true -> {
@@ -364,8 +357,7 @@ public machine rv_select_hosted_write_byte_into(
     source_reg: |bnd|::RvRegSpec
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
     let sp: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_SP);
     let a0: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_A0);
@@ -389,8 +381,7 @@ public machine rv_select_hosted_exit_into(
     code_reg: |bnd|::RvRegSpec
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length
-{
+    ensures result <= out.length {
     let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
     let a0: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_A0);
     let a7: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_A7);

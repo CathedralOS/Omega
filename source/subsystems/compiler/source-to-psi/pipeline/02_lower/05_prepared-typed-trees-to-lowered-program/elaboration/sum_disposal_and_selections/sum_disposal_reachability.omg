@@ -84,8 +84,7 @@ public machine propagate_case_cleanup_types(
         parent_masks: @mutable [u64]
     ) -> bool
         requires type_count <= 64u64 && type_count <= parent_masks.length
-        terminates by remaining_count
-    {
+        terminates by remaining_count {
         transition remaining_count == 0u64 || field_offset >= fields.length {
             true -> false,
             false -> {
@@ -119,8 +118,7 @@ public machine propagate_case_cleanup_types(
         parent_masks: @mutable [u64]
     )
         requires types.length <= 64u64 && types.length <= type_flags.length && types.length <= parent_masks.length && parent_slot <= types.length
-        terminates by types.length - parent_slot
-    {
+        terminates by types.length - parent_slot {
         transition parent_slot < types.length {
             false -> {},
             true -> {
@@ -180,8 +178,7 @@ public machine propagate_case_cleanup_types(
     ) -> u64
         requires type_count <= 64u64 && type_count <= type_flags.length && slot_index <= type_count && seed_count <= 64u64 && worklist.length >= 64u64
         ensures result <= 64u64
-        terminates by type_count - slot_index
-    {
+        terminates by type_count - slot_index {
         transition slot_index < type_count {
             false -> seed_count,
             true -> {
@@ -207,8 +204,7 @@ public machine propagate_case_cleanup_types(
     ) -> u64
         requires type_count <= 64u64 && type_count <= type_flags.length && parent_slot <= type_count && tail_index <= 64u64 && worklist.length >= 64u64
         ensures result <= 64u64
-        terminates by type_count - parent_slot
-    {
+        terminates by type_count - parent_slot {
         transition parent_slot < type_count {
             false -> tail_index,
             true -> {
@@ -240,8 +236,7 @@ public machine propagate_case_cleanup_types(
             && head_index <= 64u64
             && tail_index <= 64u64
             && worklist.length >= 64u64
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition remaining_steps > 0u64 && head_index < tail_index && head_index < 64u64 {
             false -> {},
             true -> {
@@ -263,8 +258,7 @@ public machine propagate_case_cleanup_types(
         saw_seed: bool
     ) -> u32
         requires type_index <= types.length
-        terminates by types.length - type_index
-    {
+        terminates by types.length - type_index {
         transition type_index >= types.length || type_index >= type_flags.length {
             true ->
                 match type_index < types.length {
@@ -314,8 +308,7 @@ public machine propagate_case_cleanup_types(
         field_offset: u64,
         remaining_count: u64
     ) -> bool
-        terminates by remaining_count
-    {
+        terminates by remaining_count {
         transition remaining_count == 0u64 || field_offset >= fields.length {
             true -> false,
             false -> {
@@ -337,8 +330,7 @@ public machine propagate_case_cleanup_types(
         changed: bool
     ) -> bool
         requires type_index <= types.length
-        terminates by types.length - type_index
-    {
+        terminates by types.length - type_index {
         transition type_index >= types.length || type_index >= type_flags.length {
             true -> changed,
             false ->
@@ -369,8 +361,7 @@ public machine propagate_case_cleanup_types(
         type_flags: @mutable [bool],
         remaining_rounds: u64
     )
-        terminates by remaining_rounds
-    {
+        terminates by remaining_rounds {
         transition remaining_rounds == 0u64 {
             true -> {},
             false -> {
@@ -464,8 +455,7 @@ public machine propagate_case_cleanup_types_csr(
         saw_seed: bool
     ) -> u32
         requires ts.length <= flags.length && idx <= ts.length
-        terminates by ts.length - idx
-    {
+        terminates by ts.length - idx {
         transition idx == ts.length {
             true ->
                 match saw_seed {
@@ -494,8 +484,7 @@ public machine propagate_case_cleanup_types_csr(
         field_offset: u64,
         rem: u64
     ) -> bool
-        terminates by rem
-    {
+        terminates by rem {
         transition rem == 0u64 || field_offset >= fs.length {
             true -> false,
             false -> {
@@ -519,8 +508,7 @@ public machine propagate_case_cleanup_types_csr(
         parent_slot: u64
     )
         requires ts.length <= flags.length && parent_slot <= ts.length
-        terminates by ts.length - parent_slot
-    {
+        terminates by ts.length - parent_slot {
         transition parent_slot == ts.length {
             true -> {},
             false -> {
@@ -529,8 +517,7 @@ public machine propagate_case_cleanup_types_csr(
                     false -> {
                         let decl: StructuralTypeSummary = ts[parent_slot];
                         let miss_field: bool = field_span_has_missing_child(fs, ts.length, decl.field_start as u64, decl.field_count as u64);
-                        let miss_array: bool = decl.shape_kind == SHAPE_FIXED_ARRAY
-                            && (decl.array_element_type == 0u32 || ((decl.array_element_type - 1u32) as u64) >= ts.length);
+                        let miss_array: bool = decl.shape_kind == SHAPE_FIXED_ARRAY && (decl.array_element_type == 0u32 || ((decl.array_element_type - 1u32) as u64) >= ts.length);
                         match miss_field || miss_array {
                             true -> {
                                 flags[parent_slot] = true;
@@ -550,8 +537,7 @@ public machine propagate_case_cleanup_types_csr(
         i: u64
     )
         requires count <= buf.length && i <= count
-        terminates by count - i
-    {
+        terminates by count - i {
         transition i < count {
             false -> {},
             true -> {
@@ -571,8 +557,7 @@ public machine propagate_case_cleanup_types_csr(
         cap: u64
     ) -> u64
         requires type_count <= deg.length
-        terminates by rem
-    {
+        terminates by rem {
         transition rem == 0u64 || field_offset >= fs.length || total > cap {
             true -> total,
             false -> {
@@ -614,8 +599,7 @@ public machine propagate_case_cleanup_types_csr(
         cap: u64
     ) -> u64
         requires ts.length <= flags.length && ts.length <= deg.length && parent_slot <= ts.length
-        terminates by ts.length - parent_slot
-    {
+        terminates by ts.length - parent_slot {
         transition parent_slot == ts.length || total > cap {
             true -> total,
             false ->
@@ -662,8 +646,7 @@ public machine propagate_case_cleanup_types_csr(
         cap: u64
     ) -> bool
         requires type_count < offs.length && type_count <= cur.length && idx <= type_count && running <= cap
-        terminates by type_count - idx
-    {
+        terminates by type_count - idx {
         transition idx == type_count {
             true -> {
                 offs[type_count] = running;
@@ -691,8 +674,7 @@ public machine propagate_case_cleanup_types_csr(
         rem: u64
     )
         requires type_count <= cur.length
-        terminates by rem
-    {
+        terminates by rem {
         transition rem == 0u64 || field_offset >= fs.length {
             true -> {},
             false -> {
@@ -730,8 +712,7 @@ public machine propagate_case_cleanup_types_csr(
         parent_slot: u64
     )
         requires ts.length <= flags.length && ts.length <= cur.length && parent_slot <= ts.length
-        terminates by ts.length - parent_slot
-    {
+        terminates by ts.length - parent_slot {
         transition parent_slot == ts.length {
             true -> {},
             false -> {
@@ -775,8 +756,7 @@ public machine propagate_case_cleanup_types_csr(
     ) -> u64
         requires type_count <= flags.length && type_count <= wl.length && idx <= type_count && tail <= type_count
         ensures result <= type_count
-        terminates by type_count - idx
-    {
+        terminates by type_count - idx {
         transition idx == type_count {
             true -> tail,
             false -> {
@@ -804,8 +784,7 @@ public machine propagate_case_cleanup_types_csr(
         requires edge_end <= targets.length && edge_idx <= edge_end
         requires type_count <= flags.length && type_count <= wl.length && tail <= type_count
         ensures result <= type_count
-        terminates by edge_end - edge_idx
-    {
+        terminates by edge_end - edge_idx {
         transition edge_idx == edge_end {
             true -> tail,
             false -> {
@@ -839,8 +818,7 @@ public machine propagate_case_cleanup_types_csr(
     )
         requires type_count < offs.length && type_count <= flags.length && type_count <= wl.length
         requires head <= type_count && tail <= type_count
-        terminates by remaining_steps
-    {
+        terminates by remaining_steps {
         transition remaining_steps == 0u64 || head >= tail {
             true -> {},
             false -> {
@@ -885,8 +863,7 @@ public machine mark_eligible_machines(
         flag_index: u64
     )
         requires flag_index <= eligible_flags.length
-        terminates by eligible_flags.length - flag_index
-    {
+        terminates by eligible_flags.length - flag_index {
         transition flag_index == eligible_flags.length {
             true -> {},
             false -> {
@@ -902,8 +879,7 @@ public machine mark_eligible_machines(
         place_offset: u64,
         remaining_count: u64
     ) -> bool
-        terminates by remaining_count
-    {
+        terminates by remaining_count {
         transition remaining_count == 0u64 || place_offset >= place_types.length {
             true -> false,
             false -> {
@@ -953,8 +929,7 @@ public machine mark_eligible_machines(
         any_eligible: bool
     ) -> bool
         requires allowed_index <= allowed_machine_slots.length
-        terminates by allowed_machine_slots.length - allowed_index
-    {
+        terminates by allowed_machine_slots.length - allowed_index {
         transition allowed_index == allowed_machine_slots.length {
             true -> any_eligible,
             false -> {
@@ -1014,8 +989,7 @@ public machine mark_eligible_machines(
         any_eligible: bool
     ) -> bool
         requires machine_index <= machines.length
-        terminates by machines.length - machine_index
-    {
+        terminates by machines.length - machine_index {
         transition machine_index >= machines.length || machine_index >= eligible_flags.length {
             true -> any_eligible,
             false -> {

@@ -111,8 +111,7 @@ machine validate_telescope_loop(
     idx: u64
 ) -> u8
     requires idx <= kinds.length
-    terminates by kinds.length - idx
-{
+    terminates by kinds.length - idx {
     match idx < kinds.length && idx < params.length {
         false -> CR_OK,
         true -> {
@@ -146,8 +145,7 @@ machine row_contains_service(
     span: u64
 ) -> bool
     requires start <= row.length && span <= row.length - start
-    terminates by span
-{
+    terminates by span {
     transition span == 0u64 {
         true -> false,
         false -> {
@@ -174,8 +172,7 @@ machine parents_present(
     position: u64
 ) -> bool
     requires position <= parents.length
-    terminates by parents.length - position
-{
+    terminates by parents.length - position {
     transition {
         position == parents.length -> true,
         !row_contains_service(row, parents[position], 0u64, row.length) -> false,
@@ -205,8 +202,7 @@ machine row_ordered(
     remaining: u64
 ) -> bool
     requires remaining <= row.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining < 2u64 -> true,
         row[remaining - 2u64] >= row[remaining - 1u64] -> false,
@@ -219,8 +215,7 @@ machine declarations_ordered(
     remaining: u64
 ) -> bool
     requires remaining <= services.length
-    terminates by remaining
-{
+    terminates by remaining {
     transition {
         remaining < 2u64 -> true,
         services[remaining - 2u64].id >= services[remaining - 1u64].id -> false,
@@ -234,8 +229,7 @@ machine find_service(
     position: u64
 ) -> LookupU64
     requires position <= services.length
-    terminates by services.length - position
-{
+    terminates by services.length - position {
     transition {
         position == services.length -> LookupU64 { .. },
         services[position].id == target -> LookupU64 { found: true, value: position },
@@ -249,8 +243,7 @@ machine declarations_unique(
     position: u64
 ) -> bool
     requires position <= services.length
-    terminates by services.length - position
-{
+    terminates by services.length - position {
     transition {
         position == services.length -> true,
         find_service(services, services[position].id, position + 1u64).found -> false,
@@ -268,8 +261,7 @@ machine check_service_membership(
     position: u64
 ) -> u8
     requires start <= services.length && position <= row.length
-    terminates by row.length - position
-{
+    terminates by row.length - position {
     transition position == row.length {
         true -> CR_OK,
         false -> {
@@ -345,8 +337,7 @@ machine evaluate_reach_union_loop(
     services: u64
 ) -> ReachUnionResult
     requires position <= dependencies.length
-    terminates by dependencies.length - position
-{
+    terminates by dependencies.length - position {
     transition position == dependencies.length {
         true -> ReachUnionResult { status: CR_OK, union_mask: services },
         false -> {
@@ -395,8 +386,7 @@ machine is_formal_value_loop(
     idx: u64
 ) -> bool
     requires idx <= formals.length
-    terminates by formals.length - idx
-{
+    terminates by formals.length - idx {
     match idx < formals.length {
         false -> false,
         true ->
@@ -439,8 +429,7 @@ machine clear_trace_param_marks(
 )
     requires mark_cursor <= param_count
     requires param_count <= param_marks.length
-    terminates by param_count - mark_cursor
-{
+    terminates by param_count - mark_cursor {
     transition mark_cursor == param_count {
         true -> {},
         false -> {
@@ -456,8 +445,7 @@ machine find_in_block_params_loop(
     param_cursor: u64
 ) -> LookupU64
     requires param_cursor <= params.length
-    terminates by params.length - param_cursor
-{
+    terminates by params.length - param_cursor {
     match param_cursor < params.length {
         false -> LookupU64 { found: false, value: 0u64 },
         true ->
@@ -477,8 +465,7 @@ machine find_block_param_loop(
     requires block_cursor <=
     blocks.length
     terminates by
-    blocks.length - block_cursor
-{
+    blocks.length - block_cursor {
     match block_cursor < blocks.length {
         false -> BlockParamHit {
                 found: false,
@@ -539,8 +526,7 @@ machine trace_received_dfs(
     requires return_phase <= 1u64
     requires remaining_edges <= MAX_UNBOUNDED_TRACE_EDGES
     requires remaining_pushes <= MAX_UNBOUNDED_TRACE_PUSHES
-    terminates by 4294967296u64 * remaining_pushes + 4u64 * remaining_edges + 2u64 * stack_depth + return_phase
-{
+    terminates by 4294967296u64 * remaining_pushes + 4u64 * remaining_edges + 2u64 * stack_depth + return_phase {
     transition stack_depth == 0u64 {
         true -> LookupU64 { found: has_origin, value: origin_val },
         false -> {
@@ -906,8 +892,7 @@ machine check_ext_args_loop_with_scratch(
     param_heights: @mutable [u64]
 ) -> bool
     requires arg_cursor <= ext_slice.length
-    terminates by ext_slice.length - arg_cursor
-{
+    terminates by ext_slice.length - arg_cursor {
     match arg_cursor < ext_slice.length {
         false -> true,
         true ->
@@ -963,8 +948,7 @@ machine validate_ext_blocks_loop_with_scratch(
     requires block_cursor <=
     blocks.length
     terminates by
-    blocks.length - block_cursor
-{
+    blocks.length - block_cursor {
     match block_cursor < blocks.length {
         false -> EXT_OK,
         true -> {

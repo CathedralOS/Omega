@@ -27,8 +27,7 @@ public machine advisory_key_equal(
     left: AdvisoryKey,
     right: AdvisoryKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     left.path_rank == right.path_rank && left.byte_offset == right.byte_offset && left.source_rank == right.source_rank
 }
 
@@ -36,8 +35,7 @@ public machine advisory_key_less(
     left: AdvisoryKey,
     right: AdvisoryKey
 ) -> bool
-    reaches none
-{
+    reaches none {
     match left.path_rank != right.path_rank {
         true -> left.path_rank < right.path_rank,
         _ ->
@@ -55,8 +53,7 @@ public machine find_insert_slot(
 ) -> u64
     reaches none
     requires entry_count <= entries.length
-    ensures result <= entry_count
-{
+    ensures result <= entry_count {
     walk(entries, entry_count, 0u64, entry_count, target_key)
 
     machine walk(
@@ -71,8 +68,7 @@ public machine find_insert_slot(
         requires high_index <= max_bound
         requires low_index <= high_index
         ensures result <= max_bound
-        terminates by high_index - low_index
-    {
+        terminates by high_index - low_index {
         match low_index == high_index {
             true -> low_index,
             false -> {
@@ -104,8 +100,7 @@ machine shift_entries_right(
     reaches none
     requires insert_index <= write_index
     requires write_index < entries.length
-    terminates by write_index - insert_index
-{
+    terminates by write_index - insert_index {
     transition write_index > insert_index {
         false -> {},
         true -> {
@@ -125,8 +120,7 @@ public machine upsert_sorted_ref(
 ) -> AdvisoryUpdate
     reaches none
     requires entry_count <= entries.length
-    ensures result.next_entry_count <= entries.length
-{
+    ensures result.next_entry_count <= entries.length {
     let slot_index: u64 = match entry_count == 0 || advisory_key_less(entries[entry_count - 1].key, key) {
         true -> entry_count,
         false -> find_insert_slot(@entries[..], entry_count, key)
@@ -161,8 +155,7 @@ public machine merge_sorted_advisories(
 ) -> AdvisoryUpdate
     reaches none
     requires count <= destination.length
-    ensures result.next_entry_count <= destination.length
-{
+    ensures result.next_entry_count <= destination.length {
     let plan: AdvisoryUpdate = measure(@destination[0..count], 0, incoming, 0, count, destination.length);
     transition !plan.accepted || plan.next_entry_count > destination.length {
         true -> AdvisoryUpdate { next_entry_count: count, .. },
@@ -181,8 +174,7 @@ public machine merge_sorted_advisories(
         capacity: u64
     ) -> AdvisoryUpdate
         requires start <= existing.length, index <= incoming.length, count <= capacity
-        terminates by incoming.length - index
-    {
+        terminates by incoming.length - index {
         transition {
             index == incoming.length -> AdvisoryUpdate { accepted: true, next_entry_count: count },
             index > 0 && !advisory_key_less(incoming[index - 1].key, incoming[index].key) -> AdvisoryUpdate { .. },
@@ -205,8 +197,7 @@ public machine merge_sorted_advisories(
     ) -> u64
         requires index <= existing.length
         ensures result <= existing.length
-        terminates by existing.length - index
-    {
+        terminates by existing.length - index {
         transition index < existing.length && advisory_key_less(existing[index].key, key) {
             true -> advance(existing, index + 1, key),
             false -> index
@@ -221,8 +212,7 @@ public machine merge_sorted_advisories(
         write: u64
     )
         requires left <= destination.length, right <= incoming.length, write <= destination.length
-        terminates by write
-    {
+        terminates by write {
         transition {
             right == 0 || write == 0 -> {},
             _ -> {
@@ -264,8 +254,7 @@ public machine classify_declaration_usage_role(
     is_provider_defaults: bool,
     is_trackable_kind: bool
 ) -> u8
-    reaches none
-{
+    reaches none {
     match !is_valid_authored || !in_subject {
         true -> DECLARATION_ROLE_SKIP,
         _ ->
@@ -284,8 +273,7 @@ machine sorted_contains_u64(
     sorted_values: @[u64],
     target_value: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     walk(sorted_values, 0u64, sorted_values.length, target_value)
 
     machine walk(
@@ -297,8 +285,7 @@ machine sorted_contains_u64(
         reaches none
         requires high_index <= sorted_values.length
         requires low_index <= high_index
-        terminates by high_index - low_index
-    {
+        terminates by high_index - low_index {
         match low_index == high_index {
             true -> false,
             false -> {
@@ -336,8 +323,7 @@ public machine filter_uncompiled_deferred_spans(
 ) -> u64
     reaches none
     requires deferred_count <= deferred_spans.length
-    ensures result <= deferred_count
-{
+    ensures result <= deferred_count {
     walk(deferred_spans, deferred_count, complete_spans, 0u64, 0u64)
 
     machine walk(
@@ -352,8 +338,7 @@ public machine filter_uncompiled_deferred_spans(
         requires write_count <= read_index
         requires read_index <= deferred_count
         ensures result <= deferred_count
-        terminates by deferred_count - read_index
-    {
+        terminates by deferred_count - read_index {
         transition read_index < deferred_count {
             false -> write_count,
             true -> {
@@ -377,8 +362,7 @@ public machine count_unsatisfied_warnings(
 ) -> u64
     reaches none
     requires entry_count <= entries.length
-    ensures result <= entry_count
-{
+    ensures result <= entry_count {
     walk(entries, entry_count, 0u64, 0u64)
 
     machine walk(
@@ -392,8 +376,7 @@ public machine count_unsatisfied_warnings(
         requires entry_index <= entry_count
         requires warning_count <= entry_index
         ensures result <= entry_count
-        terminates by entry_count - entry_index
-    {
+        terminates by entry_count - entry_index {
         transition entry_index < entry_count {
             false -> warning_count,
             true -> {

@@ -55,8 +55,7 @@ public machine resident_access_admitted(
     source_access: |caps|::StructuralAccess,
     requested_access: |caps|::StructuralAccess
 ) -> bool
-    reaches none
-{
+    reaches none {
     |caps|::is_reading_borrow(source_access) && |caps|::is_reading_borrow(requested_access) && |caps|::access_admits(requested_access, source_access)
 }
 
@@ -66,8 +65,7 @@ public machine validate_resident_owner_fields(
     length: u64,
     fields: @[ResidentFieldSpec]
 ) -> u8
-    reaches none
-{
+    reaches none {
     transition {
         owner.id == 0u64 || !owner.is_record -> RESIDENT_STATUS_NOT_RECORD,
         !owner.owns_linear_claim || base == 0u64 || length == 0u64 || base == length -> RESIDENT_STATUS_LOST_LINEAR_OR_DISTINCT_FIELDS,
@@ -83,8 +81,7 @@ public machine validate_resident_owner_fields(
     ) -> u8
         reaches none
         requires index <= fields.length
-        terminates by fields.length - index
-    {
+        terminates by fields.length - index {
         transition index < fields.length {
             false -> RESIDENT_STATUS_INVALID_FIELD_TYPES,
             true -> {
@@ -110,8 +107,7 @@ machine valid_domain_roles(
     granted: u64,
     resident: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     transition {
         granted == 0u64 || resident == 0u64 || granted == resident -> false,
         _ -> walk(domains, 0u64, carrier, granted, resident)
@@ -126,8 +122,7 @@ machine valid_domain_roles(
     ) -> bool
         reaches none
         requires index <= domains.length
-        terminates by domains.length - index
-    {
+        terminates by domains.length - index {
         transition index < domains.length {
             false -> false,
             true -> {
@@ -149,8 +144,7 @@ public machine select_unique_access_view_plan(
     plan_carriers: @[u64],
     referent: u64
 ) -> u64
-    reaches none
-{
+    reaches none {
     transition {
         referent == 0u64 -> 0u64,
         _ -> walk(plan_carriers, referent, 0u64, 0u64)
@@ -164,8 +158,7 @@ public machine select_unique_access_view_plan(
     ) -> u64
         reaches none
         requires index <= plan_carriers.length
-        terminates by plan_carriers.length - index
-    {
+        terminates by plan_carriers.length - index {
         transition index < plan_carriers.length {
             false -> plan_handle,
             true -> {
@@ -188,8 +181,7 @@ public machine resident_reference_plan(
     domains: @[ResidentDomainRow],
     plan_carriers: @[u64]
 ) -> ResidentPlanValidationOutcome
-    reaches none
-{
+    reaches none {
     let geometry: u8 = validate_resident_owner_fields(owner, resident.base, resident.length, fields);
     transition {
         geometry != RESIDENT_STATUS_OK -> reject(geometry),
@@ -208,8 +200,7 @@ public machine resident_reference_plan(
     machine reject(
         status: u8
     ) -> ResidentPlanValidationOutcome
-        reaches none
-    {
+        reaches none {
         ResidentPlanValidationOutcome { plan_handle: 0u64, status: status }
     }
 }

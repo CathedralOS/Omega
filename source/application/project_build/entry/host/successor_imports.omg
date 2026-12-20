@@ -60,8 +60,7 @@ machine lookup(
     selected: Selection
 ) -> Selection
     requires index <= rows.length
-    terminates by rows.length - index
-{
+    terminates by rows.length - index {
     transition index == rows.length {
         true -> selected,
         false -> {

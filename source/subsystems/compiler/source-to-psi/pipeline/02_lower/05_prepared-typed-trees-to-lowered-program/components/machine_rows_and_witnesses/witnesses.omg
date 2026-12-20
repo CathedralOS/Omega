@@ -208,8 +208,7 @@ machine find_req_header_loop(
     source_scope_hash: u64
 ) -> u64
     requires idx <= headers.length
-    terminates by headers.length - idx
-{
+    terminates by headers.length - idx {
     match idx >= headers.length {
         true -> 0u64,
         false -> {

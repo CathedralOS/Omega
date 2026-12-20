@@ -14,8 +14,7 @@ use {compiler_build_manifest_planner}/manifest_planner.omg;
 public machine classify_refusal_outcome(
     diagnostics: @[|outcome|::DiagnosticRecord]
 ) -> |outcome|::CompilerRequestOutcome
-    reaches none
-{
+    reaches none {
     |outcome|::outcome_of_refusal(diagnostics)
 }
 
@@ -23,16 +22,14 @@ public machine classify_stage_validation_outcome(
     error_kind: u8,
     diagnostics: @[|outcome|::DiagnosticRecord]
 ) -> |outcome|::CompilerRequestOutcome
-    reaches none
-{
+    reaches none {
     |outcome|::outcome_of_stage_validation(error_kind, diagnostics)
 }
 
 public machine halt_value_of_outcome(
     request_outcome: |outcome|::CompilerRequestOutcome
 ) -> u8
-    reaches none
-{
+    reaches none {
     |outcome|::outcome_halt_value(request_outcome)
 }
 
@@ -41,8 +38,7 @@ public machine verify_provider_grants_for_target(
     authored: @[|consent|::RootProviderGrantRow],
     target_profile_id: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     |consent|::verify_selected_provider_grants(selected, authored, target_profile_id)
 }
 
@@ -52,8 +48,7 @@ public machine resolve_reviewed_service_declaration(
     binding: |consent|::AcceptedSemanticBinding,
     binding_text_pool: @[u8]
 ) -> |consent|::ReviewedServiceDeclarationResult
-    reaches none
-{
+    reaches none {
     |consent|::reviewed_service_declaration_from(candidates, candidate_text_pool, binding, binding_text_pool)
 }
 
@@ -75,8 +70,7 @@ public machine compare_runtime_consent_lock(
     service_declarations: @[|consent|::RuntimeServiceDeclarationRecord],
     declaration_text_pool: @[u8]
 ) -> |consent|::ConsentComparisonResult
-    reaches none
-{
+    reaches none {
     |consent|::compare_runtime_consent(
         accepted,
         accepted_text_pool,
@@ -107,8 +101,7 @@ public machine admit_deployment_target_name(
 public machine evaluate_consent_policy_decision(
     decision: |facade|::RuntimeConsentDecision
 ) -> |outcome|::DiagnosticRecord
-    reaches none
-{
+    reaches none {
     |facade|::evaluate_runtime_consent_decision(decision)
 }
 
@@ -120,8 +113,7 @@ public machine compile_descriptor_with_timings(
     timings: @mutable |facade|::CompileTimingsRecorder,
     output: @mutable |facade|::CompileOutput
 )
-    reaches none
-{
+    reaches none {
     |facade|::compile_with_timings(request_kind, calling_targets, program, validators, timings, output);
 }
 
@@ -151,8 +143,7 @@ public machine review_package_providers_csr(
 ) -> |facade|::ReviewedPackageProvidersSummary
     reaches none
     ensures result.direct_imported_count <= direct_imported_out.length
-    ensures result.component_assumption_count <= component_assumptions_out.length
-{
+    ensures result.component_assumption_count <= component_assumptions_out.length {
     |facade|::review_package_providers_csr(
         checked,
         direct_suppliers,
@@ -187,8 +178,7 @@ public machine review_package_providers_via_side_tables_csr(
 ) -> |facade|::ReviewedPackageProvidersSummary
     reaches none
     ensures result.direct_imported_count <= direct_imported_out.length
-    ensures result.component_assumption_count <= component_assumptions_out.length
-{
+    ensures result.component_assumption_count <= component_assumptions_out.length {
     |facade|::review_package_providers_via_side_tables_csr(
         checked,
         provider_selections,
@@ -233,8 +223,7 @@ public machine verify_runtime_consent_slices(
     realized_scratch: @mutable [|consent|::RealizedPermissionRow],
     collected_permissions_scratch: @mutable [|consent|::RuntimeServicePermission]
 ) -> |consent|::ConsentComparisonResult
-    reaches none
-{
+    reaches none {
     |facade|::verify_runtime_consent_slices(
         accepted_expected_package,
         accepted_expected_target_profile_id,
@@ -270,8 +259,7 @@ public machine search_imported_package_slice(
 ) -> |facade|::PackageSearchResult
     requires entry_count <= entries.length
     reaches none
-    ensures result.slot_index <= entry_count
-{
+    ensures result.slot_index <= entry_count {
     |facade|::search_imported_package_slice(entries, entry_count, target)
 }
 
@@ -282,8 +270,7 @@ public machine realized_service_permissions_new_slice(
     output: @mutable [|consent|::RealizedPermissionRow],
     out_count: @mutable u64
 ) -> u32
-    reaches none
-{
+    reaches none {
     |consent|::realized_service_permissions_new_slice(rows, identities, identity_text_pool, output, out_count)
 }
 
@@ -295,8 +282,7 @@ public machine lookup_realized_permission_slice(
     target_requirement_pool: @[u8],
     target_requirement_span: |consent|::TextSpan
 ) -> |consent|::RealizedPermissionLookup
-    reaches none
-{
+    reaches none {
     |consent|::lookup_realized_permission_slice(rows, count, realized_text_pool, target_schema, target_requirement_pool, target_requirement_span)
 }
 
@@ -309,8 +295,7 @@ public machine realized_supplied_requirement_slice(
     binding_text_pool: @[u8],
     grant: |consent|::ServiceTerminalAuthorityPermission
 ) -> |consent|::SuppliedRequirementResult
-    reaches none
-{
+    reaches none {
     |consent|::realized_supplied_requirement_slice(
         realized_rows,
         realized_count,
@@ -327,8 +312,7 @@ public machine collect_component_assumptions_slice(
     output: @mutable [|consent|::PackagePolicyComponentAssumption],
     out_count: @mutable u64
 ) -> |outcome|::DiagnosticRecord
-    reaches none
-{
+    reaches none {
     |consent|::collect_component_assumptions_slice(inputs, output, out_count)
 }
 
@@ -357,8 +341,7 @@ public machine compare_runtime_consent_slices(
     realized_scratch: @mutable [|consent|::RealizedPermissionRow],
     collected_scratch: @mutable [|consent|::RuntimeServicePermission]
 ) -> |consent|::ConsentComparisonResult
-    reaches none
-{
+    reaches none {
     |consent|::compare_runtime_consent_slices(
         accepted_expected_package,
         accepted_expected_target_profile_id,

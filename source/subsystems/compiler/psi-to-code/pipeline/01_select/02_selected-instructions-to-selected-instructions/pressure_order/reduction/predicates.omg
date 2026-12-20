@@ -65,8 +65,7 @@ machine popcount_u64(
 machine trailing_zeros_u64(
     word: u64
 ) -> u64
-    ensures result <= 64u64
-{
+    ensures result <= 64u64 {
     match word == 0u64 {
         true -> 64u64,
         _ -> {
@@ -107,8 +106,7 @@ machine trailing_zeros_u64(
 machine trailing_ones_u64(
     word: u64
 ) -> u64
-    ensures result <= 64u64
-{
+    ensures result <= 64u64 {
     let all_ones: u64 = 18446744073709551615u64;
     trailing_zeros_u64(word ^ all_ones)
 }
@@ -150,8 +148,7 @@ machine lazy_slices_equal(
     elem_index: u64
 ) -> bool
     requires count <= left.length && count <= right.length && elem_index <= count
-    terminates by count - elem_index
-{
+    terminates by count - elem_index {
     transition elem_index < count {
         true ->
             match left[elem_index] == right[elem_index] {
@@ -169,8 +166,7 @@ machine lazy_prefix_contains(
     scan_index: u64
 ) -> bool
     requires end_index <= lazy.length && scan_index <= end_index
-    terminates by end_index - scan_index
-{
+    terminates by end_index - scan_index {
     transition scan_index < end_index {
         true ->
             match lazy[scan_index] == target {
@@ -187,8 +183,7 @@ machine lazy_has_duplicate(
     elem_index: u64
 ) -> bool
     requires lazy_count <= lazy.length && elem_index <= lazy_count
-    terminates by lazy_count - elem_index
-{
+    terminates by lazy_count - elem_index {
     transition elem_index < lazy_count {
         true ->
             match lazy_prefix_contains(lazy, lazy[elem_index], elem_index, 0u64) {
@@ -204,8 +199,7 @@ machine zero_identities_loop(
     pos_index: u64
 )
     requires pos_index <= identities.length
-    terminates by identities.length - pos_index
-{
+    terminates by identities.length - pos_index {
     transition pos_index < identities.length {
         true -> {
             identities[pos_index] = 0u64;
@@ -225,8 +219,7 @@ machine register_test_identities_loop(
 ) -> bool
     requires event_count <= events.length && event_count <= MAX_PRED_EVENTS && identities.length == 256u64
     requires test_count <= tests.length && test_count <= MAX_PRED_TERMS && test_index <= test_count
-    terminates by test_count - test_index
-{
+    terminates by test_count - test_index {
     transition test_index < test_count {
         true -> {
             let pred_test: PredicateTest = tests[test_index];
@@ -269,8 +262,7 @@ machine replay_plan_steps_loop(
     requires event_count <= events.length && event_count <= MAX_PRED_EVENTS && identities.length == 256u64
     requires test_count <= tests.length && test_count <= MAX_PRED_TERMS
     requires step_count <= steps.length && step_index <= step_count
-    terminates by step_count - step_index
-{
+    terminates by step_count - step_index {
     let invalid: PredicateCheckResult = PredicateCheckResult {
         valid: false,
         before_cost: 0u64,
@@ -529,8 +521,7 @@ machine emit_ready_consumes_loop(
     steps_remaining: u64
 )
     requires test_count <= tests.length
-    terminates by steps_remaining
-{
+    terminates by steps_remaining {
     transition steps_remaining > 0u64 && $pending_index < test_count && $pending_index < tests.length && $step_len < out_steps.length {
         true -> {
             let pred_test: PredicateTest = tests[$pending_index];
@@ -563,8 +554,7 @@ machine build_schedule_steps_loop(
     position: u64
 )
     requires event_count <= MAX_PRED_EVENTS && test_count <= tests.length && test_count <= MAX_PRED_TERMS && position <= event_count
-    terminates by event_count - position
-{
+    terminates by event_count - position {
     transition position < event_count {
         true -> {
             match $step_len < out_steps.length {
@@ -676,8 +666,7 @@ machine zero_u64_prefix_loop(
     index: u64
 )
     requires count <= values.length && index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     transition index < count {
         true -> {
             values[index] = 0u64;
@@ -693,8 +682,7 @@ machine zero_bool_prefix_loop(
     index: u64
 )
     requires count <= values.length && index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     transition index < count {
         true -> {
             values[index] = false;
@@ -714,8 +702,7 @@ machine register_test_slots_slice_loop(
 ) -> bool
     requires event_count <= events.length && event_count <= event_test_slots.length
     requires test_count <= tests.length && test_index <= test_count
-    terminates by test_count - test_index
-{
+    terminates by test_count - test_index {
     transition test_index < test_count {
         true -> {
             let pred_test: PredicateTest = tests[test_index];
@@ -746,8 +733,7 @@ machine advance_ready_prefix_loop(
 ) -> u64
     requires test_count <= test_ready.length && prefix_length <= test_count
     ensures result <= test_count
-    terminates by test_count - prefix_length
-{
+    terminates by test_count - prefix_length {
     transition prefix_length < test_count {
         true ->
             match test_ready[prefix_length] {
@@ -780,8 +766,7 @@ machine replay_plan_steps_slice_loop(
     requires test_count <= tests.length && test_count <= test_ready.length
     requires step_count <= steps.length && step_index <= step_count
     requires available_count <= test_count && ready_prefix_len <= test_count
-    terminates by step_count - step_index
-{
+    terminates by step_count - step_index {
     let invalid: PredicateCheckResult = PredicateCheckResult {
         valid: false,
         before_cost: 0u64,
@@ -1070,8 +1055,7 @@ machine build_schedule_steps_slice_loop(
     position: u64
 )
     requires test_count <= tests.length && position <= event_count
-    terminates by event_count - position
-{
+    terminates by event_count - position {
     transition position < event_count {
         true -> {
             match $step_len < out_steps.length {

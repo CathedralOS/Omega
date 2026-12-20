@@ -86,8 +86,7 @@ machine has_early_clobber_loop(
     vreg: u32
 ) -> bool
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx >= len || idx >= early.length) {
         true -> false,
         false -> {
@@ -118,8 +117,7 @@ machine first_fragment_start_for_vreg(
     vreg: u32
 ) -> ResolvedPoint
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx >= len || idx >= frags.length) {
         true -> ResolvedPoint {
                 status: INTERVAL_ERR_CONSTRAINT_POINT_MISSING,
@@ -146,8 +144,7 @@ machine find_unique_fragment_block(
     found_block: u32
 ) -> ResolvedPoint
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition (idx >= len || idx >= frags.length) {
         true -> {
             transition (found_count == 1u64) {
@@ -217,8 +214,7 @@ machine require_view_loop(
     found_idx: u64
 ) -> u8
     requires idx <= span_len
-    terminates by span_len - idx
-{
+    terminates by span_len - idx {
     transition (idx >= span_len || idx >= spans.length) {
         true -> {
             transition (found_count != 1u64 || found_idx >= spans.length) {
@@ -315,8 +311,7 @@ machine intervals_non_decreasing(
     row_index: u64
 ) -> bool
     requires len <= rows.length && row_index >= 1u64 && row_index <= len
-    terminates by len - row_index
-{
+    terminates by len - row_index {
     match row_index < len {
         false -> true,
         true ->
@@ -333,8 +328,7 @@ machine interval_heap_sift_down(
     heap_len: u64
 )
     requires heap_len <= rows.length && root_index < heap_len
-    terminates by heap_len - root_index
-{
+    terminates by heap_len - root_index {
     let tail_count: u64 = heap_len - root_index;
     transition tail_count > root_index + 1u64 {
         false -> {},
@@ -370,8 +364,7 @@ machine interval_heap_build(
     remaining_parents: u64
 )
     requires len <= rows.length && remaining_parents <= len
-    terminates by remaining_parents
-{
+    terminates by remaining_parents {
     match remaining_parents == 0u64 {
         true -> {},
         false -> {
@@ -387,8 +380,7 @@ machine interval_heap_extract(
     heap_len: u64
 )
     requires heap_len <= rows.length
-    terminates by heap_len
-{
+    terminates by heap_len {
     match heap_len <= 1u64 {
         true -> {},
         false -> {
@@ -406,8 +398,7 @@ machine sort_intervals_heapsort(
     rows: @mutable [FixedPrecoloredInterval],
     len: u64
 )
-    requires len <= rows.length
-{
+    requires len <= rows.length {
     match len <= 1u64 {
         true -> {},
         false ->
@@ -436,8 +427,7 @@ machine derive_intervals_loop(
     out_len: u64
 ) -> DeriveIntervalsResult
     requires idx <= c_len
-    terminates by c_len - idx
-{
+    terminates by c_len - idx {
     transition (idx >= c_len || idx >= constraints.length) {
         true -> {
             transition (out_len > 1u64 && out_len <= out.length) {

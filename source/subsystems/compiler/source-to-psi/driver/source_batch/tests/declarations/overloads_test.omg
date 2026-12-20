@@ -13,8 +13,7 @@ machine check(
     ok: bool
 )
     crashes? Trap
-    ensures ok
-{
+    ensures ok {
     transition ok {
         true -> {},
         false -> {
@@ -29,8 +28,7 @@ machine declarations(
     duplicate: bool,
     at: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     mutable parsed: |syntax|::ParsedText;
     mutable resolved: |symbols|::ResolvedSyntaxSideTable;
     mutable typed: |types|::TypedSyntaxSideTable;
@@ -53,8 +51,7 @@ machine declarations(
 
 public machine test_file_local_overload_declarations()
     satisfies OverloadTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     declarations("choose", "machine choose(x: u8) -> u8 { x }\nmachine choose(x: bool) -> bool { x }\nmachine main() {}\n", false, 0);
     declarations(
         "choose",
@@ -75,8 +72,7 @@ public machine test_file_local_overload_declarations()
 
 public machine test_declared_result_domains_distinguish_overloads()
     satisfies OverloadTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     declarations(
         "choose",
         "domain u8::Small; domain u8::Other; boundary machine choose(x: u8) -> u8; boundary machine choose(x: u8) -> u8 in Small; boundary machine choose(x: u8) -> u8 in Other;",
@@ -88,8 +84,7 @@ public machine test_declared_result_domains_distinguish_overloads()
 
 public machine test_policy_integer_uses_the_declared_result_domain()
     satisfies OverloadTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable typed: |types|::TypedSyntaxSideTable;
     |types|::init_typed_side_table(@mutable typed);
     let tagged: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_POLICY_INTEGER, |types|::TYPE_I8, 7, 0);
@@ -102,8 +97,7 @@ public machine test_policy_integer_uses_the_declared_result_domain()
 
 public machine test_operator_declarations_share_the_named_signature_group()
     satisfies OverloadTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     declarations(
         "Float::add",
         "public boundary machine + Float::add(a: f32, b: f32) -> f32;\npublic boundary machine + Float::add(x: f64, y: f64) -> f64;",
@@ -120,8 +114,7 @@ public machine test_operator_declarations_share_the_named_signature_group()
 
 public machine test_ambiguous_machine_name_and_conflicting_constant()
     satisfies OverloadTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable parsed: |syntax|::ParsedText;
     mutable resolved: |symbols|::ResolvedSyntaxSideTable;
     let bare: @[u8] = "machine choose(x:u8) -> u8 { x } machine choose(x:bool) -> bool { x } machine main() { let f:u8 = choose; }";
@@ -136,8 +129,7 @@ public machine test_ambiguous_machine_name_and_conflicting_constant()
 
 public machine test_qualified_overloads_keep_the_full_machine_path()
     satisfies OverloadTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable parsed: |syntax|::ParsedText;
     mutable resolved: |symbols|::ResolvedSyntaxSideTable;
     mutable typed: |types|::TypedSyntaxSideTable;
@@ -165,8 +157,7 @@ public machine test_qualified_overloads_keep_the_full_machine_path()
         total: u64
     ) -> u64
         requires slot <= |symbols|::MAX_SYMBOLS
-        terminates by |symbols|::MAX_SYMBOLS - slot
-    {
+        terminates by |symbols|::MAX_SYMBOLS - slot {
         transition slot < |symbols|::MAX_SYMBOLS && slot < (resolved.symbol_count as u64) {
             false -> total,
             true -> {

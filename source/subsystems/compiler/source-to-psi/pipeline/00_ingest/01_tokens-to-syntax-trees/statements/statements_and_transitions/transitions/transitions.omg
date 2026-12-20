@@ -181,8 +181,7 @@ public machine copy_subjects(
     base: u64,
     count: u64
 ) -> bool
-    terminates by count
-{
+    terminates by count {
     transition {
         count == 0 -> true,
         first >= input_values.length || count > input_values.length - first || base >= page.length || count > page.length - base -> false,
@@ -199,8 +198,7 @@ public machine copy_patterns(
     base: u64,
     count: u64
 ) -> bool
-    terminates by count
-{
+    terminates by count {
     transition {
         count == 0 -> true,
         count > fields.length || base >= page.length || count > page.length - base -> false,

@@ -9,8 +9,7 @@ machine assert_eq_u32(
     actual: u32,
     expected: u32
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match actual == expected {
         true -> {},
         false -> {
@@ -23,8 +22,7 @@ machine assert_eq_u64(
     actual: u64,
     expected: u64
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match actual == expected {
         true -> {},
         false -> {
@@ -35,8 +33,7 @@ machine assert_eq_u64(
 
 public machine test_bigint_round_trip_and_noncanonical_rejection()
     satisfies ScalarConditionWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buf: [u8; 64];
     let words_ok: [u64; 2] = [0u64, 42u64];
     let w_ok: |scw|::DecodeCursor = |scw|::encode_bigint(@mutable buf[..], 0u64, true, @words_ok[..]);
@@ -72,8 +69,7 @@ public machine test_bigint_round_trip_and_noncanonical_rejection()
 
 public machine test_range_condition_frame_and_tag_validation()
     satisfies ScalarConditionWireTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_eq_u32(|scw|::validate_role_tag(|scw|::ROLE_PREREQUISITE), |scw|::OK);
     assert_eq_u32(|scw|::validate_role_tag(|scw|::ROLE_RESULT), |scw|::OK);
     assert_eq_u32(|scw|::validate_role_tag(0u8), |scw|::ERR_INVALID_ROLE_TAG);

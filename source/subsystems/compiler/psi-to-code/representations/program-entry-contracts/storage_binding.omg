@@ -43,8 +43,7 @@ machine rfind_double_colon(
     ) -> u64
         requires i <= bytes.length
         requires last <= bytes.length
-        terminates by bytes.length - i
-    {
+        terminates by bytes.length - i {
         transition bytes.length >= 2 && i < bytes.length - 1 {
             true -> {
                 let next_last: u64 = match bytes[i] == 58u8 && bytes[i + 1] == 58u8 {
@@ -153,8 +152,7 @@ public machine validate_storage_entry_binding(
         requires exp_name_start <= t.length
         requires exp_name_len <= t.length - exp_name_start
         requires exp_name_start <= U64_MAX - exp_name_len
-        terminates by ms.length - i
-    {
+        terminates by ms.length - i {
         transition i < ms.length {
             true -> {
                 let m: SchemaMethodRow = ms[i];

@@ -52,8 +52,7 @@ public machine query(
 ) -> CpuTopology
     reaches |core_wait|::WaitWake + |filesystem|::FilesystemContentRead
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let raw: CpuTopology = CpuTopologyHost::query();
     let logical: u64 = fallback_nonzero(raw.logical_cores, 1u64);
     let physical: u64 = fallback_nonzero(raw.physical_cores, logical);
@@ -76,8 +75,7 @@ public machine query(
         value: u64,
         default_value: u64
     ) -> u64
-        reaches none
-    {
+        reaches none {
         transition value == 0u64 {
             true -> default_value,
             false -> value
@@ -89,8 +87,7 @@ public machine physical_core_count(
 ) -> u64
     reaches |core_wait|::WaitWake + |filesystem|::FilesystemContentRead
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let topo: CpuTopology = query();
     topo.physical_cores
 }
@@ -99,8 +96,7 @@ public machine logical_core_count(
 ) -> u64
     reaches |core_wait|::WaitWake + |filesystem|::FilesystemContentRead
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let topo: CpuTopology = query();
     topo.logical_cores
 }
@@ -109,8 +105,7 @@ public machine performance_core_count(
 ) -> u64
     reaches |core_wait|::WaitWake + |filesystem|::FilesystemContentRead
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let topo: CpuTopology = query();
     topo.performance_cores
 }
@@ -119,8 +114,7 @@ public machine efficiency_core_count(
 ) -> u64
     reaches |core_wait|::WaitWake + |filesystem|::FilesystemContentRead
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let topo: CpuTopology = query();
     topo.efficiency_cores
 }
@@ -129,8 +123,7 @@ public machine cache_line_bytes(
 ) -> u64
     reaches |core_wait|::WaitWake + |filesystem|::FilesystemContentRead
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let topo: CpuTopology = query();
     topo.cache_line_bytes
 }
@@ -139,8 +132,7 @@ public machine l1d_cache_bytes(
 ) -> u64
     reaches |core_wait|::WaitWake + |filesystem|::FilesystemContentRead
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let topo: CpuTopology = query();
     topo.l1d_cache_bytes
 }
@@ -149,8 +141,7 @@ public machine l2_cache_bytes(
 ) -> u64
     reaches |core_wait|::WaitWake + |filesystem|::FilesystemContentRead
     crashes? Trap
-    crashes? Abort
-{
+    crashes? Abort {
     let topo: CpuTopology = query();
     topo.l2_cache_bytes
 }

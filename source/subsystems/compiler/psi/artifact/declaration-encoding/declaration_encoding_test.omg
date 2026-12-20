@@ -20,8 +20,7 @@ machine require_true(
     ok: bool
 )
     ensures ok
-    crashes? Trap
-{
+    crashes? Trap {
     match ok {
         true -> {},
         _ -> {
@@ -32,8 +31,7 @@ machine require_true(
 
 public machine test_wire_primitives_and_bounds()
     satisfies PsiDeclarationEncodingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     require_true(|err|::codec_error_is_resource_refusal(|err|::CODEC_ERR_INPUT_TOO_LARGE));
     require_true(|err|::codec_error_is_resource_refusal(|err|::CODEC_ERR_LOAD_WORK_EXHAUSTED));
     require_true(!|err|::codec_error_is_resource_refusal(|err|::CODEC_ERR_UNEXPECTED_END));
@@ -219,8 +217,7 @@ public machine test_wire_primitives_and_bounds()
 
 public machine test_declaration_record_roundtrips_and_crash_routes()
     satisfies PsiDeclarationEncodingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let digest: [u8; 32] = "0123456789abcdef0123456789abcdef";
     let view_rec: |tags|::AccessViewInputRecord = |tags|::AccessViewInputRecord {
         machine_id: 7u64,
@@ -420,8 +417,7 @@ public machine test_declaration_record_roundtrips_and_crash_routes()
 
 public machine test_postorder_term_table_and_capacity_scalar_wire()
     satisfies PsiDeclarationEncodingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Build a 4-row postorder capacity scalar: Add(Successor(Natural("7")), Natural("3"))
     // Row 0: Natural("7")
     // Row 1: Successor(0)
@@ -477,8 +473,7 @@ public machine test_postorder_term_table_and_capacity_scalar_wire()
 
 public machine test_structural_fields_and_place_kind_roundtrip()
     satisfies PsiDeclarationEncodingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable buf: [u8; 64];
     mutable wr: |w|::WireWriter = |w|::writer_new();
 
@@ -547,8 +542,7 @@ public machine test_structural_fields_and_place_kind_roundtrip()
 
 public machine test_wired_declaration_encoding_subpackages()
     satisfies PsiDeclarationEncodingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. terms/order_and_domains (`psi_declaration_encoding_order_and_domains`)
     require_true(|de_ep|::decl_decode_multiplicity_tag(1u8) == 1u8);
     require_true(|de_ep|::decl_decode_multiplicity_tag(3u8) == 3u8);
@@ -563,8 +557,7 @@ public machine test_wired_declaration_encoding_subpackages()
 
 public machine test_wired_all_declaration_encoding_direct_modules()
     satisfies PsiDeclarationEncodingTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. error + tags + wire
     require_true(|de_ep|::decl_codec_error_is_resource_refusal(|err|::CODEC_ERR_INPUT_TOO_LARGE));
     require_true(!|de_ep|::decl_codec_error_is_resource_refusal(|err|::CODEC_ERR_INVALID_TAG));

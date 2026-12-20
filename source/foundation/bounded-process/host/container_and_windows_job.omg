@@ -163,8 +163,7 @@ machine parse_decimal_fd_loop(
 ) -> DescriptorParseResult
     requires byte_index <= name_bytes.length
     requires accumulator <= 2147483647u64
-    terminates by name_bytes.length - byte_index
-{
+    terminates by name_bytes.length - byte_index {
     transition {
         byte_index >= name_bytes.length ->
             match accumulator >= 3u64 {

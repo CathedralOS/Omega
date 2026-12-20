@@ -132,8 +132,7 @@ public machine formals_match_loop(
 ) -> bool
     requires supplied.length == declared.length
     requires idx <= supplied.length
-    terminates by supplied.length - idx
-{
+    terminates by supplied.length - idx {
     match idx >= supplied.length {
         true -> true,
         false ->
@@ -367,8 +366,7 @@ machine inline_handles_contains_loop(
 ) -> bool
     requires count <= inline_handles.length
     requires cursor_index <= count
-    terminates by count - cursor_index
-{
+    terminates by count - cursor_index {
     match cursor_index == count {
         true -> false,
         false ->
@@ -384,8 +382,7 @@ machine clear_expected_symbol_slots_loop(
     slot_index: u64
 )
     requires slot_index <= open_slots.length
-    terminates by open_slots.length - slot_index
-{
+    terminates by open_slots.length - slot_index {
     match slot_index < open_slots.length {
         false -> {},
         true -> {
@@ -411,8 +408,7 @@ machine probe_expected_symbol_slot_loop(
     requires open_slots.length > 0u64
     requires start_slot < open_slots.length
     requires probe_step <= open_slots.length
-    terminates by open_slots.length - probe_step
-{
+    terminates by open_slots.length - probe_step {
     match probe_step == open_slots.length {
         true -> EXPECTED_SYMBOL_FULL,
         false -> {
@@ -447,8 +443,7 @@ machine spill_inline_handles_loop(
     requires count <= inline_handles.length
     requires open_slots.length > 0u64
     requires entry_index <= count
-    terminates by count - entry_index
-{
+    terminates by count - entry_index {
     match entry_index < count {
         false -> true,
         true -> {

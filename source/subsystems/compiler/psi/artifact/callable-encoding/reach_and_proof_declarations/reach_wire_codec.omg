@@ -110,8 +110,7 @@ machine validate_kinds_step(
     requires src_start <= bytes.length
     requires count <= bytes.length - src_start
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx == count {
         true -> true,
         false ->
@@ -133,8 +132,7 @@ machine copy_kinds_step(
     requires count <= bytes.length - src_start
     requires count <= out.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx == count {
         true -> true,
         false -> {
@@ -322,8 +320,7 @@ machine decode_u32_list_step(
 ) -> ReadU64Result
     requires count <= out.length
     requires idx <= count
-    terminates by count - idx
-{
+    terminates by count - idx {
     match idx == count {
         true -> ReadU64Result { ok: true, value: count, next_offset: pos },
         false -> {
@@ -420,8 +417,7 @@ machine skip_nonzero_ids_step(
     pos: u64,
     remaining: u64
 ) -> ReadU64Result
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> ReadU64Result { ok: true, value: 0u64, next_offset: pos },
         false -> {

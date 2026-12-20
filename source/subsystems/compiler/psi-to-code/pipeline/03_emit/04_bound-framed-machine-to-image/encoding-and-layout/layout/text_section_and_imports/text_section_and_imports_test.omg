@@ -8,16 +8,14 @@ public trait TextSectionAndImportsTests {
 public data TextSectionAndImportsTestFn = machine() crashes? Trap;
 
 public machine run_text_section_and_imports_test<const Test: TextSectionAndImportsTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -28,8 +26,7 @@ machine assert_true(
 
 public machine test_sorted_imports_and_field_bindings()
     satisfies TextSectionAndImportsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Mirrors construction_declares_sorted_imports_and_binds_unresolved_fields
     let fields: [|tsi|::ForeignFieldRow; 4] = [
         |tsi|::ForeignFieldRow { state: |tsi|::STATE_IMPORT, boundary: 3u64, ordinal: 2u64 },
@@ -55,8 +52,7 @@ public machine test_sorted_imports_and_field_bindings()
 
 public machine test_import_stubs_and_helper_short_branches()
     satisfies TextSectionAndImportsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable body: [u8; 32];
     mutable resolver: [u8; 32];
 
@@ -124,8 +120,7 @@ machine fill_sorted_fields_loop(
     index: u64
 )
     requires index <= out_fields.length
-    terminates by out_fields.length - index
-{
+    terminates by out_fields.length - index {
     match index >= out_fields.length {
         true -> {},
         false -> {
@@ -137,8 +132,7 @@ machine fill_sorted_fields_loop(
 
 public machine test_direct_import_validation_and_overflow_over_64()
     satisfies TextSectionAndImportsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Positive & fail-closed twins for direct inline validation.
     let fields: [|tsi|::ForeignFieldRow; 3] = [
         |tsi|::ForeignFieldRow { state: |tsi|::STATE_IMPORT, boundary: 2u64, ordinal: 1u64 },

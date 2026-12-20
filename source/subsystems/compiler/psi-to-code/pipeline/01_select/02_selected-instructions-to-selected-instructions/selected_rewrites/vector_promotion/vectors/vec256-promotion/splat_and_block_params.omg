@@ -224,8 +224,7 @@ machine find_matching_splat_run(
     run_index: u64
 ) -> u64
     requires run_index <= runs.length
-    terminates by runs.length - run_index
-{
+    terminates by runs.length - run_index {
     transition (run_index < runs.length) {
         false -> runs.length,
         true -> {
@@ -266,8 +265,7 @@ machine invalidate_overlapping_splat_runs(
     run_index: u64
 )
     requires run_index <= runs.length
-    terminates by runs.length - run_index
-{
+    terminates by runs.length - run_index {
     transition (run_index < runs.length) {
         false -> {},
         true -> {
@@ -293,8 +291,7 @@ machine find_free_or_same_key_splat_slot(
     first_free: u64
 ) -> u64
     requires run_index <= runs.length
-    terminates by runs.length - run_index
-{
+    terminates by runs.length - run_index {
     transition (run_index < runs.length) {
         false -> first_free,
         true -> {
@@ -319,8 +316,7 @@ machine invalidate_slot_splat_runs(
     run_index: u64
 )
     requires run_index <= runs.length
-    terminates by runs.length - run_index
-{
+    terminates by runs.length - run_index {
     transition (run_index < runs.length) {
         false -> {},
         true -> {
@@ -514,8 +510,7 @@ machine count_incoming_edges_for_block(
     accumulated_count: u32
 ) -> u32
     requires edge_index <= edges.length
-    terminates by edges.length - edge_index
-{
+    terminates by edges.length - edge_index {
     transition (edge_index < edges.length) {
         false -> accumulated_count,
         true -> {
@@ -535,8 +530,7 @@ machine init_u32_array(
     fill_value: u32
 )
     requires element_index <= values.length
-    terminates by values.length - element_index
-{
+    terminates by values.length - element_index {
     transition (element_index < values.length) {
         false -> {},
         true -> {
@@ -554,8 +548,7 @@ machine fill_predecessor_inheritance(
     edge_index: u64
 )
     requires edge_index <= edges.length
-    terminates by edges.length - edge_index
-{
+    terminates by edges.length - edge_index {
     transition (edge_index < edges.length) {
         false -> {},
         true -> {
@@ -608,8 +601,7 @@ machine verify_block_incoming_edges(
     base_binding_length: u32
 ) -> EdgeConsistencyResult
     requires edge_index <= edges.length
-    terminates by edges.length - edge_index
-{
+    terminates by edges.length - edge_index {
     transition (edge_index < edges.length) {
         false -> EdgeConsistencyResult {
                 all_edges_ok: has_base_length,
@@ -656,8 +648,7 @@ machine append_block_parameters_for_chunks(
     requires chunk_index <= chunk_count
     requires out_cursor <= planned_out.length
     ensures result <= planned_out.length
-    terminates by chunk_count - chunk_index
-{
+    terminates by chunk_count - chunk_index {
     transition (chunk_index < chunk_count) {
         false -> out_cursor,
         true -> {
@@ -719,8 +710,7 @@ machine plan_wide_block_parameters_step(
     blocks.length
     requires out_cursor <= planned_out.length
     terminates by
-    blocks.length - block_index
-{
+    blocks.length - block_index {
     transition (block_index < blocks.length) {
         false -> out_cursor,
         true -> {
@@ -803,8 +793,7 @@ machine successor_needs_chunk_flush(
     successor_position: u64
 ) -> bool
     requires successor_position <= successor_blocks.length
-    terminates by successor_blocks.length - successor_position
-{
+    terminates by successor_blocks.length - successor_position {
     transition (successor_position < successor_blocks.length) {
         false -> false,
         true -> {
@@ -949,8 +938,7 @@ public machine can_skip_wide_chunk_liveness(
         requires block_index <=
         blocks.length
         terminates by
-        blocks.length - block_index
-    {
+        blocks.length - block_index {
         transition block_index < blocks.length {
             false -> false,
             true -> {
@@ -996,8 +984,7 @@ public machine has_sparse_block_slot(
         span_length: u64
     ) -> bool
         requires lower_bound <= entries.length && span_length <= entries.length - lower_bound
-        terminates by span_length
-    {
+        terminates by span_length {
         match span_length == 0u64 {
             true -> false,
             false -> {

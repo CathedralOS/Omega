@@ -41,8 +41,7 @@ public machine elf_emit_dynamic_executable(
     frags: @mutable [|dt|::FileFragment]
 ) -> |de|::DynamicEmitResult
     ensures result.total_bytes <= out.length
-    reaches none
-{
+    reaches none {
     |de|::emit_dynamic_elf_executable(
         plan,
         text_bytes,
@@ -67,8 +66,7 @@ public machine elf_emit_dynamic_executable(
 // 2. dynamic/layout.omg
 public machine elf_complete_section_name_table(
 ) -> @[u8]
-    reaches none
-{
+    reaches none {
     |dl|::complete_section_name_table()
 }
 
@@ -78,8 +76,7 @@ public machine elf_validate_general_slot(
     offset: u64,
     byte_width: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     |dr|::validate_general_slot(data_len, offset, byte_width)
 }
 
@@ -139,8 +136,7 @@ public machine elf_format_origin_component_path(
     filename: @[u8],
     out: @mutable [u8]
 ) -> |cb|::WriteResult
-    ensures result.next_pos <= out.length
-{
+    ensures result.next_pos <= out.length {
     |imp|::format_origin_component_path(filename, out)
 }
 
@@ -158,16 +154,14 @@ public machine elf_emit_versioned_calls(
     workspace: @mutable |le|::Workspace,
     output: @mutable [u8]
 ) -> |de|::DynamicEmitResult
-    ensures result.total_bytes <= output.length
-{
+    ensures result.total_bytes <= output.length {
     |le|::emit_versioned_calls(arch, entry, text, data, interpreter, strings, requests, calls, text_scratch, workspace, output)
 }
 
 // 7. shared_component.omg
 public machine elf_shared_section_names(
 ) -> @[u8]
-    reaches none
-{
+    reaches none {
     |sc|::shared_section_names()
 }
 
@@ -176,8 +170,7 @@ public machine elf_relocate_shared_dynsym_exports(
     text_offset: u64,
     data_offset: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     |sc|::relocate_shared_dynsym_exports(symbols, text_offset, data_offset)
 }
 
@@ -188,8 +181,7 @@ public machine elf_encode_shared_data_relative_relocations(
     output: @mutable [u8]
 ) -> |sc|::SharedBatchResult
     ensures result.bytes_written <= output.length
-    reaches none
-{
+    reaches none {
     |sc|::encode_shared_data_relative_relocations(arch, data_offset, relocations, output)
 }
 
@@ -200,8 +192,7 @@ public machine elf_encode_shared_jump_slot_relocations(
     output: @mutable [u8]
 ) -> |sc|::SharedBatchResult
     ensures result.bytes_written <= output.length
-    reaches none
-{
+    reaches none {
     |sc|::encode_shared_jump_slot_relocations(arch, got_offset, bindings, output)
 }
 

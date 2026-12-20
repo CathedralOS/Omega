@@ -48,8 +48,7 @@ machine application(
     part: Part,
     remaining: u64
 ) -> Result
-    terminates by remaining
-{
+    terminates by remaining {
     let position: |refs|::TypePosition = match part {
         Part::Trait -> |refs|::TypePosition::TraitApplication,
         Part::Conformance -> |refs|::TypePosition::StaticApplication { allow_members: false },

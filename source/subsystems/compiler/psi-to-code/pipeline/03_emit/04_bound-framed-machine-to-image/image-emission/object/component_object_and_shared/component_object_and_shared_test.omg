@@ -8,16 +8,14 @@ public trait ComponentObjectAndSharedTests {
 public data ComponentObjectAndSharedTestFn = machine() crashes? Trap;
 
 public machine run_component_object_and_shared_test<const Test: ComponentObjectAndSharedTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     Test();
 }
 
 machine require_true(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition condition {
         true -> {},
         false -> {
@@ -104,8 +102,7 @@ machine zero_commitment(
 
 public machine test_component_export_symbol_and_prepare_plan()
     satisfies ComponentObjectAndSharedTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let commit: [u8; 32] = nonzero_commitment();
     let zeros: [u8; 32] = zero_commitment();
     require_true(!|cos|::slot_commitment_is_zero(@commit));
@@ -249,8 +246,7 @@ public machine test_component_export_symbol_and_prepare_plan()
 
 public machine test_component_shared_stack_demand_and_container_dispatch()
     satisfies ComponentObjectAndSharedTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let base_only: |cos|::ComponentStackDemandResult = |cos|::component_shared_stack_demand(64u64, 16u32, false, 32u32, 8u32, 16u16, 16u16);
     require_true(base_only.status == |cos|::COMP_OBJ_OK && base_only.demand_bytes == 64u64 && base_only.stack_alignment == 16u32);
 
@@ -277,8 +273,7 @@ public machine test_component_shared_stack_demand_and_container_dispatch()
 
 public machine test_matching_region_soa_sorted_and_unsorted()
     satisfies ComponentObjectAndSharedTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let s_offsets: [u64; 4] = [0u64, 32u64, 32u64, 64u64];
     let s_sizes: [u64; 4] = [16u64, 8u64, 24u64, 12u64];
     let sorted: bool = |cos|::regions_sorted_by_offset(@s_offsets[..]);

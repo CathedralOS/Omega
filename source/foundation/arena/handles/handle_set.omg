@@ -41,8 +41,7 @@ public machine hset_clear(
         bucket_index: u64
     )
         requires bucket_index <= HSET_BUCKET_COUNT
-        terminates by HSET_BUCKET_COUNT - bucket_index
-    {
+        terminates by HSET_BUCKET_COUNT - bucket_index {
         transition bucket_index < HSET_BUCKET_COUNT {
             true -> {
                 set.buckets[bucket_index] = 0u32;
@@ -65,8 +64,7 @@ public machine hset_reset(
         bucket_index: u64
     )
         requires bucket_index <= HSET_BUCKET_COUNT
-        terminates by HSET_BUCKET_COUNT - bucket_index
-    {
+        terminates by HSET_BUCKET_COUNT - bucket_index {
         transition bucket_index < HSET_BUCKET_COUNT {
             true -> {
                 set.buckets[bucket_index] = 0u32;
@@ -100,8 +98,7 @@ public machine hset_contains(
         item_count: u64
     ) -> bool
         requires item_index <= item_count && item_count <= HSET_MAX_ITEMS
-        terminates by item_count - item_index
-    {
+        terminates by item_count - item_index {
         transition item_index < item_count {
             true ->
                 match |h|::handle_eq(set.items[item_index], handle) {
@@ -120,8 +117,7 @@ public machine hset_contains(
         item_count: u64
     ) -> bool
         requires bucket_slot < HSET_BUCKET_COUNT && probe_steps <= HSET_BUCKET_COUNT && item_count <= HSET_MAX_ITEMS
-        terminates by HSET_BUCKET_COUNT - probe_steps
-    {
+        terminates by HSET_BUCKET_COUNT - probe_steps {
         transition probe_steps < HSET_BUCKET_COUNT {
             true -> {
                 let entry: u32 = set.buckets[bucket_slot];
@@ -156,8 +152,7 @@ machine insert_bucket(
         item_entry: u32
     ) -> bool
         requires bucket_slot < HSET_BUCKET_COUNT && probe_steps <= HSET_BUCKET_COUNT
-        terminates by HSET_BUCKET_COUNT - probe_steps
-    {
+        terminates by HSET_BUCKET_COUNT - probe_steps {
         transition probe_steps < HSET_BUCKET_COUNT {
             true ->
                 match set.buckets[bucket_slot] == 0u32 {
@@ -196,8 +191,7 @@ machine spill_set(
         bucket_index: u64
     )
         requires bucket_index <= HSET_BUCKET_COUNT
-        terminates by HSET_BUCKET_COUNT - bucket_index
-    {
+        terminates by HSET_BUCKET_COUNT - bucket_index {
         transition bucket_index < HSET_BUCKET_COUNT {
             true -> {
                 set.buckets[bucket_index] = 0u32;
@@ -213,8 +207,7 @@ machine spill_set(
         item_count: u64
     ) -> bool
         requires item_index <= item_count && item_count <= HSET_MAX_ITEMS
-        terminates by item_count - item_index
-    {
+        terminates by item_count - item_index {
         transition item_index < item_count {
             true -> {
                 let item: |h|::Handle = set.items[item_index];
@@ -297,8 +290,7 @@ public machine hset_eq(
         item_count: u64
     ) -> bool
         requires item_index <= item_count && item_count <= HSET_MAX_ITEMS
-        terminates by item_count - item_index
-    {
+        terminates by item_count - item_index {
         transition item_index < item_count {
             true ->
                 match |h|::handle_eq(left.items[item_index], right.items[item_index]) {
@@ -316,8 +308,7 @@ public machine hset_eq(
         item_count: u64
     ) -> bool
         requires item_index <= item_count && item_count <= HSET_MAX_ITEMS
-        terminates by item_count - item_index
-    {
+        terminates by item_count - item_index {
         transition item_index < item_count {
             true ->
                 match hset_contains(right, left.items[item_index]) {
@@ -351,8 +342,7 @@ public machine hset_difference(
         written: u64
     ) -> HandleCountResult
         requires item_index <= item_count && item_count <= HSET_MAX_ITEMS && written <= out.length
-        terminates by item_count - item_index
-    {
+        terminates by item_count - item_index {
         transition item_index < item_count {
             true -> {
                 let candidate: |h|::Handle = left.items[item_index];
@@ -405,8 +395,7 @@ public machine hset_retain_max_index(
     ) -> u64
         requires read_idx <= count && write_idx <= read_idx && count <= HSET_MAX_ITEMS
         ensures result <= count
-        terminates by count - read_idx
-    {
+        terminates by count - read_idx {
         transition read_idx < count {
             true -> {
                 let item: |h|::Handle = set.items[read_idx];
@@ -449,8 +438,7 @@ public machine hset_is_sorted_canonical(
         item_count: u64
     ) -> bool
         requires item_index >= 1u64 && item_index <= item_count && item_count <= HSET_MAX_ITEMS
-        terminates by item_count - item_index
-    {
+        terminates by item_count - item_index {
         transition item_index < item_count {
             true ->
                 match canonical_key(set.items[item_index - 1u64]) <= canonical_key(set.items[item_index]) {
@@ -489,8 +477,7 @@ public machine hset_extend_slice(
         inserted_count: u64
     ) -> HandleCountResult
         requires handle_index <= handles.length && inserted_count <= handle_index
-        terminates by handles.length - handle_index
-    {
+        terminates by handles.length - handle_index {
         transition handle_index < handles.length {
             true -> {
                 let res: HandleInsertResult = hset_insert(set, handles[handle_index]);
@@ -536,8 +523,7 @@ public machine unique_handles_in_order(
         handle_index: u64
     ) -> bool
         requires handle_index <= handles.length
-        terminates by handles.length - handle_index
-    {
+        terminates by handles.length - handle_index {
         transition handle_index < handles.length {
             true ->
                 match hset_insert(set, handles[handle_index]).ok {
@@ -555,8 +541,7 @@ public machine unique_handles_in_order(
         unique_count: u64
     ) -> u64
         requires item_index <= unique_count && unique_count <= HSET_MAX_ITEMS && unique_count <= output.length
-        terminates by unique_count - item_index
-    {
+        terminates by unique_count - item_index {
         transition item_index < unique_count {
             true -> {
                 output[item_index] = set.items[item_index];
@@ -599,8 +584,7 @@ public machine hset_view_init(
         bucket_index: u64
     )
         requires bucket_index <= buckets.length
-        terminates by buckets.length - bucket_index
-    {
+        terminates by buckets.length - bucket_index {
         transition bucket_index < buckets.length {
             true -> {
                 buckets[bucket_index] = 0u32;
@@ -632,8 +616,7 @@ public machine hset_view_clear(
         bucket_count: u64
     )
         requires bucket_index <= bucket_count && bucket_count <= buckets.length
-        terminates by bucket_count - bucket_index
-    {
+        terminates by bucket_count - bucket_index {
         transition bucket_index < bucket_count {
             true -> {
                 buckets[bucket_index] = 0u32;
@@ -676,8 +659,7 @@ public machine hset_view_contains(
         item_count: u64
     ) -> bool
         requires item_index <= item_count && item_count <= items.length
-        terminates by item_count - item_index
-    {
+        terminates by item_count - item_index {
         transition item_index < item_count {
             true ->
                 match |h|::handle_eq(items[item_index], handle) {
@@ -701,8 +683,7 @@ public machine hset_view_contains(
         requires bucket_slot < bucket_cap && bucket_cap <= buckets.length
         requires probe_steps <= bucket_cap && item_count <= items.length
         requires mask == bucket_cap - 1u64
-        terminates by bucket_cap - probe_steps
-    {
+        terminates by bucket_cap - probe_steps {
         transition probe_steps < bucket_cap {
             true -> {
                 let entry: u32 = buckets[bucket_slot];
@@ -739,8 +720,7 @@ machine hset_view_insert_bucket_entry(
     item_index: u64
 ) -> bool
     requires bucket_cap >= 2u64 && bucket_cap <= buckets.length
-    requires item_index < 4294967295u64
-{
+    requires item_index < 4294967295u64 {
     let mask: u64 = bucket_cap - 1u64;
     let start_slot: u64 = |h|::handle_hash(handle) & mask;
     transition start_slot < bucket_cap {
@@ -759,8 +739,7 @@ machine hset_view_insert_bucket_entry(
         requires bucket_slot < bucket_cap && bucket_cap <= buckets.length
         requires probe_steps <= bucket_cap
         requires mask == bucket_cap - 1u64
-        terminates by bucket_cap - probe_steps
-    {
+        terminates by bucket_cap - probe_steps {
         transition probe_steps < bucket_cap {
             true ->
                 match buckets[bucket_slot] == 0u32 {
@@ -788,8 +767,7 @@ machine hset_view_rehash_all(
     bucket_cap: u64
 ) -> bool
     requires item_count <= items.length
-    requires bucket_cap >= 2u64 && bucket_cap <= buckets.length
-{
+    requires bucket_cap >= 2u64 && bucket_cap <= buckets.length {
     zero_buckets(buckets, 0u64, bucket_cap);
     insert_all(items, buckets, 0u64, item_count, bucket_cap)
 
@@ -799,8 +777,7 @@ machine hset_view_rehash_all(
         bucket_cap: u64
     )
         requires bucket_index <= bucket_cap && bucket_cap <= buckets.length
-        terminates by bucket_cap - bucket_index
-    {
+        terminates by bucket_cap - bucket_index {
         transition bucket_index < bucket_cap {
             true -> {
                 buckets[bucket_index] = 0u32;
@@ -819,8 +796,7 @@ machine hset_view_rehash_all(
     ) -> bool
         requires item_index <= item_count && item_count <= items.length
         requires bucket_cap >= 2u64 && bucket_cap <= buckets.length
-        terminates by item_count - item_index
-    {
+        terminates by item_count - item_index {
         transition item_index < item_count {
             true -> {
                 transition item_index < 4294967295u64 {
@@ -949,8 +925,7 @@ public machine hset_view_grow(
         item_count: u64
     )
         requires item_index <= item_count && item_count <= src.length && item_count <= dst.length
-        terminates by item_count - item_index
-    {
+        terminates by item_count - item_index {
         transition item_index < item_count {
             true -> {
                 dst[item_index] = src[item_index];
@@ -965,8 +940,7 @@ public machine hset_view_grow(
         bucket_index: u64
     )
         requires bucket_index <= buckets.length
-        terminates by buckets.length - bucket_index
-    {
+        terminates by buckets.length - bucket_index {
         transition bucket_index < buckets.length {
             true -> {
                 buckets[bucket_index] = 0u32;

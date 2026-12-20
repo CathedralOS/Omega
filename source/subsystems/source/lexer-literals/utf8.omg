@@ -24,8 +24,7 @@ public machine validate_utf8_at(
     bytes: @[u8],
     i: u64
 ) -> Utf8ValidationOutcome
-    requires i <= bytes.length
-{
+    requires i <= bytes.length {
     let outcome: |st|::Utf8ValidationOutcome = |st|::validate_utf8_at(bytes, i);
     Utf8ValidationOutcome {
         ok: outcome.ok,
@@ -51,8 +50,7 @@ machine compute_line_column_loop(
     requires line_number <= byte_index + 1u64
     requires column_number >= 1u64
     requires column_number <= byte_index + 1u64
-    terminates by limit - byte_index
-{
+    terminates by limit - byte_index {
     match byte_index < limit {
         false -> SourcePosition { line: line_number, column: column_number },
         true -> {

@@ -48,8 +48,7 @@ machine find_top_bit_step(
     bit: u64
 ) -> u64
     requires bit <= 63u64
-    terminates by bit
-{
+    terminates by bit {
     match bit == 0u64 {
         true -> 0u64,
         false ->
@@ -69,8 +68,7 @@ machine emit_bits_msb_to_lsb(
 ) -> BinPosBuildResult
     requires remaining_bits <= 63u64
     requires slot <= nodes.length
-    terminates by remaining_bits
-{
+    terminates by remaining_bits {
     match remaining_bits == 0u64 {
         true -> BinPosBuildResult { ok: true, root: cur_root, next_slot: slot },
         false ->
@@ -115,8 +113,7 @@ machine eval_bin_pos_step(
     acc: u64
 ) -> u64
     requires bit_pos <= 63u64
-    terminates by 63u64 - bit_pos
-{
+    terminates by 63u64 - bit_pos {
     let cur64: u64 = cur as u64;
     match cur64 >= nodes.length {
         true -> 0u64,
@@ -153,8 +150,7 @@ machine pos_cmp_acc_step(
     b: u32,
     acc: u8
 ) -> u8
-    terminates by a
-{
+    terminates by a {
     let a64: u64 = a as u64;
     let b64: u64 = b as u64;
     match a64 >= nodes.length || b64 >= nodes.length {

@@ -63,6 +63,7 @@ public data EncodedLayoutBlock [copy] {
 
 public data EncodedLayoutFunction [copy] {
     machine: u64;
+
     entry_block: u32;
     blocks: |lay|::SliceRange;
 }
@@ -82,6 +83,7 @@ public data EncodedBlockAlternatives [copy] {
 
 public data EncodedFunctionAlternatives [copy] {
     machine: u64;
+
     blocks: |lay|::SliceRange;
 }
 
@@ -122,8 +124,7 @@ public machine layout_function_block(
         requires i <=
         blocks.length
         terminates by
-        blocks.length - i
-    {
+        blocks.length - i {
         transition i < blocks.length {
             true ->
                 match blocks[i].id == block_id {

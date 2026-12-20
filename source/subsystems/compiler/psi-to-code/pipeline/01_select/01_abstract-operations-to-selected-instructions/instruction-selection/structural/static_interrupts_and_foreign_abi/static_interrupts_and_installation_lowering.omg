@@ -426,8 +426,7 @@ data GateScanState [copy] {
 machine bit_flag_u64(
     bit: u64
 ) -> u64
-    requires bit < 64u64
-{
+    requires bit < 64u64 {
     let m0: u64 = match (bit & 32u64) != 0u64 {
         true -> 4294967296u64,
         false -> 1u64
@@ -468,8 +467,7 @@ machine scan_fragment_bits_loop(
 ) -> GateScanState
     requires width <= 64u64
     requires bit <= width
-    terminates by width - bit
-{
+    terminates by width - bit {
     let bad: GateScanState = GateScanState {
         ok: false,
         covered: 0u64,
@@ -551,8 +549,7 @@ machine scan_gate_fragments_loop(
     requires start <= end
     requires idx >= start
     requires idx <= end
-    terminates by end - idx
-{
+    terminates by end - idx {
     let bad: GateScanState = GateScanState {
         ok: false,
         covered: 0u64,
@@ -1518,8 +1515,7 @@ machine has_duplicate_boundary_slot_loop(
 ) -> bool
     requires len <= slots.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx >= len {
         true -> false,
         false -> {
@@ -1542,8 +1538,7 @@ machine has_duplicate_admitted_entry_loop(
 ) -> bool
     requires len <= admitted.length
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     match idx >= len {
         true -> false,
         false -> {
@@ -1570,8 +1565,7 @@ machine emit_gate_fragment_writes_loop(
 ) -> SiStatus
     requires end <= fragments.length
     requires idx <= end
-    terminates by end - idx
-{
+    terminates by end - idx {
     match idx >= end {
         true -> SiStatus::Ok,
         false -> {
@@ -1655,8 +1649,7 @@ machine emit_install_entries_loop(
     requires count <= entries.length
     requires idx <= count
     requires admitted_len <= admitted.length
-    terminates by count - idx
-{
+    terminates by count - idx {
     let bad: EntriesLoopResult = EntriesLoopResult {
         status: SiStatus::Custody,
         admitted_count: 0u64,
@@ -1813,8 +1806,7 @@ public machine emit_interrupt_installation_prelude(
     fragments: @[GateBitFragment],
     admitted_out: @mutable [AdmittedGuardEntry]
 ) -> InstallPreludeResult
-    requires entry_count <= entries.length
-{
+    requires entry_count <= entries.length {
     let bad: InstallPreludeResult = InstallPreludeResult {
         status: SiStatus::Custody,
         output_reg: 0u32,

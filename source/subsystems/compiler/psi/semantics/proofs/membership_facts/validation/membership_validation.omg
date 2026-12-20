@@ -66,8 +66,7 @@ public machine validate_roster_canonical(
         idx: u64
     ) -> bool
         requires idx <= rows.length
-        terminates by rows.length - idx
-    {
+        terminates by rows.length - idx {
         transition idx < rows.length {
             false -> true,
             true -> {
@@ -113,8 +112,7 @@ public machine transport_scalar_bindings(
             idx: u64
         ) -> bool
             requires idx >= 1u64 && idx <= facts.length
-            terminates by facts.length - idx
-        {
+            terminates by facts.length - idx {
             transition idx < facts.length {
                 false -> true,
                 true ->
@@ -135,8 +133,7 @@ public machine transport_scalar_bindings(
     ) -> CountFitResult
         requires fi <= facts.length && counted <= cap
         ensures result.count <= cap
-        terminates by facts.length - fi
-    {
+        terminates by facts.length - fi {
         transition fi < facts.length {
             false -> CountFitResult { ok: true, count: counted },
             true ->
@@ -159,8 +156,7 @@ public machine transport_scalar_bindings(
         cap: u64
     ) -> bool
         requires bi <= bindings.length && counted <= cap
-        terminates by bindings.length - bi
-    {
+        terminates by bindings.length - bi {
         transition bi < bindings.length {
             false -> true,
             true -> {
@@ -197,8 +193,7 @@ public machine transport_scalar_bindings(
     ) -> u64
         requires lo <= facts.length
         requires span <= facts.length - lo
-        terminates by span
-    {
+        terminates by span {
         transition span == 0u64 {
             true -> lo,
             false -> {
@@ -228,8 +223,7 @@ public machine transport_scalar_bindings(
     ) -> u64
         requires fi <= facts.length
         requires written <= out.length
-        terminates by facts.length - fi
-    {
+        terminates by facts.length - fi {
         transition fi < facts.length {
             false -> written,
             true -> {
@@ -262,8 +256,7 @@ public machine transport_scalar_bindings(
     ) -> u64
         requires bi <= bindings.length
         requires written <= out.length
-        terminates by bindings.length - bi
-    {
+        terminates by bindings.length - bi {
         transition bi < bindings.length {
             false -> written,
             true -> {
@@ -298,8 +291,7 @@ public machine structural_domains_are_dense(
         idx: u64
     ) -> bool
         requires idx <= domains.length
-        terminates by domains.length - idx
-    {
+        terminates by domains.length - idx {
         transition idx < domains.length {
             false -> true,
             true ->
@@ -334,8 +326,7 @@ public machine unique_structural_domain(
         first_idx: u64
     ) -> DomainLookup
         requires idx <= domains.length
-        terminates by domains.length - idx
-    {
+        terminates by domains.length - idx {
         transition idx < domains.length {
             false -> DomainLookup { found: hits == 1u64, index: first_idx },
             true ->
@@ -415,8 +406,7 @@ public machine strip_carrier_qualified_identity(
         requires offset <= haystack.length
         requires needle.length <= haystack.length - offset
         requires idx <= needle.length
-        terminates by needle.length - idx
-    {
+        terminates by needle.length - idx {
         transition idx < needle.length {
             false -> true,
             true ->
@@ -432,8 +422,7 @@ public machine strip_carrier_qualified_identity(
         end: u64,
         target: u8
     ) -> u64
-        requires end <= bytes.length
-    {
+        requires end <= bytes.length {
         scan_back(bytes, end, target, end)
 
         machine scan_back(
@@ -444,8 +433,7 @@ public machine strip_carrier_qualified_identity(
         ) -> u64
             requires end <= bytes.length
             requires pos <= end
-            terminates by pos
-        {
+            terminates by pos {
             transition pos > 0u64 {
                 false -> end,
                 true ->
@@ -465,8 +453,7 @@ public machine strip_carrier_qualified_identity(
     ) -> u64
         requires start <= end
         requires end <= bytes.length
-        terminates by end - start
-    {
+        terminates by end - start {
         transition start < end {
             false -> end,
             true ->
@@ -484,8 +471,7 @@ public machine strip_carrier_qualified_identity(
         expected: u64
     ) -> bool
         requires start <= bytes.length
-        requires len <= bytes.length - start
-    {
+        requires len <= bytes.length - start {
         match len == 0u64 || start >= bytes.length {
             true -> false,
             _ ->
@@ -510,8 +496,7 @@ public machine strip_carrier_qualified_identity(
             requires start <= bytes.length
             requires len <= bytes.length - start
             requires offset <= len
-            terminates by len - offset
-        {
+            terminates by len - offset {
             transition offset < len {
                 false -> {
                     acc == expected

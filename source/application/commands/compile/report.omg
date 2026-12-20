@@ -29,8 +29,7 @@ public machine write(
 ) -> bool
     reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
-    terminates?
-{
+    terminates? {
     mutable buffer: [u8; 4096];
     transition |argv|::ProcessArgumentReader::read_argument(index, @mutable buffer[..]) {
         |argv|::ArgumentRead::Ok { length } -> {
@@ -46,8 +45,7 @@ public machine write(
 machine refused(
     path: @[u8]
 ) -> bool
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     report_error(path, "")
 }
 
@@ -55,8 +53,7 @@ machine report_error(
     path: @[u8],
     detail: @[u8]
 ) -> bool
-    reaches |process|::StandardError
-{
+    reaches |process|::StandardError {
     |err|::ErrorConsole::write("cannot write compile report to `");
     |err|::ErrorConsole::write(path);
     |err|::ErrorConsole::write("`");
@@ -79,8 +76,7 @@ machine write_path(
 ) -> bool
     reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
-    terminates?
-{
+    terminates? {
     let parts: |paths_split|::StagedEntry = |paths_split|::staged_entry(path, windows);
     transition {
         parts.parent_end > path.length -> refused(path),
@@ -106,8 +102,7 @@ machine publish(
     reaches |process|::StandardError + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
     terminates?
-    requires |bytes|::no_nul(path)
-{
+    requires |bytes|::no_nul(path) {
     transition blocks? |fs|::Filesystem::create(path as + |paths|::Path) {
         |fs|::OpenResult::Error { kind } -> report_error(path, |errors|::message(kind, "could not write file")),
         |fs|::OpenResult::Ok { file } -> {
@@ -134,8 +129,7 @@ machine write_rows(
     reaches |auth|::FilesystemContentWrite
     blocks?
     terminates?
-    requires index <= rows.length
-{
+    requires index <= rows.length {
     transition index == rows.length {
         true -> true,
         false -> {
@@ -158,8 +152,7 @@ machine write_row(
 ) -> bool
     reaches |auth|::FilesystemContentWrite
     blocks?
-    terminates?
-{
+    terminates? {
     transition row.destination {
         |output|::Destination::Native { file as _, directory_end, marker_end as _ } ->
             match directory_end > 0 && directory_end <= row.storage.length {
@@ -183,8 +176,7 @@ public machine check_summary(
     entry: @[u8],
     selected: u64
 ) -> u64
-    ensures result <= output.length
-{
+    ensures result <= output.length {
     let start: u64 = |src|::append_bytes(output, 0, "compiled ");
     let label: u64 = match selected == 0 {
         true -> |src|::append_bytes(output, start, "source from "),
@@ -207,8 +199,7 @@ machine write_check(
 ) -> bool
     reaches |auth|::FilesystemContentWrite
     blocks?
-    terminates?
-{
+    terminates? {
     let target_name: @[u8] = |profile|::profile_target_name(target);
     transition target_name.length <= 128 && entry.length <= 4096 {
         false -> false,
@@ -247,8 +238,7 @@ machine append_hex_digest(
     requires start <= text.length
     requires index <= digest.length
     ensures result <= text.length
-    terminates by digest.length - index
-{
+    terminates by digest.length - index {
     transition index == digest.length || start >= text.length || start + 1 >= text.length {
         true -> start,
         false -> {
@@ -277,8 +267,7 @@ machine write_psi(
 ) -> bool
     reaches |auth|::FilesystemContentWrite
     blocks?
-    terminates?
-{
+    terminates? {
     let target_name: @[u8] = |profile|::profile_target_name(target);
     transition target_name.length <= 128 && entry.length <= 4096 && psi_path.length <= 4096 {
         false -> false,
@@ -314,8 +303,7 @@ machine write_native(
 ) -> bool
     reaches |auth|::FilesystemContentWrite
     blocks?
-    terminates?
-{
+    terminates? {
     mutable executable: [u8; 16896];
     let name: |names|::WriteNameResult = |output|::native_path(directory, target, windows, @mutable executable[..]);
     let target_name: @[u8] = |profile|::profile_target_name(target);
@@ -351,8 +339,7 @@ machine describe_trap(
     target: u8
 ) -> u64
     requires start <= text.length
-    ensures result <= text.length
-{
+    ensures result <= text.length {
     let trap: |observations|::OptExitObservation = |observations|::trap_presentation(target);
     transition {
         !trap.some -> |src|::append_bytes(text, start, "unknown"),

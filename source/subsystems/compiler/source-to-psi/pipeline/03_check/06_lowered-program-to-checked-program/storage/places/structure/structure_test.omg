@@ -13,8 +13,7 @@ machine assert_true(
     cond: bool
 )
     ensures cond
-    crashes? Trap
-{
+    crashes? Trap {
     match cond {
         true -> {},
         false -> {
@@ -26,8 +25,7 @@ machine assert_true(
 // Test 1: Root-type resolution across place kinds and multi-segment shape walking.
 public machine test_root_type_and_segment_shape_resolution()
     satisfies Stage06StorageStructureTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Types:
     // 1 = Record { field 1 -> Structural(2), field 2 -> Scalar(10) }
     // 2 = Reference -> FixedArray(3)
@@ -183,8 +181,7 @@ public machine test_root_type_and_segment_shape_resolution()
 // Test 2: Out-of-bounds array index / undeclared sum case refusal and referent prefix collection.
 public machine test_backing_pointer_prefixes_and_invalid_segments()
     satisfies Stage06StorageStructureTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let types: [|sh|::StructuralTypeDecl; 2] = [
         |sh|::StructuralTypeDecl {
             type_id: 1u64,
@@ -269,8 +266,7 @@ public machine test_backing_pointer_prefixes_and_invalid_segments()
 // Test 3: Post-call content boundary authentication (result, unique mutable borrow, overlap/shared refusal).
 public machine test_call_content_boundary_authentication()
     satisfies Stage06StorageStructureTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let types: [|sh|::StructuralTypeDecl; 2] = [
         |sh|::StructuralTypeDecl {
             type_id: 1u64,
@@ -400,8 +396,7 @@ public machine test_call_content_boundary_authentication()
 // Test 4: Entry scalar content & sum-case snapshot authentication rules.
 public machine test_entry_content_and_case_snapshot_authentication()
     satisfies Stage06StorageStructureTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let segs_ok: [|sh|::PathSegment; 1] = [|sh|::PathSegment { kind: |sh|::SEG_FIELD, primary: 1u64, secondary: 0u64 }];
     let segs_dyn: [|sh|::PathSegment; 1] = [|sh|::PathSegment { kind: |sh|::SEG_RUNTIME_INDEX, primary: 0u64, secondary: 0u64 }];
     let scalar_shape: |sh|::ShapeValue = |sh|::ShapeValue {
@@ -536,8 +531,7 @@ public machine test_entry_content_and_case_snapshot_authentication()
 
 public machine test_structure_entrypoints_wiring()
     satisfies Stage06StorageStructureTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let types: [|sh|::StructuralTypeDecl; 1] = [|sh|::StructuralTypeDecl { type_id: 1u64, shape_kind: |sh|::TYPE_RECORD, target_id: 0u64, has_literal_length: false, literal_length: 0u64, fields_off: 0u64, fields_len: 0u64, cases_off: 0u64, cases_len: 0u64 }];
     let hit: |sh|::TypeDeclLookup = |ep|::structure_lookup_declaration(@types[..], 1u64);
     assert_true(hit.found && hit.decl.type_id == 1u64);

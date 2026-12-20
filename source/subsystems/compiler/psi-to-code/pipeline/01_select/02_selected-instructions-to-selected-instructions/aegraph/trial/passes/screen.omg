@@ -223,8 +223,7 @@ public machine screen_select_keys(
     out_keys: @mutable [|tr|::SiteCoord]
 ) -> u64
     requires out_keys.length >= SCREEN_SHORTLIST_LIMIT
-    ensures result <= SCREEN_SHORTLIST_LIMIT
-{
+    ensures result <= SCREEN_SHORTLIST_LIMIT {
     let copies_len: u64 = match
     state.copies_len <= SCREEN_SHORTLIST_LIMIT {
         true -> state.copies_len, false -> SCREEN_SHORTLIST_LIMIT
@@ -267,8 +266,7 @@ public machine screen_select_keys(
             && src_idx <= copies_len
             && dst_idx <= src_idx
         ensures result <= SCREEN_SHORTLIST_LIMIT
-        terminates by copies_len - src_idx
-    {
+        terminates by copies_len - src_idx {
         transition src_idx < copies_len {
             false -> dst_idx,
             true -> {
@@ -291,8 +289,7 @@ public machine screen_select_keys(
         index: u64
     ) -> bool
         requires len <= keys.length && index <= len
-        terminates by len - index
-    {
+        terminates by len - index {
         transition index < len {
             false -> false,
             true ->
@@ -309,8 +306,7 @@ public machine screen_select_keys(
         out_keys: @mutable [|tr|::SiteCoord]
     ) -> u64
         requires len <= SCREEN_SHORTLIST_LIMIT && out_keys.length >= SCREEN_SHORTLIST_LIMIT
-        ensures result <= SCREEN_SHORTLIST_LIMIT
-    {
+        ensures result <= SCREEN_SHORTLIST_LIMIT {
         match len >= SCREEN_SHORTLIST_LIMIT || contains_key(out_keys, len, coord, 0u64) {
             true -> len,
             false -> {
@@ -333,8 +329,7 @@ public machine screen_select_keys(
             && out_keys.length >= SCREEN_SHORTLIST_LIMIT
             && idx <= SCREEN_SHORTLIST_LIMIT
         ensures result <= SCREEN_SHORTLIST_LIMIT
-        terminates by SCREEN_SHORTLIST_LIMIT - idx
-    {
+        terminates by SCREEN_SHORTLIST_LIMIT - idx {
         transition idx < filtered_len && len < SCREEN_SHORTLIST_LIMIT {
             false -> len,
             true -> {

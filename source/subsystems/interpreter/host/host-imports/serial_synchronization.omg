@@ -49,8 +49,7 @@ public data SerialProjectionOutcome [copy] {
 machine outcome_ok(
     live_count: u64
 ) -> SerialProjectionOutcome
-    reaches none
-{
+    reaches none {
     SerialProjectionOutcome {
         status: SYNC_OK,
         offending_machine: 0u64,
@@ -62,8 +61,7 @@ machine outcome_ok(
 
 machine outcome_invalid(
 ) -> SerialProjectionOutcome
-    reaches none
-{
+    reaches none {
     SerialProjectionOutcome {
         status: SYNC_ERR_INVALID_PROVISION,
         offending_machine: 0u64,
@@ -78,8 +76,7 @@ machine outcome_unsupported(
     tag: u8,
     fact: u8
 ) -> SerialProjectionOutcome
-    reaches none
-{
+    reaches none {
     SerialProjectionOutcome {
         status: SYNC_ERR_UNSUPPORTED_SYNC,
         offending_machine: machine_id,
@@ -95,8 +92,7 @@ public machine resolution_valid(
     fact: u8,
     target: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     match is_exit {
         false ->
             match fact {
@@ -125,8 +121,7 @@ public machine row_allowed(
     fact: u8,
     live: bool
 ) -> bool
-    reaches none
-{
+    reaches none {
     match tag {
         0u8 -> fact == 0u8,
         121u8 -> fact == 1u8,
@@ -161,8 +156,7 @@ machine binding_key_lt(
     b_id: u64,
     b_exit: bool
 ) -> bool
-    reaches none
-{
+    reaches none {
     (a_id < b_id) || (a_id == b_id && !a_exit && b_exit)
 }
 
@@ -172,8 +166,7 @@ public machine binding_lookup_sorted(
     boundary_id: u64,
     is_exit: bool
 ) -> u64
-    reaches none
-{
+    reaches none {
     search_binding(sorted_bindings, boundary_id, is_exit, 0u64, sorted_bindings.length)
 
     machine search_binding(
@@ -185,8 +178,7 @@ public machine binding_lookup_sorted(
     ) -> u64
         requires low_index <= rows.length
         requires remaining_span <= rows.length - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         match remaining_span == 0u64 {
             true -> INDEX_ABSENT,
             false -> {
@@ -224,8 +216,7 @@ machine offer_key_lt(
     b_boundary: u64,
     b_candidate: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     (a_boundary < b_boundary) || (a_boundary == b_boundary && a_candidate < b_candidate)
 }
 
@@ -235,8 +226,7 @@ public machine offer_exists_sorted(
     boundary_id: u64,
     candidate_machine_id: u64
 ) -> bool
-    reaches none
-{
+    reaches none {
     search_offer(sorted_offers, boundary_id, candidate_machine_id, 0u64, sorted_offers.length)
 
     machine search_offer(
@@ -248,8 +238,7 @@ public machine offer_exists_sorted(
     ) -> bool
         requires low_index <= rows.length
         requires remaining_span <= rows.length - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         match remaining_span == 0u64 {
             true -> false,
             false -> {
@@ -287,8 +276,7 @@ machine lookup_id_slot(
     target_id: u64
 ) -> u64
     requires count <= sorted_ids.length
-    reaches none
-{
+    reaches none {
     search_id(sorted_ids, target_id, 0u64, count)
 
     machine search_id(
@@ -299,8 +287,7 @@ machine lookup_id_slot(
     ) -> u64
         requires low_index <= ids.length
         requires remaining_span <= ids.length - low_index
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         match remaining_span == 0u64 {
             true -> INDEX_ABSENT,
             false -> {
@@ -338,8 +325,7 @@ machine insert_id_slot(
     entry: IdSlot
 ) -> bool
     requires current_len < ids.length
-    reaches none
-{
+    reaches none {
     ids[current_len] = entry;
     sift_down(ids, current_len)
 
@@ -348,8 +334,7 @@ machine insert_id_slot(
         pos: u64
     ) -> bool
         requires pos < table.length
-        terminates by pos
-    {
+        terminates by pos {
         match pos == 0u64 {
             true -> true,
             false -> {
@@ -385,8 +370,7 @@ machine build_sorted_id_index(
     requires bodies.length <= live_flags.length
     requires idx <= bodies.length
     terminates by bodies.length - idx
-    reaches none
-{
+    reaches none {
     match idx == bodies.length {
         true -> true,
         false -> {
@@ -417,8 +401,7 @@ machine body_has_catalog_call(
     requires len <= rows_pool.length - start
     requires offset <= len
     terminates by len - offset
-    reaches none
-{
+    reaches none {
     match offset == len {
         true -> false,
         false -> {
@@ -450,8 +433,7 @@ machine push_targets(
     requires sp <= worklist.length
     ensures result <= worklist.length
     terminates by len - offset
-    reaches none
-{
+    reaches none {
     match sp >= worklist.length {
         true -> worklist.length,
         false ->
@@ -495,8 +477,7 @@ machine traverse_live(
     requires sp <= worklist.length
     requires visited_count <= bodies.length
     terminates by bodies.length - visited_count
-    reaches none
-{
+    reaches none {
     match sp == 0u64 || visited_count == bodies.length {
         true -> visited_count,
         false -> {
@@ -565,8 +546,7 @@ machine verify_body_calls_closed(
     requires body_count <= sorted_ids.length
     requires body_count <= live_flags.length
     terminates by len - offset
-    reaches none
-{
+    reaches none {
     match offset == len {
         true -> true,
         false -> {
@@ -599,8 +579,7 @@ machine verify_body_rows(
     requires len <= rows_pool.length - start
     requires offset <= len
     terminates by len - offset
-    reaches none
-{
+    reaches none {
     match offset == len {
         true -> BodyRowsCheck {
                 ok: true,
@@ -642,8 +621,7 @@ machine verify_catalog_closed(
     requires body_count <= sorted_ids.length
     requires body_count <= live_flags.length
     terminates by catalog.length - offset
-    reaches none
-{
+    reaches none {
     match offset == catalog.length {
         true -> true,
         false -> {
@@ -673,8 +651,7 @@ machine verify_all_bodies(
     requires bodies.length <= live_flags.length
     requires idx <= bodies.length
     terminates by bodies.length - idx
-    reaches none
-{
+    reaches none {
     match idx == bodies.length {
         true ->
             match catalog_present == (catalog.length == 0u64) {
@@ -754,8 +731,7 @@ public machine admit_serial_projection(
     live_flags: @mutable [bool],
     worklist: @mutable [u64]
 ) -> SerialProjectionOutcome
-    reaches none
-{
+    reaches none {
     match bodies.length == 0u64 || bodies.length > id_slots.length || bodies.length > live_flags.length || bodies.length > worklist.length {
         true -> outcome_invalid(),
         false ->

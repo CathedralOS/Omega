@@ -47,8 +47,7 @@ public machine is_normalized_lifetime_partition(
     partition: @[u32],
     partition_count: u64
 ) -> bool
-    requires partition_count <= partition.length
-{
+    requires partition_count <= partition.length {
     scan_partition(partition, partition_count, 0u64, 0u32)
 
     machine scan_partition(
@@ -59,8 +58,7 @@ public machine is_normalized_lifetime_partition(
     ) -> bool
         requires partition_count <= partition.length
         requires entry_index <= partition_count
-        terminates by partition_count - entry_index
-    {
+        terminates by partition_count - entry_index {
         transition entry_index < partition_count {
             false -> {
                 true
@@ -103,8 +101,7 @@ public machine check_unique_keys_monotonic(
     keys: @[u64],
     key_count: u64
 ) -> MonotonicKeyCheckResult
-    requires key_count <= keys.length
-{
+    requires key_count <= keys.length {
     transition key_count <= 1u64 {
         true -> {
             MonotonicKeyCheckResult { is_unique: true, strictly_ascending: true }
@@ -123,8 +120,7 @@ public machine check_unique_keys_monotonic(
         requires key_count <= keys.length
         requires entry_index >= 1u64
         requires entry_index <= key_count
-        terminates by key_count - entry_index
-    {
+        terminates by key_count - entry_index {
         transition entry_index < key_count {
             false -> {
                 MonotonicKeyCheckResult { is_unique: true, strictly_ascending: strictly_ascending }
@@ -166,8 +162,7 @@ public machine check_unique_keys_monotonic(
     ) -> bool
         requires prefix_count <= keys.length
         requires probe_index <= prefix_count
-        terminates by prefix_count - probe_index
-    {
+        terminates by prefix_count - probe_index {
         transition probe_index < prefix_count {
             false -> {
                 false
@@ -190,8 +185,7 @@ public machine has_unique_keys_monotonic(
     keys: @[u64],
     key_count: u64
 ) -> bool
-    requires key_count <= keys.length
-{
+    requires key_count <= keys.length {
     let checked: MonotonicKeyCheckResult = check_unique_keys_monotonic(keys, key_count);
     checked.is_unique
 }
@@ -203,8 +197,7 @@ machine is_strictly_ascending_u64(
 ) -> bool
     requires count <= values.length
     requires index <= count
-    terminates by count - index
-{
+    terminates by count - index {
     transition index < count {
         false -> true,
         true -> {
@@ -225,8 +218,7 @@ public machine verify_methods_match_rows_sorted_lockstep(
     entry_count: u64
 ) -> u8
     requires entry_count <= methods.length
-    requires entry_count <= rows.length
-{
+    requires entry_count <= rows.length {
     scan_lockstep(methods, rows, entry_count, 0u64)
 
     machine scan_lockstep(
@@ -238,8 +230,7 @@ public machine verify_methods_match_rows_sorted_lockstep(
         requires entry_count <= methods.length
         requires entry_count <= rows.length
         requires entry_index <= entry_count
-        terminates by entry_count - entry_index
-    {
+        terminates by entry_count - entry_index {
         transition entry_index < entry_count {
             false -> {
                 METHOD_ROW_MATCH_OK
@@ -284,8 +275,7 @@ public machine permissions_subset_of_sorted_methods(
     permission_count: u64
 ) -> bool
     requires method_count <= method_requirements.length
-    requires permission_count <= permission_requirements.length
-{
+    requires permission_count <= permission_requirements.length {
     transition is_strictly_ascending_u64(method_requirements, method_count, 0u64) && is_strictly_ascending_u64(permission_requirements, permission_count, 0u64) {
         false -> false,
         true -> merge_loop(method_requirements, method_count, permission_requirements, permission_count, 0u64, 0u64)
@@ -303,8 +293,7 @@ public machine permissions_subset_of_sorted_methods(
         requires permission_count <= permission_requirements.length
         requires method_index <= method_count
         requires permission_index <= permission_count
-        terminates by method_count - method_index
-    {
+        terminates by method_count - method_index {
         transition permission_index < permission_count {
             false -> {
                 true
@@ -369,8 +358,7 @@ machine family_entries_nondecreasing(
 ) -> bool
     requires entry_count <= entries.length
     requires index <= entry_count
-    terminates by entry_count - index
-{
+    terminates by entry_count - index {
     transition index < entry_count {
         false -> true,
         true -> {
@@ -401,8 +389,7 @@ public machine find_indexed_family_plan_range(
 ) -> FamilyPlanRange
     requires entry_count <= entries.length
     ensures result.start_index <= entry_count
-    ensures result.match_count <= entry_count - result.start_index
-{
+    ensures result.match_count <= entry_count - result.start_index {
     transition family_entries_nondecreasing(entries, entry_count, 0u64) {
         false -> FamilyPlanRange { start_index: entry_count, match_count: 0u64 },
         true -> {
@@ -424,8 +411,7 @@ public machine find_indexed_family_plan_range(
         requires low_index <= entry_count
         requires remaining_span <= entry_count - low_index
         ensures result <= entry_count
-        terminates by remaining_span
-    {
+        terminates by remaining_span {
         transition remaining_span == 0u64 {
             true -> {
                 low_index
@@ -474,8 +460,7 @@ public machine find_indexed_family_plan_range(
         requires available_count == entry_count - start_index
         requires matched_count <= available_count
         ensures result <= available_count
-        terminates by available_count - matched_count
-    {
+        terminates by available_count - matched_count {
         transition matched_count < available_count {
             false -> {
                 matched_count
@@ -502,8 +487,7 @@ public machine compute_parameter_dispatch_byte_count(
     parameters: @[CallingParameterShape],
     parameter_count: u64
 ) -> u64
-    requires parameter_count <= parameters.length
-{
+    requires parameter_count <= parameters.length {
     accumulate_bytes(parameters, parameter_count, 0u64, 0u64)
 
     machine accumulate_bytes(
@@ -514,8 +498,7 @@ public machine compute_parameter_dispatch_byte_count(
     ) -> u64
         requires parameter_count <= parameters.length
         requires parameter_index <= parameter_count
-        terminates by parameter_count - parameter_index
-    {
+        terminates by parameter_count - parameter_index {
         transition parameter_index < parameter_count {
             false -> {
                 total_bytes

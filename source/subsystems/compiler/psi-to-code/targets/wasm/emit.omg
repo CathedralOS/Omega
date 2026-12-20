@@ -307,8 +307,7 @@ machine push_wasm_op(
     instruction: |atomics|::WasmOp
 ) -> u64
     requires ops_pool.length >= MAX_OPS_POOL
-    ensures result <= MAX_OPS_POOL + 1u64
-{
+    ensures result <= MAX_OPS_POOL + 1u64 {
     transition ops_cursor < MAX_OPS_POOL {
         false -> MAX_OPS_POOL + 1u64,
         true -> {
@@ -360,8 +359,7 @@ machine store_integer_result(
     destination: LocalBinding
 ) -> u64
     requires ops.length >= MAX_OPS_POOL && cursor <= MAX_OPS_POOL + 1
-    ensures result <= MAX_OPS_POOL + 1u64
-{
+    ensures result <= MAX_OPS_POOL + 1u64 {
     let wide: bool = destination.val_type == |atomics|::VALTYPE_I64;
     let word: u64 = match wide {
         true -> 64,
@@ -407,8 +405,7 @@ machine integer_constant(
     bits: u64
 ) -> u64
     requires ops.length >= MAX_OPS_POOL && cursor <= MAX_OPS_POOL + 1
-    ensures result <= MAX_OPS_POOL + 1
-{
+    ensures result <= MAX_OPS_POOL + 1 {
     let op: |atomics|::WasmOp = match wide {
         true -> |atomics|::wasm_op_i64(|atomics|::OP_I64_CONST, bits),
         false -> |atomics|::wasm_op_u32(|atomics|::OP_I32_CONST, (bits & 0xFFFFFFFFu64) as u32)
@@ -425,8 +422,7 @@ machine wrapping_shift_count(
     count: LocalBinding
 ) -> u64
     requires ops.length >= MAX_OPS_POOL && cursor <= MAX_OPS_POOL + 1
-    ensures result <= MAX_OPS_POOL + 1
-{
+    ensures result <= MAX_OPS_POOL + 1 {
     let width: u64 = |ir|::integer_bits(value.scalar) as u64;
     let wide: bool = value.val_type == |atomics|::VALTYPE_I64;
     transition {
@@ -479,8 +475,7 @@ machine plan_module_signatures(
     cursor: u64
 ) -> u8
     requires index <= program.function_count && program.function_count <= MAX_FUNCTIONS && cursor <= MAX_VAL_TYPES
-    terminates by program.function_count - index
-{
+    terminates by program.function_count - index {
     transition index < program.function_count {
         false -> {
             workspace.val_type_count = cursor;
@@ -536,8 +531,7 @@ machine plan_module_signatures(
         i: u64
     ) -> bool
         requires i <= types.length && types.length == out.length
-        terminates by types.length - i
-    {
+        terminates by types.length - i {
         transition i < types.length {
             false -> true,
             true -> {
@@ -631,8 +625,7 @@ machine bind_function_locals(
         i: u64
     ) -> bool
         requires i <= types.length
-        terminates by types.length - i
-    {
+        terminates by types.length - i {
         transition {
             i == types.length -> true,
             !bind(i + 1, types[i], true, plan, state) -> false,
@@ -648,8 +641,7 @@ machine bind_function_locals(
         state: @mutable WasmWorkspace
     ) -> bool
         requires i <= end && end <= |ir|::MAX_ABSTRACT_BLOCKS
-        terminates by end - i
-    {
+        terminates by end - i {
         transition i < end {
             false -> true,
             true -> {
@@ -674,8 +666,7 @@ machine bind_function_locals(
         i: u64
     ) -> bool
         requires i <= ops.length
-        terminates by ops.length - i
-    {
+        terminates by ops.length - i {
         transition {
             i == ops.length -> true,
             ops[i].result_value_id != 0 && !bind(ops[i].result_value_id, ops[i].result_scalar_type, false, plan, state) -> false,
@@ -691,8 +682,7 @@ machine bind_function_locals(
         i: u64
     ) -> bool
         requires i <= span.count
-        terminates by span.count - i
-    {
+        terminates by span.count - i {
         let at: u64 = span.start +| i;
         transition {
             i == span.count -> true,
@@ -710,8 +700,7 @@ machine push_integer_operand(
     wide: bool
 ) -> u64
     requires ops.length >= MAX_OPS_POOL && cursor <= MAX_OPS_POOL + 1
-    ensures result <= MAX_OPS_POOL + 1
-{
+    ensures result <= MAX_OPS_POOL + 1 {
     let loaded: u64 = push_wasm_op(ops, cursor, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, source.local_index));
     transition {
         !wide || source.val_type == |atomics|::VALTYPE_I64 -> loaded,
@@ -729,8 +718,7 @@ machine compare_integers(
     kind: u64
 ) -> u64
     requires ops.length >= MAX_OPS_POOL && cursor <= MAX_OPS_POOL
-    ensures result <= MAX_OPS_POOL + 3
-{
+    ensures result <= MAX_OPS_POOL + 3 {
     let wide: bool = left.val_type == |atomics|::VALTYPE_I64 || right.val_type == |atomics|::VALTYPE_I64;
     let word: u64 = match wide {
         true -> |lower_ops|::WASM_VALUE_I64,
@@ -790,8 +778,7 @@ machine lower_scalar_operation_to_wasm(
     workspace: @mutable WasmWorkspace
 ) -> u64
     requires binding_count <= MAX_LOCAL_VALUES && ops_cursor <= MAX_OPS_POOL
-    ensures result <= MAX_OPS_POOL + 3u64
-{
+    ensures result <= MAX_OPS_POOL + 3u64 {
     // Return conventions:
     //   <= MAX_OPS_POOL        -> OK, next ops cursor
     //   MAX_OPS_POOL + 1       -> capacity exceeded
@@ -1038,8 +1025,7 @@ machine lower_scalar_operation_to_wasm(
         destination: LocalBinding
     ) -> u64
         requires ops.length >= MAX_OPS_POOL && cursor <= MAX_OPS_POOL
-        ensures result <= MAX_OPS_POOL + 1u64
-    {
+        ensures result <= MAX_OPS_POOL + 1u64 {
         let wide: bool = destination.val_type == |atomics|::VALTYPE_I64;
         let carrier_bits: u64 = match wide {
             true -> 64u64,
@@ -1092,8 +1078,7 @@ machine lower_scalar_operation_to_wasm(
         destination: LocalBinding
     ) -> u64
         requires ops.length >= MAX_OPS_POOL && cursor <= MAX_OPS_POOL
-        ensures result <= MAX_OPS_POOL + 3u64
-    {
+        ensures result <= MAX_OPS_POOL + 3u64 {
         let bit_width: u64 = |ir|::integer_bits(destination.scalar) as u64;
         transition {
             |ir|::signed_integer(destination.scalar) || source.scalar != destination.scalar || (bit_width != 32u64 && bit_width != 64u64) -> MAX_OPS_POOL + 3u64,
@@ -1165,8 +1150,7 @@ machine lower_scalar_operation_to_wasm(
         destination: LocalBinding
     ) -> u64
         requires cursor <= MAX_OPS_POOL
-        ensures result <= MAX_OPS_POOL + 1u64
-    {
+        ensures result <= MAX_OPS_POOL + 1u64 {
         let lhs: u64 = push_wasm_op(@mutable state.ops_pool[..], cursor, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, left.local_index));
         let rhs: u64 = push_wasm_op(@mutable state.ops_pool[..], lhs, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, right.local_index));
         let result_cursor: u64 = push_wasm_op(@mutable state.ops_pool[..], rhs, |atomics|::wasm_op_simple(op_kind));
@@ -1188,8 +1172,7 @@ machine lower_scalar_operation_to_wasm(
             && arg_offset <= arg_count
             && cursor <= MAX_OPS_POOL
         ensures result <= MAX_OPS_POOL + 2u64
-        terminates by arg_count - arg_offset
-    {
+        terminates by arg_count - arg_offset {
         transition arg_offset >= arg_count {
             true -> cursor,
             false -> {
@@ -1240,8 +1223,7 @@ machine lower_block_operations_loop(
         && binding_count <= MAX_LOCAL_VALUES
         && ops_cursor <= MAX_OPS_POOL
     ensures result <= MAX_OPS_POOL + 3u64
-    terminates by block_op_count - op_offset
-{
+    terminates by block_op_count - op_offset {
     transition op_offset >= block_op_count {
         true -> ops_cursor,
         false -> {
@@ -1266,8 +1248,7 @@ data FunctionRange [copy] {
 machine emitted(
     cursor: u64
 ) -> OpCursorResult
-    ensures result.next_ops_cursor <= MAX_OPS_POOL
-{
+    ensures result.next_ops_cursor <= MAX_OPS_POOL {
     transition cursor <= MAX_OPS_POOL {
         true -> OpCursorResult { status: WASM_COMPILE_OK, next_ops_cursor: cursor },
         false -> OpCursorResult { status: decode_op_status(cursor), .. }
@@ -1286,8 +1267,7 @@ machine transfer(
     state: @mutable WasmWorkspace
 ) -> OpCursorResult
     requires cursor <= MAX_OPS_POOL + 1 && function.count <= |ir|::MAX_ABSTRACT_BLOCKS && function.locals <= MAX_LOCAL_VALUES
-    ensures result.next_ops_cursor <= MAX_OPS_POOL
-{
+    ensures result.next_ops_cursor <= MAX_OPS_POOL {
     let base: u64 = function.first;
     let start: u64 = edge.start;
     let n: u64 = edge.count;
@@ -1334,8 +1314,7 @@ machine transfer(
         i: u64
     ) -> bool
         requires i <= rows.length
-        terminates by rows.length - i
-    {
+        terminates by rows.length - i {
         transition {
             i == rows.length -> true,
             i >= out.edge_copies.length -> false,
@@ -1370,8 +1349,7 @@ public machine validate_function_wasm_ops(
         && locals_count <= MAX_LOCALS_POOL - locals_start
         && ops_start <= MAX_OPS_POOL
         && ops_count <= MAX_OPS_POOL - ops_start
-        && function_count <= MAX_FUNCTIONS
-{
+        && function_count <= MAX_FUNCTIONS {
     let has_result: bool = func_type.result_count == 1u64;
     let result_val_type: u8 = match has_result && func_type.result_start < MAX_VAL_TYPES {
         true -> workspace.val_type_pool[func_type.result_start],
@@ -1426,8 +1404,7 @@ public machine validate_function_wasm_ops(
         local_idx: u32,
         state: @WasmWorkspace
     ) -> u8
-        requires loc_start <= MAX_LOCALS_POOL && loc_count <= MAX_LOCALS_POOL - loc_start
-    {
+        requires loc_start <= MAX_LOCALS_POOL && loc_count <= MAX_LOCALS_POOL - loc_start {
         let idx_u64: u64 = local_idx as u64;
         let param_start: u64 = function_type.param_start;
         transition idx_u64 < function_type.param_count {
@@ -1465,8 +1442,7 @@ public machine validate_function_wasm_ops(
         state: @WasmWorkspace
     ) -> |validator|::StackCheckerState
         requires param_start <= MAX_VAL_TYPES && remaining <= MAX_VAL_TYPES - param_start
-        terminates by remaining
-    {
+        terminates by remaining {
         transition remaining == 0u64 || checker_state.status != |validator|::VALIDATE_OK {
             true -> checker_state,
             false -> {
@@ -1609,8 +1585,7 @@ public machine validate_function_wasm_ops(
             && total_ops <= MAX_OPS_POOL - base_ops
             && op_offset <= total_ops
             && fn_count <= MAX_FUNCTIONS
-        terminates by total_ops - op_offset
-    {
+        terminates by total_ops - op_offset {
         transition op_offset >= total_ops || checker_state.status != |validator|::VALIDATE_OK {
             true -> checker_state,
             false -> {
@@ -1783,8 +1758,7 @@ machine lower_one_machine_to_wasm(
     workspace: @mutable WasmWorkspace
 ) -> LowerFunctionResult
     requires machine_index < MAX_FUNCTIONS && program.function_count <= MAX_FUNCTIONS && locals_start <= MAX_LOCALS_POOL && ops_start <= MAX_OPS_POOL
-    ensures result.next_locals_cursor <= MAX_LOCALS_POOL && result.next_ops_cursor <= MAX_OPS_POOL
-{
+    ensures result.next_locals_cursor <= MAX_LOCALS_POOL && result.next_ops_cursor <= MAX_OPS_POOL {
     let f: |ir|::AbstractFunctionEntry = program.functions[machine_index];
     let first: u64 = f.row.blocks_start;
     let count: u64 = f.row.blocks_len;
@@ -1866,8 +1840,7 @@ machine lower_blocks(
     state: @mutable WasmWorkspace
 ) -> OpCursorResult
     requires offset <= function.count && function.count <= |ir|::MAX_ABSTRACT_BLOCKS && function.locals <= MAX_LOCAL_VALUES
-    terminates by function.count - offset
-{
+    terminates by function.count - offset {
     let row: |structure|::Block = match offset < |ir|::MAX_ABSTRACT_BLOCKS {
         true -> flow.rows[offset],
         false -> |structure|::Block { .. }
@@ -1934,8 +1907,7 @@ machine brackets(
 ) -> u64
     requires ops.length >= MAX_OPS_POOL && cursor <= MAX_OPS_POOL + 1
     ensures result <= MAX_OPS_POOL + 1
-    terminates by count
-{
+    terminates by count {
     transition {
         count == 0 || cursor > MAX_OPS_POOL -> cursor,
         i >= flow.scopes.length -> MAX_OPS_POOL + 1,
@@ -1961,8 +1933,7 @@ machine lower_exit(
     state: @mutable WasmWorkspace
 ) -> OpCursorResult
     requires cursor <= MAX_OPS_POOL && function.count <= |ir|::MAX_ABSTRACT_BLOCKS && function.locals <= MAX_LOCAL_VALUES
-    ensures result.next_ops_cursor <= MAX_OPS_POOL
-{
+    ensures result.next_ops_cursor <= MAX_OPS_POOL {
     let kind: u8 = term.terminator_kind;
     let value: LocalBinding = lookup_value_binding(state, function.locals, term.value_id);
     transition {
@@ -2021,8 +1992,7 @@ machine copy_bytes_bounded(
         byte_index: u64
     ) -> |leb|::EncodeResult
         requires base_cursor <= dst_buf.length && byte_count <= src_buf.length && byte_count <= dst_buf.length - base_cursor && byte_index <= byte_count
-        terminates by byte_count - byte_index
-    {
+        terminates by byte_count - byte_index {
         transition byte_index >= byte_count {
             true -> |leb|::EncodeResult {
                     status: |leb|::CODEC_OK,
@@ -2067,8 +2037,7 @@ machine lower_entry(
     cursor: LowerFunctionResult,
     state: @mutable WasmWorkspace
 ) -> LowerFunctionResult
-    requires count <= MAX_FUNCTIONS && entry < count
-{
+    requires count <= MAX_FUNCTIONS && entry < count {
     let sig: |module_codec|::WasmFuncTypeSpan = state.func_types[entry];
     let policy: u64 = |emit_wrap|::decide_entry_wrapper_policy(false, true, command, sig.result_count != 0, false);
     let result_type: u8 = match sig.result_count == 1 && sig.result_start < MAX_VAL_TYPES {
@@ -2146,8 +2115,7 @@ machine finish_synthesized(
         && locals <= MAX_LOCALS_POOL
         && local_count <= MAX_LOCALS_POOL - locals
         && ops <= MAX_OPS_POOL
-        && op_count <= MAX_OPS_POOL - ops
-{
+        && op_count <= MAX_OPS_POOL - ops {
     let checked: u8 = validate_function_wasm_ops(signature, locals, local_count, ops, op_count, source_count, state);
     transition checked == |validator|::VALIDATE_OK {
         false -> LowerFunctionResult {
@@ -2183,8 +2151,7 @@ machine lower_realloc(
     cursor: LowerFunctionResult,
     state: @mutable WasmWorkspace
 ) -> LowerFunctionResult
-    requires source_count <= MAX_FUNCTIONS && index <= MAX_FUNCTIONS + 1
-{
+    requires source_count <= MAX_FUNCTIONS && index <= MAX_FUNCTIONS + 1 {
     let signature: |cabi|::CabiReallocSignature = |cabi|::cabi_realloc_signature();
     let types: u64 = state.val_type_count;
     let locals: u64 = cursor.next_locals_cursor;
@@ -2347,8 +2314,7 @@ public machine emit_program(
             && machine_index <= machine_count
             && locals_cursor <= MAX_LOCALS_POOL
             && ops_cursor <= MAX_OPS_POOL
-        terminates by machine_count - machine_index
-    {
+        terminates by machine_count - machine_index {
         transition machine_index >= machine_count {
             true ->
                 LowerFunctionResult {

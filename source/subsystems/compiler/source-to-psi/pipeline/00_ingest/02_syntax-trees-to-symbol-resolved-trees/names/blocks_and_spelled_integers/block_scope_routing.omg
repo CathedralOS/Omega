@@ -36,8 +36,7 @@ machine block_already_recorded(
     block_expression: u32
 ) -> bool
     requires range_start <= range_end
-    terminates by range_end - range_start
-{
+    terminates by range_end - range_start {
     transition range_start >= range_end || range_start >= recorded.length {
         true -> false,
         false ->
@@ -62,8 +61,7 @@ machine append_direct_blocks_for_operand(
     output_count: u64
 ) -> u64
     requires statement_output_start <= output_count
-    ensures result >= output_count
-{
+    ensures result >= output_count {
     transition (root_expression as u64) >= expressions.length || work_stack.length == 0u64 || work_stack.length > 1048576u64 || visited.length == 0u64
             || visited.length > 16384u64 {
         true -> output_count,
@@ -92,8 +90,7 @@ machine append_direct_blocks_for_operand(
         idx: u64
     )
         requires idx <= bm.length
-        terminates by bm.length - idx
-    {
+        terminates by bm.length - idx {
         transition idx == bm.length {
             true -> {},
             false -> {
@@ -110,8 +107,7 @@ machine append_direct_blocks_for_operand(
         work_stack: @mutable [u32],
         stack_depth: u64
     ) -> u64
-        terminates by child_remaining
-    {
+        terminates by child_remaining {
         transition child_remaining == 0u64 || child_offset >= child_indices.length || stack_depth >= work_stack.length {
             true -> stack_depth,
             false -> {
@@ -141,8 +137,7 @@ machine append_direct_blocks_for_operand(
         requires rem_unvisited <= visited_cap
         requires statement_output_start <= output_count
         ensures result >= output_count
-        terminates by 1048577u64 * rem_unvisited + stack_depth
-    {
+        terminates by 1048577u64 * rem_unvisited + stack_depth {
         transition stack_depth == 0u64 {
             true -> output_count,
             false -> {
@@ -295,8 +290,7 @@ public machine discover_outer_statement_blocks_with_visited(
         output_count: u64
     ) -> u64
         requires statement_output_start <= output_count
-        terminates by operand_remaining
-    {
+        terminates by operand_remaining {
         transition operand_remaining == 0u64 || operand_offset >= statement_operands.length {
             true -> output_count,
             false -> {
@@ -341,8 +335,7 @@ public machine discover_outer_statement_blocks_with_visited(
         output_count: u64
     ) -> u64
         requires statement_index <= statements.length
-        terminates by statements.length - statement_index
-    {
+        terminates by statements.length - statement_index {
         transition statement_index >= statements.length {
             true -> output_count,
             false -> {

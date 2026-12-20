@@ -228,23 +228,20 @@ public data CallableContractHeader [copy] {
 
 public machine selected_provider_policy_magic(
 ) -> @[u8]
-    reaches none
-{
+    reaches none {
     "OMEGA-SELECTED-PROVIDER-POLICY\0"
 }
 
 public machine external_supply_policy_magic(
 ) -> @[u8]
-    reaches none
-{
+    reaches none {
     "OMEGA-EXTERNAL-SUPPLY-POLICY\0"
 }
 
 public machine operator_spelling_name(
     spelling_tag: u8
 ) -> @[u8]
-    reaches none
-{
+    reaches none {
     match spelling_tag {
         0u8 -> "add",
         1u8 -> "subtract",
@@ -274,8 +271,7 @@ public machine encode_data_properties(
     output_buffer: @mutable [u8],
     multiplicity_tag: u8
 ) -> u8
-    reaches none
-{
+    reaches none {
     match multiplicity_tag > MULTIPLICITY_LINEAR {
         true -> {
             writer.status = |enc|::ENCODE_STATUS_INVALID_TAG;
@@ -296,8 +292,7 @@ public machine encode_callable_supply(
     output_buffer: @mutable [u8],
     supply_tag: u8
 ) -> u8
-    reaches none
-{
+    reaches none {
     match supply_tag <= CALLABLE_SUPPLY_TOP_LEVEL_REQUIREMENT {
         true -> |enc|::writer_push_u8(writer, output_buffer, supply_tag),
         false -> {
@@ -315,8 +310,7 @@ public machine encode_target_context(
     target_start: u64,
     target_length: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     match context_kind {
         0u8 -> |enc|::writer_push_u8(writer, output_buffer, TARGET_CONTEXT_INDEPENDENT),
         1u8 ->
@@ -349,8 +343,7 @@ public machine encode_service_receiver(
     application_start: u64,
     application_length: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     match has_application {
         false -> |enc|::encode_nominal_identity(writer, output_buffer, text_pool, declaration),
         true -> {
@@ -374,8 +367,7 @@ public machine encode_carry_policy(
     output_buffer: @mutable [u8],
     policy: CarryPolicyRecord
 ) -> u8
-    reaches none
-{
+    reaches none {
     match policy.suspension > CARRY_SUSPENSION_ALLOWED || policy.cpu > CARRY_CPU_ANY || policy.host_thread > CARRY_HOST_THREAD_ANY || policy.address > CARRY_ADDRESS_MOVABLE {
         true -> {
             writer.status = |enc|::ENCODE_STATUS_INVALID_TAG;
@@ -409,8 +401,7 @@ public machine encode_evaluated_producer(
     text_pool: @[u8],
     producer: EvaluatedBindingProducerRecord
 ) -> u8
-    reaches none
-{
+    reaches none {
     let decl_status: u8 = |enc|::encode_nominal_identity(writer, output_buffer, text_pool, producer.declaration);
     match decl_status != |enc|::ENCODE_STATUS_OK {
         true -> decl_status,
@@ -440,8 +431,7 @@ public machine encode_foreign_locator(
     text_pool: @[u8],
     locator: ForeignLocatorRecord
 ) -> u8
-    reaches none
-{
+    reaches none {
     match locator.locator_kind {
         0u8 -> {
             let tag_status: u8 = |enc|::writer_push_u8(writer, output_buffer, FOREIGN_LOCATOR_PE_BY_NAME);
@@ -540,8 +530,7 @@ public machine encode_synchronous_invocation(
     service_app_length: u64,
     projected_steps: @[InvocationPathStepRecord]
 ) -> u8
-    reaches none
-{
+    reaches none {
     match invocation_kind {
         0u8 -> {
             let tag_status: u8 = |enc|::writer_push_u8(writer, output_buffer, SYNC_INVOCATION_PARAMETER);
@@ -600,8 +589,7 @@ public machine encode_synchronous_invocation(
     ) -> u8
         requires step_index <= steps.length
         terminates by steps.length - step_index
-        reaches none
-    {
+        reaches none {
         match step_index == steps.length {
             true -> |enc|::ENCODE_STATUS_OK,
             false -> {
@@ -650,8 +638,7 @@ public machine encode_callable_contract_header(
     text_pool: @[u8],
     contract: CallableContractHeader
 ) -> u8
-    reaches none
-{
+    reaches none {
     let kind_status: u8 = match contract.contract_kind == CONTRACT_KIND_REQUIRES && contract.has_result_case {
         true -> {
             writer.status = |enc|::ENCODE_STATUS_INVALID_CONTRACT;
@@ -709,8 +696,7 @@ public machine encode_service_domain_membership(
     domain_start: u64,
     domain_length: u64
 ) -> u8
-    reaches none
-{
+    reaches none {
     let has_subject_prefix: bool = subject_tag == MEMBERSHIP_SUBJECT_INPUT || subject_tag == MEMBERSHIP_SUBJECT_NORMAL_INPUT;
     let valid_subject: bool = has_subject_prefix || subject_tag == MEMBERSHIP_SUBJECT_NORMAL_RESULT;
     match valid_subject {
@@ -769,8 +755,7 @@ public machine encode_service_domain_membership(
     ) -> u8
         requires step_index <= inner_steps.length
         terminates by inner_steps.length - step_index
-        reaches none
-    {
+        reaches none {
         match step_index == inner_steps.length {
             true -> |enc|::ENCODE_STATUS_OK,
             false -> {
@@ -826,8 +811,7 @@ public machine encode_conformance_const_argument(
     third_text_length: u64,
     binder_identity: |enc|::NominalIdentityRecord
 ) -> u8
-    reaches none
-{
+    reaches none {
     match argument_kind {
         0u8 -> {
             let tag_status: u8 = |enc|::writer_push_u8(writer, output_buffer, CONFORMANCE_CONST_EVALUATED);

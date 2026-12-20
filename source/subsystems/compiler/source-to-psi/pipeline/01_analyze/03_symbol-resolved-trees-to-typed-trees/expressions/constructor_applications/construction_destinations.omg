@@ -57,8 +57,7 @@ machine peel_constrained_type(
     steps: u64
 ) -> u32
     requires steps <= types.length
-    terminates by types.length - steps
-{
+    terminates by types.length - steps {
     transition steps >= types.length || current == DEST_ABSENT || (current as u64) >= types.length {
         true -> DEST_ABSENT,
         false -> {
@@ -159,8 +158,7 @@ public machine check_mathematical_binder_elision(
     ) -> BinderElisionResult
         requires elided <= kinds.length
         requires cursor <= elided
-        terminates by elided - cursor
-    {
+        terminates by elided - cursor {
         transition cursor >= elided {
             true -> BinderElisionResult { valid: true, elided_count: elided },
             false ->
@@ -186,8 +184,7 @@ public machine classify_expression_needs_destination(
         steps: u64
     ) -> bool
         requires steps <= expressions.length
-        terminates by expressions.length - steps
-    {
+        terminates by expressions.length - steps {
         transition steps >= expressions.length || current == DEST_ABSENT || (current as u64) >= expressions.length {
             true -> false,
             false -> {

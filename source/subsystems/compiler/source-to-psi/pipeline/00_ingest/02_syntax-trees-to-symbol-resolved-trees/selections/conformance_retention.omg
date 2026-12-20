@@ -32,8 +32,7 @@ machine cr_fill_identity(
 )
     requires n <= CR_MAX_MACHINES && i <= n
     reaches none
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             plan.ordinals[i] = i as u32;
@@ -51,8 +50,7 @@ machine cr_collect_discarded_roots(
 )
     requires i <= candidates.length
     reaches none
-    terminates by candidates.length - i
-{
+    terminates by candidates.length - i {
     transition i < candidates.length {
         true -> {
             let sym: |seh|::ExprHandleKey = candidates[i];
@@ -79,8 +77,7 @@ machine cr_assign_ordinals(
 )
     requires n <= CR_MAX_MACHINES && n <= machines.length && i <= n && (retained as u64) <= i && (discarded as u64) <= i
     reaches none
-    terminates by n - i
-{
+    terminates by n - i {
     transition i < n {
         true -> {
             let root: |seh|::ExprHandleKey = machines[i].lexical_root;
@@ -113,8 +110,7 @@ public machine cr_plan_retention(
     plan: @mutable RetentionPlan
 )
     requires machines.length <= CR_MAX_MACHINES
-    reaches none
-{
+    reaches none {
     let n: u64 = machines.length;
     transition synthesized_candidates.length == 0u64 {
         true -> {

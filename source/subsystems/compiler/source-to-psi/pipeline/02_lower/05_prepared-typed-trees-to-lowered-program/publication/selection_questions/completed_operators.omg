@@ -153,8 +153,7 @@ machine sift_down_reads(
     root_index: u64
 )
     requires heap_len <= rows.length && root_index < heap_len
-    terminates by heap_len - root_index
-{
+    terminates by heap_len - root_index {
     let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
     transition root_index < remaining_after_root {
         true -> {
@@ -190,8 +189,7 @@ machine build_reads_heap(
     remaining: u64
 )
     requires count <= rows.length && remaining <= count
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
@@ -207,8 +205,7 @@ machine extract_reads_heap(
     heap_len: u64
 )
     requires heap_len <= rows.length
-    terminates by heap_len
-{
+    terminates by heap_len {
     transition heap_len > 1u64 {
         true -> {
             let last_index: u64 = heap_len - 1u64;
@@ -226,8 +223,7 @@ machine sort_reads_heapsort(
     rows: @mutable [CompletedOperatorRead],
     count: u64
 )
-    requires count <= rows.length
-{
+    requires count <= rows.length {
     match count <= 1u64 {
         true -> {},
         false -> {
@@ -247,8 +243,7 @@ machine dedup_reads_loop(
     requires read_pos <= count
     requires write_pos <= read_pos
     ensures result <= count
-    terminates by count - read_pos
-{
+    terminates by count - read_pos {
     match read_pos >= count {
         true -> write_pos,
         false -> {
@@ -269,8 +264,7 @@ public machine finish_reads(
     count: u64
 ) -> u64
     requires count <= rows.length
-    ensures result <= count
-{
+    ensures result <= count {
     match count <= 1u64 {
         true -> count,
         false -> {
@@ -288,8 +282,7 @@ machine bsearch_read_loop(
 ) -> bool
     requires lo <= hi
     requires hi <= rows.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     match lo >= hi {
         true -> false,
         false -> {
@@ -319,8 +312,7 @@ public machine contains_read(
     expression_id: u64,
     occurrence: u64
 ) -> bool
-    requires count <= rows.length
-{
+    requires count <= rows.length {
     match count == 0u64 {
         true -> false,
         false -> bsearch_read_loop(rows, 0u64, count, CompletedOperatorRead { owner_id: owner_id, expression_id: expression_id, occurrence: occurrence })
@@ -335,8 +327,7 @@ machine sift_down_calls(
     root_index: u64
 )
     requires heap_len <= calls.length && root_index < heap_len
-    terminates by heap_len - root_index
-{
+    terminates by heap_len - root_index {
     let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
     transition root_index < remaining_after_root {
         true -> {
@@ -372,8 +363,7 @@ machine build_calls_heap(
     remaining: u64
 )
     requires count <= calls.length && remaining <= count
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
@@ -389,8 +379,7 @@ machine extract_calls_heap(
     heap_len: u64
 )
     requires heap_len <= calls.length
-    terminates by heap_len
-{
+    terminates by heap_len {
     transition heap_len > 1u64 {
         true -> {
             let last_index: u64 = heap_len - 1u64;
@@ -408,8 +397,7 @@ machine sort_calls_heapsort(
     calls: @mutable [CompletedCall],
     count: u64
 )
-    requires count <= calls.length
-{
+    requires count <= calls.length {
     match count <= 1u64 {
         true -> {},
         false -> {
@@ -429,8 +417,7 @@ machine dedup_calls_loop(
     requires read_pos <= count
     requires write_pos <= read_pos
     ensures result <= count
-    terminates by count - read_pos
-{
+    terminates by count - read_pos {
     match read_pos >= count {
         true -> write_pos,
         false -> {
@@ -451,8 +438,7 @@ public machine finish_calls(
     count: u64
 ) -> u64
     requires count <= calls.length
-    ensures result <= count
-{
+    ensures result <= count {
     match count <= 1u64 {
         true -> count,
         false -> {
@@ -473,8 +459,7 @@ machine lower_bound_call_loop(
     requires lo <= hi
     requires hi <= count
     ensures result <= count
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     match lo >= hi {
         true -> lo,
         false -> {
@@ -503,8 +488,7 @@ machine count_matching_calls_loop(
     requires count <= calls.length
     requires pos <= count
     requires acc <= pos
-    terminates by count - pos
-{
+    terminates by count - pos {
     match pos >= count {
         true -> acc,
         false -> {
@@ -526,8 +510,7 @@ public machine lookup_completed_calls(
     expression_id: u64,
     occurrence: u64
 ) -> CallRange
-    requires count <= calls.length
-{
+    requires count <= calls.length {
     match count == 0u64 {
         true -> CallRange { start: 0u64, len: 0u64 },
         false -> {
@@ -552,8 +535,7 @@ machine any_non_full_transition_loop(
 ) -> bool
     requires count <= rows.length
     requires pos <= count
-    terminates by count - pos
-{
+    terminates by count - pos {
     match pos >= count {
         true -> false,
         false ->
@@ -570,8 +552,7 @@ machine sift_down_transitions(
     root_index: u64
 )
     requires heap_len <= rows.length && root_index < heap_len
-    terminates by heap_len - root_index
-{
+    terminates by heap_len - root_index {
     let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
     transition root_index < remaining_after_root {
         true -> {
@@ -607,8 +588,7 @@ machine build_transitions_heap(
     remaining: u64
 )
     requires count <= rows.length && remaining <= count
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
@@ -624,8 +604,7 @@ machine extract_transitions_heap(
     heap_len: u64
 )
     requires heap_len <= rows.length
-    terminates by heap_len
-{
+    terminates by heap_len {
     transition heap_len > 1u64 {
         true -> {
             let last_index: u64 = heap_len - 1u64;
@@ -643,8 +622,7 @@ machine sort_transitions_heapsort(
     rows: @mutable [TransitionReadRow],
     count: u64
 )
-    requires count <= rows.length
-{
+    requires count <= rows.length {
     match count <= 1u64 {
         true -> {},
         false -> {
@@ -667,8 +645,7 @@ machine compact_transitions_loop(
     requires read_pos <= count
     requires write_pos <= read_pos
     ensures result <= count
-    terminates by count - read_pos
-{
+    terminates by count - read_pos {
     match read_pos >= count {
         true -> write_pos,
         false -> {
@@ -694,8 +671,7 @@ public machine finish_transition_reads(
     count: u64
 ) -> u64
     requires count <= rows.length
-    ensures result <= count
-{
+    ensures result <= count {
     match count == 0u64 {
         true -> 0u64,
         false ->
@@ -722,8 +698,7 @@ machine bsearch_transition_loop(
 ) -> u8
     requires lo <= hi
     requires hi <= rows.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     match lo >= hi {
         true -> TRANSITION_GUARD_AND_TARGET,
         false -> {
@@ -752,8 +727,7 @@ public machine transition_read_level(
     owner_id: u64,
     statement_id: u64
 ) -> u8
-    requires count <= rows.length
-{
+    requires count <= rows.length {
     match count == 0u64 {
         true -> TRANSITION_GUARD_AND_TARGET,
         false -> bsearch_transition_loop(rows, 0u64, count, owner_id, statement_id)
@@ -768,8 +742,7 @@ machine sift_down_vacuous(
     root_index: u64
 )
     requires heap_len <= rows.length && root_index < heap_len
-    terminates by heap_len - root_index
-{
+    terminates by heap_len - root_index {
     let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
     transition root_index < remaining_after_root {
         true -> {
@@ -805,8 +778,7 @@ machine build_vacuous_heap(
     remaining: u64
 )
     requires count <= rows.length && remaining <= count
-    terminates by remaining
-{
+    terminates by remaining {
     transition remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
@@ -822,8 +794,7 @@ machine extract_vacuous_heap(
     heap_len: u64
 )
     requires heap_len <= rows.length
-    terminates by heap_len
-{
+    terminates by heap_len {
     transition heap_len > 1u64 {
         true -> {
             let last_index: u64 = heap_len - 1u64;
@@ -841,8 +812,7 @@ machine sort_vacuous_heapsort(
     rows: @mutable [VacuousRow],
     count: u64
 )
-    requires count <= rows.length
-{
+    requires count <= rows.length {
     match count <= 1u64 {
         true -> {},
         false -> {
@@ -862,8 +832,7 @@ machine dedup_vacuous_loop(
     requires read_pos <= count
     requires write_pos <= read_pos
     ensures result <= count
-    terminates by count - read_pos
-{
+    terminates by count - read_pos {
     match read_pos >= count {
         true -> write_pos,
         false -> {
@@ -884,8 +853,7 @@ public machine finish_vacuous(
     count: u64
 ) -> u64
     requires count <= rows.length
-    ensures result <= count
-{
+    ensures result <= count {
     match count <= 1u64 {
         true -> count,
         false -> {
@@ -903,8 +871,7 @@ machine bsearch_vacuous_loop(
 ) -> bool
     requires lo <= hi
     requires hi <= rows.length
-    terminates by hi - lo
-{
+    terminates by hi - lo {
     match lo >= hi {
         true -> false,
         false -> {
@@ -933,8 +900,7 @@ public machine is_vacuous(
     owner_id: u64,
     expression_id: u64
 ) -> bool
-    requires count <= rows.length
-{
+    requires count <= rows.length {
     match count == 0u64 {
         true -> false,
         false -> bsearch_vacuous_loop(rows, 0u64, count, VacuousRow { owner_id: owner_id, expression_id: expression_id })

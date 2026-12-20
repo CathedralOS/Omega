@@ -84,8 +84,7 @@ machine collect_span_roots_loop(
 ) -> |output|::OutputCounts
     requires argument_start <= argument_indices.length, argument_count <= argument_indices.length - argument_start, offset <= argument_count, counts.written_count <= output_roots.length
     ensures result.written_count <= output_roots.length
-    terminates by argument_count - offset
-{
+    terminates by argument_count - offset {
     transition offset < argument_count {
         false -> counts,
         true -> {
@@ -120,8 +119,7 @@ machine collect_all_spans_loop(
 ) -> |output|::OutputCounts
     requires span_index <= spans.length, counts.written_count <= output_roots.length
     ensures result.written_count <= output_roots.length
-    terminates by spans.length - span_index
-{
+    terminates by spans.length - span_index {
     transition span_index < spans.length {
         false -> counts,
         true -> {
@@ -153,8 +151,7 @@ public machine collect_declared_application_roots(
     type_refs: @[TypeRefSummary],
     output_roots: @mutable [CandidateConformanceRoot]
 ) -> |output|::OutputCounts
-    ensures result.written_count <= output_roots.length
-{
+    ensures result.written_count <= output_roots.length {
     collect_all_spans_loop(spans, 0u64, argument_indices, type_refs, output_roots, |output|::OutputCounts { .. })
 }
 
@@ -165,8 +162,7 @@ machine lookup_copied_member_loop(
     original_machine: u64
 ) -> CopiedMemberLookup
     requires record_index <= record_count, record_count <= records.length
-    terminates by record_count - record_index
-{
+    terminates by record_count - record_index {
     transition record_index < record_count {
         false -> CopiedMemberLookup { found: false, closed_machine: 0u64, closed_state: 0u64 },
         true -> {
@@ -189,8 +185,7 @@ public machine lookup_copied_member(
     record_count: u64,
     original_machine: u64
 ) -> CopiedMemberLookup
-    requires record_count <= records.length
-{
+    requires record_count <= records.length {
     lookup_copied_member_loop(records, 0u64, record_count, original_machine)
 }
 
@@ -241,8 +236,7 @@ machine scan_applied_impl_headers_loop(
     requires cursor <= headers.length
     requires skipped_empty <= cursor
     requires selected <= cursor
-    terminates by headers.length - cursor
-{
+    terminates by headers.length - cursor {
     transition cursor < headers.length {
         false -> AppliedImplScanSummary {
                 skipped_empty_spans: skipped_empty,
@@ -282,8 +276,7 @@ machine scan_closeable_generic_conformance(
     conformance_index: u64
 ) -> bool
     requires conformance_index <= conformances.length
-    terminates by conformances.length - conformance_index
-{
+    terminates by conformances.length - conformance_index {
     transition conformance_index < conformances.length {
         false -> false,
         true -> {
@@ -311,8 +304,7 @@ public machine collect_declared_application_roots_gated(
     type_refs: @[TypeRefSummary],
     output_roots: @mutable [CandidateConformanceRoot]
 ) -> |output|::OutputCounts
-    ensures result.written_count <= output_roots.length
-{
+    ensures result.written_count <= output_roots.length {
     match has_closeable_generic_conformance(conformances) {
         false -> |output|::OutputCounts { .. },
         true -> collect_declared_application_roots(spans, argument_indices, type_refs, output_roots)

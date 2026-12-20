@@ -180,8 +180,7 @@ public machine classify_machine_clause_word(
     machine classify_seven_byte_clause_word(
         word_bytes: @[u8]
     ) -> u32
-        requires word_bytes.length == 7u64
-    {
+        requires word_bytes.length == 7u64 {
         match word_bytes[0u64] {
             101u8 -> {
                 let is_ensures: bool = word_bytes[1u64] == 110u8 && word_bytes[2u64] == 115u8 && word_bytes[3u64] == 117u8 && word_bytes[4u64] == 114u8
@@ -228,8 +227,7 @@ public machine classify_machine_clause_word(
     machine classify_eight_byte_clause_word(
         word_bytes: @[u8]
     ) -> u32
-        requires word_bytes.length == 8u64
-    {
+        requires word_bytes.length == 8u64 {
         match word_bytes[0u64] {
             114u8 -> {
                 let is_requires: bool = word_bytes[1u64] == 101u8 && word_bytes[2u64] == 113u8 && word_bytes[3u64] == 117u8 && word_bytes[4u64] == 105u8
@@ -262,8 +260,7 @@ public machine classify_machine_clause_word(
     machine classify_nine_byte_clause_word(
         word_bytes: @[u8]
     ) -> u32
-        requires word_bytes.length == 9u64
-    {
+        requires word_bytes.length == 9u64 {
         match word_bytes[0u64] {
             115u8 -> {
                 let is_satisfies: bool = word_bytes[1u64] == 97u8 && word_bytes[2u64] == 116u8 && word_bytes[3u64] == 105u8 && word_bytes[4u64] == 115u8

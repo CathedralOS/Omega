@@ -14,8 +14,7 @@ machine assert_true(
     condition: bool
 )
     ensures condition
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -119,8 +118,7 @@ machine resolved_backings_contains_step(
     step_index: u64
 ) -> bool
     requires written_count <= resolved.length && step_index <= written_count
-    terminates by written_count - step_index
-{
+    terminates by written_count - step_index {
     match step_index < written_count {
         false -> false,
         true -> {
@@ -141,8 +139,7 @@ machine exposed_writes_contains_step(
     step_index: u64
 ) -> bool
     requires written_count <= writes.length && step_index <= written_count
-    terminates by written_count - step_index
-{
+    terminates by written_count - step_index {
     match step_index < written_count {
         false -> false,
         true -> {
@@ -159,8 +156,7 @@ machine exposed_writes_contains_step(
 //    enclosing allocation truncation, competing indices, and competing windows.
 public machine test_window_containment_enclosing_allocation_and_competing_selectors()
     satisfies BackingAndWritesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Pool layout:
     // [0..2]: Field(1), Field(2)
     // [2..4]: Field(1), FixedIndex(0)
@@ -327,8 +323,7 @@ public machine test_window_containment_enclosing_allocation_and_competing_select
 //    `whole_storage_and_indexed_reborrow_relations_preserve_soundness_boundaries`.
 public machine test_reborrow_projections_whole_storage_and_complete_fixed_array_coverage()
     satisfies BackingAndWritesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Pool layout:
     // [0..1]: Field(3)
     // [1..3]: Field(3), RuntimeIndex(1)
@@ -547,8 +542,7 @@ public machine test_reborrow_projections_whole_storage_and_complete_fixed_array_
 //    and transfer/suffix/window-element rules from `backing.rs`.
 public machine test_storage_backing_routes_subjects_and_transfer_guards()
     satisfies BackingAndWritesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Pool layout:
     // [0..2]: Field(1), Field(2)
     // [2..4]: Field(1), Referent
@@ -774,8 +768,7 @@ public machine test_storage_backing_routes_subjects_and_transfer_guards()
 //    payload backing kind classification, and worklist debt expansion.
 public machine test_view_payload_backing_resolution_and_refusals()
     satisfies BackingAndWritesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // incoming_view_backing: exact, generalized, parameter-reference fallback, and foreign failure.
     assert_true(|backing_and_writes|::classify_incoming_view_backing(|backing_and_writes|::IncomingViewBackingInput {
         query_succeeded: true,
@@ -1210,8 +1203,7 @@ machine write_route(
 //    filtering, carried writable referents, and escaping-backing graph propagation.
 public machine test_view_writes_validation_shared_ref_filtering_and_escaping_propagation()
     satisfies BackingAndWritesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     assert_true(write_route(|view_cells|::OP_BYTE_SEQ_WRITE, 4, false, true, false) == |backing_and_writes|::WRITE_ROUTE_CAPTURED_CELL_DIRECT);
     assert_true(write_route(|view_cells|::OP_BYTE_SEQ_WRITE, 4, true, true, false) == |backing_and_writes|::WRITE_ROUTE_PAYLOAD_INVALIDATION);
     assert_true(write_route(|view_cells|::OP_ELEM_VIEW_WRITE, 4, true, true, false) == |backing_and_writes|::WRITE_ROUTE_CAPTURED_CELL_DIRECT);
@@ -1450,8 +1442,7 @@ public machine test_view_writes_validation_shared_ref_filtering_and_escaping_pro
 //    empty projection inputs, zero place IDs, and mismatched shared-reference slices.
 public machine test_fail_closed_bounds_enum_and_empty_projection_guards()
     satisfies BackingAndWritesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let segment_pool: [|backing_and_writes|::BackingSegment; 3] = [
         make_segment(|backing_and_writes|::SEGMENT_FIELD, 1u64),
         make_segment(|backing_and_writes|::SEGMENT_FIXED_INDEX, 0u64),
@@ -1597,8 +1588,7 @@ public machine test_fail_closed_bounds_enum_and_empty_projection_guards()
 
 public machine test_backing_needs_index_capture()
     satisfies BackingAndWritesTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Segment layout:
     // [0..3): [Field(0), RuntimeIndex(77), Field(1)] — physical place with dynamic index suffix.
     // [3..4): [Field(0)] — call argument address stopping BEFORE the dynamic index (needs capture!).

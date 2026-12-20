@@ -18,8 +18,7 @@ public data AdmitTestBufs {
 public data AdmitTestFn = machine(bufs: @mutable AdmitTestBufs) crashes? Trap;
 
 public machine with_admit_bufs<const Test: AdmitTestFn>()
-    crashes? Trap
-{
+    crashes? Trap {
     mutable bufs: AdmitTestBufs;
     Test(@mutable bufs);
 }
@@ -34,8 +33,7 @@ public trait AdmitPipelineTests {
 machine require_ok(
     condition: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     match condition {
         true -> {},
         false -> {
@@ -148,8 +146,7 @@ machine seed_valid_input(
 machine declared(
     facts: |publication|::AdmittedEntry
 ) -> |publication|::DeclaredEntry
-    crashes? Trap
-{
+    crashes? Trap {
     transition facts {
         |publication|::AdmittedEntry::Declared { entry } -> entry,
         _ -> {
@@ -161,8 +158,7 @@ machine declared(
 machine published_entry(
     facts: |publication|::AdmittedEntry
 ) -> |publication|::PublishedEntry
-    crashes? Trap
-{
+    crashes? Trap {
     transition facts {
         |publication|::AdmittedEntry::Published { entry } -> entry,
         _ -> {
@@ -175,8 +171,7 @@ public machine test_structural_result_keeps_the_declared_storage_identity(
     bufs: @mutable AdmitTestBufs
 )
     satisfies AdmitPipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     seed_valid_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.input_program.functions[0].result_structural_type = 37;
     require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY);
@@ -193,8 +188,7 @@ public machine test_admits_valid_x86_64_and_aarch64_inputs(
     bufs: @mutable AdmitTestBufs
 )
     satisfies AdmitPipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     seed_valid_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
     let x64_status: u32 = |stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program);
     require_ok(x64_status == |abstract_ir|::ADMIT_OK);
@@ -221,8 +215,7 @@ public machine test_constants_require_their_declared_carrier_and_canonical_word(
     bufs: @mutable AdmitTestBufs
 )
     satisfies AdmitPipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     seed_valid_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.input_program.operation_count = 1;
     bufs.input_program.blocks[0].operations_len = 1;
@@ -254,8 +247,7 @@ public machine test_constants_require_their_declared_carrier_and_canonical_word(
         bits: u64,
         expected: bool
     )
-        crashes? Trap
-    {
+        crashes? Trap {
         state.input_program.functions[0].result_scalar_type = ty;
         state.input_program.operations[0].result_scalar_type = ty;
         state.input_program.operations[0].operation_kind = kind;
@@ -277,8 +269,7 @@ public machine test_selected_entry_keeps_the_checked_application_and_rejects_par
     bufs: @mutable AdmitTestBufs
 )
     satisfies AdmitPipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     seed_valid_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
     mutable published: |publication|::PublishedEntry = |publication|::PublishedEntry {
         target_profile: 1,
@@ -317,8 +308,7 @@ public machine test_uses_only_live_calling_policy_rows(
     bufs: @mutable AdmitTestBufs
 )
     satisfies AdmitPipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     seed_valid_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
     // Both inactive rows look like matches. Neither can affect the default.
     match bufs.input_program.entry {
@@ -352,8 +342,7 @@ public machine test_refuses_target_mismatch_and_invalid_arithmetic(
     bufs: @mutable AdmitTestBufs
 )
     satisfies AdmitPipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     seed_valid_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_AARCH64);
     bufs.input_program.functions[0u64].assembly_target_req = |abstract_ir|::TARGET_REQ_X86_64;
     let mismatch_status: u32 = |stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program);
@@ -380,8 +369,7 @@ public machine test_exact_cast_requires_a_bound_source_and_operation(
     bufs: @mutable AdmitTestBufs
 )
     satisfies AdmitPipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     seed_valid_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
     let published: |publication|::PublishedEntry = checked_entry();
     bufs.input_program.entry = |abstract_ir|::EntryInput::Published { entry: published };
@@ -421,8 +409,7 @@ public machine test_operation_facts_belong_to_the_checked_psi(
     bufs: @mutable AdmitTestBufs
 )
     satisfies AdmitPipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     seed_valid_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
     mutable published: |publication|::PublishedEntry = checked_entry();
     mutable bundle: [u8; 32];
@@ -460,8 +447,7 @@ public machine test_integer_policies_carry_the_machine_obligation(
     bufs: @mutable AdmitTestBufs
 )
     satisfies AdmitPipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     seed_valid_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
     let published: |publication|::PublishedEntry = checked_entry();
     bufs.input_program.entry = |abstract_ir|::EntryInput::Published { entry: published };
@@ -516,8 +502,7 @@ public machine test_refuses_storage_access_and_unsupported_op(
     bufs: @mutable AdmitTestBufs
 )
     satisfies AdmitPipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     seed_valid_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.input_program.operations[1u64].operation_kind = |abstract_ir|::ADMIT_OP_STORE_FIELD;
     bufs.input_program.operations[1u64].storage_required_access = |storage_lower|::ACCESS_MUTABLE_BORROW;
@@ -590,8 +575,7 @@ public machine test_admits_zext_sext_and_refuses_invalid_width_or_result_type(
     bufs: @mutable AdmitTestBufs
 )
     satisfies AdmitPipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Positive twin: ADMIT_OP_ZEXT (8) and ADMIT_OP_SEXT (16) admit cleanly with integer results.
     seed_valid_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.input_program.operations[1u64] = |abstract_ir|::AdmittedOpInput {
@@ -634,8 +618,7 @@ public machine test_admits_crash_terminator_and_refuses_dirty_fields(
     bufs: @mutable AdmitTestBufs
 )
     satisfies AdmitPipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     seed_valid_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.input_program.blocks[0u64].terminator_kind = |abstract_ir|::ADMIT_TERM_CRASH;
     bufs.input_program.blocks[0u64].terminator_value_id = 0u64;
@@ -658,8 +641,7 @@ public machine test_admits_min_max_and_refuses_non_integer_result(
     bufs: @mutable AdmitTestBufs
 )
     satisfies AdmitPipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     seed_valid_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.input_program.operations[1u64].operation_kind = |abstract_ir|::ADMIT_OP_MIN;
     bufs.input_program.operations[1u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I64;
@@ -683,8 +665,7 @@ public machine test_trapping_shift_preserves_the_independent_count_type(
     bufs: @mutable AdmitTestBufs
 )
     satisfies AdmitPipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     seed_valid_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.input_program.operation_count = 3;
     bufs.input_program.blocks[0].operations_len = 3;
@@ -744,8 +725,7 @@ public machine test_competing_applications_and_oversized_policy_instance_count(
     bufs: @mutable AdmitTestBufs
 )
     satisfies AdmitPipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     seed_valid_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
     // The second slot holds a competing match but is outside the live slice.
     match bufs.input_program.entry {
@@ -779,8 +759,7 @@ public machine test_sparse_block_identity_and_duplicate_refusal(
     bufs: @mutable AdmitTestBufs
 )
     satisfies AdmitPipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     seed_valid_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
     // The IDs occupy the same initial bucket. Both edges must be resolved
     // by original key, including the backedge to the entry.
@@ -836,8 +815,7 @@ public machine test_comparison_operands_are_independent_of_the_boolean_result(
     bufs: @mutable AdmitTestBufs
 )
     satisfies AdmitPipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     seed_valid_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.input_program.operations[1].operation_kind = |abstract_ir|::ADMIT_OP_COMPARE;
     bufs.input_program.operations[1].comparison = |abstract_ir|::ScalarComparison {
@@ -859,8 +837,7 @@ public machine test_call_operands_partition_the_published_table(
     bufs: @mutable AdmitTestBufs
 )
     satisfies AdmitPipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     seed_valid_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.input_program.operations[1] = |abstract_ir|::AdmittedOpInput {
         operation_kind: |abstract_ir|::ADMIT_OP_CALL_MACHINE,
@@ -896,8 +873,7 @@ public machine test_scalar_bit_operations_admit_unsigned_widths_and_reject_signe
     bufs: @mutable AdmitTestBufs
 )
     satisfies AdmitPipelineTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     seed_valid_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.input_program.operations[1] = |abstract_ir|::AdmittedOpInput {
         operation_kind: |abstract_ir|::ADMIT_OP_LEADING_ZEROS,

@@ -35,8 +35,7 @@ public data LayoutList [copy] {
 machine empty_list(
 ) -> LayoutList
     reaches none
-    ensures result.count == 0
-{
+    ensures result.count == 0 {
     LayoutList { status: LayoutStatus::Complete, .. }
 }
 
@@ -47,8 +46,7 @@ machine contains(
 ) -> bool
     reaches none
     requires index <= values.length
-    terminates by values.length - index
-{
+    terminates by values.length - index {
     transition index < values.length {
         false -> false,
         true ->
@@ -67,8 +65,7 @@ machine append(
 ) -> LayoutList
     reaches none
     requires list.count <= output.length
-    ensures result.count <= output.length
-{
+    ensures result.count <= output.length {
     match !(list.status in LayoutStatus::Complete) || (unique && contains (@output[0..list.count], value, 0)) {
         true -> list,
         false ->
@@ -90,8 +87,7 @@ machine include_profile(
 ) -> LayoutList
     reaches none
     requires list.count <= profiles.length
-    ensures result.count <= profiles.length
-{
+    ensures result.count <= profiles.length {
     match target_id > 0 && target_id <= target_count {
         true -> append(profiles, list, target_id, true),
         false -> LayoutList { status: LayoutStatus::UnknownTargetProfile, .. }
@@ -110,8 +106,7 @@ public machine layout_target_scopes(
     profiles: @mutable [u64]
 ) -> LayoutList
     reaches none
-    ensures result.count <= profiles.length
-{
+    ensures result.count <= profiles.length {
     let bound: LayoutList = binding_profiles(bindings, 0, has_layout.length, profiles, empty_list());
     let supplied: LayoutList = provider_profiles(providers, 0, has_layout.length, profiles, bound, true);
     let chosen: LayoutList = provider_profiles(chosen_defaults, 0, has_layout.length, profiles, supplied, false);
@@ -131,8 +126,7 @@ public machine layout_target_scopes(
     ) -> LayoutList
         requires index <= rows.length, list.count <= profiles.length
         ensures result.count <= profiles.length
-        terminates by rows.length - index
-    {
+        terminates by rows.length - index {
         transition index < rows.length && list.status in LayoutStatus::Complete {
             false -> list,
             true -> {
@@ -152,8 +146,7 @@ public machine layout_target_scopes(
     ) -> LayoutList
         requires index <= rows.length, list.count <= profiles.length
         ensures result.count <= profiles.length
-        terminates by rows.length - index
-    {
+        terminates by rows.length - index {
         transition index < rows.length && list.status in LayoutStatus::Complete {
             false -> list,
             true -> {
@@ -175,8 +168,7 @@ public machine layout_target_scopes(
     ) -> LayoutList
         requires index <= rows.length, list.count <= profiles.length
         ensures result.count <= profiles.length
-        terminates by rows.length - index
-    {
+        terminates by rows.length - index {
         transition index < rows.length && list.status in LayoutStatus::Complete {
             false -> list,
             true -> {
@@ -194,8 +186,7 @@ public machine layout_target_scopes(
     ) -> LayoutList
         requires index <= rows.length, list.count <= profiles.length
         ensures result.count <= profiles.length
-        terminates by rows.length - index
-    {
+        terminates by rows.length - index {
         transition index < rows.length && list.status in LayoutStatus::Complete {
             false -> list,
             true -> {
@@ -217,8 +208,7 @@ public machine layout_target_scopes(
     ) -> LayoutList
         requires index <= rows.length, list.count <= profiles.length
         ensures result.count <= profiles.length
-        terminates by rows.length - index
-    {
+        terminates by rows.length - index {
         transition index < rows.length && list.status in LayoutStatus::Complete {
             false -> list,
             true -> {
@@ -238,8 +228,7 @@ public machine collect_profile_entry_declarations(
 ) -> LayoutList
     reaches none
     requires profile > 0
-    ensures result.count <= entries.length
-{
+    ensures result.count <= entries.length {
     let bound: LayoutList = binding_entries(profile, checks_subject, bindings, 0, entries, empty_list());
     claimed_entries(profile, claimed, 0, entries, bound)
 
@@ -253,8 +242,7 @@ public machine collect_profile_entry_declarations(
     ) -> LayoutList
         requires index <= bindings.length, list.count <= entries.length
         ensures result.count <= entries.length
-        terminates by bindings.length - index
-    {
+        terminates by bindings.length - index {
         transition index < bindings.length && list.status in LayoutStatus::Complete {
             false -> list,
             true -> {
@@ -283,8 +271,7 @@ public machine collect_profile_entry_declarations(
     ) -> LayoutList
         requires index <= claimed.length, list.count <= entries.length
         ensures result.count <= entries.length
-        terminates by claimed.length - index
-    {
+        terminates by claimed.length - index {
         transition index < claimed.length && list.status in LayoutStatus::Complete {
             false -> list,
             true -> {
@@ -312,8 +299,7 @@ public machine collect_profile_provider_declarations(
 ) -> LayoutList
     reaches none
     requires profile > 0
-    ensures result.count <= declarations.length
-{
+    ensures result.count <= declarations.length {
     let supplied: LayoutList = collect(profile, providers, false, 0, declarations, empty_list());
     collect(profile, chosen_defaults, true, 0, declarations, supplied)
 
@@ -327,8 +313,7 @@ public machine collect_profile_provider_declarations(
     ) -> LayoutList
         requires index <= rows.length, list.count <= declarations.length
         ensures result.count <= declarations.length
-        terminates by rows.length - index
-    {
+        terminates by rows.length - index {
         transition index < rows.length && list.status in LayoutStatus::Complete {
             false -> list,
             true -> {

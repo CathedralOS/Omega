@@ -10,17 +10,17 @@ public trait PackageSubstitutionTests {
 machine require_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition cond {
         true -> ok(),
         _ -> fail()
     }
+
     machine ok() {
     }
+
     machine fail()
-        crashes? Trap
-    {
+        crashes? Trap {
         crash Trap;
     }
 }
@@ -32,8 +32,7 @@ machine empty_cmp(
 
 public machine test_requirements_and_memberships()
     satisfies PackageSubstitutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let fields: [|ps|::FieldRow; 4] = [
         |ps|::FieldRow {
             id: 10u64,
@@ -123,8 +122,7 @@ public machine test_requirements_and_memberships()
 
 public machine test_storage_and_callable_substitution()
     satisfies PackageSubstitutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Witness: 1 -> 2
     let pub_w: [u64; 1] = [1u64];
     let act_w: [u64; 1] = [2u64];
@@ -673,8 +671,7 @@ machine insert_seen_comparisons_loop(
 ) -> |ps|::SeenInsertOutcome
     requires step <= limit && limit <= 64u64 && seen_len <= seen.length && seen.length <= 1024u64
     terminates by limit - step
-    crashes? Trap
-{
+    crashes? Trap {
     transition step == limit {
         true -> |ps|::SeenInsertOutcome {
                 inserted: true,
@@ -710,8 +707,7 @@ machine insert_seen_comparisons_loop(
 
 public machine test_seen_comparison_set_promotes_past_inline_threshold()
     satisfies PackageSubstitutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable seen: [|ps|::Comparison; 48] = zero_value::<[|ps|::Comparison; 48]>();
     mutable slots: [u16; 2048] = zero_value::<[u16; 2048]>();
     let phase1: |ps|::SeenInsertOutcome = insert_seen_comparisons_loop(@mutable seen[..], @mutable slots[..], 0u64, false, 0u64, 16u64);
@@ -755,8 +751,7 @@ public machine test_seen_comparison_set_promotes_past_inline_threshold()
 
 public machine test_unbounded_substitution_slices_beyond_64()
     satisfies PackageSubstitutionTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. match_whole_domains_slice with 70 reordered + mapped domains (> legacy 64-bit cap).
     mutable pairs: [|ps|::DomainPair; 70] = zero_value::<[|ps|::DomainPair; 70]>();
     mutable pub_d: [u64; 70] = zero_value::<[u64; 70]>();
@@ -930,8 +925,7 @@ public machine test_unbounded_substitution_slices_beyond_64()
             && fields.length == 140u64
             && reqs.length == 140u64
             && i <= 70u64
-        terminates by 70u64 - i
-    {
+        terminates by 70u64 - i {
         transition i < 70u64 {
             false -> {},
             true -> {
@@ -979,8 +973,7 @@ public machine test_unbounded_substitution_slices_beyond_64()
     ) -> |ps|::SeenInsertOutcome
         requires seen.length == 80u64 && seen_len <= 80u64 && step <= 80u64
         terminates by 80u64 - step
-        crashes? Trap
-    {
+        crashes? Trap {
         transition step == 80u64 {
             true -> |ps|::SeenInsertOutcome {
                     inserted: true,

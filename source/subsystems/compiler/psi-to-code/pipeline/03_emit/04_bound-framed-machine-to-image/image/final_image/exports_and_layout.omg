@@ -59,8 +59,7 @@ public machine layout_section_address(
     image_layout: FinalImageLayoutRecord,
     section_kind: u8
 ) -> SectionAddressLookup
-    reaches none
-{
+    reaches none {
     match section_kind == |sdb|::BUILD_SEC_TEXT {
         true -> SectionAddressLookup { has_address: true, address: image_layout.text_address },
         false ->
@@ -83,8 +82,7 @@ public machine validate_shared_library_exports(
     name_pool: @[u8],
     allow_ordinals: bool
 ) -> u64
-    reaches none
-{
+    reaches none {
     match exports.length == 0u64 {
         true -> EXPORT_ERR_EMPTY_ROSTER,
         false ->
@@ -97,8 +95,7 @@ public machine validate_shared_library_exports(
     ) -> bool
         requires byte_index <= bytes.length
         reaches none
-        terminates by bytes.length - byte_index
-    {
+        terminates by bytes.length - byte_index {
         transition byte_index < bytes.length {
             false -> false,
             true ->
@@ -117,8 +114,7 @@ public machine validate_shared_library_exports(
         requires left_bytes.length == right_bytes.length
         requires byte_index <= left_bytes.length
         reaches none
-        terminates by left_bytes.length - byte_index
-    {
+        terminates by left_bytes.length - byte_index {
         transition byte_index < left_bytes.length {
             false -> true,
             true ->
@@ -137,8 +133,7 @@ public machine validate_shared_library_exports(
     ) -> u8
         requires byte_index <= left_bytes.length && byte_index <= right_bytes.length
         reaches none
-        terminates by left_bytes.length - byte_index
-    {
+        terminates by left_bytes.length - byte_index {
         transition byte_index < left_bytes.length && byte_index < right_bytes.length {
             false ->
                 match left_bytes.length < right_bytes.length {
@@ -166,8 +161,7 @@ public machine validate_shared_library_exports(
         text_length: u64,
         data_length: u64
     ) -> bool
-        reaches none
-    {
+        reaches none {
         match symbol_row.kind == |sdb|::BUILD_SYM_FUNCTION && symbol_row.section == |sdb|::BUILD_SEC_TEXT {
             true -> symbol_row.size > 0u64 && symbol_row.size <= text_length && symbol_row.offset <= text_length - symbol_row.size,
             false ->
@@ -187,8 +181,7 @@ public machine validate_shared_library_exports(
         requires current_index < export_rows.length
         requires prior_index <= current_index
         reaches none
-        terminates by current_index - prior_index
-    {
+        terminates by current_index - prior_index {
         transition prior_index < current_index {
             false -> false,
             true -> {
@@ -213,8 +206,7 @@ public machine validate_shared_library_exports(
         requires prior_index <= current_index
         requires name_length <= pool.length && name_start <= pool.length - name_length
         reaches none
-        terminates by current_index - prior_index
-    {
+        terminates by current_index - prior_index {
         transition prior_index < current_index {
             false -> false,
             true -> {
@@ -250,8 +242,7 @@ public machine validate_shared_library_exports(
         requires export_index <= export_rows.length
         requires !has_previous_name || (previous_name_length <= pool.length && previous_name_start <= pool.length - previous_name_length)
         reaches none
-        terminates by export_rows.length - export_index
-    {
+        terminates by export_rows.length - export_index {
         transition export_index < export_rows.length {
             false -> EXPORT_VALID,
             true -> {
@@ -424,8 +415,7 @@ public machine state_footprint_evidence_digest(
     out_digest: @mutable [u8]
 )
     requires out_digest.length >= 32u64
-    reaches none
-{
+    reaches none {
     let domain: [u8; 41] = "omega.state-footprint-evidence.blake3.v1\0";
     |de|::dde_init(encoder, @domain[..]);
     |de|::dde_u64(encoder, registers.length);
@@ -441,8 +431,7 @@ public machine state_footprint_evidence_digest(
     )
         requires register_index <= regs.length
         reaches none
-        terminates by regs.length - register_index
-    {
+        terminates by regs.length - register_index {
         transition register_index < regs.length {
             false -> {},
             true -> {
@@ -460,8 +449,7 @@ public machine state_footprint_evidence_digest(
     )
         requires source.length == 32u64 && destination.length >= 32u64 && byte_index <= 32u64
         reaches none
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             false -> {},
             true -> {
@@ -482,8 +470,7 @@ public machine state_effects_evidence_digest(
 )
     requires footprint_digest.length == 32u64
     requires out_digest.length >= 32u64
-    reaches none
-{
+    reaches none {
     let domain: [u8; 36] = "omega.entry-state-effects.blake3.v1\0";
     |de|::dde_init(encoder, @domain[..]);
     |de|::dde_raw(encoder, footprint_digest);
@@ -500,8 +487,7 @@ public machine state_effects_evidence_digest(
     )
         requires register_index <= regs.length
         reaches none
-        terminates by regs.length - register_index
-    {
+        terminates by regs.length - register_index {
         transition register_index < regs.length {
             false -> {},
             true -> {
@@ -519,8 +505,7 @@ public machine state_effects_evidence_digest(
     )
         requires source.length == 32u64 && destination.length >= 32u64 && byte_index <= 32u64
         reaches none
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             false -> {},
             true -> {

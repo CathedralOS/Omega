@@ -13,8 +13,7 @@ public trait PsiSemanticsStructuralQualificationsTests {
 machine assert_true(
     cond: bool
 )
-    crashes? Trap
-{
+    crashes? Trap {
     transition (cond) {
         true -> {},
         false -> {
@@ -25,8 +24,7 @@ machine assert_true(
 
 public machine test_memberships_and_formal_coverage()
     satisfies PsiSemanticsStructuralQualificationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let whole_pool: [u64; 3] = [10u64, 20u64, 30u64];
     let decl_paths: [|sq|::PathSegment; 2] = [
         |sq|::PathSegment { kind: |sq|::SEG_FIELD, id: 1u64 },
@@ -119,8 +117,7 @@ public machine test_memberships_and_formal_coverage()
 
 public machine test_default_requirements_and_operations()
     satisfies PsiSemanticsStructuralQualificationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let domains: [|dr|::DomainDeclRow; 3] = [
         |dr|::DomainDeclRow {
             id: 1u64,
@@ -296,8 +293,7 @@ public machine test_default_requirements_and_operations()
 
 public machine test_machine_validation_and_provisional_uses()
     satisfies PsiSemanticsStructuralQualificationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let domains: [|dr|::DomainDeclRow; 3] = [
         |dr|::DomainDeclRow {
             id: 1u64,
@@ -442,8 +438,7 @@ public machine test_machine_validation_and_provisional_uses()
 
 public machine test_operation_permissions_flat_tables()
     satisfies PsiSemanticsStructuralQualificationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let k1: |op|::AnswerKey = |op|::AnswerKey {
         machine_id: 1u64,
         block_id: 2u64,
@@ -590,8 +585,7 @@ public machine test_operation_permissions_flat_tables()
 
 public machine test_borrowed_block_params_precomputation_and_sorted_lookups()
     satisfies PsiSemanticsStructuralQualificationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // Mirrors Rust `#19687` (`Declared::new` + `is_borrowed_block_parameter`):
     // 1. Positive + fail-closed negative twins for candidate block/place uniqueness.
     let cands: [|sq|::BorrowedBlockParamCandidate; 7] = [
@@ -811,8 +805,7 @@ public machine test_borrowed_block_params_precomputation_and_sorted_lookups()
 
 public machine test_wired_all_structural_qualifications_entrypoints()
     satisfies PsiSemanticsStructuralQualificationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. default_operations.omg
     let src_ids: [u64; 2] = [10u64, 10u64];
     mutable dst_ids: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
@@ -868,8 +861,7 @@ machine fill_64_sorted_flow_edges(
     i: u64
 )
     requires edges.length == 64u64 && i <= 64u64
-    terminates by 64u64 - i
-{
+    terminates by 64u64 - i {
     transition i < 64u64 {
         false -> {},
         true -> {
@@ -889,8 +881,7 @@ machine fill_64_sorted_flow_edges(
 
 public machine test_sorted_edge_exposed_dfs_and_presorted_memo_tables()
     satisfies PsiSemanticsStructuralQualificationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. 64-node cyclic graph over sorted FlowEdges via O(log E + outdeg) binary-search DFS.
     mutable edges: [|op|::FlowEdge; 64];
     fill_64_sorted_flow_edges(@mutable edges[..], 0u64);
@@ -971,8 +962,7 @@ machine fill_reverse_borrowed_candidates(
     slot_index: u64
 )
     requires candidates.length <= 128u64 && slot_index <= candidates.length && block_ids.length == candidates.length && place_rows.length == candidates.length
-    terminates by candidates.length - slot_index
-{
+    terminates by candidates.length - slot_index {
     transition slot_index < candidates.length {
         false -> {},
         true -> {
@@ -998,8 +988,7 @@ machine fill_reverse_borrowed_candidates(
 
 public machine test_collect_borrowed_block_params_heapsort_large()
     satisfies PsiSemanticsStructuralQualificationsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     mutable candidates: [|sq|::BorrowedBlockParamCandidate; 64];
     mutable block_ids: [u64; 64];
     mutable place_rows: [|sq|::StructuralPlaceKindRow; 64];

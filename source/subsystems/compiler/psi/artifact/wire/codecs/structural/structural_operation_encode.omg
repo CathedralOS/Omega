@@ -205,8 +205,7 @@ machine validate_ids_size(
         total: u64
     ) -> SizeCheck
         requires idx <= ids.length
-        terminates by ids.length - idx
-    {
+        terminates by ids.length - idx {
         transition idx < ids.length {
             false -> SizeCheck { status: |codec|::CODEC_OK, size: total },
             true -> {
@@ -265,8 +264,7 @@ machine validate_operand_path_size(
         total: u64
     ) -> SizeCheck
         requires idx <= len, len <= |places|::PL_MAX_SEGMENTS
-        terminates by len - idx
-    {
+        terminates by len - idx {
         transition idx < len {
             false -> SizeCheck { status: |codec|::CODEC_OK, size: total },
             true -> {
@@ -300,8 +298,7 @@ machine validate_canonical_field_path_size(
         total: u64
     ) -> SizeCheck
         requires idx <= segments.length
-        terminates by segments.length - idx
-    {
+        terminates by segments.length - idx {
         transition idx < segments.length {
             false -> SizeCheck { status: |codec|::CODEC_OK, size: total },
             true -> {
@@ -361,8 +358,7 @@ machine validate_structural_args_size(
         total: u64
     ) -> SizeCheck
         requires idx <= args.length
-        terminates by args.length - idx
-    {
+        terminates by args.length - idx {
         transition idx < args.length {
             false -> SizeCheck { status: |codec|::CODEC_OK, size: total },
             true -> {
@@ -396,8 +392,7 @@ machine validate_claim_transfers_size(
         total: u64
     ) -> SizeCheck
         requires idx <= transfers.length
-        terminates by transfers.length - idx
-    {
+        terminates by transfers.length - idx {
         transition idx < transfers.length {
             false -> SizeCheck { status: |codec|::CODEC_OK, size: total },
             true -> {
@@ -445,8 +440,7 @@ machine validate_crash_causes_size(
         total: u64
     ) -> SizeCheck
         requires idx <= causes.length
-        terminates by causes.length - idx
-    {
+        terminates by causes.length - idx {
         transition idx < causes.length {
             false -> SizeCheck { status: |codec|::CODEC_OK, size: total },
             true -> {
@@ -542,8 +536,7 @@ machine write_structural_args(
         idx: u64
     ) -> u8
         requires idx <= args.length
-        terminates by args.length - idx
-    {
+        terminates by args.length - idx {
         transition idx < args.length {
             false -> |codec|::CODEC_OK,
             true -> {
@@ -575,8 +568,7 @@ machine write_claim_transfers(
         idx: u64
     ) -> u8
         requires idx <= transfers.length
-        terminates by transfers.length - idx
-    {
+        terminates by transfers.length - idx {
         transition idx < transfers.length {
             false -> |codec|::CODEC_OK,
             true -> {
@@ -608,8 +600,7 @@ machine write_crash_causes(
         idx: u64
     ) -> u8
         requires idx <= causes.length
-        terminates by causes.length - idx
-    {
+        terminates by causes.length - idx {
         transition idx < causes.length {
             false -> |codec|::CODEC_OK,
             true -> {
@@ -1617,8 +1608,7 @@ public machine encode_establish_array(
         index: u64
     ) -> u8
         requires index <= elements.length
-        terminates by elements.length - index
-    {
+        terminates by elements.length - index {
         transition index < elements.length {
             false -> |codec|::CODEC_OK,
             true -> {

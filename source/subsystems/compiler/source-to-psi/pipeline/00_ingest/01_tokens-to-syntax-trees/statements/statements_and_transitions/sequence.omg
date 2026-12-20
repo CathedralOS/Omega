@@ -66,8 +66,7 @@ public machine parse_assembly_body(
     generation: u32,
     table: @mutable |trees|::SyntaxTreeTables
 ) -> Result
-    crashes? Trap
-{
+    crashes? Trap {
     mutable ref_stack: |refs|::Stack;
     parse_assembly_body_with_stack(source, stream, cursor, generation, table, @mutable ref_stack)
 }
@@ -80,8 +79,7 @@ public machine parse_assembly_body_with_stack(
     table: @mutable |trees|::SyntaxTreeTables,
     ref_stack: @mutable |refs|::Stack
 ) -> Result
-    crashes? Trap
-{
+    crashes? Trap {
     let first: u32 = table.statements.handle_count;
     let row: u32 = table.statements.count;
     transition (first as u64) < table.statements.handles.length && first < 4294967295u32 {
@@ -116,8 +114,7 @@ machine read_assembly(
     table: @mutable |trees|::SyntaxTreeTables,
     ref_stack: @mutable |refs|::Stack
 ) -> ExpressionStep
-    crashes? Trap
-{
+    crashes? Trap {
     transition |assembly|::parse_machine_body(source, stream, cursor, generation, table, ref_stack) {
         |assembly|::Result::Parsed { rest } -> ExpressionStep::Parsed { rest: rest },
         |assembly|::Result::Incomplete -> ExpressionStep::Stop { result: Result::Incomplete },
@@ -136,8 +133,7 @@ public machine parse_statements(
     requires_result: bool,
     table: @mutable |trees|::SyntaxTreeTables
 ) -> Result
-    crashes? Trap
-{
+    crashes? Trap {
     mutable stack: SequenceStack;
     mutable ref_stack: |refs|::Stack;
     parse_statements_with_stack(source, stream, cursor, generation, requires_result, table, @mutable stack, @mutable ref_stack)
@@ -153,8 +149,7 @@ public machine parse_statements_with_stack(
     stack: @mutable SequenceStack,
     ref_stack: @mutable |refs|::Stack
 ) -> Result
-    crashes? Trap
-{
+    crashes? Trap {
     let first: u32 = table.statements.count;
     let types_before: |types|::TypeCheckpoint = |types|::checkpoint(@table.type_references);
     let expressions_before: |values|::ExpressionCheckpoint = |values|::checkpoint(@table.expressions);
@@ -243,8 +238,7 @@ machine sequence(
     remaining: u64
 ) -> Result
     terminates by remaining
-    crashes? Trap
-{
+    crashes? Trap {
     transition {
         remaining == 0 -> Result::Incomplete,
         step in ExpressionStep::Stop -> {
@@ -342,8 +336,7 @@ machine read_operand(
     stack: @mutable SequenceStack,
     operand: Operand
 ) -> ExpressionStep
-    crashes? Trap
-{
+    crashes? Trap {
     let start: |input|::ParserCursor = match operand.form {
         Assignment::Statement -> operand.site,
         Assignment::Target { .. } -> operand.site,
@@ -430,8 +423,7 @@ machine continue_operand(
     operand: Operand,
     progress: |refs|::Progress
 ) -> ExpressionStep
-    crashes? Trap
-{
+    crashes? Trap {
     transition progress {
         |refs|::Progress::Block { opening, depth } -> {
             let resume: Continuation = Continuation::Match { operand: operand, root: stack.parser.expressions.base };
@@ -596,8 +588,7 @@ machine close_scope(
     first: u32,
     cursor: |input|::ParserCursor
 ) -> ExpressionStep
-    crashes? Trap
-{
+    crashes? Trap {
     let end: u32 = table.statements.handle_count;
     let depth: u64 = stack.depth;
     transition {
@@ -705,8 +696,7 @@ machine statement(
     ref_stack: @mutable |refs|::Stack,
     in_block: bool
 ) -> ExpressionStep
-    crashes? Trap
-{
+    crashes? Trap {
     let code: u8 = |input|::cursor_code(stream, cursor);
     transition {
         cursor.pos == cursor.end -> refused(Issue::Expression { error: |expressions|::ExpressionError::ExpectedExpression }, cursor),
@@ -1020,8 +1010,7 @@ machine assignment(
     handle: |spans|::PageHandle,
     rest: |input|::ParserCursor
 ) -> ExpressionStep
-    crashes? Trap
-{
+    crashes? Trap {
     let start: |input|::ParserCursor = |input|::cursor_advance(stream, equal);
     transition form {
         Assignment::Pattern { first, end, head } -> {

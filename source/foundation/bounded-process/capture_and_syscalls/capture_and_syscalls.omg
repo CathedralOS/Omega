@@ -86,8 +86,7 @@ public machine capture_stream_chunk(
     requires state.captured_bytes <= state.stream_limit
     requires state.aggregate_used <= state.aggregate_ceiling
     ensures state.captured_bytes <= state.stream_limit
-    ensures state.aggregate_used <= state.aggregate_ceiling
-{
+    ensures state.aggregate_used <= state.aggregate_ceiling {
     match state.truncate {
         true -> {
             match chunk_len > state.aggregate_ceiling - state.aggregate_used {
@@ -183,8 +182,7 @@ machine u32_in_slice_loop(
     needle: u32
 ) -> bool
     requires remaining <= values.length
-    terminates by remaining
-{
+    terminates by remaining {
     match remaining == 0u64 {
         true -> false,
         _ -> {
@@ -224,8 +222,7 @@ public machine evaluate_seccomp_filter(
     allowed_count: u64,
     syscall_nr: u32
 ) -> u32
-    requires allowed_count <= MAX_SYSCALLS
-{
+    requires allowed_count <= MAX_SYSCALLS {
     evaluate_seccomp_filter_slice(expected_arch, actual_arch, @allowed_nrs[0u64..allowed_count], syscall_nr)
 }
 
@@ -252,8 +249,7 @@ public machine descriptor_survives_exec(
     retained: @[u32; 16],
     retained_count: u64
 ) -> bool
-    requires retained_count <= MAX_FDS
-{
+    requires retained_count <= MAX_FDS {
     descriptor_survives_exec_slice(fd, @retained[0u64..retained_count])
 }
 
@@ -298,8 +294,7 @@ machine validate_private_rel_path_loop(
     all_dots: bool
 ) -> bool
     requires idx <= path.length
-    terminates by path.length - idx
-{
+    terminates by path.length - idx {
     match idx >= path.length {
         true -> seg_len > 0u64 && seg_len <= PRIVATE_SEGMENT_MAX_BYTES && !(all_dots && seg_len <= 2u64),
         false -> {
@@ -346,8 +341,7 @@ machine compare_pool_spans(
     b_len: u64
 ) -> u8
     requires a_start <= pool.length && a_len <= pool.length - a_start
-    requires b_start <= pool.length && b_len <= pool.length - b_start
-{
+    requires b_start <= pool.length && b_len <= pool.length - b_start {
     let common: u64 = match a_len <= b_len {
         true -> a_len,
         false -> b_len
@@ -367,8 +361,7 @@ machine compare_pool_spans(
         requires bs <= p.length && bl <= p.length - bs
         requires limit <= al && limit <= bl
         requires idx <= limit
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         match idx >= limit {
             true ->
                 match al < bl {
@@ -405,8 +398,7 @@ public machine lookup_sorted_initial_file(
     target_len: u64
 ) -> InitialFileLookupResult
     requires count <= files.length
-    requires target_start <= pool.length && target_len <= pool.length - target_start
-{
+    requires target_start <= pool.length && target_len <= pool.length - target_start {
     match count == 0u64 {
         true -> InitialFileLookupResult { found: false, index: 0u64 },
         false -> {
@@ -484,8 +476,7 @@ public machine lookup_sorted_initial_file(
         requires low_idx <= limit_idx
         requires span <= limit_idx - low_idx
         requires t_start <= p.length && t_len <= p.length - t_start
-        terminates by span
-    {
+        terminates by span {
         match span == 0u64 {
             true -> InitialFileLookupResult { found: false, index: 0u64 },
             false -> {
@@ -534,8 +525,7 @@ machine check_parent_collisions_loop(
     requires file_index <= sorted_files.length
     requires path_start <= pool.length && path_len <= pool.length - path_start
     requires cursor <= path_len
-    terminates by path_len - cursor
-{
+    terminates by path_len - cursor {
     match cursor >= path_len {
         true -> false,
         false ->
@@ -570,8 +560,7 @@ machine validate_initial_files_loop(
     requires idx <= sorted_files.length
     requires running_total <= PRIVATE_FS_MAX_INITIAL_BYTES
     requires !has_previous || (previous_start <= pool.length && previous_len <= pool.length - previous_start)
-    terminates by sorted_files.length - idx
-{
+    terminates by sorted_files.length - idx {
     match idx >= sorted_files.length {
         true -> OBSERVATION_SETUP_OK,
         false -> {
@@ -651,8 +640,7 @@ machine pool_slices_are_bounded_and_non_decreasing(
     ) -> bool
         requires current_index <= items.length
         requires !has_previous || (previous_start <= p.length && previous_len <= p.length - previous_start)
-        terminates by items.length - current_index
-    {
+        terminates by items.length - current_index {
         match current_index >= items.length {
             true -> true,
             false -> {
@@ -687,8 +675,7 @@ machine advance_output_cursor_loop(
     requires cursor <= sorted_outputs.length
     requires file_start <= pool.length && file_len <= pool.length - file_start
     ensures result <= sorted_outputs.length
-    terminates by sorted_outputs.length - cursor
-{
+    terminates by sorted_outputs.length - cursor {
     match cursor >= sorted_outputs.length {
         true -> cursor,
         false -> {
@@ -717,8 +704,7 @@ machine mark_read_only_merge_loop(
     requires file_idx <= sorted_files.length
     requires sorted_files.length <= out_read_only.length
     requires out_cursor <= sorted_outputs.length
-    terminates by sorted_files.length - file_idx
-{
+    terminates by sorted_files.length - file_idx {
     match file_idx >= sorted_files.length {
         true -> true,
         false ->
@@ -872,8 +858,7 @@ machine copy_flat_bytes(
     requires src_start <= src.length && len <= src.length - src_start
     requires dst_start <= dst.length && len <= dst.length - dst_start
     requires idx <= len
-    terminates by len - idx
-{
+    terminates by len - idx {
     transition idx < len {
         false -> {},
         true -> {
@@ -901,8 +886,7 @@ machine compare_two_byte_slices(
     ) -> u8
         requires limit <= a.length && limit <= b.length
         requires idx <= limit
-        terminates by limit - idx
-    {
+        terminates by limit - idx {
         transition idx < limit {
             false ->
                 match a.length < b.length {
@@ -954,8 +938,7 @@ public machine build_flat_output_paths(
         requires items.length <= ends.length
         requires idx <= items.length
         requires cursor <= dst.length
-        terminates by items.length - idx
-    {
+        terminates by items.length - idx {
         transition idx < items.length {
             false -> FlatOutputPathsSummary { ok: true, path_count: items.length, byte_len: cursor },
             true -> {
@@ -1020,8 +1003,7 @@ machine flat_output_paths_are_valid_and_non_decreasing(
     output_ends: @[u64],
     output_count: u64
 ) -> bool
-    requires output_count <= output_ends.length
-{
+    requires output_count <= output_ends.length {
     check_loop(output_bytes, output_ends, output_count, 0u64, false, 0u64, 0u64)
 
     machine check_loop(
@@ -1036,8 +1018,7 @@ machine flat_output_paths_are_valid_and_non_decreasing(
         requires count <= ends.length
         requires current_index <= count
         requires !has_previous || (previous_start <= bytes.length && previous_len <= bytes.length - previous_start)
-        terminates by count - current_index
-    {
+        terminates by count - current_index {
         transition current_index < count {
             false -> true,
             true -> {
@@ -1098,8 +1079,7 @@ public machine mark_protected_input_read_only_flat(
         requires out_count <= out_ends.length
         requires cursor <= out_count
         ensures result <= out_count
-        terminates by out_count - cursor
-    {
+        terminates by out_count - cursor {
         transition cursor < out_count {
             false -> cursor,
             true -> {
@@ -1131,8 +1111,7 @@ public machine mark_protected_input_read_only_flat(
         requires o_count <= o_ends.length
         requires file_idx <= files.length
         requires out_cursor <= o_count
-        terminates by files.length - file_idx
-    {
+        terminates by files.length - file_idx {
         transition file_idx < files.length {
             false -> true,
             true ->

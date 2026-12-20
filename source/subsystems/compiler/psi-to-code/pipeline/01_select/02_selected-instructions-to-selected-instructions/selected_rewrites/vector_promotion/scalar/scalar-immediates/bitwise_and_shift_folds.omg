@@ -95,8 +95,7 @@ machine trailing_zeros_u64(
     ) -> u8
         requires accumulated <= 64u8 && remaining_bits <= 64u8 && accumulated + remaining_bits <= 64u8
         ensures result <= 64u8
-        terminates by remaining_bits
-    {
+        terminates by remaining_bits {
         transition (remaining_bits > 0u8 && (remaining_value & 1u64) == 0u64) {
             true -> count_step(remaining_value >> 1u64, remaining_bits - 1u8, accumulated + 1u8),
             false -> accumulated
@@ -544,8 +543,7 @@ public machine rotate_right_u64_const(
         current: u64,
         remaining: u8
     ) -> u64
-        terminates by remaining
-    {
+        terminates by remaining {
         transition (remaining > 0u8) {
             false -> current,
             true -> {
@@ -567,8 +565,7 @@ machine find_linear_offset(
 ) -> u64
     requires entry_index <= offsets.length
     ensures result <= offsets.length
-    terminates by offsets.length - entry_index
-{
+    terminates by offsets.length - entry_index {
     transition (entry_index < offsets.length) {
         false -> offsets.length,
         true -> {
@@ -589,8 +586,7 @@ machine find_indexed_bva(
 ) -> u64
     requires entry_index <= entries.length
     ensures result <= entries.length
-    terminates by entries.length - entry_index
-{
+    terminates by entries.length - entry_index {
     transition (entry_index < entries.length) {
         false -> entries.length,
         true -> {
