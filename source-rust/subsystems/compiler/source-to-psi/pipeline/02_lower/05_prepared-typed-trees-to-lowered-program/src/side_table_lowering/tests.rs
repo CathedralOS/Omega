@@ -9657,32 +9657,39 @@ fn attach_provider_selections_publishes_default_calling_abi_for_package_owned_pr
         parameter_types: &[],
         result_type: None,
     }];
-    super::attach_side_table_provider_selections(
-        &mut pkg_elab,
-        &[super::SideTableProviderSelectionInput {
-            composition_mode: semantic_vocabulary::source_selections::CompositionMode::Fused,
-            target_name: "linux_x86_64",
-            schema_name: "Lending",
-            schema_application: None,
-            trait_symbol_id: 1,
-            provider_name: "Writer",
-            provider_application: None,
-            conformance_symbol_id: 2,
-            package: Some(package),
-            custody: DeclarationCustody::Package(package),
-            calling_policy: None,
-            selected: true,
-            trait_is_toolchain: false,
-            exported: false,
-            methods: &methods,
-        }],
-    )
-    .expect("attaching package-owned provider selection must succeed");
+    let selections = [super::SideTableProviderSelectionInput {
+        composition_mode: semantic_vocabulary::source_selections::CompositionMode::Fused,
+        target_name: "linux_x86_64",
+        schema_name: "Lending",
+        schema_application: None,
+        trait_symbol_id: 1,
+        provider_name: "Writer",
+        provider_application: None,
+        conformance_symbol_id: 2,
+        package: Some(package),
+        custody: DeclarationCustody::Package(package),
+        calling_policy: None,
+        selected: true,
+        trait_is_toolchain: false,
+        exported: false,
+        methods: &methods,
+    }];
+    super::attach_side_table_provider_selections(&mut pkg_elab, &selections)
+        .expect("attaching package-owned provider selection must succeed");
     let abi = pkg_elab
         .module
         .boundary_calling_abi(boundary_id)
         .expect("package-owned provider boundary must publish a unique calling declaration");
     assert!(abi.default_eligible);
+
+    // A target binding the same requirement natively still checks the provider
+    // contract, but leaves the signature and its storage to native publication.
+    let (mut native, _, _) = build_base();
+    super::attach_provider_contracts(&mut native, &selections).unwrap();
+    super::attach_provider_policies(&mut native, &selections, &[boundary_id]).unwrap();
+    assert_eq!(native.static_conformances.len(), 1);
+    assert!(native.module.interfaces.calling_signatures.is_empty());
+    assert!(native.module.interfaces.calling_abi_signatures.is_empty());
 
     // Negative twin: an unowned fused local selection without a custom policy or export
     // does not emit an unneeded calling signature.

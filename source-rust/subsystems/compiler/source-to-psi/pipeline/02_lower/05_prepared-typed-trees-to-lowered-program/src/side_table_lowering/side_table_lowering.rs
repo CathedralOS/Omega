@@ -1944,6 +1944,7 @@ fn attach_prepared_providers(
     prepared_provider_selections: &[PreparedProviderSelection],
     conformance_members: &[SideTableLoweredConformanceMember],
     lowered_requirements: &[LoweredRequirement],
+    native_services: &[NativeServiceInput<'_>],
     roots: &SideTableLoweredRoots,
     sources: Option<&source_symbol_table::source_inputs::SourceMap>,
 ) -> Checked<()> {
@@ -2104,7 +2105,19 @@ fn attach_prepared_providers(
             sources.map(|files| (roots, files)),
         );
     }
-    attach_provider_policies(elaboration, &provider_inputs).map_err(unsupported)?;
+    // Match the same resolved requirements as attach_native_services. A package
+    // may supply only some methods natively, even within a single receiver.
+    let native_boundaries: Vec<_> = lowered_requirements
+        .iter()
+        .filter(|binding| {
+            native_services
+                .iter()
+                .any(|service| service.selected.contains(&binding.requirement))
+        })
+        .map(|binding| binding.boundary)
+        .collect();
+    attach_provider_policies(elaboration, &provider_inputs, &native_boundaries)
+        .map_err(unsupported)?;
     Ok(())
 }
 
@@ -2440,7 +2453,7 @@ pub fn attach_side_table_provider_selections(
     selections: &[SideTableProviderSelectionInput<'_>],
 ) -> Result<(), &'static str> {
     attach_provider_contracts(elaboration, selections)?;
-    attach_provider_policies(elaboration, selections)
+    attach_provider_policies(elaboration, selections, &[])
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -3348,6 +3361,7 @@ fn resolve_selection_schema_identities(
 fn attach_provider_policies(
     elaboration: &mut Elaboration,
     selections: &[SideTableProviderSelectionInput<'_>],
+    native_boundaries: &[semantic_vocabulary::BoundaryMachineId],
 ) -> Result<(), &'static str> {
     let mut identities = std::mem::take(&mut elaboration.module.identities).into_builder();
     let mut updated_calling = false;
@@ -3468,11 +3482,13 @@ fn attach_provider_policies(
                 == semantic_vocabulary::source_selections::CompositionMode::Independent)
             && selection.calling_policy.is_none()
         {
-            // Independent boundaries need a calling signature even without a custom policy.
+            // Native publication owns its complete ABI, including static operands
+            // and callback binders. Only other boundaries need the fallback.
             for boundary in selection
                 .methods
                 .iter()
                 .filter_map(|method| method.boundary_id)
+                .filter(|boundary| !native_boundaries.contains(boundary))
             {
                 native_services::ensure_default_calling_abi(
                     &mut elaboration.module,
@@ -7425,6 +7441,7 @@ fn lower_from_side_tables_internal(
         prepared_provider_selections,
         &conformance_members,
         &context.lowered_requirements,
+        target.native_services,
         &roots,
         sources,
     )?;

@@ -2035,6 +2035,7 @@ fn compile_product_for_extent_target(
         ),
         cpu_feature_policies: &targets.cpu_feature_policies,
         opaque_representations: &opaque_representations,
+        native_services: &[],
     };
     let mut entry_specialization = entry_specialization;
     let review_all = review_declarations.is_some();
@@ -2882,6 +2883,10 @@ fn compile_product_for_extent_target(
         }
     }
 
+    let product_target = prepared_typed_trees_to_lowered_program::SideTableTarget {
+        native_services: &native_services,
+        ..target
+    };
     let prepared_bodies = stats.prepared.machine_count;
     let (
         mut elaboration,
@@ -2907,7 +2912,7 @@ fn compile_product_for_extent_target(
                 &calling_policy_specs,
                 &prepared_provider_selections,
                 &closed_native_specializations,
-                target,
+                product_target,
             )
             .map_err(crate::driver::side_table_pipeline::lowering_diagnostics)
         },
@@ -2996,7 +3001,7 @@ fn compile_product_for_extent_target(
         prepared_typed_trees_to_lowered_program::side_table_lowering::attach_native_services(
             elaboration,
             &lowered_requirements,
-            &native_services,
+            product_target.native_services,
             &extra_root_machines,
             &source.parsed.files,
         )
