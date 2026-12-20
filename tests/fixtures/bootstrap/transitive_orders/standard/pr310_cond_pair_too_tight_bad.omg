@@ -1,0 +1,15 @@
+const CAP: u64 = 16u64;
+
+machine pick_pair(count: u64, src_idx: u64, dst_idx: u64, inserted: bool) -> u64
+    requires count <= CAP && src_idx <= count
+        && (inserted || dst_idx <= src_idx)
+    ensures result <= 15u64 {
+    match inserted {
+        true -> 0u64,
+        false -> dst_idx
+    }
+}
+
+public machine main() -> u8 {
+    42u8
+}

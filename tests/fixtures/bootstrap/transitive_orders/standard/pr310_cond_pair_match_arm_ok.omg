@@ -1,0 +1,26 @@
+const CAP: u64 = 16u64;
+
+machine need_at_most_16(x: u64) -> u64
+    requires x <= CAP
+    ensures result <= CAP {
+    x
+}
+
+machine pick_pair(count: u64, src_idx: u64, dst_idx: u64, inserted: bool) -> u64
+    requires count <= CAP && src_idx <= count && dst_idx <= src_idx + 1u64
+        && (inserted || dst_idx <= src_idx)
+    ensures result <= 17u64 {
+    match inserted {
+        true -> dst_idx,
+        false -> need_at_most_16(dst_idx) + 1u64
+    }
+}
+
+public machine main() -> u8 {
+    let a: u64 = pick_pair(16u64, 16u64, 17u64, true);
+    let b: u64 = pick_pair(16u64, 16u64, 16u64, false);
+    transition (a == 17u64) && (b == 17u64) {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
