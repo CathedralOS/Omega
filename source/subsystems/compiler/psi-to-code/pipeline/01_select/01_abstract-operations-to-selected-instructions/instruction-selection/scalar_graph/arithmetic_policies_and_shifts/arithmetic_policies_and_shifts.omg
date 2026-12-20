@@ -27,6 +27,7 @@ public const NORM_SEXT_I8: u64 = 5u64;
 public const NORM_SEXT_I16: u64 = 6u64;
 public const NORM_SEXT_I32: u64 = 7u64;
 public const NORM_EXTEND_INTEGER_WORD: u64 = 8u64;
+public const NORM_BYTE_NONZERO: u64 = 9u64;
 
 public const FLOAT_POLICY_TRAPPING: u64 = 0u64;
 public const FLOAT_POLICY_SATURATING: u64 = 1u64;
@@ -124,9 +125,10 @@ public machine conversion_normalization(
 ) -> u64 {
     match {
         conversion_kind == CONV_REP_VIEW ->
-            match matches_view_integer(source, target) || matches_view_integer(target, source) {
-                true -> register_form_normalization(target),
-                false -> NORM_NONE
+            match {
+                matches_view_integer(source, target) && target.tag == SCALAR_BOOL -> NORM_BYTE_NONZERO,
+                matches_view_integer(source, target) || matches_view_integer(target, source) -> register_form_normalization(target),
+                _ -> NORM_NONE
             },
         !is_word_integer(source) || !is_word_integer(target) -> NORM_NONE,
         conversion_kind == CONV_EXACT_CAST -> NORM_COPY_I64,

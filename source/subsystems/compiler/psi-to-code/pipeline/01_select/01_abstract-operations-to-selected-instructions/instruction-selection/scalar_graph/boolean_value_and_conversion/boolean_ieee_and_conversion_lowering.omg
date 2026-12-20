@@ -429,7 +429,7 @@ machine emit_cmp_zero_and_mat(
 ) -> BvcVregRes {
     let k_cmp: u32 = st.keys.compare_i64_zero;
     let k_mat: u32 = st.keys.materialize_boolean;
-    match k_cmp == 0u32 || k_mat == 0u32 || mat_kind > 4u64 {
+    match k_cmp == 0u32 || k_mat == 0u32 || mat_kind > |bvc|::MAT_NE {
         true -> BvcVregRes { status: BVC_ERR_CUSTODY, vreg: 0u32, aliased: false },
         false -> {
             let s0: u8 = bvc_push_inst(
@@ -1583,13 +1583,24 @@ public machine emit_integer_conversion(
             },
         false -> {
             let norm: u64 = |aps|::conversion_normalization(spec.conversion_kind, spec.source_type, spec.result_type);
-            match norm == |aps|::NORM_NONE || norm > 8u64 {
-                true -> BvcVregRes {
+            match {
+                norm == |aps|::NORM_BYTE_NONZERO -> {
+                    let res: BvcVregRes = emit_cmp_zero_and_mat(st, insts, spec.operation, inp.vreg, |bvc|::MAT_NE);
+                    match res.status != BVC_OK {
+                        true -> res,
+                        false -> {
+                            let sd: u8 = bvc_push_def(st, defs, spec.result_value, res.vreg, spec.result_def_site, spec.result_type, false);
+                            BvcVregRes { status: sd, vreg: res.vreg, aliased: false }
+                        }
+                    }
+                },
+                norm == |aps|::NORM_NONE || norm > |aps|::NORM_EXTEND_INTEGER_WORD ->
+                    BvcVregRes {
                         status: BVC_ERR_UNSUPPORTED_SHAPE,
                         vreg: 0u32,
                         aliased: false
                     },
-                false ->
+                _ ->
                     match norm == |aps|::NORM_COPY_I64 && |cap|::can_alias(alias_states, spec.result_value) {
                         true -> {
                             // Zero-copy register alias: carry provenance forward and reuse source vreg directly.
