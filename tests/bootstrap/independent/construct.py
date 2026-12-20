@@ -1712,7 +1712,9 @@ CLI_DEPENDENCIES = {
         'source_rewrite',
         'omega_source_text',
     ),
-    'cli_inspection': ('control_graph', 'symbol_table', 'lowered_program_names'),
+    'cli_inspection': (
+        'control_graph', 'symbol_table', 'lowered_program_names', 'compiler_foundation', 'source_admission',
+    ),
     'cli_options': ('backend_target', 'compiler_foundation', 'omega_diagnostics', 'omega_source_text', 'source_rewrite', 'wire',),
     'cli_execution': ('backend_target', 'compiler_foundation', 'host_cpu',),
     'host_cpu': ('compiler_foundation',),
