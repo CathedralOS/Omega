@@ -4779,6 +4779,24 @@ machine prepare_test_run(
     }
 }
 
+machine test_group_failure(
+    command: SourceCommand,
+    path: @[u8],
+    groups: @|registrations|::Executed,
+    ordinal: u64,
+    target: u8,
+    reason: @[u8]
+) -> TestGroupOutcome
+    reaches |process|::StandardError {
+    mutable context: [u8; 2048];
+    let length: u64 = |test_notes|::failure_context(groups, ordinal, |targets|::profile_target_name(target), @mutable context[..]);
+    match length <= context.length {
+        true -> source_error(command, "", path, @context[..length], ": ", reason),
+        false -> source_error(command, "", path, "", ": ", reason)
+    };
+    TestGroupOutcome::Failed
+}
+
 // Execute registered Build test groups on the Psi interpreter. A group with
 // an adapter or private filesystem input fails closed.
 public machine run_registered_test_groups(
@@ -4849,10 +4867,15 @@ public machine run_registered_test_groups(
                     source_error(command, "", display_path, "", ": ", "could not discover registered test entries");
                     TestGroupOutcome::Failed
                 },
-                |test_entries|::GroupRunResult::UnsupportedGroup { .. } -> {
-                    source_error(command, "", display_path, "", ": ", "registered test group requires unsupported fixture or private filesystem input");
-                    TestGroupOutcome::Failed
-                },
+                |test_entries|::GroupRunResult::UnsupportedGroup { group } ->
+                    test_group_failure(
+                        command,
+                        display_path,
+                        @execution.dependencies.groups,
+                        group,
+                        target,
+                        "registered test group requires unsupported fixture or private filesystem input"
+                    ),
                 |test_entries|::GroupRunResult::Completed { admitted_groups, totals, last_failure,.. } -> {
                     transition totals.failed > 0 {
                         true -> {
@@ -4861,8 +4884,7 @@ public machine run_registered_test_groups(
                                 |engine|::RunEvent::WorkExhausted { .. } -> "registered test exhausted Psi work budget",
                                 _ -> "registered test failed on Psi interpreter"
                             };
-                            source_error(command, "", display_path, "", ": ", reason);
-                            TestGroupOutcome::Failed
+                            test_group_failure(command, display_path, @execution.dependencies.groups, totals.last_failed_group, target, reason)
                         },
                         false -> TestGroupOutcome::Completed { admitted_groups: admitted_groups, totals: totals }
                     }
@@ -4991,17 +5013,21 @@ machine compare_registered_test_groups(
                     source_error(command, "", display_path, "", ": ", "could not discover registered test entries");
                     TestGroupOutcome::Failed
                 },
-                |test_compare|::CompareGroupResult::UnsupportedGroup { .. } -> {
-                    source_error(command, "", display_path, "", ": ", "registered test group requires unsupported fixture or private filesystem input");
-                    TestGroupOutcome::Failed
-                },
+                |test_compare|::CompareGroupResult::UnsupportedGroup { group } ->
+                    test_group_failure(
+                        command,
+                        display_path,
+                        @execution.dependencies.groups,
+                        group,
+                        target,
+                        "registered test group requires unsupported fixture or private filesystem input"
+                    ),
                 |test_compare|::CompareGroupResult::Completed { admitted_groups, totals, last_failure } -> {
                     transition totals.failed > 0 {
                         true -> {
                             mutable reason: [u8; 256];
                             let length: u64 = |comparison_diagnostic|::write(last_failure, @mutable reason[..]);
-                            source_error(command, "", display_path, "", ": ", @reason[..length]);
-                            TestGroupOutcome::Failed
+                            test_group_failure(command, display_path, @execution.dependencies.groups, totals.last_failed_group, target, @reason[..length])
                         },
                         false -> TestGroupOutcome::Completed { admitted_groups: admitted_groups, totals: totals }
                     }
