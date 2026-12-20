@@ -558,7 +558,28 @@ machine observe_private_entry_fields_slice_loop(
     }
 }
 
+machine validate_private_entry_fields_slice_loop(
+    fields: @[PrivateEntryScalarField],
+    field_count: u64,
+    field_index: u64,
+    contents_byte_length: u64
+) -> bool
+    requires field_count <= fields.length && field_index <= field_count
+    terminates by field_count - field_index {
+    transition (field_index == field_count) {
+        true -> true,
+        false -> {
+            let field: PrivateEntryScalarField = fields[field_index];
+            transition (field.byte_width == 0u64 || field.byte_width > 8u64 || field.byte_offset > contents_byte_length || field.byte_width > contents_byte_length - field.byte_offset) {
+                true -> false,
+                false -> validate_private_entry_fields_slice_loop(fields, field_count, field_index + 1u64, contents_byte_length)
+            }
+        }
+    }
+}
+
 // Mirrors `observe_private_entry_ram` normal-return gate and little-endian byte assembly into caller slices.
+// Pre-validates all fields before zeroing or writing `out_buffer` so malformed inputs stay atomic.
 public machine observe_private_entry_ram_bytes_into(
     result_is_unit: bool,
     call_stack_is_empty: bool,
@@ -575,7 +596,7 @@ public machine observe_private_entry_ram_bytes_into(
                 byte_length: 0u64
             },
         false -> {
-            transition (contents_byte_length > out_buffer.length) {
+            transition (contents_byte_length > out_buffer.length || !validate_private_entry_fields_slice_loop(fields, field_count, 0u64, contents_byte_length)) {
                 true -> PrivateEntryObservationSliceResult {
                         ok: false,
                         error_code: PLACED_ERR_MALFORMED,
@@ -649,7 +670,7 @@ public machine validate_capture_ram_home_geometry(
                 false -> {
                     let geometry_bad: bool = tip_type != correspondence_schema || region_is_scalar || region_byte_length != correspondence_byte_length
                         || region_byte_offset > PLACED_U64_MAX - region_byte_length || region_byte_offset + region_byte_length > allocation_size
-                        || allocation_alignment % required_base_modulus != 0u64 || region_byte_offset % required_base_modulus != 0u64;
+                        || allocation_alignment == 0u64 || allocation_alignment % required_base_modulus != 0u64 || region_byte_offset % required_base_modulus != 0u64;
                     transition (geometry_bad) {
                         true -> PLACED_ERR_UNSUPPORTED_VARIANT,
                         false -> PLACED_ERR_OK

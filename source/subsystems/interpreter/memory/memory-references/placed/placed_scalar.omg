@@ -187,8 +187,7 @@ public machine plan_placed_scalar_execution_slice(
                                                                                                 || accessor_kind == |placed|::ACCESSOR_SWAP;
                                                                                             let arguments_ok: bool = (is_read_or_take && scalar_argument_count == 0u64)
                                                                                                 || (is_write_or_swap && scalar_argument_count == 1u64
-                                                                                                && incoming_scalar_type == source_row.logical_scalar
-                                                                                                && incoming_satisfies_field);
+                                                                                                && incoming_scalar_type == selected_logical && incoming_satisfies_field);
                                                                                             transition (!arguments_ok) {
                                                                                                 true -> scalar_plan_error(|placed|::PLACED_ERR_MALFORMED),
                                                                                                 false -> {

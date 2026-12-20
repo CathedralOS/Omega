@@ -38,7 +38,7 @@ public machine key_starts_with_prefix(
     key: ReferentKey,
     prefix: ReferentKey
 ) -> bool {
-    transition (key.opaque_identity != prefix.opaque_identity || key.path_len < prefix.path_len) {
+    transition (key.path_len > 2u64 || prefix.path_len > 2u64 || key.opaque_identity != prefix.opaque_identity || key.path_len < prefix.path_len) {
         true -> false,
         false -> {
             transition (prefix.path_len == 0u64) {

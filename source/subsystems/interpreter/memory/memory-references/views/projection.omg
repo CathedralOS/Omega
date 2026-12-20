@@ -109,7 +109,7 @@ machine byte_owner_path_matches(
     target_segment_2: u64,
     target_segment_3: u64
 ) -> bool {
-    transition (row.path_length != target_path_length) {
+    transition (row.path_length > PROJECTION_MAX_PATH_SEGMENTS || target_path_length > PROJECTION_MAX_PATH_SEGMENTS || row.path_length != target_path_length) {
         true -> false,
         false -> {
             let match_0: bool = target_path_length < 1u64 || row.segment_0 == target_segment_0;
