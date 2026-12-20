@@ -2082,14 +2082,21 @@ fn machine_candidates(
                             &mut live,
                         )
                         .map_err(|detail| Error::local(machine.id, Some(operation.id), detail))?;
-                        if cutoff.is_acyclic()
-                            && source.access == StructuralAccess::SharedBorrow
+                        // A loop in the machine need not carry this window. Only
+                        // consider a fresh formation when no previous occurrence
+                        // can still own a home here, even on a single arrival.
+                        if source.access == StructuralAccess::SharedBorrow
                             && matches!(
                                 operation.kind,
                                 OperationKind::ByteSequenceSubslice { .. }
                                     | OperationKind::ElementViewSubslice { .. }
                             )
                             && let [input] = parents.as_slice()
+                            && !lifetime.live.contains(&birth)
+                            && lifetime
+                                .surviving
+                                .get(&birth)
+                                .is_none_or(FlatIdSet::is_empty)
                         {
                             shared_windows.push((birth, input.clone(), lifetimes.len()));
                         }
