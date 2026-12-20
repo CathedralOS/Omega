@@ -18,9 +18,16 @@ public GuardedPair satisfies Protect {
 }
 "#;
 
+const CALLER: &str = "blocks? |signals|::Protect::pair(first, second);";
+
+#[test]
+fn fused_guard_order_returns_on_both_engines() {
+    super::linear_component::verify_fused("Protect", "GuardedPair", PROVIDER, CALLER);
+}
+
 #[test]
 fn independent_guards_use_the_callers_resource_identity() {
-    let caller = "blocks? |signals|::Protect::pair(first, second);";
+    let caller = CALLER;
     verify("Protect", "GuardedPair", PROVIDER, caller, None);
     let alias = caller.replace("first, second", "first, first");
     verify("Protect", "GuardedPair", PROVIDER, &alias, Some("deadlock"));

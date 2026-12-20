@@ -22,9 +22,7 @@ public Answer satisfies Respond {
 }
 "#;
 
-#[test]
-fn request_and_reply_require_the_request_before_the_blocking_handoff() {
-    let caller = r#"
+const CALLER: &str = r#"
     mutable response_slot: |synchronization|::Slot<u64>;
     let request: |synchronization|::Completion<'storage, u64> = |synchronization|::oneshot::<u64>(slot);
     let response: |synchronization|::Completion<u64> = |synchronization|::oneshot::<u64>(@mutable response_slot);
@@ -32,6 +30,15 @@ fn request_and_reply_require_the_request_before_the_blocking_handoff() {
     blocks? |signals|::Respond::run(move request.awaiter, move response.obligation);
     let result: u64 = blocks? |synchronization|::wait::<u64>(move response.awaiter);
     transition result == 42u64 { true -> {}, false -> { crash Trap; } }"#;
+
+#[test]
+fn fused_request_reply_returns_on_both_engines() {
+    super::linear_component::verify_fused("Respond", "Answer", PROVIDER, CALLER);
+}
+
+#[test]
+fn request_and_reply_require_the_request_before_the_blocking_handoff() {
+    let caller = CALLER;
     verify("Respond", "Answer", PROVIDER, caller, None);
     let publish = "|synchronization|::fulfill::<u64>(move request.obligation, 41u64);";
     let late = caller

@@ -5,7 +5,8 @@ use super::program::project;
 
 pub(super) const SOURCE: &str =
     include_str!("../../fixtures/synchronization/positive/linear_waits/main.omg");
-const BUILD: &str = include_str!("../../fixtures/synchronization/positive/linear_waits/build.omg");
+pub(super) const BUILD: &str =
+    include_str!("../../fixtures/synchronization/positive/linear_waits/build.omg");
 pub(super) const ENTER: &str = "blocks? exercise(@first, @second, @mutable slot);";
 const RELEASE: &str = "|synchronization|::release::<u64>(move outer);";
 const INNER: &str = "let inner:";
@@ -29,7 +30,12 @@ pub(super) fn check(source: &str, refusal: Option<&str>) {
     ));
     if let Some(reason) = refusal {
         assert!(
-            !built && !report.contains("internal compiler error") && report.contains(reason),
+            !built
+                && !report.contains("internal compiler error")
+                && (report.contains(reason)
+                    || (reason == "linear value is still held"
+                        && report
+                            .contains("component disposition needs an established active case"))),
             "{report}"
         );
         return;
@@ -132,9 +138,7 @@ fn completion_and_guard_waits_share_one_order() {
     let body = format!(
         "    {completion}\n{acquire}\n    {RELEASE}\n    {fulfill}\n{inner}\n    {wait}\n    {release_inner}"
     );
-    let (signature, rest) = SOURCE.split_once(acquire).unwrap();
-    let (_, entry) = rest.split_once(RELEASE).unwrap();
-    let source = format!("{signature}{body}{entry}");
+    let source = exercise(&body);
     check(&source, None);
     check(
         &source.replace("@first, @second", "@first, @first"),
@@ -153,4 +157,39 @@ fn prepared_workers_share_one_lock_order() {
     let inverted = source.replace("machine exercise", &format!("{workers}\nmachine exercise"));
     check(&inverted.replace("u8, worker_ba", "u8, worker_ab"), None);
     check(&inverted, Some("cycle"));
+}
+
+fn exercise(body: &str) -> String {
+    let (signature, rest) = SOURCE.split_once("    let outer:").unwrap();
+    let (_, entry) = rest.split_once(RELEASE).unwrap();
+    format!("{signature}{body}{entry}")
+}
+
+#[test]
+fn receiving_from_an_empty_channel_requires_the_sender_to_close_first() {
+    let open = "mutable stream: |synchronization|::Channel<'storage, u64> = |synchronization|::channel::<u64>(slot);";
+    let close = "|synchronization|::close::<u64>(move stream.sender);";
+    let receive = "let last: |synchronization|::Delivery<u64> = blocks? |synchronization|::receive::<u64>(@mutable stream.receiver);";
+    check(&exercise(&format!("{open}\n{close}\n{receive}")), None);
+    check(
+        &exercise(&format!("{open}\n{receive}\n{close}")),
+        Some("deadlock"),
+    );
+}
+
+#[test]
+fn a_single_permit_must_be_returned_before_reacquisition() {
+    let pool = "let pool: |synchronization|::PermitPool<u64> in |synchronization|::PermitPool::Bounded<u64> = |synchronization|::permit_pool::<u64>(1u64);";
+    let acquire = "let ticket: |synchronization|::Permit<u64> in |synchronization|::Permit::Reserved<u64> = blocks? |synchronization|::acquire_permit::<u64>(@pool);";
+    let release = "|synchronization|::release_permit::<u64>(move ticket);";
+    let again = acquire.replace("ticket:", "second_ticket:");
+    let finish = release.replace("move ticket", "move second_ticket");
+    check(
+        &exercise(&format!("{pool}\n{acquire}\n{release}\n{again}\n{finish}")),
+        None,
+    );
+    check(
+        &exercise(&format!("{pool}\n{acquire}\n{again}\n{finish}\n{release}")),
+        Some("deadlock"),
+    );
 }

@@ -3,6 +3,9 @@ use super::program;
 
 fn inspect(source: &str, refusal: Option<&str>) {
     let (output, diagnostic) = program::invoke(source, &["psi", "inspect", "--machine", "work"]);
+    if refusal.is_some() && output.status.success() {
+        panic!("inspection admitted a live-token violation: expected {refusal:?}");
+    }
     if let Some(reason) = refusal {
         assert!(
             !output.status.success()
@@ -118,20 +121,52 @@ fn a_recoverable_trap_requires_releasing_the_guard_first() {
     inspect(&before, Some("crash"));
 }
 
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[test]
-fn a_shared_channel_cannot_carry_a_guard() {
-    let publish = r#"
-    mutable slot: |synchronization|::Slot<u64>;
-    mutable stream: |synchronization|::Channel<u64> = |synchronization|::channel::<u64>(@mutable slot);
-    blocks? |synchronization|::send::<u64>(@mutable stream.sender, remaining);
-    |synchronization|::close::<u64>(move stream.sender);
-    |synchronization|::release::<u64>(move guard);"#;
-    let scalar = GUARD.replace("|synchronization|::release::<u64>(move guard);", publish);
-    let scalar = scalar.replace("blocks? crashes? Trap", "blocks? terminates? crashes? Trap");
-    inspect(&scalar, None);
-    let escape = publish
-        .replace("|synchronization|::release::<u64>(move guard);", "")
-        .replace("<u64>", "<|synchronization|::Guard<'storage, u64>>")
-        .replace("stream.sender, remaining", "stream.sender, move guard");
-    inspect(&scalar.replace(publish, &escape), Some("escape"));
+fn foreign_write_can_borrow_a_scalar_but_not_a_live_guard() {
+    use super::atomic_guard::{BUILD, SOURCE};
+    let build = format!("use {{omega}}/language/core/process/external_binding.omg as native;\n{BUILD}").replace(
+        "    Build::bind(",
+        r#"    Build::bind_native::<|application|::Host::write>(builder, linux_x86_64, |native|::ForeignBinding::DllImport {
+        import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "write", version: "GLIBC_2.2.5" },
+    });
+    Build::bind("#,
+    );
+    let scalar = SOURCE
+        .replace(
+            "machine exercise",
+            r#"public boundary trait Host {
+    machine write(descriptor: i32, value: @u32, count: u64) -> i64 reaches none blocks?;
+}
+
+machine exercise"#,
+        )
+        .replacen(
+            "reaches |wait_wake|::WaitWake",
+            "reaches |wait_wake|::WaitWake + Host",
+            2,
+        )
+        .replace(
+            "    let inner:",
+            r#"    let word: u32 = 32u32;
+    let written: i64 = blocks? Host::write(1i32, @word, 0u64);
+    let inner:"#,
+        );
+    let escape = scalar.replace("machine write(", "machine write<'storage>(")
+        .replace("value: @u32", "value: @|synchronization|::Guard<'storage, u64> in |synchronization|::Guard::Held<u64>")
+        .replace("@word,", "@outer,");
+    for (source, allowed) in [(&scalar, true), (&escape, false)] {
+        let (ok, report) = program::project::check(
+            "foreign-guard",
+            &[("main.omg", source), ("build.omg", &build)],
+            &["build", "--target", "linux_x86_64", "build.omg"],
+        );
+        assert_eq!(ok, allowed, "{report}");
+        if !allowed {
+            assert!(
+                report.contains("escape") || report.contains("foreign boundary"),
+                "{report}"
+            );
+        }
+    }
 }

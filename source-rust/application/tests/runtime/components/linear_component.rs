@@ -1,4 +1,4 @@
-// Supply one independent Omega provider and run the caller on both engines.
+// Exercise the same Omega provider across independent and fused package boundaries.
 use super::project;
 
 const BUILD: &str = include_str!("../../fixtures/synchronization/positive/linear_waits/build.omg");
@@ -14,11 +14,34 @@ pub(super) fn verify(
     body: &str,
     refusal: Option<&str>,
 ) {
-    let build = format!("use {{signals}}/main.omg as signals;\n{BUILD}").replace(
+    verify_mode(
+        requirement,
+        provider,
+        implementation,
+        body,
+        refusal,
+        "Independent",
+    );
+}
+
+pub(super) fn verify_fused(requirement: &str, provider: &str, implementation: &str, body: &str) {
+    verify_mode(requirement, provider, implementation, body, None, "Fused");
+}
+
+fn verify_mode(
+    requirement: &str,
+    provider: &str,
+    implementation: &str,
+    body: &str,
+    refusal: Option<&str>,
+    mode: &str,
+) {
+    let build = format!("use {{omega}}/build/dependency.omg;\nuse {{omega}}/language/core/concurrency/wait_wake.omg;\nuse {{signals}}/main.omg as signals;\n{BUILD}").replace(
         "    Build::bind(",
         &format!(r#"    let package: DependencyDescription = |dependency|::from_source(Source::Path {{ location: "../supplier" }});
-    _ = |dependency|::add(builder, package);
-    Build::select_provider::<|signals|::{requirement}, |signals|::{provider}>(builder, CompositionMode::Independent);
+    let allowed: [BoundaryServiceReference; 1] = [Build::service::<|wait_wake|::WaitWake>(builder)];
+    _ = |dependency|::add(builder, package, @allowed[..]);
+    Build::select_provider::<|signals|::{requirement}, |signals|::{provider}>(builder, CompositionMode::{mode});
     Build::bind("#),
     );
     let supplier = format!(
@@ -73,8 +96,10 @@ pub(super) fn verify(
         }
     }
     if refusal.is_none() {
-        let manifest = std::fs::read_to_string(root.join("out/omega-components.tsv")).unwrap();
-        assert!(manifest.contains(".so"), "{manifest}");
+        if mode == "Independent" {
+            let manifest = std::fs::read_to_string(root.join("out/omega-components.tsv")).unwrap();
+            assert!(manifest.contains(".so"), "{manifest}");
+        }
         project::assert_native_returns(&root.join("out/omega-program"), provider);
     }
 }

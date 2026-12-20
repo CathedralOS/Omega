@@ -1,4 +1,3 @@
-use {system}/wait_wake/wait_wake.omg as system_wait;
 use {omega}/language/core/concurrency/synchronization.omg;
 use {omega}/language/core/concurrency/wait_wake.omg;
 
@@ -30,7 +29,8 @@ public machine main()
     blocks? exercise(@first, @second, @mutable slot);
 }
 
-public HostedWaitWake satisfies |synchronization|::AtomicWaitWake {
+// All calls are uncontended. Parking would mean the protocol is stuck.
+public UncontendedWaitWake satisfies |synchronization|::AtomicParking {
     machine wait(
         word: @AtomicU64,
         expected: u64
@@ -39,7 +39,7 @@ public HostedWaitWake satisfies |synchronization|::AtomicWaitWake {
         blocks?
         crashes? Trap
         crashes? Abort {
-        blocks? |system_wait|::AtomicWaitWake::wait(word, expected)
+        crash Trap;
     }
 
     machine wake_one(
@@ -48,6 +48,6 @@ public HostedWaitWake satisfies |synchronization|::AtomicWaitWake {
         reaches |wait_wake|::WaitWake
         crashes? Trap
         crashes? Abort {
-        |system_wait|::AtomicWaitWake::wake_one(word)
+        0u64
     }
 }

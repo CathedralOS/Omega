@@ -15,14 +15,21 @@ public Factory satisfies Protect {
 }
 "#;
 
-#[test]
-fn a_returned_guard_keeps_its_lock_identity_until_release() {
-    let caller = r#"
+const CALLER: &str = r#"
     let outer: |synchronization|::Guard<'storage, u64> in |synchronization|::Guard::Held<u64> = blocks? |signals|::Protect::hold(first);
     let kept: |synchronization|::Guard<'storage, u64> in |synchronization|::Guard::Held<u64> = move outer;
     let inner: |synchronization|::Guard<'storage, u64> in |synchronization|::Guard::Held<u64> = blocks? |signals|::Protect::hold(second);
     |synchronization|::release::<u64>(move inner);
     |synchronization|::release::<u64>(move kept);"#;
+
+#[test]
+fn fused_guard_factory_returns_on_both_engines() {
+    super::linear_component::verify_fused("Protect", "Factory", PROVIDER, CALLER);
+}
+
+#[test]
+fn a_returned_guard_keeps_its_lock_identity_until_release() {
+    let caller = CALLER;
     verify("Protect", "Factory", PROVIDER, caller, None);
     let same = caller.replace("hold(second)", "hold(first)");
     verify("Protect", "Factory", PROVIDER, &same, Some("deadlock"));
