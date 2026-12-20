@@ -967,11 +967,7 @@ impl CompletedProduct {
             .ok_or("saving requires a portable program")?;
         let artifact = first.unpublished_psi()?;
         // Every other target must produce these same canonical bytes below.
-        // Checked asynchronous native callback registrations and local fences
-        // are admissible in saved `.psi` artifacts (`--emit-psi`), while Psi
-        // execution (`into_loaded` / `first_unreviewed_row`) continues to
-        // require `admit_psi_publication`.
-        terminal_codec::admit_psi_preparation(artifact.semantic_module())?;
+        terminal_codec::admit_psi_publication(artifact.semantic_module())?;
         if !path
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("psi"))
