@@ -2369,10 +2369,14 @@ machine OmegaScalarCompiler::expr_u64_upper(
         let guarded1: OmegaWordUpper = omega_word_upper_min(guarded0,
             self.enclosing_unchanged_place_upper(source, state_index, before,
                 root, offset, self.place_extent[expression], depth - 1));
+        let guarded2: OmegaWordUpper = omega_word_upper_min(guarded1,
+            self.latest_assigned_place_upper(source, state_index, before,
+                root, offset, self.place_extent[expression], self.place_indirect[expression],
+                self.index_plans[expression].schema, depth - 1));
         let unwrapped: i32 = self.unwrap_unchanged_local_place(state_index, before, expression);
         transition unwrapped != expression {
-            true -> place_unwrapped_kind(root, offset, guarded1, unwrapped)
-            _ -> place_after_guard(root, offset, guarded1)
+            true -> place_unwrapped_kind(root, offset, guarded2, unwrapped)
+            _ -> place_after_guard(root, offset, guarded2)
         }
     }
     machine place_unwrapped_kind(root: i32, offset: i32, guarded0: OmegaWordUpper, unwrapped: i32) {
@@ -4216,6 +4220,107 @@ machine OmegaScalarCompiler::enclosing_unchanged_place_upper(
             true -> next(base, self.enclosing_match_edges[test], rem, omega_word_upper_min(best,
                 self.predicate_word_upper(source, state_index, test - base, root, off, cond, ctruth, -1, 0, 0, 2)))
             _ -> next(base, self.enclosing_match_edges[test], rem, best)
+        }
+    }
+}
+
+// Walk backward along dominating statements in the same state to find the most
+// recent exact assignment to a non-indexed place `(root, off, ext, indirect)`
+// without crossing joins, conflicting writes, or mutating calls, and return
+// the assigned RHS's proved unsigned upper bound at that assignment point.
+machine OmegaScalarCompiler::latest_assigned_place_upper(
+    @mutable self, source: @[u8], state_index: i32, before: i32,
+    root: i32, off: i32, ext: i32, indirect: i32, schema: i32, depth: i32
+) -> OmegaWordUpper {
+    let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state_index)];
+    transition (depth > 1) && (schema == 0) && (root >= 0) && (off >= 0) && (ext > 0) &&
+        (before > 0) && (before < body.statement_count) {
+        true -> next(body.first_statement, before - 1, self.enclosing_match_edges[body.first_statement + before])
+        _ -> OmegaWordUpper::Unbounded
+    }
+    machine next(base: i32, cursor: i32, active_edge: i32) {
+        transition cursor >= 0 {
+            true -> stmt(base, cursor, active_edge, self.parser.statements[base + cursor])
+            _ -> OmegaWordUpper::Unbounded
+        }
+    }
+    machine stmt(base: i32, cursor: i32, active_edge: i32, row: OmegaStatementSyntax) {
+        transition row.kind {
+            OmegaStatementKind::LocalData -> local_stmt(base, cursor, active_edge, row.item_index)
+            OmegaStatementKind::Call -> check_call(base, cursor, active_edge)
+            OmegaStatementKind::UnitExpression -> check_call(base, cursor, active_edge)
+            OmegaStatementKind::Discard -> check_call(base, cursor, active_edge)
+            OmegaStatementKind::Expression -> check_call(base, cursor, active_edge)
+            OmegaStatementKind::CrashTrap -> check_call(base, cursor, active_edge)
+            OmegaStatementKind::ArmResult -> check_call(base, cursor, active_edge)
+            OmegaStatementKind::MatchTest -> match_test(base, cursor, active_edge)
+            OmegaStatementKind::MatchOtherwise -> match_otherwise(base, cursor, active_edge, row.item_index)
+            OmegaStatementKind::Assembly -> assembly_stmt(base, cursor, active_edge, self.parser.expressions[row.item_index].payload2)
+            OmegaStatementKind::Assignment -> assignment_stmt(base, cursor, active_edge, self.parser.assignment_statements[row.item_index])
+            _ -> OmegaWordUpper::Unbounded
+        }
+    }
+    machine local_stmt(base: i32, cursor: i32, active_edge: i32, lidx: i32) {
+        transition (root >= 65536) && (root < 81920) && (lidx == root - 65536) {
+            true -> local_init(cursor, self.parser.local_data_statements[lidx])
+            _ -> check_call(base, cursor, active_edge)
+        }
+    }
+    machine local_init(cursor: i32, lrow: OmegaLocalDataStatementSyntax) {
+        transition (off == 0) && (indirect == 0) && (lrow.has_initial_value == 1) && (lrow.initial_value >= 0) &&
+            (omega_unsigned_width(self.cell_types[98304 + lrow.initial_value]) > 0) {
+            true -> self.expr_u64_upper(source, state_index, cursor, lrow.initial_value, -1, 0, depth - 1)
+            _ -> OmegaWordUpper::Unbounded
+        }
+    }
+    machine check_call(base: i32, cursor: i32, active_edge: i32) {
+        transition self.call_effects.preserves_range_since(state_index, cursor, cursor, root, off, ext) {
+            1 -> next(base, cursor - 1, active_edge)
+            _ -> OmegaWordUpper::Unbounded
+        }
+    }
+    machine match_test(base: i32, cursor: i32, active_edge: i32) {
+        transition (active_edge == base + cursor + 1) &&
+            (self.call_effects.preserves_range_since(state_index, cursor, cursor, root, off, ext) == 1) {
+            true -> next(base, cursor - 1, self.enclosing_match_edges[base + cursor])
+            _ -> OmegaWordUpper::Unbounded
+        }
+    }
+    machine match_otherwise(base: i32, cursor: i32, active_edge: i32, mtest: i32) {
+        transition (active_edge == -1 - mtest) && (mtest >= base) &&
+            (self.call_effects.preserves_range_since(state_index, mtest - base, mtest - base, root, off, ext) == 1) {
+            true -> next(base, (mtest - base) - 1, self.enclosing_match_edges[mtest])
+            _ -> OmegaWordUpper::Unbounded
+        }
+    }
+    machine assembly_stmt(base: i32, cursor: i32, active_edge: i32, tgt: i32) {
+        transition (tgt >= 0) &&
+            ((self.place_roots[tgt] != root) ||
+             ((self.place_indirect[tgt] == indirect) && (self.place_offsets[tgt] >= 0) && (self.place_extent[tgt] > 0) &&
+              ((self.place_offsets[tgt] + self.place_extent[tgt] <= off) || (off + ext <= self.place_offsets[tgt])))) &&
+            (self.call_effects.preserves_range_since(state_index, cursor, cursor, root, off, ext) == 1) {
+            true -> next(base, cursor - 1, active_edge)
+            _ -> OmegaWordUpper::Unbounded
+        }
+    }
+    machine assignment_stmt(base: i32, cursor: i32, active_edge: i32, arow: OmegaAssignmentStatementSyntax) {
+        let tgt: i32 = arow.target;
+        transition (tgt >= 0) && (self.place_roots[tgt] == root) && (self.place_offsets[tgt] == off) &&
+            (self.place_extent[tgt] == ext) && (self.place_indirect[tgt] == indirect) &&
+            (self.index_plans[tgt].schema == 0) && (arow.value >= 0) &&
+            (omega_unsigned_width(self.cell_types[98304 + arow.value]) > 0) {
+            true -> self.expr_u64_upper(source, state_index, cursor, arow.value, -1, 0, depth - 1)
+            _ -> assignment_disjoint(base, cursor, active_edge, tgt)
+        }
+    }
+    machine assignment_disjoint(base: i32, cursor: i32, active_edge: i32, tgt: i32) {
+        transition (tgt >= 0) &&
+            ((self.place_roots[tgt] != root) ||
+             ((self.place_indirect[tgt] == indirect) && (self.place_offsets[tgt] >= 0) && (self.place_extent[tgt] > 0) &&
+              ((self.place_offsets[tgt] + self.place_extent[tgt] <= off) || (off + ext <= self.place_offsets[tgt])))) &&
+            (self.call_effects.preserves_range_since(state_index, cursor, cursor, root, off, ext) == 1) {
+            true -> next(base, cursor - 1, active_edge)
+            _ -> OmegaWordUpper::Unbounded
         }
     }
 }
