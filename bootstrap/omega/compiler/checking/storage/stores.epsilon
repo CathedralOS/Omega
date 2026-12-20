@@ -18,7 +18,12 @@ machine OmegaScalarCompiler::check_store_operands(@mutable self, source: @[u8], 
             (self.require_cell(source, state, 98304 + target, 32) == 1) { true -> copy() _ -> 0 }
     }
     machine copy() {
-        transition self.type_copy(source, self.place_types[target]) { 1 -> loan() _ -> incomplete() }
+        let kind: i32 = self.place_types[target];
+        transition (self.type_copy(source, kind) == 1) || (self.affine_record(kind) == 1) ||
+            (self.affine_discardable_sum(kind) == 1) {
+            true -> loan()
+            _ -> incomplete()
+        }
     }
     machine loan() {
         transition self.parser.expressions[target].kind {
@@ -36,7 +41,20 @@ machine OmegaScalarCompiler::check_store_operands(@mutable self, source: @[u8], 
         transition self.retain_place_loan(target, 0) { 1 -> operand() _ -> 0 }
     }
     machine operand() {
-        transition self.check_value(source, owner, state, before, value, self.place_types[target]) {
+        let kind: i32 = self.place_types[target];
+        transition self.type_copy(source, kind) {
+            1 -> operand_copy(kind)
+            _ -> operand_owned(kind)
+        }
+    }
+    machine operand_copy(kind: i32) {
+        transition self.check_value(source, owner, state, before, value, kind) {
+            1 -> destination()
+            _ -> 0
+        }
+    }
+    machine operand_owned(kind: i32) {
+        transition self.check_owned_value(source, owner, state, before, value, kind, 0) {
             1 -> destination()
             _ -> 0
         }
