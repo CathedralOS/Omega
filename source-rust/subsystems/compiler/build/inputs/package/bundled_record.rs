@@ -438,7 +438,13 @@ pub fn read_evaluated_build_settings<Context>(
             OptimizationSelections::new(opts).map_err(|_| input.error("duplicate Optimization"))?;
         let x86_deployment_claim = X86DeploymentClaim::read(input)?;
         let cpu_features = Vec::<crate::normalized_build_settings::CpuFeatureRow>::read(input)?;
-        for row in &cpu_features {
+        for (index, row) in cpu_features.iter().enumerate() {
+            if cpu_features[..index]
+                .iter()
+                .any(|prior| prior.profile == row.profile)
+            {
+                return Err(input.error("duplicate CpuFeatureRow target profile"));
+            }
             row.policies(x86_deployment_claim)
                 .map_err(|reason| input.error(reason))?;
         }
@@ -452,10 +458,16 @@ pub fn read_evaluated_build_settings<Context>(
         })?;
         let mut elf_interpreters = ElfInterpreterSelections::default();
         for row in interpreter_rows {
+            if elf_interpreters.explicit(row.target()).is_some() {
+                return Err(input.error("duplicate NormalizedElfInterpreterPlan target"));
+            }
             elf_interpreters.set_explicit(row);
         }
         let tests_disabled = bool::read(input)?;
         let proof_index_expansion_terms = u64::read(input)?;
+        if proof_index_expansion_terms == 0 {
+            return Err(input.error("proof_index_expansion_terms must be positive"));
+        }
         Ok(EvaluatedBuildSettings {
             application_intent,
             application_identifier,
@@ -615,6 +627,9 @@ pub fn read_compilation_inputs<Context>(
             PackageBuildHandoff,
         )> = Vec::with_capacity(handoff_entries.len());
         for (key, handoff) in handoff_entries {
+            if (handoff.package(), handoff.purpose()) != key {
+                return Err(input.error("dependency build handoff key mismatch"));
+            }
             if dependency_build_handoffs
                 .last()
                 .is_some_and(|(last, _)| *last < key)
@@ -625,7 +640,7 @@ pub fn read_compilation_inputs<Context>(
                 match super::search_sorted_by(&dependency_build_handoffs, |(existing, _)| {
                     existing.cmp(&key)
                 }) {
-                    Ok(index) => dependency_build_handoffs[index].1 = handoff,
+                    Ok(_) => return Err(input.error("duplicate map key")),
                     Err(index) => dependency_build_handoffs.insert(index, (key, handoff)),
                 }
             }
@@ -638,6 +653,9 @@ pub fn read_compilation_inputs<Context>(
         for _ in 0..binding_count {
             let role = crate::AcceptedSemanticBindingRole::read(input)?;
             let binding = crate::AcceptedSemanticBinding::read(input)?;
+            if binding.role() != role {
+                return Err(input.error("accepted semantic binding role mismatch"));
+            }
             if accepted_semantic_bindings
                 .last()
                 .is_some_and(|(last, _)| *last < role)
@@ -659,6 +677,9 @@ pub fn read_compilation_inputs<Context>(
         for _ in 0..description_count {
             let package = PackageKeyIdentity::read(input)?;
             let description = crate::IndependentComponentDescription::read(input)?;
+            if description.package() != package {
+                return Err(input.error("independent component description package mismatch"));
+            }
             if independent_component_descriptions
                 .last()
                 .is_none_or(|(last, _)| *last < package)
@@ -685,4 +706,220 @@ pub fn read_compilation_inputs<Context>(
         PackageCompilationInputs::from_parts(source, target)
             .map_err(|_| input.error("invalid restored PackageCompilationInputs"))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::normalized_build_settings::CpuFeatureRow;
+    use record_storage::RecordLimits;
+
+    fn encode_settings(settings: &EvaluatedBuildSettings) -> Vec<u8> {
+        let mut writer = RecordWriter::new(RecordLimits::default());
+        write_evaluated_build_settings(settings, &mut writer).unwrap();
+        writer.finish()
+    }
+
+    fn decode_settings(bytes: &[u8]) -> Result<EvaluatedBuildSettings, RecordError> {
+        let mut reader = RecordReader::<()>::new(bytes, RecordLimits::default())?;
+        let settings = read_evaluated_build_settings(&mut reader)?;
+        reader.finish()?;
+        Ok(settings)
+    }
+
+    #[test]
+    fn evaluated_build_settings_decode_rejects_zero_proof_terms_and_duplicate_target_rows() {
+        let mut valid = EvaluatedBuildSettings::default();
+        valid.cpu_features.push(CpuFeatureRow {
+            profile: TargetProfile::LinuxX64,
+            features: Vec::new(),
+        });
+        valid.elf_interpreters.set_explicit(
+            target::normalize_elf_interpreter_plan(
+                b"/lib64/ld-linux-x86-64.so.2".to_vec(),
+                TargetProfile::LinuxX64,
+            )
+            .unwrap(),
+        );
+        let valid_bytes = encode_settings(&valid);
+        assert_eq!(decode_settings(&valid_bytes).unwrap(), valid);
+
+        // Zero proof_index_expansion_terms must be rejected on decode.
+        let zero_proof = EvaluatedBuildSettings {
+            proof_index_expansion_terms: 0,
+            ..valid.clone()
+        };
+        assert!(decode_settings(&encode_settings(&zero_proof)).is_err());
+
+        // Duplicate CpuFeatureRow for the same TargetProfile must be rejected.
+        let mut dup_cpu = valid.clone();
+        dup_cpu.cpu_features.push(CpuFeatureRow {
+            profile: TargetProfile::LinuxX64,
+            features: Vec::new(),
+        });
+        assert!(decode_settings(&encode_settings(&dup_cpu)).is_err());
+
+        // Duplicate ELF interpreter rows for the same TargetProfile must be rejected.
+        let mut writer = RecordWriter::new(RecordLimits::default());
+        writer
+            .record(|output| {
+                1u8.write(output)?;
+                None::<String>.write(output)?;
+                valid.subsystem.write(output)?;
+                write_slice_with(valid.optimizations.as_slice(), output, |opt, output| {
+                    opt.build_case_name().to_owned().write(output)
+                })?;
+                valid.x86_deployment_claim.write(output)?;
+                valid.cpu_features.write(output)?;
+                let dup_plans = [
+                    (TargetProfile::LinuxX64, b"/lib64/ld-a.so".to_vec()),
+                    (TargetProfile::LinuxX64, b"/lib64/ld-b.so".to_vec()),
+                ];
+                write_slice_with(&dup_plans, output, |(target, path), output| {
+                    output.record(|output| {
+                        target.write(output)?;
+                        path.write(output)
+                    })
+                })?;
+                valid.tests_disabled.write(output)?;
+                valid.proof_index_expansion_terms.write(output)
+            })
+            .unwrap();
+        assert!(decode_settings(&writer.finish()).is_err());
+    }
+
+    #[test]
+    fn compilation_inputs_decode_rejects_duplicate_handoffs_and_key_mismatches() {
+        use crate::{
+            AcceptedSemanticBinding, AcceptedSemanticBindingRole, BuildDeclarationKind,
+            PackageDependencyBinding, PackageSourceBinding, build_declarations::DependencyPurpose,
+        };
+        use build_providers::plans::ServiceSchemaDigest;
+
+        let temporary = platform_custody::temporary_directory::TemporaryDirectory::create(
+            "bundled-record-decode",
+            false,
+        )
+        .unwrap();
+        let root_dir = temporary.path().join("root");
+        let dep_dir = temporary.path().join("dep");
+        std::fs::create_dir(&root_dir).unwrap();
+        std::fs::create_dir(&dep_dir).unwrap();
+
+        let root_pkg = PackageKeyIdentity::from_digest([1; 32]).unwrap();
+        let dep_pkg = PackageKeyIdentity::from_digest([2; 32]).unwrap();
+        let other_pkg = PackageKeyIdentity::from_digest([3; 32]).unwrap();
+
+        let mut base = PackageCompilationInputs::new(
+            root_pkg,
+            BuildDeclarationKind::Application,
+            vec![
+                PackageSourceBinding::new(root_pkg, "root", root_dir),
+                PackageSourceBinding::new(dep_pkg, "dep", dep_dir),
+            ],
+            vec![PackageDependencyBinding::for_purpose(
+                root_pkg,
+                "dep",
+                dep_pkg,
+                DependencyPurpose::Product,
+            )],
+        )
+        .unwrap();
+
+        let binding = AcceptedSemanticBinding::new_service(
+            AcceptedSemanticBindingRole::TimeHostService,
+            root_pkg,
+            "Clock",
+            ServiceSchemaDigest::from_digest([9; 32]),
+        )
+        .unwrap();
+        base = base
+            .with_accepted_semantic_bindings(vec![binding.clone()])
+            .unwrap();
+
+        let dep_handoff = PackageBuildHandoff::from_source_consumption(
+            dep_pkg,
+            DependencyPurpose::Product,
+            TargetProfile::LinuxX64,
+            None,
+            base.dependency_closure_for(dep_pkg),
+            PackageSourceConsumptionCommitment::from_retained_digest([5; 32]),
+            Vec::new(),
+        );
+        base = base
+            .with_complete_dependency_build_handoffs(vec![dep_handoff.clone()])
+            .unwrap();
+
+        let mut valid_writer = RecordWriter::new(RecordLimits::default());
+        write_compilation_inputs(&base, &mut valid_writer).unwrap();
+        let valid_bytes = valid_writer.finish();
+        let mut valid_reader =
+            RecordReader::<()>::new(&valid_bytes, RecordLimits::default()).unwrap();
+        let roundtripped = read_compilation_inputs(&mut valid_reader).unwrap();
+        valid_reader.finish().unwrap();
+        assert_eq!(roundtripped, base);
+
+        let encode_forged =
+            |handoffs: &[((PackageKeyIdentity, DependencyPurpose), PackageBuildHandoff)],
+             bindings: &[(AcceptedSemanticBindingRole, AcceptedSemanticBinding)]| {
+                let mut writer = RecordWriter::new(RecordLimits::default());
+                writer
+                    .record(|output| {
+                        base.source.write(output)?;
+                        base.target.purpose.write(output)?;
+                        write_slice_with(handoffs, output, |(key, handoff), output| {
+                            output.record(|output| {
+                                key.write(output)?;
+                                write_build_handoff(handoff, output)
+                            })
+                        })?;
+                        output.sequence(bindings.len())?;
+                        for (role, item) in bindings {
+                            role.write(output)?;
+                            item.write(output)?;
+                        }
+                        output.sequence(0)?;
+                        Ok(())
+                    })
+                    .unwrap();
+                writer.finish()
+            };
+
+        let decode_inputs = |bytes: &[u8]| {
+            let mut reader = RecordReader::<()>::new(bytes, RecordLimits::default())?;
+            let decoded = read_compilation_inputs(&mut reader)?;
+            reader.finish()?;
+            Ok::<_, RecordError>(decoded)
+        };
+
+        // Duplicate handoff key must be rejected instead of silently overwritten.
+        let dup_handoff_bytes = encode_forged(
+            &[
+                ((dep_pkg, DependencyPurpose::Product), dep_handoff.clone()),
+                ((dep_pkg, DependencyPurpose::Product), dep_handoff.clone()),
+            ],
+            &[(
+                AcceptedSemanticBindingRole::TimeHostService,
+                binding.clone(),
+            )],
+        );
+        assert!(decode_inputs(&dup_handoff_bytes).is_err());
+
+        // Mismatched handoff key (wire key != handoff package/purpose) must be rejected.
+        let mismatched_handoff_bytes = encode_forged(
+            &[((other_pkg, DependencyPurpose::Product), dep_handoff.clone())],
+            &[(
+                AcceptedSemanticBindingRole::TimeHostService,
+                binding.clone(),
+            )],
+        );
+        assert!(decode_inputs(&mismatched_handoff_bytes).is_err());
+
+        // Mismatched accepted semantic binding role key must be rejected.
+        let mismatched_binding_bytes = encode_forged(
+            &[((dep_pkg, DependencyPurpose::Product), dep_handoff)],
+            &[(AcceptedSemanticBindingRole::FilesystemHostService, binding)],
+        );
+        assert!(decode_inputs(&mismatched_binding_bytes).is_err());
+    }
 }
