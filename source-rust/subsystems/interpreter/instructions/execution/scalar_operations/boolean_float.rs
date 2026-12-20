@@ -17,7 +17,9 @@ impl TerminalExecution<'_> {
         operation: &terminal_psi::Operation,
     ) -> Result<OperationFlow, TerminalInterpretError> {
         dispatched_operation!(operation => IeeeFloatConstant { value });
-        if operation.result.expect_scalar().scalar_type != ScalarType::IeeeFloat(value.format()) {
+        if operation.result.scalar().ok_or_else(malformed)?.scalar_type
+            != ScalarType::IeeeFloat(value.format())
+        {
             return Err(malformed());
         }
         self.store_scalar(operation, TerminalScalarValue::IeeeFloat(value))
@@ -53,7 +55,7 @@ impl TerminalExecution<'_> {
         operation: &terminal_psi::Operation,
     ) -> Result<OperationFlow, TerminalInterpretError> {
         dispatched_operation!(operation => ScalarRepresentationView { operand, .. });
-        let result = operation.result.expect_scalar();
+        let result = operation.result.scalar().ok_or_else(malformed)?;
         let source = self.scalar_value(operand)?;
         let source_type = source.scalar_type();
         let source_value = crate::boundary::values::scalar_view_value(&source)?;
@@ -72,7 +74,13 @@ impl TerminalExecution<'_> {
         dispatched_operation!(operation => NearestIeeeFloatFusedMultiplyAdd {
             left, right, addend
         });
-        let Some(format) = operation.result.expect_scalar().scalar_type.as_ieee_float() else {
+        let Some(format) = operation
+            .result
+            .scalar()
+            .ok_or_else(malformed)?
+            .scalar_type
+            .as_ieee_float()
+        else {
             return Err(malformed());
         };
         let read = |id| {

@@ -310,16 +310,11 @@ impl TerminalExecution<'_> {
         }
         let mut bindings = Vec::with_capacity(target.parameters.len());
         for (parameter, field) in target.parameters.iter().zip(&successor.payload_fields) {
-            let scalar = self
-                .structural_scalar_fields
-                .get(
-                    &crate::boundary::values::StructuralScalarRuntimeField::case_payload(
-                        payload_root.clone(),
-                        *field,
-                    ),
-                )
-                .ok_or(malformed())?
-                .read()?;
+            let cell = crate::boundary::values::StructuralScalarRuntimeField::case_payload(
+                payload_root.clone(),
+                *field,
+            );
+            let scalar = self.scalar_field_contents(&cell)?.ok_or(malformed())?;
             if scalar.scalar_type() != parameter.scalar_type {
                 return Err(malformed());
             }
@@ -346,21 +341,25 @@ impl TerminalExecution<'_> {
     ) -> Result<TerminatorFlow, TerminalInterpretError> {
         self.reject_no_normal_return()?;
         let machine = self.program.verified_machine(self.current_machine)?;
-        let (value, cleanup_actions) = match (terminator, &machine.result) {
+        let (result, cleanup_actions) = match (terminator, &machine.result) {
             (
                 Terminator::Return {
                     value,
                     cleanup_actions,
                     ..
                 },
-                TerminalMachineResult::Scalar(_),
-            ) => (Some(*value), cleanup_actions),
+                TerminalMachineResult::Scalar(expected),
+            ) => {
+                let scalar =
+                    validate_scalar_return_value(self.scalar_value(*value)?, expected.scalar_type)?;
+                (TerminalExecutionResult::Scalar(scalar), cleanup_actions)
+            }
             (
                 Terminator::ReturnUnit {
                     cleanup_actions, ..
                 },
                 TerminalMachineResult::Unit,
-            ) => (None, cleanup_actions),
+            ) => (TerminalExecutionResult::Unit, cleanup_actions),
             _ => return Err(malformed()),
         };
         let (cleanup_actions, _) = block_bindings::BlockBindings::default()
@@ -373,10 +372,6 @@ impl TerminalExecution<'_> {
         if let Err(error) = meter.charge_terminator(terminator) {
             return meter_status(error).map(TerminatorFlow::Yield);
         }
-        let result = match value {
-            Some(value) => TerminalExecutionResult::Scalar(self.scalar_value(value)?),
-            None => TerminalExecutionResult::Unit,
-        };
         self.continue_cleanup_actions(
             cleanup_actions.into_iter(),
             CleanupContinuation::Return(CompletedReturn::plain(result)),
@@ -514,5 +509,38 @@ impl TerminalExecution<'_> {
         Ok(TerminatorFlow::Yield(
             TerminalExecutionStatus::ExternalCompletion(completion),
         ))
+    }
+}
+
+fn validate_scalar_return_value(
+    scalar: TerminalScalarValue,
+    expected_type: semantic_vocabulary::ScalarType,
+) -> Result<TerminalScalarValue, TerminalInterpretError> {
+    if scalar.scalar_type() != expected_type {
+        return Err(malformed());
+    }
+    Ok(scalar)
+}
+
+#[cfg(test)]
+mod return_validation_tests {
+    use super::*;
+    use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, ScalarType};
+
+    #[test]
+    fn scalar_return_validation_rejects_mismatched_scalar_type() {
+        let u64_type = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64");
+        let integer = TerminalScalarValue::Integer {
+            scalar_type: u64_type,
+            value: IntegerValue::Unsigned(9),
+        };
+        assert_eq!(
+            validate_scalar_return_value(integer.clone(), ScalarType::Integer(u64_type)),
+            Ok(integer.clone())
+        );
+        assert!(matches!(
+            validate_scalar_return_value(integer, ScalarType::Boolean),
+            Err(TerminalInterpretError::VerifiedOperationMalformed { .. })
+        ));
     }
 }

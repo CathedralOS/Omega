@@ -39,16 +39,27 @@ impl TerminalExecution<'_> {
                 return Err(malformed());
             }
             let bytes = bytes.clone();
+            let mut cursor = self.local_structural_identities.cursor();
             let copied = TerminalStructuralValue::minted(
-                self.local_structural_identities.allocate()?,
+                self.local_structural_identities
+                    .allocate_staged(&mut cursor)?,
                 result.structural_type,
                 result.qualifications.clone(),
             );
-            self.byte_sequence_values.insert(
-                result.place,
-                ByteSequenceBinding::Immutable(bytes.owned_snapshot()),
+            let mut byte_row = RuntimeRows::from_rows(
+                self.account.as_ref(),
+                [(
+                    result.place,
+                    ByteSequenceBinding::Immutable(bytes.owned_snapshot()),
+                )],
             )?;
-            self.structural_values.insert(result.place, copied)?;
+            let mut result_row =
+                RuntimeRows::from_rows(self.account.as_ref(), [(result.place, copied)])?;
+            self.byte_sequence_values.validate_append(&byte_row)?;
+            self.structural_values.validate_append(&result_row)?;
+            self.byte_sequence_values.append(&mut byte_row)?;
+            self.structural_values.append(&mut result_row)?;
+            self.local_structural_identities.commit_cursor(cursor);
             return Ok(OperationFlow::Advance);
         }
         let types = self.structural_types();
@@ -159,8 +170,11 @@ impl TerminalExecution<'_> {
                     &StructuralRuntimePlace::from(&copied),
                     false,
                 )?;
+                let mut result_row =
+                    RuntimeRows::from_rows(self.account.as_ref(), [(result.place, copied)])?;
+                self.structural_values.validate_append(&result_row)?;
                 storage.publish(self)?;
-                self.structural_values.insert(result.place, copied)?;
+                self.structural_values.append(&mut result_row)?;
                 self.local_structural_identities
                     .commit_cursor(identity_cursor);
                 return Ok(OperationFlow::Advance);
@@ -414,14 +428,17 @@ impl TerminalExecution<'_> {
                 }
             }
         }
+        let mut cursor = self.local_structural_identities.cursor();
         let copied = TerminalStructuralValue {
-            opaque_identity: self.local_structural_identities.allocate()?,
+            opaque_identity: self
+                .local_structural_identities
+                .allocate_staged(&mut cursor)?,
             structural_type: result.structural_type,
             qualifications: result.qualifications.clone(),
             projected_qualifications: result.projected_qualifications.clone(),
             path: Vec::new(),
         };
-        if result_kind == 2 {
+        let (byte_row, view_row) = if result_kind == 2 {
             let argument = StructuralArgument {
                 place: source,
                 path: copy_path,
@@ -435,8 +452,13 @@ impl TerminalExecution<'_> {
                 &leaf,
                 StructuralAccess::SharedBorrow,
             )?;
-            self.byte_sequence_values
-                .insert(result.place, bytes.with_descriptor_home(copied.clone()))?;
+            (
+                Some(RuntimeRows::from_rows(
+                    self.account.as_ref(),
+                    [(result.place, bytes.with_descriptor_home(copied.clone()))],
+                )?),
+                None,
+            )
         } else if result_kind == 3 {
             // Host-backed roots and projected fields keep their descriptor at
             // the same authenticated runtime home. Use the shared resolver
@@ -451,14 +473,38 @@ impl TerminalExecution<'_> {
                 return Err(malformed());
             }
             let descriptor = descriptor.detached_descriptor();
-            self.element_view_values.insert(result.place, descriptor)?;
+            (
+                None,
+                Some(RuntimeRows::from_rows(
+                    self.account.as_ref(),
+                    [(result.place, descriptor)],
+                )?),
+            )
+        } else {
+            (None, None)
+        };
+        let mut result_row =
+            RuntimeRows::from_rows(self.account.as_ref(), [(result.place, copied.clone())])?;
+        if let Some(byte_row) = &byte_row {
+            self.byte_sequence_values.validate_append(byte_row)?;
         }
-        // Byte-sequence copies already installed their reborrowed binding in
-        // `byte_sequence_values` above; only non-byte shapes carry subtree rows.
+        if let Some(view_row) = &view_row {
+            self.element_view_values.validate_append(view_row)?;
+        }
+        self.structural_values.validate_append(&result_row)?;
+        // Byte-sequence copies already staged their reborrowed binding in
+        // `byte_row` above; only non-byte shapes carry subtree rows.
         if result_kind != 2 {
             self.transplant_subtree(&source_place, &StructuralRuntimePlace::from(&copied), false)?;
         }
-        self.structural_values.insert(result.place, copied)?;
+        if let Some(mut byte_row) = byte_row {
+            self.byte_sequence_values.append(&mut byte_row)?;
+        }
+        if let Some(mut view_row) = view_row {
+            self.element_view_values.append(&mut view_row)?;
+        }
+        self.structural_values.append(&mut result_row)?;
+        self.local_structural_identities.commit_cursor(cursor);
         self.track_affine_result(result);
         Ok(OperationFlow::Advance)
     }
@@ -534,8 +580,11 @@ impl TerminalExecution<'_> {
             };
             storage.stage_scalar_endpoint(&endpoint, scalar)?;
         }
+        let mut result_row =
+            RuntimeRows::from_rows(self.account.as_ref(), [(result.place, copied)])?;
+        self.structural_values.validate_append(&result_row)?;
         storage.publish(self)?;
-        self.structural_values.insert(result.place, copied)?;
+        self.structural_values.append(&mut result_row)?;
         self.local_structural_identities.commit_cursor(cursor);
         Ok(OperationFlow::Advance)
     }

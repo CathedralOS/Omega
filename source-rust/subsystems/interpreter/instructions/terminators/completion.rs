@@ -306,6 +306,7 @@ impl TerminalExecution<'_> {
                             self.complete_resource_profile_call(pending, &returned.value)?;
                         }
                         let mut value = returned.value.clone();
+                        let mut package_row = None;
                         if let Some(public) = public_owner {
                             if value.structural_type != result.structural_type
                                 || value.qualifications != result.qualifications
@@ -318,8 +319,10 @@ impl TerminalExecution<'_> {
                             let home =
                                 crate::boundary::values::StructuralRuntimePlace::from(&value);
                             if !self.package_owner_storage.contains_key(&home) {
-                                self.package_owner_storage
-                                    .insert(home, value.structural_type)?;
+                                package_row = Some(RuntimeRows::from_rows(
+                                    self.account.as_ref(),
+                                    [(home, value.structural_type)],
+                                )?);
                             }
                             value.structural_type = public.structural_type;
                             value.qualifications.clone_from(&public.qualifications);
@@ -327,20 +330,55 @@ impl TerminalExecution<'_> {
                                 .projected_qualifications
                                 .clone_from(&public.projected_qualifications);
                         }
-                        if self
-                            .structural_values
-                            .insert(result.place, value)?
-                            .is_some()
+                        if self.structural_values.contains_key(&result.place)
+                            || (completed.byte_sequence.is_some()
+                                && self.byte_sequence_values.contains_key(&result.place))
+                            || (completed.element_view.is_some()
+                                && self.element_view_values.contains_key(&result.place))
                         {
                             return Err(malformed());
                         }
-                        if let Some(binding) = &completed.byte_sequence {
-                            self.byte_sequence_values
-                                .insert(result.place, binding.clone())?;
+                        let mut value_row =
+                            RuntimeRows::from_rows(self.account.as_ref(), [(result.place, value)])?;
+                        let byte_row = completed
+                            .byte_sequence
+                            .as_ref()
+                            .map(|binding| {
+                                RuntimeRows::from_rows(
+                                    self.account.as_ref(),
+                                    [(result.place, binding.clone())],
+                                )
+                            })
+                            .transpose()?;
+                        let view_row = completed
+                            .element_view
+                            .as_ref()
+                            .map(|binding| {
+                                RuntimeRows::from_rows(
+                                    self.account.as_ref(),
+                                    [(result.place, binding.clone())],
+                                )
+                            })
+                            .transpose()?;
+                        if let Some(package_row) = &package_row {
+                            self.package_owner_storage.validate_append(package_row)?;
                         }
-                        if let Some(binding) = &completed.element_view {
-                            self.element_view_values
-                                .insert(result.place, binding.clone())?;
+                        self.structural_values.validate_append(&value_row)?;
+                        if let Some(byte_row) = &byte_row {
+                            self.byte_sequence_values.validate_append(byte_row)?;
+                        }
+                        if let Some(view_row) = &view_row {
+                            self.element_view_values.validate_append(view_row)?;
+                        }
+                        if let Some(mut package_row) = package_row {
+                            self.package_owner_storage.append(&mut package_row)?;
+                        }
+                        self.structural_values.append(&mut value_row)?;
+                        if let Some(mut byte_row) = byte_row {
+                            self.byte_sequence_values.append(&mut byte_row)?;
+                        }
+                        if let Some(mut view_row) = view_row {
+                            self.element_view_values.append(&mut view_row)?;
                         }
                     }
                     TerminalExecutionResult::ScalarArray(returned) => {
@@ -484,11 +522,12 @@ pub(crate) mod tests {
             8,
             "detached return stays with failed activation"
         );
-        assert_eq!(sponsor.live_storage_cells(), 2);
         assert_eq!(
-            execution.structural_values.len(),
-            usize::from(!retain_header)
+            sponsor.live_storage_cells(),
+            1 + u64::from(retain_header),
+            "transactional staging rolls back partial descriptor rows on budget failure"
         );
+        assert!(execution.structural_values.is_empty());
         assert!(execution.byte_sequence_values.is_empty());
         let failed = execution
             .failed_return
@@ -515,5 +554,66 @@ pub(crate) mod tests {
         assert_eq!(sponsor.live_storage_cells(), u64::from(retain_header));
         drop(retained_header);
         assert_eq!(sponsor.live_storage_cells(), 0);
+    }
+
+    #[test]
+    fn duplicate_return_place_preserves_existing_structural_binding() {
+        let mut execution = TerminalExecution::start_with_program(
+            empty_program(),
+            &[],
+            crate::TerminalStructuralInputs::default(),
+            None,
+            None,
+        )
+        .unwrap();
+        let place = PlaceId::new(1).unwrap();
+        let structural_type = StructuralTypeId::new(1).unwrap();
+        let original = crate::boundary::values::TerminalStructuralValue::minted(
+            7,
+            structural_type,
+            Vec::new(),
+        );
+        execution
+            .structural_values
+            .insert(place, original.clone())
+            .unwrap();
+        let result = StructuralOperationResult {
+            place,
+            structural_type,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+            additional_input_qualifications: Vec::new(),
+            qualification_establishments: Vec::new(),
+            claims: Vec::new(),
+        };
+        let mut outgoing = CompletedReturn::plain(TerminalExecutionResult::Structural(
+            TerminalStructuralResult {
+                value: crate::boundary::values::TerminalStructuralValue::minted(
+                    42,
+                    structural_type,
+                    Vec::new(),
+                ),
+                claims: Vec::new(),
+                observation_home: None,
+            },
+        ));
+        outgoing.destination = Some(result.clone());
+        let error = execution
+            .install_completed_value(
+                &mut outgoing,
+                ReturnDestination::Structural {
+                    result: &result,
+                    profile_completion: None,
+                    opened_owner: None,
+                },
+                &[],
+            )
+            .expect_err("duplicate return place must fail");
+        assert!(matches!(
+            error,
+            TerminalInterpretError::VerifiedOperationMalformed { .. }
+        ));
+        assert_eq!(execution.structural_values.get(&place), Some(&original));
     }
 }

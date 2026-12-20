@@ -11,7 +11,13 @@ use terminal_psi::{Operation, OperationKind, integer_less_or_equal_pair_pattern}
 pub(crate) fn integer_scalar_type(
     operation: &Operation,
 ) -> Result<IntegerType, TerminalInterpretError> {
-    let Some(scalar_type) = operation.result.expect_scalar().scalar_type.as_integer() else {
+    let Some(scalar_type) = operation
+        .result
+        .scalar()
+        .ok_or_else(malformed)?
+        .scalar_type
+        .as_integer()
+    else {
         return Err(malformed());
     };
     Ok(scalar_type)
@@ -432,7 +438,7 @@ impl TerminalExecution<'_> {
         &self,
         operation: &terminal_psi::Operation,
     ) -> Result<(), TerminalInterpretError> {
-        if operation.result.expect_scalar().scalar_type != ScalarType::Boolean {
+        if operation.result.scalar().ok_or_else(malformed)?.scalar_type != ScalarType::Boolean {
             return Err(malformed());
         }
         Ok(())
@@ -580,8 +586,8 @@ impl TerminalExecution<'_> {
         operation: &terminal_psi::Operation,
         value: TerminalScalarValue,
     ) -> Result<OperationFlow, TerminalInterpretError> {
-        self.values
-            .insert(operation.result.expect_scalar().id, value)?;
+        let result = operation.result.scalar().ok_or_else(malformed)?;
+        self.values.insert(result.id, value)?;
         Ok(OperationFlow::Advance)
     }
 }
@@ -2383,5 +2389,23 @@ mod tests {
         // `malformed` records its caller, so the report names this file.
         let report = first.to_string();
         assert!(report.contains(concat!(file!(), ":")), "{report}");
+    }
+
+    #[test]
+    fn integer_scalar_type_rejects_non_scalar_operation_result_without_panicking() {
+        let mut unit_op = operation(OperationKind::BooleanConstant { value: true });
+        unit_op.result = OperationResult::Unit;
+        assert!(matches!(
+            super::integer_scalar_type(&unit_op),
+            Err(TerminalInterpretError::VerifiedOperationMalformed { .. })
+        ));
+        let u64_type = IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64).unwrap();
+        let mut int_op = operation(OperationKind::BooleanConstant { value: true });
+        int_op.result = OperationResult::Scalar(ValueDeclaration {
+            id: ValueId::new(4).unwrap(),
+            scalar_type: ScalarType::Integer(u64_type),
+            qualifications: Default::default(),
+        });
+        assert_eq!(super::integer_scalar_type(&int_op), Ok(u64_type));
     }
 }
