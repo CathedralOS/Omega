@@ -22,29 +22,6 @@ public machine intrinsic_claim_required(
     multiplicity == 2u64 && (!contains_owned_claim) && nominal_carrier
 }
 
-// Compact 8-node structural type graph for ClaimRoster & zero-init checks.
-// Each node has up to 2 child edges (`c0`, `c1`; 8 = none).
-// For Sum nodes, `c0` is the zero-initialized first case child and `c1` is
-// the inactive second case child.
-public data TypeNode [copy] {
-    owns_linear_claim: bool;
-    unknown_owned: bool;
-    is_sum: bool;
-    c0: u64;
-    c1: u64;
-}
-
-public machine empty_node(
-) -> TypeNode {
-    TypeNode {
-        owns_linear_claim: false,
-        unknown_owned: false,
-        is_sum: false,
-        c0: 8u64,
-        c1: 8u64
-    }
-}
-
 // Unbounded CSR node descriptor for ClaimRoster & zero-init reachability.
 // `children[child_start..child_start + child_len]` lists all outgoing child
 // type indices; `children[child_start..child_start + zero_child_len]` lists the
@@ -52,22 +29,9 @@ public machine empty_node(
 public data TypeNodeSpan [copy] {
     owns_linear_claim: bool;
     unknown_owned: bool;
-    is_sum: bool;
     child_start: u64;
     child_len: u64;
     zero_child_len: u64;
-}
-
-public machine empty_node_span(
-) -> TypeNodeSpan {
-    TypeNodeSpan {
-        owns_linear_claim: false,
-        unknown_owned: false,
-        is_sum: false,
-        child_start: 0u64,
-        child_len: 0u64,
-        zero_child_len: 0u64
-    }
 }
 
 public data RosterOutcome [copy] {
@@ -338,93 +302,4 @@ public machine zero_establishes_linear_csr(
             zero_claim_bfs_csr_loop(nodes, children, n, @mutable worklist[0u64..n], @mutable seen[0u64..n], 0u64, 1u64)
         }
     }
-}
-
-machine legacy_nodes_to_csr_loop(
-    legacy: @[TypeNode],
-    count: u64,
-    idx: u64,
-    out_nodes: @mutable [TypeNodeSpan],
-    out_children: @mutable [u64]
-)
-    requires count <= 8u64
-    requires count <= legacy.length
-    requires count <= out_nodes.length
-    requires out_children.length == 16u64
-    requires idx <= count
-    terminates by count - idx {
-    transition idx == count {
-        true -> {},
-        false -> {
-            let node: TypeNode = legacy[idx];
-            let has_c0: bool = node.c0 < count;
-            let has_c1: bool = node.c1 < count;
-            let start: u64 = 2u64 * idx;
-            let clen: u64 = match has_c0 {
-                true -> {
-                    out_children[start] = node.c0;
-                    match has_c1 {
-                        true -> {
-                            out_children[start + 1u64] = node.c1;
-                            2u64
-                        },
-                        false -> 1u64
-                    }
-                },
-                false ->
-                    match has_c1 {
-                        true -> {
-                            out_children[start] = node.c1;
-                            1u64
-                        },
-                        false -> 0u64
-                    }
-            };
-            let zlen: u64 = match node.is_sum {
-                true ->
-                    match has_c0 {
-                        true -> 1u64,
-                        false -> 0u64
-                    },
-                false -> clen
-            };
-            out_nodes[idx] = TypeNodeSpan {
-                owns_linear_claim: node.owns_linear_claim,
-                unknown_owned: node.unknown_owned,
-                is_sum: node.is_sum,
-                child_start: start,
-                child_len: clen,
-                zero_child_len: zlen
-            };
-            legacy_nodes_to_csr_loop(legacy, count, idx + 1u64, out_nodes, out_children)
-        }
-    }
-}
-
-public machine type_contains_claim(
-    nodes: [TypeNode; 8],
-    count: u64,
-    root: u64
-) -> RosterOutcome
-    requires count <= 8u64 && root < count {
-    mutable csr_nodes: [TypeNodeSpan; 8];
-    mutable csr_children: [u64; 16];
-    legacy_nodes_to_csr_loop(@nodes[..], count, 0u64, @mutable csr_nodes[..], @mutable csr_children[..]);
-    mutable path: [ClaimFrame; 8];
-    mutable color: [u8; 8];
-    type_contains_claim_csr(@csr_nodes[0u64..count], @csr_children[..], root, @mutable path[..], @mutable color[..])
-}
-
-public machine zero_establishes_linear(
-    nodes: [TypeNode; 8],
-    count: u64,
-    root: u64
-) -> bool
-    requires count <= 8u64 && root < count {
-    mutable csr_nodes: [TypeNodeSpan; 8];
-    mutable csr_children: [u64; 16];
-    legacy_nodes_to_csr_loop(@nodes[..], count, 0u64, @mutable csr_nodes[..], @mutable csr_children[..]);
-    mutable worklist: [u64; 8];
-    mutable seen: [u8; 8];
-    zero_establishes_linear_csr(@csr_nodes[0u64..count], @csr_children[..], root, @mutable worklist[..], @mutable seen[..])
 }
