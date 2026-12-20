@@ -156,13 +156,13 @@ impl<'input> SideTableTyper<'input> {
             if visited.contains(&symbol) {
                 return None;
             }
-            let item =
-                self.ast.roots.items.iter().copied().find(|&item| {
-                    self.resolved.item_symbol(self.dense_index, item) == Some(symbol)
-                })?;
-            let Item::Const(constant) = self.ast.items.item(item) else {
-                return None;
-            };
+            let constant = self.ast.roots.items.iter().find_map(|&item| {
+                let Item::Const(constant) = self.ast.items.item(item) else {
+                    return None;
+                };
+                (self.resolved.item_symbol(self.dense_index, item) == Some(symbol))
+                    .then_some(constant)
+            })?;
             if constant.type_reference.is_valid() {
                 return Some(DomainOperand::DeclaredConstant(constant.type_reference));
             }
