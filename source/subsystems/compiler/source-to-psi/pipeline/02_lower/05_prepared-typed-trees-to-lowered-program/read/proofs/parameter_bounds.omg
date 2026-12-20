@@ -82,9 +82,9 @@ public machine inherited_bounds(
                                 true -> {
                                     let key: u32 = |rside|::lookup_name_id(@resolved.names, @resolved.names.bytes[start..stop]);
                                     let parent: u64 = |rside|::find_child_by_name_and_kind(resolved, resolved.symbol_parent[row], key, |rside|::KIND_DOMAIN) as u64;
-                                    match key != 0 && parent > 0 && parent <= program.domain_bounds.length && program.domain_bounds[parent - 1].carrier == carrier
-                                            && program.domain_bounds[parent - 1].complete {
-                                        true -> program.domain_bounds[parent - 1],
+                                    let bounds: |ir|::DomainBounds = |ir|::domain_bounds(program, parent);
+                                    match key != 0 && bounds.carrier == carrier && bounds.complete {
+                                        true -> bounds,
                                         false -> |ir|::DomainBounds { .. }
                                     }
                                 }
@@ -120,16 +120,14 @@ machine retain_membership_interval(
     program: @mutable |ir|::LoweredProgram
 ) -> bool {
     let value: u64 = handle.arena_index as u64;
-    let row: u64 = (symbol as u64) -| 1;
-    let parent: u64 = (target as u64) -| 1;
     transition {
-        symbol == 0 || target == 0 || target == symbol || row >= program.domain_bounds.length || parent >= program.domain_bounds.length -> false,
+        symbol == 0 || target == 0 || target == symbol || (symbol as u64) > |ir|::MAX_RECORD_SYMBOLS || (target as u64) > |ir|::MAX_RECORD_SYMBOLS -> false,
         handle.generation != tables.text.sources[0].generation || value == 0 || value > resolved.expr_syms.length || value > tables.expressions.nodes.length ->
             false,
         !(tables.expressions.nodes[value - 1] in |exprs|::ExpressionNode::Name) || resolved.expr_syms[value - 1] != subject -> false,
         _ -> {
-            let current: |ir|::DomainBounds = program.domain_bounds[row];
-            let required: |ir|::DomainBounds = program.domain_bounds[parent];
+            mutable current: |ir|::DomainBounds = |ir|::domain_bounds(program, symbol as u64);
+            let required: |ir|::DomainBounds = |ir|::domain_bounds(program, target as u64);
             transition !required.complete || required.carrier != current.carrier || |tside|::type_kind(@typed.pool, current.carrier) != |tside|::TY_KIND_INT {
                 true -> false,
                 false ->
@@ -139,7 +137,8 @@ machine retain_membership_interval(
                             let both: |ir|::EntryRange = intersect(typed, current.carrier, lower, false, true, false, maximum);
                             transition lower in |ir|::EntryRange::Bounded && both in |ir|::EntryRange::Bounded {
                                 true -> {
-                                    program.domain_bounds[row].interval = both;
+                                    current.interval = both;
+                                    |ir|::set_domain_bounds(program, symbol, current);
                                     true
                                 },
                                 false -> false
@@ -165,7 +164,7 @@ public machine lower_with_source(
 ) {
     let valid: bool = match owner {
         Target::Machine { machine_index,.. } -> machine_index < (program.machine_count as u64) && machine_index < program.machines.length,
-        Target::Domain { symbol, subject } -> symbol > 0 && (symbol as u64) <= program.domain_bounds.length && subject > 0 && subject <= resolved.symbol_count,
+        Target::Domain { symbol, subject } -> symbol > 0 && (symbol as u64) <= |ir|::MAX_RECORD_SYMBOLS && subject > 0 && subject <= resolved.symbol_count,
         Target::Record { symbol, subject } -> symbol != 0 && subject != 0 && subject <= resolved.symbol_count && symbol <= resolved.symbol_count,
         Target::Boundary { member, return_type,.. } -> member > 0u32 && member <= resolved.symbol_count && return_type != |tside|::TYPE_NONE
     };
@@ -335,12 +334,9 @@ machine retain_residual(
             }
         },
         Target::Domain { symbol,.. } -> {
-            match symbol > 0 && (symbol as u64) <= program.domain_bounds.length {
-                true -> {
-                    program.domain_bounds[(symbol - 1) as u64].complete = false;
-                },
-                false -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, symbol)
-            };
+            mutable bounds: |ir|::DomainBounds = |ir|::domain_bounds(program, symbol as u64);
+            bounds.complete = false;
+            |ir|::set_domain_bounds(program, symbol, bounds);
         },
         Target::Record { symbol,.. } -> {
             let residual: |ir|::FieldBound = |ir|::FieldBound { owner: symbol, .. };
@@ -1701,10 +1697,9 @@ machine retain_machine_domain(
     transition {
         value_handle.generation != tables.text.sources[0].generation || idx == 0u64 || idx > tables.expressions.count || idx > tables.expressions.nodes.length ->
             false,
-        drow == 0u64 || drow > program.domain_bounds.length || machine_index >= (program.machine_count as u64) || machine_index >= program.machines.length ->
-            false,
+        drow == 0u64 || drow > |ir|::MAX_RECORD_SYMBOLS || machine_index >= (program.machine_count as u64) || machine_index >= program.machines.length -> false,
         _ -> {
-            let dbounds: |ir|::DomainBounds = program.domain_bounds[drow - 1u64];
+            let dbounds: |ir|::DomainBounds = |ir|::domain_bounds(program, drow);
             let subject: u64 = idx - 1u64;
             let carrier_kind: u8 = |tside|::type_kind(@typed.pool, dbounds.carrier);
             transition dbounds.complete {
@@ -2778,17 +2773,17 @@ machine compare(
                         },
                         Target::Domain { symbol, subject } -> {
                             transition {
-                                symbol > 0 && (symbol as u64) <= program.domain_bounds.length && resolved.expr_syms[variable] == subject && tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Name -> {
-                                    let row: u64 = (symbol - 1) as u64;
-                                    let prior: |ir|::DomainBounds = program.domain_bounds[row];
+                                symbol > 0 && (symbol as u64) <= |ir|::MAX_RECORD_SYMBOLS && resolved.expr_syms[variable] == subject && tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Name -> {
+                                    mutable bounds: |ir|::DomainBounds = |ir|::domain_bounds(program, symbol as u64);
                                     let range: |ir|::EntryRange = match scalar_ne {
-                                        true -> intersect_ne(typed, prior.carrier, prior.interval, endpoint),
-                                        false -> intersect(typed, prior.carrier, prior.interval, lower, upper, strict, endpoint)
+                                        true -> intersect_ne(typed, bounds.carrier, bounds.interval, endpoint),
+                                        false -> intersect(typed, bounds.carrier, bounds.interval, lower, upper, strict, endpoint)
                                     };
-                                    program.domain_bounds[row].interval = range;
+                                    bounds.interval = range;
+                                    |ir|::set_domain_bounds(program, symbol, bounds);
                                     range in |ir|::EntryRange::Bounded
                                 },
-                                !scalar_ne && symbol > 0 && (symbol as u64) <= program.domain_bounds.length && tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Member && (prepared.expr_const[constant].kind == |pside|::CONST_UINT || (prepared.expr_const[constant].kind == |pside|::CONST_INT && prepared.expr_const[constant].i64_val >= 0i64)) -> {
+                                !scalar_ne && symbol > 0 && (symbol as u64) <= |ir|::MAX_RECORD_SYMBOLS && tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Member && (prepared.expr_const[constant].kind == |pside|::CONST_UINT || (prepared.expr_const[constant].kind == |pside|::CONST_INT && prepared.expr_const[constant].i64_val >= 0i64)) -> {
                                     let nonneg_ep: u64 = match prepared.expr_const[constant].kind == |pside|::CONST_INT && prepared.expr_const[constant].i64_val >= 0i64 {
                                         true -> prepared.expr_const[constant].i64_val as u64,
                                         false -> prepared.expr_const[constant].u64_val
@@ -2810,7 +2805,7 @@ machine compare(
                                         false -> false
                                     }
                                 },
-                                !scalar_ne && symbol > 0 && (symbol as u64) <= program.domain_bounds.length && tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Indexed ->
+                                !scalar_ne && symbol > 0 && (symbol as u64) <= |ir|::MAX_RECORD_SYMBOLS && tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Indexed ->
                                     retain_domain_element_bound(
                                         tables,
                                         resolved,
@@ -4833,11 +4828,10 @@ machine expand_predicate_call(
                     let arg_slot: u64 = arg_idx - 1u64;
                     match target {
                         Target::Domain { symbol, subject } -> {
-                            transition symbol > 0u32 && (symbol as u64) <= program.domain_bounds.length && tables.expressions.nodes[arg_slot] in |exprs|::ExpressionNode::Name
+                            transition symbol > 0u32 && (symbol as u64) <= |ir|::MAX_RECORD_SYMBOLS && tables.expressions.nodes[arg_slot] in |exprs|::ExpressionNode::Name
                                     && resolved.expr_syms[arg_slot] == subject {
                                 false -> false,
                                 true -> {
-                                    let row: u64 = (symbol - 1u32) as u64;
                                     match {
                                         summary.kind == |ir|::PRED_KIND_ALWAYS_TRUE -> true,
                                         summary.kind == |ir|::PRED_KIND_ALWAYS_FALSE -> false,
@@ -4846,9 +4840,10 @@ machine expand_predicate_call(
                                                 true -> 1i128,
                                                 false -> 0i128
                                             };
-                                            let prior: |ir|::DomainBounds = program.domain_bounds[row];
-                                            let range: |ir|::EntryRange = intersect(typed, prior.carrier, prior.interval, true, true, false, endpoint);
-                                            program.domain_bounds[row].interval = range;
+                                            mutable bounds: |ir|::DomainBounds = |ir|::domain_bounds(program, symbol as u64);
+                                            let range: |ir|::EntryRange = intersect(typed, bounds.carrier, bounds.interval, true, true, false, endpoint);
+                                            bounds.interval = range;
+                                            |ir|::set_domain_bounds(program, symbol, bounds);
                                             range in |ir|::EntryRange::Bounded
                                         },
                                         summary.kind == |ir|::PRED_KIND_ELEMENT_BOUNDS ->
@@ -5156,12 +5151,12 @@ machine retain_domain_element_bound(
     endpoint: i128,
     program: @mutable |ir|::LoweredProgram
 ) -> bool {
-    let row: u64 = (domain_sym as u64) -| 1u64;
     let generation: u32 = tables.text.sources[0].generation;
     transition {
-        domain_sym == 0u32 || row >= program.domain_bounds.length || variable >= tables.expressions.nodes.length -> false,
+        domain_sym == 0u32 || (domain_sym as u64) > |ir|::MAX_RECORD_SYMBOLS || variable >= tables.expressions.nodes.length -> false,
         _ -> {
-            let carrier: u32 = program.domain_bounds[row].carrier;
+            let bounds: |ir|::DomainBounds = |ir|::domain_bounds(program, domain_sym as u64);
+            let carrier: u32 = bounds.carrier;
             let elem_ty: u32 = |tside|::type_data_a(@typed.pool, carrier);
             let elem_kind: u8 = |tside|::type_kind(@typed.pool, elem_ty);
             let elem_width: u32 = |tside|::type_data_b(@typed.pool, elem_ty);

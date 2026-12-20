@@ -20,9 +20,9 @@ machine establishes_domain(
     let domain: u64 = inst.arg_b as u64;
     let source: u64 = inst.arg_a as u64;
     transition {
-        domain == 0 || domain > program.domain_bounds.length || inst.imm_u64 != 0 || source == 0 || source > verdict.ranges.length -> false,
+        domain == 0 || domain > |lpir|::MAX_RECORD_SYMBOLS || inst.imm_u64 != 0 || source == 0 || source > verdict.ranges.length -> false,
         _ -> {
-            let predicate: |lpir|::DomainBounds = program.domain_bounds[domain - 1];
+            let predicate: |lpir|::DomainBounds = |lpir|::domain_bounds(program, domain);
             let actual: |cverdict|::Interval = verdict.ranges[source - 1];
             let interval_ok: bool = predicate.complete && predicate.carrier == inst.type_id && match predicate.interval {
                 |lpir|::EntryRange::Unrestricted -> true,

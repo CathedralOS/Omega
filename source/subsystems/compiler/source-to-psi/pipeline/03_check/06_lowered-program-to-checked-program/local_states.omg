@@ -71,10 +71,9 @@ machine init_local_states(
             match |cverdict|::is_ok(verdict) && program.locals[slot].is_param && param_sym > 0u32 && param_slot < typed.binding_domains.length {
                 true -> {
                     let dom_sym: u32 = typed.binding_domains[param_slot];
-                    let dom_slot: u64 = (dom_sym as u64) -| 1u64;
-                    match dom_sym > 0u32 && dom_slot < program.domain_bounds.length {
+                    match dom_sym > 0u32 {
                         true -> {
-                            let dom: |lpir|::DomainBounds = program.domain_bounds[dom_slot];
+                            let dom: |lpir|::DomainBounds = |lpir|::domain_bounds(program, dom_sym as u64);
                             let ty: u32 = program.locals[slot].type_id;
                             let is_bool_dom: bool = ty == |tside|::TYPE_BOOL;
                             let carrier: |cverdict|::Interval = match is_bool_dom {
