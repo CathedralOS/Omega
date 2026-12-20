@@ -1,0 +1,54 @@
+const MAX_U64: u64 = 18446744073709551615u64;
+
+data Site {
+    position: u32;
+}
+
+data Span {
+    calls_start: u64;
+    calls_len: u64;
+}
+
+machine prev_pos(site: Site) -> u32 {
+    let pos: u64 = site.position as u64;
+    transition pos > 0u64 {
+        true -> site.position - 1u32,
+        false -> 0u32
+    }
+}
+
+machine need_pos_range(end: u64, index: u64) -> u64
+    requires index >= 1u64 && index <= end {
+    end - index
+}
+
+machine safe_sum_step(cur: Span, limit: u64) -> u64 {
+    let c_start: u64 = cur.calls_start;
+    let c_len: u64 = cur.calls_len;
+    match c_len > MAX_U64 - c_start {
+        true -> 0u64,
+        false -> {
+            let c_end: u64 = c_start + c_len;
+            match c_end > limit {
+                true -> 0u64,
+                false -> {
+                    let result: u64 = match c_len <= 1u64 {
+                        true -> 0u64,
+                        false -> need_pos_range(c_end, c_start + 1u64)
+                    };
+                    result
+                }
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let a: u32 = prev_pos(Site { position: 21u32 });
+    let b: u32 = prev_pos(Site { position: 0u32 });
+    let c: u64 = safe_sum_step(Span { calls_start: 10u64, calls_len: 23u64 }, 100u64);
+    transition (a == 20u32) && (b == 0u32) && (c == 22u64) {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

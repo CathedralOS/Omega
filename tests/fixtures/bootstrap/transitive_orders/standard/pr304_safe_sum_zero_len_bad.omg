@@ -1,0 +1,19 @@
+const MAX_U64: u64 = 18446744073709551615u64;
+
+machine safe_sum_step(c_start: u64, c_len: u64) -> u64 {
+    match c_len > MAX_U64 - c_start {
+        true -> 0u64,
+        false -> {
+            let c_end: u64 = c_start + c_len;
+            match c_len == 0u64 {
+                true -> c_start + 1u64,
+                false -> c_end
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let _v: u64 = safe_sum_step(1u64, 0u64);
+    42u8
+}
