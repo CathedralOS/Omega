@@ -25,8 +25,14 @@ machine OmegaScalarCompiler::order_initializer(@mutable self, record: i32, offse
 machine OmegaScalarCompiler::prove_field_order(@mutable self, source: @[u8], state: i32, before: i32,
     left: i32, right: i32, bound: OmegaEntryBound, guard: i32, truth: i32, strict: i32) -> i32 {
     transition bound.field >= 0 {
-        true -> self.prove_record_field_pair_order(source, state, before, left, right, bound, guard, truth, strict)
+        true -> check_field_right()
         _ -> zero_unsigned()
+    }
+    machine check_field_right() {
+        transition bound.right_field >= 0 {
+            true -> self.prove_record_field_pair_order(source, state, before, left, right, bound, guard, truth, strict)
+            _ -> self.prove_field_scalar_order(source, state, before, left, right, bound, guard, truth, strict)
+        }
     }
     machine zero_unsigned() {
         transition (strict == 0) && (bound.right_field >= 0) &&
@@ -42,18 +48,96 @@ machine OmegaScalarCompiler::prove_field_order(@mutable self, source: @[u8], sta
             OmegaCheckedValueKind::Borrow -> borrowed(self.value_payloads[right])
             OmegaCheckedValueKind::Place -> direct_place()
             OmegaCheckedValueKind::RecordLiteral -> initializer(self.order_initializer(right, bound.right_offset, bound.right_field))
+            OmegaCheckedValueKind::Call -> call_result(self.value_payloads[right],
+                self.parser.call_expressions[self.parser.expressions[right].payload0])
             _ -> 0
         }
     }
     machine initializer(value: i32) {
         transition value >= 0 {
-            true -> self.prove_actual_scalar_order(source, state, before, left, value, guard, truth, strict)
+            true -> initializer_try(value)
             _ -> 0
+        }
+    }
+    machine initializer_try(value: i32) {
+        transition self.prove_actual_scalar_order(source, state, before, left, value, guard, truth, strict) {
+            1 -> 1
+            _ -> initializer_field(value)
+        }
+    }
+    machine initializer_field(value: i32) {
+        transition self.value_kinds[value] {
+            OmegaCheckedValueKind::Place -> initializer_place(value)
+            _ -> 0
+        }
+    }
+    machine initializer_place(value: i32) {
+        transition (self.place_indirect[value] == 0) && (self.place_offsets[value] >= 0) &&
+            (self.place_fields[value] >= 0) && (self.place_extent[value] == 8) {
+            true -> self.scalar_field_order(source, state, before, left,
+                self.place_roots[value], self.place_offsets[value], self.place_fields[value], guard, truth, strict)
+            _ -> 0
+        }
+    }
+    machine call_result(callee: i32, crow: OmegaCallExpressionSyntax) {
+        transition (callee >= 0) && (callee < self.program_state_count()) &&
+            (bound.right_field >= 0) && (bound.right_offset == self.field_offsets[bound.right_field]) {
+            true -> call_scan(callee, crow, 0)
+            _ -> 0
+        }
+    }
+    machine call_scan(callee: i32, crow: OmegaCallExpressionSyntax, idx: i32) {
+        transition idx < self.result_field_bound_count[callee] {
+            true -> call_bound(callee, crow, idx,
+                self.result_field_bounds[self.result_field_bound_first[callee] + idx])
+            _ -> 0
+        }
+    }
+    machine call_bound(callee: i32, crow: OmegaCallExpressionSyntax, idx: i32, b: OmegaResultFieldBound) {
+        transition (((b.is_slice_len == 37) || ((b.is_slice_len == 19) && (b.strict == 0))) &&
+            (b.field == bound.right_field) && (b.param_offset >= 0) && (b.guard_value == 0) &&
+            (b.outer_field >= 0) && (b.outer_field < crow.argument_count)) {
+            true -> call_bound_recurse(callee, crow, idx, b,
+                self.parser.call_arguments[crow.first_argument + b.outer_field])
+            _ -> call_scan(callee, crow, idx + 1)
+        }
+    }
+    machine call_bound_recurse(callee: i32, crow: OmegaCallExpressionSyntax, idx: i32,
+        b: OmegaResultFieldBound, arg: i32) {
+        let next_bound: OmegaEntryBound = bound;
+        next_bound.right_field = b.param_offset;
+        next_bound.right_offset = self.field_offsets[b.param_offset];
+        transition (arg >= 0) && (arg < right) &&
+            (self.prove_field_order(source, state, before, left, arg, next_bound,
+                guard, truth, (strict == 1) && (b.strict == 0)) == 1) {
+            true -> 1
+            _ -> call_scan(callee, crow, idx + 1)
         }
     }
     machine direct_place() {
         transition (self.place_indirect[right] == 0) && (self.place_offsets[right] >= 0) {
-            true -> base(self.place_roots[right], self.place_offsets[right] + bound.right_offset)
+            true -> direct_place_try(self.place_roots[right], self.place_offsets[right] + bound.right_offset)
+            _ -> 0
+        }
+    }
+    machine direct_place_try(root: i32, offset: i32) {
+        transition self.scalar_field_order(source, state, before, left, root, offset, bound.right_field, guard, truth, strict) {
+            1 -> 1
+            _ -> direct_place_local(root)
+        }
+    }
+    machine direct_place_local(root: i32) {
+        transition (root >= 65536) && (root < 81920) && (self.place_offsets[right] == 0) &&
+            (self.place_fields[right] < 0) && (self.stable_bound_argument(state, left) == 1) {
+            true -> direct_place_local_init(root - 65536, self.parser.local_data_statements[root - 65536])
+            _ -> 0
+        }
+    }
+    machine direct_place_local_init(lslot: i32, lrow: OmegaLocalDataStatementSyntax) {
+        transition (lrow.is_mutable == 0) && (lrow.has_initial_value == 1) &&
+            (lrow.initial_value >= 0) && (lrow.initial_value < right) {
+            true -> self.prove_field_order(source, state, self.local_befores[lslot], left, lrow.initial_value, bound,
+                self.local_guard_conditions[lslot] - 1, self.local_guard_truths[lslot], strict)
             _ -> 0
         }
     }
@@ -496,11 +580,19 @@ machine OmegaScalarCompiler::shifted_field_order(@mutable self, source: @[u8], s
         }
     }
     machine cell(need: i32, index: i32) {
-        transition index >= 0 { true -> proof(need, index) _ -> 0 }
+        transition index >= 0 {
+            true -> proof(need, index)
+            _ -> (need == 0) && (self.scalar_matches_preserved_field(state, before, value, root, offset, field) == 1)
+        }
     }
     machine proof(need: i32, index: i32) {
-        transition (self.guard_implies(OmegaGuardGoal::PlaceOrder(index, 0, -1, root, offset, field, need), guard, truth) == 1) ||
-            (self.statement_arm_stable_goal(state, before, OmegaGuardGoal::PlaceOrder(index, 0, -1, root, offset, field, need)) == 1) {
+        let goal: OmegaGuardGoal = OmegaGuardGoal::PlaceOrder(index, 0, -1, root, offset, field, need);
+        transition (self.guard_implies(goal, guard, truth) == 1) ||
+            (self.statement_arm_stable_goal(state, before, goal) == 1) ||
+            (self.statement_arm_place_pair_goal(state, before,
+                index, 0, -1, self.field_types[field],
+                root, offset, field, self.field_types[field], goal) == 1) ||
+            ((need == 0) && (self.scalar_matches_preserved_field(state, before, value, root, offset, field) == 1)) {
             true -> 1
             _ -> preserved(need, index)
         }
@@ -558,6 +650,227 @@ machine OmegaScalarCompiler::shifted_field_order(@mutable self, source: @[u8], s
             (fact.right_field == field) && (fact.right_offset == offset) {
             true -> 1
             _ -> row(need, index, cursor + 1)
+        }
+    }
+}
+
+// Check whether `scalar_expr` reads the exact field `(root, offset, field)`
+// directly or via an immutable local initialized from that field with no
+// intervening write or mutating call overlapping `(root, offset)`.
+machine OmegaScalarCompiler::scalar_matches_preserved_field(
+    @mutable self, state: i32, before: i32,
+    scalar_expr: i32, root: i32, offset: i32, field: i32
+) -> i32 {
+    transition (scalar_expr >= 0) && (root >= 0) && (offset >= 0) && (field >= 0) {
+        true -> direct(scalar_expr)
+        _ -> 0
+    }
+    machine direct(expr: i32) {
+        transition self.value_kinds[expr] {
+            OmegaCheckedValueKind::Place -> place_check(expr)
+            _ -> 0
+        }
+    }
+    machine place_check(expr: i32) {
+        transition (self.place_indirect[expr] == 0) && (self.place_roots[expr] == root) &&
+            (self.place_offsets[expr] == offset) && (self.place_fields[expr] == field) &&
+            (self.place_extent[expr] == 8) {
+            true -> 1
+            _ -> local_snapshot(expr, self.place_roots[expr])
+        }
+    }
+    machine local_snapshot(expr: i32, lroot: i32) {
+        let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state)];
+        transition (self.place_indirect[expr] == 0) && (self.place_fields[expr] < 0) &&
+            (self.place_offsets[expr] == 0) && (lroot >= 65536) &&
+            (self.immutable_integer_cell(state, lroot, self.place_types[expr]) == 1) &&
+            (before > 0) && (before < body.statement_count) {
+            true -> step(lroot - 65536, body.first_statement, before - 1,
+                self.enclosing_match_edges[body.first_statement + before])
+            _ -> 0
+        }
+    }
+    machine step(lidx: i32, base: i32, cursor: i32, active_edge: i32) {
+        transition cursor >= 0 {
+            true -> inspect(lidx, base, cursor, active_edge, self.parser.statements[base + cursor])
+            _ -> 0
+        }
+    }
+    machine inspect(lidx: i32, base: i32, cursor: i32, active_edge: i32, row: OmegaStatementSyntax) {
+        transition row.kind {
+            OmegaStatementKind::LocalData -> local_stmt(lidx, base, cursor, active_edge, row.item_index,
+                self.parser.local_data_statements[row.item_index])
+            OmegaStatementKind::Assignment -> assign_stmt(lidx, base, cursor, active_edge,
+                self.parser.assignment_statements[row.item_index].target)
+            OmegaStatementKind::Assembly -> assign_stmt(lidx, base, cursor, active_edge,
+                self.parser.expressions[row.item_index].payload2)
+            OmegaStatementKind::Call -> step(lidx, base, cursor - 1, active_edge)
+            OmegaStatementKind::MatchTest -> match_test(lidx, base, cursor, active_edge)
+            OmegaStatementKind::MatchOtherwise -> match_otherwise(lidx, base, cursor, active_edge, row.item_index)
+            OmegaStatementKind::MatchEnd -> step(lidx, base, cursor - 1, active_edge)
+            OmegaStatementKind::UnitExpression -> step(lidx, base, cursor - 1, active_edge)
+            OmegaStatementKind::Discard -> step(lidx, base, cursor - 1, active_edge)
+            OmegaStatementKind::ArmResult -> step(lidx, base, cursor - 1, active_edge)
+            OmegaStatementKind::JoinedResult -> step(lidx, base, cursor - 1, active_edge)
+            OmegaStatementKind::ArmJoin -> step(lidx, base, cursor - 1, active_edge)
+            _ -> 0
+        }
+    }
+    machine match_test(lidx: i32, base: i32, cursor: i32, active_edge: i32) {
+        transition active_edge == base + cursor + 1 {
+            true -> step(lidx, base, cursor - 1, self.enclosing_match_edges[base + cursor])
+            _ -> step(lidx, base, cursor - 1, active_edge)
+        }
+    }
+    machine match_otherwise(lidx: i32, base: i32, cursor: i32, active_edge: i32, mtest: i32) {
+        transition (active_edge == -1 - mtest) && (mtest >= base) {
+            true -> step(lidx, base, (mtest - base) - 1, self.enclosing_match_edges[mtest])
+            _ -> step(lidx, base, cursor - 1, active_edge)
+        }
+    }
+    machine assign_stmt(lidx: i32, base: i32, cursor: i32, active_edge: i32, tgt: i32) {
+        transition (self.place_roots[tgt] != root) ||
+            ((self.place_offsets[tgt] >= 0) &&
+             ((self.place_offsets[tgt] + self.place_extent[tgt] <= offset) ||
+              (offset + 8 <= self.place_offsets[tgt]))) {
+            true -> step(lidx, base, cursor - 1, active_edge)
+            _ -> 0
+        }
+    }
+    machine local_stmt(lidx: i32, base: i32, cursor: i32, active_edge: i32, cur_lidx: i32, lrow: OmegaLocalDataStatementSyntax) {
+        transition (cur_lidx == lidx) && (self.enclosing_match_edges[base + cursor] == active_edge) {
+            true -> local_init(cursor, lrow)
+            _ -> step(lidx, base, cursor - 1, active_edge)
+        }
+    }
+    machine local_init(cursor: i32, lrow: OmegaLocalDataStatementSyntax) {
+        let init: i32 = lrow.initial_value;
+        transition (lrow.has_initial_value == 1) && (init >= 0) &&
+            (self.call_effects.preserves_since(state, cursor + 1, before - 1, root, offset) == 1) {
+            true -> local_init_place(init)
+            _ -> 0
+        }
+    }
+    machine local_init_place(init: i32) {
+        transition self.value_kinds[init] {
+            OmegaCheckedValueKind::Place -> (self.place_indirect[init] == 0) &&
+                (self.place_roots[init] == root) && (self.place_offsets[init] == offset) &&
+                (self.place_fields[init] == field) && (self.place_extent[init] == 8)
+            _ -> 0
+        }
+    }
+}
+
+// Prove `left.<bound.field> <=/< right` where `left` is a record argument and
+// `right` is a scalar expression (used by mixed field/scalar EqualOrder and
+// InclusiveOrder/StrictOrder call preconditions).
+machine OmegaScalarCompiler::prove_field_scalar_order(
+    @mutable self, source: @[u8], state: i32, before: i32,
+    left: i32, right: i32, bound: OmegaEntryBound, guard: i32, truth: i32, strict: i32
+) -> i32 {
+    transition (bound.field >= 0) && (bound.right_field < 0) && (bound.right_offset == 0) {
+        true -> left_kind()
+        _ -> 0
+    }
+    machine left_kind() {
+        transition self.value_kinds[left] {
+            OmegaCheckedValueKind::ForwardedReference -> check_right(self.value_payloads[left], bound.offset)
+            OmegaCheckedValueKind::Borrow -> left_borrow(self.value_payloads[left])
+            OmegaCheckedValueKind::Place -> left_place()
+            OmegaCheckedValueKind::RecordLiteral -> initializer(self.order_initializer(left, bound.offset, bound.field))
+            _ -> 0
+        }
+    }
+    machine initializer(init: i32) {
+        transition (init >= 0) && (self.stable_bound_argument(state, init) == 1) {
+            true -> self.prove_actual_scalar_order(source, state, before, init, right, guard, truth, strict)
+            _ -> 0
+        }
+    }
+    machine left_place() {
+        transition (self.place_indirect[left] == 0) && (self.place_offsets[left] >= 0) {
+            true -> check_right(self.place_roots[left], self.place_offsets[left] + bound.offset)
+            _ -> 0
+        }
+    }
+    machine left_borrow(place: i32) {
+        transition (self.place_offsets[place] >= 0) && (self.index_plans[place].schema == 0) {
+            true -> check_right(self.place_roots[place], self.place_offsets[place] + bound.offset)
+            _ -> 0
+        }
+    }
+    machine check_right(lroot: i32, loff: i32) {
+        transition (strict == 0) &&
+            (self.scalar_matches_preserved_field(state, before, right, lroot, loff, bound.field) == 1) {
+            true -> 1
+            _ -> right_cell(lroot, loff, self.ordered_scalar_cell(source, state, before, right, 1, 1))
+        }
+    }
+    machine right_cell(lroot: i32, loff: i32, rcell: i32) {
+        transition rcell >= 0 {
+            true -> guarded(lroot, loff, rcell)
+            _ -> 0
+        }
+    }
+    machine guarded(lroot: i32, loff: i32, rcell: i32) {
+        let goal: OmegaGuardGoal = OmegaGuardGoal::PlaceOrder(
+            lroot, loff, bound.field, rcell, 0, -1, strict);
+        transition (self.guard_implies(goal, guard, truth) == 1) ||
+            (self.statement_arm_stable_goal(state, before, goal) == 1) ||
+            (self.statement_arm_place_pair_goal(state, before,
+                lroot, loff, bound.field, self.field_types[bound.field],
+                rcell, 0, -1, self.field_types[bound.field], goal) == 1) {
+            true -> 1
+            _ -> preserved(lroot, loff, rcell)
+        }
+    }
+    machine preserved(lroot: i32, loff: i32, rcell: i32) {
+        transition (lroot < 65536) && (rcell < 65536) &&
+            (self.preserve_entry_place(state, before, lroot, loff) == 1) &&
+            (self.preserve_entry_place(state, before, rcell, 0) == 1) {
+            true -> row(lroot, loff, rcell, 0)
+            _ -> 0
+        }
+    }
+    machine row(lroot: i32, loff: i32, rcell: i32, cursor: i32) {
+        transition cursor < self.bound_count[state] {
+            true -> evidence(lroot, loff, rcell, cursor, self.entry_bounds[self.bound_first[state] + cursor])
+            _ -> 0
+        }
+    }
+    machine evidence(lroot: i32, loff: i32, rcell: i32, cursor: i32, fact: OmegaEntryBound) {
+        transition fact.kind {
+            OmegaEntryBoundKind::EqualOrder -> equal_peer(lroot, loff, rcell, cursor, fact)
+            OmegaEntryBoundKind::InclusiveOrder -> matches(lroot, loff, rcell, cursor, fact, 0)
+            OmegaEntryBoundKind::StrictOrder -> matches(lroot, loff, rcell, cursor, fact, 1)
+            _ -> row(lroot, loff, rcell, cursor + 1)
+        }
+    }
+    machine equal_peer(lroot: i32, loff: i32, rcell: i32, cursor: i32, fact: OmegaEntryBound) {
+        transition (fact.root == lroot) && (fact.offset == loff) && (fact.field == bound.field) &&
+            (fact.right_field < 0) &&
+            (self.preserve_entry_place(state, before, fact.right, fact.right_offset) == 1) &&
+            (self.parameter_order(source, state, before, fact.right, fact.right_offset, rcell, 0, guard, truth, strict) == 1) {
+            true -> 1
+            _ -> equal_peer_rev(lroot, loff, rcell, cursor, fact)
+        }
+    }
+    machine equal_peer_rev(lroot: i32, loff: i32, rcell: i32, cursor: i32, fact: OmegaEntryBound) {
+        transition (fact.right == lroot) && (fact.right_offset == loff) && (fact.right_field == bound.field) &&
+            (fact.field < 0) &&
+            (self.preserve_entry_place(state, before, fact.root, fact.offset) == 1) &&
+            (self.parameter_order(source, state, before, fact.root, fact.offset, rcell, 0, guard, truth, strict) == 1) {
+            true -> 1
+            _ -> row(lroot, loff, rcell, cursor + 1)
+        }
+    }
+    machine matches(lroot: i32, loff: i32, rcell: i32, cursor: i32, fact: OmegaEntryBound, strength: i32) {
+        transition (strength >= strict) && (fact.root == lroot) && (fact.offset == loff) &&
+            (fact.field == bound.field) && (fact.right_field < 0) &&
+            (self.preserve_entry_place(state, before, fact.right, fact.right_offset) == 1) &&
+            (self.parameter_order(source, state, before, fact.right, fact.right_offset, rcell, 0, guard, truth, 0) == 1) {
+            true -> 1
+            _ -> row(lroot, loff, rcell, cursor + 1)
         }
     }
 }

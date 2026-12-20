@@ -42903,6 +42903,367 @@ public machine main() -> u8 { 42u8 }
             ("sum-diff-rank-missing-cap-refused-pr189", n5, (1, n5r[0][1] + neg_sum_diff_rank.index(b"machine merge_missing_cap"))),
         ],
     )
+def mixed_field_eq_cond_const_result_pfield_lower_and_rec_diff_rank_pr191_cases():
+    pos_mixed_eq = rb"""
+const MAX_BLOCKS: u64 = 16u64;
+
+data Block [copy] {
+    tag: u8;
+}
+
+data Func [copy] {
+    block_count: u64;
+    blocks: [Block; 16];
+}
+
+machine bump_block(func: @mutable Func, idx: u64)
+    requires func.block_count <= MAX_BLOCKS
+    requires idx < func.block_count
+{
+    func.blocks[idx].tag = func.blocks[idx].tag +% 10u8;
+}
+
+machine walk_blocks(block_count: u64, block_index: u64, func: @mutable Func) -> u8
+    requires func.block_count == block_count
+    requires block_count <= MAX_BLOCKS
+    requires block_index <= block_count
+    terminates by block_count - block_index
+{
+    transition block_index < block_count {
+        true -> {
+            bump_block(func, block_index);
+            match func.block_count == block_count {
+                true -> walk_blocks(block_count, block_index + 1u64, func),
+                false -> 1u8
+            }
+        },
+        false -> func.blocks[0u64].tag +% func.blocks[1u64].tag
+    }
+}
+
+public machine main() -> u8 {
+    mutable f: Func;
+    f.blocks[0u64].tag = 11u8;
+    f.blocks[1u64].tag = 11u8;
+    f.block_count = 2u64;
+    let bc: u64 = f.block_count;
+    transition bc <= MAX_BLOCKS {
+        true -> walk_blocks(bc, 0u64, @mutable f),
+        _ -> 1u8
+    }
+}
+"""
+    neg_mixed_eq_mutated = rb"""
+const MAX_BLOCKS: u64 = 16u64;
+
+data Func [copy] {
+    block_count: u64;
+}
+
+machine walk_blocks(block_count: u64, func: @mutable Func) -> u64
+    requires func.block_count == block_count
+    requires block_count <= MAX_BLOCKS
+{
+    block_count
+}
+
+public machine main() -> u8 {
+    mutable f: Func;
+    f.block_count = 2u64;
+    let bc: u64 = f.block_count;
+    f.block_count = 3u64;
+    transition bc <= MAX_BLOCKS {
+        true -> {
+            let _: u64 = walk_blocks(bc, @mutable f);
+            42u8
+        },
+        _ -> 1u8
+    }
+}
+"""
+    neg_mixed_eq_weak_guard = rb"""
+const MAX_BLOCKS: u64 = 16u64;
+
+data Func [copy] {
+    block_count: u64;
+}
+
+machine touch(func: @mutable Func) {
+    func.block_count = 1u64;
+}
+
+machine bad_loop(block_count: u64, block_index: u64, func: @mutable Func) -> u64
+    requires func.block_count == block_count
+    requires block_count <= MAX_BLOCKS
+    requires block_index <= block_count
+    terminates by block_count - block_index
+{
+    transition block_index < block_count {
+        true -> {
+            touch(func);
+            match func.block_count <= block_count {
+                true -> bad_loop(block_count, block_index + 1u64, func),
+                false -> 0u64
+            }
+        },
+        false -> block_index
+    }
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+
+    pos_cond_const = rb"""
+machine scan_bits(ac: u64, i: u64, use_mask: bool, acc: u64) -> u64
+    requires i <= ac
+    requires !use_mask || ac <= 64u64
+    requires acc <= 1000u64
+    terminates by ac - i
+{
+    transition i < ac {
+        true -> {
+            let add: u64 = match use_mask {
+                true -> {
+                    let rem: u64 = 64u64 - ac;
+                    match rem <= 64u64 { true -> 1u64, false -> 0u64 }
+                },
+                false -> 2u64
+            };
+            match acc < 900u64 {
+                true -> scan_bits(ac, i + 1u64, use_mask, acc + add),
+                false -> acc
+            }
+        },
+        false -> acc
+    }
+}
+
+machine drive(ac: u64) -> u64 {
+    let use_mask: bool = ac <= 64u64;
+    scan_bits(ac, 0u64, use_mask, 0u64)
+}
+
+public machine main() -> u8 {
+    let a: u64 = drive(10u64);
+    let b: u64 = drive(16u64);
+    let c: u64 = scan_bits(8u64, 0u64, false, 0u64);
+    transition a == 10u64 && b == 16u64 && c == 16u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+    neg_cond_const_call = rb"""
+machine scan_bits(ac: u64, use_mask: bool) -> u64
+    requires !use_mask || ac <= 64u64
+{
+    ac
+}
+
+public machine main() -> u8 {
+    let _: u64 = scan_bits(65u64, true);
+    42u8
+}
+"""
+    neg_cond_const_unguarded = rb"""
+machine bad_body(ac: u64, use_mask: bool) -> u64
+    requires !use_mask || ac <= 64u64
+{
+    64u64 - ac
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+
+    pos_result_pfield_lower = rb"""
+data StepState [copy] {
+    ok: bool;
+    tail: u64;
+}
+
+machine advance_one(cap: u64, bump: bool, st: StepState) -> StepState
+    requires st.tail <= cap
+    ensures result.tail >= st.tail && result.tail <= cap
+{
+    transition bump && st.tail < cap {
+        true -> StepState { ok: true, tail: st.tail + 1u64 },
+        false -> st
+    }
+}
+
+machine walk_topo(cap: u64, head: u64, st: StepState) -> u64
+    requires head <= st.tail && st.tail <= cap
+    terminates by cap - head
+{
+    transition head >= st.tail {
+        true -> head,
+        false -> match head == 0u64 {
+            true -> {
+                let s1: StepState = advance_one(cap, true, st);
+                let s2: StepState = advance_one(cap, true, s1);
+                walk_topo(cap, head + 1u64, s2)
+            },
+            false -> {
+                let s0: StepState = StepState { ok: true, tail: st.tail };
+                walk_topo(cap, head + 1u64, s0)
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    let st0: StepState = StepState { ok: true, tail: 2u64 };
+    let r: u64 = walk_topo(42u64, 0u64, st0);
+    transition r == 4u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+    neg_result_pfield_lower = rb"""
+data StepState [copy] {
+    tail: u64;
+}
+
+machine bad_step(st: StepState) -> StepState
+    ensures result.tail >= st.tail
+{
+    transition st.tail > 0u64 {
+        true -> StepState { tail: st.tail - 1u64 },
+        false -> st
+    }
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+
+    pos_rec_field_diff_pair = rb"""
+data Page [copy] {
+    len: u64;
+    keys: [u64; 16];
+}
+
+machine merge_paren(left: Page, right: Page, li: u64, ri: u64, acc: u64) -> u64
+    requires left.len <= 16u64 && right.len <= 16u64
+    requires li <= left.len && ri <= right.len
+    requires acc <= 1000u64
+    terminates by left.len - li + (right.len - ri)
+{
+    transition li < left.len && ri < right.len {
+        false -> acc,
+        true -> {
+            let lk: u64 = left.keys[li];
+            let rk: u64 = right.keys[ri];
+            transition acc <= 990u64 {
+                false -> acc,
+                true -> {
+                    transition lk < rk {
+                        true -> merge_paren(left, right, li + 1u64, ri, acc + 1u64),
+                        false -> {
+                            transition rk < lk {
+                                true -> merge_paren(left, right, li, ri + 1u64, acc + 1u64),
+                                false -> merge_paren(left, right, li + 1u64, ri + 1u64, acc + 10u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine merge_unparen(left: Page, right: Page, li: u64, ri: u64, acc: u64) -> u64
+    requires left.len <= 16u64 && right.len <= 16u64
+    requires li <= left.len && ri <= right.len
+    requires acc <= 1000u64
+    terminates by left.len - li + right.len - ri
+{
+    transition li < left.len {
+        true -> {
+            transition acc < 1000u64 {
+                true -> merge_unparen(left, right, li + 1u64, ri, acc + 1u64),
+                false -> acc
+            }
+        },
+        false -> {
+            transition ri < right.len {
+                true -> {
+                    transition acc < 1000u64 {
+                        true -> merge_unparen(left, right, li, ri + 1u64, acc + 1u64),
+                        false -> acc
+                    }
+                },
+                false -> acc
+            }
+        }
+    }
+}
+
+public machine main() -> u8 {
+    mutable a: Page;
+    mutable b: Page;
+    a.len = 3u64;
+    a.keys[0u64] = 1u64;
+    a.keys[1u64] = 3u64;
+    a.keys[2u64] = 5u64;
+    b.len = 3u64;
+    b.keys[0u64] = 2u64;
+    b.keys[1u64] = 3u64;
+    b.keys[2u64] = 6u64;
+    let r1: u64 = merge_paren(a, b, 0u64, 0u64, 0u64);
+    let r2: u64 = merge_unparen(a, b, 0u64, 0u64, 0u64);
+    transition r1 == 13u64 && r2 == 6u64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+    neg_rec_field_diff_pair = rb"""
+data Page [copy] {
+    len: u64;
+}
+
+machine bad_merge(left: Page, right: Page, li: u64, ri: u64) -> u64
+    requires li <= left.len && ri <= right.len
+    terminates by left.len - li + (right.len - ri)
+{
+    transition li < left.len {
+        true -> bad_merge(left, right, li + 1u64, ri),
+        false -> 0u64
+    }
+}
+
+public machine main() -> u8 { 42u8 }
+"""
+
+    p1 = encode([("app", 0)], [], [(0, pos_mixed_eq)], 0, b"main", paths=["main.omg"])[0]
+    p2 = encode([("app", 0)], [], [(0, pos_cond_const)], 0, b"main", paths=["main.omg"])[0]
+    p3 = encode([("app", 0)], [], [(0, pos_result_pfield_lower)], 0, b"main", paths=["main.omg"])[0]
+    p4 = encode([("app", 0)], [], [(0, pos_rec_field_diff_pair)], 0, b"main", paths=["main.omg"])[0]
+
+    n1, _, _, n1r = encode([("app", 0)], [], [(0, neg_mixed_eq_mutated)], 0, b"main", paths=["main.omg"])
+    n2, _, _, n2r = encode([("app", 0)], [], [(0, neg_mixed_eq_weak_guard)], 0, b"main", paths=["main.omg"])
+    n3, _, _, n3r = encode([("app", 0)], [], [(0, neg_cond_const_call)], 0, b"main", paths=["main.omg"])
+    n4, _, _, n4r = encode([("app", 0)], [], [(0, neg_cond_const_unguarded)], 0, b"main", paths=["main.omg"])
+    n5, _, _, n5r = encode([("app", 0)], [], [(0, neg_result_pfield_lower)], 0, b"main", paths=["main.omg"])
+    n6, _, _, n6r = encode([("app", 0)], [], [(0, neg_rec_field_diff_pair)], 0, b"main", paths=["main.omg"])
+
+    return (
+        [
+            ("mixed-field-scalar-equal-order-call-pr191", p1, 42),
+            ("conditional-order-const-ceiling-pr191", p2, 42),
+            ("result-pfield-lower-and-local-call-field-order-pr191", p3, 42),
+            ("record-field-diff-pair-rank-pr191", p4, 42),
+        ],
+        [
+            ("mixed-field-eq-mutated-before-call-refused-pr191", n1, (2, n1r[0][1] + neg_mixed_eq_mutated.index(b"walk_blocks(bc, @mutable f)"))),
+            ("mixed-field-eq-weak-guard-refused-pr191", n2, (2, n2r[0][1] + neg_mixed_eq_weak_guard.index(b"bad_loop(block_count, block_index + 1u64"))),
+            ("cond-const-upper-call-violated-refused-pr191", n3, (2, n3r[0][1] + neg_cond_const_call.index(b"scan_bits(65u64, true)"))),
+            ("cond-const-upper-unguarded-body-refused-pr191", n4, (2, n4r[0][1] + neg_cond_const_unguarded.index(b"- ac"))),
+            ("result-pfield-lower-decrement-refused-pr191", n5, (2, n5r[0][1] + neg_result_pfield_lower.index(b"ensures result.tail >= st.tail"))),
+            ("rec-field-diff-pair-unbounded-refused-pr191", n6, (1, n6r[0][1] + neg_rec_field_diff_pair.index(b"machine bad_merge"))),
+        ],
+    )
 
 
 
@@ -43797,6 +44158,9 @@ if __name__ == "__main__":
     b1_pr190_pos, b1_pr190_neg = fixed_array_len_transition_guard_match_move_and_signed_field_pr190_cases()
     programs.extend(b1_pr190_pos)
     refusals.extend(b1_pr190_neg)
+    mf_pr191_pos, mf_pr191_neg = mixed_field_eq_cond_const_result_pfield_lower_and_rec_diff_rank_pr191_cases()
+    programs.extend(mf_pr191_pos)
+    refusals.extend(mf_pr191_neg)
     run_cases(__doc__, programs, refusals)
 
 
