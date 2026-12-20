@@ -793,6 +793,8 @@ public data CanonicalPublishScratch {
     decl_start: [u64; CANONICAL_MAX_MACHINES];
     decl_end: [u64; CANONICAL_MAX_MACHINES];
     ref_origin_cache: [ReferenceOriginList; CANONICAL_MAX_MACHINES];
+    bfs_visited: [bool; CANONICAL_MAX_MACHINES];
+    bfs_queue: [u64; CANONICAL_MAX_MACHINES];
     semantic_bytes: [u8; CANONICAL_MAX_SEMANTIC_BYTES];
     meta_bytes: [u8; CANONICAL_MAX_META_BYTES];
     evidence_bytes: [u8; CANONICAL_MAX_EVIDENCE_BYTES];
