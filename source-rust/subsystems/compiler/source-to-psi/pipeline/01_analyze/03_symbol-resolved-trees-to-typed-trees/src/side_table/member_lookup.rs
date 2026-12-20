@@ -815,7 +815,7 @@ impl<'input> SideTableTyper<'input> {
                 None,
                 Some(receiver),
                 argument_handles,
-                Vec::new(),
+                &mut Vec::new(),
                 span,
             );
         }
