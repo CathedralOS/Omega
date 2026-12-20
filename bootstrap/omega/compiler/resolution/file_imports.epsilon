@@ -236,8 +236,20 @@ machine OmegaScalarCompiler::file_declaration_boundary(@mutable self, unit: i32,
     machine product() {
         transition self.parser.sources.unit_included(unit) {
             1 -> pooled(unit + past)
+            _ -> absent()
+        }
+    }
+    // Both boundaries of an unparsed file must remain empty until the
+    // next declaration pass. Never read stale counters from another Build.
+    machine absent() {
+        transition self.build.checking_scope {
+            1 -> request()
             _ -> 0
         }
+    }
+    machine request() {
+        self.enqueue_demanded_unit(unit, self.parser.build_file_count);
+        return 0;
     }
     machine pooled(index: i32) {
         transition kind {

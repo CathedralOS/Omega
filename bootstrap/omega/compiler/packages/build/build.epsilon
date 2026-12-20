@@ -46,6 +46,20 @@ data GroundProductProvider {
     implementation: OmegaRelativeSpan;
 }
 
+// Diagnostics and obligations that can outlive one Build. Intermediate
+// declaration lookups cannot publish them into the next pass.
+data GroundBuildCheckpoint {
+    external: OmegaRelativeSpan;
+    formations: i32;
+    status: OmegaScalarCompilationStatus;
+    tag: i32;
+    space: i32;
+    code: i32;
+    coordinate: i32;
+    limit: i32;
+    requested: i32;
+}
+
 // One fully evaluated ground Build. Its Product operands keep their authored
 // source sites until the Product resolver supplies the declaration identities.
 // Unsupported statements cannot produce a partial set of choices.
@@ -59,6 +73,7 @@ data ConstructionBuildResult {
     // A selected successor remains valid after parser storage is reused.
     successor: OmegaRelativeSpan;
     checking_scope: i32;
+    checkpoint: GroundBuildCheckpoint;
     scope: OmegaBuildScope;
     product_parse_failed: i32;
     // Indexed by the current Build's checked Product implementation rows.
@@ -718,7 +733,7 @@ machine OmegaScalarCompiler::check_build_scope(@mutable self, source: @[u8], con
     self.build.join_test_operands = 1;
     self.build.scope = validation;
     self.build.stage_unit = config;
-    let result: i32 = self.check_ground_application_demanded(source, config, application, target);
+    let result: i32 = self.resolve_build_scope(source, config, application, target);
     self.build.join_test_operands = 0;
     self.build.checking_scope = 0;
     // Sparse file boundaries are meaningful only with this demand set.
@@ -727,8 +742,45 @@ machine OmegaScalarCompiler::check_build_scope(@mutable self, source: @[u8], con
     return result;
 }
 
+// Resolve a growing set of Product declarations before issuing any
+// registrations. Every further pass has at least one new file to parse.
+machine OmegaScalarCompiler::resolve_build_scope(@mutable self, source: @[u8], config: i32,
+    application: i32, target: i32) -> i32 {
+    self.build.checkpoint.external = self.build.external_test_trait;
+    self.build.checkpoint.formations = self.dependency_reach.formation_count;
+    self.build.checkpoint.status = self.status;
+    self.build.checkpoint.tag = self.outcome_tag;
+    self.build.checkpoint.space = self.outcome_space;
+    self.build.checkpoint.code = self.outcome_code;
+    self.build.checkpoint.coordinate = self.outcome_coordinate;
+    self.build.checkpoint.limit = self.outcome_limit;
+    self.build.checkpoint.requested = self.outcome_requested;
+    transition true { true -> attempt(0) }
+    machine attempt(resume: i32) {
+        self.parser.build_file_count = 0;
+        let ok: i32 = self.check_ground_application_demanded(source, config, application, target, resume);
+        transition (self.parser.build_file_count > 0) &&
+            (self.construction.demand_head < self.construction.demand_tail) {
+            true -> expand(self.build.checkpoint)
+            _ -> ok
+        }
+    }
+    machine expand(previous: GroundBuildCheckpoint) {
+        self.build.external_test_trait = previous.external;
+        self.dependency_reach.formation_count = previous.formations;
+        self.status = previous.status;
+        self.outcome_tag = previous.tag;
+        self.outcome_space = previous.space;
+        self.outcome_code = previous.code;
+        self.outcome_coordinate = previous.coordinate;
+        self.outcome_limit = previous.limit;
+        self.outcome_requested = previous.requested;
+        transition true { true -> attempt(1) }
+    }
+}
+
 machine OmegaScalarCompiler::check_ground_application_demanded(@mutable self, source: @[u8], config: i32,
-    application: i32, selected_target: i32) -> i32 {
+    application: i32, selected_target: i32, resume: i32) -> i32 {
     // This Build parses its own Product prefix. Neither the per-file syntax
     // nor the declaration buckets from a prior compilation describe it.
     self.construction.active = 0;
@@ -784,7 +836,17 @@ machine OmegaScalarCompiler::check_ground_application_demanded(@mutable self, so
     }
     machine products(package: i32) {
         self.build.product_subject_package = package;
-        let preflight: OmegaUnitPreflight = self.discover_build_demand(source, config);
+        transition resume {
+            1 -> expand()
+            _ -> parse_products(self.discover_build_demand(source, config))
+        }
+    }
+    machine expand() {
+        let preflight: OmegaUnitPreflight = self.expand_demanded_units(source, config);
+        self.parser.reset_syntax();
+        transition true { true -> parse_products(preflight) }
+    }
+    machine parse_products(preflight: OmegaUnitPreflight) {
         self.parse_validated_products(source, preflight);
         transition self.parser.status {
             OmegaParserStatus::Complete -> scope(self.parser.machine_count, self.parser.use_count, self.parser.root_count, preflight)
@@ -873,7 +935,8 @@ machine OmegaScalarCompiler::check_ground_application_demanded(@mutable self, so
         transition true { true -> reset_choices(entry, target + 1) }
     }
     machine activate(entry: i32) {
-        transition (entry >= 0) && (self.run_build_body(source, self.parser.sources.units[config].package, entry, 1) == 1) &&
+        transition (self.construction.demand_head == self.construction.demand_tail) && (entry >= 0) &&
+            (self.run_build_body(source, self.parser.sources.units[config].package, entry, 1) == 1) &&
             (self.build.name.end > 0) {
             true -> role()
             _ -> 0
