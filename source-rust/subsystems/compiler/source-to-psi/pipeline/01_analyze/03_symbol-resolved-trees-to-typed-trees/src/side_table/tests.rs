@@ -5152,6 +5152,84 @@ fn boundary_slot_view_consts_inherited_calls_and_runtime_record_refusal_twins() 
 }
 
 #[test]
+fn contextual_boolean_literals_use_the_destination_width() {
+    for (source, width) in [
+        ("machine ready() -> bool24 { true }", 24),
+        (
+            "machine ready() -> bool1 { let flag: bool1 = false; flag }",
+            1,
+        ),
+        (
+            "machine take(flag: bool8) -> bool8 { flag } machine go() -> bool8 { take(true) }",
+            8,
+        ),
+        (
+            "data Packet { flag: bool257; } machine make() -> Packet { Packet { flag: true } }",
+            257,
+        ),
+    ] {
+        let program = parse_resolve_and_type(source);
+        assert!(
+            program.is_ok(),
+            "{source}: {:?}",
+            program.typing_diagnostics()
+        );
+        let literal = program
+            .ast
+            .expressions
+            .iter_expressions()
+            .find_map(|(handle, node)| matches!(node, ExpressionNode::Boolean(_)).then_some(handle))
+            .unwrap();
+        let ty = program.expression_type(literal).unwrap();
+        assert_eq!(
+            program.typed.type_pool.row(ty).unwrap().boolean_width(),
+            Some(width),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn contextual_boolean_logic_preserves_stored_operand_widths() {
+    let logic =
+        parse_resolve_and_type("machine combine(a: bool1, b: bool8) -> bool24 { !a || b && a }");
+    assert!(logic.is_ok(), "{:?}", logic.typing_diagnostics());
+    let width = |handle| {
+        logic
+            .expression_type(handle)
+            .and_then(|ty| logic.typed.type_pool.row(ty)?.boolean_width())
+    };
+    let operands: Vec<_> = logic
+        .ast
+        .expressions
+        .iter_expressions()
+        .filter(|(_, node)| matches!(node, ExpressionNode::Name { .. }))
+        .map(|(handle, _)| width(handle))
+        .collect();
+    assert_eq!(operands, [Some(1), Some(8), Some(1)]);
+    let (result, _) = logic.ast.expressions.iter_expressions().last().unwrap();
+    assert_eq!(width(result), Some(24));
+    let guard = parse_resolve_and_type(
+        "machine choose(flag: bool8) -> u8 { transition { flag -> 1u8, _ -> 0u8 } }",
+    );
+    assert!(guard.is_ok(), "{:?}", guard.typing_diagnostics());
+}
+
+#[test]
+fn contextual_boolean_truth_does_not_convert_integers_or_stored_values() {
+    for source in [
+        "machine bad() -> u8 { true }",
+        "machine choose(flag: u8) -> u8 { transition { flag -> 1u8, _ -> 0u8 } }",
+        "machine bad(flag: bool1) -> bool8 { flag }",
+        "machine fetch() -> bool1 { true } machine bad() -> bool8 { fetch() }",
+    ] {
+        let program = parse_resolve_and_type(source);
+        assert!(program.resolved.is_ok(), "{source}");
+        assert!(!program.typed.is_ok(), "{source}");
+    }
+}
+
+#[test]
 fn closed_boolean_spellings_share_a_width_but_not_the_truth_row() {
     use syntax_trees::types::TypeReferenceNode;
 
