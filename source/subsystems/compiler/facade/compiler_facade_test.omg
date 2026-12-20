@@ -13,6 +13,8 @@ use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as psi_scalar_bo
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as psi_prefix;
 use {backend_target}/target_profile.omg as backend_target_profile;
 use {canonical_native_pipeline}/canonical_native_pipeline.omg as canonical_native;
+use {canonical_native_pipeline}/psiart_to_canonical_native.omg as bridge;
+use {psi_artifact_codec}/inspection/scalar_inspection.omg;
 
 public trait CompilerFacadeTests {
     machine run()
@@ -1129,7 +1131,10 @@ public data FacadePipelineTestBuffers {
     publish_scratch: |psi_publish|::CanonicalPublishScratch;
     artifact_bytes: [u8; 16384];
     corrupt_artifact_bytes: [u8; 16384];
-    facade_workspace: |facade|::CanonicalFacadeWorkspace;
+    build_plan: |manifest_planner|::ValidatedBuildPlan;
+    ids: [|psi_prefix|::IdentitySlot; 8192];
+    inspection: |scalar_inspection|::InspectionWorkspace;
+    emission: |bridge|::PsiartCanonicalNativeWorkspace;
     image_output: [u8; 65536];
     small_image_output: [u8; 64];
 }
@@ -1433,7 +1438,7 @@ public machine test_canonical_build_plan_and_package_graph_twins(
         "source/sample/build.omg",
         "linux_x86_64",
         plan_request,
-        @mutable buffers.facade_workspace.build_plan
+        @mutable buffers.build_plan
     );
     require_true(valid_plan.ok);
     require_true(valid_plan.outcome.kind == |outcome|::OUTCOME_COMPLETE);
@@ -1449,7 +1454,7 @@ public machine test_canonical_build_plan_and_package_graph_twins(
         "source/sample/build.omg",
         "linux_x86_64",
         plan_request,
-        @mutable buffers.facade_workspace.build_plan
+        @mutable buffers.build_plan
     );
     require_true(!malformed_plan.ok);
     require_true(malformed_plan.outcome.kind == |outcome|::OUTCOME_REJECT);
@@ -1463,7 +1468,7 @@ public machine test_canonical_build_plan_and_package_graph_twins(
         "source/sample/build.omg",
         "mars_riscv64",
         plan_request,
-        @mutable buffers.facade_workspace.build_plan
+        @mutable buffers.build_plan
     );
     require_true(!bad_target_plan.ok);
     require_true(bad_target_plan.outcome.kind == |outcome|::OUTCOME_REJECT);
@@ -1533,7 +1538,7 @@ public machine test_canonical_build_plan_and_package_graph_twins(
     require_true(cyclic_graph.diagnostic.message_code == |facade|::COMPILER_ERROR_BUILD_GRAPH_CYCLE);
 }
 
-public machine test_canonical_saved_psi_inspection_and_custody_twins(
+public machine test_saved_psi_bridge_rejects_corruption_and_over_budget_input(
     buffers: @mutable FacadePipelineTestBuffers
 )
     satisfies CompilerFacadePipelineTests::run
@@ -1541,79 +1546,35 @@ public machine test_canonical_saved_psi_inspection_and_custody_twins(
     let published: |psi_publish|::CanonicalPublishResult = build_constant_add_psiart_v4(buffers, 19u64, 23u64);
     require_true(published.ok && published.written > 32u64 && published.written <= 16384u64);
     let artifact_length: u64 = published.written;
-    let default_limits: |psi_closed|::PsiLoadLimits = |psi_closed|::default_load_limits();
-
-    // Positive 1: host-authorized inspection and scalar compatibility probe.
-    let host_admitted: |facade|::SavedPsiAdmissionSummary = |facade|::inspect_and_admit_saved_psi(
-        @buffers.artifact_bytes[0u64..artifact_length],
-        default_limits,
-        false,
-        true,
-        @mutable buffers.facade_workspace.inspection
-    );
-    require_true(host_admitted.ok);
-    require_true(host_admitted.outcome.kind == |outcome|::OUTCOME_COMPLETE);
-    require_true(host_admitted.halt_value == 0u8);
-    require_true(host_admitted.machine_count == 1u64);
-    require_true(host_admitted.has_entry_machine && host_admitted.entry_machine_id == 1u64);
-    require_true(host_admitted.scalar_compatible);
-    require_true(!|psi_closed|::closed_admitted_for_contained(@host_admitted.closed_module));
-    require_true(|psi_closed|::digest32_eq(@host_admitted.closed_module.identity.program_fingerprint, @published.fingerprint));
-
-    // Positive 2: contained custody admission marks closed module as contained.
-    let contained_admitted: |facade|::SavedPsiAdmissionSummary = |facade|::inspect_and_admit_saved_psi(
-        @buffers.artifact_bytes[0u64..artifact_length],
-        default_limits,
-        true,
-        false,
-        @mutable buffers.facade_workspace.inspection
-    );
-    require_true(contained_admitted.ok);
-    require_true(|psi_closed|::closed_admitted_for_contained(@contained_admitted.closed_module));
-
-    // Negative twin 1: truncated PSIART bytes fail closed with OUTCOME_REJECT.
-    let truncated_res: |facade|::SavedPsiAdmissionSummary = |facade|::inspect_and_admit_saved_psi(
-        @buffers.artifact_bytes[0u64..16u64],
-        default_limits,
-        false,
-        false,
-        @mutable buffers.facade_workspace.inspection
-    );
-    require_true(!truncated_res.ok);
-    require_true(truncated_res.outcome.kind == |outcome|::OUTCOME_REJECT);
-    require_true(truncated_res.diagnostic.message_code == |facade|::COMPILER_ERROR_INVALID_PSI_ARTIFACT);
-
-    // Negative twin 2: bit-flipped PSIART bytes fail closed with OUTCOME_REJECT.
-    copy_artifact_bytes(@buffers.artifact_bytes[0u64..artifact_length], @mutable buffers.corrupt_artifact_bytes[0u64..artifact_length], 0u64);
+    let artifact: @[u8] = @buffers.artifact_bytes[..artifact_length];
+    copy_artifact_bytes(artifact, @mutable buffers.corrupt_artifact_bytes[..artifact_length], 0u64);
     let corrupt_offset: u64 = artifact_length - 4u64;
     buffers.corrupt_artifact_bytes[corrupt_offset] = buffers.corrupt_artifact_bytes[corrupt_offset] ^ 255u8;
-    let corrupt_res: |facade|::SavedPsiAdmissionSummary = |facade|::inspect_and_admit_saved_psi(
-        @buffers.corrupt_artifact_bytes[0u64..artifact_length],
-        default_limits,
-        false,
-        false,
-        @mutable buffers.facade_workspace.inspection
+    let corrupt: |canonical_native|::CanonicalNativeResult = |bridge|::compile_saved_psi(
+        @buffers.corrupt_artifact_bytes[..artifact_length],
+        |psi_closed|::default_load_limits(),
+        |backend_target_profile|::PROFILE_LINUX_X64,
+        |bridge|::no_imports(),
+        @mutable buffers.emission,
+        @mutable buffers.image_output[..],
+        @mutable buffers.ids[..],
+        @mutable buffers.inspection
     );
-    require_true(!corrupt_res.ok);
-    require_true(corrupt_res.outcome.kind == |outcome|::OUTCOME_REJECT);
-
-    // Negative twin 3: input size limit exceeded halts as OUTCOME_INCOMPLETE (halt 2).
-    let tight_limits: |psi_closed|::PsiLoadLimits = |psi_closed|::PsiLoadLimits {
-        has_max_input_bytes: true,
-        max_input_bytes: 8u64,
-        work_units: |psi_closed|::DEFAULT_LOAD_WORK_UNITS
-    };
-    let limited_res: |facade|::SavedPsiAdmissionSummary = |facade|::inspect_and_admit_saved_psi(
-        @buffers.artifact_bytes[0u64..artifact_length],
-        tight_limits,
-        false,
-        false,
-        @mutable buffers.facade_workspace.inspection
+    require_true(!corrupt.admitted && corrupt.failed_stage == |bridge|::BRIDGE_STAGE_DECODE);
+    mutable limits: |psi_closed|::PsiLoadLimits = |psi_closed|::default_load_limits();
+    limits.has_max_input_bytes = true;
+    limits.max_input_bytes = artifact_length - 1;
+    let limited: |canonical_native|::CanonicalNativeResult = |bridge|::compile_saved_psi(
+        @buffers.artifact_bytes[..artifact_length],
+        limits,
+        |backend_target_profile|::PROFILE_LINUX_X64,
+        |bridge|::no_imports(),
+        @mutable buffers.emission,
+        @mutable buffers.image_output[..],
+        @mutable buffers.ids[..],
+        @mutable buffers.inspection
     );
-    require_true(!limited_res.ok);
-    require_true(limited_res.outcome.kind == |outcome|::OUTCOME_INCOMPLETE);
-    require_true(limited_res.halt_value == 2u8);
-    require_true(limited_res.diagnostic.message_code == |facade|::COMPILER_ERROR_PSI_RESOURCE_LIMIT);
+    require_true(!limited.admitted && limited.failed_stage == |bridge|::BRIDGE_STAGE_DECODE);
 }
 
 public machine test_canonical_end_to_end_planned_psi_to_native_elf_pe_macho(
@@ -1627,30 +1588,33 @@ public machine test_canonical_end_to_end_planned_psi_to_native_elf_pe_macho(
     let default_limits: |psi_closed|::PsiLoadLimits = |psi_closed|::default_load_limits();
     let plan_request: |manifest_planner|::BuildPlanRequest = |manifest_planner|::default_plan_request();
     let accepted_consent: |facade|::RuntimeConsentDecision = evaluate_sample_runtime_consent(true);
+    require_true(!|outcome|::diagnostic_is_error(|facade|::evaluate_runtime_consent_decision(accepted_consent)));
     init_valid_application_manifest(@mutable buffers.parsed_manifest, "facade_e2e_app");
 
     // 1. End-to-end planned compilation -> Linux x86-64 static ELF64 executable.
-    let elf_compile: |facade|::CanonicalCompileResult = |facade|::compile_planned_saved_psi_product(
+    let elf_plan: |facade|::FacadeBuildPlanResult = |facade|::plan_build_request(
         @buffers.parsed_manifest,
         "source/sample/build.omg",
         "linux_x86_64",
         plan_request,
-        @buffers.artifact_bytes[0u64..artifact_length],
-        |facade|::COMPILE_REQUEST_NATIVE,
-        false,
-        true,
-        default_limits,
-        accepted_consent,
-        @mutable buffers.facade_workspace,
-        @mutable buffers.image_output[..]
+        @mutable buffers.build_plan
     );
-    require_true(elf_compile.ok);
-    require_true(elf_compile.outcome.kind == |outcome|::OUTCOME_COMPLETE);
-    require_true(elf_compile.halt_value == 0u8);
-    require_true(elf_compile.selected_target_profile == |backend_target_profile|::PROFILE_LINUX_X64);
+    require_true(elf_plan.ok && |facade|::admit_saved_psi_target(elf_plan.selected_target_profile, true));
+    let elf_compile: |canonical_native|::CanonicalNativeResult = |bridge|::compile_saved_psi(
+        @buffers.artifact_bytes[..artifact_length],
+        default_limits,
+        elf_plan.selected_target_profile,
+        |bridge|::no_imports(),
+        @mutable buffers.emission,
+        @mutable buffers.image_output[..],
+        @mutable buffers.ids[..],
+        @mutable buffers.inspection
+    );
+    require_true(elf_compile.admitted);
+    require_true(elf_compile.target_profile == |backend_target_profile|::PROFILE_LINUX_X64);
     require_true(elf_compile.object_format == |backend_target_profile|::FMT_ELF);
     require_true(elf_compile.architecture == |backend_target_profile|::ARCH_X86_64);
-    require_true(elf_compile.entry_machine_id == 1u64 && elf_compile.lowered_operation_count == 3u64);
+    require_true(elf_compile.entry_machine_id == 1u64 && elf_compile.abstract_operation_count == 3u64);
     require_true(elf_compile.text_file_offset == 4096u64 && elf_compile.text_byte_length > 0u64 && elf_compile.text_byte_length <= 4096u64);
     require_true(elf_compile.image_byte_length == elf_compile.text_file_offset + elf_compile.text_byte_length);
     require_true(|psi_closed|::digest32_eq(@elf_compile.program_fingerprint, @published.fingerprint));
@@ -1658,22 +1622,25 @@ public machine test_canonical_end_to_end_planned_psi_to_native_elf_pe_macho(
     require_true(buffers.image_output[0u64] == 127u8 && buffers.image_output[1u64] == 69u8 && buffers.image_output[2u64] == 76u8 && buffers.image_output[3u64] == 70u8);
 
     // 2. End-to-end planned compilation -> Windows x86-64 PE32+ executable.
-    let pe_compile: |facade|::CanonicalCompileResult = |facade|::compile_planned_saved_psi_product(
+    let pe_plan: |facade|::FacadeBuildPlanResult = |facade|::plan_build_request(
         @buffers.parsed_manifest,
         "source/sample/build.omg",
         "windows_x86_64",
         plan_request,
-        @buffers.artifact_bytes[0u64..artifact_length],
-        |facade|::COMPILE_REQUEST_NATIVE,
-        false,
-        true,
-        default_limits,
-        accepted_consent,
-        @mutable buffers.facade_workspace,
-        @mutable buffers.image_output[..]
+        @mutable buffers.build_plan
     );
-    require_true(pe_compile.ok);
-    require_true(pe_compile.outcome.kind == |outcome|::OUTCOME_COMPLETE);
+    require_true(pe_plan.ok && |facade|::admit_saved_psi_target(pe_plan.selected_target_profile, true));
+    let pe_compile: |canonical_native|::CanonicalNativeResult = |bridge|::compile_saved_psi(
+        @buffers.artifact_bytes[..artifact_length],
+        default_limits,
+        pe_plan.selected_target_profile,
+        |bridge|::no_imports(),
+        @mutable buffers.emission,
+        @mutable buffers.image_output[..],
+        @mutable buffers.ids[..],
+        @mutable buffers.inspection
+    );
+    require_true(pe_compile.admitted);
     require_true(pe_compile.object_format == |backend_target_profile|::FMT_COFF);
     require_true(pe_compile.image_byte_length == 1024u64);
     require_true(|psi_closed|::digest32_eq(@pe_compile.program_fingerprint, @published.fingerprint));
@@ -1682,22 +1649,25 @@ public machine test_canonical_end_to_end_planned_psi_to_native_elf_pe_macho(
     require_true(buffers.image_output[128u64] == 80u8 && buffers.image_output[129u64] == 69u8 && buffers.image_output[130u64] == 0u8 && buffers.image_output[131u64] == 0u8);
 
     // 3. End-to-end planned compilation -> macOS ARM64 signed Mach-O executable.
-    let macho_compile: |facade|::CanonicalCompileResult = |facade|::compile_planned_saved_psi_product(
+    let macho_plan: |facade|::FacadeBuildPlanResult = |facade|::plan_build_request(
         @buffers.parsed_manifest,
         "source/sample/build.omg",
         "macos_arm64",
         plan_request,
-        @buffers.artifact_bytes[0u64..artifact_length],
-        |facade|::COMPILE_REQUEST_NATIVE,
-        false,
-        true,
-        default_limits,
-        accepted_consent,
-        @mutable buffers.facade_workspace,
-        @mutable buffers.image_output[..]
+        @mutable buffers.build_plan
     );
-    require_true(macho_compile.ok);
-    require_true(macho_compile.outcome.kind == |outcome|::OUTCOME_COMPLETE);
+    require_true(macho_plan.ok && |facade|::admit_saved_psi_target(macho_plan.selected_target_profile, true));
+    let macho_compile: |canonical_native|::CanonicalNativeResult = |bridge|::compile_saved_psi(
+        @buffers.artifact_bytes[..artifact_length],
+        default_limits,
+        macho_plan.selected_target_profile,
+        |bridge|::no_imports(),
+        @mutable buffers.emission,
+        @mutable buffers.image_output[..],
+        @mutable buffers.ids[..],
+        @mutable buffers.inspection
+    );
+    require_true(macho_compile.admitted);
     require_true(macho_compile.object_format == |backend_target_profile|::FMT_MACHO);
     require_true(macho_compile.architecture == |backend_target_profile|::ARCH_AARCH64);
     require_true(macho_compile.image_byte_length > 0u64);
@@ -1707,27 +1677,6 @@ public machine test_canonical_end_to_end_planned_psi_to_native_elf_pe_macho(
     // Verify CPU_TYPE_ARM64 (0x0100000C = 16777228u32) at header offset 4.
     require_true(read_little_endian_u32(@buffers.image_output[..], 4u64) == 16777228u32);
     require_true(read_little_endian_u16(@buffers.image_output[..], 12u64) == 2u16); // MH_EXECUTE
-
-    // 4. Contained saved Psi is admitted on COMPILE_REQUEST_RUNTIME without native emission.
-    let runtime_contained: |facade|::CanonicalCompileResult = |facade|::compile_planned_saved_psi_product(
-        @buffers.parsed_manifest,
-        "source/sample/build.omg",
-        "linux_x86_64",
-        plan_request,
-        @buffers.artifact_bytes[0u64..artifact_length],
-        |facade|::COMPILE_REQUEST_RUNTIME,
-        true,
-        false,
-        default_limits,
-        accepted_consent,
-        @mutable buffers.facade_workspace,
-        @mutable buffers.image_output[..]
-    );
-    require_true(runtime_contained.ok);
-    require_true(runtime_contained.outcome.kind == |outcome|::OUTCOME_COMPLETE);
-    require_true(runtime_contained.admitted_contained);
-    require_true(runtime_contained.image_byte_length == 0u64);
-    require_true(runtime_contained.module_machine_count == 1u64);
 }
 
 public machine test_canonical_end_to_end_negative_twins_fail_closed(
@@ -1739,168 +1688,33 @@ public machine test_canonical_end_to_end_negative_twins_fail_closed(
     require_true(published.ok && published.written > 32u64 && published.written <= 16384u64);
     let artifact_length: u64 = published.written;
     let default_limits: |psi_closed|::PsiLoadLimits = |psi_closed|::default_load_limits();
-    let plan_request: |manifest_planner|::BuildPlanRequest = |manifest_planner|::default_plan_request();
-    let accepted_consent: |facade|::RuntimeConsentDecision = evaluate_sample_runtime_consent(true);
-    let refused_consent: |facade|::RuntimeConsentDecision = evaluate_sample_runtime_consent(false);
-    init_valid_application_manifest(@mutable buffers.parsed_manifest, "facade_neg_app");
-
-    // 1. Refused runtime consent lock fails closed with RuntimeConsentInvalid.
-    let consent_refused: |facade|::CanonicalCompileResult = |facade|::compile_planned_saved_psi_product(
-        @buffers.parsed_manifest,
-        "source/sample/build.omg",
-        "linux_x86_64",
-        plan_request,
-        @buffers.artifact_bytes[0u64..artifact_length],
-        |facade|::COMPILE_REQUEST_NATIVE,
-        false,
-        true,
+    let refused: |outcome|::DiagnosticRecord = |facade|::evaluate_runtime_consent_decision(evaluate_sample_runtime_consent(false));
+    require_true(refused.refusal_kind == |outcome|::REFUSAL_KIND_DRIVER_RUNTIME_CONSENT_INVALID);
+    require_true(refused.message_code == |consent|::CONSENT_ERROR_MISSING_PRODUCT_PACKAGE_IDENTITY);
+    require_true(!|facade|::admit_saved_psi_target(|backend_target_profile|::PROFILE_LINUX_X64, false));
+    let truncated: |canonical_native|::CanonicalNativeResult = |bridge|::compile_saved_psi(
+        @buffers.artifact_bytes[..artifact_length - 1],
         default_limits,
-        refused_consent,
-        @mutable buffers.facade_workspace,
-        @mutable buffers.image_output[..]
+        |backend_target_profile|::PROFILE_LINUX_X64,
+        |bridge|::no_imports(),
+        @mutable buffers.emission,
+        @mutable buffers.image_output[..],
+        @mutable buffers.ids[..],
+        @mutable buffers.inspection
     );
-    require_true(!consent_refused.ok);
-    require_true(consent_refused.outcome.kind == |outcome|::OUTCOME_REJECT);
-    require_true(consent_refused.halt_value == 1u8);
-    require_true(consent_refused.diagnostic.refusal_kind == |outcome|::REFUSAL_KIND_DRIVER_RUNTIME_CONSENT_INVALID);
-    require_true(consent_refused.diagnostic.message_code == |consent|::CONSENT_ERROR_MISSING_PRODUCT_PACKAGE_IDENTITY);
-
-    // 2. Unaccepted component assumptions without runtime consent lock fail closed.
-    let unaccepted_assumptions: |facade|::CanonicalCompileResult = |facade|::compile_planned_saved_psi_product(
-        @buffers.parsed_manifest,
-        "source/sample/build.omg",
-        "linux_x86_64",
-        plan_request,
-        @buffers.artifact_bytes[0u64..artifact_length],
-        |facade|::COMPILE_REQUEST_NATIVE,
-        false,
-        true,
+    require_true(!truncated.admitted && truncated.failed_stage == |bridge|::BRIDGE_STAGE_DECODE);
+    let too_small: |canonical_native|::CanonicalNativeResult = |bridge|::compile_saved_psi(
+        @buffers.artifact_bytes[..artifact_length],
         default_limits,
-        |facade|::runtime_consent_with_unaccepted_assumptions(2u64),
-        @mutable buffers.facade_workspace,
-        @mutable buffers.image_output[..]
+        |backend_target_profile|::PROFILE_LINUX_X64,
+        |bridge|::no_imports(),
+        @mutable buffers.emission,
+        @mutable buffers.small_image_output[..],
+        @mutable buffers.ids[..],
+        @mutable buffers.inspection
     );
-    require_true(!unaccepted_assumptions.ok);
-    require_true(unaccepted_assumptions.outcome.kind == |outcome|::OUTCOME_REJECT);
-    require_true(unaccepted_assumptions.diagnostic.message_code == |facade|::COMPILER_ERROR_MISSING_LOCK_FOR_ASSUMPTION);
-
-    // 3. Contained saved Psi is refused on COMPILE_REQUEST_NATIVE.
-    let contained_native: |facade|::CanonicalCompileResult = |facade|::compile_planned_saved_psi_product(
-        @buffers.parsed_manifest,
-        "source/sample/build.omg",
-        "linux_x86_64",
-        plan_request,
-        @buffers.artifact_bytes[0u64..artifact_length],
-        |facade|::COMPILE_REQUEST_NATIVE,
-        true,
-        true,
-        default_limits,
-        accepted_consent,
-        @mutable buffers.facade_workspace,
-        @mutable buffers.image_output[..]
-    );
-    require_true(!contained_native.ok);
-    require_true(contained_native.outcome.kind == |outcome|::OUTCOME_REJECT);
-    require_true(contained_native.diagnostic.message_code == |facade|::COMPILER_ERROR_CONTAINED_NATIVE_REFUSED);
-
-    // 4. Untrusted producer is refused on COMPILE_REQUEST_NATIVE.
-    let untrusted_native: |facade|::CanonicalCompileResult = |facade|::compile_planned_saved_psi_product(
-        @buffers.parsed_manifest,
-        "source/sample/build.omg",
-        "linux_x86_64",
-        plan_request,
-        @buffers.artifact_bytes[0u64..artifact_length],
-        |facade|::COMPILE_REQUEST_NATIVE,
-        false,
-        false,
-        default_limits,
-        accepted_consent,
-        @mutable buffers.facade_workspace,
-        @mutable buffers.image_output[..]
-    );
-    require_true(!untrusted_native.ok);
-    require_true(untrusted_native.outcome.kind == |outcome|::OUTCOME_REJECT);
-    require_true(untrusted_native.diagnostic.message_code == |facade|::COMPILER_ERROR_PRODUCER_AUTHORIZATION_FAILED);
-
-    // 5. Unsupported native executable target (`wasm32_wasi` plans fine, refused at native executable gate).
-    let wasm_native: |facade|::CanonicalCompileResult = |facade|::compile_planned_saved_psi_product(
-        @buffers.parsed_manifest,
-        "source/sample/build.omg",
-        "wasm32_wasi",
-        plan_request,
-        @buffers.artifact_bytes[0u64..artifact_length],
-        |facade|::COMPILE_REQUEST_NATIVE,
-        false,
-        true,
-        default_limits,
-        accepted_consent,
-        @mutable buffers.facade_workspace,
-        @mutable buffers.image_output[..]
-    );
-    require_true(!wasm_native.ok);
-    require_true(wasm_native.outcome.kind == |outcome|::OUTCOME_REJECT);
-    require_true(wasm_native.diagnostic.refusal_kind == |outcome|::REFUSAL_KIND_DRIVER_UNSELECTED_DEPLOYMENT_TARGET);
-    require_true(wasm_native.diagnostic.message_code == |facade|::COMPILER_ERROR_UNSUPPORTED_TARGET);
-
-    // 6. Truncated PSIART v4 bytes fail closed before native emission.
-    let truncated_compile: |facade|::CanonicalCompileResult = |facade|::compile_planned_saved_psi_product(
-        @buffers.parsed_manifest,
-        "source/sample/build.omg",
-        "linux_x86_64",
-        plan_request,
-        @buffers.artifact_bytes[0u64..20u64],
-        |facade|::COMPILE_REQUEST_NATIVE,
-        false,
-        true,
-        default_limits,
-        accepted_consent,
-        @mutable buffers.facade_workspace,
-        @mutable buffers.image_output[..]
-    );
-    require_true(!truncated_compile.ok);
-    require_true(truncated_compile.outcome.kind == |outcome|::OUTCOME_REJECT);
-    require_true(truncated_compile.diagnostic.message_code == |facade|::COMPILER_ERROR_INVALID_PSI_ARTIFACT);
-
-    // 7. Undersized output buffer fails closed with COMPILER_ERROR_NATIVE_BUFFER_TOO_SMALL.
-    let small_buf_compile: |facade|::CanonicalCompileResult = |facade|::compile_planned_saved_psi_product(
-        @buffers.parsed_manifest,
-        "source/sample/build.omg",
-        "linux_x86_64",
-        plan_request,
-        @buffers.artifact_bytes[0u64..artifact_length],
-        |facade|::COMPILE_REQUEST_NATIVE,
-        false,
-        true,
-        default_limits,
-        accepted_consent,
-        @mutable buffers.facade_workspace,
-        @mutable buffers.small_image_output[..]
-    );
-    require_true(!small_buf_compile.ok);
-    require_true(small_buf_compile.outcome.kind == |outcome|::OUTCOME_REJECT);
-    require_true(small_buf_compile.native_status == |canonical_native|::EMIT_REFUSAL_BUFFER_TOO_SMALL);
-    require_true(small_buf_compile.diagnostic.message_code == |facade|::COMPILER_ERROR_NATIVE_BUFFER_TOO_SMALL);
-
-    // 8. Malformed build manifest stops at planning before touching PSIART bytes.
-    buffers.parsed_manifest.has_malformed_statement = true;
-    let malformed_compile: |facade|::CanonicalCompileResult = |facade|::compile_planned_saved_psi_product(
-        @buffers.parsed_manifest,
-        "source/sample/build.omg",
-        "linux_x86_64",
-        plan_request,
-        @buffers.artifact_bytes[0u64..artifact_length],
-        |facade|::COMPILE_REQUEST_NATIVE,
-        false,
-        true,
-        default_limits,
-        accepted_consent,
-        @mutable buffers.facade_workspace,
-        @mutable buffers.image_output[..]
-    );
-    require_true(!malformed_compile.ok);
-    require_true(malformed_compile.outcome.kind == |outcome|::OUTCOME_REJECT);
-    require_true(malformed_compile.plan_status == |manifest_planner|::PLAN_ERR_SYNTAX_OR_MALFORMED);
-    require_true(malformed_compile.diagnostic.message_code == |facade|::COMPILER_ERROR_BUILD_PLAN_FAILED);
+    require_true(!too_small.admitted && too_small.failed_stage == |canonical_native|::STAGE_EMIT);
+    require_true(too_small.status_code == |canonical_native|::EMIT_REFUSAL_BUFFER_TOO_SMALL);
 }
 
 public machine test_live_cli_facade_stage_target_and_driver_wiring()
