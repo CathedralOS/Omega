@@ -304,3 +304,148 @@ fn wasi_streams_and_private_filesystem_respect_isolated_grants() {
     );
     assert!(free_grant.check(&free_fd_write, "Wasi::stdout").is_err());
 }
+
+#[test]
+fn scoped_virtual_memory_operations_are_admitted_without_ambient_grants() {
+    let mut identities = terminal_psi::TerminalIdentityTable::default().into_builder();
+    let requirement = identities.intern("OsPageMemory::op");
+    let foreign_leaf = |target: TargetProfile,
+                        candidate: ForeignLocatorCandidate,
+                        contract: [u8; 32],
+                        exercised: Option<&[Class]>| {
+        let locator = target::normalize_foreign_locator(candidate, target).unwrap();
+        let mechanism = NormalizedForeignTerminalMechanismIdentity::from_normalized_locator(
+            &locator,
+            BoundaryCallingPlanCommitment::from_digest(contract),
+        );
+        TerminalAuthorityClosureLeaf::new(
+            build_providers::plans::ServiceSchemaDigest::from_digest([1; 32]),
+            requirement,
+            requirement,
+            build_providers::plans::ProviderPlanDigest::from_digest([2; 32]),
+            mechanism.into(),
+            TerminalAuthorityClosureLeafOrigin::SelectedBoundary,
+            exercised
+                .map(|classes| TerminalAuthorityDisposition::from_classes(classes.iter().copied())),
+            None,
+        )
+        .unwrap()
+    };
+
+    for target in [TargetProfile::WindowsX64, TargetProfile::WindowsArm64] {
+        let grant = IsolatedExecutionGrant::captured_process(target, false, false);
+        for export in [b"VirtualAlloc".as_slice(), b"VirtualFree".as_slice()] {
+            let allowed = foreign_leaf(
+                target,
+                ForeignLocatorCandidate::PeByName {
+                    library: b"kernel32.dll".to_vec(),
+                    export: export.to_vec(),
+                },
+                [7; 32],
+                None,
+            );
+            grant.check(&allowed, "WindowsVirtualMemoryIo").unwrap();
+
+            // Ungranted exercised classes remain refused even for scoped virtual memory imports.
+            let ungranted_class = foreign_leaf(
+                target,
+                ForeignLocatorCandidate::PeByName {
+                    library: b"kernel32.dll".to_vec(),
+                    export: export.to_vec(),
+                },
+                [7; 32],
+                Some(&[Class::RootMemoryAccess]),
+            );
+            assert!(
+                grant
+                    .check(&ungranted_class, "WindowsVirtualMemoryIo")
+                    .is_err()
+            );
+        }
+        // Unscoped virtual memory operations (e.g. VirtualProtect) and wrong DLLs fail closed.
+        for (library, export) in [
+            (b"kernel32.dll".as_slice(), b"VirtualProtect".as_slice()),
+            (b"other.dll", b"VirtualAlloc"),
+        ] {
+            let rejected = foreign_leaf(
+                target,
+                ForeignLocatorCandidate::PeByName {
+                    library: library.to_vec(),
+                    export: export.to_vec(),
+                },
+                [7; 32],
+                None,
+            );
+            assert!(grant.check(&rejected, "WindowsVirtualMemoryIo").is_err());
+        }
+    }
+
+    for target in [TargetProfile::MacosArm64, TargetProfile::MacosX64] {
+        let grant = IsolatedExecutionGrant::captured_process(target, false, false);
+        for symbol in [b"_mmap".as_slice(), b"_munmap".as_slice()] {
+            let allowed = foreign_leaf(
+                target,
+                ForeignLocatorCandidate::MachODylibSymbol {
+                    install_name: b"/usr/lib/libSystem.B.dylib".to_vec(),
+                    symbol: symbol.to_vec(),
+                },
+                [8; 32],
+                None,
+            );
+            grant.check(&allowed, "DarwinVirtualMemoryIo").unwrap();
+        }
+        let mprotect = foreign_leaf(
+            target,
+            ForeignLocatorCandidate::MachODylibSymbol {
+                install_name: b"/usr/lib/libSystem.B.dylib".to_vec(),
+                symbol: b"_mprotect".to_vec(),
+            },
+            [8; 32],
+            None,
+        );
+        assert!(grant.check(&mprotect, "DarwinVirtualMemoryIo").is_err());
+    }
+
+    for (target, allowed_numbers, rejected_number) in [
+        (TargetProfile::LinuxX64, [9u32, 11], 10u32),
+        (TargetProfile::LinuxArm64, [222u32, 215], 226u32),
+    ] {
+        let grant = IsolatedExecutionGrant::captured_process(target, false, false);
+        for number in allowed_numbers {
+            let call = SyscallTerminalMechanismIdentity::new(
+                target,
+                number,
+                CheckedSyscallArgumentContractIdentity::from_digest([9; 32]),
+            );
+            let leaf = TerminalAuthorityClosureLeaf::new(
+                build_providers::plans::ServiceSchemaDigest::from_digest([1; 32]),
+                requirement,
+                requirement,
+                build_providers::plans::ProviderPlanDigest::from_digest([2; 32]),
+                call.into(),
+                TerminalAuthorityClosureLeafOrigin::SelectedBoundary,
+                None,
+                None,
+            )
+            .unwrap();
+            grant.check(&leaf, "LinuxVirtualMemoryIo").unwrap();
+        }
+        let mprotect_call = SyscallTerminalMechanismIdentity::new(
+            target,
+            rejected_number,
+            CheckedSyscallArgumentContractIdentity::from_digest([9; 32]),
+        );
+        let mprotect_leaf = TerminalAuthorityClosureLeaf::new(
+            build_providers::plans::ServiceSchemaDigest::from_digest([1; 32]),
+            requirement,
+            requirement,
+            build_providers::plans::ProviderPlanDigest::from_digest([2; 32]),
+            mprotect_call.into(),
+            TerminalAuthorityClosureLeafOrigin::SelectedBoundary,
+            None,
+            None,
+        )
+        .unwrap();
+        assert!(grant.check(&mprotect_leaf, "LinuxVirtualMemoryIo").is_err());
+    }
+}

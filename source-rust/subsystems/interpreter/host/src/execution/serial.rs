@@ -433,7 +433,7 @@ impl Projection {
 fn resolution(exit: bool, fact: u8, target: u64) -> bool {
     match (exit, fact) {
         (false, 2) | (true, 3) => target != 0,
-        (false, 4 | 6 | 8 | 11 | 12 | 13 | 18 | 253) | (true, 5) => target == 0,
+        (false, 4 | 6 | 8 | 11 | 12 | 13 | 18 | 253) | (true, 5 | 253) => target == 0,
         _ => false,
     }
 }
@@ -696,7 +696,7 @@ mod tests {
                 resolution(false, fact, 0),
                 matches!(fact, 4 | 6 | 8 | 11 | 12 | 13 | 18 | 253)
             );
-            assert_eq!(resolution(true, fact, 0), fact == 5);
+            assert_eq!(resolution(true, fact, 0), matches!(fact, 5 | 253));
             assert_eq!(resolution(false, fact, u64::MAX), fact == 2);
             assert_eq!(resolution(true, fact, u64::MAX), fact == 3);
         }

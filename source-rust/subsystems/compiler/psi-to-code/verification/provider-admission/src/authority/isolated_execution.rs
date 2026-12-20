@@ -115,7 +115,11 @@ impl IsolatedExecutionGrant {
         let scoped: Option<u16> = match leaf.mechanism() {
             TerminalMechanismIdentity::Syscall(call) => {
                 if call.target() == self.target && !call.checked_argument_contract().is_zero() {
-                    if self.private_filesystem {
+                    if let Some(mask) =
+                        scoped_linux_virtual_memory_syscall(call.target(), call.number())
+                    {
+                        Some(mask)
+                    } else if self.private_filesystem {
                         private_linux_syscall_classes(call).map(class_mask)
                     } else {
                         // The bounded child inherits only fd 0, 1 and 2. Its admitted closure
@@ -183,10 +187,22 @@ const fn descriptor_mask(operation: DescriptorOperation) -> u16 {
     }
 }
 
+/// Process-private anonymous page allocation (`mmap`/`munmap`) is adapted onto
+/// the host's tracked allocation ledger in Psi and confined to the child's own
+/// address space in native isolated runs.
+const fn scoped_linux_virtual_memory_syscall(target: TargetProfile, number: u32) -> Option<u16> {
+    match (target, number) {
+        (TargetProfile::LinuxX64, 9 | 11) | (TargetProfile::LinuxArm64, 222 | 215) => Some(0),
+        _ => None,
+    }
+}
+
 /// Standard stream descriptor imports (`_read`/`_write`/`_setmode`, libSystem,
-/// glibc) operate on the runner's captured stdin/stdout/stderr pipes. Under a
-/// private filesystem, confined Windows imports also operate strictly beneath
-/// the invocation's mapped private root.
+/// glibc) operate on the runner's captured stdin/stdout/stderr pipes. Process-private
+/// virtual memory imports (`VirtualAlloc`/`VirtualFree`, `_mmap`/`_munmap`) map onto
+/// the host's tracked allocation ledger in Psi and the child's address space natively.
+/// Under a private filesystem, confined Windows/POSIX imports also operate strictly
+/// beneath the invocation's mapped private root.
 fn scoped_foreign_authority(
     foreign: NormalizedForeignTerminalMechanismIdentity,
     private_filesystem: bool,
@@ -198,6 +214,9 @@ fn scoped_foreign_authority(
     }
     if descriptor_mode_import_by_digest(target, locator) {
         return Some(0);
+    }
+    if let Some(mask) = scoped_virtual_memory_foreign_authority(target, locator) {
+        return Some(mask);
     }
     if target.is_wasm() {
         return wasm_foreign_authority(target, locator, private_filesystem);
@@ -214,6 +233,58 @@ fn scoped_foreign_authority(
         }
     }
     None
+}
+
+fn scoped_virtual_memory_foreign_authority(
+    target: TargetProfile,
+    locator: ForeignLocatorIdentityDigest,
+) -> Option<u16> {
+    static IMPORTS: OnceLock<Vec<ScopedForeignEntry>> = OnceLock::new();
+    let imports = IMPORTS.get_or_init(|| {
+        let mut entries = Vec::new();
+        for profile in TargetProfile::ALL
+            .into_iter()
+            .filter(|profile| profile.imports_through_pe())
+        {
+            for export in [b"VirtualAlloc".as_slice(), b"VirtualFree".as_slice()] {
+                let normalized = target::normalize_foreign_locator(
+                    ForeignLocatorCandidate::PeByName {
+                        library: b"kernel32.dll".to_vec(),
+                        export: export.to_vec(),
+                    },
+                    profile,
+                )
+                .expect("scoped Windows virtual memory locator");
+                entries.push(ScopedForeignEntry {
+                    target: profile,
+                    locator: normalized.identity_digest(),
+                    requires_private_fs: false,
+                    mask: 0,
+                });
+            }
+        }
+        for profile in [TargetProfile::MacosArm64, TargetProfile::MacosX64] {
+            for symbol in [b"_mmap".as_slice(), b"_munmap".as_slice()] {
+                let normalized = target::normalize_foreign_locator(
+                    ForeignLocatorCandidate::MachODylibSymbol {
+                        install_name: b"/usr/lib/libSystem.B.dylib".to_vec(),
+                        symbol: symbol.to_vec(),
+                    },
+                    profile,
+                )
+                .expect("scoped Darwin virtual memory locator");
+                entries.push(ScopedForeignEntry {
+                    target: profile,
+                    locator: normalized.identity_digest(),
+                    requires_private_fs: false,
+                    mask: 0,
+                });
+            }
+        }
+        sort_scoped_foreign_entries(&mut entries);
+        entries
+    });
+    lookup_scoped_foreign_entry(imports, target, locator, false)
 }
 
 fn private_linux_libc_authority(

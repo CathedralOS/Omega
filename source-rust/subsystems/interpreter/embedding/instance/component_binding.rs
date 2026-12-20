@@ -142,6 +142,7 @@ impl<'host, 'artifact> TerminalComponentBinding<'host, 'artifact> {
             &self.program,
             entry,
             &self.required_imports,
+            &[],
             &self.bindings,
             &self.components,
             |boundary| self.supplies.supplies.get(&boundary).copied(),
