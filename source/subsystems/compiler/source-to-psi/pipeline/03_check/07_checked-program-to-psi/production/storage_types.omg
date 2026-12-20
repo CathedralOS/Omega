@@ -15,6 +15,19 @@ use production/boundary_identity.omg as identities;
 use applied_storage.omg as applications;
 use constant_storage.omg as constants;
 
+// Typed reference access and published storage access have different tags.
+// Zero means the reference cannot be published.
+public machine borrow_access(
+    access: u32
+) -> u8 {
+    match access {
+        |typed_table|::REF_ACCESS_SHARED -> |declaration|::ACCESS_SHARED_BORROW,
+        |typed_table|::REF_ACCESS_MUTABLE -> |declaration|::ACCESS_MUTABLE_BORROW,
+        |typed_table|::REF_ACCESS_WRITE_ONLY -> |declaration|::ACCESS_WRITE_ONLY_BORROW,
+        _ -> 0
+    }
+}
+
 // A record result is independent of input lifetimes only when each
 // field is a scalar and the layout has no erased lifetimes.
 public machine scalar_record(
@@ -838,13 +851,7 @@ machine visit(
                                         false -> {
                                             let referent: u32 = |typed_table|::type_data_a(@typed.pool, child);
                                             let ref_key: u64 = (referent as u64) -| 1;
-                                            let access_bits: u32 = |typed_table|::type_data_b(@typed.pool, child);
-                                            let ref_access: u8 = match {
-                                                access_bits == |typed_table|::REF_ACCESS_SHARED -> |declaration|::ACCESS_SHARED_BORROW,
-                                                access_bits == |typed_table|::REF_ACCESS_MUTABLE -> |declaration|::ACCESS_MUTABLE_BORROW,
-                                                access_bits == 2u32 -> |declaration|::ACCESS_WRITE_ONLY_BORROW,
-                                                _ -> 0u8
-                                            };
+                                            let ref_access: u8 = borrow_access(|typed_table|::type_data_b(@typed.pool, child));
                                             transition {
                                                 referent == 0 || ref_key >= map.ids.length || ref_access == 0u8 -> Declaration::Unsupported,
                                                 map.ids[ref_key] == 0 && needs_layout(resolved, typed, referent, false) ->

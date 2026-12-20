@@ -427,13 +427,9 @@ machine storage_parameter(
         true -> |typed_table|::type_data_a(@typed.pool, local.type_id),
         false -> local.type_id
     };
-    let borrow: u32 = |typed_table|::type_data_b(@typed.pool, local.type_id);
-    let access: u8 = match {
-        !reference -> |declaration|::ACCESS_OWNED,
-        borrow == |typed_table|::REF_ACCESS_SHARED -> |declaration|::ACCESS_SHARED_BORROW,
-        borrow == |typed_table|::REF_ACCESS_MUTABLE -> |declaration|::ACCESS_MUTABLE_BORROW,
-        borrow == |projection|::REF_ACCESS_WRITE_ONLY -> |declaration|::ACCESS_WRITE_ONLY_BORROW,
-        _ -> 0
+    let access: u8 = match reference {
+        true -> |storage|::borrow_access(|typed_table|::type_data_b(@typed.pool, local.type_id)),
+        false -> |declaration|::ACCESS_OWNED
     };
     transition !local.is_param || access == 0 {
         true -> |publisher|::CANONICAL_PUB_UNSUPPORTED_TYPE,

@@ -3134,13 +3134,13 @@ machine narrow(
             let raw_ty: u32 = match {
                 is_result -> target.return_type,
                 deref -> {
-                    let pkind: u8 = |tside|::type_kind(@typed.pool, parameter.type_id);
-                    let pacc: u32 = |tside|::type_data_b(@typed.pool, parameter.type_id);
+                    let parameter_kind: u8 = |tside|::type_kind(@typed.pool, parameter.type_id);
+                    let access: u32 = |tside|::type_data_b(@typed.pool, parameter.type_id);
                     let access_ok: bool = match returned {
-                        true -> pacc == |tside|::REF_ACCESS_MUTABLE || pacc == 2u32,
-                        false -> pacc == |tside|::REF_ACCESS_SHARED || pacc == |tside|::REF_ACCESS_MUTABLE
+                        true -> access == |tside|::REF_ACCESS_MUTABLE || access == |tside|::REF_ACCESS_WRITE_ONLY,
+                        false -> access == |tside|::REF_ACCESS_SHARED || access == |tside|::REF_ACCESS_MUTABLE
                     };
-                    match pkind == |tside|::TY_KIND_REFERENCE && access_ok {
+                    match parameter_kind == |tside|::TY_KIND_REFERENCE && access_ok {
                         true -> |tside|::reference_carrier(@typed.pool, parameter.type_id),
                         false -> |tside|::TYPE_NONE
                     }

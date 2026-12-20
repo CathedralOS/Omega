@@ -169,6 +169,29 @@ machine require_semantic_round_trip(
     require_ok(module.status == 0 && module.next == size);
 }
 
+public machine test_reference_access_preserves_loan_permissions()
+    satisfies PublishCanonicalPsiartTests::checked_operands
+    crashes? Trap {
+    let shared: u32 = |typed_table|::REF_ACCESS_SHARED;
+    let mutable_access: u32 = |typed_table|::REF_ACCESS_MUTABLE;
+    let write_only: u32 = |typed_table|::REF_ACCESS_WRITE_ONLY;
+    require_ok(|storage_types|::borrow_access(shared) == |declaration|::ACCESS_SHARED_BORROW);
+    require_ok(|storage_types|::borrow_access(mutable_access) == |declaration|::ACCESS_MUTABLE_BORROW);
+    require_ok(|storage_types|::borrow_access(write_only) == |declaration|::ACCESS_WRITE_ONLY_BORROW);
+    require_ok(|typed_table|::reference_access_forms(shared, shared));
+    require_ok(!|typed_table|::reference_access_forms(shared, mutable_access));
+    require_ok(!|typed_table|::reference_access_forms(shared, write_only));
+    require_ok(|typed_table|::reference_access_forms(mutable_access, shared));
+    require_ok(|typed_table|::reference_access_forms(mutable_access, mutable_access));
+    require_ok(|typed_table|::reference_access_forms(mutable_access, write_only));
+    require_ok(!|typed_table|::reference_access_forms(write_only, shared));
+    require_ok(!|typed_table|::reference_access_forms(write_only, mutable_access));
+    require_ok(|typed_table|::reference_access_forms(write_only, write_only));
+    require_ok(|storage_types|::borrow_access(3) == 0 && |storage_types|::borrow_access(256) == 0);
+    require_ok(!|typed_table|::reference_access_forms(256, shared));
+    require_ok(!|typed_table|::reference_access_forms(mutable_access, 256));
+}
+
 public machine test_closed_indirect_call_binds_the_selected_specialization()
     satisfies PublishCanonicalPsiartTests::checked_operands
     crashes? Trap {
@@ -525,7 +548,7 @@ public machine test_returned_write_destination_releases_after_store()
     satisfies PublishCanonicalPsiartTests::checked_operands
     crashes? Trap {
     mutable bufs: CanonicalPsiartTestBufs;
-    check_destination(@mutable bufs, |projection|::REF_ACCESS_WRITE_ONLY);
+    check_destination(@mutable bufs, |typed_table|::REF_ACCESS_WRITE_ONLY);
     check_destination(@mutable bufs, |typed_table|::REF_ACCESS_MUTABLE);
 }
 
@@ -8054,7 +8077,7 @@ public machine test_whole_replacement_uses_the_declared_referent()
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     mutable program: |lowered_ir|::LoweredProgram;
-    let reference: u32 = record_pair(@mutable resolved, @mutable typed, @mutable program, |projection|::REF_ACCESS_WRITE_ONLY);
+    let reference: u32 = record_pair(@mutable resolved, @mutable typed, @mutable program, |typed_table|::REF_ACCESS_WRITE_ONLY);
     let record: u32 = |typed_table|::type_data_a(@typed.pool, reference);
     let owner: u64 = |typed_table|::type_data_a(@typed.pool, record) as u64;
     let child: u64 = |typed_table|::type_data_a(@typed.pool, program.fields[0].type_id) as u64;
@@ -8082,7 +8105,7 @@ public machine test_whole_replacement_uses_the_declared_referent()
         @mutable typed.pool,
         |typed_table|::TY_KIND_REFERENCE,
         program.fields[0].type_id,
-        |projection|::REF_ACCESS_WRITE_ONLY,
+        |typed_table|::REF_ACCESS_WRITE_ONLY,
         0
     );
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
@@ -8095,7 +8118,7 @@ public machine test_write_reborrow_keeps_the_parameter_place()
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
     mutable program: |lowered_ir|::LoweredProgram;
-    let reference: u32 = record_pair(@mutable resolved, @mutable typed, @mutable program, |projection|::REF_ACCESS_WRITE_ONLY);
+    let reference: u32 = record_pair(@mutable resolved, @mutable typed, @mutable program, |typed_table|::REF_ACCESS_WRITE_ONLY);
     let record: u32 = |typed_table|::type_data_a(@typed.pool, reference);
     let local: u32 = |lowered_ir|::append_local(@mutable program, 100, reference, true, false);
     program.machines[0].local_count = 1;
@@ -8103,7 +8126,7 @@ public machine test_write_reborrow_keeps_the_parameter_place()
     let block: u32 = program.machines[0].entry_block;
     let source: u32 = |lowered_ir|::append_inst(@mutable program, block, |lowered_ir|::OP_LOAD_LOCAL, reference, local, 0, 0);
     let place: u32 = |lowered_ir|::append_inst(@mutable program, block, |lowered_ir|::OP_DEREF, record, source, 0, 0);
-    let loan: u32 = |lowered_ir|::append_inst(@mutable program, block, |lowered_ir|::OP_BORROW, reference, place, |projection|::REF_ACCESS_WRITE_ONLY, 0);
+    let loan: u32 = |lowered_ir|::append_inst(@mutable program, block, |lowered_ir|::OP_BORROW, reference, place, |typed_table|::REF_ACCESS_WRITE_ONLY, 0);
     mutable verdict: |checked_verdict|::CheckedProgramVerdict;
     |checked_verdict|::init_checked_verdict(@mutable verdict);
     verdict.admitted = true;
@@ -8273,7 +8296,7 @@ public machine test_multiblock_shared_borrowed_return_and_byte_slice_return()
 
     // Negative twin: returning a write-only parameter from a shared-borrow machine must be refused.
     let parent: u32 = |typed_table|::type_data_a(@typed.pool, shared_borrow);
-    let write_borrow: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_REFERENCE, parent, 2u32, 0);
+    let write_borrow: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_REFERENCE, parent, |typed_table|::REF_ACCESS_WRITE_ONLY, 0);
     require_ok(param_b > 0 && (param_b as u64) <= program.locals.length && load_b > 0 && (load_b as u64) <= program.insts.length);
     program.locals[(param_b as u64) - 1].type_id = write_borrow;
     program.insts[(load_b as u64) - 1].type_id = write_borrow;
@@ -8324,7 +8347,7 @@ public machine test_write_only_borrowed_return_and_scalar_domain_cast()
         @mutable typed.pool,
         |typed_table|::TY_KIND_REFERENCE,
         |typed_table|::TYPE_I32,
-        |projection|::REF_ACCESS_WRITE_ONLY,
+        |typed_table|::REF_ACCESS_WRITE_ONLY,
         0
     );
     let shared_i32: u32 = |typed_table|::intern_type(
@@ -8371,7 +8394,7 @@ public machine test_write_only_borrowed_return_and_scalar_domain_cast()
     mutable resolved_rec: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed_rec: |typed_table|::TypedSyntaxSideTable;
     mutable program_rec: |lowered_ir|::LoweredProgram;
-    let write_rec: u32 = record_pair(@mutable resolved_rec, @mutable typed_rec, @mutable program_rec, |projection|::REF_ACCESS_WRITE_ONLY);
+    let write_rec: u32 = record_pair(@mutable resolved_rec, @mutable typed_rec, @mutable program_rec, |typed_table|::REF_ACCESS_WRITE_ONLY);
     program_rec.machines[0].return_type = write_rec;
     let rec_param: u32 = |lowered_ir|::append_local(@mutable program_rec, 100, write_rec, true, false);
     program_rec.machines[0].local_count = 1;
@@ -8455,7 +8478,7 @@ public machine test_mutable_and_write_scalar_slices()
         @mutable typed.pool,
         |typed_table|::TY_KIND_REFERENCE,
         slice_u8,
-        |projection|::REF_ACCESS_WRITE_ONLY,
+        |typed_table|::REF_ACCESS_WRITE_ONLY,
         0
     );
     _ = |lowered_ir|::append_local(@mutable program, 100, mut_u64_slice, true, false);
@@ -9176,7 +9199,7 @@ public machine test_scalar_cell_referent_read_and_write()
         @mutable typed.pool,
         |typed_table|::TY_KIND_REFERENCE,
         |typed_table|::TYPE_U64,
-        |projection|::REF_ACCESS_WRITE_ONLY,
+        |typed_table|::REF_ACCESS_WRITE_ONLY,
         0u32
     );
     let p_cell: u32 = |lowered_ir|::append_local(@mutable program, 100u32, mut_u64, true, false);

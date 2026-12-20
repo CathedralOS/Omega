@@ -4,6 +4,7 @@ use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use production/values/field_projection.omg as projection;
+use production/storage_types.omg as storage;
 
 public machine writable(
     access: u8
@@ -75,7 +76,7 @@ public machine consumer_slot(
     next: u64,
     remaining: u64
 ) -> u64 {
-    let access: u8 = |projection|::borrow_access(|types|::type_data_b(@typed.pool, reference));
+    let access: u8 = |storage|::borrow_access(|types|::type_data_b(@typed.pool, reference));
     transition {
         next == 0 || access == 0 || |types|::type_kind(@typed.pool, reference) != |types|::TY_KIND_REFERENCE -> 0,
         _ -> follow(typed, program, reference, access, next, 0, next, remaining)

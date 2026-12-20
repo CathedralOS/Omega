@@ -152,7 +152,7 @@ machine structural_argument(
     input: @mutable |codec|::CanonicalPublishInput
 ) -> bool {
     let access: u8 = match {
-        |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_REFERENCE -> |projection|::borrow_access(|types|::type_data_b(@typed.pool, ty)),
+        |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_REFERENCE -> |storage|::borrow_access(|types|::type_data_b(@typed.pool, ty)),
         |projection|::owned_call_type(@typed.pool, ty) && place.seg_count == 0 -> |tags|::ACCESS_OWNED,
         _ -> 0
     };

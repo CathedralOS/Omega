@@ -55,7 +55,7 @@ machine emit_selected_element(
                 && |typed_table|::type_kind(@typed.pool, base.type_id) == |typed_table|::TY_KIND_REFERENCE && (|typed_table|::type_data_b(
                 @typed.pool,
                 base.type_id
-            ) == |typed_table|::REF_ACCESS_MUTABLE || |typed_table|::type_data_b(@typed.pool, base.type_id) == |projection|::REF_ACCESS_WRITE_ONLY);
+            ) == |typed_table|::REF_ACCESS_MUTABLE || |typed_table|::type_data_b(@typed.pool, base.type_id) == |typed_table|::REF_ACCESS_WRITE_ONLY);
             let inst: |lowered_ir|::LoweredInst = program.insts[slot];
             let segment: u64 = workspace.input.path_seg_count;
             transition {

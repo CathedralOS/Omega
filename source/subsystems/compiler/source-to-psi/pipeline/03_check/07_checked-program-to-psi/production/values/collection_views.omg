@@ -41,7 +41,7 @@ public machine scalar_slice(
     let slice: u32 = |types|::type_data_a(pool, ty);
     let access: u32 = |types|::type_data_b(pool, ty);
     let element: u32 = |types|::type_data_a(pool, slice);
-    let supported_access: bool = access == |types|::REF_ACCESS_SHARED || access == |types|::REF_ACCESS_MUTABLE || access == |projection|::REF_ACCESS_WRITE_ONLY;
+    let supported_access: bool = |storage|::borrow_access(access) != 0;
     |types|::type_kind(pool, ty) == |types|::TY_KIND_REFERENCE && supported_access && |types|::type_data_c(pool, ty) == 0 && |types|::type_kind(pool, slice) == |types|::TY_KIND_SLICE
         && (element != |types|::TYPE_U8 || access != |types|::REF_ACCESS_SHARED) && |storage|::fixed_storage_scalar(element) != |types|::TYPE_NONE
 }
