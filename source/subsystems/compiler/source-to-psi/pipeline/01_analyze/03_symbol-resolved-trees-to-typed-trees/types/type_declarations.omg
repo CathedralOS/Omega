@@ -108,10 +108,10 @@ public machine fixed_integer_type(
         true -> |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_INT, sign, integer.width as u32, 0),
         false -> |tside|::TYPE_NONE
     };
-    checked_integer_type(id, typed)
+    checked_carrier_type(id, typed)
 }
 
-machine checked_integer_type(
+machine checked_carrier_type(
     id: u32,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> u32 {
@@ -120,6 +120,33 @@ machine checked_integer_type(
         false -> {}
     };
     id
+}
+
+// Stage 02 resolves literal applications to their decimal builtin name.
+// Match the "bool" prefix before parsing the same positive width as an integer.
+machine decimal_carrier_type(
+    spelling: @[u8],
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32 {
+    transition {
+        spelling.length > 4 && spelling[0] == 98 && spelling[1] == 111 && spelling[2] == 111 && spelling[3] == 108 -> {
+            let width: u64 = |carrier|::positive_decimal_width(@spelling[4..]);
+            transition width > 0 {
+                true -> {
+                    let id: u32 = |tside|::intern_boolean(@mutable typed.pool, width);
+                    checked_carrier_type(id, typed)
+                },
+                false -> |tside|::TYPE_NONE
+            }
+        },
+        _ -> {
+            let parsed: |carrier|::OptFixedInteger = |carrier|::fixed_int_from_decimal_spelling(spelling);
+            transition parsed.some {
+                true -> fixed_integer_type(parsed.carrier, typed),
+                false -> |tside|::TYPE_NONE
+            }
+        }
+    }
 }
 
 machine builtin_type_id_for_name(
@@ -156,24 +183,18 @@ machine builtin_type_id_for_name(
         // with zero payload. UInt has its own identity. Neither has a width.
         |rside|::name_equals(names, name_id, "Int") || |rside|::name_equals(names, name_id, "i") -> {
             let id: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MATHEMATICAL_INTEGER, 0, 0, 0);
-            checked_integer_type(id, typed)
+            checked_carrier_type(id, typed)
         },
         |rside|::name_equals(names, name_id, "UInt") || |rside|::name_equals(names, name_id, "u") -> {
             let id: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MATHEMATICAL_INTEGER, 1, 0, 0);
-            checked_integer_type(id, typed)
+            checked_carrier_type(id, typed)
         },
         name_id > 0 && name_id <= names.count && (name_id as u64) <= |rside|::MAX_NAMES -> {
             let slot: u64 = (name_id - 1) as u64;
             let start: u64 = names.starts[slot] as u64;
             let end: u64 = start + (names.lengths[slot] as u64);
             match start < end && end <= names.bytes.length {
-                true -> {
-                    let parsed: |carrier|::OptFixedInteger = |carrier|::fixed_int_from_decimal_spelling(@names.bytes[start..end]);
-                    match parsed.some {
-                        true -> fixed_integer_type(parsed.carrier, typed),
-                        false -> |tside|::TYPE_NONE
-                    }
-                },
+                true -> decimal_carrier_type(@names.bytes[start..end], typed),
                 false -> |tside|::TYPE_NONE
             }
         },

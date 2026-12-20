@@ -83,7 +83,8 @@ public machine scalar_type_for_type_id(
             let kind: u8 = |typed_table|::type_kind(@typed.pool, type_id);
             match {
                 kind == |typed_table|::TY_KIND_UNIT || kind == |typed_table|::TY_KIND_NEVER -> |scalar_body|::unit_result_type(),
-                kind == |typed_table|::TY_KIND_BOOL -> |scalar_body|::boolean_type(),
+                // Only the seeded truth type above has a widthless scalar encoding.
+                kind == |typed_table|::TY_KIND_BOOL -> |scalar_body|::unknown_type(),
                 kind == |typed_table|::TY_KIND_UNTYPED_INT -> |scalar_body|::unsigned_type(64u16),
                 kind == |typed_table|::TY_KIND_FLOAT -> {
                     let raw_width: u32 = |typed_table|::type_data_a(@typed.pool, type_id);
