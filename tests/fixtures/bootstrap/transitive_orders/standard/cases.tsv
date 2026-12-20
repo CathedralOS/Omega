@@ -1955,3 +1955,6 @@ pr311_licm_slice_eq_and_offset_add_ok	exit	42
 pr311_offset_add_too_wide_bad	refuse	2	0	check_offset(src_idx + 1u64, dst_idx + 3u64)
 pr311_slice_eq_wrong_k_bad	refuse	2	0	need_plus_one(counts, offsets)
 pr311_slice_eq_missing_eq_bad	refuse	2	0	need_plus_one(counts, offsets)
+pr312_cond_offset_add_ok	exit	42
+pr312_cond_offset_add_too_wide_bad	refuse	2	0	step_offset(src_idx + 1u64, dst_idx + 3u64)
+pr312_cond_offset_add_wrong_arm_bad	refuse	2	0	+ 2u64

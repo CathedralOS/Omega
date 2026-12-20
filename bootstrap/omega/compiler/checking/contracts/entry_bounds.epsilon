@@ -6809,7 +6809,7 @@ machine OmegaScalarCompiler::prove_offset_order(
     machine step_right_cell(lcell: i32, lval: i32, rb_cell: i32) {
         transition (rb_cell >= 0) && (self.preserve_entry_place(state_index, before, rb_cell, 0) == 1) {
             true -> step_left_unchanged(lcell, lval, rb_cell)
-            _ -> 0
+            _ -> self.prove_add_const_pair_offset_order(source, state_index, before, left_arg, right_arg, shift, guard, truth)
         }
     }
     machine step_left_unchanged(lcell: i32, lval: i32, rb_cell: i32) {
@@ -6822,7 +6822,7 @@ machine OmegaScalarCompiler::prove_offset_order(
     machine step_left_shifted(lval: i32, rb_cell: i32, l_base: i32) {
         transition self.order_shift(lval, l_base) == 1 {
             true -> step_left_cell(rb_cell, self.ordered_scalar_cell(source, state_index, before, self.immutable_value_source(l_base), 1, 1))
-            _ -> 0
+            _ -> self.prove_add_const_pair_offset_order(source, state_index, before, left_arg, right_arg, shift, guard, truth)
         }
     }
     machine step_left_cell(rb_cell: i32, lb_cell: i32) {
@@ -14289,11 +14289,17 @@ machine OmegaScalarCompiler::prove_add_const_pair_offset_order(
     let lbase: i32 = self.exact_add_base_part(lval);
     let rbase: i32 = self.exact_add_base_part(rval);
     transition (shift >= 1) && (lk >= 0) && (rk >= 0) && (lbase >= 0) && (rbase >= 0) &&
-        (rk <= 2147483647 - shift) && (lk <= rk + shift) &&
+        (rk <= 2147483647 - shift) && (lk <= rk + shift) && (self.derived_order_depth < 4) &&
         ((lval == left_arg) || (self.stable_predicate(state_index, lbase) == 1)) &&
         ((rval == right_arg) || (self.stable_predicate(state_index, rbase) == 1)) {
-        true -> self.prove_actual_scalar_order(source, state_index, before, lbase, rbase, guard, truth, 0)
+        true -> check_order(lbase, rbase)
         _ -> 0
+    }
+    machine check_order(lb: i32, rb: i32) {
+        self.derived_order_depth = self.derived_order_depth + 1;
+        let ok: i32 = self.prove_call_scalar_order(source, state_index, before, lb, rb, guard, truth, 0, 4);
+        self.derived_order_depth = self.derived_order_depth - 1;
+        return ok;
     }
 }
 
