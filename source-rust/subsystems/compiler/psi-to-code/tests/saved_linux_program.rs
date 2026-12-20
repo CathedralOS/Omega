@@ -173,7 +173,12 @@ fn saved_publication_rejects_evidence_from_another_module_or_obligation() {
     let mut foreign = evidence.clone();
     foreign.module.program_fingerprint = terminal_psi::SemanticFingerprint::from_bytes([9; 32]);
     let error = publish(foreign).unwrap_err();
-    assert!(format!("{error}").contains("InvalidPublication"), "{error}");
+    assert!(matches!(
+        error,
+        terminal_codec::CanonicalTerminalArtifactError::Envelope(
+            terminal_codec::CanonicalTerminalArtifactEnvelopeError::InvalidPublication
+        )
+    ));
 
     let missing = semantic_vocabulary::MachineId::new(u64::MAX).unwrap();
     assert!(artifact.semantic_module().machine(missing).is_none());
