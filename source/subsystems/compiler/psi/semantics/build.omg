@@ -14,16 +14,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "descriptors/lifetimes/loan-choices" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "supply/module-analyses" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "descriptors/primitive-store-memberships" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "storage/synchronization/private_cells/effect-calls-and-guards" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "storage/synchronization/private_cells/waits-and-continuations" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "storage/synchronization/private_cells/activation-and-scalar-access" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "storage/synchronization/private_cells/storage-location" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "storage/borrows/private-storage-locations-and-lock-checks" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "storage/synchronization/spin/conditions" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "storage/synchronization/spin/observations-and-helpers" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "storage/synchronization/spin/orbits-and-subjects" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "storage/synchronization/spin/predicates-and-resident-custody" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "storage/synchronization/spin/trace-and-cycles" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "storage/synchronization/model" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "storage/synchronization/linear" }));
     _ = builder.tests.group::<|pstest|::PsiSemanticsTests::run>();
 }

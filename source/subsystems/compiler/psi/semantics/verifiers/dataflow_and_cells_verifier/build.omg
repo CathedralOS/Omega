@@ -5,7 +5,7 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "psi_dataflow_and_cells_verifier" };
-    // Cluster 1: Descriptor dataflow, slot inventory, write frames, storage resolution, lifetimes, loan choices, and terminal flow (12 packages).
+    // Descriptor dataflow, slot inventory, write frames, storage resolution, lifetimes, loan choices, and terminal flow (12 packages).
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../descriptors/dataflow/engine" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../descriptors/dataflow/analysis" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../descriptors/dataflow/slot-inventory" }));
@@ -18,25 +18,5 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../descriptors/lifetimes/live-positions" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../descriptors/lifetimes/loan-choices" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../descriptors/dataflow/terminal-flow" }));
-    // Cluster 2: Private cells, storage dispatch, effects/guards, waits/continuations, and lock checks (10 packages).
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/synchronization/private_cells/engine" }));
-    _ = Build::dependency(
-        builder,
-        |dependency|::from_source(Source::Path { location: "../../storage/synchronization/private_cells/activation-and-scalar-access" })
-    );
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/synchronization/private_cells/aggregate-and-opaque" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/synchronization/private_cells/storage-and-dispatch" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/synchronization/private_cells/storage-location" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/synchronization/private_cells/control-and-effects" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/synchronization/private_cells/effect-calls-and-guards" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/synchronization/private_cells/waits-and-continuations" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/borrows/private-parameters" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/borrows/private-storage-locations-and-lock-checks" }));
-    // Cluster 3: Spin conditions, observation regions, orbits/subjects, predicates/resident custody, and trace/cycles (5 packages).
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/synchronization/spin/conditions" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/synchronization/spin/observations-and-helpers" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/synchronization/spin/orbits-and-subjects" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/synchronization/spin/predicates-and-resident-custody" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../storage/synchronization/spin/trace-and-cycles" }));
     _ = builder.tests.group::<|verifier_test|::DataflowAndCellsVerifierTests::run>();
 }
