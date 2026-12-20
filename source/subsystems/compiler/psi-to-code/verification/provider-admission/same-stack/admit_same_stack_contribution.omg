@@ -426,13 +426,27 @@ machine hash_unique_digests_loop(
     }
 }
 
-// Carry the hosted native bindings an opaque same-stack provider reaches on
-// arbitrary caller-owned digest slices. Deduplicates and sorts `receipts`
-// canonically (matching Rust's sorted deduped `Vec<[u8; 32]>`), updates the
-// commitment under `omega.task.same-stack-contribution.hosted.v1\0`, and
-// merges atomically into `frames`/`frame_count`.
-public machine with_hosted_foreign_frames_into(
+machine admitted_base_commitment(
     enc: @mutable |de|::DomainDigestEncoder,
+    admitted: @AdmittedSameStackContribution
+) -> [u8; 32] {
+    let domain: [u8; 38] = "omega.task.same-stack-contribution.v1\0";
+    |de|::dde_init(enc, @domain[..]);
+    |de|::dde_u64(enc, admitted.provider_plan_report_identity);
+    |de|::dde_raw(enc, @admitted.provider_plan_commitment[..]);
+    |de|::dde_u32(enc, admitted.requirement_identity);
+    |de|::dde_u64(enc, admitted.receipt);
+    |de|::dde_u64(enc, admitted.bytes);
+    |de|::dde_u64(enc, admitted.alignment);
+    |de|::dde_finish(enc)
+}
+
+// Carry the hosted native bindings an opaque same-stack provider reaches on
+// arbitrary caller-owned digest slices, deriving the commitment canonically
+// from `base_commitment` and the full merged sorted deduplicated receipt set.
+public machine with_hosted_foreign_frames_from_base_into(
+    enc: @mutable |de|::DomainDigestEncoder,
+    base_commitment: @[u8; 32],
     commitment: @mutable [u8; 32],
     frames: @mutable [[u8; 32]],
     frame_count: @mutable u64,
@@ -456,18 +470,21 @@ public machine with_hosted_foreign_frames_into(
                             let merged_res: DigestAppendResult = collect_unique_digests_loop(@unique_scratch[..], 0u64, u_cnt, staged_scratch, cur_cnt);
                             match !merged_res.ok || merged_res.count > frames.length {
                                 true -> ERR_HOSTED_FRAMES_CAPACITY,
-                                _ -> {
-                                    let domain: [u8; 45] = "omega.task.same-stack-contribution.hosted.v1\0";
-                                    |de|::dde_init(enc, @domain[..]);
-                                    let prev_comm: [u8; 32] = $commitment;
-                                    |de|::dde_raw(enc, @prev_comm[..]);
-                                    |de|::dde_u64(enc, u_cnt);
-                                    hash_unique_digests_loop(enc, @unique_scratch[..], 0u64, u_cnt);
-                                    copy_digests_loop(frames, @staged_scratch[..], 0u64, merged_res.count);
-                                    $commitment = |de|::dde_finish(enc);
-                                    $frame_count = merged_res.count;
-                                    ERR_OK
-                                }
+                                _ ->
+                                    match merged_res.count == cur_cnt {
+                                        true -> ERR_OK,
+                                        _ -> {
+                                            let domain: [u8; 45] = "omega.task.same-stack-contribution.hosted.v1\0";
+                                            |de|::dde_init(enc, @domain[..]);
+                                            |de|::dde_raw(enc, @base_commitment[..]);
+                                            |de|::dde_u64(enc, merged_res.count);
+                                            hash_unique_digests_loop(enc, @staged_scratch[..], 0u64, merged_res.count);
+                                            copy_digests_loop(frames, @staged_scratch[..], 0u64, merged_res.count);
+                                            $commitment = |de|::dde_finish(enc);
+                                            $frame_count = merged_res.count;
+                                            ERR_OK
+                                        }
+                                    }
                             }
                         }
                     }
@@ -477,18 +494,39 @@ public machine with_hosted_foreign_frames_into(
     }
 }
 
+// Carry the hosted native bindings an opaque same-stack provider reaches on
+// arbitrary caller-owned digest slices. Deduplicates and sorts `receipts`
+// canonically (matching Rust's sorted deduped `Vec<[u8; 32]>`), updates the
+// commitment under `omega.task.same-stack-contribution.hosted.v1\0`, and
+// merges atomically into `frames`/`frame_count`.
+public machine with_hosted_foreign_frames_into(
+    enc: @mutable |de|::DomainDigestEncoder,
+    commitment: @mutable [u8; 32],
+    frames: @mutable [[u8; 32]],
+    frame_count: @mutable u64,
+    receipts: @[[u8; 32]],
+    unique_scratch: @mutable [[u8; 32]],
+    staged_scratch: @mutable [[u8; 32]]
+) -> u8 {
+    let base_comm: [u8; 32] = $commitment;
+    with_hosted_foreign_frames_from_base_into(enc, @base_comm, commitment, frames, frame_count, receipts, unique_scratch, staged_scratch)
+}
+
 // Carry the hosted native bindings an opaque same-stack provider reaches.
-// Delegates directly to `with_hosted_foreign_frames_into` over the fixed-64
-// inline storage of `AdmittedSameStackContribution`.
+// Recomputes the canonical leaf commitment from `admitted`'s base fields and
+// folds the full sorted deduplicated set so incremental, reordered, and
+// repeated calls produce the exact same commitment.
 public machine with_hosted_foreign_frames(
     enc: @mutable |de|::DomainDigestEncoder,
     admitted: @mutable AdmittedSameStackContribution,
     receipts: @[[u8; 32]]
 ) -> u8 {
+    let base_comm: [u8; 32] = admitted_base_commitment(enc, admitted);
     mutable unique_scratch: [[u8; 32]; 64];
     mutable staged_scratch: [[u8; 32]; 64];
-    with_hosted_foreign_frames_into(
+    with_hosted_foreign_frames_from_base_into(
         enc,
+        @base_comm,
         @mutable admitted.commitment,
         @mutable admitted.hosted_foreign_frames[..],
         @mutable admitted.hosted_foreign_frame_count,

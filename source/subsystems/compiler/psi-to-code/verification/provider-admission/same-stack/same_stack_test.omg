@@ -231,18 +231,22 @@ public machine test_hosted_foreign_frames_canonical_ordering(
     let rc_empty: u8 = |ss|::with_hosted_foreign_frames(@mutable bufs.enc, @mutable bufs.admitted_a, @empty[..]);
     let empty_unchanged: bool = rc_empty == |ss|::ERR_OK && |ss|::digest_eq(@bufs.admitted_a.commitment, @base_comm) && bufs.admitted_a.hosted_foreign_frame_count == 0u64;
 
-    // Order-independent and duplicate-insensitive canonical BTreeSet parity.
+    // Order-independent, duplicate-insensitive, incremental, and idempotent commitment parity.
     let d1: [u8; 32] = filled32(1u8);
     let d2: [u8; 32] = filled32(2u8);
     let set_a: [[u8; 32]; 3] = [d2, d1, d2];
-    let set_b: [[u8; 32]; 2] = [d1, d2];
+    let part_1: [[u8; 32]; 1] = [d2];
+    let part_2: [[u8; 32]; 1] = [d1];
     let rc_ha: u8 = |ss|::with_hosted_foreign_frames(@mutable bufs.enc, @mutable bufs.admitted_a, @set_a[..]);
-    let rc_hb: u8 = |ss|::with_hosted_foreign_frames(@mutable bufs.enc, @mutable bufs.admitted_b, @set_b[..]);
+    let rc_hb1: u8 = |ss|::with_hosted_foreign_frames(@mutable bufs.enc, @mutable bufs.admitted_b, @part_1[..]);
+    let rc_hb2: u8 = |ss|::with_hosted_foreign_frames(@mutable bufs.enc, @mutable bufs.admitted_b, @part_2[..]);
+    let rc_hb_repeat: u8 = |ss|::with_hosted_foreign_frames(@mutable bufs.enc, @mutable bufs.admitted_b, @set_a[..]);
 
-    let ok: bool = rca == |ss|::ERR_OK && rcb == |ss|::ERR_OK && empty_unchanged && rc_ha == |ss|::ERR_OK && rc_hb == |ss|::ERR_OK && !|ss|::digest_eq(
+    let ok: bool = rca == |ss|::ERR_OK && rcb == |ss|::ERR_OK && empty_unchanged && rc_ha == |ss|::ERR_OK && rc_hb1 == |ss|::ERR_OK && rc_hb2 == |ss|::ERR_OK
+        && rc_hb_repeat == |ss|::ERR_OK && !|ss|::digest_eq(@bufs.admitted_a.commitment, @base_comm) && |ss|::digest_eq(
         @bufs.admitted_a.commitment,
-        @base_comm
-    ) && |ss|::digest_eq(@bufs.admitted_a.commitment, @bufs.admitted_b.commitment) && bufs.admitted_a.hosted_foreign_frame_count == 2u64 && |ss|::digest_eq(
+        @bufs.admitted_b.commitment
+    ) && bufs.admitted_a.hosted_foreign_frame_count == 2u64 && bufs.admitted_b.hosted_foreign_frame_count == 2u64 && |ss|::digest_eq(
         @bufs.admitted_a.hosted_foreign_frames[0u64],
         @d1
     ) && |ss|::digest_eq(@bufs.admitted_a.hosted_foreign_frames[1u64], @d2);
