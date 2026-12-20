@@ -237,6 +237,33 @@ pub(crate) fn lower_open_generic_layout_body(
         usize,
     )>,
 ) -> Checked<Body> {
+    lower_open_generic_layout_body_with_formals(
+        context,
+        signatures,
+        machine_id,
+        MachineSource::Item(item_handle),
+        state,
+        spec_type_args,
+        &[],
+        open_generic_layout_slots,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn lower_open_generic_layout_body_with_formals(
+    context: &mut SideTableContext<'_>,
+    signatures: &IdTable<MachineId, Signature>,
+    machine_id: MachineId,
+    source: MachineSource,
+    state: &syntax_trees::item::State,
+    spec_type_args: &[u32],
+    extra_formals: &[(Option<u32>, String)],
+    open_generic_layout_slots: Vec<(
+        symbol_resolved_trees::side_table::SymbolId,
+        terminal_psi::LayoutMeasurement,
+        usize,
+    )>,
+) -> Checked<Body> {
     let mut scratch = BodyLoweringScratch::default();
     let Some(signature) = signatures.get(machine_id) else {
         return Err(refuse(
@@ -262,6 +289,11 @@ pub(crate) fn lower_open_generic_layout_body(
             name,
         );
     }
+    for (offset, (sym, name)) in extra_formals.iter().enumerate() {
+        scratch
+            .scope
+            .bind_formal(param_handles.len() + offset, *sym, name.clone());
+    }
     scratch
         .statement_handles
         .extend_from_slice(context.syntax.items.statements(state.statements));
@@ -271,7 +303,7 @@ pub(crate) fn lower_open_generic_layout_body(
         context,
         evidence: Default::default(),
         signatures,
-        source: MachineSource::Item(item_handle),
+        source,
         state_index: 0,
         machine_id,
         active_spec: None,

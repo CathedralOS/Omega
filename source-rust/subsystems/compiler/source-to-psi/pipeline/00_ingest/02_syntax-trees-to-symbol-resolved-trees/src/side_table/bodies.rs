@@ -2508,13 +2508,13 @@ fn resolve_reference_inner(
         }
         TypeReferenceNode::SomeOpening(ident) => {
             if is_builtin_type_spelling(ident.as_str(ast)) {
-                SideTableSymbolIndex::record_refusal(
-                    sink.side_table,
-                    ResolveRefusalKind::BindingNameConflict,
-                    ident.source_span(),
-                    None,
-                    None,
-                );
+                sink.side_table.record_refusal(ResolveRefusal {
+                    kind: ResolveRefusalKind::BindingNameConflict,
+                    span: ident.source_span(),
+                    existing_symbol: None,
+                    related_symbol: None,
+                    type_lookup: Some(TypeLookup::BuiltinSomeOpening(handle)),
+                });
                 return None;
             }
             let name_id = symbols.intern_identifier(ast, ident);
@@ -4226,6 +4226,32 @@ fn resolve_call_expression(
                 }
             }
             let member_idents = ast.expressions.identifier_path_members(*members);
+            if member_idents.len() == 2 {
+                let owner_name = member_idents[0].as_str(ast);
+                if let Some(local_owner) = symbols.lexical_candidate(
+                    scope,
+                    owner_name,
+                    NS_TYPE | NS_VALUE | NS_CONFORMANCE,
+                ) && let Some(record) = symbols.record(local_owner)
+                    && record.kind == SideTableSymbolKind::GenericConstParam
+                    && let Some(enclosing_parent) = record.parent.and_then(|parent| {
+                        symbols
+                            .record(parent)
+                            .and_then(|parent_rec| parent_rec.parent)
+                    })
+                    && let Some(existing_conf) =
+                        symbols.lexical_candidate(enclosing_parent, owner_name, NS_CONFORMANCE)
+                {
+                    sink.side_table.record_refusal(ResolveRefusal {
+                        kind: ResolveRefusalKind::AmbiguousName,
+                        span: member_idents[0].source_span(),
+                        existing_symbol: Some(existing_conf),
+                        related_symbol: Some(local_owner),
+                        type_lookup: Some(TypeLookup::AmbiguousStaticCallOwner(call.callee)),
+                    });
+                    return None;
+                }
+            }
             with_identifier_path_segments(ast, member_idents, |segments| {
                 match symbols.resolve_qualified_path(
                     sink.side_table,

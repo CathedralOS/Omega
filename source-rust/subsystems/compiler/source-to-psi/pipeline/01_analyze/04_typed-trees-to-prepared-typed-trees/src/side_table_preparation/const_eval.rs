@@ -1135,13 +1135,32 @@ pub(super) fn evaluate_const_expression_inner(
             });
             None
         }
+        ExpressionNode::RequirementBinding(binding) => {
+            if binding.machine.is_valid()
+                && resolved
+                    .expression_symbol(dense_index, binding.machine)
+                    .is_some()
+            {
+                return None;
+            }
+            if require_const {
+                let (span_start, span_end) = expression_span_bounds(syntax, expression);
+                prepared.record_refusal(PrepareRefusal {
+                    kind: PrepareRefusalKind::NonConstExpression,
+                    span_start,
+                    span_end,
+                    related_symbol_id: owner_symbol_id,
+                    specialization: None,
+                });
+            }
+            None
+        }
         ExpressionNode::Match(_)
         | ExpressionNode::SavedSubject(_)
         | ExpressionNode::Atomic(_)
         | ExpressionNode::Membership(_)
         | ExpressionNode::Borrow(_)
         | ExpressionNode::Range(_)
-        | ExpressionNode::RequirementBinding(_)
         | ExpressionNode::TypeExpression(_) => {
             if require_const {
                 let (span_start, span_end) = expression_span_bounds(syntax, expression);

@@ -531,30 +531,66 @@ impl<'input> SideTableTyper<'input> {
                             .symbol_type(symbol)
                             .unwrap_or_else(|| self.lower_machine_signature(machine, symbol.raw()));
                         let call_span = self.ast.expressions.source_span(expr);
-                        let arguments = self.lower_explicit_call_type_arguments(
-                            expr,
-                            call,
-                            Some(symbol.raw()),
-                            call_span,
-                        );
-                        let mut bindings = generic_bindings_for_owner(
-                            &self.generic_params,
-                            symbol.raw(),
-                            &arguments,
-                        );
-                        let before = self.typed.refusals().len();
-                        let actual = self.check_signature_call(
-                            expr,
-                            signature,
-                            Some(symbol.raw()),
-                            None,
-                            self.ast.expressions.expression_handles(call.arguments),
-                            &mut bindings,
-                            call_span,
-                        );
-                        if self.typed.refusals().len() != before {
-                            return false;
-                        }
+                        let is_reflection_decl_query = (self.resolved.intrinsic(symbol.raw())
+                            == Some(IntrinsicDeclaration::Reflection)
+                            || self
+                                .product_description_result(
+                                    symbol,
+                                    ReflectionDeclaration::FieldCollection,
+                                )
+                                .is_some()
+                            || self
+                                .product_description_result(symbol, ReflectionDeclaration::CaseInfo)
+                                .is_some())
+                            && self
+                                .ast
+                                .expressions
+                                .expression_handles(call.arguments)
+                                .len()
+                                == 1
+                            && self.typed.type_pool.row(signature).is_some_and(|sig_row| {
+                                sig_row.kind == TypeKind::Machine
+                                    && sig_row.data_second == 1
+                                    && self
+                                        .typed
+                                        .type_pool
+                                        .arguments_slice(sig_row.data_first, sig_row.data_second)
+                                        .first()
+                                        .copied()
+                                        == Some(TypeId::UNIT.raw())
+                            });
+                        let actual = if is_reflection_decl_query {
+                            self.typed
+                                .type_pool
+                                .row(signature)
+                                .and_then(|sig_row| TypeId::new(sig_row.data_third))
+                        } else {
+                            let arguments = self.lower_explicit_call_type_arguments(
+                                expr,
+                                call,
+                                Some(symbol.raw()),
+                                call_span,
+                            );
+                            let mut bindings = generic_bindings_for_owner(
+                                &self.generic_params,
+                                symbol.raw(),
+                                &arguments,
+                            );
+                            let before = self.typed.refusals().len();
+                            let actual = self.check_signature_call(
+                                expr,
+                                signature,
+                                Some(symbol.raw()),
+                                None,
+                                self.ast.expressions.expression_handles(call.arguments),
+                                &mut bindings,
+                                call_span,
+                            );
+                            if self.typed.refusals().len() != before {
+                                return false;
+                            }
+                            actual
+                        };
                         if let (Some(expected), Some(actual)) = (expected_type, actual)
                             && !self.types_compatible_with_generic_expected(expected, actual, 0)
                         {
@@ -1014,6 +1050,13 @@ impl<'input> SideTableTyper<'input> {
                             && self.const_symbols[symbol.zero_based_index()]
                         {
                             // Keep the declaration identity until preparation evaluates the index.
+                            Some(self.typed.type_pool.intern_data(symbol.raw()))
+                        } else if self.type_argument_depth > 0
+                            && self.find_machine_for_symbol(symbol).is_some()
+                        {
+                            // Keep the machine declaration identity so Stage 05 matches the tagged
+                            // specialization operand (`encode_spec_symbol`) whether or not the
+                            // machine's signature was already registered.
                             Some(self.typed.type_pool.intern_data(symbol.raw()))
                         } else if self.find_alias(symbol.raw()).is_some() {
                             self.resolve_alias_type(symbol.raw(), identifier.source_span())
@@ -1829,6 +1872,35 @@ impl<'input> SideTableTyper<'input> {
                                     self.ast.expressions.expression(*expr)
                             {
                                 self.typed.type_pool.intern_const_bool(*flag)
+                            } else if let ExpressionNode::Call(call) =
+                                self.ast.expressions.expression(*expr)
+                                && let &[decl_arg] =
+                                    self.ast.expressions.expression_handles(call.arguments)
+                                && let Some(callee_sym) = self
+                                    .resolved
+                                    .expression_symbol(self.dense_index, *expr)
+                                    .or_else(|| {
+                                        call.callee
+                                            .is_valid()
+                                            .then(|| {
+                                                self.resolved.expression_symbol(
+                                                    self.dense_index,
+                                                    call.callee,
+                                                )
+                                            })
+                                            .flatten()
+                                    })
+                                && self.resolved.intrinsic(callee_sym.raw())
+                                    == Some(IntrinsicDeclaration::Reflection)
+                                && let Some(decl_sym) =
+                                    self.resolved.expression_symbol(self.dense_index, decl_arg)
+                            {
+                                self.typed.type_pool.intern(
+                                    TypeKind::ConstInteger,
+                                    expected_ty.raw(),
+                                    decl_sym.raw(),
+                                    0,
+                                )
                             } else if let Some(transfer) = self.integer_supplier_exit(*expr)
                                 && let syntax_trees::statement::TransitionExit::Crash(cause) =
                                     transfer.exit
@@ -2076,7 +2148,7 @@ impl<'input> SideTableTyper<'input> {
                     );
                     return None;
                 }
-                let _ = self.type_expression(*expression, Some(TypeId::U64));
+                let expr_ty = self.type_expression(*expression, Some(TypeId::U64));
                 self.check_static_arithmetic(*expression);
                 if let Some(value) = self.eval_const_u64(*expression, 0) {
                     Some(self.typed.type_pool.intern_const_u64(value))
@@ -2084,6 +2156,33 @@ impl<'input> SideTableTyper<'input> {
                     self.ast.expressions.expression(*expression)
                 {
                     Some(self.typed.type_pool.intern_const_bool(*flag))
+                } else if let ExpressionNode::Call(call) =
+                    self.ast.expressions.expression(*expression)
+                    && let &[decl_arg] = self.ast.expressions.expression_handles(call.arguments)
+                    && let Some(callee_sym) = self
+                        .resolved
+                        .expression_symbol(self.dense_index, *expression)
+                        .or_else(|| {
+                            call.callee
+                                .is_valid()
+                                .then(|| {
+                                    self.resolved
+                                        .expression_symbol(self.dense_index, call.callee)
+                                })
+                                .flatten()
+                        })
+                    && self.resolved.intrinsic(callee_sym.raw())
+                        == Some(IntrinsicDeclaration::Reflection)
+                    && let Some(decl_sym) =
+                        self.resolved.expression_symbol(self.dense_index, decl_arg)
+                    && let Some(ret_ty) = expr_ty
+                {
+                    Some(self.typed.type_pool.intern(
+                        TypeKind::ConstInteger,
+                        ret_ty.raw(),
+                        decl_sym.raw(),
+                        0,
+                    ))
                 } else if let Some(transfer) = self.integer_supplier_exit(*expression)
                     && let syntax_trees::statement::TransitionExit::Crash(cause) = transfer.exit
                 {

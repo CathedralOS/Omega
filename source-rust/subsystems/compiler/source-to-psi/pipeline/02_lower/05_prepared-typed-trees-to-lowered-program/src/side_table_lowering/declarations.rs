@@ -320,6 +320,11 @@ pub(crate) fn lower_declarations_and_signatures(
         sid.is_some() && sid != primary_source_id
     });
 
+    // Pre-register concrete scalar domains used in generic arguments or data fields
+    // before Pass 3/4 so earlier machine signatures and later record/body bindings
+    // share the exact same `ScalarApplication`.
+    context.preregister_resident_generic_scalar_applications(bootstrap_machine);
+
     // Pass 3: Declare primary layouts and their dependencies in field order.
     // For an executable, cleanup owners must exist before pass 5. Other
     // imports stay indexed until lower_type needs the record for a signature

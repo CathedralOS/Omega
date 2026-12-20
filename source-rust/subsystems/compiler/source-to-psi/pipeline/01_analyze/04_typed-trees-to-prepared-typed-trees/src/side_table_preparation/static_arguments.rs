@@ -374,6 +374,77 @@ pub(super) fn collect_static_call_args(
             }
             continue;
         }
+        // Explicit requirement bindings — either inline `(clear satisfies ElementStep<u64>::apply)`
+        // or via a `const` alias `const clear_a = (clear satisfies A::clear)` — carry both their
+        // target machine symbol and their bound `(trait, requirement)` identity across forwarding.
+        let req_binding_expr = if static_arg.type_reference.is_valid()
+            && let TypeReferenceNode::ConstExpression(expr) = syntax
+                .type_references
+                .type_reference(static_arg.type_reference)
+            && matches!(
+                syntax.expressions.expression(*expr),
+                ExpressionNode::RequirementBinding(_)
+            ) {
+            Some(*expr)
+        } else if let Some(symbol) = resolved.static_argument_symbol(dense_index, static_arg) {
+            syntax.roots.items.iter().find_map(|&handle| {
+                if resolved.item_symbol(dense_index, handle) != Some(symbol) {
+                    return None;
+                }
+                let Item::Const(const_def) = syntax.items.item(handle) else {
+                    return None;
+                };
+                let value = const_def.value();
+                (value.is_valid()
+                    && matches!(
+                        syntax.expressions.expression(value),
+                        ExpressionNode::RequirementBinding(_)
+                    ))
+                .then_some(value)
+            })
+        } else {
+            None
+        };
+        if let Some(binding_expr) = req_binding_expr
+            && let ExpressionNode::RequirementBinding(binding) =
+                syntax.expressions.expression(binding_expr)
+            && binding.machine.is_valid()
+            && let Some(machine_sym) = resolved.expression_symbol(dense_index, binding.machine)
+            && let Some(trait_sym) = resolved.expression_symbol(dense_index, binding_expr)
+        {
+            let req_name = binding.requirement.as_str(syntax);
+            let req_ordinal = syntax
+                .roots
+                .items
+                .iter()
+                .find_map(|&handle| {
+                    if resolved.item_symbol(dense_index, handle) != Some(trait_sym) {
+                        return None;
+                    }
+                    let Item::Trait(trait_def) = syntax.items.item(handle) else {
+                        return None;
+                    };
+                    syntax
+                        .items
+                        .state_signatures(trait_def.machines)
+                        .iter()
+                        .position(|&sig| {
+                            syntax.items.state_signature(sig).name.as_str(syntax) == req_name
+                        })
+                        .and_then(|pos| u32::try_from(pos).ok())
+                })
+                .unwrap_or(0);
+            if let Some(encoded) = prepared.syntax_argument(
+                prepared_source::side_table::StaticSyntaxArgument::RequirementBinding {
+                    machine_symbol: machine_sym.raw(),
+                    trait_symbol: trait_sym.raw(),
+                    requirement_ordinal: req_ordinal,
+                },
+            ) {
+                out.push(encoded);
+                continue;
+            }
+        }
         // Resolve parameterized width types (`u<N>` / `i<N>`) whether stored in
         // `static_arg.type_reference` (`TypeReferenceNode::Generic`) or as an applied
         // `static_arg.path` (`["u"]` + `application: Some([N])`).
@@ -734,7 +805,15 @@ fn unwrap_const_symbol_alias(
         if !value.is_valid() {
             break;
         }
-        let Some(target) = resolved.expression_symbol(dense_index, value) else {
+        let target = if let ExpressionNode::RequirementBinding(binding) =
+            syntax.expressions.expression(value)
+            && binding.machine.is_valid()
+        {
+            resolved.expression_symbol(dense_index, binding.machine)
+        } else {
+            resolved.expression_symbol(dense_index, value)
+        };
+        let Some(target) = target else {
             break;
         };
         if target == symbol {

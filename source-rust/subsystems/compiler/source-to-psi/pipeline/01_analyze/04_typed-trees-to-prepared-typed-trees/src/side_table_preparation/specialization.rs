@@ -351,7 +351,19 @@ pub(super) fn close_specializations(
                         continue;
                     }
                     if let Some(poly_sym) =
-                        prepared_source::side_table::decode_spec_symbol(raw_bound)
+                        prepared_source::side_table::decode_spec_symbol(raw_bound).or_else(|| {
+                            if let Some(
+                            prepared_source::side_table::StaticSyntaxArgument::RequirementBinding {
+                                machine_symbol,
+                                ..
+                            },
+                        ) = prepared.decode_syntax_argument(raw_bound)
+                        {
+                            Some(machine_symbol)
+                        } else {
+                            None
+                        }
+                        })
                         && index.machine_by_symbol(poly_sym).is_some()
                     {
                         callee_symbol_id = poly_sym;
@@ -480,6 +492,29 @@ pub(super) fn close_specializations(
                     specialization_scope,
                     &mut call_type_args,
                 );
+                if let Some(callee_template) = index.machine_by_symbol(callee_symbol_id)
+                    && let Some(callee_decl) = index.machine_syntax(syntax, callee_template)
+                {
+                    let callee_tparams = syntax.items.type_parameters(callee_decl.type_parameters);
+                    for ((argument, encoded), callee_tp) in explicit_static_args
+                        .iter()
+                        .zip(&mut call_type_args)
+                        .zip(callee_tparams.iter())
+                    {
+                        if matches!(callee_tp.kind, TypeParameterKind::Const { .. })
+                            && prepared_source::side_table::decode_spec_symbol(*encoded).is_none()
+                            && decode_spec_const_value(*encoded).is_none()
+                            && prepared.decode_syntax_argument(*encoded).is_none()
+                            && let Some(symbol) =
+                                resolved.static_argument_symbol(dense_index, argument)
+                            && index.machine_by_symbol(symbol.raw()).is_some()
+                            && let Some(spec_sym) =
+                                prepared_source::side_table::encode_spec_symbol(symbol.raw())
+                        {
+                            *encoded = spec_sym;
+                        }
+                    }
+                }
 
                 // An applied machine argument must carry its own specialization.
                 // Its enclosing call can have no type arguments at all, or a
@@ -955,7 +990,9 @@ pub(super) fn close_specializations(
                                 resolved,
                                 declarations: index,
                             },
+                            prepared,
                             caller_type_params,
+                            &active_spec_args,
                             callee_machine,
                             callee_symbol_id,
                             explicit_static_args,

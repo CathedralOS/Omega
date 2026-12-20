@@ -4378,8 +4378,6 @@ fn lower_from_side_tables_internal(
         }
     };
 
-    context.preregister_resident_generic_scalar_applications(entry);
-
     let mut collected_calls = Vec::new();
     let mut names = terminal_check_tables::CheckingRows::default();
     let (mut bodies, scratch_stats) = lower_machine_bodies(
@@ -5547,6 +5545,9 @@ fn lower_from_side_tables_internal(
                         let Some(&argument) = context.plan_type_args(plan).get(ordinal) else {
                             return true;
                         };
+                        if context.static_machine_source(argument).is_some() {
+                            return false;
+                        }
                         let Some(item) = context.service_implementation(argument, type_reference)
                         else {
                             return true;
@@ -8002,6 +8003,7 @@ pub fn lower_side_table_declaration_forms_for_sources(
     // or any generic machine with const type parameters.
     let mut has_primary_const = false;
     let mut has_data_with_requires = false;
+    let mut has_primary_conformance = false;
     let mut primary_generic_machines: Vec<(usize, syntax_trees::item::ItemHandle)> = Vec::new();
 
     for (idx, &handle) in root_items.iter().enumerate() {
@@ -8014,6 +8016,17 @@ pub fn lower_side_table_declaration_forms_for_sources(
             Item::Data(data_def) => {
                 if !data_def.requires_facts.is_empty() {
                     has_data_with_requires = true;
+                }
+            }
+            Item::Conformance(conformance) => {
+                let conf_source = conformance
+                    .alias
+                    .as_ref()
+                    .unwrap_or(&conformance.trait_name)
+                    .source_span()
+                    .source_id;
+                if is_primary_source(conf_source) {
+                    has_primary_conformance = true;
                 }
             }
             Item::Machine(machine_def)
@@ -8037,7 +8050,10 @@ pub fn lower_side_table_declaration_forms_for_sources(
         }
     }
 
-    if !(has_primary_const && has_data_with_requires) && primary_generic_machines.is_empty() {
+    if !(has_primary_const && has_data_with_requires)
+        && primary_generic_machines.is_empty()
+        && !has_primary_conformance
+    {
         return Ok(Vec::new());
     }
 
@@ -9927,6 +9943,664 @@ pub fn lower_side_table_declaration_forms_for_sources(
         }
     }
 
+    // 1e. Open generic declaration checks for finite structural `const` parameters
+    // (`machine choose<const Plan: Storage>() -> u32 ensures ...`) so checking one closed
+    // specialization never discharges the generic body across all cases of `Storage`, and
+    // for boundary-trait provider members with callback binders so a provider cannot call
+    // its worker outside the trait's public callback contract.
+    {
+        let entry_id = MachineId::new(1).expect("nonzero machine id");
+        for &(idx, handle) in &primary_generic_machines {
+            let Item::Machine(machine_def) = input.syntax.items.item(handle) else {
+                continue;
+            };
+            let state_handles = input.syntax.items.state_handles(machine_def.states);
+            if state_handles.len() != 1 {
+                continue;
+            }
+            let entry_state = input.syntax.items.state(state_handles[0]).clone();
+            let has_ensures = input
+                .syntax
+                .items
+                .capability_contracts(machine_def.contracts)
+                .iter()
+                .chain(
+                    input
+                        .syntax
+                        .items
+                        .capability_contracts(entry_state.contracts)
+                        .iter(),
+                )
+                .any(|c| matches!(c.kind, CapabilityContractKind::Ensures));
+            if !has_ensures {
+                continue;
+            }
+            let type_params = input
+                .syntax
+                .items
+                .type_parameters(machine_def.type_parameters);
+            if type_params.is_empty()
+                || !type_params
+                    .iter()
+                    .all(|tp| matches!(tp.kind, TypeParameterKind::Const { .. }))
+            {
+                continue;
+            }
+            let mut context = SideTableContext::new(
+                input.syntax,
+                input.dense_index,
+                input.resolved,
+                input.typed,
+                input.prepared,
+            );
+            context.target = target;
+            context.active_type_parameters = Some(machine_def.type_parameters);
+            for &root_h in root_items {
+                if let Some(sym) = input.resolved.item_symbol(input.dense_index, root_h) {
+                    context.bind_symbol_item(sym.raw(), root_h);
+                }
+            }
+            let mut enum_const_params: Vec<(Option<u32>, String, ValueType)> = Vec::new();
+            let mut all_finite_enums = true;
+            for tp in type_params {
+                let TypeParameterKind::Const { type_reference } = tp.kind else {
+                    all_finite_enums = false;
+                    break;
+                };
+                let Some(ty_id) = context.type_reference_type(type_reference) else {
+                    all_finite_enums = false;
+                    break;
+                };
+                let Some(row) = input.typed.type_pool.row(ty_id) else {
+                    all_finite_enums = false;
+                    break;
+                };
+                if row.kind != typed_trees::TypeKind::Data {
+                    all_finite_enums = false;
+                    break;
+                }
+                let is_nullary_sum = context.item_for_symbol(row.data_first).is_some_and(|h| {
+                    matches!(input.syntax.items.item(h), Item::Data(data)
+                    if data.type_parameters.is_empty() && {
+                        let members = input.syntax.items.data_members(data.members);
+                        !members.is_empty()
+                            && members.iter().all(|m| {
+                                matches!(
+                                    m,
+                                    syntax_trees::item::DataMember::Variant(v)
+                                        if v.payload.is_empty()
+                                )
+                            })
+                    })
+                });
+                if !is_nullary_sum {
+                    all_finite_enums = false;
+                    break;
+                }
+                let Ok(Some(val_ty)) =
+                    context.lower_type_for_reference(entry_id, type_reference, ty_id, &[])
+                else {
+                    all_finite_enums = false;
+                    break;
+                };
+                let sym = input
+                    .resolved
+                    .parameter_symbol(tp.name.source_span())
+                    .map(SymbolId::raw);
+                enum_const_params.push((sym, tp.name.as_str(input.syntax).to_owned(), val_ty));
+            }
+            if !all_finite_enums || enum_const_params.is_empty() {
+                continue;
+            }
+            let mut parameters = Vec::new();
+            let mut formal_names = Vec::new();
+            let mut params_ok = true;
+            for &param_handle in input.syntax.items.state_parameters(entry_state.parameters) {
+                let param = input.syntax.items.state_parameter(param_handle);
+                let Some(param_ty) =
+                    context
+                        .type_reference_type(param.type_reference)
+                        .and_then(|ty| {
+                            context
+                                .lower_type_for_reference(entry_id, param.type_reference, ty, &[])
+                                .ok()
+                                .flatten()
+                        })
+                else {
+                    params_ok = false;
+                    break;
+                };
+                parameters.push(param_ty);
+                formal_names.push(param.name.as_str(input.syntax).to_owned());
+            }
+            if !params_ok {
+                continue;
+            }
+            let mut extra_formals = Vec::with_capacity(enum_const_params.len());
+            for (sym, name, val_ty) in enum_const_params {
+                parameters.push(val_ty);
+                formal_names.push(name.clone());
+                extra_formals.push((sym, name));
+            }
+            let result_type = if entry_state.return_type.is_valid() {
+                let Ok(ret) = context
+                    .type_reference_type(entry_state.return_type)
+                    .map(|ty| {
+                        context.lower_type_for_reference(entry_id, entry_state.return_type, ty, &[])
+                    })
+                    .transpose()
+                else {
+                    continue;
+                };
+                ret.flatten()
+            } else {
+                None
+            };
+            let mut signature = Signature::unread();
+            signature.parameters = parameters;
+            signature.result = result_type;
+            let _ = contracts::lower_machine_contracts(
+                &mut context,
+                entry_id,
+                None,
+                &[],
+                machine_def,
+                Some(&entry_state),
+                &mut signature,
+            );
+            // Only emit when at least one contract clause lowered onto `signature`.
+            let dummy_spec = vec![typed_trees::TypeId::U32.raw(); type_params.len()];
+            if signature.ensures.is_empty() {
+                let _ = contracts::lower_machine_contracts(
+                    &mut context,
+                    entry_id,
+                    None,
+                    &dummy_spec,
+                    machine_def,
+                    Some(&entry_state),
+                    &mut signature,
+                );
+            }
+            if signature.ensures.is_empty() {
+                continue;
+            }
+            let mut signatures = IdTable::default();
+            signatures.push(signature);
+            let Ok(body) = bodies::lower_open_generic_layout_body_with_formals(
+                &mut context,
+                &signatures,
+                entry_id,
+                context::MachineSource::Item(handle),
+                &entry_state,
+                &[],
+                &extra_formals,
+                Vec::new(),
+            ) else {
+                continue;
+            };
+            let mut check_bodies = IdTable::default();
+            check_bodies.push(body);
+            let empty_boundaries = crate::declare::boundaries::BoundaryNamespace::default();
+            let empty_field_openings = crate::read::field_openings::FieldOpenings::default();
+            let Ok(mut elaboration) = crate::elaboration::lower_side_table_program(
+                Some(entry_id),
+                &mut [],
+                &[],
+                &check_bodies,
+                &signatures,
+                &[],
+                &context.records,
+                &context.callables,
+                &empty_boundaries,
+                &empty_field_openings,
+                &[],
+                &context.nominal,
+                &[],
+                &[],
+                &[],
+                terminal_codec::TerminalPublication::Portable,
+            ) else {
+                continue;
+            };
+            if crate::elaboration::finish_side_table_storage(entry_id, &mut elaboration).is_err() {
+                continue;
+            }
+            attach_single_form_declaration_and_envelope(
+                &mut elaboration,
+                entry_id,
+                machine_def.name.as_str(input.syntax),
+                "entry",
+            );
+            let mut names = terminal_check_tables::CheckingRows::default();
+            names.push(terminal_check_tables::names::MachineNames {
+                machine: machine_def.name.as_str(input.syntax).to_owned(),
+                declared: Some(machine_def.name.source_span()),
+                state: String::from("entry"),
+                formals: formal_names,
+                ..Default::default()
+            });
+            elaboration.names = names;
+            let symbol_idx = input
+                .resolved
+                .item_symbol(input.dense_index, handle)
+                .map_or(idx as u32 + 1, |s| s.raw());
+            forms.push(terminal_check_tables::compilation::GenericForms {
+                template: symbols::SymbolHandle::from_arena_index(symbol_idx),
+                name: machine_def.name.as_str(input.syntax).to_owned(),
+                forms: Ok(vec![elaboration]),
+                applies: Some(Vec::new()),
+            });
+        }
+
+        // Open check for boundary-trait provider conformance members whose trait requirement
+        // declares a callback binder with authored contracts (`requires` / `ensures`): check the
+        // provider member's body using the trait's public callback contract so a provider cannot
+        // weaken its binder and call the worker outside the public contract.
+        for (idx, &conf_handle) in root_items.iter().enumerate() {
+            let Item::Conformance(conformance) = input.syntax.items.item(conf_handle) else {
+                continue;
+            };
+            let conf_source = conformance
+                .alias
+                .as_ref()
+                .unwrap_or(&conformance.trait_name)
+                .source_span()
+                .source_id;
+            if !is_primary_source(conf_source) {
+                continue;
+            }
+            let Some(conf_sym) = input.resolved.item_symbol(input.dense_index, conf_handle) else {
+                continue;
+            };
+            let Some(trait_sym) = input.resolved.conformance_trait(conf_sym) else {
+                continue;
+            };
+            let Some(trait_def) = root_items.iter().find_map(|&item| {
+                if input.resolved.item_symbol(input.dense_index, item) != Some(trait_sym) {
+                    return None;
+                }
+                match input.syntax.items.item(item) {
+                    Item::Trait(trait_def) if trait_def.is_boundary => Some(trait_def),
+                    _ => None,
+                }
+            }) else {
+                continue;
+            };
+            let trait_sigs = input.syntax.items.state_signatures(trait_def.machines);
+            for (member_index, member) in input
+                .syntax
+                .items
+                .conformance_members(conformance.members)
+                .iter()
+                .enumerate()
+            {
+                let syntax_trees::item::ConformanceMember::Machine(member_machine) = member else {
+                    continue;
+                };
+                let member_name = member_machine.name.as_str(input.syntax);
+                let Some(&trait_sig_handle) = trait_sigs.iter().find(|&&sig_h| {
+                    input
+                        .syntax
+                        .items
+                        .state_signature(sig_h)
+                        .name
+                        .as_str(input.syntax)
+                        == member_name
+                }) else {
+                    continue;
+                };
+                let trait_sig = input.syntax.items.state_signature(trait_sig_handle);
+                let trait_tparams = input
+                    .syntax
+                    .items
+                    .type_parameters(trait_sig.type_parameters);
+                let member_tparams = input
+                    .syntax
+                    .items
+                    .type_parameters(member_machine.type_parameters);
+                if trait_tparams.len() != member_tparams.len() || trait_tparams.is_empty() {
+                    continue;
+                }
+                let state_handles = input.syntax.items.state_handles(member_machine.states);
+                if state_handles.len() != 1 {
+                    continue;
+                }
+                let entry_state = input.syntax.items.state(state_handles[0]).clone();
+                let mut context = SideTableContext::new(
+                    input.syntax,
+                    input.dense_index,
+                    input.resolved,
+                    input.typed,
+                    input.prepared,
+                );
+                context.target = target;
+                context.active_type_parameters = Some(member_machine.type_parameters);
+                for &root_h in root_items {
+                    if let Some(sym) = input.resolved.item_symbol(input.dense_index, root_h) {
+                        context.bind_symbol_item(sym.raw(), root_h);
+                    }
+                }
+                let spec_args: Vec<u32> = member_tparams
+                    .iter()
+                    .map(|tp| match tp.kind {
+                        TypeParameterKind::Type => typed_trees::TypeId::U32.raw(),
+                        _ => typed_trees::TypeId::U32.raw(),
+                    })
+                    .collect();
+                let mut callback_formals: Vec<(Option<u32>, String, ValueType)> = Vec::new();
+                for (trait_tp, member_tp) in trait_tparams.iter().zip(member_tparams.iter()) {
+                    let TypeParameterKind::Const {
+                        type_reference: trait_cb_ref,
+                    } = trait_tp.kind
+                    else {
+                        continue;
+                    };
+                    let cb_sig_handle =
+                        match input.syntax.type_references.type_reference(trait_cb_ref) {
+                            TypeReferenceNode::Callable { signature } => Some(*signature),
+                            TypeReferenceNode::Named(_) | TypeReferenceNode::Generic { .. } => {
+                                input
+                                    .resolved
+                                    .type_symbol(input.dense_index, trait_cb_ref)
+                                    .and_then(|sym| context.item_for_symbol(sym.raw()))
+                                    .and_then(|item| match input.syntax.items.item(item) {
+                                        Item::TypeAlias(alias) => {
+                                            let exp = if alias.expansion.is_valid() {
+                                                alias.expansion
+                                            } else {
+                                                alias.authored_expansion
+                                            };
+                                            match input.syntax.type_references.type_reference(exp) {
+                                                TypeReferenceNode::Callable { signature } => {
+                                                    Some(*signature)
+                                                }
+                                                _ => None,
+                                            }
+                                        }
+                                        _ => None,
+                                    })
+                            }
+                            _ => None,
+                        };
+                    let Some(sig_handle) = cb_sig_handle else {
+                        continue;
+                    };
+                    if input
+                        .syntax
+                        .items
+                        .state_signature(sig_handle)
+                        .contracts
+                        .is_empty()
+                    {
+                        continue;
+                    }
+                    let lowered_from_ref = context
+                        .type_reference_type(trait_cb_ref)
+                        .and_then(|cb_ty_id| {
+                            context
+                                .lower_type_for_reference(
+                                    entry_id,
+                                    trait_cb_ref,
+                                    cb_ty_id,
+                                    &spec_args,
+                                )
+                                .ok()
+                                .flatten()
+                        })
+                        .filter(|val_ty| match val_ty {
+                            ValueType::Scalar(ScalarType::Callable(contract_id), _) => context
+                                .callables
+                                .contracts
+                                .get(*contract_id)
+                                .is_some_and(|contract| !contract.signature.requires.is_empty()),
+                            _ => false,
+                        });
+                    let cb_val_ty = if let Some(val_ty) = lowered_from_ref {
+                        val_ty
+                    } else {
+                        let state_sig = input.syntax.items.state_signature(sig_handle);
+                        let mut cb_params = Vec::new();
+                        let mut cb_ok = true;
+                        for &param_handle in
+                            input.syntax.items.state_parameters(state_sig.parameters)
+                        {
+                            let param = input.syntax.items.state_parameter(param_handle);
+                            if param.relevance == language_core::BindingRelevance::Erased {
+                                continue;
+                            }
+                            let param_ty = context
+                                .type_reference_type(param.type_reference)
+                                .and_then(|ty| {
+                                    context
+                                        .lower_type_for_reference(
+                                            entry_id,
+                                            param.type_reference,
+                                            ty,
+                                            &spec_args,
+                                        )
+                                        .ok()
+                                        .flatten()
+                                })
+                                .or_else(|| {
+                                    context
+                                        .lower_type(entry_id, typed_trees::TypeId::U32, &spec_args)
+                                        .ok()
+                                        .flatten()
+                                });
+                            if let Some(vt) = param_ty {
+                                cb_params.push(vt);
+                            } else {
+                                cb_ok = false;
+                                break;
+                            }
+                        }
+                        if !cb_ok {
+                            continue;
+                        }
+                        let cb_result = if state_sig.return_type.is_valid() {
+                            context
+                                .type_reference_type(state_sig.return_type)
+                                .and_then(|ty| {
+                                    context
+                                        .lower_type_for_reference(
+                                            entry_id,
+                                            state_sig.return_type,
+                                            ty,
+                                            &spec_args,
+                                        )
+                                        .ok()
+                                        .flatten()
+                                })
+                                .or_else(|| {
+                                    context
+                                        .lower_type(entry_id, typed_trees::TypeId::U32, &spec_args)
+                                        .ok()
+                                        .flatten()
+                                })
+                        } else {
+                            None
+                        };
+                        let mut contract_sig = Signature::unread();
+                        contract_sig.parameters = cb_params;
+                        contract_sig.result = cb_result;
+                        contract_sig.operational.suspension = Some(false);
+                        contract_sig.operational.blocking = Some(false);
+                        contract_sig.crashes = crate::body::CrashCeiling::Authored(Vec::new());
+                        contract_sig.reaches = crate::body::Ceiling::Authored(Vec::new());
+                        contract_sig.invokes = crate::body::Ceiling::Authored(Vec::new());
+                        contract_sig.termination = crate::body::Termination::Promised;
+                        let Ok(requires_origins) = contracts::lower_state_signature_contracts(
+                            &mut context,
+                            entry_id,
+                            &spec_args,
+                            sig_handle,
+                            &mut contract_sig,
+                            None,
+                        ) else {
+                            continue;
+                        };
+                        if contract_sig.requires.is_empty() {
+                            continue;
+                        }
+                        let contract_id = context.intern_callable_contract(
+                            format!("trait_cb#{idx}_{member_index}"),
+                            contract_sig,
+                            requires_origins,
+                            Vec::new(),
+                        );
+                        context
+                            .contract_signatures
+                            .insert(contract_id.get(), sig_handle);
+                        ValueType::plain(ScalarType::Callable(contract_id))
+                    };
+                    let member_sym = input
+                        .resolved
+                        .parameter_symbol(member_tp.name.source_span())
+                        .map(SymbolId::raw);
+                    callback_formals.push((
+                        member_sym,
+                        member_tp.name.as_str(input.syntax).to_owned(),
+                        cb_val_ty,
+                    ));
+                }
+                if callback_formals.is_empty() {
+                    continue;
+                }
+                let mut parameters = Vec::new();
+                let mut formal_names = Vec::new();
+                let mut params_ok = true;
+                for &param_handle in input.syntax.items.state_parameters(entry_state.parameters) {
+                    let param = input.syntax.items.state_parameter(param_handle);
+                    let Some(param_ty) = context
+                        .type_reference_type(param.type_reference)
+                        .and_then(|ty| {
+                            context
+                                .lower_type_for_reference(
+                                    entry_id,
+                                    param.type_reference,
+                                    ty,
+                                    &spec_args,
+                                )
+                                .ok()
+                                .flatten()
+                        })
+                    else {
+                        params_ok = false;
+                        break;
+                    };
+                    parameters.push(param_ty);
+                    formal_names.push(param.name.as_str(input.syntax).to_owned());
+                }
+                if !params_ok {
+                    continue;
+                }
+                let mut extra_formals = Vec::with_capacity(callback_formals.len());
+                for (sym, name, val_ty) in callback_formals {
+                    parameters.push(val_ty);
+                    formal_names.push(name.clone());
+                    extra_formals.push((sym, name));
+                }
+                let result_type = if entry_state.return_type.is_valid() {
+                    let Ok(ret) = context
+                        .type_reference_type(entry_state.return_type)
+                        .map(|ty| {
+                            context.lower_type_for_reference(
+                                entry_id,
+                                entry_state.return_type,
+                                ty,
+                                &spec_args,
+                            )
+                        })
+                        .transpose()
+                    else {
+                        continue;
+                    };
+                    ret.flatten()
+                } else {
+                    None
+                };
+                let mut signature = Signature::unread();
+                signature.parameters = parameters;
+                signature.result = result_type;
+                signature.operational.suspension = Some(false);
+                signature.operational.blocking = Some(false);
+                signature.crashes = crate::body::CrashCeiling::Authored(Vec::new());
+                signature.reaches = crate::body::Ceiling::Authored(Vec::new());
+                signature.invokes = crate::body::Ceiling::Inferred;
+                signature.termination = crate::body::Termination::Promised;
+                let mut signatures = IdTable::default();
+                signatures.push(signature);
+                let Ok(body) = bodies::lower_open_generic_layout_body_with_formals(
+                    &mut context,
+                    &signatures,
+                    entry_id,
+                    context::MachineSource::ConformanceMember {
+                        conformance_item: conf_handle,
+                        member_index,
+                    },
+                    &entry_state,
+                    &spec_args,
+                    &extra_formals,
+                    Vec::new(),
+                ) else {
+                    continue;
+                };
+                let mut check_bodies = IdTable::default();
+                check_bodies.push(body);
+                let empty_boundaries = crate::declare::boundaries::BoundaryNamespace::default();
+                let empty_field_openings = crate::read::field_openings::FieldOpenings::default();
+                let Ok(mut elaboration) = crate::elaboration::lower_side_table_program(
+                    Some(entry_id),
+                    &mut [],
+                    &[],
+                    &check_bodies,
+                    &signatures,
+                    &[],
+                    &context.records,
+                    &context.callables,
+                    &empty_boundaries,
+                    &empty_field_openings,
+                    &[],
+                    &context.nominal,
+                    &[],
+                    &[],
+                    &[],
+                    terminal_codec::TerminalPublication::Portable,
+                ) else {
+                    continue;
+                };
+                if crate::elaboration::finish_side_table_storage(entry_id, &mut elaboration)
+                    .is_err()
+                {
+                    continue;
+                }
+                attach_single_form_declaration_and_envelope(
+                    &mut elaboration,
+                    entry_id,
+                    member_name,
+                    "entry",
+                );
+                let mut names = terminal_check_tables::CheckingRows::default();
+                names.push(terminal_check_tables::names::MachineNames {
+                    machine: member_name.to_owned(),
+                    declared: Some(member_machine.name.source_span()),
+                    state: String::from("entry"),
+                    formals: formal_names,
+                    ..Default::default()
+                });
+                elaboration.names = names;
+                forms.push(terminal_check_tables::compilation::GenericForms {
+                    template: symbols::SymbolHandle::from_arena_index(
+                        conf_sym.raw().wrapping_add(idx as u32 + 1),
+                    ),
+                    name: member_name.to_owned(),
+                    forms: Ok(vec![elaboration]),
+                    applies: Some(Vec::new()),
+                });
+            }
+        }
+    }
+
     // 2. Primary-file `Item::Const` standing `data requires` checks.
     if has_primary_const && has_data_with_requires {
         let mut context = SideTableContext::new(
@@ -10985,11 +11659,32 @@ fn attach_static_callback_conformance_questions(
             let Some(callee_machine) = elaboration.module.machine(callee) else {
                 continue;
             };
+            let service_reach = if state_sig.service_reach_keyword_source_spans.is_empty()
+                || !state_sig.service_reaches.is_empty()
+            {
+                terminal_check_tables::contracts::StaticServiceCeiling::Open
+            } else {
+                terminal_check_tables::contracts::StaticServiceCeiling::Closed(Vec::new())
+            };
+            let service_reach_restricted =
+                matches!(
+                    service_reach,
+                    terminal_check_tables::contracts::StaticServiceCeiling::Closed(_)
+                ) && !callee_machine.published_service_ceiling.is_empty();
             if callee_machine.blocks.is_empty()
                 || (callee_machine.contract.requires.is_empty()
-                    && callee_machine.contract.crash_routes.is_empty())
+                    && callee_machine.contract.crash_routes.is_empty()
+                    && !service_reach_restricted)
             {
                 continue;
+            }
+            if service_reach_restricted {
+                elaboration.callback_bound_violations.push((
+                    plan.owner.machine_id,
+                    Some(declaration.name.source_span()),
+                    "implementation exceeds the static requirement's authored service ceiling"
+                        .to_owned(),
+                ));
             }
             let already_queued = elaboration.static_conformances.iter().any(|question| {
                 question.provider.is_none()
@@ -10999,13 +11694,6 @@ fn attach_static_callback_conformance_questions(
             if already_queued {
                 continue;
             }
-            let service_reach = if state_sig.service_reach_keyword_source_spans.is_empty()
-                || !state_sig.service_reaches.is_empty()
-            {
-                terminal_check_tables::contracts::StaticServiceCeiling::Open
-            } else {
-                terminal_check_tables::contracts::StaticServiceCeiling::Closed(Vec::new())
-            };
             let mut proof = callee_machine.contract.clone();
             proof.requires.clear();
             proof.source_checked_requires.clear();
@@ -11054,6 +11742,89 @@ fn attach_static_callback_conformance_questions(
                     provider: None,
                 },
             );
+        }
+    }
+
+    // Also check provider specializations for specialized generic boundary methods
+    // (`plan.synthetic_spec.is_some()`), which are not tracked in `callback_plans` because
+    // they carry synthetic specs rather than Stage 04 `SpecId`s.
+    for plan in &context.machine_plans {
+        if plan.state_index != 0 || plan.synthetic_spec.is_none() {
+            continue;
+        }
+        let arguments = context.plan_type_args(plan);
+        let Some(declaration) = context.machine_decl(plan.source) else {
+            continue;
+        };
+        let type_params = context
+            .syntax
+            .items
+            .type_parameters(declaration.type_parameters);
+        for (index, param) in type_params.iter().enumerate() {
+            let TypeParameterKind::Const { type_reference } = param.kind else {
+                continue;
+            };
+            let Some(&raw_arg) = arguments.get(index) else {
+                continue;
+            };
+            let Some(callee) = context.callback_machine(raw_arg, arguments) else {
+                continue;
+            };
+            let Some(sig_handle) = (match context
+                .syntax
+                .type_references
+                .type_reference(type_reference)
+            {
+                TypeReferenceNode::Callable { signature } => Some(*signature),
+                TypeReferenceNode::Named(_) | TypeReferenceNode::Generic { .. } => context
+                    .resolved
+                    .type_symbol(context.dense_index, type_reference)
+                    .and_then(|sym| context.item_for_symbol(sym.raw()))
+                    .and_then(|item| match context.syntax.items.item(item) {
+                        Item::TypeAlias(alias) => {
+                            let target_ref = if alias.expansion.is_valid() {
+                                alias.expansion
+                            } else {
+                                alias.authored_expansion
+                            };
+                            match context.syntax.type_references.type_reference(target_ref) {
+                                TypeReferenceNode::Callable { signature } => Some(*signature),
+                                _ => None,
+                            }
+                        }
+                        _ => None,
+                    }),
+                _ => None,
+            }) else {
+                continue;
+            };
+            let state_sig = context.syntax.items.state_signature(sig_handle);
+            if !state_sig.contracts.is_empty() {
+                continue;
+            }
+            let Some(callee_machine) = elaboration.module.machine(callee) else {
+                continue;
+            };
+            let service_reach = if state_sig.service_reach_keyword_source_spans.is_empty()
+                || !state_sig.service_reaches.is_empty()
+            {
+                terminal_check_tables::contracts::StaticServiceCeiling::Open
+            } else {
+                terminal_check_tables::contracts::StaticServiceCeiling::Closed(Vec::new())
+            };
+            let service_reach_restricted =
+                matches!(
+                    service_reach,
+                    terminal_check_tables::contracts::StaticServiceCeiling::Closed(_)
+                ) && !callee_machine.published_service_ceiling.is_empty();
+            if service_reach_restricted {
+                elaboration.callback_bound_violations.push((
+                    plan.machine_id,
+                    Some(declaration.name.source_span()),
+                    "implementation exceeds the static requirement's authored service ceiling"
+                        .to_owned(),
+                ));
+            }
         }
     }
 
@@ -11129,11 +11900,32 @@ fn attach_static_callback_conformance_questions(
                 let Some(callee_machine) = elaboration.module.machine(callee) else {
                     continue;
                 };
+                let service_reach = if state_sig.service_reach_keyword_source_spans.is_empty()
+                    || !state_sig.service_reaches.is_empty()
+                {
+                    terminal_check_tables::contracts::StaticServiceCeiling::Open
+                } else {
+                    terminal_check_tables::contracts::StaticServiceCeiling::Closed(Vec::new())
+                };
+                let service_reach_restricted =
+                    matches!(
+                        service_reach,
+                        terminal_check_tables::contracts::StaticServiceCeiling::Closed(_)
+                    ) && !callee_machine.published_service_ceiling.is_empty();
                 if callee_machine.blocks.is_empty()
                     || (callee_machine.contract.requires.is_empty()
-                        && callee_machine.contract.crash_routes.is_empty())
+                        && callee_machine.contract.crash_routes.is_empty()
+                        && !service_reach_restricted)
                 {
                     continue;
+                }
+                if service_reach_restricted {
+                    elaboration.callback_bound_violations.push((
+                        owner_plan.machine_id,
+                        Some(declaration.name.source_span()),
+                        "implementation exceeds the static requirement's authored service ceiling"
+                            .to_owned(),
+                    ));
                 }
                 let already_queued = elaboration.static_conformances.iter().any(|question| {
                     question.provider.is_none()
@@ -11145,13 +11937,6 @@ fn attach_static_callback_conformance_questions(
                 if already_queued {
                     continue;
                 }
-                let service_reach = if state_sig.service_reach_keyword_source_spans.is_empty()
-                    || !state_sig.service_reaches.is_empty()
-                {
-                    terminal_check_tables::contracts::StaticServiceCeiling::Open
-                } else {
-                    terminal_check_tables::contracts::StaticServiceCeiling::Closed(Vec::new())
-                };
                 let mut proof = callee_machine.contract.clone();
                 proof.requires.clear();
                 proof.source_checked_requires.clear();
