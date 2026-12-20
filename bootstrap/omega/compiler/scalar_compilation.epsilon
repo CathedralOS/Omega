@@ -99,6 +99,7 @@ data OmegaEntryBoundKind {
     case Interval;
     case SignedRange(has_min: i32, has_max: i32);
     case SignedNotEqual;
+    case UnsignedNotEqual;
     case WideSignedBound(is_upper: i32);
     case SignedOrder(strict_mode: i32);
     case StrictOrder;
@@ -14382,6 +14383,44 @@ machine OmegaScalarCompiler::entry_signed_not_equal(
     machine match_bound(index: i32, bound: OmegaEntryBound) {
         transition (bound.root == root) && (bound.offset == offset) &&
             (bound.field == field) && (bound.minimum == target) {
+            true -> 1
+            _ -> scan(index + 1)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::entry_unsigned_not_equal(
+    @mutable self, state_index: i32, before: i32, root: i32, offset: i32, field: i32, low: i32, high: i32
+) -> i32 {
+    transition self.preserve_entry_place(state_index, before, root, offset) {
+        1 -> scan(0)
+        _ -> 0
+    }
+    machine scan(index: i32) {
+        transition index < self.bound_count[state_index] {
+            true -> check(index, self.entry_bounds[self.bound_first[state_index] + index])
+            _ -> 0
+        }
+    }
+    machine check(index: i32, bound: OmegaEntryBound) {
+        transition bound.kind {
+            OmegaEntryBoundKind::UnsignedNotEqual -> match_ne(index, bound)
+            OmegaEntryBoundKind::Interval -> match_interval(index, bound)
+            _ -> scan(index + 1)
+        }
+    }
+    machine match_ne(index: i32, bound: OmegaEntryBound) {
+        transition (bound.root == root) && (bound.offset == offset) &&
+            (bound.field == field) && (bound.maximum == low) && (bound.ceiling_high == high) {
+            true -> 1
+            _ -> scan(index + 1)
+        }
+    }
+    machine match_interval(index: i32, bound: OmegaEntryBound) {
+        transition (high == 0) && (low >= 0) &&
+            (bound.root == root) && (bound.offset == offset) && (bound.field == field) &&
+            (((bound.maximum >= 0) && (bound.maximum < low)) ||
+             ((bound.minimum >= 0) && (bound.minimum > low))) {
             true -> 1
             _ -> scan(index + 1)
         }

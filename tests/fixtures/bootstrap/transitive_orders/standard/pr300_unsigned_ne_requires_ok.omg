@@ -1,0 +1,65 @@
+machine need_u8(cursor: u8) -> u8
+    requires cursor != 3u8 {
+    cursor
+}
+
+machine need_u16(cursor: u16) -> u16
+    requires cursor != 1000u16 {
+    cursor
+}
+
+machine need_u32(cursor: u32) -> u32
+    requires cursor != 5u32 {
+    cursor
+}
+
+machine need_u64(limit: u64) -> u64
+    requires limit != 3000000000u64 {
+    limit
+}
+
+machine fwd_u8(cursor: u8) -> u8
+    requires cursor != 3u8 {
+    need_u8(cursor)
+}
+
+machine fwd_u64(limit: u64) -> u64
+    requires limit != 3000000000u64 {
+    need_u64(limit)
+}
+
+machine guarded_u8(cursor: u8) -> u8 {
+    transition cursor != 3u8 {
+        true -> need_u8(cursor),
+        _ -> 0u8
+    }
+}
+
+machine guarded_u64(limit: u64) -> u64 {
+    transition limit != 3000000000u64 {
+        true -> need_u64(limit),
+        _ -> 0u64
+    }
+}
+
+machine interval_u8(cursor: u8) -> u8
+    requires cursor < 3u8 {
+    need_u8(cursor)
+}
+
+public machine main() -> u8 {
+    let a: u8 = need_u8(1u8);
+    let b: u16 = need_u16(999u16);
+    let c: u32 = need_u32(4u32);
+    let d: u64 = need_u64(2999999999u64);
+    let e: u8 = fwd_u8(6u8);
+    let f: u64 = fwd_u64(1u64);
+    let g: u8 = guarded_u8(2u8);
+    let h: u64 = guarded_u64(42u64);
+    let i: u8 = interval_u8(0u8);
+    transition (a == 1u8) && (b == 999u16) && (c == 4u32) && (d == 2999999999u64) &&
+        (e == 6u8) && (f == 1u64) && (g == 2u8) && (h == 42u64) && (i == 0u8) {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}

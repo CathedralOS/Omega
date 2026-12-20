@@ -1365,8 +1365,24 @@ machine OmegaScalarCompiler::decode_entry_predicate(
         transition ((kind == 32) && (low == -1) && (high == 0)) ||
             ((kind == 64) && (low == -1) && (high == -1)) {
             true -> wide(row, -2, high)
+            _ -> retain_unsigned_ne(row, low, high)
+        }
+    }
+    machine retain_unsigned_ne(row: OmegaBinaryExpressionSyntax, low: i32, high: i32) {
+        transition self.bound_total < 16384 {
+            true -> store_unsigned_ne(row, low, high)
             _ -> unsupported()
         }
+    }
+    machine store_unsigned_ne(row: OmegaBinaryExpressionSyntax, low: i32, high: i32) {
+        self.entry_bounds[self.bound_total].kind = OmegaEntryBoundKind::UnsignedNotEqual;
+        self.entry_bounds[self.bound_total].root = self.place_roots[row.left];
+        self.entry_bounds[self.bound_total].offset = self.place_offsets[row.left];
+        self.entry_bounds[self.bound_total].field = self.place_fields[row.left];
+        self.entry_bounds[self.bound_total].maximum = low;
+        self.entry_bounds[self.bound_total].ceiling_high = high;
+        self.bound_total = self.bound_total + 1;
+        return 1;
     }
     machine wide(row: OmegaBinaryExpressionSyntax, low: i32, high: i32) {
         self.entry_bounds[self.bound_total].kind = OmegaEntryBoundKind::UnsignedCeiling;
@@ -1399,6 +1415,12 @@ machine OmegaScalarCompiler::decode_entry_predicate(
     machine nonzero_max(row: OmegaBinaryExpressionSyntax, kind: i32, value: i32) {
         transition ((kind == 8) && (value == 255)) || ((kind == 16) && (value == 65535)) {
             true -> retain(row, 0, value - 1)
+            _ -> nonzero_unsigned_ne(row, kind, value)
+        }
+    }
+    machine nonzero_unsigned_ne(row: OmegaBinaryExpressionSyntax, kind: i32, value: i32) {
+        transition (omega_unsigned_width(kind) > 0) && (value >= 0) {
+            true -> retain_unsigned_ne(row, value, 0)
             _ -> unsupported()
         }
     }
@@ -1773,6 +1795,8 @@ machine OmegaScalarCompiler::prove_call_bounds(
                 (self.difference_range(state_index, before, argument, has_min, bound.minimum, has_max, bound.maximum, guard, truth) == 1))
             OmegaEntryBoundKind::SignedNotEqual -> proved_order(index, self.signed_not_equal_literal(
                 state_index, before, argument, bound.minimum, guard, truth))
+            OmegaEntryBoundKind::UnsignedNotEqual -> proved_order(index, self.unsigned_not_equal_literal(
+                state_index, before, argument, bound.maximum, bound.ceiling_high, guard, truth))
             OmegaEntryBoundKind::WideSignedBound{is_upper} -> wide_signed_call(index, bound, argument, is_upper)
             OmegaEntryBoundKind::SignedOrder{strict_mode} -> signed_pair(index, bound, argument, strict_mode)
             OmegaEntryBoundKind::UnsignedCeiling -> upper(index, bound, argument)
