@@ -29,7 +29,6 @@ use {system}/virtual_memory/virtual_memory.omg as vm;
 public data Workspace {
     imports: |authored|::EntryImports;
     source: |named|::NamedSource;
-    product: |frontend|::Stage03Workspace;
     encoded: [u8; 65536];
     payload: [u8; 65536];
 }
@@ -97,11 +96,27 @@ machine answer(
     scratch: @|sources|::Workspace,
     scratch_slabs: @|page_slabs|::PageSlabs,
     work: @mutable Workspace,
+    product: @mutable |frontend|::Stage03Workspace,
     execution: @mutable |activation|::InterpreterWorkspace
 ) -> |receiver|::Invocation
     terminates? {
     let typed_pages: @[|typing|::TypedPage] = |run|::Run::as_slice::<|typing|::TypedPage in |page_slabs|::TypedSlabMemory, |typing|::TypedPage>(@scratch_slabs.typed_pages);
-    answer_with_typed_pages(activation_id, serial, variant, length, entry, artifact, publication, author, joined, scratch, typed_pages, work, execution)
+    answer_with_typed_pages(
+        activation_id,
+        serial,
+        variant,
+        length,
+        entry,
+        artifact,
+        publication,
+        author,
+        joined,
+        scratch,
+        typed_pages,
+        work,
+        product,
+        execution
+    )
 }
 
 machine answer_with_typed_pages(
@@ -117,6 +132,7 @@ machine answer_with_typed_pages(
     scratch: @|sources|::Workspace,
     typed_pages: @[|typing|::TypedPage],
     work: @mutable Workspace,
+    product: @mutable |frontend|::Stage03Workspace,
     execution: @mutable |activation|::InterpreterWorkspace
 ) -> |receiver|::Invocation
     terminates? {
@@ -148,7 +164,7 @@ machine answer_with_typed_pages(
                         @scratch.pool[..used],
                         @scratch.entry_binding,
                         @typed_pages[0],
-                        @mutable work.product,
+                        product,
                         @mutable work.encoded[..],
                         @mutable work.payload[..],
                         execution
@@ -188,6 +204,7 @@ machine drive_step(
     scratch: @mutable |sources|::Workspace,
     scratch_slabs: @mutable |page_slabs|::PageSlabs,
     work: @mutable Workspace,
+    product: @mutable |frontend|::Stage03Workspace,
     execution: @mutable |activation|::InterpreterWorkspace
 ) -> |receiver|::Invocation
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
@@ -218,6 +235,7 @@ machine drive_step(
         scratch,
         scratch_slabs,
         work,
+        product,
         execution
     )
 }
@@ -242,6 +260,7 @@ machine drive_step_with_additional(
     scratch: @mutable |sources|::Workspace,
     scratch_slabs: @mutable |page_slabs|::PageSlabs,
     work: @mutable Workspace,
+    product: @mutable |frontend|::Stage03Workspace,
     execution: @mutable |activation|::InterpreterWorkspace
 ) -> |receiver|::Invocation
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
@@ -263,8 +282,7 @@ machine drive_step_with_additional(
                         false -> {}
                     };
                     transition {
-                        work.source.activation == 0 && !blocks? prepare(@work.imports, subject, inventory, scratch, scratch_slabs, @mutable work.product) ->
-                            refuse(execution),
+                        work.source.activation == 0 && !blocks? prepare(@work.imports, subject, inventory, scratch, scratch_slabs, product) -> refuse(execution),
                         _ -> {
                             let joined: |pages|::Pages = |pages|::join(
                                 root,
@@ -291,6 +309,7 @@ machine drive_step_with_additional(
                                         scratch,
                                         scratch_slabs,
                                         work,
+                                        product,
                                         execution
                                     ),
                                 false ->
@@ -307,6 +326,7 @@ machine drive_step_with_additional(
                                         scratch,
                                         scratch_slabs,
                                         work,
+                                        product,
                                         execution
                                     )
                             }
@@ -318,7 +338,7 @@ machine drive_step_with_additional(
     }
 }
 
-public machine drive(
+machine drive_loop(
     result: |receiver|::Invocation,
     root: @[u8],
     prefix: @[u8],
@@ -332,6 +352,7 @@ public machine drive(
     scratch: @mutable |sources|::Workspace,
     scratch_slabs: @mutable |page_slabs|::PageSlabs,
     work: @mutable Workspace,
+    product: @mutable |frontend|::Stage03Workspace,
     execution: @mutable |activation|::InterpreterWorkspace
 ) -> |receiver|::Invocation
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
@@ -358,10 +379,125 @@ public machine drive(
                 scratch,
                 scratch_slabs,
                 work,
+                product,
                 execution
             );
-            blocks? drive(next, root, prefix, inventory, artifact, publication, roots, build, build_slabs, subject, scratch, scratch_slabs, work, execution)
+            blocks? drive_loop(
+                next,
+                root,
+                prefix,
+                inventory,
+                artifact,
+                publication,
+                roots,
+                build,
+                build_slabs,
+                subject,
+                scratch,
+                scratch_slabs,
+                work,
+                product,
+                execution
+            )
         },
         _ -> result
+    }
+}
+
+machine drive_with_product(
+    result: |receiver|::Invocation,
+    root: @[u8],
+    prefix: @[u8],
+    inventory: @|capture|::Inventory,
+    artifact: @[u8],
+    publication: @|frontend|::ApplicationPublicationWorkspace,
+    roots: @|parser|::ParsedRootItems,
+    build: @|sources|::Workspace,
+    build_slabs: @|page_slabs|::PageSlabs,
+    subject: @mutable |subject|::Subject,
+    scratch: @mutable |sources|::Workspace,
+    scratch_slabs: @mutable |page_slabs|::PageSlabs,
+    work: @mutable Workspace,
+    slots: @mutable [|frontend|::Stage03Workspace],
+    execution: @mutable |activation|::InterpreterWorkspace
+) -> |receiver|::Invocation
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    transition slots.length > 0 {
+        false -> refuse(execution),
+        true ->
+            blocks? drive_loop(
+                result,
+                root,
+                prefix,
+                inventory,
+                artifact,
+                publication,
+                roots,
+                build,
+                build_slabs,
+                subject,
+                scratch,
+                scratch_slabs,
+                work,
+                @mutable slots[0],
+                execution
+            )
+    }
+}
+
+public machine drive(
+    result: |receiver|::Invocation,
+    root: @[u8],
+    prefix: @[u8],
+    inventory: @|capture|::Inventory,
+    artifact: @[u8],
+    publication: @|frontend|::ApplicationPublicationWorkspace,
+    roots: @|parser|::ParsedRootItems,
+    build: @|sources|::Workspace,
+    build_slabs: @|page_slabs|::PageSlabs,
+    subject: @mutable |subject|::Subject,
+    scratch: @mutable |sources|::Workspace,
+    scratch_slabs: @mutable |page_slabs|::PageSlabs,
+    work: @mutable Workspace,
+    execution: @mutable |activation|::InterpreterWorkspace
+) -> |receiver|::Invocation
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    transition result in |receiver|::Invocation::Query {
+        false -> result,
+        true -> {
+            transition |page_slabs|::allocate_stage03() {
+                |page_slabs|::Stage03Allocation::Failed -> refuse(execution),
+                |page_slabs|::Stage03Allocation::Ready { storage as owned } -> {
+                    mutable storage: |run|::Run<|frontend|::Stage03Workspace in |page_slabs|::Stage03SlabMemory, |frontend|::Stage03Workspace> in |run|::Run::Live<|frontend|::Stage03Workspace in |page_slabs|::Stage03SlabMemory, |frontend|::Stage03Workspace> = move owned;
+                    let final_result: |receiver|::Invocation = blocks? drive_with_product(
+                        result,
+                        root,
+                        prefix,
+                        inventory,
+                        artifact,
+                        publication,
+                        roots,
+                        build,
+                        build_slabs,
+                        subject,
+                        scratch,
+                        scratch_slabs,
+                        work,
+                        |run|::Run::as_mut_slice::<|frontend|::Stage03Workspace in |page_slabs|::Stage03SlabMemory, |frontend|::Stage03Workspace>(@mutable storage),
+                        execution
+                    );
+                    |page_slabs|::release_stage03(move storage);
+                    final_result
+                }
+            }
+        }
     }
 }

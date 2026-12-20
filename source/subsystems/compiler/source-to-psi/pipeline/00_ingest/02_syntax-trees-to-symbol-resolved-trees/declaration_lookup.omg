@@ -766,7 +766,7 @@ machine membership_domain_lookup(
     remaining: u64
 ) -> DomainMembership
     terminates by remaining {
-    transition remaining > 0 && remaining <= |rside|::MAX_SYMBOLS && leaf != 0 {
+    transition remaining > 0 && remaining <= resolved.domains.length && leaf != 0 {
         false -> DomainMembership { symbol: first, .. },
         true -> {
             let item: |rside|::MembershipDomain = resolved.domains[remaining - 1];
@@ -1275,7 +1275,7 @@ public machine attached_scoped_domain(
     ) -> u32
         requires owner > 0u32 && (owner as u64) <= |rside|::MAX_SYMBOLS
         terminates by remaining {
-        transition remaining > 0 && remaining <= |rside|::MAX_SYMBOLS {
+        transition remaining > 0 && remaining <= resolved.domains.length {
             false -> |rside|::SYMBOL_NONE,
             true -> {
                 let item: |rside|::MembershipDomain = resolved.domains[remaining - 1];
