@@ -1803,3 +1803,9 @@ pr223_offset_order_shift_two_bad	refuse	2	0	seen[seen_count] = 42u32;
 pr223_offset_order_mutated_index_bad	refuse	2	0	seen[idx] = 42u32;
 pr223_i128_i64_mixed_cmp_bad	refuse	2	0	machine bad_cmp
 pr223_u128_u64_mixed_cmp_bad	refuse	2	0	machine bad_cmp
+pr224_signed_ne_tighten_ok	exit	42
+pr224_call_post_param_field_slice_ok	exit	42
+pr224_signed_ne_missing_zero_bad	refuse	2	0	ensures result >= 0i64
+pr224_signed_ne_wrong_const_bad	refuse	2	0	ensures result >= 0i64
+pr224_call_post_wrong_slice_bad	refuse	2	0	bad_repack(a, b, cursors, n - 1u64)
+pr224_call_post_clobbered_after_bad	refuse	2	0	bad_repack(a, cursors, n - 1u64)

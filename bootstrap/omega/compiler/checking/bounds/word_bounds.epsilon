@@ -1646,7 +1646,93 @@ machine OmegaScalarCompiler::prove_signed_place_range(
     machine next(index: i32) {
         transition index < self.bound_count[state_index] {
             true -> bound(index, self.entry_bounds[self.bound_first[state_index] + index])
+            _ -> ne_tighten()
+        }
+    }
+    machine ne_tighten() {
+        transition (has_min == 1) && (has_max == 0) && (minimum > -2147483648) {
+            true -> ne_scan(0, minimum - 1, 1)
+            _ -> ne_tighten_max()
+        }
+    }
+    machine ne_tighten_max() {
+        transition (has_max == 1) && (has_min == 0) && (maximum < 2147483647) {
+            true -> ne_scan(0, maximum + 1, 0)
             _ -> 0
+        }
+    }
+    machine ne_scan(index: i32, excluded: i32, is_min: i32) {
+        transition index < self.bound_count[state_index] {
+            true -> ne_row(index, excluded, is_min, self.entry_bounds[self.bound_first[state_index] + index])
+            _ -> ne_miss(is_min)
+        }
+    }
+    machine ne_miss(is_min: i32) {
+        transition is_min {
+            1 -> ne_tighten_max()
+            _ -> 0
+        }
+    }
+    machine ne_row(index: i32, excluded: i32, is_min: i32, row: OmegaEntryBound) {
+        transition row.kind {
+            OmegaEntryBoundKind::SignedNotEqual -> ne_match(index, excluded, is_min, row)
+            _ -> ne_scan(index + 1, excluded, is_min)
+        }
+    }
+    machine ne_match(index: i32, excluded: i32, is_min: i32, row: OmegaEntryBound) {
+        transition (row.root == root) && (row.offset == offset) && (row.field == field) &&
+            (row.minimum == excluded) && (row.maximum == excluded) {
+            true -> ne_check_base(excluded, is_min)
+            _ -> ne_scan(index + 1, excluded, is_min)
+        }
+    }
+    machine ne_check_base(excluded: i32, is_min: i32) {
+        transition is_min {
+            1 -> base_bound_holds(1, excluded, 0, 0)
+            _ -> base_bound_holds(0, 0, 1, excluded)
+        }
+    }
+    machine base_bound_holds(b_min: i32, b_lo: i32, b_max: i32, b_hi: i32) {
+        let goal: OmegaGuardGoal = OmegaGuardGoal::SignedRange(root, offset, b_min, b_lo, b_max, b_hi);
+        transition ((guard >= 0) && (self.guard_implies(goal, guard, truth) == 1)) ||
+            (self.active_scope_goal(-1, goal, 0) == 1) ||
+            (self.statement_arm_goal(state_index, before, root, offset, field, kind, goal) == 1) {
+            true -> 1
+            _ -> base_entry_scan(0, b_min, b_lo, b_max, b_hi)
+        }
+    }
+    machine base_entry_scan(index: i32, b_min: i32, b_lo: i32, b_max: i32, b_hi: i32) {
+        transition index < self.bound_count[state_index] {
+            true -> base_entry_row(index, b_min, b_lo, b_max, b_hi,
+                self.entry_bounds[self.bound_first[state_index] + index])
+            _ -> 0
+        }
+    }
+    machine base_entry_row(index: i32, b_min: i32, b_lo: i32, b_max: i32, b_hi: i32, row: OmegaEntryBound) {
+        transition row.kind {
+            OmegaEntryBoundKind::SignedRange{r_min, r_max} ->
+                base_entry_signed(index, b_min, b_lo, b_max, b_hi, row, r_min, r_max)
+            OmegaEntryBoundKind::Interval ->
+                base_entry_interval(index, b_min, b_lo, b_max, b_hi, row)
+            _ -> base_entry_scan(index + 1, b_min, b_lo, b_max, b_hi)
+        }
+    }
+    machine base_entry_signed(index: i32, b_min: i32, b_lo: i32, b_max: i32, b_hi: i32,
+        row: OmegaEntryBound, r_min: i32, r_max: i32) {
+        transition (row.root == root) && (row.offset == offset) &&
+            ((b_min == 0) || ((r_min == 1) && (row.minimum >= b_lo))) &&
+            ((b_max == 0) || ((r_max == 1) && (row.maximum <= b_hi))) {
+            true -> 1
+            _ -> base_entry_scan(index + 1, b_min, b_lo, b_max, b_hi)
+        }
+    }
+    machine base_entry_interval(index: i32, b_min: i32, b_lo: i32, b_max: i32, b_hi: i32,
+        row: OmegaEntryBound) {
+        transition (row.root == root) && (row.offset == offset) &&
+            ((b_min == 0) || ((row.minimum >= 0) && (row.minimum >= b_lo))) &&
+            ((b_max == 0) || ((row.maximum >= 0) && (row.maximum <= b_hi))) {
+            true -> 1
+            _ -> base_entry_scan(index + 1, b_min, b_lo, b_max, b_hi)
         }
     }
     machine bound(index: i32, row: OmegaEntryBound) {
@@ -1950,9 +2036,15 @@ machine OmegaScalarCompiler::prove_signed_binary_fits(
 machine OmegaScalarCompiler::signed_not_equal_literal(
     @mutable self, state_index: i32, before: i32, expression: i32, target: i32, guard: i32, truth: i32
 ) -> i32 {
-    transition self.value_kinds[expression] {
-        OmegaCheckedValueKind::Place -> place_or_origin(expression)
-        _ -> fallback(self.immutable_value_source(expression))
+    transition self.signed_i32_literal_ok(expression) {
+        1 -> self.signed_i32_literal_value(expression) != target
+        _ -> check_kind()
+    }
+    machine check_kind() {
+        transition self.value_kinds[expression] {
+            OmegaCheckedValueKind::Place -> place_or_origin(expression)
+            _ -> fallback(self.immutable_value_source(expression))
+        }
     }
     machine place_or_origin(expr: i32) {
         transition (self.place_roots[expr] >= 0) && (self.place_offsets[expr] >= 0) &&

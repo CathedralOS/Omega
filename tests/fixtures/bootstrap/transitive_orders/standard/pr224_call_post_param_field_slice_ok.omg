@@ -1,0 +1,73 @@
+data Cur [copy] {
+    run_count: u64;
+    edge_count: u64;
+}
+
+data Pair [copy] {
+    a: u32;
+    b: u32;
+}
+
+machine push_into(
+    lower_ids: @mutable [u32],
+    run_ends: @mutable [u64],
+    higher_ids: @mutable [u32],
+    cursors: @mutable Cur,
+    pair: Pair
+) -> bool
+    requires lower_ids.length == run_ends.length
+        && cursors.run_count <= lower_ids.length
+        && cursors.edge_count <= higher_ids.length
+    ensures cursors.run_count <= lower_ids.length && cursors.edge_count <= higher_ids.length {
+    match cursors.run_count < lower_ids.length && cursors.edge_count < higher_ids.length {
+        true -> {
+            lower_ids[cursors.run_count] = pair.a;
+            run_ends[cursors.run_count] = cursors.edge_count + 1u64;
+            higher_ids[cursors.edge_count] = pair.b;
+            cursors.run_count = cursors.run_count + 1u64;
+            cursors.edge_count = cursors.edge_count + 1u64;
+            true
+        },
+        _ -> false
+    }
+}
+
+machine repack(
+    lower_ids: @mutable [u32],
+    run_ends: @mutable [u64],
+    higher_ids: @mutable [u32],
+    cursors: @mutable Cur,
+    pair_buffer: @[Pair],
+    pair_count: u64,
+    pair_index: u64
+)
+    requires lower_ids.length == run_ends.length
+        && cursors.run_count <= lower_ids.length
+        && cursors.edge_count <= higher_ids.length
+        && pair_index <= pair_count
+        && pair_count <= pair_buffer.length
+    ensures cursors.run_count <= lower_ids.length && cursors.edge_count <= higher_ids.length
+    terminates by pair_count - pair_index {
+    transition pair_index < pair_count {
+        true -> {
+            _ = push_into(lower_ids, run_ends, higher_ids, cursors, pair_buffer[pair_index]);
+            repack(lower_ids, run_ends, higher_ids, cursors, pair_buffer, pair_count, pair_index + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+public machine main() -> u8 {
+    mutable lower_ids: [u32; 2] = [0u32, 0u32];
+    mutable run_ends: [u64; 2] = [0u64, 0u64];
+    mutable higher_ids: [u32; 2] = [0u32, 0u32];
+    mutable cursors: Cur = Cur { run_count: 0u64, edge_count: 0u64 };
+    let pairs: [Pair; 2] = [Pair { a: 20u32, b: 12u32 }, Pair { a: 7u32, b: 3u32 }];
+    repack(@mutable lower_ids[..], @mutable run_ends[..], @mutable higher_ids[..], @mutable cursors, @pairs[..], 2u64, 0u64);
+    match cursors.run_count == 2u64 && cursors.edge_count == 2u64
+        && lower_ids[0] == 20u32 && higher_ids[0] == 12u32
+        && lower_ids[1] == 7u32 && higher_ids[1] == 3u32 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
